@@ -1,0 +1,29 @@
+# Working on this fork
+
+This is a fork of buildbarn/bonanza. Changes go upstream as small PRs, each on its own branch cut from `upstream/main`. Never include this file in a PR to upstream.
+
+## How upstream reviews (learned from Ed Schouten's reviews)
+
+Follow this reasoning before opening or updating an upstream PR. Each point comes from review feedback.
+
+- **Check upstream first.** Before fixing a bug, check whether `upstream/main` already fixed it. Drop anything a rebase made redundant. In #30, a duplicated block was left over from a rebase onto a commit that already fixed the first crash.
+- **Ask whether Bazel's full behaviour is actually needed.** Some features are leftovers from WORKSPACE (for example, `maybe()` calling `native.existing_rule()`). If nothing in the Bzlmod world depends on the detail, the simplest behaviour that keeps rules working is preferred (#38: always return `None`).
+- **Fix the caller, not bonanza, for deprecated APIs.** When a ruleset uses a deprecated API such as `Label.workspace_name`, send a fix to that ruleset instead of adding a compatibility shim. This also helps the Bazel team. Fall back to a shim only if upstream won't take the fix (#39).
+- **Derive, don't hand-maintain.** If data already exists somewhere in the tree, generate from it instead of keeping a handwritten copy. In #40, command-line flags are read from `bazel_tools/command_line_option/BUILD.tools`. The goal: "we never need to look into this going forward".
+- **Finish the sweep.** When a general mechanism replaces special cases, remove the special cases it makes redundant in the same change (#40: explicit flag definitions that now duplicate build-setting overrides).
+- **Put an invariant in one place.** Factor shared logic out so the rule holds on every code path. In #37, every `MODULE.bazel` parse in `pkg/model/analysis` injects the implicit `bazel_tools` dependency, not just one call site.
+- **Use the data structures as designed.**
+  - Use `sort.Find()` on sorted lists.
+  - Use `btree.Find()` on B-trees, adding a first-key summary if one is missing, even when that changes a storage format.
+  - Don't settle for a linear scan with a TODO when a lookup by key is common (#35).
+  - Document ordering guarantees in the `.proto` or `.pr` file.
+- **Minimise restarts in compute functions.**
+  - Request all dependencies (`e.Get…()`) at the top of the function, before doing work.
+  - Return `evaluation.ErrMissingDependency` once, after all of them have been requested, so a single restart discovers every missing dependency (#35).
+- **Leave a TODO for known future concerns** instead of pretending they don't exist. In #36, `module_ctx.facts` has a TODO to revisit it once lockfiles are supported.
+
+## Style of PRs and replies
+
+- Keep PRs to one logical change. A review fix is a new commit on the PR branch. Don't force-push over commits that were already reviewed.
+- Descriptions say what was broken, how to reproduce it, and what changed. Include the failing output when there is one.
+- Replies are short and direct. Say what changed and where. When pushing back, give the concrete trade-off (such as a format change that affects workers) and offer to do it separately.
