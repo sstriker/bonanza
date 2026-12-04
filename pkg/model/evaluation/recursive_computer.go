@@ -432,6 +432,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) evaluatedKeyState(ks *KeySta
 		}
 	}
 	ks.blocking = nil
+	ks.hasLargeHoistedClosure = hasLargeHoistedClosure(ks.valueState.getHoistedDependencies())
 
 	if ks.evaluatedWait != nil {
 		close(ks.evaluatedWait)
@@ -1158,11 +1159,22 @@ func (g *variableDependenciesGatherer[TReference, TMetadata]) gatherDependencies
 				g.hoistedVariableDependencies[ksDep] = struct{}{}
 			}
 		} else if cmp > 0 {
-			if ksDep.isLookup /* TODO: || ksDep.value.getError() != nil */ {
+			if ksDep.isLookup || ksDep.hasLargeHoistedClosure /* TODO: || ksDep.value.getError() != nil */ {
 				// Keys that only have acyclic dependencies
 				// and only look up data within their parents
 				// are better hoisted, as they mostly just
 				// cause churn.
+				//
+				// Keys that have a large hoisted closure are
+				// also hoisted. Nesting such a key would copy
+				// its hoisted closure into this graphlet. If
+				// the key is shared by many parents, this
+				// causes the total size of all graphlets to
+				// grow quadratically, and changes to any key
+				// in the closure to invalidate the graphlets
+				// of all parents. Hoisting the key causes it
+				// to be validated once through its own cache
+				// entry instead.
 				//
 				// Keys that are in an error state are also
 				// better hoisted. The idea behind nesting
@@ -1184,6 +1196,49 @@ func (g *variableDependenciesGatherer[TReference, TMetadata]) gatherDependencies
 			// storing it once is enough.
 		}
 	}
+}
+
+// maximumNestedHoistedClosureSize is the maximum number of keys that
+// may be copied into the graphlet of a parent as the result of nesting
+// a single key. Keys whose hoisted closure is larger are hoisted
+// instead.
+const maximumNestedHoistedClosureSize = 64
+
+// hasLargeHoistedClosure returns whether nesting a key having a given
+// set of hoisted dependencies into the graphlet of a parent would cause
+// more than maximumNestedHoistedClosureSize keys to be copied into it.
+//
+// Keys that are always hoisted (lookup keys and keys that have a large
+// hoisted closure themselves) are not counted, as these are never
+// copied. Keys having a higher reference than the parent are counted,
+// even though these would also be hoisted. This ensures that the
+// outcome only depends on the shape of the build graph, and not on the
+// parent or on whether values were obtained from the cache.
+//
+// As this function requires access to the value states of the
+// dependencies, it must be called with the RecursiveComputer's lock
+// held.
+func hasLargeHoistedClosure[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](hoistedVariableDependencies []*KeyState[TReference, TMetadata]) bool {
+	closure := map[*KeyState[TReference, TMetadata]]struct{}{}
+	stack := slices.Clone(hoistedVariableDependencies)
+	for len(stack) > 0 {
+		ks := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if ks.isLookup || ks.hasLargeHoistedClosure {
+			continue
+		}
+		if _, ok := closure[ks]; ok {
+			continue
+		}
+		// Nesting the key copies the key itself, followed by
+		// all keys in its hoisted closure.
+		if len(closure)+1 >= maximumNestedHoistedClosureSize {
+			return true
+		}
+		closure[ks] = struct{}{}
+		stack = append(stack, ks.valueState.getHoistedDependencies()...)
+	}
+	return false
 }
 
 func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getVariableDependenciesComputedValueState(ks *KeyState[TReference, TMetadata], value model_core.TopLevelMessage[[]byte, TReference]) *variableDependenciesComputedValueState[TReference, TMetadata] {
@@ -1322,6 +1377,11 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	evaluationQueue *RecursiveComputerEvaluationQueue[TReference, TMetadata]
 	evaluatedWait   chan struct{}
 	valueState      valueState[TReference, TMetadata]
+
+	// Whether nesting this key into the graphlet of a parent would
+	// copy a large number of keys into it. If set, the key is
+	// always hoisted. This field is set when the key is evaluated.
+	hasLargeHoistedClosure bool
 
 	// The object derived from the value, if requested. It is
 	// stored here instead of in valueState, as the value state is
