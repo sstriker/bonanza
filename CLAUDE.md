@@ -29,4 +29,5 @@ Follow this reasoning before opening or updating an upstream PR. Each point come
 
 - Keep PRs to one logical change. A review fix is a new commit on the PR branch. Don't force-push over commits that were already reviewed.
 - Descriptions say what was broken, how to reproduce it, and what changed. Include the failing output when there is one.
+- Before pushing, run what upstream's lint job checks: `buildifier` formatting on changed BUILD files, `gofumpt -l -extra` and `golint`. `bazel run @com_github_buildbarn_bb_storage//tools:reformat` doesn't build in the sandbox, so install the tools with `go install` at the versions in `go.mod`. #40 went red because buildifier wanted genrule `srcs` before `outs`.
 - Replies are short and direct. Say what changed and where. When pushing back, give the concrete trade-off (such as a format change that affects workers) and offer to do it separately.
