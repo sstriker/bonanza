@@ -17,6 +17,9 @@ Follow this reasoning before opening or updating an upstream PR. Each point come
   - Use `btree.Find()` on B-trees, adding a first-key summary if one is missing, even when that changes a storage format.
   - Don't settle for a linear scan with a TODO when a lookup by key is common (#35).
   - Document ordering guarantees in the `.proto` or `.pr` file.
+- **Call the primitive directly.**
+  - Don't wrap a single library call (`btree.Find()`, `sort.Find()`, `spill.GetList()`) in a helper method or type just to give it a nicer name. Write the call at the place that needs it, so the reader sees the data structure being used.
+  - Factor code out only when several callers share it, or when it carries an invariant (see above). In #35, Ed asked for `getenv()` to call `btree.Find()` itself instead of going through a `lookup()` method that had no other caller.
 - **Minimise restarts in compute functions.**
   - Request all dependencies (`e.Get…()`) at the top of the function, before doing work.
   - Return `evaluation.ErrMissingDependency` once, after all of them have been requested, so a single restart discovers every missing dependency (#35).
