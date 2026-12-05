@@ -156,6 +156,6 @@ message ApplicationConfiguration {
   // Cache entries record which dependencies were hoisted, meaning that
   // all builders sharing a cache should use the same value.
   //
-  // Recommended value: 16
+  // Recommended value: 4
   uint32 maximum_nested_hoisted_closure_size = 25;
 }
