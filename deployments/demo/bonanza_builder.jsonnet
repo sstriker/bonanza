@@ -80,7 +80,7 @@ local statePath = std.extVar('STATE_PATH');
   uploadConcurrency: std.extVar('NCPU'),
   objectStoreConcurrency: std.extVar('NCPU'),
   cacheLookupResultIndirectionMaximumAge: '86400s',
-  maximumNestedHoistedClosureSize: 64,
+  maximumNestedHoistedClosureSize: 16,
   cacheTagSignaturePrivateKey: |||
     -----BEGIN PRIVATE KEY-----
     MC4CAQAwBQYDK2VwBCIEIB02dlibU4cQ7kQaoTg3f4VeXtrM0aM5q6VYslB+1UNE
