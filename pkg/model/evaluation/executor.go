@@ -66,6 +66,7 @@ type executor struct {
 	cacheTagSignaturePrivateKey            ed25519.PrivateKey
 	uploadConcurrency                      uint32
 	cacheLookupResultIndirectionMaximumAge time.Duration
+	maximumNestedHoistedClosureSize        int
 	binaryEncoderFactory                   model_encoding.BinaryEncoderFactory
 	clock                                  clock.Clock
 	registry                               *reflection.Registry
@@ -85,6 +86,7 @@ func NewExecutor(
 	cacheTagSignaturePrivateKey ed25519.PrivateKey,
 	uploadConcurrency uint32,
 	cacheLookupResultIndirectionMaximumAge time.Duration,
+	maximumNestedHoistedClosureSize int,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
 	clock clock.Clock,
 	registry *reflection.Registry,
@@ -101,6 +103,7 @@ func NewExecutor(
 		cacheTagSignaturePrivateKey:            cacheTagSignaturePrivateKey,
 		uploadConcurrency:                      uploadConcurrency,
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
+		maximumNestedHoistedClosureSize:        maximumNestedHoistedClosureSize,
 		binaryEncoderFactory:                   binaryEncoderFactory,
 		clock:                                  clock,
 		registry:                               registry,
@@ -346,6 +349,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			keyedActionEncoder,
 			e.clock,
 			e.cacheLookupResultIndirectionMaximumAge,
+			e.maximumNestedHoistedClosureSize,
 		)
 
 		// Create KeyState for keys for which overrides are present.

@@ -12,6 +12,8 @@ import (
 
 type gatherTestKeyState = KeyState[object.LocalReference, model_core.ReferenceMetadata]
 
+const gatherTestLimit = 64
+
 // newGatherTestKeyState creates the state of an evaluated key, whose
 // key reference sorts by n.
 func newGatherTestKeyState(n int, isLookup bool, hoistedVariableDependencies ...*gatherTestKeyState) *gatherTestKeyState {
@@ -22,7 +24,7 @@ func newGatherTestKeyState(n int, isLookup bool, hoistedVariableDependencies ...
 			hoistedVariableDependencies: hoistedVariableDependencies,
 		},
 	}
-	ks.hasLargeHoistedClosure = hasLargeHoistedClosure(hoistedVariableDependencies)
+	ks.hasLargeHoistedClosure = hasLargeHoistedClosure(hoistedVariableDependencies, gatherTestLimit)
 	return ks
 }
 
@@ -90,10 +92,10 @@ func TestVariableDependenciesGathererLargeHoistedClosure(t *testing.T) {
 	})
 
 	t.Run("Boundary", func(t *testing.T) {
-		// Nesting may copy up to maximumNestedHoistedClosureSize
-		// keys, including the key itself.
-		require.False(t, newGatherTestKeyState(10, false, newGatherTestKeyStates(20, maximumNestedHoistedClosureSize-1, false)...).hasLargeHoistedClosure)
-		require.True(t, newGatherTestKeyState(10, false, newGatherTestKeyStates(20, maximumNestedHoistedClosureSize, false)...).hasLargeHoistedClosure)
+		// Nesting may copy up to the limit of keys, including
+		// the key itself.
+		require.False(t, newGatherTestKeyState(10, false, newGatherTestKeyStates(20, gatherTestLimit-1, false)...).hasLargeHoistedClosure)
+		require.True(t, newGatherTestKeyState(10, false, newGatherTestKeyStates(20, gatherTestLimit, false)...).hasLargeHoistedClosure)
 	})
 
 	t.Run("LookupKeysNotCounted", func(t *testing.T) {
@@ -127,7 +129,7 @@ func TestVariableDependenciesGathererLargeHoistedClosure(t *testing.T) {
 	t.Run("SharedClosure", func(t *testing.T) {
 		// Keys that are reachable through multiple paths are
 		// only counted once.
-		leaves := newGatherTestKeyStates(100, maximumNestedHoistedClosureSize/2, false)
+		leaves := newGatherTestKeyStates(100, gatherTestLimit/2, false)
 		var intermediates []*gatherTestKeyState
 		for i := range 10 {
 			intermediates = append(intermediates, newGatherTestKeyState(20+i, false, leaves...))

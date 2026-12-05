@@ -145,4 +145,12 @@ message ApplicationConfiguration {
   // rejected, ensuring that this process only reads and writes
   // encrypted objects on behalf of clients.
   bool permit_unencrypted_binary_encoders = 24;
+
+  // The maximum number of keys that nesting a key into the graphlet of
+  // one of its parents may copy into that graphlet. Keys exceeding
+  // this limit are hoisted, so that they are validated through their
+  // own cache entry. This prevents keys that are shared by many
+  // parents from causing the total size of all graphlets to grow
+  // quadratically. If zero, no limit is applied.
+  uint32 maximum_nested_hoisted_closure_size = 25;
 }

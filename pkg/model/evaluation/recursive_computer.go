@@ -102,6 +102,11 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// current evaluation.
 	cacheLookupResultIndirectionMaximumAge time.Duration
 
+	// The maximum number of keys that nesting a key into the
+	// graphlet of a parent may copy into it. If zero, no limit is
+	// applied.
+	maximumNestedHoistedClosureSize int
+
 	lock sync.RWMutex
 
 	// Map of all keys that have been requested.
@@ -143,6 +148,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	cacheKeyedEncoder model_encoding.KeyedBinaryEncoder,
 	clock clock.Clock,
 	cacheLookupResultIndirectionMaximumAge time.Duration,
+	maximumNestedHoistedClosureSize int,
 ) *RecursiveComputer[TReference, TMetadata] {
 	rc := &RecursiveComputer[TReference, TMetadata]{
 		base:                      base,
@@ -160,6 +166,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		clock:                     clock,
 
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
+		maximumNestedHoistedClosureSize:        maximumNestedHoistedClosureSize,
 
 		btreeOptions: btree.Options[TMetadata]{
 			Capturer:           objectManager,
@@ -432,7 +439,9 @@ func (rc *RecursiveComputer[TReference, TMetadata]) evaluatedKeyState(ks *KeySta
 		}
 	}
 	ks.blocking = nil
-	ks.hasLargeHoistedClosure = hasLargeHoistedClosure(ks.valueState.getHoistedDependencies())
+	if rc.maximumNestedHoistedClosureSize > 0 {
+		ks.hasLargeHoistedClosure = hasLargeHoistedClosure(ks.valueState.getHoistedDependencies(), rc.maximumNestedHoistedClosureSize)
+	}
 
 	if ks.evaluatedWait != nil {
 		close(ks.evaluatedWait)
@@ -1165,16 +1174,10 @@ func (g *variableDependenciesGatherer[TReference, TMetadata]) gatherDependencies
 				// are better hoisted, as they mostly just
 				// cause churn.
 				//
-				// Keys that have a large hoisted closure are
-				// also hoisted. Nesting such a key would copy
-				// its hoisted closure into this graphlet. If
-				// the key is shared by many parents, this
-				// causes the total size of all graphlets to
-				// grow quadratically, and changes to any key
-				// in the closure to invalidate the graphlets
-				// of all parents. Hoisting the key causes it
-				// to be validated once through its own cache
-				// entry instead.
+				// Keys with a large hoisted closure are
+				// hoisted as well. Nesting them would copy
+				// that closure into the graphlet of every
+				// parent.
 				//
 				// Keys that are in an error state are also
 				// better hoisted. The idea behind nesting
@@ -1198,27 +1201,13 @@ func (g *variableDependenciesGatherer[TReference, TMetadata]) gatherDependencies
 	}
 }
 
-// maximumNestedHoistedClosureSize is the maximum number of keys that
-// may be copied into the graphlet of a parent as the result of nesting
-// a single key. Keys whose hoisted closure is larger are hoisted
-// instead.
-const maximumNestedHoistedClosureSize = 64
-
-// hasLargeHoistedClosure returns whether nesting a key having a given
-// set of hoisted dependencies into the graphlet of a parent would cause
-// more than maximumNestedHoistedClosureSize keys to be copied into it.
-//
-// Keys that are always hoisted (lookup keys and keys that have a large
-// hoisted closure themselves) are not counted, as these are never
-// copied. Keys having a higher reference than the parent are counted,
-// even though these would also be hoisted. This ensures that the
-// outcome only depends on the shape of the build graph, and not on the
-// parent or on whether values were obtained from the cache.
-//
-// As this function requires access to the value states of the
-// dependencies, it must be called with the RecursiveComputer's lock
-// held.
-func hasLargeHoistedClosure[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](hoistedVariableDependencies []*KeyState[TReference, TMetadata]) bool {
+// hasLargeHoistedClosure returns whether nesting a key with the given
+// hoisted dependencies would copy more than limit keys into the
+// graphlet of a parent. Keys that are always hoisted are not counted.
+// Keys whose reference is higher than the parent's are, so that the
+// outcome only depends on the build graph. It must be called with the
+// RecursiveComputer's lock held.
+func hasLargeHoistedClosure[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](hoistedVariableDependencies []*KeyState[TReference, TMetadata], limit int) bool {
 	closure := map[*KeyState[TReference, TMetadata]]struct{}{}
 	stack := slices.Clone(hoistedVariableDependencies)
 	for len(stack) > 0 {
@@ -1230,9 +1219,8 @@ func hasLargeHoistedClosure[TReference object.BasicReference, TMetadata model_co
 		if _, ok := closure[ks]; ok {
 			continue
 		}
-		// Nesting the key copies the key itself, followed by
-		// all keys in its hoisted closure.
-		if len(closure)+1 >= maximumNestedHoistedClosureSize {
+		// The key itself is copied as well.
+		if len(closure)+1 >= limit {
 			return true
 		}
 		closure[ks] = struct{}{}
@@ -1378,9 +1366,9 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	evaluatedWait   chan struct{}
 	valueState      valueState[TReference, TMetadata]
 
-	// Whether nesting this key into the graphlet of a parent would
-	// copy a large number of keys into it. If set, the key is
-	// always hoisted. This field is set when the key is evaluated.
+	// Whether nesting this key would copy too many keys into the
+	// graphlet of a parent, meaning it is always hoisted. Set when
+	// the key is evaluated.
 	hasLargeHoistedClosure bool
 
 	// The object derived from the value, if requested. It is

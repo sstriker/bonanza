@@ -187,6 +187,8 @@ type cacheTestHarness struct {
 	cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder
 	cacheKeyedEncoder         model_encoding.KeyedBinaryEncoder
 	builds                    int
+
+	maximumNestedHoistedClosureSize int
 }
 
 const cacheTestIndirectionMaximumAge = time.Hour
@@ -292,6 +294,7 @@ func (h *cacheTestHarness) build(
 		h.cacheKeyedEncoder,
 		h.clock,
 		cacheTestIndirectionMaximumAge,
+		h.maximumNestedHoistedClosureSize,
 	)
 
 	for key, value := range overrides {
@@ -602,6 +605,68 @@ func TestRecursiveComputerCache(t *testing.T) {
 	})
 }
 
+func TestRecursiveComputerCacheLargeHoistedClosure(t *testing.T) {
+	// Key T depends on all of F1 to F8, and is shared by D1 to D8.
+	// With a limit of 1, any key that hoists a key other than a
+	// lookup key is hoisted as well. Cache lookups should still
+	// yield hits, and changes to inputs should still be picked up.
+	ctx := context.Background()
+	const inputs = 8
+	const keyT, keyRoot = 200, 400
+	functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){}
+	for i := uint32(1); i <= inputs; i++ {
+		functions[100+i] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			v, ok := get(i)
+			return 2 * v, ok
+		}
+		functions[300+i] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			vT, okT := get(keyT)
+			vF, okF := get(100 + i)
+			return vT + vF, okT && okF
+		}
+	}
+	sum := func(first uint32) func(get func(uint32) (uint32, bool)) (uint32, bool) {
+		return func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			total, allOK := uint32(0), true
+			for i := uint32(1); i <= inputs; i++ {
+				v, ok := get(first + i)
+				total += v
+				allOK = allOK && ok
+			}
+			return total, allOK
+		}
+	}
+	functions[keyT] = sum(100)
+	functions[keyRoot] = sum(300)
+
+	overrides := func(changed uint32) map[uint32]uint32 {
+		m := map[uint32]uint32{}
+		for i := uint32(1); i <= inputs; i++ {
+			m[i] = i
+		}
+		m[changed]++
+		return m
+	}
+	// T = 2*(1+...+8) = 72. Root = 8*72 + 72 = 648.
+	h := newCacheTestHarness(t)
+	h.maximumNestedHoistedClosureSize = 1
+	value, evaluations := h.build(ctx, t, functions, overrides(0), keyRoot)
+	require.Equal(t, uint32(648), value)
+	require.NotZero(t, evaluations[keyT])
+
+	value, evaluations = h.build(ctx, t, functions, overrides(0), keyRoot)
+	require.Equal(t, uint32(648), value)
+	require.Zero(t, evaluations[keyT])
+	require.Zero(t, evaluations[keyRoot])
+
+	// Incrementing input 3 increases F3 and T by 2, and the root
+	// by 8*2 + 2 = 18.
+	value, evaluations = h.build(ctx, t, functions, overrides(3), keyRoot)
+	require.Equal(t, uint32(666), value)
+	require.NotZero(t, evaluations[keyT])
+	require.Zero(t, evaluations[101])
+}
+
 func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 	// Uploading keys having variable dependencies and requesting
 	// their evaluations both cause graphlets to be computed, which
@@ -654,6 +719,7 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		h.cacheKeyedEncoder,
 		h.clock,
 		cacheTestIndirectionMaximumAge,
+		h.maximumNestedHoistedClosureSize,
 	)
 	for key := uint32(1); key <= overriddenKeys; key++ {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(key)))
