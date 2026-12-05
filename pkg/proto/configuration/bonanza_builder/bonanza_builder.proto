@@ -153,6 +153,9 @@ message ApplicationConfiguration {
   // parents from causing the total size of all graphlets to grow
   // quadratically. If zero, no limit is applied.
   //
+  // Cache entries record which dependencies were hoisted, meaning that
+  // all builders sharing a cache should use the same value.
+  //
   // Recommended value: 16
   uint32 maximum_nested_hoisted_closure_size = 25;
 }

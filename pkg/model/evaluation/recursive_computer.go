@@ -1168,7 +1168,7 @@ func (g *variableDependenciesGatherer[TReference, TMetadata]) gatherDependencies
 				g.hoistedVariableDependencies[ksDep] = struct{}{}
 			}
 		} else if cmp > 0 {
-			if ksDep.isLookup || ksDep.hasLargeHoistedClosure /* TODO: || ksDep.value.getError() != nil */ {
+			if ksDep.isAlwaysHoisted() {
 				// Keys that only have acyclic dependencies
 				// and only look up data within their parents
 				// are better hoisted, as they mostly just
@@ -1201,19 +1201,27 @@ func (g *variableDependenciesGatherer[TReference, TMetadata]) gatherDependencies
 	}
 }
 
+// isAlwaysHoisted returns whether a key is hoisted by all of its
+// parents, regardless of their key references. It must be called with
+// the RecursiveComputer's lock held.
+func (ks *KeyState[TReference, TMetadata]) isAlwaysHoisted() bool {
+	return ks.isLookup || ks.hasLargeHoistedClosure /* TODO: || ks.value.getError() != nil */
+}
+
 // hasLargeHoistedClosure returns whether nesting a key with the given
 // hoisted dependencies would copy more than limit keys into the
 // graphlet of a parent. Keys that are always hoisted are not counted.
-// Keys whose reference is higher than the parent's are, so that the
-// outcome only depends on the build graph. It must be called with the
-// RecursiveComputer's lock held.
+// As the outcome is computed once per key and not per parent, keys
+// whose reference is higher than that of the parent are counted as
+// well, meaning the number of keys is an upper bound. It must be
+// called with the RecursiveComputer's lock held.
 func hasLargeHoistedClosure[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](hoistedVariableDependencies []*KeyState[TReference, TMetadata], limit int) bool {
 	closure := map[*KeyState[TReference, TMetadata]]struct{}{}
 	stack := slices.Clone(hoistedVariableDependencies)
 	for len(stack) > 0 {
 		ks := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if ks.isLookup || ks.hasLargeHoistedClosure {
+		if ks.isAlwaysHoisted() {
 			continue
 		}
 		if _, ok := closure[ks]; ok {
