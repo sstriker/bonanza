@@ -15,6 +15,8 @@ import (
 	"bonanza.build/pkg/storage/dag"
 	"bonanza.build/pkg/storage/object"
 
+	"github.com/buildbarn/bb-storage/pkg/util"
+
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -48,6 +50,61 @@ type FileContentsEntry[TReference object.BasicReference] struct {
 	// Summary of whether the data of the current entry is valid
 	// UTF-8 and how many line breaks it contains.
 	utf8Stat utf8stat.Stat
+
+	// If set, the current entry is a slice of another file,
+	// optionally followed by literal data. Such entries may only be
+	// stored in file contents lists. contiguousCount is greater
+	// than zero, as these entries consist of data, but no reference
+	// is set.
+	slice *slicePart[TReference]
+}
+
+// slicePart contains the properties of an entry in a file contents
+// list whose data is a range of bytes of another file, optionally
+// followed by literal data.
+type slicePart[TReference object.BasicReference] struct {
+	source            FileContentsEntry[TReference]
+	sourceOffsetBytes uint64
+	sourceSizeBytes   uint64
+	suffix            []byte
+}
+
+// newFileContentsListEntry constructs a FileContentsEntry based on a
+// FileContents message that is stored in a file contents list. Unlike
+// NewFileContentsEntry(), it permits the use of slices.
+func newFileContentsListEntry[TReference object.BasicReference](fileContents model_core.Message[model_filesystem_pb.FileContentsView, TReference]) (FileContentsEntry[TReference], error) {
+	if fileContents.Message.WhichLevel() != model_core_btree_pb.Node_Leaf_case || fileContents.Message.GetLeaf().WhichKind() != model_filesystem_pb.FilePart_Slice_case {
+		return NewFileContentsEntry(fileContents)
+	}
+	part := fileContents.Message.GetLeaf()
+	sizeBytes := part.GetStats().GetTotalSizeBytes()
+	slice := part.GetSlice()
+	suffix := slice.GetSuffix()
+	if sizeBytes <= uint64(len(suffix)) {
+		return FileContentsEntry[TReference]{}, status.Errorf(codes.InvalidArgument, "Slice has a total size of %d bytes, which does not exceed the size of its suffix", sizeBytes)
+	}
+	source, err := NewFileContentsEntry(model_core.Nested(fileContents, slice.GetSource()))
+	if err != nil {
+		return FileContentsEntry[TReference]{}, util.StatusWrap(err, "Invalid slice source")
+	}
+	if source.GetReference() == nil {
+		return FileContentsEntry[TReference]{}, status.Error(codes.InvalidArgument, "Slice source must be a chunk or a parent node")
+	}
+	offsetBytes := slice.GetOffsetBytes()
+	sourceSizeBytes := sizeBytes - uint64(len(suffix))
+	if offsetBytes > source.endBytes || sourceSizeBytes > source.endBytes-offsetBytes {
+		return FileContentsEntry[TReference]{}, status.Errorf(codes.InvalidArgument, "Slice at offset %d with size %d exceeds the size of the source file, which is %d bytes", offsetBytes, sourceSizeBytes, source.endBytes)
+	}
+	return FileContentsEntry[TReference]{
+		endBytes:        sizeBytes,
+		contiguousCount: 1,
+		slice: &slicePart[TReference]{
+			source:            source,
+			sourceOffsetBytes: offsetBytes,
+			sourceSizeBytes:   sourceSizeBytes,
+			suffix:            suffix,
+		},
+	}, nil
 }
 
 // NewFileContentsEntry constructs a FileContentsEntry based on
@@ -100,6 +157,8 @@ func NewFileContentsEntry[TReference object.BasicReference](fileContents model_c
 			contiguousCount = 1
 		case model_filesystem_pb.FilePart_Hole_case:
 			contiguousCount = -1
+		case model_filesystem_pb.FilePart_Slice_case:
+			return FileContentsEntry[TReference]{}, status.Error(codes.InvalidArgument, "Slices may only be stored in file contents lists")
 		default:
 			return FileContentsEntry[TReference]{}, status.Error(codes.InvalidArgument, "Unknown file contents part kind")
 		}
@@ -206,13 +265,19 @@ func (fce *FileContentsEntry[TReference]) GetUTF8Stat() utf8stat.Stat {
 }
 
 // GetReference returns the reference of the chunk or file contents list
-// stored in this entry. If the current entry is a hole, this function
-// returns nil.
+// stored in this entry. If the current entry is a hole or a slice, this
+// function returns nil.
 func (fce *FileContentsEntry[TReference]) GetReference() *model_core.Decodable[TReference] {
-	if fce.contiguousCount < 0 {
+	if fce.contiguousCount < 0 || fce.slice != nil {
 		return nil
 	}
 	return &fce.reference
+}
+
+// IsHole returns true if the current entry corresponds to a hole in the
+// file.
+func (fce *FileContentsEntry[TReference]) IsHole() bool {
+	return fce.contiguousCount < 0
 }
 
 // AppendBinary converts a FileContentsEntry to a compact binary
@@ -267,30 +332,41 @@ func FileContentsEntryToBuilder[TReference object.BasicReference](
 	}
 
 	return model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) protorecord.Built[model_filesystem_pb.FileContentsView] {
-		reference := (&model_core_pb.DecodableReferenceBuilder{}).
-			SetReference(patcher.AddReference(model_core.MetadataEntry[dag.ObjectContentsWalker]{
-				LocalReference: entry.reference.Value.GetLocalReference(),
-				Metadata:       dag.ExistingObjectContentsWalker,
-			})).
-			SetDecodingParameters(entry.reference.GetDecodingParameters()).
-			Build()
-		stats := newFileContentsStats(entry.endBytes, entry.utf8Stat)
-		if entry.reference.Value.GetHeight() > 0 {
-			return (&model_filesystem_pb.FileContentsBuilder{}).
-				SetParent((&model_filesystem_pb.FileContents_ParentBuilder{}).
-					SetReference(reference).
-					SetSummary((&model_filesystem_pb.FileSummaryBuilder{}).
-						SetStats(stats).
-						SetSparse(entry.contiguousCount == 0).
-						Build()).
-					Build()).
-				Build()
-		}
+		return newFileContentsFromEntry(entry, patcher, dag.ExistingObjectContentsWalker)
+	})
+}
+
+// newFileContentsFromEntry reconstructs the file contents of an entry
+// that refers to a chunk or a file contents list. The reference is
+// added to the provided patcher, using the provided metadata.
+func newFileContentsFromEntry[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	entry *FileContentsEntry[TReference],
+	patcher *model_core.ReferencePatcher[TMetadata],
+	metadata TMetadata,
+) protorecord.Built[model_filesystem_pb.FileContentsView] {
+	reference := (&model_core_pb.DecodableReferenceBuilder{}).
+		SetReference(patcher.AddReference(model_core.MetadataEntry[TMetadata]{
+			LocalReference: entry.reference.Value.GetLocalReference(),
+			Metadata:       metadata,
+		})).
+		SetDecodingParameters(entry.reference.GetDecodingParameters()).
+		Build()
+	stats := newFileContentsStats(entry.endBytes, entry.utf8Stat)
+	if entry.reference.Value.GetHeight() > 0 {
 		return (&model_filesystem_pb.FileContentsBuilder{}).
-			SetLeaf((&model_filesystem_pb.FilePartBuilder{}).
-				SetChunkReference(reference).
-				SetStats(stats).
+			SetParent((&model_filesystem_pb.FileContents_ParentBuilder{}).
+				SetReference(reference).
+				SetSummary((&model_filesystem_pb.FileSummaryBuilder{}).
+					SetStats(stats).
+					SetSparse(entry.contiguousCount == 0).
+					Build()).
 				Build()).
 			Build()
-	})
+	}
+	return (&model_filesystem_pb.FileContentsBuilder{}).
+		SetLeaf((&model_filesystem_pb.FilePartBuilder{}).
+			SetChunkReference(reference).
+			SetStats(stats).
+			Build()).
+		Build()
 }

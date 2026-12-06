@@ -1041,6 +1041,10 @@ func (FilePartView) validate(r protorecord.Region, maximumDepth, linkTableSize i
 			if err := protorecord.ValidateMessageField[wellknown.EmptyView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.filesystem.FilePart", "hole", err)
 			}
+		case 4:
+			if err := protorecord.ValidateMessageField[FilePart_SliceView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.filesystem.FilePart", "slice", err)
+			}
 		case 3:
 			if err := protorecord.ValidateMessageField[FileContentsStatsView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.filesystem.FilePart", "stats", err)
@@ -1053,7 +1057,7 @@ func (FilePartView) validate(r protorecord.Region, maximumDepth, linkTableSize i
 			}
 		}
 	}
-	if err := record.CheckOneof(0xc); err != nil {
+	if err := record.CheckOneof(0x2c); err != nil {
 		return protorecord.FieldError("bonanza.model.filesystem.FilePart", "kind", err)
 	}
 	return nil
@@ -1065,6 +1069,7 @@ type case_FilePart_Kind protorecord.FieldNumber
 const FilePart_Kind_not_set_case case_FilePart_Kind = 0
 const FilePart_ChunkReference_case case_FilePart_Kind = 1
 const FilePart_Hole_case case_FilePart_Kind = 2
+const FilePart_Slice_case case_FilePart_Kind = 4
 
 // String returns the name of the member of the oneof.
 func (x case_FilePart_Kind) String() string {
@@ -1075,6 +1080,8 @@ func (x case_FilePart_Kind) String() string {
 		return "chunk_reference"
 	case FilePart_Hole_case:
 		return "hole"
+	case FilePart_Slice_case:
+		return "slice"
 	default:
 		return strconv.Itoa(int(x))
 	}
@@ -1082,7 +1089,7 @@ func (x case_FilePart_Kind) String() string {
 
 // WhichKind returns which member of oneof kind is set.
 func (v FilePartView) WhichKind() case_FilePart_Kind {
-	return case_FilePart_Kind(protorecord.WhichRecordField(v.Region(), 0xc))
+	return case_FilePart_Kind(protorecord.WhichRecordField(v.Region(), 0x2c))
 }
 
 // GetChunkReference returns the value of field chunk_reference.
@@ -1093,6 +1100,11 @@ func (v FilePartView) GetChunkReference() core.DecodableReferenceView {
 // GetHole returns the value of field hole.
 func (v FilePartView) GetHole() wellknown.EmptyView {
 	return wellknown.EmptyView{Message: protorecord.GetRecordMessage(v.Message, 2)}
+}
+
+// GetSlice returns the value of field slice.
+func (v FilePartView) GetSlice() FilePart_SliceView {
+	return FilePart_SliceView{Message: protorecord.GetRecordMessage(v.Message, 4)}
 }
 
 // GetStats returns the value of field stats.
@@ -1116,14 +1128,138 @@ func (v FilePartView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v FilePartView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x1c, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0x3c, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
 		case 2:
 			return wellknown.EmptyView{Message: element}.HasUnknownFields()
+		case 4:
+			return FilePart_SliceView{Message: element}.HasUnknownFields()
 		case 3:
 			return FileContentsStatsView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// FilePart_SliceView is a read-only view of message bonanza.model.filesystem.FilePart.Slice.
+type FilePart_SliceView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (FilePart_SliceView) FromValidatedRegion(r protorecord.Region) FilePart_SliceView {
+	return FilePart_SliceView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.filesystem.FilePart.Slice. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (FilePart_SliceView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.filesystem").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("FilePart").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Slice").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.filesystem.FilePart.Slice
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v FilePart_SliceView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (FilePart_SliceView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return FilePart_SliceView{}, err
+	}
+	return FilePart_SliceView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.filesystem.FilePart.Slice.
+func (FilePart_SliceView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[btree.NodeView[FilePartView, FileSummaryView]](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.filesystem.FilePart.Slice", "source", err)
+			}
+		case 2:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 64)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 64)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.filesystem.FilePart.Slice", "offset_bytes", err)
+			}
+		case 3:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return nil
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.filesystem.FilePart.Slice", "suffix", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetSource returns the value of field source.
+func (v FilePart_SliceView) GetSource() btree.NodeView[FilePartView, FileSummaryView] {
+	return btree.NodeView[FilePartView, FileSummaryView]{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// GetOffsetBytes returns the value of field offset_bytes.
+func (v FilePart_SliceView) GetOffsetBytes() uint64 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 2)
+	return uint64(protorecord.DecodeUint(payload))
+}
+
+// GetSuffix returns the value of field suffix.
+func (v FilePart_SliceView) GetSuffix() []byte {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 3)
+	return payload
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v FilePart_SliceView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v FilePart_SliceView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v FilePart_SliceView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return btree.NodeView[FilePartView, FileSummaryView]{Message: element}.HasUnknownFields()
 		}
 		return false
 	})

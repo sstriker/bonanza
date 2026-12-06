@@ -173,8 +173,8 @@ message DirectoryReference {
 
 // The size of a part of a file, and a summary of its data.
 message FileContentsStats {
-  // The total size of all chunks of data and holes in this part of the
-  // file. The size has to be greater than zero.
+  // The total size of all chunks of data, holes and slices in this
+  // part of the file. The size has to be greater than zero.
   uint64 total_size_bytes = 1;
 
   // Summary of the data covered by this part of the file, as computed
@@ -189,6 +189,8 @@ message FileContentsStats {
   //   chunk's data.
   // - For hole, it is always zero (i.e., invalid), as holes consist of
   //   NUL bytes.
+  // - For slice, it is always zero, as it cannot be computed without
+  //   reading the source file.
   // - For parent nodes, it is equal to utf8stat.Combine() of all parts
   //   contained in it, in order.
   uint64 utf8_stat = 2;
@@ -208,6 +210,34 @@ message FilePart {
     // cannot be succeeded/preceded by other holes. In other words,
     // adjoining holes MUST be merged.
     google.protobuf.Empty hole = 2;
+
+    // A range of bytes of another file, optionally followed by a small
+    // amount of literal data. Slices MUST NOT be stored at the root of
+    // a FileContents B-tree. They allow composing files out of parts of
+    // other files without copying their data (e.g., when linking
+    // executables).
+    Slice slice = 4;
+  }
+
+  message Slice {
+    // The contents of the source file. It MUST be a parent node or a
+    // chunk_reference, and MUST NOT contain any slices itself.
+    FileContents source = 1;
+
+    // The offset within the source file at which the slice starts. The
+    // number of bytes taken from the source file is equal to
+    // total_size_bytes of the part, minus the size of the suffix. It
+    // MUST be greater than zero, and the range MUST lie within the
+    // bounds of the source file.
+    uint64 offset_bytes = 2;
+
+    // Literal data that follows the range of bytes of the source file.
+    // This is used to express small amounts of data that are not
+    // present in any of the source files, such as relocated addresses.
+    // Storing these as part of slices, as opposed to storing them as
+    // separate chunks, ensures that every object containing parts
+    // refers to at least one other object.
+    bytes suffix = 3;
   }
 
   // The size of the part, and a summary of its data.
@@ -220,7 +250,8 @@ message FileSummary {
   FileContentsStats stats = 1;
 
   // If set, one or more of the parts are holes. This information can
-  // be used to efficiently implement lseek()'s SEEK_HOLE.
+  // be used to efficiently implement lseek()'s SEEK_HOLE. Slices are
+  // considered to be data, even if their source contains holes.
   bool sparse = 2;
 }
 
@@ -232,7 +263,7 @@ message FileSummary {
 // single chunk_reference, while files consisting entirely of null bytes
 // are stored as a single hole. Larger files are stored as a parent
 // node, referring to an object containing the parts of the file. As
-// parent nodes MUST reference at least one chunk (directly or
+// parent nodes MUST reference at least one chunk or slice (directly or
 // indirectly), their references MUST have a height greater than zero.
 alias FileContents = bonanza.model.core.btree.Node<FilePart, FileSummary>;
 
@@ -295,7 +326,9 @@ message FileCreationParameters {
   // Parameters of the content defined chunking algorithm that is used
   // to partition the contents of files into chunks. The resulting
   // chunks may be smaller than the minimum size, if and only if the
-  // file consists of a single chunk.
+  // file consists of a single chunk. Chunks of composed files contain
+  // the literal data that is not part of any slice, and are not subject
+  // to this algorithm.
   bonanza.model.chunking.Parameters chunk_parameters = 2;
 
   // Seed to derive values for the Gear table of the content defined
