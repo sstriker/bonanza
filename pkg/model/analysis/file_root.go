@@ -58,6 +58,13 @@ func getStarlarkFileProperties[TReference object.BasicReference, TMetadata model
 		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, evaluation.ErrMissingDependency
 	}
 
+	return lookUpStarlarkFileInRootDirectory(ctx, directoryReaders, model_core.Nested(targetOutput, targetOutput.Message.GetRootDirectory()), f)
+}
+
+// lookUpStarlarkFileInRootDirectory returns the properties of a file
+// contained in a root directory, such as the root directory of a
+// FileRoot or FilesRoot value.
+func lookUpStarlarkFileInRootDirectory[TReference object.BasicReference](ctx context.Context, directoryReaders *DirectoryReaders[TReference], rootDirectory model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference], f model_core.Message[model_starlark_pb.FileView, TReference]) (model_core.Message[model_filesystem_pb.FilePropertiesView, TReference], error) {
 	filePath, err := model_starlark.FileGetInputRootPath(f, nil)
 	if err != nil {
 		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, err
@@ -69,9 +76,7 @@ func getStarlarkFileProperties[TReference object.BasicReference, TMetadata model
 			return nil, errors.New("path resolution escapes input root")
 		},
 		model_core.Message[model_filesystem_pb.DirectoryReferenceView, TReference]{},
-		[]model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference]{
-			model_core.Nested(targetOutput, targetOutput.Message.GetRootDirectory()),
-		},
+		[]model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference]{rootDirectory},
 	)
 	if err := path.Resolve(
 		path.UNIXFormat.NewParser(filePath),
