@@ -5,6 +5,7 @@ go_library(
     name = "filesystem",
     srcs = [
         "captured_directory_walker.go",
+        "create_composed_file_merkle_tree.go",
         "create_directory_merkle_tree.go",
         "create_file_merkle_tree.go",
         "directory.go",
@@ -62,6 +63,7 @@ go_library(
 go_test(
     name = "filesystem_test",
     srcs = [
+        "create_composed_file_merkle_tree_test.go",
         "create_directory_merkle_tree_btree_test.go",
         "create_directory_merkle_tree_test.go",
         "create_file_merkle_tree_test.go",
