@@ -9,20 +9,27 @@ Follow this reasoning before opening or updating an upstream PR. Each point come
 - **Check upstream first.** Before fixing a bug, check whether `upstream/main` already fixed it. Drop anything a rebase made redundant. In #30, a duplicated block was left over from a rebase onto a commit that already fixed the first crash.
 - **Ask whether Bazel's full behaviour is actually needed.** Some features are leftovers from WORKSPACE (for example, `maybe()` calling `native.existing_rule()`). If nothing in the Bzlmod world depends on the detail, the simplest behaviour that keeps rules working is preferred (#38: always return `None`).
 - **Fix the caller, not bonanza, for deprecated APIs.** When a ruleset uses a deprecated API such as `Label.workspace_name`, send a fix to that ruleset instead of adding a compatibility shim. This also helps the Bazel team. Fall back to a shim only if upstream won't take the fix (#39).
+- **Don't trade core properties for a ruleset quirk.** Check whether the ruleset has already removed the pattern before supporting it in bonanza. In #48, supporting recursive values would have made a value's encoding depend on visit order and broken `model_core.Patch()`, while rules_python had already fixed the trigger.
+- **Be compatible with definitions, not with how Bazel executes them.** Don't copy Bazel misfeatures such as running every test through a shell wrapper. Prefer a small, explicit mechanism, for example one the worker implements (#53: environment variable values with an `{input_root}` template).
 - **Derive, don't hand-maintain.** If data already exists somewhere in the tree, generate from it instead of keeping a handwritten copy. In #40, command-line flags are read from `bazel_tools/command_line_option/BUILD.tools`. The goal: "we never need to look into this going forward".
-- **Finish the sweep.** When a general mechanism replaces special cases, remove the special cases it makes redundant in the same change (#40: explicit flag definitions that now duplicate build-setting overrides).
+- **Finish the sweep.** When a general mechanism replaces special cases, remove the special cases it makes redundant in the same change (#40: explicit flag definitions that now duplicate build-setting overrides). This includes older mechanisms the new one covers: in #49, `--repo_env` made the repo platform's `repository_os_environ` redundant, so it went.
 - **Put an invariant in one place.** Factor shared logic out so the rule holds on every code path. In #37, every `MODULE.bazel` parse in `pkg/model/analysis` injects the implicit `bazel_tools` dependency, not just one call site.
 - **Use the data structures as designed.**
   - Use `sort.Find()` on sorted lists.
   - Use `btree.Find()` on B-trees, adding a first-key summary if one is missing, even when that changes a storage format.
   - Don't settle for a linear scan with a TODO when a lookup by key is common (#35).
   - Document ordering guarantees in the `.proto` or `.pr` file.
+  - Store a list as the type the rest of the system already uses for it, built with a B-tree builder, even in `BuildSpecification`. In #49, `--repo_env` became an `EnvironmentVariableList` that commands embed as is, instead of a plain repeated field that each consumer converted.
 - **Call the primitive directly.**
   - Don't wrap a single library call (`btree.Find()`, `sort.Find()`, `spill.GetList()`) in a helper method or type just to give it a nicer name. Write the call at the place that needs it, so the reader sees the data structure being used.
   - Factor code out only when several callers share it, or when it carries an invariant (see above). In #35, Ed asked for `getenv()` to call `btree.Find()` itself instead of going through a `lookup()` method that had no other caller.
+- **Keep compute functions narrow.**
+  - A function that exposes data from `BuildSpecification` is a pure lookup (`"isLookup": true` in `computer.json`). Don't mix it with other dependencies (#49).
+  - Give expensive, reusable work its own function, keyed by its inputs only, so its result is reused when the caller misses the cache. In #52, Ed asked for an `ArchiveContents` function (archive file plus format) underneath `HTTPArchiveContents` and `repository_ctx.extract()`.
 - **Minimise restarts in compute functions.**
   - Request all dependencies (`e.Get…()`) at the top of the function, before doing work.
   - Return `evaluation.ErrMissingDependency` once, after all of them have been requested, so a single restart discovers every missing dependency (#35).
+- **Use the existing helpers.** For example, `util.Must()` instead of `if err != nil { panic(err) }` (#50).
 - **Leave a TODO for known future concerns** instead of pretending they don't exist. In #36, `module_ctx.facts` has a TODO to revisit it once lockfiles are supported.
 
 ## Style of PRs and replies
