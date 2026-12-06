@@ -1881,6 +1881,8 @@ func (rca *targetContextActions[TReference, TMetadata]) Attr(thread *eval.Thread
 	switch name {
 	case "args":
 		return eval.NewBuiltin("ctx.actions.args", rca.doArgs), nil
+	case "compose":
+		return eval.NewBuiltin("ctx.actions.compose", rca.doCompose), nil
 	case "declare_directory":
 		return eval.NewBuiltin("ctx.actions.declare_directory", rca.doDeclareDirectory), nil
 	case "declare_file":
@@ -1906,6 +1908,7 @@ func (rca *targetContextActions[TReference, TMetadata]) Attr(thread *eval.Thread
 
 var targetContextActionsAttrNames = []string{
 	"args",
+	"compose",
 	"declare_directory",
 	"declare_file",
 	"declare_symlink",
@@ -2042,6 +2045,94 @@ type (
 	// construction.
 	filesToRunProviderListNode = btree.Node[model_analysis_pb.FilesToRunProviderView, wellknown.EmptyView, struct{}]
 )
+
+// doCompose implements ctx.actions.compose(), which is specific to
+// Bonanza. It declares that an output file is composed out of ranges
+// of bytes of other files, as described by a segment list. Unlike
+// running an action that writes the output file, this does not require
+// the output file to be written out in its entirety. This is useful for
+// linkers that are capable of describing the layout of an executable
+// in terms of the object files it is linked from.
+func (rca *targetContextActions[TReference, TMetadata]) doCompose(thread *eval.Thread, b *eval.Builtin, args eval.Args) (eval.Value, error) {
+	if len(args.Positional) != 0 {
+		return nil, fmt.Errorf("%s: got %d positional arguments, want 0", b.Name(), len(args.Positional))
+	}
+	var output *targetOutput[TMetadata]
+	var segments *model_starlark.File[TReference, TMetadata]
+	var sources []*model_starlark.File[TReference, TMetadata]
+	isExecutable := false
+	rc := rca.targetContext
+	fileUnpacker := unpack.Type[*model_starlark.File[TReference, TMetadata]]("File")
+	if err := eval.UnpackArgs(
+		thread, b.Name(), args,
+		// Required arguments.
+		"output", unpack.Bind(&output, rc.outputRegistrar),
+		"segments", unpack.Bind(&segments, fileUnpacker),
+		"sources", unpack.Bind(&sources, unpack.List(fileUnpacker)),
+		// Optional arguments.
+		"is_executable?", unpack.Bind(&isExecutable, unpack.Bool),
+	); err != nil {
+		return nil, err
+	}
+
+	if output.fileType != model_starlark_pb.File_Owner_FILE {
+		return nil, errors.New("output was not declared as a regular file")
+	}
+
+	// Store each of the source files only once, in the form of a
+	// list of File objects. This permits obtaining their root
+	// directories through FilesRoot, just like for the inputs of
+	// actions. This prevents the output file from depending on
+	// thousands of FileRoot values directly.
+	valueEncodingOptions := rc.valueEncodingOptionsFactory.newValueEncodingOptions(rc.context, nil)
+	uniqueSourcesBuilder := model_starlark.NewListBuilder(valueEncodingOptions)
+	defer uniqueSourcesBuilder.Discard()
+	var uniqueSources []*model_starlark.File[TReference, TMetadata]
+	uniqueSourceIndicesByLabel := map[string][]uint32{}
+	sourceIndices := make([]uint32, 0, len(sources))
+SourcesLoop:
+	for i, source := range sources {
+		label := source.GetDefinition().Message.GetLabel()
+		for _, index := range uniqueSourceIndicesByLabel[label] {
+			if equal, err := source.CompareSameType(thread, syntax.EQL, uniqueSources[index], 0); err != nil {
+				return nil, err
+			} else if equal {
+				sourceIndices = append(sourceIndices, index)
+				continue SourcesLoop
+			}
+		}
+
+		index := uint32(len(uniqueSources))
+		uniqueSources = append(uniqueSources, source)
+		uniqueSourceIndicesByLabel[label] = append(uniqueSourceIndicesByLabel[label], index)
+		sourceIndices = append(sourceIndices, index)
+		encodedSource, err := source.EncodeValue(thread, nil, nil, valueEncodingOptions)
+		if err != nil {
+			return nil, fmt.Errorf("source %d: %w", i, err)
+		}
+		if err := uniqueSourcesBuilder.PushLeaf(encodedSource, 1); err != nil {
+			return nil, err
+		}
+	}
+	uniqueSourcesList, err := uniqueSourcesBuilder.FinalizeList()
+	if err != nil {
+		return nil, err
+	}
+
+	patcher := uniqueSourcesList.Patcher
+	segmentsDefinition := segments.GetDefinition()
+	compose := (&model_analysis_pb.TargetOutputDefinition_ComposeBuilder{}).
+		SetSegments(model_core.EmbedView(patcher, segmentsDefinition, model_core.NewExistingObjectMetadataCreator(segmentsDefinition.OutgoingReferences, rc.environment))).
+		SetUniqueSources(model_starlark.BuildListElements(uniqueSourcesList.Message)).
+		SetIsExecutable(isExecutable).
+		SetSourceIndices(protorecord.BuildRepeatedInt(sourceIndices...))
+	return eval.None, output.setDefinition(
+		model_core.NewPatchedMessage(
+			(&model_analysis_pb.TargetOutputDefinitionBuilder{}).SetCompose(compose.Build()),
+			patcher,
+		),
+	)
+}
 
 // promoteStringArgumentsToArgs promotes a non-empty list of strings to
 // an Args object that when evaluated expands to the same values.
