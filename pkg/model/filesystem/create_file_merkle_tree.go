@@ -50,6 +50,20 @@ func newFileContentsPart(part *model_filesystem_pb.FilePartBuilder, totalSizeByt
 	)
 }
 
+// newFileContentsBuilder creates a builder for the B-tree containing
+// the contents of a file.
+func newFileContentsBuilder[T model_core.ReferenceMetadata](ctx context.Context, parameters *FileCreationParameters, capturer FileMerkleTreeCapturer[T]) btree.Builder[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView, fileContentsSummary, T] {
+	return btree.NewBuilder(
+		ctx,
+		btree.Options[T]{
+			Capturer:           model_core.CreatedObjectCapturerFunc[T](capturer.CaptureFileContentsList),
+			Encoder:            parameters.fileContentsListEncoder,
+			ChunkingParameters: parameters.fileContentsListParameters,
+		},
+		btree.Summarizer[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView, fileContentsSummary](fileContentsSummarizer{}),
+	)
+}
+
 // maybeWriteHole writes hole entries if one or more previous chunks
 // only consisted of null bytes.
 func maybeWriteHole[T model_core.ReferenceMetadata](treeBuilder btree.Builder[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView, fileContentsSummary, T], holeSizeBytes uint64) error {
@@ -71,15 +85,7 @@ func maybeWriteHole[T model_core.ReferenceMetadata](treeBuilder btree.Builder[mo
 // references. If the file is empty, the file contents are left unset.
 func CreateFileMerkleTree[T model_core.ReferenceMetadata](ctx context.Context, parameters *FileCreationParameters, f cdc.Peeker, capturer FileMerkleTreeCapturer[T]) (model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], T], error) {
 	chunkReader := parameters.contentDefinedChunker.NewChunkReader(f)
-	treeBuilder := btree.NewBuilder(
-		ctx,
-		btree.Options[T]{
-			Capturer:           model_core.CreatedObjectCapturerFunc[T](capturer.CaptureFileContentsList),
-			Encoder:            parameters.fileContentsListEncoder,
-			ChunkingParameters: parameters.fileContentsListParameters,
-		},
-		btree.Summarizer[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView, fileContentsSummary](fileContentsSummarizer{}),
-	)
+	treeBuilder := newFileContentsBuilder(ctx, parameters, capturer)
 	defer treeBuilder.Discard()
 
 	currentHoleSizeBytes := uint64(0)
