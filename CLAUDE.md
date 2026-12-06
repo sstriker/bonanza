@@ -37,6 +37,8 @@ Follow this reasoning before opening or updating an upstream PR. Each point come
   - Request all dependencies (`e.Get…()`) at the top of the function, before doing work.
   - Return `evaluation.ErrMissingDependency` once, after all of them have been requested, so a single restart discovers every missing dependency (#35).
 - **Use the existing helpers.** For example, `util.Must()` instead of `if err != nil { panic(err) }` (#50).
+- **Use bonanza's path library, not Go's.** Don't use `path` or `path/filepath` for build or host paths. Use `pkg/filesystem/path` (parsers, `path.Resolve()`) and `model_starlark.PathResolver`/`BarePath`, so the path format is chosen in one place and Windows can be supported later (#55).
+- **Answer a question about code with a proposed change.** When a reviewer asks what code is for, or says they'll look into it themselves, explain it and push a concrete improvement as a new commit in the same round, offering to revert. Don't park it waiting for them (#55).
 - **Leave a TODO for known future concerns** instead of pretending they don't exist. In #36, `module_ctx.facts` has a TODO to revisit it once lockfiles are supported.
 
 ## Style of PRs and replies
