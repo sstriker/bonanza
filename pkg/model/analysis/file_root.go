@@ -11,6 +11,7 @@ import (
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/core/btree"
 	"bonanza.build/pkg/model/evaluation"
 	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_parser "bonanza.build/pkg/model/parser"
@@ -18,6 +19,7 @@ import (
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
+	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/search"
@@ -762,6 +764,98 @@ func (baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Cont
 			value := &model_analysis_pb.FileRoot_ValueBuilder{}
 			model_filesystem.SetCreatedDirectoryEntries(&createdDirectory, patcher, value.SetRootDirectory)
 			return model_core.NewPatchedMessage(value, patcher), nil
+		case model_analysis_pb.TargetOutputDefinition_Compose_case:
+			compose := source.GetCompose()
+			directoryCreationParameters, gotDirectoryCreationParameters := e.GetDirectoryCreationParametersObject(&model_analysis_pb.DirectoryCreationParameters_KeyBuilder{})
+			fileCreationParameters, gotFileCreationParameters := e.GetFileCreationParametersObject(&model_analysis_pb.FileCreationParameters_KeyBuilder{})
+			fileReader, gotFileReader := e.GetFileAccessParametersObject(&model_analysis_pb.FileAccessParameters_KeyBuilder{})
+			missingDependencies := !gotDirectoryCreationParameters || !gotFileCreationParameters || !gotFileReader
+
+			// Look up the segment list and the source files.
+			// Only the contents of the segment list are read.
+			// The contents of the source files are merely
+			// referenced.
+			segmentsFileProperties, err := getStarlarkFileProperties(ctx, e, model_core.Nested(output, compose.GetSegments()))
+			if err != nil {
+				if !errors.Is(err, evaluation.ErrMissingDependency) {
+					return PatchedFileRootValue[TMetadata]{}, fmt.Errorf("failed to obtain file properties of segment list: %w", err)
+				}
+				missingDependencies = true
+			}
+			uniqueSources, err := getComposedFileSources(ctx, e, model_core.Nested(output, compose.GetUniqueSources()))
+			if err != nil {
+				if !errors.Is(err, evaluation.ErrMissingDependency) {
+					return PatchedFileRootValue[TMetadata]{}, fmt.Errorf("failed to obtain file properties of sources: %w", err)
+				}
+				missingDependencies = true
+			}
+			if missingDependencies {
+				return PatchedFileRootValue[TMetadata]{}, evaluation.ErrMissingDependency
+			}
+
+			sourceIndices := compose.GetSourceIndices()
+			sources := make([]model_core.Message[model_filesystem_pb.FileContentsView, TReference], 0, sourceIndices.Len())
+			for i, index := range sourceIndices.All() {
+				if int(index) >= len(uniqueSources) {
+					return PatchedFileRootValue[TMetadata]{}, fmt.Errorf("index of source %d is out of range", i)
+				}
+				sources = append(sources, uniqueSources[index])
+			}
+
+			segmentsContentsEntry, err := model_filesystem.NewFileContentsEntry(model_core.Nested(segmentsFileProperties, segmentsFileProperties.Message.GetContents()))
+			if err != nil {
+				return PatchedFileRootValue[TMetadata]{}, fmt.Errorf("invalid contents of segment list: %w", err)
+			}
+			segments, err := model_filesystem.NewSegmentListReader(fileReader.FileOpenRead(ctx, segmentsContentsEntry, 0))
+			if err != nil {
+				return PatchedFileRootValue[TMetadata]{}, err
+			}
+			outputFileContents, err := model_filesystem.CreateComposedFileMerkleTree(
+				ctx,
+				fileCreationParameters,
+				segments,
+				sources,
+				composedFileMerkleTreeCapturer[TReference, TMetadata]{
+					FileMerkleTreeCapturer: model_filesystem.NewSimpleFileMerkleTreeCapturer(e),
+					ExistingObjectCapturer: e,
+				},
+			)
+			if err != nil {
+				return PatchedFileRootValue[TMetadata]{}, fmt.Errorf("failed to compose output file: %w", err)
+			}
+
+			components, err := getPackageOutputDirectoryComponents(model_core.Nested(variant, variant.Message.GetConfigurationReference()), fileLabel.GetCanonicalPackage(), key.Message.GetDirectoryLayout())
+			if err != nil {
+				outputFileContents.Discard()
+				return PatchedFileRootValue[TMetadata]{}, err
+			}
+
+			// Place the output file in a directory structure.
+			var createdDirectory model_filesystem.CreatedDirectory[TMetadata]
+			group, groupCtx := errgroup.WithContext(ctx)
+			group.Go(func() error {
+				return model_filesystem.CreateDirectoryMerkleTree(
+					groupCtx,
+					semaphore.NewWeighted(1),
+					group,
+					directoryCreationParameters,
+					&singleFileDirectory[TMetadata, TMetadata]{
+						components:   append(components, fileLabel.GetTargetName().ToComponents()...),
+						isExecutable: compose.GetIsExecutable(),
+						file:         model_filesystem.NewSimpleCapturableFile(outputFileContents),
+					},
+					model_filesystem.NewSimpleDirectoryMerkleTreeCapturer(e),
+					&createdDirectory,
+				)
+			})
+			if err := group.Wait(); err != nil {
+				return PatchedFileRootValue[TMetadata]{}, err
+			}
+
+			patcher := model_core.NewReferencePatcher[TMetadata]()
+			value := &model_analysis_pb.FileRoot_ValueBuilder{}
+			model_filesystem.SetCreatedDirectoryEntries(&createdDirectory, patcher, value.SetRootDirectory)
+			return model_core.NewPatchedMessage(value, patcher), nil
 		case model_analysis_pb.TargetOutputDefinition_StaticPackageDirectory_case:
 			// Output file was already computed during configuration.
 			// For example by calling ctx.actions.write() or
@@ -1138,3 +1232,107 @@ func (cw *symlinkRecordingComponentWalker[TReference, TMetadata]) OnUp() (path.C
 // FileRootEnvironmentForTesting is used to generate mocks for unit
 // testing BaseComputer.
 type FileRootEnvironmentForTesting FileRootEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
+
+// composedFileMerkleTreeCapturer is used by ComputeFileRootValue() to
+// capture the objects that are created by
+// model_filesystem.CreateComposedFileMerkleTree(), and to reference the
+// objects of the source files.
+type composedFileMerkleTreeCapturer[TReference any, TMetadata model_core.ReferenceMetadata] struct {
+	model_filesystem.FileMerkleTreeCapturer[TMetadata]
+	model_core.ExistingObjectCapturer[TReference, TMetadata]
+}
+
+type getComposedFileSourcesEnvironment[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] interface {
+	getStarlarkFilePropertiesEnvironment[TReference, TMetadata]
+	FilesRootValueGetter[TReference, TMetadata]
+	StarlarkValueEncodersObjectGetter[TReference]
+}
+
+// getComposedFileSources returns the contents of the source files of a
+// file created using ctx.actions.compose(). The root directories of the
+// files are obtained by requesting FilesRoot for each of the parent
+// nodes in the list, so that the output file does not depend on the
+// FileRoot of each source file directly. Composed files may have
+// thousands of source files, and having that many direct dependencies
+// makes it expensive to store the evaluation of the output file.
+func getComposedFileSources[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ctx context.Context, e getComposedFileSourcesEnvironment[TReference, TMetadata], uniqueSources model_core.Message[protorecord.RepeatedMessage[model_starlark_pb.ValueListView], TReference]) ([]model_core.Message[model_filesystem_pb.FileContentsView, TReference], error) {
+	valueReaders, gotValueReaders := getStarlarkValueReaders(e)
+	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
+	missingDependencies := !gotValueReaders || !gotDirectoryReaders
+
+	// Request the root directories of all files.
+	rootDirectories := make([]model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference], uniqueSources.Message.Len())
+	leafFileProperties := make([]model_core.Message[model_filesystem_pb.FilePropertiesView, TReference], uniqueSources.Message.Len())
+	for i, element := range uniqueSources.Message.All() {
+		switch element.WhichLevel() {
+		case model_core_btree_pb.Node_Parent_case:
+			patchedReference := model_core.Patch(e, model_core.Nested(uniqueSources, element.GetParent().GetReference()))
+			filesRoot := e.GetFilesRootValue(
+				model_core.NewPatchedMessage(
+					(&model_analysis_pb.FilesRoot_KeyBuilder{}).
+						SetListReference(patchedReference.Message).
+						SetDirectoryLayout(model_analysis_pb.DirectoryLayout_INPUT_ROOT),
+					patchedReference.Patcher,
+				),
+			)
+			if !filesRoot.IsSet() {
+				missingDependencies = true
+				continue
+			}
+			rootDirectories[i] = model_core.Nested(filesRoot, filesRoot.Message.GetRootDirectory())
+		case model_core_btree_pb.Node_Leaf_case:
+			leaf := element.GetLeaf()
+			if leaf.WhichKind() != model_starlark_pb.Value_File_case {
+				return nil, fmt.Errorf("element at index %d is not a file", i)
+			}
+			fileProperties, err := getStarlarkFileProperties(ctx, e, model_core.Nested(uniqueSources, leaf.GetFile()))
+			if err != nil {
+				if errors.Is(err, evaluation.ErrMissingDependency) {
+					missingDependencies = true
+					continue
+				}
+				return nil, fmt.Errorf("element at index %d: %w", i, err)
+			}
+			leafFileProperties[i] = fileProperties
+		default:
+			return nil, errors.New("invalid list level type")
+		}
+	}
+	if missingDependencies {
+		return nil, evaluation.ErrMissingDependency
+	}
+
+	// Look up the files in the root directories.
+	var sources []model_core.Message[model_filesystem_pb.FileContentsView, TReference]
+	for i, element := range uniqueSources.Message.All() {
+		if element.WhichLevel() == model_core_btree_pb.Node_Leaf_case {
+			sources = append(sources, model_core.Nested(leafFileProperties[i], leafFileProperties[i].Message.GetContents()))
+			continue
+		}
+
+		children, err := model_parser.DereferenceList(
+			ctx,
+			valueReaders.ListView,
+			model_core.Nested(uniqueSources, element.GetParent().GetReference()),
+			/* requireNonEmpty = */ true,
+		)
+		if err != nil {
+			return nil, err
+		}
+		var errIter error
+		for leaf := range btree.AllLeaves(ctx, valueReaders.ListView, children, &errIter) {
+			if leaf.Message.WhichKind() != model_starlark_pb.Value_File_case {
+				return nil, fmt.Errorf("element at index %d is not a file", len(sources))
+			}
+			fileProperties, err := lookUpStarlarkFileInRootDirectory(ctx, directoryReaders, rootDirectories[i], model_core.Nested(leaf, leaf.Message.GetFile()))
+			if err != nil {
+				return nil, fmt.Errorf("file at index %d: %w", len(sources), err)
+			}
+			sources = append(sources, model_core.Nested(fileProperties, fileProperties.Message.GetContents()))
+		}
+		if errIter != nil {
+			return nil, errIter
+		}
+	}
+	return sources, nil
+}

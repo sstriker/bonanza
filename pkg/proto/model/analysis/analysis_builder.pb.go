@@ -4086,7 +4086,7 @@ func (b *TargetActionDefinitionBuilder) Build() protorecord.Built[TargetActionDe
 type TargetOutputDefinitionBuilder struct {
 	oneofSourceBytes   []byte
 	oneofSourcePayload protorecord.Built[[]byte]
-	state              uint8
+	state              uint16
 }
 
 var _ protorecord.PayloadBuilder = (*TargetOutputDefinitionBuilder)(nil)
@@ -4095,7 +4095,7 @@ var _ protorecord.PayloadBuilder = (*TargetOutputDefinitionBuilder)(nil)
 func (b *TargetOutputDefinitionBuilder) SetActionId(value []byte) *TargetOutputDefinitionBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.oneofSourceBytes = value
-	b.state = b.state&^0xf8 | 0x8
+	b.state = b.state&^0x1f8 | 0x8
 	return b
 }
 
@@ -4104,7 +4104,7 @@ func (b *TargetOutputDefinitionBuilder) SetExpandTemplate(value protorecord.Buil
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofSourcePayload = value.Untyped()
-		b.state = b.state&^0xf8 | 0x10
+		b.state = b.state&^0x1f8 | 0x10
 	} else {
 		b.state &^= 0x10
 	}
@@ -4116,7 +4116,7 @@ func (b *TargetOutputDefinitionBuilder) SetStaticPackageDirectory(value protorec
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofSourcePayload = value.Untyped()
-		b.state = b.state&^0xf8 | 0x20
+		b.state = b.state&^0x1f8 | 0x20
 	} else {
 		b.state &^= 0x20
 	}
@@ -4128,7 +4128,7 @@ func (b *TargetOutputDefinitionBuilder) SetSymlink(value protorecord.Built[Targe
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofSourcePayload = value.Untyped()
-		b.state = b.state&^0xf8 | 0x40
+		b.state = b.state&^0x1f8 | 0x40
 	} else {
 		b.state &^= 0x40
 	}
@@ -4140,9 +4140,21 @@ func (b *TargetOutputDefinitionBuilder) SetWrite(value protorecord.Built[TargetO
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofSourcePayload = value.Untyped()
-		b.state = b.state&^0xf8 | 0x80
+		b.state = b.state&^0x1f8 | 0x80
 	} else {
 		b.state &^= 0x80
+	}
+	return b
+}
+
+// SetCompose sets field compose. Providing an unset value clears the field.
+func (b *TargetOutputDefinitionBuilder) SetCompose(value protorecord.Built[TargetOutputDefinition_ComposeView]) *TargetOutputDefinitionBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value.IsSet() {
+		b.oneofSourcePayload = value.Untyped()
+		b.state = b.state&^0x1f8 | 0x100
+	} else {
+		b.state &^= 0x100
 	}
 	return b
 }
@@ -4176,9 +4188,14 @@ func (b *TargetOutputDefinitionBuilder) HasWrite() bool {
 	return b.state&0x80 != 0
 }
 
+// HasCompose returns whether field compose is set.
+func (b *TargetOutputDefinitionBuilder) HasCompose() bool {
+	return b.state&0x100 != 0
+}
+
 // WhichSource returns which member of oneof source is set.
 func (b *TargetOutputDefinitionBuilder) WhichSource() case_TargetOutputDefinition_Source {
-	if members := uint64(b.state & 0xf8); members != 0 {
+	if members := uint64(b.state & 0x1f8); members != 0 {
 		return case_TargetOutputDefinition_Source(bits.TrailingZeros64(members) - 1)
 	}
 	return 0
@@ -4194,7 +4211,7 @@ func (b *TargetOutputDefinitionBuilder) ComputeSize() (uint32, protorecord.Paylo
 		mask |= 0x8
 		payloadsSize += uint64(len(b.oneofSourceBytes))
 	}
-	if members := b.state & 0xf0; members != 0 {
+	if members := b.state & 0x1f0; members != 0 {
 		mask |= uint64(members)
 		payloadsSize += uint64(b.oneofSourcePayload.SizeBytes())
 		flags |= b.oneofSourcePayload.Flags()
@@ -4213,7 +4230,7 @@ func (b *TargetOutputDefinitionBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = len(b.oneofSourceBytes)
 		n++
 	}
-	if members := b.state & 0xf0; members != 0 {
+	if members := b.state & 0x1f0; members != 0 {
 		mask |= uint64(members)
 		sizes[n] = int(b.oneofSourcePayload.SizeBytes())
 		if b.oneofSourcePayload.ContainsLinks() {
@@ -4228,7 +4245,7 @@ func (b *TargetOutputDefinitionBuilder) AppendTo(dst []byte) []byte {
 	if mask&0x8 != 0 {
 		dst = append(dst, b.oneofSourceBytes...)
 	}
-	if mask&0xf0 != 0 {
+	if mask&0x1f0 != 0 {
 		dst = b.oneofSourcePayload.AppendTo(dst)
 	}
 	return dst
@@ -4559,6 +4576,153 @@ func (b *TargetOutputDefinition_SymlinkBuilder) Build() protorecord.Built[Target
 	}
 	b.state |= 0x1
 	return protorecord.BuildPayload[TargetOutputDefinition_SymlinkView](b)
+}
+
+// TargetOutputDefinition_ComposeBuilder constructs message bonanza.model.analysis.TargetOutputDefinition.Compose.
+type TargetOutputDefinition_ComposeBuilder struct {
+	f1    protorecord.Built[starlark.FileView]
+	f2    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[starlark.ValueView, starlark.ValueListSummaryView]]]
+	f4    protorecord.Built[protorecord.RepeatedInt[uint32]]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*TargetOutputDefinition_ComposeBuilder)(nil)
+
+// SetSegments sets field segments. Providing an unset value clears the field.
+func (b *TargetOutputDefinition_ComposeBuilder) SetSegments(value protorecord.Built[starlark.FileView]) *TargetOutputDefinition_ComposeBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetUniqueSources sets repeated field unique_sources. Providing an
+// unset value clears the field.
+func (b *TargetOutputDefinition_ComposeBuilder) SetUniqueSources(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[starlark.ValueView, starlark.ValueListSummaryView]]]) *TargetOutputDefinition_ComposeBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// SetIsExecutable sets field is_executable.
+func (b *TargetOutputDefinition_ComposeBuilder) SetIsExecutable(value bool) *TargetOutputDefinition_ComposeBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x10
+	} else {
+		b.state &^= 0x10
+	}
+	return b
+}
+
+// SetSourceIndices sets repeated field source_indices. Providing an
+// unset value clears the field.
+func (b *TargetOutputDefinition_ComposeBuilder) SetSourceIndices(value protorecord.Built[protorecord.RepeatedInt[uint32]]) *TargetOutputDefinition_ComposeBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
+	return b
+}
+
+// HasSegments returns whether field segments is set.
+func (b *TargetOutputDefinition_ComposeBuilder) HasSegments() bool {
+	return b.f1.IsSet()
+}
+
+// GetIsExecutable returns the value of field is_executable.
+func (b *TargetOutputDefinition_ComposeBuilder) GetIsExecutable() bool {
+	return (b.state&0x10 != 0)
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *TargetOutputDefinition_ComposeBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		elementsSize, _ := b.f2.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f2.Flags()
+	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x10 != 0)))
+	}
+	if b.f4.IsSet() {
+		mask |= 0x20
+		elementsSize, _ := b.f4.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f4.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *TargetOutputDefinition_ComposeBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [4]int
+	var layouts [4]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		size, layout := b.f2.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		sizes[n] = protorecord.SizeBool((b.state&0x10 != 0))
+		n++
+	}
+	if b.f4.IsSet() {
+		mask |= 0x20
+		size, layout := b.f4.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x10 != 0))
+	}
+	if mask&0x20 != 0 {
+		dst = b.f4.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *TargetOutputDefinition_ComposeBuilder) Build() protorecord.Built[TargetOutputDefinition_ComposeView] {
+	if b == nil {
+		return protorecord.Built[TargetOutputDefinition_ComposeView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[TargetOutputDefinition_ComposeView](b)
 }
 
 // TargetOutputDefinition_WriteBuilder constructs message bonanza.model.analysis.TargetOutputDefinition.Write.

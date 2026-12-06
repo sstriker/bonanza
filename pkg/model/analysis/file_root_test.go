@@ -1458,6 +1458,142 @@ func TestFileRoot(t *testing.T) {
 		})
 	})
 
+	t.Run("Compose", func(t *testing.T) {
+		// TODO: Test error cases.
+
+		// sourceFileRoot returns the FileRoot value of a source
+		// file in @@myrepo+ containing a single chunk.
+		sourceFileRoot := func(name string, data []byte) func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.FileRoot_ValueBuilder {
+			return func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.FileRoot_ValueBuilder {
+				return setTestMessages(&model_analysis_pb.FileRoot_ValueBuilder{}, singleChildDirectoryContents(
+					"external",
+					singleChildDirectoryContents(
+						"myrepo+",
+						newTestDirectory(&testLeaves{
+							Files: []*testFileNode{
+								{
+									Name: name,
+									Properties: (&model_filesystem_pb.FilePropertiesBuilder{}).
+										SetContents((&model_filesystem_pb.FileContentsBuilder{}).SetLeaf((&model_filesystem_pb.FilePartBuilder{}).SetChunkReference(attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
+											return (&wellknown.BytesValueBuilder{}).SetValue(data)
+										})).Build()).SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).SetTotalSizeBytes(uint64(len(data))).Build()).Build()).Build()),
+								},
+							},
+						}),
+					),
+				), (*model_analysis_pb.FileRoot_ValueBuilder).SetRootDirectory)
+			}
+		}
+
+		t.Run("Success", func(t *testing.T) {
+			// Simulate the computation of the output of:
+			//
+			//     output = ctx.actions.declare_file("output")
+			//     ctx.actions.compose(
+			//         output = output,
+			//         segments = File("@@myrepo+//:segments"),
+			//         sources = [
+			//             File("@@myrepo+//:a"),
+			//             File("@@myrepo+//:b"),
+			//             File("@@myrepo+//:a"),
+			//         ],
+			//         is_executable = True,
+			//     )
+			//
+			// The segment list consists of a single slice
+			// covering the entirety of the third source.
+			// The output file should thus be identical to
+			// the first source.
+			e := NewMockFileRootEnvironmentForTesting(ctrl)
+			bct.expectCaptureExistingObject(e).AnyTimes()
+			bct.expectGetDirectoryCreationParametersObject(t, e)
+			bct.expectGetDirectoryAccessParametersObject(t, e).AnyTimes()
+			bct.expectGetFileCreationParametersObject(t, e)
+			bct.expectGetFileAccessParametersObject(t, e)
+			e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+			e.EXPECT().GetTargetOutputValue(
+				eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.TargetOutput_KeyBuilder {
+					return (&model_analysis_pb.TargetOutput_KeyBuilder{}).
+						SetLabel("@@myrepo+//:link").
+						SetVariant((&model_starlark_pb.TargetVariantBuilder{}).
+							SetConfigurationReference(attachObject(patcher, exampleConfiguration).Build()).Build()).
+						SetPackageRelativePath("output")
+				}),
+			).Return(testMessageBuilderView[model_analysis_pb.TargetOutput_ValueView](newMessage(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.TargetOutput_ValueBuilder {
+				sourceLeaf := func(label string) *model_starlark_pb.ValueListBuilder {
+					return (&model_starlark_pb.ValueListBuilder{}).
+						SetLeaf((&model_starlark_pb.ValueBuilder{}).
+							SetFile((&model_starlark_pb.FileBuilder{}).
+								SetLabel(label).Build()).Build())
+				}
+				return (&model_analysis_pb.TargetOutput_ValueBuilder{}).
+					SetDefinition((&model_analysis_pb.TargetOutputDefinitionBuilder{}).
+						SetCompose((&model_analysis_pb.TargetOutputDefinition_ComposeBuilder{}).
+							SetSegments((&model_starlark_pb.FileBuilder{}).
+								SetLabel("@@myrepo+//:segments").Build()).
+							SetUniqueSources(protorecord.BuildRepeatedMessage(
+								sourceLeaf("@@myrepo+//:a").Build(),
+								sourceLeaf("@@myrepo+//:b").Build(),
+							)).
+							SetIsExecutable(true).
+							SetSourceIndices(protorecord.BuildRepeatedInt[uint32](0, 1, 0)).Build()).Build())
+			})))
+			for name, data := range map[string][]byte{
+				// Magic, version 1, total size 6, 3
+				// inputs, 1 segment: slice of input 2
+				// at offset 0 with size 6.
+				"segments": {'R', 'L', 'S', 'G', 1, 0, 6, 3, 1, 0, 2, 0, 6},
+				"a":        []byte("Albert"),
+				"b":        []byte("Einstein"),
+			} {
+				e.EXPECT().GetFileRootValue(
+					eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.FileRoot_KeyBuilder {
+						return (&model_analysis_pb.FileRoot_KeyBuilder{}).
+							SetDirectoryLayout(model_analysis_pb.DirectoryLayout_INPUT_ROOT).
+							SetFile((&model_starlark_pb.FileBuilder{}).
+								SetLabel("@@myrepo+//:" + name).Build())
+					}),
+				).Return(newBuilderView[model_analysis_pb.FileRoot_ValueView](sourceFileRoot(name, data)))
+			}
+			bct.expectCaptureCreatedObject(e).AnyTimes()
+
+			fileRoot, err := bct.computer.ComputeFileRootValue(
+				ctx,
+				testMessageBuilderView[model_analysis_pb.FileRoot_KeyView](newMessage(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.FileRoot_KeyBuilder {
+					return (&model_analysis_pb.FileRoot_KeyBuilder{}).
+						SetDirectoryLayout(model_analysis_pb.DirectoryLayout_RUNFILES).
+						SetFile((&model_starlark_pb.FileBuilder{}).
+							SetLabel("@@myrepo+//:output").
+							SetOwner((&model_starlark_pb.File_OwnerBuilder{}).
+								SetVariant((&model_starlark_pb.TargetVariantBuilder{}).
+									SetConfigurationReference(attachObject(patcher, exampleConfiguration).Build()).Build()).
+								SetTargetName("link").
+								SetType(model_starlark_pb.File_Owner_FILE).Build()).Build())
+				})),
+				e,
+			)
+			require.NoError(t, err)
+			requireEqualPatchedBuilders(t, func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.FileRoot_ValueBuilder {
+				return setTestMessages(&model_analysis_pb.FileRoot_ValueBuilder{}, singleChildDirectoryContents(
+					"myrepo+",
+					newTestDirectory(&testLeaves{
+						Files: []*testFileNode{
+							{
+								Name: "output",
+								Properties: (&model_filesystem_pb.FilePropertiesBuilder{}).
+									SetContents((&model_filesystem_pb.FileContentsBuilder{}).SetLeaf((&model_filesystem_pb.FilePartBuilder{}).SetChunkReference(attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
+										return (&wellknown.BytesValueBuilder{}).SetValue([]byte("Albert"))
+									})).Build()).SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).SetTotalSizeBytes(6).Build()).Build()).Build()).
+									SetIsExecutable(true),
+							},
+						},
+					}),
+				), (*model_analysis_pb.FileRoot_ValueBuilder).SetRootDirectory)
+			}, fileRoot)
+			fileRoot.Discard()
+		})
+	})
+
 	t.Run("StaticPackageDirectory", func(t *testing.T) {
 		// TODO: Test error cases.
 
