@@ -887,7 +887,7 @@ func (b *FilePartBuilder) SetChunkReference(value protorecord.Built[core.Decodab
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofKindPayload = value.Untyped()
-		b.state = b.state&^0xc | 0x4
+		b.state = b.state&^0x2c | 0x4
 	} else {
 		b.state &^= 0x4
 	}
@@ -899,9 +899,21 @@ func (b *FilePartBuilder) SetHole(value protorecord.Built[wellknown.EmptyView]) 
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofKindPayload = value.Untyped()
-		b.state = b.state&^0xc | 0x8
+		b.state = b.state&^0x2c | 0x8
 	} else {
 		b.state &^= 0x8
+	}
+	return b
+}
+
+// SetSlice sets field slice. Providing an unset value clears the field.
+func (b *FilePartBuilder) SetSlice(value protorecord.Built[FilePart_SliceView]) *FilePartBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value.IsSet() {
+		b.oneofKindPayload = value.Untyped()
+		b.state = b.state&^0x2c | 0x20
+	} else {
+		b.state &^= 0x20
 	}
 	return b
 }
@@ -923,6 +935,11 @@ func (b *FilePartBuilder) HasHole() bool {
 	return b.state&0x8 != 0
 }
 
+// HasSlice returns whether field slice is set.
+func (b *FilePartBuilder) HasSlice() bool {
+	return b.state&0x20 != 0
+}
+
 // HasStats returns whether field stats is set.
 func (b *FilePartBuilder) HasStats() bool {
 	return b.f3.IsSet()
@@ -930,7 +947,7 @@ func (b *FilePartBuilder) HasStats() bool {
 
 // WhichKind returns which member of oneof kind is set.
 func (b *FilePartBuilder) WhichKind() case_FilePart_Kind {
-	if members := uint64(b.state & 0xc); members != 0 {
+	if members := uint64(b.state & 0x2c); members != 0 {
 		return case_FilePart_Kind(bits.TrailingZeros64(members) - 1)
 	}
 	return 0
@@ -942,7 +959,7 @@ func (b *FilePartBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 	var mask uint64
 	var payloadsSize uint64
 	var flags protorecord.PayloadFlags
-	if members := b.state & 0xc; members != 0 {
+	if members := b.state & 0x2c; members != 0 {
 		mask |= uint64(members)
 		payloadsSize += uint64(b.oneofKindPayload.SizeBytes())
 		flags |= b.oneofKindPayload.Flags()
@@ -977,6 +994,14 @@ func (b *FilePartBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if b.state&0x20 != 0 {
+		mask |= 0x20
+		sizes[n] = int(b.oneofKindPayload.SizeBytes())
+		if b.oneofKindPayload.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -986,6 +1011,9 @@ func (b *FilePartBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x10 != 0 {
 		dst = b.f3.AppendTo(dst)
+	}
+	if mask&0x20 != 0 {
+		dst = b.oneofKindPayload.AppendTo(dst)
 	}
 	return dst
 }
@@ -1001,6 +1029,127 @@ func (b *FilePartBuilder) Build() protorecord.Built[FilePartView] {
 	}
 	b.state |= 0x1
 	return protorecord.BuildPayload[FilePartView](b)
+}
+
+// FilePart_SliceBuilder constructs message bonanza.model.filesystem.FilePart.Slice.
+type FilePart_SliceBuilder struct {
+	f1    protorecord.Built[btree.NodeView[FilePartView, FileSummaryView]]
+	f2    uint64
+	f3    []byte
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*FilePart_SliceBuilder)(nil)
+
+// SetSource sets field source. Providing an unset value clears the field.
+func (b *FilePart_SliceBuilder) SetSource(value protorecord.Built[btree.NodeView[FilePartView, FileSummaryView]]) *FilePart_SliceBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetOffsetBytes sets field offset_bytes.
+func (b *FilePart_SliceBuilder) SetOffsetBytes(value uint64) *FilePart_SliceBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// SetSuffix sets field suffix.
+func (b *FilePart_SliceBuilder) SetSuffix(value []byte) *FilePart_SliceBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	return b
+}
+
+// HasSource returns whether field source is set.
+func (b *FilePart_SliceBuilder) HasSource() bool {
+	return b.f1.IsSet()
+}
+
+// GetOffsetBytes returns the value of field offset_bytes.
+func (b *FilePart_SliceBuilder) GetOffsetBytes() uint64 {
+	return b.f2
+}
+
+// GetSuffix returns the value of field suffix.
+func (b *FilePart_SliceBuilder) GetSuffix() []byte {
+	return b.f3
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *FilePart_SliceBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	if !(b.f2 == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f2)))
+	}
+	if !(len(b.f3) == 0) {
+		mask |= 0x10
+		payloadsSize += uint64(len(b.f3))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *FilePart_SliceBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if !(b.f2 == 0) {
+		mask |= 0x8
+		sizes[n] = protorecord.SizeUint(uint64(b.f2))
+		n++
+	}
+	if !(len(b.f3) == 0) {
+		mask |= 0x10
+		sizes[n] = len(b.f3)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f2))
+	}
+	if mask&0x10 != 0 {
+		dst = append(dst, b.f3...)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *FilePart_SliceBuilder) Build() protorecord.Built[FilePart_SliceView] {
+	if b == nil {
+		return protorecord.Built[FilePart_SliceView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[FilePart_SliceView](b)
 }
 
 // FileSummaryBuilder constructs message bonanza.model.filesystem.FileSummary.

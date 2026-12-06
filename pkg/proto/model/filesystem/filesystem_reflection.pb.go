@@ -14,11 +14,11 @@ import (
 )
 
 const rawFilesystemFileDescriptor = "" +
-	"\x16`\x1b\x1c\x00\xa8\x00\x16\x01\x9e\x01R\x02\x1a\x03j\x04\xfa\x06\x98\a\xca\bL\t\x1a\n\xac\nr\vP\f" +
+	"\x16$\x1d\x1e\x00\xa8\x00\x16\x01\x9e\x01R\x02\x1a\x03j\x04\xfa\x06\x98\a\xee\b\xa8\t*\n\xf8\n\x8a\vP\f.\r" +
 	"\f\x9e\x00bonanza.model.filesystem.FileProperties\x02." +
 	"\xdc\b $(.contents\x01\r\x03\x02\x04" +
 	"\b\b" +
-	"\b\t" +
+	"\b\n" +
 	"\x1c04isExecutable\x02\x01" +
 	"\f\xa8bonanza.model.filesystem.SymlinkProperties" +
 	"\x1c\x18\x1ctarget\x01\n" +
@@ -52,11 +52,18 @@ const rawFilesystemFileDescriptor = "" +
 	"\f\xaa\x00bonanza.model.filesystem.FileContentsStats\x02&" +
 	"\x1c8<totalSizeBytes\x01\a" +
 	"\x1c $utf8Stat\x02\a" +
-	"\f\x86\x00bonanza.model.filesystem.FilePart\x04\xb4\xca" +
+	"\f\x86\x00bonanza.model.filesystem.FilePart\x06\x00\xb4\x00\xca\x00\xe4\x00" +
 	"\xdc\x038\x00<\x00@\x00D\x00H\x00chunkReference\x01\r\x04\x01" +
 	"\fxbonanza.model.core.object_type\f<google.protobuf\x04BytesValue" +
 	"\\\x10\x14\x18hole\x02\r\x06" +
+	"\x9c\x01\x14\x18\x1cslice\x04\r\t" +
 	"\x9c\x01\x14\x18\x1cstats\x03\r\a" +
+	"\f\x9e\x00bonanza.model.filesystem.FilePart.Slice\x04*J" +
+	"\xdc\b\x18\x1c &source\x01\r\x03\x02\x04" +
+	"\b\b" +
+	"\b\n" +
+	"\x1c,0offsetBytes\x02\a" +
+	"\x1c\x18\x1csuffix\x03\v" +
 	"\f\x92\x00bonanza.model.filesystem.FileSummary\x02\x1a" +
 	"\x9c\x01\x14\x18\x1cstats\x01\r\a" +
 	"\x1c\x18\x1csparse\x02\x01" +
@@ -64,17 +71,17 @@ const rawFilesystemFileDescriptor = "" +
 	"\x1c8<contentsInline\x01\v" +
 	"\xdc\b@DHNcontentsExternal\x02\r\x03\x02\x04" +
 	"\b\b" +
-	"\b\t" +
+	"\b\n" +
 	"\f\xc8\x00bonanza.model.filesystem.DirectoryAccessParameters" +
 	"\xfc\x01 $(,0encoders\x01\r\x01\x05\x02" +
 	"\f\xd2\x00bonanza.model.filesystem.DirectoryCreationParameters\x02\x1c" +
-	"\x9c\x01\x18\x1c access\x01\r\v" +
+	"\x9c\x01\x18\x1c access\x01\r\f" +
 	"\\TX\\directoriesParameters\x02\r\x02" +
 	"\f\xb6\x00bonanza.model.filesystem.FileAccessParameters\x022" +
 	"\xfc\x0148<@DchunkEncoders\x01\r\x01\x05\x02" +
 	"\xfc\x01`dhlpfileContentsListEncoders\x02\r\x01\x05\x02" +
 	"\f\xbe\x00bonanza.model.filesystem.FileCreationParameters\x06\x1cHv" +
-	"\x9c\x01\x18\x1c access\x01\r\r" +
+	"\x9c\x01\x18\x1c access\x01\r\x0e" +
 	"\\<@DchunkParameters\x02\r\x02" +
 	"\x1cHLchunkGearTableSeed\x03\v" +
 	"\\hlpfileContentsListParameters\x04\r\x02bonanza.model.filesystem"
