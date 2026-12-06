@@ -19,7 +19,13 @@ Follow this reasoning before opening or updating an upstream PR. Each point come
   - Use `btree.Find()` on B-trees, adding a first-key summary if one is missing, even when that changes a storage format.
   - Don't settle for a linear scan with a TODO when a lookup by key is common (#35).
   - Document ordering guarantees in the `.proto` or `.pr` file.
-  - Store a list as the type the rest of the system already uses for it, built with a B-tree builder, even in `BuildSpecification`. In #49, `--repo_env` became an `EnvironmentVariableList` that commands embed as is, instead of a plain repeated field that each consumer converted.
+- **Store lists as B-trees, the way the rest of the system does** (#49).
+  - Use the type that already exists for the data, even in `BuildSpecification`. Inconsistent representations of the same list are what Ed objects to. In #49, `--repo_env` became an `EnvironmentVariableList` that commands embed as is, instead of a plain repeated field that each consumer converted.
+  - Build: `btree.NewBuilder(ctx, btree.Options{Capturer, Encoder, ChunkingParameters}, summarizer)`, `PushLeaf()` in sorted order (it takes ownership), then `FinalizeList()`, and embed the result with `btree.BuildAll(list.Merge(patcher))`. In the analysis package, `newActionBTreeOptions()` gives the options for lists that end up in commands.
+  - Encode the objects with the encoders of whoever reads them: action encoders for anything a worker reads (commands and what they embed), analysis encoders for analysis values.
+  - Summarizer: `btree.NoSummarizer` only for lists that are always read in full. If lookups by key are needed, add a first-key summary and use `btree.Find()` (see above).
+  - Read with `btree.AllLeaves(ctx, reader, root, &errIter)` and check `errIter` after the loop. Readers live in `ActionReaders` (action_encoders.go) and `Readers` (analysis_encoders.go); add one there if the list type has none.
+  - To pass a list on, embed it with `model_core.Patch(e, model_core.Nested(m, m.Message.GetList()))`. Don't decode it and build a new one.
 - **Call the primitive directly.**
   - Don't wrap a single library call (`btree.Find()`, `sort.Find()`, `spill.GetList()`) in a helper method or type just to give it a nicer name. Write the call at the place that needs it, so the reader sees the data structure being used.
   - Factor code out only when several callers share it, or when it carries an invariant (see above). In #35, Ed asked for `getenv()` to call `btree.Find()` itself instead of going through a `lookup()` method that had no other caller.
