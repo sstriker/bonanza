@@ -1,6 +1,8 @@
 # Working on this fork
 
-This is a fork of buildbarn/bonanza. Changes go upstream as small PRs, each on its own branch cut from `upstream/main`. Never include this file in a PR to upstream.
+This is a fork of buildbarn/bonanza (now bonanzabuild/bonanza). Changes go upstream as small PRs, each on its own branch cut from `upstream/main`. Never include this file in a PR to upstream.
+
+We have maintain access to bonanzabuild/bonanza, but never merge, approve or land our own PRs: Ed lands them. Use the access to read CI results and PR state. PR branches stay on the fork.
 
 ## How upstream reviews (learned from Ed Schouten's reviews)
 
