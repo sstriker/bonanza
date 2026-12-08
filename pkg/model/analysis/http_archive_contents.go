@@ -25,7 +25,8 @@ func (*baseComputer[TReference, TMetadata]) ComputeHTTPArchiveContentsValue(ctx 
 		model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_analysis_pb.ArchiveContents_KeyBuilder {
 			return (&model_analysis_pb.ArchiveContents_KeyBuilder{}).
 				SetArchive(model_core.Patch(e, model_core.Nested(httpFileContentsValue, exists.GetContents())).Merge(patcher)).
-				SetFormat(key.GetFormat())
+				SetFormat(key.GetFormat()).
+				SetRenameFiles(protorecord.NewEmbedded(key.GetRenameFiles(), noReferences))
 		}),
 	)
 	if !archiveContentsValue.IsSet() {

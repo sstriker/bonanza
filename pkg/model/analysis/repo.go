@@ -1953,8 +1953,6 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doDownloadAndExtrac
 	var auth map[string]map[string]string
 	var headers map[string]string
 	integrity := ""
-	// TODO: Respect rename_files. This requires adding it to
-	// ArchiveContents.Key.
 	var renameFiles map[string]string
 	if err := eval.UnpackArgs(
 		thread, b.Name(), args,
@@ -2002,7 +2000,8 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doDownloadAndExtrac
 				SetIntegrity(integrityMessage.Build()).
 				SetUrls(protorecord.BuildRepeatedString(urls...)).Build()).
 			SetAllowFail(allowFail).Build()).
-		SetFormat(archiveFormat))
+		SetFormat(archiveFormat).
+		SetRenameFiles(newArchiveRenamedFiles(renameFiles)))
 	if !archiveContentsValue.IsSet() {
 		return nil, evaluation.ErrMissingDependency
 	}
@@ -2411,8 +2410,6 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExtract(thread *e
 	var archive *model_starlark.BarePath
 	output := mrc.defaultWorkingDirectoryPath
 	var stripPrefix path.Parser = &path.EmptyBuilder
-	// TODO: Respect rename_files. This requires adding it to
-	// ArchiveContents.Key.
 	var renameFiles map[string]string
 	typeStr := ""
 	watchArchive := "auto"
@@ -2472,7 +2469,8 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExtract(thread *e
 		model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_analysis_pb.ArchiveContents_KeyBuilder {
 			return (&model_analysis_pb.ArchiveContents_KeyBuilder{}).
 				SetArchive(archiveContents.Merge(patcher)).
-				SetFormat(archiveFormat)
+				SetFormat(archiveFormat).
+				SetRenameFiles(newArchiveRenamedFiles(renameFiles))
 		}),
 	)
 	if !archiveContentsValue.IsSet() {
@@ -2504,6 +2502,23 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExtract(thread *e
 		return nil, fmt.Errorf("failed to extract %#v into %#v: %w", archive.GetUNIXString(), output.GetUNIXString(), err)
 	}
 	return eval.None, nil
+}
+
+// newArchiveRenamedFiles converts the rename_files argument of
+// repository_ctx.download_and_extract() and repository_ctx.extract()
+// to a list of renamed files, sorted by the path in the archive.
+func newArchiveRenamedFiles(renameFiles map[string]string) protorecord.Built[protorecord.RepeatedMessage[model_analysis_pb.ArchiveContents_Key_RenamedFileView]] {
+	renamedFiles := make([]protorecord.Built[model_analysis_pb.ArchiveContents_Key_RenamedFileView], 0, len(renameFiles))
+	for _, from := range slices.Sorted(maps.Keys(renameFiles)) {
+		renamedFiles = append(
+			renamedFiles,
+			(&model_analysis_pb.ArchiveContents_Key_RenamedFileBuilder{}).
+				SetFrom(from).
+				SetTo(renameFiles[from]).
+				Build(),
+		)
+	}
+	return protorecord.BuildRepeatedMessage(renamedFiles...)
 }
 
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doFile(thread *eval.Thread, b *eval.Builtin, args eval.Args) (eval.Value, error) {
