@@ -192,6 +192,7 @@ go_test(
         "base_computer_test.go",
         "builder_helpers_internal_test.go",
         "change_tracking_directory_internal_test.go",
+        "change_tracking_directory_normalizing_path_resolver_internal_test.go",
         "configured_label_attr_internal_test.go",
         "configured_rule_target_aspects_internal_test.go",
         "configured_rule_target_internal_test.go",
