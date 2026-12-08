@@ -125,7 +125,7 @@ type archiveContentsResult struct {
 
 // computeArchiveContents calls ComputeArchiveContentsValue() for the
 // provided archive.
-func (bct *baseComputerTester) computeArchiveContents(ctx context.Context, t *testing.T, ctrl *gomock.Controller, format model_analysis_pb.ArchiveContents_Key_Format, archive []byte) archiveContentsResult {
+func (bct *baseComputerTester) computeArchiveContents(ctx context.Context, t *testing.T, ctrl *gomock.Controller, format model_analysis_pb.ArchiveContents_Key_Format, archive []byte, renamedFiles ...protorecord.Built[model_analysis_pb.ArchiveContents_Key_RenamedFileView]) archiveContentsResult {
 	capturer := createdObjectTreeCapturer{}
 	fileCreationParameters := bct.newFileCreationParameters()
 	archiveContents, err := model_filesystem.CreateFileMerkleTree(
@@ -167,7 +167,8 @@ func (bct *baseComputerTester) computeArchiveContents(ctx context.Context, t *te
 		ctx,
 		testMessageBuilderView[model_analysis_pb.ArchiveContents_KeyView](model_core.Nested(archiveContentsMessage, (&model_analysis_pb.ArchiveContents_KeyBuilder{}).
 			SetArchive(protorecordtest.EmbedWithSameLinks(archiveContentsMessage.Message)).
-			SetFormat(format))),
+			SetFormat(format).
+			SetRenameFiles(protorecord.BuildRepeatedMessage(renamedFiles...)))),
 		e,
 	)
 	return result
@@ -412,6 +413,24 @@ func TestArchiveContents(t *testing.T) {
 			"implicit/":                "directory",
 			"implicit/nested/":         "directory",
 			"implicit/nested/file.txt": "executable:Nested",
+		}, bct.readArchiveContents(ctx, t, result.value))
+	})
+
+	t.Run("RenameFiles", func(t *testing.T) {
+		archive := newTestTarball(t, newGzipCompressor, []testArchiveEntry{
+			{name: "a/File.txt", typeflag: tar.TypeReg, body: "Upper"},
+			{name: "a/file.txt", typeflag: tar.TypeReg, body: "Lower"},
+		})
+		result := bct.computeArchiveContents(
+			ctx, t, ctrl, model_analysis_pb.ArchiveContents_Key_TAR_GZ, archive,
+			(&model_analysis_pb.ArchiveContents_Key_RenamedFileBuilder{}).SetFrom("a/File.txt").SetTo("b/upper.txt").Build(),
+		)
+		require.NoError(t, result.err)
+		require.Equal(t, map[string]string{
+			"a/":          "directory",
+			"a/file.txt":  "file:Lower",
+			"b/":          "directory",
+			"b/upper.txt": "file:Upper",
 		}, bct.readArchiveContents(ctx, t, result.value))
 	})
 
