@@ -8,7 +8,6 @@ import (
 	model_core "bonanza.build/pkg/model/core"
 
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
-	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
 )
 
@@ -46,13 +45,7 @@ func TestFileAndDependenciesCopierDanglingSymlinks(t *testing.T) {
 		copier.allowDanglingSymlinks = allowDanglingSymlinks
 		var rootDirectory testChangeTrackingDirectory
 		err := copier.copyFileAndDependencies(
-			&changeTrackingDirectoryFileAndDependenciesCopierSource[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{
-				changeTrackingDirectorySymlinkFollowingResolver: changeTrackingDirectorySymlinkFollowingResolver[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{
-					loadOptions: loadOptions,
-					stack:       util.NewNonEmptyStack(newExternalDirectory()),
-				},
-			},
-			util.NewNonEmptyStack(&rootDirectory),
+			copier.newResolver(newExternalDirectory(), &rootDirectory),
 			path.UNIXFormat.NewParser("x"),
 			/* fileType = */ nil,
 		)

@@ -11,6 +11,7 @@ import (
 	model_parser "bonanza.build/pkg/model/parser"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
+	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 	"github.com/buildbarn/bb-storage/pkg/util"
@@ -283,4 +284,51 @@ func newStoredDirectoryResolverNode[TReference any](
 			symlinkTarget: path.UNIXFormat.NewParser(node.Message.GetSymlink().GetTarget()),
 		}
 	}
+}
+
+// changeTrackingDirectoryResolverBackend is an implementation of
+// symlinkFollowingResolverBackend that looks up nodes in in-memory
+// directory hierarchies that track changes.
+type changeTrackingDirectoryResolverBackend[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	loadOptions *changeTrackingDirectoryLoadOptions[TReference]
+}
+
+// newChangeTrackingDirectoryResolver creates a symlinkFollowingResolver
+// that resolves paths within an in-memory directory hierarchy that
+// tracks changes.
+func newChangeTrackingDirectoryResolver[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	loadOptions *changeTrackingDirectoryLoadOptions[TReference],
+	rootDirectory *changeTrackingDirectory[TReference, TMetadata],
+) *symlinkFollowingResolver[*changeTrackingDirectory[TReference, TMetadata], *changeTrackingFile[TReference, TMetadata]] {
+	return newSymlinkFollowingResolver[*changeTrackingDirectory[TReference, TMetadata], *changeTrackingFile[TReference, TMetadata]](
+		&changeTrackingDirectoryResolverBackend[TReference, TMetadata]{
+			loadOptions: loadOptions,
+		},
+		rootDirectory,
+	)
+}
+
+func (b *changeTrackingDirectoryResolverBackend[TReference, TMetadata]) lookupNode(d *changeTrackingDirectory[TReference, TMetadata], name path.Component) (symlinkFollowingResolverNode[*changeTrackingDirectory[TReference, TMetadata], *changeTrackingFile[TReference, TMetadata]], bool, error) {
+	if err := d.maybeLoadContents(b.loadOptions); err != nil {
+		return symlinkFollowingResolverNode[*changeTrackingDirectory[TReference, TMetadata], *changeTrackingFile[TReference, TMetadata]]{}, false, err
+	}
+	if dChild, ok := d.directories[name]; ok {
+		return symlinkFollowingResolverNode[*changeTrackingDirectory[TReference, TMetadata], *changeTrackingFile[TReference, TMetadata]]{
+			kind:      symlinkFollowingResolverNodeKindDirectory,
+			directory: dChild,
+		}, true, nil
+	}
+	if f, ok := d.files[name]; ok {
+		return symlinkFollowingResolverNode[*changeTrackingDirectory[TReference, TMetadata], *changeTrackingFile[TReference, TMetadata]]{
+			kind: symlinkFollowingResolverNodeKindFile,
+			file: f,
+		}, true, nil
+	}
+	if target, ok := d.symlinks[name]; ok {
+		return symlinkFollowingResolverNode[*changeTrackingDirectory[TReference, TMetadata], *changeTrackingFile[TReference, TMetadata]]{
+			kind:          symlinkFollowingResolverNodeKindSymlink,
+			symlinkTarget: target,
+		}, true, nil
+	}
+	return symlinkFollowingResolverNode[*changeTrackingDirectory[TReference, TMetadata], *changeTrackingFile[TReference, TMetadata]]{}, false, nil
 }

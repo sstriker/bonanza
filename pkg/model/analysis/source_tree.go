@@ -210,13 +210,7 @@ func copySourceTreePath[TReference object.BasicReference, TMetadata model_core.R
 	copier.allowDanglingSymlinks = true
 	reposRootDirectory := &changeTrackingDirectory[TReference, TMetadata]{}
 	if err := copier.copyFileAndDependencies(
-		&changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]{
-			changeTrackingDirectorySymlinkFollowingResolver: changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]{
-				loadOptions: loadOptions,
-				stack:       util.NewNonEmptyStack(sourceRootDirectory),
-			},
-		},
-		util.NewNonEmptyStack(reposRootDirectory),
+		copier.newResolver(sourceRootDirectory, reposRootDirectory),
 		path.UNIXFormat.NewParser(keyPath),
 		/* fileType = */ nil,
 	); err != nil {
@@ -343,23 +337,17 @@ func changeTrackingDirectoryChildIsSymlink[TReference object.BasicReference, TMe
 	directoryPath string,
 	name path.Component,
 ) (bool, error) {
-	resolver := changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]{
-		loadOptions: loadOptions,
-		stack:       util.NewNonEmptyStack(rootDirectory),
-	}
-	if err := path.Resolve(
-		path.UNIXFormat.NewParser(directoryPath),
-		path.NewLoopDetectingScopeWalker(path.NewRelativeScopeWalker(&resolver)),
-	); err != nil {
+	resolver := newChangeTrackingDirectoryResolver(loadOptions, rootDirectory)
+	if err := resolver.resolve(path.UNIXFormat.NewParser(directoryPath)); err != nil {
 		if isDanglingSymlinkError(err) {
 			return false, nil
 		}
 		return false, err
 	}
-	if resolver.file != nil {
+	if _, isFile := resolver.getFile(); isFile {
 		return false, nil
 	}
-	d := resolver.stack.Peek()
+	d := resolver.getCurrentDirectory()
 	if err := d.maybeLoadContents(loadOptions); err != nil {
 		return false, err
 	}
@@ -998,13 +986,7 @@ func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, can
 	copier.allowDanglingSymlinks = true
 	var reposRootDirectory changeTrackingDirectory[TReference, TMetadata]
 	if err := copier.copyFileAndDependencies(
-		&changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]{
-			changeTrackingDirectorySymlinkFollowingResolver: changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]{
-				loadOptions: mrc.directoryLoadOptions,
-				stack:       util.NewNonEmptyStack(mrc.inputRootDirectory.directories[model_starlark.ComponentExternal]),
-			},
-		},
-		util.NewNonEmptyStack(&reposRootDirectory),
+		copier.newResolver(mrc.inputRootDirectory.directories[model_starlark.ComponentExternal], &reposRootDirectory),
 		path.UNIXFormat.NewParser(canonicalRepo.String()),
 		/* fileType = */ nil,
 	); err != nil {

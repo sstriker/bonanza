@@ -25,7 +25,6 @@ import (
 
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
-	"github.com/buildbarn/bb-storage/pkg/util"
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/semaphore"
@@ -97,93 +96,20 @@ func fileGetPathInDirectoryLayout[TReference object.BasicReference](f model_core
 	}
 }
 
-type changeTrackingDirectorySymlinkFollowingResolver[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
-	loadOptions *changeTrackingDirectoryLoadOptions[TReference]
-
-	stack util.NonEmptyStack[*changeTrackingDirectory[TReference, TMetadata]]
-	file  *changeTrackingFile[TReference, TMetadata]
+// fileAndDependenciesCopierDirectory is a pair of directories that is
+// tracked by fileAndDependenciesCopier: a directory in the source
+// hierarchy, and the corresponding directory in the hierarchy that is
+// being constructed.
+type fileAndDependenciesCopierDirectory[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	source *changeTrackingDirectory[TReference, TMetadata]
+	target *changeTrackingDirectory[TReference, TMetadata]
 }
 
-func (r *changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]) OnAbsolute() (path.ComponentWalker, error) {
-	r.stack.PopAll()
-	return r, nil
-}
-
-func (r *changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]) OnRelative() (path.ComponentWalker, error) {
-	return r, nil
-}
-
-func (changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]) OnDriveLetter(driveLetter rune) (path.ComponentWalker, error) {
-	return nil, errors.New("drive letters are not supported")
-}
-
-func (r *changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]) OnDirectory(name path.Component) (path.GotDirectoryOrSymlink, error) {
-	d := r.stack.Peek()
-	if err := d.maybeLoadContents(r.loadOptions); err != nil {
-		return nil, err
-	}
-
-	if dChild, ok := d.directories[name]; ok {
-		r.stack.Push(dChild)
-		return path.GotDirectory{
-			Child:        r,
-			IsReversible: true,
-		}, nil
-	}
-	if _, ok := d.files[name]; ok {
-		return nil, errSymlinkFollowingResolverNotADirectory
-	}
-	if target, ok := d.symlinks[name]; ok {
-		return path.GotSymlink{
-			Parent: path.NewRelativeScopeWalker(r),
-			Target: target,
-		}, nil
-	}
-	return nil, errSymlinkFollowingResolverFileNotFound
-}
-
-func (r *changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]) OnTerminal(name path.Component) (*path.GotSymlink, error) {
-	d := r.stack.Peek()
-	if err := d.maybeLoadContents(r.loadOptions); err != nil {
-		return nil, err
-	}
-
-	if dChild, ok := d.directories[name]; ok {
-		r.stack.Push(dChild)
-		return nil, nil
-	}
-	if f, ok := d.files[name]; ok {
-		r.file = f
-		return nil, nil
-	}
-	if target, ok := d.symlinks[name]; ok {
-		return &path.GotSymlink{
-			Parent: path.NewRelativeScopeWalker(r),
-			Target: target,
-		}, nil
-	}
-	return nil, errSymlinkFollowingResolverFileNotFound
-}
-
-func (r *changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]) OnUp() (path.ComponentWalker, error) {
-	if _, ok := r.stack.PopSingle(); !ok {
-		return nil, errSymlinkFollowingResolverAboveRootDirectory
-	}
-	return r, nil
-}
-
-// fileAndDependenciesCopierSource is used by instances of
-// fileAndDependenciesCopier as a source for files that need to be
-// copied into file roots. A source can either be a repo or the output
-// root directory of a target action result.
-type fileAndDependenciesCopierSource[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] interface {
-	path.ComponentWalker
-	clone() (fileAndDependenciesCopierSource[TReference, TMetadata], error)
-	getCurrentFile() (*changeTrackingFile[TReference, TMetadata], error)
-	mergeCurrentDirectoryInto(*changeTrackingDirectory[TReference, TMetadata]) error
-	pushDirectory(name path.Component) error
-	popDirectory() error
-}
+// fileAndDependenciesCopierResolver resolves paths within the source
+// hierarchy of fileAndDependenciesCopier, while copying all directories,
+// files and symbolic links that are traversed into the target
+// hierarchy.
+type fileAndDependenciesCopierResolver[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] = symlinkFollowingResolver[fileAndDependenciesCopierDirectory[TReference, TMetadata], *changeTrackingFile[TReference, TMetadata]]
 
 // fileAndDependenciesCopier is responsible for copying files out of
 // repos or the output root directories of target action results to a
@@ -196,8 +122,7 @@ type fileAndDependenciesCopier[TReference object.BasicReference, TMetadata model
 
 	// If set, symbolic links contained in copied directories whose
 	// targets do not exist are left dangling, as opposed to causing
-	// copying to fail. This option is only supported if the source
-	// is a changeTrackingDirectoryFileAndDependenciesCopierSource.
+	// copying to fail.
 	allowDanglingSymlinks bool
 }
 
@@ -210,193 +135,143 @@ func newFileAndDependenciesCopier[TReference object.BasicReference, TMetadata mo
 	}
 }
 
+// newResolver creates a resolver that can be passed to
+// copyFileAndDependencies(), which copies from one root directory to
+// another.
+func (c *fileAndDependenciesCopier[TReference, TMetadata]) newResolver(sourceRootDirectory, targetRootDirectory *changeTrackingDirectory[TReference, TMetadata]) *fileAndDependenciesCopierResolver[TReference, TMetadata] {
+	return newSymlinkFollowingResolver[fileAndDependenciesCopierDirectory[TReference, TMetadata], *changeTrackingFile[TReference, TMetadata]](
+		c,
+		fileAndDependenciesCopierDirectory[TReference, TMetadata]{
+			source: sourceRootDirectory,
+			target: targetRootDirectory,
+		},
+	)
+}
+
+// lookupNode is called by fileAndDependenciesCopierResolver to look up
+// a node in the source hierarchy. The node is copied into the target
+// hierarchy, so that symbolic links can also be resolved there.
+func (c *fileAndDependenciesCopier[TReference, TMetadata]) lookupNode(d fileAndDependenciesCopierDirectory[TReference, TMetadata], name path.Component) (symlinkFollowingResolverNode[fileAndDependenciesCopierDirectory[TReference, TMetadata], *changeTrackingFile[TReference, TMetadata]], bool, error) {
+	var badNode symlinkFollowingResolverNode[fileAndDependenciesCopierDirectory[TReference, TMetadata], *changeTrackingFile[TReference, TMetadata]]
+	sourceNode, ok, err := (&changeTrackingDirectoryResolverBackend[TReference, TMetadata]{
+		loadOptions: c.loadOptions,
+	}).lookupNode(d.source, name)
+	if err != nil || !ok {
+		return badNode, ok, err
+	}
+	switch sourceNode.kind {
+	case symlinkFollowingResolverNodeKindDirectory:
+		targetChild, err := d.target.getOrCreateDirectory(name)
+		if err != nil {
+			return badNode, false, err
+		}
+		return symlinkFollowingResolverNode[fileAndDependenciesCopierDirectory[TReference, TMetadata], *changeTrackingFile[TReference, TMetadata]]{
+			kind: symlinkFollowingResolverNodeKindDirectory,
+			directory: fileAndDependenciesCopierDirectory[TReference, TMetadata]{
+				source: sourceNode.directory,
+				target: targetChild,
+			},
+		}, true, nil
+	case symlinkFollowingResolverNodeKindFile:
+		if err := d.target.setFile(c.loadOptions, name, sourceNode.file); err != nil {
+			return badNode, false, err
+		}
+		return symlinkFollowingResolverNode[fileAndDependenciesCopierDirectory[TReference, TMetadata], *changeTrackingFile[TReference, TMetadata]]{
+			kind: symlinkFollowingResolverNodeKindFile,
+			file: sourceNode.file,
+		}, true, nil
+	default:
+		if err := d.target.setSymlink(nil, name, sourceNode.symlinkTarget); err != nil {
+			return badNode, false, err
+		}
+		return symlinkFollowingResolverNode[fileAndDependenciesCopierDirectory[TReference, TMetadata], *changeTrackingFile[TReference, TMetadata]]{
+			kind:          symlinkFollowingResolverNodeKindSymlink,
+			symlinkTarget: sourceNode.symlinkTarget,
+		}, true, nil
+	}
+}
+
 // copyFileAndDependencies extracts a single file or directory from the
-// output root directory and places it in a new directory hierarchy.
+// source hierarchy and places it in the target hierarchy, starting
+// resolution at the current directory of the provided resolver. Any
+// symbolic links that need to be traversed are copied as well, and so
+// is anything that symbolic links contained in a copied directory can
+// reach.
 func (c *fileAndDependenciesCopier[TReference, TMetadata]) copyFileAndDependencies(
-	source fileAndDependenciesCopierSource[TReference, TMetadata],
-	trimmedOutputDirectories util.NonEmptyStack[*changeTrackingDirectory[TReference, TMetadata]],
+	r *fileAndDependenciesCopierResolver[TReference, TMetadata],
 	filePath path.Parser,
 	fileType *model_starlark_pb.File_Owner_Type,
 ) error {
-	symlinkRecordingComponentWalker := symlinkRecordingComponentWalker[TReference, TMetadata]{
-		base:  source,
-		stack: trimmedOutputDirectories,
-	}
-	if err := path.Resolve(
-		filePath,
-		path.NewLoopDetectingScopeWalker(
-			path.NewRelativeScopeWalker(&symlinkRecordingComponentWalker),
-		),
-	); err != nil {
+	if err := r.resolve(filePath); err != nil {
 		return fmt.Errorf("failed to resolve path: %w", err)
 	}
 
-	// Resolving the file created all intermediate symbolic links.
-	// Copy over the regular file or directory they point to as
-	// well.
-	file, err := source.getCurrentFile()
-	if err != nil {
-		return err
-	}
-	if file != nil {
+	if _, isFile := r.getFile(); isFile {
+		// The file itself has already been copied by lookupNode().
 		if fileType != nil && *fileType != model_starlark_pb.File_Owner_FILE {
 			return fmt.Errorf("path %#v resolves to a file, while a directory was expected", filePath)
 		}
-		if err := symlinkRecordingComponentWalker.stack.Peek().setFile(
-			c.loadOptions,
-			*symlinkRecordingComponentWalker.terminalName,
-			file,
-		); err != nil {
-			return err
-		}
-	} else {
-		if fileType != nil && *fileType != model_starlark_pb.File_Owner_DIRECTORY {
-			return fmt.Errorf("path %#v resolves to a directory, while a file was expected", filePath)
-		}
-		if err := c.copyDirectoryAndDependencies(
-			source,
-			&symlinkRecordingComponentWalker,
-		); err != nil {
-			return err
-		}
+		return nil
 	}
-	return nil
-}
 
-// copyDirectoryAndDependencies is invoked by copyFileAndDependencies()
-// to copy a directory from the target action output root into the new
-// directory hierarchy. It also traverses the resulting directory to
-// copy any files referenced via symbolic links contained within the
-// directory.
-func (c *fileAndDependenciesCopier[TReference, TMetadata]) copyDirectoryAndDependencies(
-	source fileAndDependenciesCopierSource[TReference, TMetadata],
-	trimmedOutputComponentWalker *symlinkRecordingComponentWalker[TReference, TMetadata],
-) error {
-	trimmedOutputDirectories := trimmedOutputComponentWalker.stack
-	var newDirectory *changeTrackingDirectory[TReference, TMetadata]
-	if terminalName := trimmedOutputComponentWalker.terminalName; terminalName == nil {
-		// Symbolic link pointing to this directory contained a
-		// trailing slash, meaning we're already within the
-		// right directory.
-		newDirectory = trimmedOutputDirectories.Peek()
-	} else {
-		// Symbolic link pointing to this directory did not
-		// contain a trailing slash. This means the target
-		// directory did not get created for us.
-		var err error
-		newDirectory, err = trimmedOutputComponentWalker.stack.Peek().getOrCreateDirectory(*trimmedOutputComponentWalker.terminalName)
-		if err != nil {
-			return err
-		}
-		trimmedOutputDirectories = trimmedOutputDirectories.Copy()
-		trimmedOutputDirectories.Push(newDirectory)
+	if fileType != nil && *fileType != model_starlark_pb.File_Owner_DIRECTORY {
+		return fmt.Errorf("path %#v resolves to a directory, while a file was expected", filePath)
 	}
-	if err := source.mergeCurrentDirectoryInto(newDirectory); err != nil {
+	d := r.getCurrentDirectory()
+	if err := d.target.mergeDirectory(d.source, c.loadOptions); err != nil {
 		return err
 	}
-	return c.scanDirectoryDependencies(source, trimmedOutputDirectories, 0)
+	return c.scanDirectoryDependencies(r, 0)
 }
 
 // scanDirectoryDependencies visits all symbolic links in a directory
 // hierarchy and ensures their targets are copied over into the newly
 // created directory hierarchy as well.
 func (c *fileAndDependenciesCopier[TReference, TMetadata]) scanDirectoryDependencies(
-	source fileAndDependenciesCopierSource[TReference, TMetadata],
-	trimmedOutputDirectories util.NonEmptyStack[*changeTrackingDirectory[TReference, TMetadata]],
+	r *fileAndDependenciesCopierResolver[TReference, TMetadata],
 	maximumEscapementLevels uint32,
 ) error {
 	// Prevent cyclic scanning of directories.
-	trimmedOutputDirectory := trimmedOutputDirectories.Peek()
-	if _, ok := c.directoriesScanned[trimmedOutputDirectory]; ok {
+	d := r.getCurrentDirectory()
+	if _, ok := c.directoriesScanned[d.target]; ok {
 		return nil
 	}
-	c.directoriesScanned[trimmedOutputDirectory] = struct{}{}
+	c.directoriesScanned[d.target] = struct{}{}
 
-	if trimmedOutputDirectory.maximumSymlinkEscapementLevelsAtMost(maximumEscapementLevels) {
+	if d.target.maximumSymlinkEscapementLevelsAtMost(maximumEscapementLevels) {
 		// This directory does not contain any symlinks that
 		// escape the directory that was copied. This means that
 		// there is no need to traverse it.
 		return nil
 	}
 
-	if err := trimmedOutputDirectory.maybeLoadContents(c.loadOptions); err != nil {
+	if err := d.target.maybeLoadContents(c.loadOptions); err != nil {
+		return err
+	}
+	if err := d.source.maybeLoadContents(c.loadOptions); err != nil {
 		return err
 	}
 
-	for name, trimmedOutputChildDirectory := range trimmedOutputDirectory.directories {
-		if err := source.pushDirectory(name); err != nil {
-			return err
-		}
-		trimmedOutputDirectories.Push(trimmedOutputChildDirectory)
-		if err := c.scanDirectoryDependencies(
-			source,
-			trimmedOutputDirectories,
-			maximumEscapementLevels+1,
-		); err != nil {
-			return err
-		}
-		if err := source.popDirectory(); err != nil {
-			return err
-		}
-		if _, ok := trimmedOutputDirectories.PopSingle(); !ok {
-			panic("bad directory stack handling")
-		}
-	}
-
-	for _, target := range trimmedOutputDirectory.symlinks {
-		clonedSource, err := source.clone()
+	for name, targetChild := range d.target.directories {
+		r.pushDirectory(fileAndDependenciesCopierDirectory[TReference, TMetadata]{
+			source: d.source.directories[name],
+			target: targetChild,
+		})
+		err := c.scanDirectoryDependencies(r, maximumEscapementLevels+1)
+		r.popDirectory()
 		if err != nil {
 			return err
 		}
+	}
+
+	for _, target := range d.target.symlinks {
 		if err := c.copyFileAndDependencies(
-			clonedSource,
-			trimmedOutputDirectories.Copy(),
+			r.clone(),
 			target,
 			/* fileType = */ nil,
 		); err != nil && (!c.allowDanglingSymlinks || !isDanglingSymlinkError(err)) {
 			return err
 		}
-	}
-	return nil
-}
-
-// changeTrackingDirectoryFileAndDependenciesCopierSource can be used
-// by fileAndDependenciesCopier to copy files out of an existing
-// directory hierarchy, such as the output root directory of a target
-// action or the root directory of a source tree.
-type changeTrackingDirectoryFileAndDependenciesCopierSource[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
-	changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]
-}
-
-func (s *changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]) clone() (fileAndDependenciesCopierSource[TReference, TMetadata], error) {
-	return &changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]{
-		changeTrackingDirectorySymlinkFollowingResolver: changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]{
-			loadOptions: s.loadOptions,
-			stack:       s.stack.Copy(),
-		},
-	}, nil
-}
-
-func (s *changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]) getCurrentFile() (*changeTrackingFile[TReference, TMetadata], error) {
-	return s.file, nil
-}
-
-func (s *changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]) mergeCurrentDirectoryInto(target *changeTrackingDirectory[TReference, TMetadata]) error {
-	return target.mergeDirectory(s.stack.Peek(), s.loadOptions)
-}
-
-func (s *changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]) pushDirectory(name path.Component) error {
-	d := s.stack.Peek()
-	if err := d.maybeLoadContents(s.loadOptions); err != nil {
-		return err
-	}
-	s.stack.Push(d.directories[name])
-	return nil
-}
-
-func (s *changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]) popDirectory() error {
-	if _, ok := s.stack.PopSingle(); !ok {
-		panic("calls to popDirectory() should match pushDirectory()")
 	}
 	return nil
 }
@@ -475,13 +350,7 @@ func (baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Cont
 			trimmedOutputRootDirectory := &changeTrackingDirectory[TReference, TMetadata]{}
 			copier := newFileAndDependenciesCopier[TReference, TMetadata](loadOptions)
 			if err := copier.copyFileAndDependencies(
-				&changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]{
-					changeTrackingDirectorySymlinkFollowingResolver: changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]{
-						loadOptions: loadOptions,
-						stack:       util.NewNonEmptyStack(&originalOutputRootDirectory),
-					},
-				},
-				util.NewNonEmptyStack(trimmedOutputRootDirectory),
+				copier.newResolver(&originalOutputRootDirectory, trimmedOutputRootDirectory),
 				filePathParser,
 				ptrTo(o.GetType()),
 			); err != nil {
@@ -522,13 +391,7 @@ func (baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Cont
 				copier := newFileAndDependenciesCopier[TReference, TMetadata](loadOptions)
 				trimmedOutputRootDirectory = &changeTrackingDirectory[TReference, TMetadata]{}
 				if err = copier.copyFileAndDependencies(
-					&changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]{
-						changeTrackingDirectorySymlinkFollowingResolver: changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]{
-							loadOptions: loadOptions,
-							stack:       util.NewNonEmptyStack(&originalOutputRootDirectory),
-						},
-					},
-					util.NewNonEmptyStack(trimmedOutputRootDirectory),
+					copier.newResolver(&originalOutputRootDirectory, trimmedOutputRootDirectory),
 					filePathParser,
 					ptrTo(o.GetType()),
 				); err != nil {
@@ -759,17 +622,14 @@ func (baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Cont
 				return PatchedFileRootValue[TMetadata]{}, errors.New("unknown file type")
 			}
 
-			// Make the target of the symlink relative to
-			// the directory in which it is contained.
-			// Remove leading components of the target that
-			// are equal to those of the symlink's path.
-			equalComponentsBytes := 0
-			for i := 0; i < len(symlinkPath) && i < len(targetPath) && symlinkPath[i] == targetPath[i]; i++ {
-				if symlinkPath[i] == '/' {
-					equalComponentsBytes = i + 1
-				}
+			symlinkForwardPath, err := parseForwardPath(symlinkPath, path.NewRelativeScopeWalker)
+			if err != nil {
+				return PatchedFileRootValue[TMetadata]{}, fmt.Errorf("invalid symlink path %#v: %w", symlinkPath, err)
 			}
-			relativeTargetPath := strings.Repeat("../", strings.Count(symlinkPath[equalComponentsBytes:], "/")) + targetPath[equalComponentsBytes:]
+			targetForwardPath, err := parseForwardPath(targetPath, path.NewRelativeScopeWalker)
+			if err != nil {
+				return PatchedFileRootValue[TMetadata]{}, fmt.Errorf("invalid symlink target path %#v: %w", targetPath, err)
+			}
 
 			// Return a file root containing both the target
 			// and the symlink.
@@ -779,7 +639,7 @@ func (baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Cont
 				directory: &rootDirectory,
 			}
 			if err := path.Resolve(
-				path.UNIXFormat.NewParser(symlinkPath),
+				symlinkForwardPath,
 				path.NewRelativeScopeWalker(&symlinkResolver),
 			); err != nil {
 				return PatchedFileRootValue[TMetadata]{}, fmt.Errorf("cannot resolve %#v: %w", symlinkPath, err)
@@ -787,7 +647,14 @@ func (baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Cont
 			if symlinkResolver.terminalName == nil {
 				return PatchedFileRootValue[TMetadata]{}, fmt.Errorf("%#v does not resolve to a file", symlinkPath)
 			}
-			if err := symlinkResolver.directory.AddSymlink(*symlinkResolver.terminalName, path.UNIXFormat.NewParser(relativeTargetPath)); err != nil {
+
+			// Make the target of the symlink relative to
+			// the directory in which it is contained. As
+			// the path resolved to a file, it consists of
+			// at least one component.
+			symlinkComponents := symlinkForwardPath.ToList()
+			relativeTargetPath := targetForwardPath.RelativeToReversible(path.NewForwardPath(symlinkComponents[:len(symlinkComponents)-1]...))
+			if err := symlinkResolver.directory.AddSymlink(*symlinkResolver.terminalName, relativeTargetPath); err != nil {
 				return PatchedFileRootValue[TMetadata]{}, fmt.Errorf("failed to create symlink at %#v: %w", symlinkPath, err)
 			}
 
@@ -884,94 +751,6 @@ func (d *pathPrependingDirectory[TDirectory, TFile]) EnterCapturableDirectory(na
 
 func (pathPrependingDirectory[TDirectory, TFile]) OpenForFileMerkleTreeCreation(name path.Component) (model_filesystem.CapturableFile[TFile], error) {
 	panic("path prepending directory never contains regular files")
-}
-
-// symlinkRecordingComponentWalker is a decorator for
-// path.ComponentWalker that monitors the paths that are being
-// traversed, and copies over any symbolic links that are encountered
-// into another directory hierarchy.
-//
-// This implementation is used by fileAndDependenciesCopier to copy
-// files out of source trees and target action results. Any symbolic
-// links that are encountered should be followed, but also be captured
-// so that they appear in input roots of actions.
-type symlinkRecordingComponentWalker[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
-	base         path.ComponentWalker
-	stack        util.NonEmptyStack[*changeTrackingDirectory[TReference, TMetadata]]
-	terminalName *path.Component
-}
-
-func (cw *symlinkRecordingComponentWalker[TReference, TMetadata]) gotSymlink(name path.Component, r path.GotSymlink) (path.GotSymlink, error) {
-	newBase, err := r.Parent.OnRelative()
-	if err != nil {
-		return path.GotSymlink{}, err
-	}
-
-	d := cw.stack.Peek()
-	if err := d.setSymlink(nil, name, r.Target); err != nil {
-		return path.GotSymlink{}, err
-	}
-
-	cw.base = newBase
-	return path.GotSymlink{
-		Parent: path.NewRelativeScopeWalker(cw),
-		Target: r.Target,
-	}, nil
-}
-
-func (cw *symlinkRecordingComponentWalker[TReference, TMetadata]) OnDirectory(name path.Component) (path.GotDirectoryOrSymlink, error) {
-	result, err := cw.base.OnDirectory(name)
-	if err != nil {
-		return nil, err
-	}
-	switch r := result.(type) {
-	case path.GotDirectory:
-		if !r.IsReversible {
-			return nil, errors.New("directory is not reversible, which this implementation assumes")
-		}
-
-		d := cw.stack.Peek()
-		child, err := d.getOrCreateDirectory(name)
-		if err != nil {
-			return nil, err
-		}
-		cw.stack.Push(child)
-		cw.base = r.Child
-
-		return path.GotDirectory{
-			Child:        cw,
-			IsReversible: true,
-		}, nil
-	case path.GotSymlink:
-		return cw.gotSymlink(name, r)
-	default:
-		panic("unexpected result type")
-	}
-}
-
-func (cw *symlinkRecordingComponentWalker[TReference, TMetadata]) OnTerminal(name path.Component) (*path.GotSymlink, error) {
-	result, err := cw.base.OnTerminal(name)
-	if err != nil || result == nil {
-		cw.terminalName = &name
-		return result, err
-	}
-	newResult, err := cw.gotSymlink(name, *result)
-	if err != nil {
-		return nil, err
-	}
-	return &newResult, nil
-}
-
-func (cw *symlinkRecordingComponentWalker[TReference, TMetadata]) OnUp() (path.ComponentWalker, error) {
-	parent, err := cw.base.OnUp()
-	if err != nil {
-		return nil, err
-	}
-	if _, ok := cw.stack.PopSingle(); !ok {
-		return nil, errors.New("traversal escapes root directory")
-	}
-	cw.base = parent
-	return cw, nil
 }
 
 // FileRootEnvironmentForTesting is used to generate mocks for unit
