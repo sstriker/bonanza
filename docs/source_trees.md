@@ -1,6 +1,6 @@
 # Design: source trees and files copied from the repo platform
 
-Status: in progress. Steps 1 and 3 of the [migration
+Status: in progress. Steps 1, 3 and 4 of the [migration
 plan](#migration-plan) have been implemented. The motivation below
 describes the state of affairs before this work started.
 
@@ -386,31 +386,36 @@ a layer of indirection without adding any information: every source
 file would get an additional key, and its tree would be stored twice
 (once per directory layout), on top of the copy in `SourceTree`.
 
-`FileRoot` should therefore only accept files that have an owner, and
-fail otherwise. Its callers dispatch on whether the file has an owner:
+`FileRoot` therefore only accepts files that have an owner, and fails
+otherwise. Its callers use `getFileRootDirectory()`, which requests
+`FileRoot` for output files and `SourceTree` for source files. The
+value of `SourceTree` is placed under `external/` for the input root
+layout, and at the top level for the runfiles layout. As `SourceTree`
+yields an empty directory for paths that don't exist,
+`getFileRootDirectory()` resolves source files within the value, so that
+missing source files are still reported as errors. The callers are:
 
-- `addFileToMergedDirectory()` (used by `FilesRoot`) requests
-  `SourceTree` for source files, and merges the value into the root
-  directory for the runfiles layout, or into
-  `GetOrCreateDirectory("external")` for the input root layout.
-  `MergedDirectory` already supports this.
+- `addFileToMergedDirectory()`, used by `FilesRoot` and
+  `TargetActionInputRoot`, which merges the result into a
+  `MergedDirectory`.
 
-- Target completion only requests `FileRoot` to ensure that files
-  exist. For source files it requests `SourceTree` instead.
+- Target completion, which only requests the file to ensure that it
+  exists, or has been built.
 
-- Output files created with `ctx.actions.symlink()` may point to source
-  files. `FileRoot` resolves the target of such a symbolic link by
-  requesting `FileRoot` for the target file. If the target is a source
-  file, it requests `SourceTree` instead, and places the value in the
-  same way as `addFileToMergedDirectory()` does. A small helper shared
-  by these call sites keeps this in one place.
+- Output files created with `ctx.actions.symlink()`, which may point to
+  source files. `FileRoot` validates the target of the symbolic link
+  and merges it into its value.
+
+- `ctx.actions.expand_template()`, of which the template may be a
+  source file.
 
 - `expandFileIfDirectory()` only requests `FileRoot` for directories
   declared with `ctx.actions.declare_directory()`, which always have an
   owner. It needs no changes.
 
-`fileAndDependenciesCopier` moves into the implementation of
-`SourceTree`.
+`fileAndDependenciesCopier` remains shared between `SourceTree` and
+`FileRoot`, as `FileRoot` also uses it to copy individual outputs out of
+the results of target actions.
 
 ### Merging
 
@@ -499,9 +504,8 @@ Each step can be landed and validated separately.
    the callers of `FileProperties` to request `SourceTree` for the file
    itself, and remove `FileProperties`.
 
-4. Let callers of `FileRoot` request `SourceTree` for source files, and
-   make `FileRoot` reject files that don't have an owner. Move
-   `fileAndDependenciesCopier` into the implementation of `SourceTree`.
+4. *(Done.)* Let callers of `FileRoot` request `SourceTree` for source
+   files, and make `FileRoot` reject files that don't have an owner.
 
 5. Migrate `FilesInPackage` to `SourceTree`, while keeping the current
    behavior of `Glob`: `FilesInPackage` still returns just the package
