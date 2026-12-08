@@ -83,7 +83,6 @@ type moduleOrRepositoryContextEnvironment[TReference object.BasicReference, TMet
 	HTTPArchiveContentsValueGetter[TReference]
 	HTTPFileContentsValueGetter[TReference]
 	RegisteredRepoPlatformValueGetter[TReference]
-	RepoPlatformHostPathValueGetter[TReference]
 	SourceTreeValueGetter[TReference]
 	RootModuleValueGetter[TReference]
 	StableInputRootPathObjectGetter
@@ -119,8 +118,11 @@ type moduleOrRepositoryContext[TReference object.BasicReference, TMetadata model
 	// other repos, meaning the presence of external/${repo} in the
 	// input root does not imply that the repo is present in full.
 	addedExternalRepos map[path.Component]struct{}
-	patchedFiles       filesystem.FileReader
-	patchedFilesWriter *model_filesystem.SectionWriter
+	// Paths on the repo platform whose source trees have been
+	// merged into the input root directory.
+	addedRepoPlatformPaths map[string]struct{}
+	patchedFiles           filesystem.FileReader
+	patchedFilesWriter     *model_filesystem.SectionWriter
 }
 
 func (c *baseComputer[TReference, TMetadata]) newModuleOrRepositoryContext(ctx context.Context, e moduleOrRepositoryContextEnvironment[TReference, TMetadata], subdirectoryComponents []path.Component) (*moduleOrRepositoryContext[TReference, TMetadata], error) {
@@ -130,8 +132,9 @@ func (c *baseComputer[TReference, TMetadata]) newModuleOrRepositoryContext(ctx c
 		environment:            e,
 		subdirectoryComponents: subdirectoryComponents,
 
-		inputRootDirectory: &changeTrackingDirectory[TReference, TMetadata]{},
-		addedExternalRepos: map[path.Component]struct{}{},
+		inputRootDirectory:     &changeTrackingDirectory[TReference, TMetadata]{},
+		addedExternalRepos:     map[path.Component]struct{}{},
+		addedRepoPlatformPaths: map[string]struct{}{},
 	}, nil
 }
 
@@ -313,6 +316,11 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeAddExternalRep
 		// Repo has already been added to the input root.
 		return nil
 	}
+	if repoName == componentCopiedFromRepoPlatform {
+		// Files on the repo platform are only added to the
+		// input root on demand by maybeAddRepoPlatformPath().
+		return nil
+	}
 
 	// Path belongs to an external repo that is different from the
 	// repo that is currently being constructed. Merge its source
@@ -336,6 +344,37 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeAddExternalRep
 		return fmt.Errorf("failed to merge source tree of repo %#v into %#v directory: %w", repoName.String(), model_starlark.ComponentStrExternal, err)
 	}
 	mrc.addedExternalRepos[repoName] = struct{}{}
+	return nil
+}
+
+// maybeAddRepoPlatformPath merges the SourceTree of a path on the repo
+// platform into the input root, so that symbolic links pointing into
+// external/copied_from_repo_platform can be resolved.
+func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeAddRepoPlatformPath(hostPath *path.Builder) error {
+	keyPath, err := getRepoPlatformSourceTreeKeyPath(hostPath)
+	if err != nil {
+		return fmt.Errorf("invalid path %#v on the repo platform: %w", hostPath.GetUNIXString(), err)
+	}
+	if _, ok := mrc.addedRepoPlatformPaths[keyPath]; ok {
+		return nil
+	}
+	mrc.maybeGetDirectoryReaders()
+	sourceTree := mrc.environment.GetSourceTreeValue((&model_analysis_pb.SourceTree_KeyBuilder{}).
+		SetPath(keyPath))
+	if mrc.directoryLoadOptions == nil || !sourceTree.IsSet() {
+		return evaluation.ErrMissingDependency
+	}
+	externalDirectory, err := mrc.inputRootDirectory.getOrCreateDirectory(model_starlark.ComponentExternal)
+	if err != nil {
+		return fmt.Errorf("Failed to create directory %#v: %w", model_starlark.ComponentStrExternal, err)
+	}
+	if err := externalDirectory.mergeDirectoryMessage(
+		newUnmodifiedDirectoryFromContents(model_core.Nested(sourceTree, sourceTree.Message.GetRootDirectory())),
+		mrc.directoryLoadOptions,
+	); err != nil {
+		return fmt.Errorf("failed to merge source tree of path %#v on the repo platform into %#v directory: %w", hostPath.GetUNIXString(), model_starlark.ComponentStrExternal, err)
+	}
+	mrc.addedRepoPlatformPaths[keyPath] = struct{}{}
 	return nil
 }
 
@@ -1772,10 +1811,16 @@ func (ui *externalRepoAddingPathUnpackerInto[TReference, TMetadata]) GetConcaten
 // absolute targets, or are relative and for which we can't trivially
 // determine they don't escape the repo.
 //
-// This post-processing is necessary to ensure that the FileProperties
-// function can expand symbolic links without depending on the stable
-// input root path, or files stored on the host file system of the repo
-// platform workers.
+// Symbolic links pointing to locations inside the stable input root
+// are rewritten to relative paths. Symbolic links pointing to locations
+// outside the stable input root refer to files on the repo platform.
+// These are rewritten to point into copied_from_repo_platform, and the
+// corresponding SourceTree is merged into the input root, so that the
+// files can be copied into the repo's SourceTree.
+//
+// This post-processing is necessary to ensure that symbolic links can
+// be expanded without depending on the stable input root path, or
+// files stored on the host file system of the repo platform workers.
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) relativizeSymlinks(maximumEscapementLevels uint32) error {
 	mrc.maybeGetDirectoryCreationParameters()
 	if err := mrc.maybeGetStableInputRootPath(); err != nil {
@@ -1797,11 +1842,118 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) relativizeSymlinks(
 		dPath = dPath.Append(component)
 	}
 
-	sr := changeTrackingDirectorySymlinksRelativizer[TReference, TMetadata]{
-		context:                       mrc.context,
-		environment:                   mrc.environment,
-		directoryLoadOptions:          mrc.directoryLoadOptions,
-		virtualRootScopeWalkerFactory: mrc.virtualRootScopeWalkerFactory,
+	// Capture all files on the repo platform in parallel, by only
+	// reporting missing dependencies at the very end.
+	missingDependencies := false
+	if err := mrc.relativizeSymlinksRecursively(dStack, dPath, maximumEscapementLevels, &missingDependencies); err != nil {
+		return err
 	}
-	return sr.relativizeSymlinksRecursively(dStack, dPath, maximumEscapementLevels)
+	if missingDependencies {
+		return evaluation.ErrMissingDependency
+	}
+	return nil
+}
+
+func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) relativizeSymlinksRecursively(dStack util.NonEmptyStack[*changeTrackingDirectory[TReference, TMetadata]], dPath *path.Trace, maximumEscapementLevels uint32, missingDependencies *bool) error {
+	d := dStack.Peek()
+	if d.maximumSymlinkEscapementLevelsAtMost(maximumEscapementLevels) {
+		// This directory is guaranteed to not contain any symlinks
+		// that escape beyond the maximum number of permitted levels.
+		// There is no need to traverse it.
+		return nil
+	}
+
+	if err := d.maybeLoadContents(mrc.directoryLoadOptions); err != nil {
+		return err
+	}
+	for name, target := range d.symlinks {
+		escapementCounter := model_filesystem.NewEscapementCountingScopeWalker()
+		if err := path.Resolve(target, escapementCounter); err != nil {
+			return fmt.Errorf("failed to resolve symlink %#v %w", name.String(), err)
+		}
+		if levels := escapementCounter.GetLevels(); levels != nil && *levels <= maximumEscapementLevels {
+			continue
+		}
+
+		// Target of this symlink is absolute or has too many ".."
+		// components.
+		r := changeTrackingDirectoryNormalizingPathResolver[TReference, TMetadata]{
+			loadOptions: mrc.directoryLoadOptions,
+			directories: dStack.Copy(),
+			components:  append([]path.Component(nil), dPath.ToForwardPath().ToList()...),
+		}
+		normalizedPath, scopeWalker := path.EmptyBuilder.Join(mrc.virtualRootScopeWalkerFactory.New(&r))
+		if err := path.Resolve(target, scopeWalker); err != nil {
+			return fmt.Errorf("failed to resolve symlink %#v: %w", dPath.Append(name).GetUNIXString(), err)
+		}
+		if r.gotScope {
+			// Symlink points to a file that resides inside
+			// the input root. Rewrite the target to be of
+			// shape "../../a/b/c".
+			newTarget := path.NewForwardPath(r.components...).RelativeToReversible(dPath.ToForwardPath())
+			if newTarget.GetUp() > int(maximumEscapementLevels) {
+				return fmt.Errorf("symlink %#v resolves to a path outside the repo", dPath.Append(name).GetUNIXString())
+			}
+			d.symlinks[name] = newTarget
+		} else {
+			// Symlink points to a file that resides outside
+			// the input root, meaning it refers to a file
+			// that is part of the installation of the repo
+			// platform worker. Let the symlink point into
+			// copied_from_repo_platform, and ensure that the
+			// files it refers to are captured.
+			//
+			// The path may contain ".." components, as
+			// path.Builder can't remove them without knowing
+			// whether the preceding components are symbolic
+			// links. These are resolved physically later on.
+			if normalizedPath.GetUNIXString() == "/" {
+				return fmt.Errorf("symlink %#v points to the root directory of the repo platform", dPath.Append(name).GetUNIXString())
+			}
+			if err := mrc.maybeAddRepoPlatformPath(normalizedPath); err != nil {
+				if !errors.Is(err, evaluation.ErrMissingDependency) {
+					return err
+				}
+				*missingDependencies = true
+			}
+
+			// Rewrite the target of the symlink to be of
+			// shape "../../external/copied_from_repo_platform/a/b/c",
+			// relative to the directory containing the
+			// symlink.
+			newTarget, err := getRelativeSymlinkTarget(
+				copiedFromRepoPlatformDirectoryPath,
+				path.NewForceRelativeParser(normalizedPath),
+				dPath.ToForwardPath(),
+			)
+			if err != nil {
+				return err
+			}
+
+			// The host path may contain ".." components,
+			// which are resolved within
+			// copied_from_repo_platform. Only consider
+			// leading ".." components to determine whether
+			// the symlink escapes the repo.
+			escapementCounter := model_filesystem.NewEscapementCountingScopeWalker()
+			if err := path.Resolve(newTarget, escapementCounter); err != nil {
+				return err
+			}
+			if escapementCounter.GetLeadingLevels() > maximumEscapementLevels {
+				return fmt.Errorf("symlink %#v resolves to a path outside the repo", dPath.Append(name).GetUNIXString())
+			}
+			d.symlinks[name] = newTarget
+		}
+	}
+
+	for name, dChild := range d.directories {
+		dStack.Push(dChild)
+		if err := mrc.relativizeSymlinksRecursively(dStack, dPath.Append(name), maximumEscapementLevels+1, missingDependencies); err != nil {
+			return err
+		}
+		if _, ok := dStack.PopSingle(); !ok {
+			panic("should have popped previously pushed directory")
+		}
+	}
+	return nil
 }

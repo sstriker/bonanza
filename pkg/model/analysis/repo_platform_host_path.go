@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -13,14 +15,11 @@ import (
 	"bonanza.build/pkg/model/evaluation"
 	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_parser "bonanza.build/pkg/model/parser"
-	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_command_pb "bonanza.build/pkg/proto/model/command"
-	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
-	"github.com/buildbarn/bb-storage/pkg/util"
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/semaphore"
@@ -45,13 +44,14 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoPlatformHostPathValue(c
 	referenceFormat := c.referenceFormat
 	environmentVariableList := model_core.Patch(e, model_core.Nested(repoPlatform, repoPlatform.Message.GetRepoPlatform().GetEnvironmentVariables()))
 
-	// Request that the worker captures a given path by copying it
-	// into its input root directory, using "cp -RH".
-	const capturedFilename = "captured"
+	// Request that the worker captures a given path. Instead of
+	// letting the operating system resolve the path, it is resolved
+	// one component at a time, so that symbolic links that are
+	// encountered can be captured as well.
 	outputPathPattern, err := model_command.PrependDirectoryToPathPattern(
 		ctx,
 		newActionBTreeOptions(actionEncoders.Encoder, referenceFormat, e),
-		capturedFilename,
+		repoPlatformHostPathOutputFilename,
 		model_command.NewPathPatternMatchingEverything[TMetadata](),
 	)
 	if err != nil {
@@ -67,7 +67,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoPlatformHostPathValue(c
 			SetWorkingDirectory((*path.Trace)(nil).GetUNIXString()),
 		model_core.Nested(directoryCreationParametersMessage, directoryCreationParametersMessage.Message.GetDirectoryCreationParameters()),
 		model_core.Nested(fileCreationParametersMessage, fileCreationParametersMessage.Message.GetFileCreationParameters()),
-		newPlainArgumentList[TMetadata]("cp", "-RH", key.GetAbsolutePath(), capturedFilename),
+		newPlainArgumentList[TMetadata]("sh", "-c", repoPlatformHostPathCaptureScript, "sh", key.GetAbsolutePath()),
 		environmentVariableList,
 		outputPathPattern,
 	)
@@ -140,282 +140,277 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoPlatformHostPathValue(c
 	if err != nil {
 		return PatchedRepoPlatformHostPathValue[TMetadata]{}, fmt.Errorf("failed to obtain outputs from action result: %w", err)
 	}
-	outputRoot := model_core.Nested(outputs, outputs.Message.GetOutputRoot())
-
-	capturedComponent, ok := path.NewComponent(capturedFilename)
-	if !ok {
-		return PatchedRepoPlatformHostPathValue[TMetadata]{}, errors.New("invalid captured filename")
-	}
-	capturedNode, capturedDirectoryIndex, err := model_filesystem.DirectoryLookupNode(ctx, directoryReaders.DirectoryEntries, outputRoot, capturedComponent)
+	outputDirectory, err := model_filesystem.DirectoryLookupChild(
+		ctx,
+		directoryReaders.DirectoryEntries,
+		model_core.Nested(outputs, outputs.Message.GetOutputRoot()),
+		path.MustNewComponent(repoPlatformHostPathOutputFilename),
+	)
 	if err != nil {
-		return PatchedRepoPlatformHostPathValue[TMetadata]{}, fmt.Errorf("failed to look up captured path in output root: %w", err)
+		return PatchedRepoPlatformHostPathValue[TMetadata]{}, fmt.Errorf("failed to look up output directory: %w", err)
 	}
-	if !capturedNode.IsSet() {
-		return PatchedRepoPlatformHostPathValue[TMetadata]{}, errors.New("action did not capture host path")
+	if !outputDirectory.IsSet() {
+		return PatchedRepoPlatformHostPathValue[TMetadata]{}, errors.New("action did not yield an output directory")
 	}
-	if capturedNode.Message.WhichKind() == model_filesystem_pb.DirectoryLeaf_Node_Directory_case {
-		// The captured path is a directory. Check whether it
-		// contains any more symlinks that point to locations
-		// outside this directory. If so, invoke
-		// RepoPlatformHostPath recursively.
-		rootDirectory := changeTrackingDirectory[TReference, TMetadata]{
-			unmodifiedDirectory: newUnmodifiedDirectoryFromChild(outputRoot, int(capturedDirectoryIndex)),
-		}
 
-		virtualRootScopeWalkerFactory, err := path.NewVirtualRootScopeWalkerFactory(path.UNIXFormat.NewParser(key.GetAbsolutePath()), nil)
+	// Merge the captured file or directory and the symbolic links
+	// that were followed into a single root directory.
+	loadOptions := &changeTrackingDirectoryLoadOptions[TReference]{
+		context:                ctx,
+		directoryEntriesReader: directoryReaders.DirectoryEntries,
+	}
+	var rootDirectory changeTrackingDirectory[TReference, TMetadata]
+	for _, name := range []string{"captured", "symlinks"} {
+		directory, err := model_filesystem.DirectoryLookupChild(ctx, directoryReaders.DirectoryEntries, outputDirectory, path.MustNewComponent(name))
 		if err != nil {
-			return PatchedRepoPlatformHostPathValue[TMetadata]{}, err
+			return PatchedRepoPlatformHostPathValue[TMetadata]{}, fmt.Errorf("failed to look up %#v directory: %w", name, err)
 		}
-		sr := changeTrackingDirectorySymlinksRelativizer[TReference, TMetadata]{
-			context:     ctx,
-			environment: e,
-			directoryLoadOptions: &changeTrackingDirectoryLoadOptions[TReference]{
-				context:                ctx,
-				directoryEntriesReader: directoryReaders.DirectoryEntries,
-			},
-			virtualRootScopeWalkerFactory: virtualRootScopeWalkerFactory,
+		if directory.IsSet() {
+			if err := rootDirectory.mergeDirectoryMessage(newUnmodifiedDirectoryFromContents(directory), loadOptions); err != nil {
+				return PatchedRepoPlatformHostPathValue[TMetadata]{}, fmt.Errorf("failed to merge %#v directory: %w", name, err)
+			}
 		}
-		if err := sr.relativizeSymlinksRecursively(
-			util.NewNonEmptyStack(&rootDirectory),
-			/* dPath = */ nil,
-			/* maximumEscapementLevels = */ 0,
-		); err != nil {
-			return PatchedRepoPlatformHostPathValue[TMetadata]{}, err
-		}
+	}
 
-		group, groupCtx := errgroup.WithContext(ctx)
-		var createdRootDirectory model_filesystem.CreatedDirectory[TMetadata]
-		group.Go(func() error {
-			return model_filesystem.CreateDirectoryMerkleTree(
-				groupCtx,
-				semaphore.NewWeighted(1),
-				group,
-				directoryCreationParameters,
-				&capturableChangeTrackingDirectory[TReference, TMetadata]{
-					options: &capturableChangeTrackingDirectoryOptions[TReference, TMetadata]{
-						context:                groupCtx,
-						directoryEntriesReader: directoryReaders.DirectoryEntries,
-						objectCapturer:         e,
-					},
-					directory: &rootDirectory,
+	// If the path could be resolved, the action creates a symbolic
+	// link pointing to the location of the captured file or
+	// directory. Find symbolic links contained in it that point to
+	// locations outside of it.
+	var uncapturedSymlinkPaths []string
+	finalNode, _, err := model_filesystem.DirectoryLookupNode(ctx, directoryReaders.DirectoryEntries, outputDirectory, path.MustNewComponent("final"))
+	if err != nil {
+		return PatchedRepoPlatformHostPathValue[TMetadata]{}, fmt.Errorf("failed to look up location of captured path: %w", err)
+	}
+	if finalNode.IsSet() {
+		finalTarget := finalNode.Message.GetSymlink().GetTarget()
+		finalPath, err := parseForwardPath(finalTarget, path.NewAbsoluteScopeWalker)
+		if err != nil {
+			return PatchedRepoPlatformHostPathValue[TMetadata]{}, fmt.Errorf("invalid location of captured path %#v: %w", finalTarget, err)
+		}
+		d := &rootDirectory
+		for _, component := range finalPath.ToList() {
+			if err := d.maybeLoadContents(loadOptions); err != nil {
+				return PatchedRepoPlatformHostPathValue[TMetadata]{}, err
+			}
+			child, ok := d.directories[component]
+			if !ok {
+				// Captured path is a regular file.
+				d = nil
+				break
+			}
+			d = child
+		}
+		if d != nil {
+			if err := findUncapturedRepoPlatformSymlinks(d, loadOptions, finalPath, 0, &uncapturedSymlinkPaths); err != nil {
+				return PatchedRepoPlatformHostPathValue[TMetadata]{}, err
+			}
+		}
+	}
+
+	if err := rewriteRepoPlatformSymlinks(&rootDirectory, loadOptions, 0); err != nil {
+		return PatchedRepoPlatformHostPathValue[TMetadata]{}, err
+	}
+
+	group, groupCtx := errgroup.WithContext(ctx)
+	var createdRootDirectory model_filesystem.CreatedDirectory[TMetadata]
+	group.Go(func() error {
+		return model_filesystem.CreateDirectoryMerkleTree(
+			groupCtx,
+			semaphore.NewWeighted(1),
+			group,
+			directoryCreationParameters,
+			&capturableChangeTrackingDirectory[TReference, TMetadata]{
+				options: &capturableChangeTrackingDirectoryOptions[TReference, TMetadata]{
+					context:                groupCtx,
+					directoryEntriesReader: directoryReaders.DirectoryEntries,
+					objectCapturer:         e,
 				},
-				model_filesystem.NewSimpleDirectoryMerkleTreeCapturer(e),
-				&createdRootDirectory,
-			)
-		})
-		if err := group.Wait(); err != nil {
-			return PatchedRepoPlatformHostPathValue[TMetadata]{}, err
-		}
-
-		patcher := model_core.NewReferencePatcher[TMetadata]()
-		directory := &list_pb.ListBuilder[model_filesystem_pb.DirectoryEntryView]{}
-		model_filesystem.SetCreatedDirectoryEntries(&createdRootDirectory, patcher, directory.SetElements)
-		return model_core.NewPatchedMessage(
-			(&model_analysis_pb.RepoPlatformHostPath_ValueBuilder{}).SetDirectory(directory.Build()),
-			patcher,
-		), nil
+				directory: &rootDirectory,
+			},
+			model_filesystem.NewSimpleDirectoryMerkleTreeCapturer(e),
+			&createdRootDirectory,
+		)
+	})
+	if err := group.Wait(); err != nil {
+		return PatchedRepoPlatformHostPathValue[TMetadata]{}, err
 	}
 
-	if capturedNode.Message.WhichKind() == model_filesystem_pb.DirectoryLeaf_Node_File_case {
-		// The captured path is a regular file.
-		patcher := model_core.NewReferencePatcher[TMetadata]()
-		return model_core.NewPatchedMessage(
-			(&model_analysis_pb.RepoPlatformHostPath_ValueBuilder{}).SetFile(
-				model_core.EmbedView(
-					patcher,
-					model_core.Nested(capturedNode, capturedNode.Message.GetFile()),
-					model_core.NewExistingObjectMetadataCreator(capturedNode.OutgoingReferences, e),
-				),
-			),
-			patcher,
-		), nil
-	}
-
-	return PatchedRepoPlatformHostPathValue[TMetadata]{}, errors.New("action did not capture host path")
+	patcher := model_core.NewReferencePatcher[TMetadata]()
+	value := &model_analysis_pb.RepoPlatformHostPath_ValueBuilder{}
+	model_filesystem.SetCreatedDirectoryEntries(&createdRootDirectory, patcher, value.SetRootDirectory)
+	sort.Strings(uncapturedSymlinkPaths)
+	value.SetUncapturedSymlinkPaths(protorecord.BuildRepeatedString(uncapturedSymlinkPaths...))
+	return model_core.NewPatchedMessage(value, patcher), nil
 }
 
-type changeTrackingDirectoryNormalizingPathResolver[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
-	loadOptions *changeTrackingDirectoryLoadOptions[TReference]
+// repoPlatformHostPathOutputFilename is the name of the directory in
+// which the action run by RepoPlatformHostPath stores its results.
+const repoPlatformHostPathOutputFilename = "output"
 
-	gotScope    bool
-	directories util.NonEmptyStack[*changeTrackingDirectory[TReference, TMetadata]]
-	components  []path.Component
+// repoPlatformHostPathCaptureScript is a shell script that is run by
+// RepoPlatformHostPath to capture a path on a worker of the repo
+// platform. It resolves the path one component at a time. Any symbolic
+// links that are encountered are recreated in "output/symlinks" at
+// their original location, while the file or directory that the path
+// resolves to is copied to "output/captured" without following any
+// symbolic links contained in it. Its location is stored in the
+// symbolic link "output/final".
+//
+// Paths that cannot be resolved (e.g., because they don't exist, or
+// contain a cycle of symbolic links) yield the symbolic links that were
+// encountered before resolution failed.
+const repoPlatformHostPathCaptureScript = `set -eu
+remaining=$1
+current=
+symlinks=0
+mkdir -p output/captured output/symlinks
+capture() {
+	mkdir -p "output/captured${1%/*}"
+	cp -RP "$1" "output/captured$1"
+	ln -s "$1" output/final
+	exit 0
 }
+while [ -n "$remaining" ]; do
+	case $remaining in
+	*/*)
+		component=${remaining%%/*}
+		remaining=${remaining#*/}
+		;;
+	*)
+		component=$remaining
+		remaining=
+		;;
+	esac
+	case $component in
+	'' | .) ;;
+	..) current=${current%/*} ;;
+	*)
+		candidate=$current/$component
+		if [ -L "$candidate" ]; then
+			symlinks=$((symlinks + 1))
+			[ "$symlinks" -le 40 ] || exit 0
+			target=$(readlink "$candidate")
+			mkdir -p "output/symlinks$current"
+			[ -L "output/symlinks$candidate" ] || ln -s "$target" "output/symlinks$candidate"
+			case $target in
+			/*) current= ;;
+			esac
+			remaining=$target${remaining:+/$remaining}
+		elif [ -z "$remaining" ]; then
+			[ -e "$candidate" ] || exit 0
+			capture "$candidate"
+		elif [ -d "$candidate" ]; then
+			current=$candidate
+		else
+			exit 0
+		fi
+		;;
+	esac
+done
+[ -z "$current" ] || capture "$current"
+`
 
-func (r *changeTrackingDirectoryNormalizingPathResolver[TReference, TMetadata]) OnAbsolute() (path.ComponentWalker, error) {
-	r.gotScope = true
-	r.directories.PopAll()
-	r.components = r.components[:0]
-	return r, nil
-}
-
-func (r *changeTrackingDirectoryNormalizingPathResolver[TReference, TMetadata]) OnRelative() (path.ComponentWalker, error) {
-	r.gotScope = true
-	return r, nil
-}
-
-func (changeTrackingDirectoryNormalizingPathResolver[TReference, TMetadata]) OnDriveLetter(driveLetter rune) (path.ComponentWalker, error) {
-	return nil, errors.New("drive letters are not supported")
-}
-
-func (changeTrackingDirectoryNormalizingPathResolver[TReference, TMetadata]) OnShare(server, share string) (path.ComponentWalker, error) {
-	return nil, errors.New("shares are not supported")
-}
-
-func (r *changeTrackingDirectoryNormalizingPathResolver[TReference, TMetadata]) OnDirectory(name path.Component) (path.GotDirectoryOrSymlink, error) {
-	d := r.directories.Peek()
-	if err := d.maybeLoadContents(r.loadOptions); err != nil {
-		return nil, err
-	}
-
-	if dChild, ok := d.directories[name]; ok {
-		r.components = append(r.components, name)
-		r.directories.Push(dChild)
-		return path.GotDirectory{
-			Child:        r,
-			IsReversible: true,
-		}, nil
-	}
-
-	return nil, fmt.Errorf("directory %#v does not exist", name.String())
-}
-
-func (r *changeTrackingDirectoryNormalizingPathResolver[TReference, TMetadata]) OnTerminal(name path.Component) (*path.GotSymlink, error) {
-	d := r.directories.Peek()
-	if err := d.maybeLoadContents(r.loadOptions); err != nil {
-		return nil, err
-	}
-	r.components = append(r.components, name)
-	return nil, nil
-}
-
-func (r *changeTrackingDirectoryNormalizingPathResolver[TReference, TMetadata]) OnUp() (path.ComponentWalker, error) {
-	if _, ok := r.directories.PopSingle(); !ok {
-		r.components = r.components[:len(r.components)-1]
-		return nil, errors.New("path resolves to a location above the root directory")
-	}
-	return r, nil
-}
-
-// changeTrackingDirectorySymlinksRelativizer is a helper that is used
-// by ComputeRepoPlatformHostPath() that recursively traverses a
-// directory and replaces all symlinks to refer to relative paths, or
-// replace them with the object that is referenced.
-type changeTrackingDirectorySymlinksRelativizer[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
-	context                       context.Context
-	environment                   RepoPlatformHostPathValueGetter[TReference]
-	directoryLoadOptions          *changeTrackingDirectoryLoadOptions[TReference]
-	virtualRootScopeWalkerFactory *path.VirtualRootScopeWalkerFactory
-}
-
-func (sr *changeTrackingDirectorySymlinksRelativizer[TReference, TMetadata]) relativizeSymlinksRecursively(dStack util.NonEmptyStack[*changeTrackingDirectory[TReference, TMetadata]], dPath *path.Trace, maximumEscapementLevels uint32) error {
-	d := dStack.Peek()
+// findUncapturedRepoPlatformSymlinks traverses a directory that was
+// captured by RepoPlatformHostPath, and returns the absolute paths of
+// all symbolic links contained in it whose targets may lie outside
+// the directory.
+func findUncapturedRepoPlatformSymlinks[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	d *changeTrackingDirectory[TReference, TMetadata],
+	loadOptions *changeTrackingDirectoryLoadOptions[TReference],
+	dPath path.ForwardPath,
+	maximumEscapementLevels uint32,
+	uncapturedSymlinkPaths *[]string,
+) error {
 	if d.maximumSymlinkEscapementLevelsAtMost(maximumEscapementLevels) {
-		// This directory is guaranteed to not contain any symlinks
-		// that escape beyond the maximum number of permitted levels.
-		// There is no need to traverse it.
 		return nil
 	}
-
-	if err := d.maybeLoadContents(sr.directoryLoadOptions); err != nil {
+	if err := d.maybeLoadContents(loadOptions); err != nil {
 		return err
 	}
 	for name, target := range d.symlinks {
-		escapementCounter := model_filesystem.NewEscapementCountingScopeWalker()
-		if err := path.Resolve(target, escapementCounter); err != nil {
-			return fmt.Errorf("failed to resolve symlink %#v %w", name.String(), err)
-		}
-		if levels := escapementCounter.GetLevels(); levels == nil || *levels > maximumEscapementLevels {
-			// Target of this symlink is absolute or has too
-			// many ".." components.
-			r := changeTrackingDirectoryNormalizingPathResolver[TReference, TMetadata]{
-				loadOptions: sr.directoryLoadOptions,
-				directories: dStack.Copy(),
-				components:  append([]path.Component(nil), dPath.ToForwardPath().ToList()...),
-			}
-			normalizedPath, scopeWalker := path.EmptyBuilder.Join(sr.virtualRootScopeWalkerFactory.New(&r))
-			if err := path.Resolve(target, scopeWalker); err != nil {
-				return fmt.Errorf("failed to resolve symlink %#v: %w", dPath.Append(name).GetUNIXString(), err)
-			}
-			if r.gotScope {
-				// Symlink points to a file that resides
-				// inside the directory hierarchy.
-				// Rewrite the target of the symlink to
-				// be of shape "../../a/b/c".
-				directoryComponents := dPath.ToForwardPath().ToList()
-				targetComponents := r.components
-				matchingCount := 0
-				for matchingCount < len(directoryComponents) && matchingCount < len(targetComponents) && directoryComponents[matchingCount] == targetComponents[matchingCount] {
-					matchingCount++
-				}
-				if matchingCount+int(maximumEscapementLevels) < len(directoryComponents) {
-					// TODO: Copy files as well?
-					return fmt.Errorf("Symlink %#v resolves to a path outside the repo", dPath.Append(name).GetUNIXString())
-				}
-
-				// Replace the symlink's target with a
-				// relative path.
-				// TODO: Any way we can cleanly implement this
-				// on top of pkg/filesystem/path?
-				dotDotsCount := len(directoryComponents) - matchingCount
-				parts := make([]string, 0, dotDotsCount+len(targetComponents)-matchingCount)
-				for i := 0; i < dotDotsCount; i++ {
-					parts = append(parts, "..")
-				}
-				for _, component := range targetComponents[matchingCount:] {
-					parts = append(parts, component.String())
-				}
-				d.symlinks[name] = path.UNIXFormat.NewParser(strings.Join(parts, "/"))
-			} else {
-				// Symlink points to a file that resides
-				// outside the directory hierarchy,
-				// meaning it refers to a file that is
-				// part of the installation of the repo
-				// platform worker. Ask the worker to
-				// upload this file to storage, so that
-				// we can replace the symlink with the
-				// actual contents.
-				replacement := sr.environment.GetRepoPlatformHostPathValue(
-					(&model_analysis_pb.RepoPlatformHostPath_KeyBuilder{}).
-						SetAbsolutePath(normalizedPath.GetUNIXString()),
-				)
-				if !replacement.IsSet() {
-					// TODO: Only return this error at the
-					// very end, so that capturing can be
-					// performed in parallel.
-					return evaluation.ErrMissingDependency
-				}
-
-				delete(d.symlinks, name)
-				switch replacement.Message.WhichCapturedPath() {
-				case model_analysis_pb.RepoPlatformHostPath_Value_File_case:
-					f, err := newChangeTrackingFileFromFileProperties[TReference, TMetadata](model_core.Nested(replacement, replacement.Message.GetFile()))
-					if err != nil {
-						return err
-					}
-					d.setFileSimple(name, f)
-				case model_analysis_pb.RepoPlatformHostPath_Value_Directory_case:
-					d.setDirectorySimple(
-						name,
-						&changeTrackingDirectory[TReference, TMetadata]{
-							unmodifiedDirectory: newUnmodifiedDirectoryFromContents(model_core.Nested(replacement, replacement.Message.GetDirectory().GetElements())),
-						},
-					)
-				default:
-					return errors.New("captured host path has an unknown type")
-				}
-			}
-		}
-	}
-
-	for name, dChild := range d.directories {
-		dStack.Push(dChild)
-		if err := sr.relativizeSymlinksRecursively(dStack, dPath.Append(name), maximumEscapementLevels+1); err != nil {
+		symlinkPath, err := getRepoPlatformAbsolutePath(dPath.Append(name))
+		if err != nil {
 			return err
 		}
-		if _, ok := dStack.PopSingle(); !ok {
-			panic("should have popped previously pushed directory")
+		escapementCounter := model_filesystem.NewEscapementCountingScopeWalker()
+		if err := path.Resolve(target, escapementCounter); err != nil {
+			return fmt.Errorf("failed to resolve target of symbolic link %#v: %w", symlinkPath, err)
+		}
+		if levels := escapementCounter.GetLevels(); levels == nil || *levels > maximumEscapementLevels {
+			*uncapturedSymlinkPaths = append(*uncapturedSymlinkPaths, symlinkPath)
+		}
+	}
+	for name, child := range d.directories {
+		if err := findUncapturedRepoPlatformSymlinks(child, loadOptions, dPath.Append(name), maximumEscapementLevels+1, uncapturedSymlinkPaths); err != nil {
+			return err
 		}
 	}
 	return nil
 }
+
+// rewriteRepoPlatformSymlinks traverses the root directory of the
+// file system of the repo platform, and rewrites the targets of all
+// symbolic links, so that they no longer contain absolute paths or
+// escape the root directory.
+func rewriteRepoPlatformSymlinks[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	d *changeTrackingDirectory[TReference, TMetadata],
+	loadOptions *changeTrackingDirectoryLoadOptions[TReference],
+	depth uint32,
+) error {
+	if d.maximumSymlinkEscapementLevelsAtMost(depth) {
+		return nil
+	}
+	if err := d.maybeLoadContents(loadOptions); err != nil {
+		return err
+	}
+	for name, target := range d.symlinks {
+		targetPath, scopeWalker := path.EmptyBuilder.Join(path.VoidScopeWalker)
+		if err := path.Resolve(target, scopeWalker); err != nil {
+			return fmt.Errorf("invalid target for symbolic link %#v: %w", name.String(), err)
+		}
+		if newTarget, ok := rewriteRepoPlatformSymlinkTarget(targetPath.GetUNIXString(), depth); ok {
+			d.symlinks[name] = path.UNIXFormat.NewParser(newTarget)
+		}
+	}
+	for _, child := range d.directories {
+		if err := rewriteRepoPlatformSymlinks(child, loadOptions, depth+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// rewriteRepoPlatformSymlinkTarget rewrites the target of a symbolic
+// link captured from the repo platform, given the number of
+// directories between the root directory and the symbolic link.
+// Absolute targets are made relative. As "/.." resolves to "/", any
+// leading ".." components that escape the root directory are removed.
+func rewriteRepoPlatformSymlinkTarget(target string, depth uint32) (string, bool) {
+	isAbsolute := strings.HasPrefix(target, "/")
+	var components []string
+	if isAbsolute {
+		components = slices.Repeat([]string{".."}, int(depth))
+	}
+	for _, component := range strings.Split(target, "/") {
+		if component != "" && component != "." {
+			components = append(components, component)
+		}
+	}
+	dotDots := 0
+	for dotDots < len(components) && components[dotDots] == ".." {
+		dotDots++
+	}
+	if dotDots > int(depth) {
+		components = components[dotDots-int(depth):]
+	} else if !isAbsolute {
+		return target, false
+	}
+	if len(components) == 0 {
+		return ".", true
+	}
+	return strings.Join(components, "/"), true
+}
+
+// RepoPlatformHostPathEnvironmentForTesting is used to generate mocks
+// for testing ComputeRepoPlatformHostPathValue().
+type RepoPlatformHostPathEnvironmentForTesting RepoPlatformHostPathEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

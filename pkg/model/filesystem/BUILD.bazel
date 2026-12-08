@@ -65,6 +65,7 @@ go_test(
         "create_directory_merkle_tree_test.go",
         "create_file_merkle_tree_test.go",
         "directory_cluster_object_parser_test.go",
+        "escapement_counting_scope_walker_test.go",
         "file_contents_entry_view_test.go",
         "file_contents_iterator_test.go",
         "file_contents_list_object_parser_test.go",

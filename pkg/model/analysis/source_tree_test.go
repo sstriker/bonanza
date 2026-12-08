@@ -251,3 +251,433 @@ func TestSourceTree(t *testing.T) {
 		))
 	})
 }
+
+func TestSourceTreeRepoPlatform(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(t.Context(), t)
+	bct := newBaseComputerTester(ctrl)
+
+	file := func(name string) *testFileNode {
+		return &testFileNode{Name: name, Properties: &model_filesystem_pb.FilePropertiesBuilder{}}
+	}
+
+	// hostPathValue describes the value of RepoPlatformHostPath for
+	// a given path.
+	type hostPathValue struct {
+		rootDirectory          []*model_filesystem_pb.DirectoryEntryBuilder
+		uncapturedSymlinkPaths []string
+	}
+
+	compute := func(t *testing.T, keyPath string, hostPaths map[string]hostPathValue) (model_analysis.PatchedSourceTreeValue[model_core.CreatedObjectTree], error) {
+		e := NewMockSourceTreeEnvironmentForTesting(ctrl)
+		e.EXPECT().GetDirectoryCreationParametersObject(
+			eqKey(&model_analysis_pb.DirectoryCreationParameters_KeyBuilder{}),
+		).Return(bct.newDirectoryCreationParameters(), true).AnyTimes()
+		e.EXPECT().GetDirectoryAccessParametersObject(
+			eqKey(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{}),
+		).Return(&model_analysis.DirectoryReaders[model_core.CreatedObjectTree]{
+			DirectoryEntries: model_parser.LookupParsedObjectReader(
+				bct.parsedObjectPoolIngester,
+				model_parser.NewProtoObjectParser[model_core.CreatedObjectTree, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](),
+			),
+		}, true).AnyTimes()
+		for hostPath, value := range hostPaths {
+			// Each path should only be requested once, even
+			// if symbolic links form a cycle.
+			e.EXPECT().GetRepoPlatformHostPathValue(
+				eqKey((&model_analysis_pb.RepoPlatformHostPath_KeyBuilder{}).SetAbsolutePath(hostPath)),
+			).Return(newBuilderView[model_analysis_pb.RepoPlatformHostPath_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RepoPlatformHostPath_ValueBuilder {
+				return setTestStrings(
+					setTestMessages(&model_analysis_pb.RepoPlatformHostPath_ValueBuilder{}, value.rootDirectory, (*model_analysis_pb.RepoPlatformHostPath_ValueBuilder).SetRootDirectory),
+					value.uncapturedSymlinkPaths,
+					(*model_analysis_pb.RepoPlatformHostPath_ValueBuilder).SetUncapturedSymlinkPaths,
+				)
+			}))
+		}
+		e.EXPECT().CaptureCreatedObject(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(ctx context.Context, createdObject model_core.CreatedObject[model_core.CreatedObjectTree]) (model_core.CreatedObjectTree, error) {
+				return model_core.CreatedObjectTree(createdObject), nil
+			}).AnyTimes()
+		return bct.computer.ComputeSourceTreeValue(
+			ctx,
+			testBuilderView[model_analysis_pb.SourceTree_KeyView]((&model_analysis_pb.SourceTree_KeyBuilder{}).SetPath(keyPath)),
+			e,
+		)
+	}
+
+	requireValue := func(t *testing.T, value model_analysis.PatchedSourceTreeValue[model_core.CreatedObjectTree], err error, want []*model_filesystem_pb.DirectoryEntryBuilder) {
+		t.Helper()
+		require.NoError(t, err)
+		requireEqualPatchedBuilders(t, func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.SourceTree_ValueBuilder {
+			return setTestMessages(&model_analysis_pb.SourceTree_ValueBuilder{}, want, (*model_analysis_pb.SourceTree_ValueBuilder).SetRootDirectory)
+		}, value)
+		value.Discard()
+	}
+
+	t.Run("RootDirectory", func(t *testing.T) {
+		_, err := compute(t, "copied_from_repo_platform", nil)
+		require.EqualError(t, err, "the root directory of the repo platform cannot be captured")
+	})
+
+	t.Run("Closure", func(t *testing.T) {
+		// On a system with a merged /usr, capturing a JDK
+		// through /lib yields a symbolic link for /lib. The JDK
+		// contains a symbolic link pointing to /etc, which
+		// needs to be captured separately. That symbolic link
+		// points back into the JDK.
+		value, err := compute(t, "copied_from_repo_platform/lib/jvm/java-17", map[string]hostPathValue{
+			"/lib/jvm/java-17": {
+				rootDirectory: withDirectories(
+					newTestDirectory(&testLeaves{
+						Symlinks: []*testSymlinkNode{{Name: "lib", Target: "usr/lib"}},
+					}),
+					directoryNode("usr", withDirectories(newTestDirectory(emptyLeaves),
+						directoryNode("lib", withDirectories(newTestDirectory(emptyLeaves),
+							directoryNode("jvm", withDirectories(newTestDirectory(emptyLeaves),
+								directoryNode("java-17", withDirectories(newTestDirectory(emptyLeaves),
+									directoryNode("bin", newTestDirectory(&testLeaves{
+										Files: []*testFileNode{file("java")},
+										Symlinks: []*testSymlinkNode{
+											{Name: "javac", Target: "../../../../../etc/alternatives/javac"},
+										},
+									})),
+								)),
+							)),
+						)),
+					)),
+				),
+				uncapturedSymlinkPaths: []string{"/usr/lib/jvm/java-17/bin/javac"},
+			},
+			"/usr/lib/jvm/java-17/bin/javac": {
+				rootDirectory: withDirectories(
+					newTestDirectory(emptyLeaves),
+					directoryNode("etc", withDirectories(newTestDirectory(emptyLeaves),
+						directoryNode("alternatives", newTestDirectory(&testLeaves{
+							Symlinks: []*testSymlinkNode{
+								{Name: "javac", Target: "../../usr/lib/jvm/java-17/bin/java"},
+							},
+						})),
+					)),
+					directoryNode("usr", withDirectories(newTestDirectory(emptyLeaves),
+						directoryNode("lib", withDirectories(newTestDirectory(emptyLeaves),
+							directoryNode("jvm", withDirectories(newTestDirectory(emptyLeaves),
+								directoryNode("java-17", withDirectories(newTestDirectory(emptyLeaves),
+									directoryNode("bin", newTestDirectory(&testLeaves{
+										Files: []*testFileNode{file("java")},
+										Symlinks: []*testSymlinkNode{
+											{Name: "javac", Target: "../../../../../etc/alternatives/javac"},
+										},
+									})),
+								)),
+							)),
+						)),
+					)),
+				),
+			},
+		})
+		requireValue(t, value, err, withDirectories(
+			newTestDirectory(emptyLeaves),
+			directoryNode("copied_from_repo_platform", withDirectories(
+				newTestDirectory(&testLeaves{
+					Symlinks: []*testSymlinkNode{{Name: "lib", Target: "usr/lib"}},
+				}),
+				directoryNode("etc", withDirectories(newTestDirectory(emptyLeaves),
+					directoryNode("alternatives", newTestDirectory(&testLeaves{
+						Symlinks: []*testSymlinkNode{
+							{Name: "javac", Target: "../../usr/lib/jvm/java-17/bin/java"},
+						},
+					})),
+				)),
+				directoryNode("usr", withDirectories(newTestDirectory(emptyLeaves),
+					directoryNode("lib", withDirectories(newTestDirectory(emptyLeaves),
+						directoryNode("jvm", withDirectories(newTestDirectory(emptyLeaves),
+							directoryNode("java-17", withDirectories(newTestDirectory(emptyLeaves),
+								directoryNode("bin", newTestDirectory(&testLeaves{
+									Files: []*testFileNode{file("java")},
+									Symlinks: []*testSymlinkNode{
+										{Name: "javac", Target: "../../../../../etc/alternatives/javac"},
+									},
+								})),
+							)),
+						)),
+					)),
+				)),
+			)),
+		))
+	})
+
+	t.Run("DebianJDK", func(t *testing.T) {
+		// Debian's OpenJDK packages contain symbolic links
+		// whose targets ascend above the JDK's directory, or
+		// are absolute. One of them is dangling, as it points
+		// into a package that is not installed. All of them
+		// should be captured, without symbolic links being
+		// removed.
+		jdk := func() testDirectoryNode {
+			return directoryNode("java-21-openjdk-amd64", withDirectories(
+				newTestDirectory(&testLeaves{
+					Files: []*testFileNode{file("RELEASE")},
+					Symlinks: []*testSymlinkNode{
+						{Name: "docs", Target: "../../../share/doc/openjdk-21-jre-headless"},
+						{Name: "release", Target: "RELEASE"},
+					},
+				}),
+				directoryNode("lib", newTestDirectory(&testLeaves{
+					Symlinks: []*testSymlinkNode{
+						{Name: "libatk-wrapper.so", Target: "../../../x86_64-linux-gnu/jni/libatk-wrapper.so"},
+						{Name: "release", Target: "../release"},
+						{Name: "security", Target: "../../../../../etc/java-21-openjdk/security"},
+						{Name: "src.zip", Target: "../../openjdk-21/src.zip"},
+					},
+				})),
+			))
+		}
+		usrLib := func(jvmDirectories []testDirectoryNode, libDirectories ...testDirectoryNode) testDirectoryNode {
+			return directoryNode("lib", withDirectories(newTestDirectory(emptyLeaves),
+				append(libDirectories, directoryNode("jvm", withDirectories(newTestDirectory(emptyLeaves), jvmDirectories...)))...,
+			))
+		}
+		// Symbolic links contained in the JDK directory are
+		// captured when following them, even though the JDK
+		// directory itself is only partially captured.
+		partialJDK := func(name, target string) testDirectoryNode {
+			return directoryNode("java-21-openjdk-amd64", withDirectories(
+				newTestDirectory(emptyLeaves),
+				directoryNode("lib", newTestDirectory(&testLeaves{
+					Symlinks: []*testSymlinkNode{{Name: name, Target: target}},
+				})),
+			))
+		}
+		jdkPath := "/usr/lib/jvm/java-21-openjdk-amd64"
+		value, err := compute(t, "copied_from_repo_platform/usr/lib/jvm/java-21-openjdk-amd64", map[string]hostPathValue{
+			jdkPath: {
+				rootDirectory: withDirectories(newTestDirectory(emptyLeaves),
+					directoryNode("usr", withDirectories(newTestDirectory(emptyLeaves),
+						usrLib([]testDirectoryNode{jdk()}),
+					)),
+				),
+				uncapturedSymlinkPaths: []string{
+					jdkPath + "/docs",
+					jdkPath + "/lib/libatk-wrapper.so",
+					jdkPath + "/lib/security",
+					jdkPath + "/lib/src.zip",
+				},
+			},
+			jdkPath + "/docs": {
+				rootDirectory: withDirectories(newTestDirectory(emptyLeaves),
+					directoryNode("usr", withDirectories(newTestDirectory(emptyLeaves),
+						usrLib([]testDirectoryNode{
+							directoryNode("java-21-openjdk-amd64", newTestDirectory(&testLeaves{
+								Symlinks: []*testSymlinkNode{
+									{Name: "docs", Target: "../../../share/doc/openjdk-21-jre-headless"},
+								},
+							})),
+						}),
+						directoryNode("share", withDirectories(newTestDirectory(emptyLeaves),
+							directoryNode("doc", withDirectories(newTestDirectory(emptyLeaves),
+								directoryNode("openjdk-21-jre-headless", newTestDirectory(&testLeaves{
+									Files: []*testFileNode{file("copyright")},
+								})),
+							)),
+						)),
+					)),
+				),
+			},
+			// The path is dangling on the host. Only the
+			// symbolic link and the directories leading up
+			// to the missing component are captured.
+			jdkPath + "/lib/libatk-wrapper.so": {
+				rootDirectory: withDirectories(newTestDirectory(emptyLeaves),
+					directoryNode("usr", withDirectories(newTestDirectory(emptyLeaves),
+						usrLib(
+							[]testDirectoryNode{
+								partialJDK("libatk-wrapper.so", "../../../x86_64-linux-gnu/jni/libatk-wrapper.so"),
+							},
+							directoryNode("x86_64-linux-gnu", newTestDirectory(emptyLeaves)),
+						),
+					)),
+				),
+			},
+			jdkPath + "/lib/security": {
+				rootDirectory: withDirectories(newTestDirectory(emptyLeaves),
+					directoryNode("etc", withDirectories(newTestDirectory(emptyLeaves),
+						directoryNode("java-21-openjdk", withDirectories(newTestDirectory(emptyLeaves),
+							directoryNode("security", newTestDirectory(&testLeaves{
+								Files: []*testFileNode{file("java.security")},
+							})),
+						)),
+					)),
+					directoryNode("usr", withDirectories(newTestDirectory(emptyLeaves),
+						usrLib([]testDirectoryNode{
+							partialJDK("security", "../../../../../etc/java-21-openjdk/security"),
+						}),
+					)),
+				),
+			},
+			jdkPath + "/lib/src.zip": {
+				rootDirectory: withDirectories(newTestDirectory(emptyLeaves),
+					directoryNode("usr", withDirectories(newTestDirectory(emptyLeaves),
+						usrLib([]testDirectoryNode{
+							partialJDK("src.zip", "../../openjdk-21/src.zip"),
+							directoryNode("openjdk-21", newTestDirectory(&testLeaves{
+								Files: []*testFileNode{file("src.zip")},
+							})),
+						}),
+					)),
+				),
+			},
+		})
+		requireValue(t, value, err, withDirectories(
+			newTestDirectory(emptyLeaves),
+			directoryNode("copied_from_repo_platform", withDirectories(
+				newTestDirectory(emptyLeaves),
+				directoryNode("etc", withDirectories(newTestDirectory(emptyLeaves),
+					directoryNode("java-21-openjdk", withDirectories(newTestDirectory(emptyLeaves),
+						directoryNode("security", newTestDirectory(&testLeaves{
+							Files: []*testFileNode{file("java.security")},
+						})),
+					)),
+				)),
+				directoryNode("usr", withDirectories(newTestDirectory(emptyLeaves),
+					usrLib(
+						[]testDirectoryNode{
+							jdk(),
+							directoryNode("openjdk-21", newTestDirectory(&testLeaves{
+								Files: []*testFileNode{file("src.zip")},
+							})),
+						},
+						directoryNode("x86_64-linux-gnu", newTestDirectory(emptyLeaves)),
+					),
+					directoryNode("share", withDirectories(newTestDirectory(emptyLeaves),
+						directoryNode("doc", withDirectories(newTestDirectory(emptyLeaves),
+							directoryNode("openjdk-21-jre-headless", newTestDirectory(&testLeaves{
+								Files: []*testFileNode{file("copyright")},
+							})),
+						)),
+					)),
+				)),
+			)),
+		))
+	})
+
+	t.Run("Cycle", func(t *testing.T) {
+		// Symbolic links forming a cycle that spans multiple
+		// captured paths should not cause paths to be requested
+		// repeatedly.
+		value, err := compute(t, "copied_from_repo_platform/a", map[string]hostPathValue{
+			"/a": {
+				rootDirectory: withDirectories(
+					newTestDirectory(emptyLeaves),
+					directoryNode("a", newTestDirectory(&testLeaves{
+						Symlinks: []*testSymlinkNode{{Name: "x", Target: "../b"}},
+					})),
+				),
+				uncapturedSymlinkPaths: []string{"/a/x"},
+			},
+			"/a/x": {
+				rootDirectory: withDirectories(
+					newTestDirectory(emptyLeaves),
+					directoryNode("a", newTestDirectory(&testLeaves{
+						Symlinks: []*testSymlinkNode{{Name: "x", Target: "../b"}},
+					})),
+					directoryNode("b", newTestDirectory(&testLeaves{
+						Symlinks: []*testSymlinkNode{{Name: "y", Target: "../a"}},
+					})),
+				),
+				uncapturedSymlinkPaths: []string{"/b/y"},
+			},
+			"/b/y": {
+				rootDirectory: withDirectories(
+					newTestDirectory(emptyLeaves),
+					directoryNode("a", newTestDirectory(&testLeaves{
+						Symlinks: []*testSymlinkNode{{Name: "x", Target: "../b"}},
+					})),
+					directoryNode("b", newTestDirectory(&testLeaves{
+						Symlinks: []*testSymlinkNode{{Name: "y", Target: "../a"}},
+					})),
+				),
+				uncapturedSymlinkPaths: []string{"/a/x"},
+			},
+		})
+		requireValue(t, value, err, withDirectories(
+			newTestDirectory(emptyLeaves),
+			directoryNode("copied_from_repo_platform", withDirectories(
+				newTestDirectory(emptyLeaves),
+				directoryNode("a", newTestDirectory(&testLeaves{
+					Symlinks: []*testSymlinkNode{{Name: "x", Target: "../b"}},
+				})),
+				directoryNode("b", newTestDirectory(&testLeaves{
+					Symlinks: []*testSymlinkNode{{Name: "y", Target: "../a"}},
+				})),
+			)),
+		))
+	})
+
+	t.Run("DotDotAfterSymlink", func(t *testing.T) {
+		// ".." components in paths on the repo platform should
+		// be resolved physically. As /lib is a symbolic link to
+		// usr/lib, /lib/../bin/java refers to /usr/bin/java, not
+		// /bin/java.
+		value, err := compute(t, "copied_from_repo_platform/lib/../bin/java", map[string]hostPathValue{
+			"/lib/../bin/java": {
+				rootDirectory: withDirectories(
+					newTestDirectory(&testLeaves{
+						Symlinks: []*testSymlinkNode{{Name: "lib", Target: "usr/lib"}},
+					}),
+					directoryNode("usr", withDirectories(newTestDirectory(emptyLeaves),
+						directoryNode("bin", newTestDirectory(&testLeaves{
+							Files: []*testFileNode{file("java")},
+						})),
+						directoryNode("lib", newTestDirectory(emptyLeaves)),
+					)),
+				),
+			},
+		})
+		requireValue(t, value, err, withDirectories(
+			newTestDirectory(emptyLeaves),
+			directoryNode("copied_from_repo_platform", withDirectories(
+				newTestDirectory(&testLeaves{
+					Symlinks: []*testSymlinkNode{{Name: "lib", Target: "usr/lib"}},
+				}),
+				directoryNode("usr", withDirectories(newTestDirectory(emptyLeaves),
+					directoryNode("bin", newTestDirectory(&testLeaves{
+						Files: []*testFileNode{file("java")},
+					})),
+					directoryNode("lib", newTestDirectory(emptyLeaves)),
+				)),
+			)),
+		))
+	})
+
+	t.Run("AboveRootDirectory", func(t *testing.T) {
+		for _, keyPath := range []string{
+			"copied_from_repo_platform/..",
+			"copied_from_repo_platform/usr/../../etc",
+		} {
+			_, err := compute(t, keyPath, nil)
+			require.ErrorContains(t, err, "resolves to a location above the root directory of the repo platform", keyPath)
+		}
+	})
+
+	t.Run("InvalidPath", func(t *testing.T) {
+		// Keys must be in canonical form. In particular, they
+		// may not have a trailing slash, as that would cause
+		// the same path to be captured under multiple keys.
+		for _, keyPath := range []string{
+			"copied_from_repo_platform/",
+			"copied_from_repo_platform/usr//lib",
+			"copied_from_repo_platform/usr/./lib",
+			"copied_from_repo_platform/etc/foo/",
+			"copied_from_repo_platform/usr/lib/../bin/",
+		} {
+			_, err := compute(t, keyPath, nil)
+			require.ErrorContains(t, err, "invalid path component", keyPath)
+		}
+	})
+
+	t.Run("NonExistent", func(t *testing.T) {
+		value, err := compute(t, "copied_from_repo_platform/missing", map[string]hostPathValue{
+			"/missing": {rootDirectory: newTestDirectory(emptyLeaves)},
+		})
+		requireValue(t, value, err, newTestDirectory(emptyLeaves))
+	})
+}

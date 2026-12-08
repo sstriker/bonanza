@@ -12,7 +12,8 @@ import (
 // components (e.g., "a/../b"), it determines the number of levels is
 // not bounded.
 type EscapementCountingScopeWalker struct {
-	levels *uint32
+	levels        *uint32
+	leadingLevels uint32
 }
 
 var _ path.ScopeWalker = (*EscapementCountingScopeWalker)(nil)
@@ -30,6 +31,13 @@ func NewEscapementCountingScopeWalker() *EscapementCountingScopeWalker {
 // current directory. If nil is returned, the escapement is not bounded.
 func (sw *EscapementCountingScopeWalker) GetLevels() *uint32 {
 	return sw.levels
+}
+
+// GetLeadingLevels returns the number of leading ".." components of
+// the parsed path. Unlike GetLevels(), this does not take any ".."
+// components following named components into account.
+func (sw *EscapementCountingScopeWalker) GetLeadingLevels() uint32 {
+	return sw.leadingLevels
 }
 
 // OnAbsolute is called when the path for which the number of escapement
@@ -80,6 +88,7 @@ func (leadingEscapementCountingComponentWalker) OnTerminal(name path.Component) 
 
 func (cw leadingEscapementCountingComponentWalker) OnUp() (path.ComponentWalker, error) {
 	*cw.scopeWalker.levels++
+	cw.scopeWalker.leadingLevels++
 	return cw, nil
 }
 

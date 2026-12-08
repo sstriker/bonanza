@@ -55,6 +55,11 @@ func TestCanonicalLabel(t *testing.T) {
 			"@@com_github_buildbarn_bb_storage+///cmd/hello_world",
 			"@@com_github_buildbarn_bb_storage+//cmd/hello_world/",
 			"@@com_github_buildbarn_bb_storage+//foo\nbar",
+			// Canonical repo names always contain a "+". This
+			// ensures that the fictive repo containing files
+			// copied from the repo platform cannot be reached
+			// through labels.
+			"@@copied_from_repo_platform//:etc/passwd",
 		} {
 			_, err := label.NewCanonicalLabel(input)
 			assert.ErrorContains(t, err, "canonical label must match ", input)
