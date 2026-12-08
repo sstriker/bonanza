@@ -2599,6 +2599,12 @@ message RepoPlatformHostPath {
     // directory whose targets may lie outside of it. These need to
     // be captured separately to obtain the full closure of the
     // provided path.
+    //
+    // This also includes the paths of any symbolic links whose
+    // targets contain ".." components following other components
+    // (e.g., "a/../../b"). Depending on what the preceding
+    // components resolve to, these may escape the root directory,
+    // which needs to be prevented once the closure is known.
     repeated string uncaptured_symlink_paths = 2;
   }
 }

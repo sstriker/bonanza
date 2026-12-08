@@ -104,6 +104,11 @@ type symlinkFollowingResolver[TDirectory, TFile any] struct {
 	// the final component is also permitted to not exist.
 	noFollowTerminal bool
 
+	// If set, ".." components in the root directory resolve to
+	// the root directory itself, as opposed to causing resolution
+	// to fail. This is how "/.." is resolved by operating systems.
+	clampAboveRoot bool
+
 	// Mutable fields.
 	stack         []symlinkFollowingResolverDirectory[TDirectory]
 	terminalName  *path.Component
@@ -111,6 +116,7 @@ type symlinkFollowingResolver[TDirectory, TFile any] struct {
 	file          TFile
 	gotFile       bool
 	inRoot        bool
+	clamped       bool
 }
 
 var _ path.ScopeWalker = (*symlinkFollowingResolver[any, any])(nil)
@@ -140,6 +146,7 @@ func (r *symlinkFollowingResolver[TDirectory, TFile]) clone() *symlinkFollowingR
 		backend:            r.backend,
 		allowAbsolutePaths: r.allowAbsolutePaths,
 		noFollowTerminal:   r.noFollowTerminal,
+		clampAboveRoot:     r.clampAboveRoot,
 		stack:              append([]symlinkFollowingResolverDirectory[TDirectory](nil), r.stack...),
 	}
 }
@@ -181,6 +188,13 @@ func (r *symlinkFollowingResolver[TDirectory, TFile]) getRealPath() path.Forward
 // hierarchy.
 func (r *symlinkFollowingResolver[TDirectory, TFile]) isInRoot() bool {
 	return r.inRoot
+}
+
+// isClamped returns true if resolution encountered ".." components in
+// the root directory, which were ignored due to clampAboveRoot being
+// set. This is also reported if resolution subsequently failed.
+func (r *symlinkFollowingResolver[TDirectory, TFile]) isClamped() bool {
+	return r.clamped
 }
 
 // pushDirectory descends into a child of the current directory. This
@@ -288,7 +302,12 @@ func (r *symlinkFollowingResolver[TDirectory, TFile]) OnTerminal(name path.Compo
 
 func (r *symlinkFollowingResolver[TDirectory, TFile]) OnUp() (path.ComponentWalker, error) {
 	if len(r.stack) == 1 {
-		return nil, errSymlinkFollowingResolverAboveRootDirectory
+		if !r.clampAboveRoot {
+			return nil, errSymlinkFollowingResolverAboveRootDirectory
+		}
+		r.clamped = true
+		r.trailingSlash = true
+		return r, nil
 	}
 	r.popDirectory()
 	r.trailingSlash = true

@@ -108,7 +108,19 @@ links are rewritten as follows:
   would escape `copied_from_repo_platform` must be dropped.
 
 - Relative symbolic links captured from the repo platform are kept
-  verbatim, though their targets may need to be captured as well.
+  verbatim, except for leading `..` components that would escape
+  `copied_from_repo_platform`, which are dropped for the same reason.
+  Their targets may need to be captured as well.
+
+- `..` components following other components (e.g.,
+  `/opt/foo -> a/../../../etc/x`) may also escape
+  `copied_from_repo_platform`, depending on what the preceding
+  components resolve to. Whether this happens can only be determined
+  once everything the symbolic link refers to has been captured. These
+  symbolic links are resolved physically within the captured tree,
+  treating `..` in the root directory like the host does. If that
+  happens, the target is replaced with the relative path of the
+  location it resolves to (`../etc/x` in the example above).
 
 Because symbolic links are preserved, a cycle of symbolic links on the
 host becomes a cycle of symbolic links in storage. That is harmless:
@@ -134,7 +146,8 @@ follows:
   of letting the operating system resolve the path, a shell script
   resolves it one component at a time using `test -L` and `readlink`.
   Every symbolic link it encounters is recreated at its original
-  location, and the file or directory the path resolves to is copied
+  location, every directory it passes through is created, and the file
+  or directory the path resolves to is copied
   using `cp -RP`, meaning symbolic links contained in it are not
   followed. On systems with a merged `/usr`, `/lib` is a symbolic link
   to `usr/lib`. Capturing `/lib/x86_64-linux-gnu/libc.so.6` therefore
@@ -150,7 +163,8 @@ follows:
   all absolute symbolic links rewritten, plus the absolute paths of
   symbolic links contained in the captured directory whose targets may
   lie outside of it (as determined using
-  `EscapementCountingScopeWalker`). Listing the paths of these
+  `EscapementCountingScopeWalker`), or whose targets contain `..`
+  components following other components. Listing the paths of these
   symbolic links instead of their targets means that keys of
   `RepoPlatformHostPath` are always normalized paths, even if the
   targets contain `..` components that need to be resolved physically.
@@ -163,8 +177,10 @@ follows:
   been requested, so that cycles of symbolic links on the host
   terminate. All paths discovered in one round are requested before
   reporting missing dependencies, so that they are captured in
-  parallel. Finally, `p` is copied out of the merged tree in the same
-  way as when narrowing paths inside repos.
+  parallel. Symbolic links whose targets contain `..` components
+  following other components are then resolved as described above.
+  Finally, `p` is copied out of the merged tree in the same way as when
+  narrowing paths inside repos.
 
 Paths on the repo platform may contain `..` components. When a repo
 rule creates a symbolic link to `/usr/lib/../bin/java`, `path.Builder`

@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
-	"strings"
 
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
@@ -207,9 +207,14 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoPlatformHostPathValue(c
 		}
 	}
 
-	if err := rewriteRepoPlatformSymlinks(&rootDirectory, loadOptions, 0); err != nil {
+	unboundedSymlinkPaths := map[string]struct{}{}
+	if err := rewriteRepoPlatformSymlinks(&rootDirectory, loadOptions, path.ForwardPath{}, unboundedSymlinkPaths); err != nil {
 		return PatchedRepoPlatformHostPathValue[TMetadata]{}, err
 	}
+	for _, uncapturedSymlinkPath := range uncapturedSymlinkPaths {
+		unboundedSymlinkPaths[uncapturedSymlinkPath] = struct{}{}
+	}
+	uncapturedSymlinkPaths = slices.Collect(maps.Keys(unboundedSymlinkPaths))
 
 	group, groupCtx := errgroup.WithContext(ctx)
 	var createdRootDirectory model_filesystem.CreatedDirectory[TMetadata]
@@ -300,6 +305,7 @@ while [ -n "$remaining" ]; do
 			[ -e "$candidate" ] || exit 0
 			capture "$candidate"
 		elif [ -d "$candidate" ]; then
+			mkdir -p "output/symlinks$candidate"
 			current=$candidate
 		else
 			exit 0
@@ -351,64 +357,52 @@ func findUncapturedRepoPlatformSymlinks[TReference object.BasicReference, TMetad
 // rewriteRepoPlatformSymlinks traverses the root directory of the
 // file system of the repo platform, and rewrites the targets of all
 // symbolic links, so that they no longer contain absolute paths or
-// escape the root directory.
+// have leading ".." components that escape the root directory.
+//
+// Targets containing ".." components following other components (e.g.,
+// "a/../../b") may still escape the root directory, depending on what
+// the preceding components resolve to. These can only be resolved once
+// the closure of the captured path is known. The paths of these
+// symbolic links are reported, so that SourceTree can resolve them.
 func rewriteRepoPlatformSymlinks[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
 	d *changeTrackingDirectory[TReference, TMetadata],
 	loadOptions *changeTrackingDirectoryLoadOptions[TReference],
-	depth uint32,
+	dPath path.ForwardPath,
+	unboundedSymlinkPaths map[string]struct{},
 ) error {
-	if d.maximumSymlinkEscapementLevelsAtMost(depth) {
+	if d.maximumSymlinkEscapementLevelsAtMost(uint32(len(dPath.ToList()))) {
 		return nil
 	}
 	if err := d.maybeLoadContents(loadOptions); err != nil {
 		return err
 	}
 	for name, target := range d.symlinks {
-		targetPath, scopeWalker := path.EmptyBuilder.Join(path.VoidScopeWalker)
-		if err := path.Resolve(target, scopeWalker); err != nil {
-			return fmt.Errorf("invalid target for symbolic link %#v: %w", name.String(), err)
+		symlinkPath, err := getRepoPlatformAbsolutePath(dPath.Append(name))
+		if err != nil {
+			return err
 		}
-		if newTarget, ok := rewriteRepoPlatformSymlinkTarget(targetPath.GetUNIXString(), depth); ok {
-			d.symlinks[name] = path.UNIXFormat.NewParser(newTarget)
+		// Symbolic links are captured at their real
+		// locations, meaning the components of the path of
+		// the directory containing them are directories.
+		newTarget, err := getRelativeSymlinkTarget(dPath, target, dPath)
+		if err != nil {
+			return fmt.Errorf("invalid target for symbolic link %#v: %w", symlinkPath, err)
+		}
+		d.symlinks[name] = newTarget
+		escapementCounter := model_filesystem.NewEscapementCountingScopeWalker()
+		if err := path.Resolve(newTarget, escapementCounter); err != nil {
+			return fmt.Errorf("invalid target for symbolic link %#v: %w", symlinkPath, err)
+		}
+		if escapementCounter.GetLevels() == nil {
+			unboundedSymlinkPaths[symlinkPath] = struct{}{}
 		}
 	}
-	for _, child := range d.directories {
-		if err := rewriteRepoPlatformSymlinks(child, loadOptions, depth+1); err != nil {
+	for name, child := range d.directories {
+		if err := rewriteRepoPlatformSymlinks(child, loadOptions, dPath.Append(name), unboundedSymlinkPaths); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// rewriteRepoPlatformSymlinkTarget rewrites the target of a symbolic
-// link captured from the repo platform, given the number of
-// directories between the root directory and the symbolic link.
-// Absolute targets are made relative. As "/.." resolves to "/", any
-// leading ".." components that escape the root directory are removed.
-func rewriteRepoPlatformSymlinkTarget(target string, depth uint32) (string, bool) {
-	isAbsolute := strings.HasPrefix(target, "/")
-	var components []string
-	if isAbsolute {
-		components = slices.Repeat([]string{".."}, int(depth))
-	}
-	for _, component := range strings.Split(target, "/") {
-		if component != "" && component != "." {
-			components = append(components, component)
-		}
-	}
-	dotDots := 0
-	for dotDots < len(components) && components[dotDots] == ".." {
-		dotDots++
-	}
-	if dotDots > int(depth) {
-		components = components[dotDots-int(depth):]
-	} else if !isAbsolute {
-		return target, false
-	}
-	if len(components) == 0 {
-		return ".", true
-	}
-	return strings.Join(components, "/"), true
 }
 
 // RepoPlatformHostPathEnvironmentForTesting is used to generate mocks

@@ -648,6 +648,116 @@ func TestSourceTreeRepoPlatform(t *testing.T) {
 		))
 	})
 
+	t.Run("DotDotAfterDirectory", func(t *testing.T) {
+		// ".." components following other components may cause
+		// the target of a symbolic link to resolve to a location
+		// above the root directory. On the repo platform this
+		// resolves to the root directory itself. The target
+		// should be rewritten, so that it does not escape
+		// copied_from_repo_platform.
+		value, err := compute(t, "copied_from_repo_platform/opt/foo", map[string]hostPathValue{
+			"/opt/foo": {
+				rootDirectory: withDirectories(
+					newTestDirectory(emptyLeaves),
+					directoryNode("etc", newTestDirectory(&testLeaves{
+						Files: []*testFileNode{file("x")},
+					})),
+					directoryNode("opt", withDirectories(
+						newTestDirectory(&testLeaves{
+							Symlinks: []*testSymlinkNode{{Name: "foo", Target: "a/../../../etc/x"}},
+						}),
+						directoryNode("a", newTestDirectory(emptyLeaves)),
+					)),
+				),
+				uncapturedSymlinkPaths: []string{"/opt/foo"},
+			},
+		})
+		requireValue(t, value, err, withDirectories(
+			newTestDirectory(emptyLeaves),
+			directoryNode("copied_from_repo_platform", withDirectories(
+				newTestDirectory(emptyLeaves),
+				directoryNode("etc", newTestDirectory(&testLeaves{
+					Files: []*testFileNode{file("x")},
+				})),
+				directoryNode("opt", newTestDirectory(&testLeaves{
+					Symlinks: []*testSymlinkNode{{Name: "foo", Target: "../etc/x"}},
+				})),
+			)),
+		))
+	})
+
+	t.Run("DotDotAfterDirectoryInsideRoot", func(t *testing.T) {
+		// If ".." components following other components don't
+		// cause the target to escape the root directory, the
+		// target should be left alone.
+		value, err := compute(t, "copied_from_repo_platform/opt/foo", map[string]hostPathValue{
+			"/opt/foo": {
+				rootDirectory: withDirectories(
+					newTestDirectory(emptyLeaves),
+					directoryNode("opt", withDirectories(
+						newTestDirectory(&testLeaves{
+							Files:    []*testFileNode{file("x")},
+							Symlinks: []*testSymlinkNode{{Name: "foo", Target: "a/../x"}},
+						}),
+						directoryNode("a", newTestDirectory(emptyLeaves)),
+					)),
+				),
+				uncapturedSymlinkPaths: []string{"/opt/foo"},
+			},
+		})
+		requireValue(t, value, err, withDirectories(
+			newTestDirectory(emptyLeaves),
+			directoryNode("copied_from_repo_platform", withDirectories(
+				newTestDirectory(emptyLeaves),
+				directoryNode("opt", withDirectories(
+					newTestDirectory(&testLeaves{
+						Files:    []*testFileNode{file("x")},
+						Symlinks: []*testSymlinkNode{{Name: "foo", Target: "a/../x"}},
+					}),
+					directoryNode("a", newTestDirectory(emptyLeaves)),
+				)),
+			)),
+		))
+	})
+
+	t.Run("DotDotAfterDirectoryDangling", func(t *testing.T) {
+		// If such a symbolic link is dangling, it should remain
+		// dangling, without escaping copied_from_repo_platform.
+		for target, expectedTarget := range map[string]string{
+			// The final component is not looked up, meaning
+			// the target can still be rewritten.
+			"a/../../../missing": "../missing",
+			// Resolution of the target fails before its
+			// final component. Let the symbolic link point
+			// to itself.
+			"a/../../../missing/x": "foo",
+		} {
+			value, err := compute(t, "copied_from_repo_platform/opt/foo", map[string]hostPathValue{
+				"/opt/foo": {
+					rootDirectory: withDirectories(
+						newTestDirectory(emptyLeaves),
+						directoryNode("opt", withDirectories(
+							newTestDirectory(&testLeaves{
+								Symlinks: []*testSymlinkNode{{Name: "foo", Target: target}},
+							}),
+							directoryNode("a", newTestDirectory(emptyLeaves)),
+						)),
+					),
+					uncapturedSymlinkPaths: []string{"/opt/foo"},
+				},
+			})
+			requireValue(t, value, err, withDirectories(
+				newTestDirectory(emptyLeaves),
+				directoryNode("copied_from_repo_platform", withDirectories(
+					newTestDirectory(emptyLeaves),
+					directoryNode("opt", newTestDirectory(&testLeaves{
+						Symlinks: []*testSymlinkNode{{Name: "foo", Target: expectedTarget}},
+					})),
+				)),
+			))
+		}
+	})
+
 	t.Run("AboveRootDirectory", func(t *testing.T) {
 		for _, keyPath := range []string{
 			"copied_from_repo_platform/..",

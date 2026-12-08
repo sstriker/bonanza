@@ -300,6 +300,10 @@ func (c *baseComputer[TReference, TMetadata]) captureRepoPlatformSourceTree(ctx 
 		}
 	}
 
+	if err := containRepoPlatformSymlinks(&capturedRootDirectory, loadOptions, requestedPaths); err != nil {
+		return PatchedSourceTreeValue[TMetadata]{}, err
+	}
+
 	// Copy the requested path out of everything that was captured.
 	reposRootDirectory, err := copySourceTreePath(
 		&changeTrackingDirectory[TReference, TMetadata]{
@@ -322,6 +326,96 @@ func (c *baseComputer[TReference, TMetadata]) captureRepoPlatformSourceTree(ctx 
 		/* fileCreationParameters = */ nil,
 		/* patchedFiles = */ nil,
 	)
+}
+
+// containRepoPlatformSymlinks rewrites the targets of symbolic links
+// captured from the repo platform that contain ".." components
+// following other components (e.g., "a/../../b"), if they would escape
+// the root directory of the repo platform. On the repo platform such
+// paths resolve to a location inside the root directory, as "/.."
+// resolves to "/". Within the repos root directory they would resolve
+// to locations outside of copied_from_repo_platform.
+//
+// Symbolic links are resolved within the closure of everything that was
+// captured. If resolution clamps ".." at the root directory, the target
+// is replaced with the relative path of the location it resolves to.
+// The final component of the target is not looked up, meaning that
+// this also works if it does not exist. If resolution fails before
+// reaching the final component, the symbolic link is made to point to
+// itself, so that it remains dangling.
+func containRepoPlatformSymlinks[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	rootDirectory *changeTrackingDirectory[TReference, TMetadata],
+	loadOptions *changeTrackingDirectoryLoadOptions[TReference],
+	symlinkPaths map[string]struct{},
+) error {
+	// Process symbolic links in a deterministic order, as
+	// rewriting may affect the resolution of other symbolic links.
+	for _, symlinkPath := range slices.Sorted(maps.Keys(symlinkPaths)) {
+		// Symbolic links are captured at their real locations,
+		// meaning their parent directories can be looked up
+		// without following symbolic links. The requested path
+		// may contain ".." components following symbolic links,
+		// meaning it is not the real location of any symbolic
+		// link.
+		parsedSymlinkPath, err := parseForwardPath(symlinkPath, path.NewAbsoluteScopeWalker)
+		if err != nil {
+			continue
+		}
+		components := parsedSymlinkPath.ToList()
+		if len(components) == 0 {
+			// Path refers to the root directory, meaning
+			// it cannot be the location of a symbolic link.
+			continue
+		}
+		directoryPath := path.NewForwardPath(components[:len(components)-1]...)
+		name := components[len(components)-1]
+
+		r := newChangeTrackingDirectoryResolver(loadOptions, rootDirectory)
+		r.clampAboveRoot = true
+		r.noFollowTerminal = true
+		d := rootDirectory
+		for _, component := range directoryPath.ToList() {
+			var ok bool
+			if err := d.maybeLoadContents(loadOptions); err != nil {
+				return err
+			}
+			if d, ok = d.directories[component]; !ok {
+				break
+			}
+			r.pushDirectory(component, d)
+		}
+		if d == nil {
+			// Path was captured, but does not refer to a
+			// symbolic link.
+			continue
+		}
+		if err := d.maybeLoadContents(loadOptions); err != nil {
+			return err
+		}
+		target, ok := d.symlinks[name]
+		if !ok {
+			continue
+		}
+
+		err = r.resolve(target)
+		if !r.isClamped() {
+			// Symbolic link resolves to the same location
+			// both on the repo platform and in storage.
+			continue
+		}
+		if err != nil {
+			if !isDanglingSymlinkError(err) {
+				return fmt.Errorf("failed to resolve symbolic link %#v: %w", symlinkPath, err)
+			}
+			d.symlinks[name] = path.UNIXFormat.NewParser(name.String())
+			continue
+		}
+
+		// Make the target relative to the directory containing
+		// the symbolic link.
+		d.symlinks[name] = r.getRealPath().RelativeToReversible(directoryPath)
+	}
+	return nil
 }
 
 // SourceTreeEnvironmentForTesting is used to generate mocks for unit
