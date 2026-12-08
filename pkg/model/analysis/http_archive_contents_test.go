@@ -407,13 +407,6 @@ func TestHTTPArchiveContents(t *testing.T) {
 				},
 				err: "invalid hard link target \"dir\": path does not resolve to a previously extracted regular file",
 			},
-			{
-				name: "SymlinkEscapesArchive",
-				entries: []testArchiveEntry{
-					{name: "link", typeflag: tar.TypeSymlink, linkname: "../outside"},
-				},
-				err: "archive contains one or more symbolic links that potentially escape the archive's root directory",
-			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				archive := newTestTarball(t, newGzipCompressor, tc.entries)
@@ -421,6 +414,19 @@ func TestHTTPArchiveContents(t *testing.T) {
 				require.EqualError(t, result.err, tc.err)
 			})
 		}
+	})
+
+	t.Run("SymlinkEscapesArchive", func(t *testing.T) {
+		// Whether symbolic links may escape the archive depends
+		// on where the caller places its contents, so they are
+		// returned as is.
+		archive := newTestTarball(t, newGzipCompressor, []testArchiveEntry{
+			{name: "link", typeflag: tar.TypeSymlink, linkname: "../outside"},
+		})
+		result := bct.computeHTTPArchiveContents(ctx, t, ctrl, model_analysis_pb.HttpArchiveContents_Key_TAR_GZ, archive)
+		require.NoError(t, result.err)
+		m := model_core.Unpatch(createdObjectTreeCapturer{}, model_core.BuildPatched(result.value)).Decay()
+		require.Equal(t, uint32(1), m.Message.GetExists().GetContents().GetMaximumSymlinkEscapementLevels())
 	})
 
 	t.Run("Progress", func(t *testing.T) {
