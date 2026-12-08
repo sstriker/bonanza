@@ -47,28 +47,19 @@ func (d *fileRootDirectory[TReference]) mergeInto(out *model_filesystem.MergedDi
 }
 
 // resolveFile resolves the path of the file within the directory
-// hierarchy, following any symbolic links. Upon success, a
-// DirectoryComponentWalker is returned that refers to the file.
+// hierarchy, following any symbolic links. Upon success, the properties
+// of the file are returned. If the path resolves to a directory, false
+// is returned.
 func (d *fileRootDirectory[TReference]) resolveFile(
 	ctx context.Context,
 	directoryEntriesReader model_parser.MessageObjectReader[TReference, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]],
-) (*model_filesystem.DirectoryComponentWalker[TReference], error) {
-	componentWalker := model_filesystem.NewDirectoryComponentWalker[TReference](
-		ctx,
-		directoryEntriesReader,
-		func() (path.ComponentWalker, error) {
-			return nil, errors.New("path escapes the root directory")
-		},
-		model_core.Message[model_filesystem_pb.DirectoryReferenceView, TReference]{},
-		[]model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference]{d.contents},
-	)
-	if err := path.Resolve(
-		path.UNIXFormat.NewParser(d.filePath),
-		path.NewLoopDetectingScopeWalker(path.NewRelativeScopeWalker(componentWalker)),
-	); err != nil {
-		return nil, fmt.Errorf("cannot resolve %#v: %w", d.filePath, err)
+) (storedFile[TReference], bool, error) {
+	r := newStoredDirectoryResolver(ctx, directoryEntriesReader, d.contents)
+	if err := r.resolve(path.UNIXFormat.NewParser(d.filePath)); err != nil {
+		return storedFile[TReference]{}, false, fmt.Errorf("cannot resolve %#v: %w", d.filePath, err)
 	}
-	return componentWalker, nil
+	fileProperties, isFile := r.getFile()
+	return fileProperties, isFile, nil
 }
 
 // getFileRootDirectoryEnvironment contains the functions that
@@ -148,7 +139,7 @@ func getFileRootDirectory[TReference object.BasicReference, TMetadata model_core
 	// SourceTree yields an empty directory for source files that
 	// don't exist. Ensure that the source file can be resolved, so
 	// that missing source files are reported early.
-	if _, err := d.resolveFile(ctx, directoryEntriesReader); err != nil {
+	if _, _, err := d.resolveFile(ctx, directoryEntriesReader); err != nil {
 		return fileRootDirectory[TReference]{}, fmt.Errorf("source file %#v: %w", fileLabel.String(), err)
 	}
 	return d, nil

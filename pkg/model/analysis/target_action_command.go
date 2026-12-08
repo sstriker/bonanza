@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/label"
 	model_command "bonanza.build/pkg/model/command"
 	model_core "bonanza.build/pkg/model/core"
@@ -89,11 +88,11 @@ type filesUnderDirectoryReporter[TReference object.BasicReference, TMetadata mod
 	directoryFile    *model_starlark.File[TReference, TMetadata]
 
 	// Mutable fields.
-	directoriesStack []model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference]
+	resolver *symlinkFollowingResolver[storedDirectory[TReference], storedFile[TReference]]
 }
 
 func (r *filesUnderDirectoryReporter[TReference, TMetadata]) yieldFilesUnderCurrentDirectory(trace *path.Trace) (bool, error) {
-	currentDirectory := r.directoriesStack[len(r.directoriesStack)-1]
+	currentDirectory := r.resolver.getCurrentDirectory()
 
 	// Iterate over the contents of subdirectories in lockstep with
 	// the nodes, as we traverse into all subdirectories.
@@ -124,11 +123,11 @@ func (r *filesUnderDirectoryReporter[TReference, TMetadata]) yieldFilesUnderCurr
 				return false, fmt.Errorf("contents of directory %#v are missing", childTrace.GetUNIXString())
 			}
 
-			r.directoriesStack = append(r.directoriesStack, childDirectory)
+			r.resolver.pushDirectory(childDirectory)
 			if shouldContinue, err := r.yieldFilesUnderCurrentDirectory(childTrace); !shouldContinue {
 				return shouldContinue, err
 			}
-			r.directoriesStack = r.directoriesStack[:len(r.directoriesStack)-1]
+			r.resolver.popDirectory()
 
 		case model_filesystem_pb.DirectoryLeaf_Node_File_case:
 			if !r.yield(r.directoryFile.WithTreeRelativePath(childTrace)) {
@@ -140,22 +139,11 @@ func (r *filesUnderDirectoryReporter[TReference, TMetadata]) yieldFilesUnderCurr
 			// report symlinks if they refer to files. If
 			// they refer to directories, we don't recurse
 			// into them.
-			directoryComponentWalker := model_filesystem.NewDirectoryComponentWalker(
-				r.context,
-				r.directoryReaders.DirectoryEntries,
-				func() (path.ComponentWalker, error) {
-					return nil, errors.New("path escapes the input root")
-				},
-				model_core.Message[model_filesystem_pb.DirectoryReferenceView, TReference]{},
-				append([]model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference](nil), r.directoriesStack...),
-			)
-			if err := path.Resolve(
-				path.UNIXFormat.NewParser(node.Message.GetSymlink().GetTarget()),
-				path.NewRelativeScopeWalker(directoryComponentWalker),
-			); err != nil {
+			targetResolver := r.resolver.clone()
+			if err := targetResolver.resolve(path.UNIXFormat.NewParser(node.Message.GetSymlink().GetTarget())); err != nil {
 				return false, fmt.Errorf("failed to resolve symlink %#v: %w", childTrace.GetUNIXString(), err)
 			}
-			if directoryComponentWalker.GetCurrentFileProperties().IsSet() {
+			if _, isFile := targetResolver.getFile(); isFile {
 				if !r.yield(r.directoryFile.WithTreeRelativePath(childTrace)) {
 					return false, nil
 				}
@@ -213,32 +201,13 @@ func expandFileIfDirectory[TReference object.BasicReference, TMetadata model_cor
 		*errOut = err
 		return func(yield func(*model_starlark.File[TReference, TMetadata]) bool) {}
 	}
-	directoryComponentWalker := model_filesystem.NewDirectoryComponentWalker(
-		ctx,
-		directoryReaders.DirectoryEntries,
-		func() (path.ComponentWalker, error) {
-			return nil, errors.New("path escapes the input root")
-		},
-		model_core.Message[model_filesystem_pb.DirectoryReferenceView, TReference]{},
-		[]model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference]{
-			model_core.Nested(fileRoot, fileRoot.Message.GetRootDirectory()),
-		},
-	)
-	if err := path.Resolve(
-		path.UNIXFormat.NewParser(directoryPath),
-		path.NewRelativeScopeWalker(directoryComponentWalker),
-	); err != nil {
+	resolver := newStoredDirectoryResolver(ctx, directoryReaders.DirectoryEntries, model_core.Nested(fileRoot, fileRoot.Message.GetRootDirectory()))
+	if err := resolver.resolve(path.UNIXFormat.NewParser(directoryPath)); err != nil {
 		*errOut = fmt.Errorf("failed to resolve directory %#v: %w", directoryPath, err)
 		return func(yield func(*model_starlark.File[TReference, TMetadata]) bool) {}
 	}
-	if directoryComponentWalker.GetCurrentFileProperties().IsSet() {
+	if _, isFile := resolver.getFile(); isFile {
 		*errOut = fmt.Errorf("path %#v resolves to a file, even though it was expected to be a directory", directoryPath)
-		return func(yield func(*model_starlark.File[TReference, TMetadata]) bool) {}
-	}
-
-	directoriesStack, err := directoryComponentWalker.GetCurrentDirectoriesStack()
-	if err != nil {
-		*errOut = err
 		return func(yield func(*model_starlark.File[TReference, TMetadata]) bool) {}
 	}
 
@@ -249,7 +218,7 @@ func expandFileIfDirectory[TReference object.BasicReference, TMetadata model_cor
 			yield:            yield,
 			directoryFile:    file,
 
-			directoriesStack: directoriesStack,
+			resolver: resolver,
 		}
 		if _, err := reporter.yieldFilesUnderCurrentDirectory(nil); err != nil {
 			*errOut = err

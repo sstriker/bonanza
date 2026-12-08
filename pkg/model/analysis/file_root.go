@@ -29,9 +29,6 @@ import (
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/semaphore"
-
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 type getStarlarkFilePropertiesEnvironment[TReference any, TMetadata model_core.ReferenceMetadata] interface {
@@ -51,12 +48,11 @@ func getStarlarkFileProperties[TReference object.BasicReference, TMetadata model
 	if err != nil {
 		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, err
 	}
-	componentWalker, err := d.resolveFile(ctx, directoryReaders.DirectoryEntries)
+	fileProperties, isFile, err := d.resolveFile(ctx, directoryReaders.DirectoryEntries)
 	if err != nil {
 		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, err
 	}
-	fileProperties := componentWalker.GetCurrentFileProperties()
-	if !fileProperties.IsSet() {
+	if !isFile {
 		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, fmt.Errorf("path %#v resolves to a directory, while a file was expected", d.filePath)
 	}
 	return fileProperties, nil
@@ -121,23 +117,6 @@ func (changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]) On
 	return nil, errors.New("drive letters are not supported")
 }
 
-var (
-	errChangeTrackingDirectorySymlinkFollowingResolverFileNotFound       = errors.New("file not found")
-	errChangeTrackingDirectorySymlinkFollowingResolverNotADirectory      = errors.New("path resolves to a file, while a directory was expected")
-	errChangeTrackingDirectorySymlinkFollowingResolverAboveRootDirectory = errors.New("path resolves to a location above the root directory")
-)
-
-// isDanglingSymlinkError returns true if an error returned by
-// changeTrackingDirectorySymlinkFollowingResolver indicates that a path
-// cannot be resolved, because it refers to a location that does not
-// exist.
-func isDanglingSymlinkError(err error) bool {
-	return errors.Is(err, errChangeTrackingDirectorySymlinkFollowingResolverFileNotFound) ||
-		errors.Is(err, errChangeTrackingDirectorySymlinkFollowingResolverNotADirectory) ||
-		errors.Is(err, errChangeTrackingDirectorySymlinkFollowingResolverAboveRootDirectory) ||
-		status.Code(err) == codes.InvalidArgument
-}
-
 func (r *changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]) OnDirectory(name path.Component) (path.GotDirectoryOrSymlink, error) {
 	d := r.stack.Peek()
 	if err := d.maybeLoadContents(r.loadOptions); err != nil {
@@ -152,7 +131,7 @@ func (r *changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata])
 		}, nil
 	}
 	if _, ok := d.files[name]; ok {
-		return nil, errChangeTrackingDirectorySymlinkFollowingResolverNotADirectory
+		return nil, errSymlinkFollowingResolverNotADirectory
 	}
 	if target, ok := d.symlinks[name]; ok {
 		return path.GotSymlink{
@@ -160,7 +139,7 @@ func (r *changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata])
 			Target: target,
 		}, nil
 	}
-	return nil, errChangeTrackingDirectorySymlinkFollowingResolverFileNotFound
+	return nil, errSymlinkFollowingResolverFileNotFound
 }
 
 func (r *changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]) OnTerminal(name path.Component) (*path.GotSymlink, error) {
@@ -183,12 +162,12 @@ func (r *changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata])
 			Target: target,
 		}, nil
 	}
-	return nil, errChangeTrackingDirectorySymlinkFollowingResolverFileNotFound
+	return nil, errSymlinkFollowingResolverFileNotFound
 }
 
 func (r *changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]) OnUp() (path.ComponentWalker, error) {
 	if _, ok := r.stack.PopSingle(); !ok {
-		return nil, errChangeTrackingDirectorySymlinkFollowingResolverAboveRootDirectory
+		return nil, errSymlinkFollowingResolverAboveRootDirectory
 	}
 	return r, nil
 }
@@ -506,7 +485,7 @@ func (baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Cont
 				filePathParser,
 				ptrTo(o.GetType()),
 			); err != nil {
-				if !errors.Is(err, errChangeTrackingDirectorySymlinkFollowingResolverFileNotFound) {
+				if !errors.Is(err, errSymlinkFollowingResolverFileNotFound) {
 					return PatchedFileRootValue[TMetadata]{}, err
 				}
 
@@ -760,21 +739,20 @@ func (baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Cont
 			if err != nil {
 				return PatchedFileRootValue[TMetadata]{}, err
 			}
-			targetResolver, err := targetRootDirectory.resolveFile(ctx, directoryReaders.DirectoryEntries)
+			targetFileProperties, targetIsFile, err := targetRootDirectory.resolveFile(ctx, directoryReaders.DirectoryEntries)
 			if err != nil {
 				return PatchedFileRootValue[TMetadata]{}, err
 			}
-			targetFileProperties := targetResolver.GetCurrentFileProperties()
 			switch o.GetType() {
 			case model_starlark_pb.File_Owner_FILE:
-				if !targetFileProperties.IsSet() {
+				if !targetIsFile {
 					return PatchedFileRootValue[TMetadata]{}, fmt.Errorf("path %#v resolves to a directory, while a file was expected", targetPath)
 				}
 				if source.GetSymlink().GetIsExecutable() && !targetFileProperties.Message.GetIsExecutable() {
 					return PatchedFileRootValue[TMetadata]{}, fmt.Errorf("file at path %#v is not executable, even though it should be", targetPath)
 				}
 			case model_starlark_pb.File_Owner_DIRECTORY:
-				if targetFileProperties.IsSet() {
+				if targetIsFile {
 					return PatchedFileRootValue[TMetadata]{}, fmt.Errorf("path %#v resolves to a file, while a directory was expected", targetPath)
 				}
 			default:

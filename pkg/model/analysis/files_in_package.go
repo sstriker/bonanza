@@ -18,7 +18,6 @@ import (
 
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
-	"github.com/buildbarn/bb-storage/pkg/util"
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/semaphore"
@@ -132,8 +131,8 @@ type filesInPackageCopier[TReference any, TMetadata model_core.ReferenceMetadata
 // which FilesInPackage is computed, only its BUILD files are copied.
 // This is sufficient for glob() to determine that it should not
 // descend into it.
-func (c *filesInPackageCopier[TReference, TMetadata]) copyDirectory(stack util.NonEmptyStack[filesInPackageStackEntry[TReference, TMetadata]], isPackageDirectory bool) error {
-	d := stack.Peek()
+func (c *filesInPackageCopier[TReference, TMetadata]) copyDirectory(r *filesInPackageResolver[TReference, TMetadata], isPackageDirectory bool) error {
+	d := r.getCurrentDirectory()
 	if d.target.copied {
 		return nil
 	}
@@ -172,12 +171,12 @@ func (c *filesInPackageCopier[TReference, TMetadata]) copyDirectory(stack util.N
 				return err
 			}
 			directoryIndex++
-			stack.Push(filesInPackageStackEntry[TReference, TMetadata]{
+			r.pushDirectory(filesInPackageStackEntry[TReference, TMetadata]{
 				source: childDirectory,
 				target: d.target.getOrCreateDirectory(name),
 			})
-			err = c.copyDirectory(stack, false)
-			stack.PopSingle()
+			err = c.copyDirectory(r, false)
+			r.popDirectory()
 			if err != nil {
 				return err
 			}
@@ -190,21 +189,15 @@ func (c *filesInPackageCopier[TReference, TMetadata]) copyDirectory(stack util.N
 			// needs to follow them.
 			target := node.Message.GetSymlink().GetTarget()
 			d.target.setSymlink(name, target)
-			r := filesInPackageResolver[TReference, TMetadata]{
-				copier: c,
-				stack:  stack.Copy(),
-			}
-			if err := path.Resolve(
-				path.UNIXFormat.NewParser(target),
-				path.NewLoopDetectingScopeWalker(path.NewRelativeScopeWalker(&r)),
-			); err != nil {
+			rTarget := r.clone()
+			if err := rTarget.resolve(path.UNIXFormat.NewParser(target)); err != nil {
 				if isDanglingSymlinkError(err) {
 					continue
 				}
 				return err
 			}
-			if !r.gotFile {
-				if err := c.copyDirectory(r.stack, false); err != nil {
+			if _, gotFile := rTarget.getFile(); !gotFile {
+				if err := c.copyDirectory(rTarget, false); err != nil {
 					return err
 				}
 			}
@@ -215,79 +208,41 @@ func (c *filesInPackageCopier[TReference, TMetadata]) copyDirectory(stack util.N
 	return errIter
 }
 
-// filesInPackageResolver is an implementation of path.ComponentWalker
-// that resolves paths within a SourceTree, while copying all
-// directories and symbolic links that are traversed into the target
-// hierarchy.
-type filesInPackageResolver[TReference any, TMetadata model_core.ReferenceMetadata] struct {
-	copier  *filesInPackageCopier[TReference, TMetadata]
-	stack   util.NonEmptyStack[filesInPackageStackEntry[TReference, TMetadata]]
-	gotFile bool
-}
+// filesInPackageResolver resolves paths within a SourceTree, while
+// copying all directories and symbolic links that are traversed into
+// the target hierarchy.
+type filesInPackageResolver[TReference any, TMetadata model_core.ReferenceMetadata] = symlinkFollowingResolver[filesInPackageStackEntry[TReference, TMetadata], struct{}]
 
-func (r *filesInPackageResolver[TReference, TMetadata]) onComponent(name path.Component, isTerminal bool) (*path.GotSymlink, error) {
-	c := r.copier
-	d := r.stack.Peek()
-	node, directoryIndex, err := model_filesystem.DirectoryLookupNode(c.context, c.directoryEntriesReader, d.source, name)
-	if err != nil {
-		return nil, err
-	}
-	if !node.IsSet() {
-		return nil, errChangeTrackingDirectorySymlinkFollowingResolverFileNotFound
+// lookupNode is called by filesInPackageResolver to look up a node in
+// the SourceTree. The node is copied into the target hierarchy, so that
+// symbolic links can also be resolved there.
+func (c *filesInPackageCopier[TReference, TMetadata]) lookupNode(d filesInPackageStackEntry[TReference, TMetadata], name path.Component) (symlinkFollowingResolverNode[filesInPackageStackEntry[TReference, TMetadata], struct{}], bool, error) {
+	node, childDirectory, err := lookupStoredDirectoryNode(c.context, c.directoryEntriesReader, d.source, name)
+	if err != nil || !node.IsSet() {
+		return symlinkFollowingResolverNode[filesInPackageStackEntry[TReference, TMetadata], struct{}]{}, false, err
 	}
 	switch node.Message.WhichKind() {
 	case model_filesystem_pb.DirectoryLeaf_Node_Directory_case:
-		childDirectory, err := model_filesystem.DirectoryGetChild(c.context, c.directoryEntriesReader, d.source, directoryIndex)
-		if err != nil {
-			return nil, err
-		}
-		r.stack.Push(filesInPackageStackEntry[TReference, TMetadata]{
-			source: childDirectory,
-			target: d.target.getOrCreateDirectory(name),
-		})
-		return nil, nil
+		return symlinkFollowingResolverNode[filesInPackageStackEntry[TReference, TMetadata], struct{}]{
+			kind: symlinkFollowingResolverNodeKindDirectory,
+			directory: filesInPackageStackEntry[TReference, TMetadata]{
+				source: childDirectory,
+				target: d.target.getOrCreateDirectory(name),
+			},
+		}, true, nil
 	case model_filesystem_pb.DirectoryLeaf_Node_File_case:
 		d.target.setFile(name, node.Message.GetFile().GetIsExecutable())
-		if !isTerminal {
-			return nil, errChangeTrackingDirectorySymlinkFollowingResolverNotADirectory
-		}
-		r.gotFile = true
-		return nil, nil
-	case model_filesystem_pb.DirectoryLeaf_Node_Symlink_case:
+		return symlinkFollowingResolverNode[filesInPackageStackEntry[TReference, TMetadata], struct{}]{
+			kind: symlinkFollowingResolverNodeKindFile,
+		}, true, nil
+	default:
 		target := node.Message.GetSymlink().GetTarget()
 		d.target.setSymlink(name, target)
-		return &path.GotSymlink{
-			Parent: path.NewRelativeScopeWalker(r),
-			Target: path.UNIXFormat.NewParser(target),
-		}, nil
-	default:
-		return nil, fmt.Errorf("node %#v has an unknown type", node.Message.GetName())
+		return symlinkFollowingResolverNode[filesInPackageStackEntry[TReference, TMetadata], struct{}]{
+			kind:          symlinkFollowingResolverNodeKindSymlink,
+			symlinkTarget: path.UNIXFormat.NewParser(target),
+		}, true, nil
 	}
-}
-
-func (r *filesInPackageResolver[TReference, TMetadata]) OnDirectory(name path.Component) (path.GotDirectoryOrSymlink, error) {
-	gotSymlink, err := r.onComponent(name, false)
-	if err != nil {
-		return nil, err
-	}
-	if gotSymlink != nil {
-		return *gotSymlink, nil
-	}
-	return path.GotDirectory{
-		Child:        r,
-		IsReversible: true,
-	}, nil
-}
-
-func (r *filesInPackageResolver[TReference, TMetadata]) OnTerminal(name path.Component) (*path.GotSymlink, error) {
-	return r.onComponent(name, true)
-}
-
-func (r *filesInPackageResolver[TReference, TMetadata]) OnUp() (path.ComponentWalker, error) {
-	if _, ok := r.stack.PopSingle(); !ok {
-		return nil, errChangeTrackingDirectorySymlinkFollowingResolverAboveRootDirectory
-	}
-	return r, nil
 }
 
 func (*baseComputer[TReference, TMetadata]) ComputeFilesInPackageValue(ctx context.Context, key model_analysis_pb.FilesInPackage_KeyView, e FilesInPackageEnvironment[TReference, TMetadata]) (PatchedFilesInPackageValue[TMetadata], error) {
@@ -311,26 +266,23 @@ func (*baseComputer[TReference, TMetadata]) ComputeFilesInPackageValue(ctx conte
 		directoryEntriesReader: directoryReaders.DirectoryEntries,
 	}
 	var rootDirectory filesInPackageDirectory[TMetadata]
-	r := filesInPackageResolver[TReference, TMetadata]{
-		copier: &copier,
-		stack: util.NewNonEmptyStack(filesInPackageStackEntry[TReference, TMetadata]{
+	r := newSymlinkFollowingResolver[filesInPackageStackEntry[TReference, TMetadata], struct{}](
+		&copier,
+		filesInPackageStackEntry[TReference, TMetadata]{
 			source: model_core.Nested(sourceTree, sourceTree.Message.GetRootDirectory()),
 			target: &rootDirectory,
-		}),
-	}
-	if err := path.Resolve(
-		path.UNIXFormat.NewParser(packagePath),
-		path.NewLoopDetectingScopeWalker(path.NewRelativeScopeWalker(&r)),
-	); err != nil {
+		},
+	)
+	if err := r.resolve(path.UNIXFormat.NewParser(packagePath)); err != nil {
 		if isDanglingSymlinkError(err) {
 			return PatchedFilesInPackageValue[TMetadata]{}, errors.New("package directory does not exist")
 		}
 		return PatchedFilesInPackageValue[TMetadata]{}, fmt.Errorf("failed to resolve package directory: %w", err)
 	}
-	if r.gotFile {
+	if _, gotFile := r.getFile(); gotFile {
 		return PatchedFilesInPackageValue[TMetadata]{}, errors.New("package directory does not exist")
 	}
-	if err := copier.copyDirectory(r.stack, true); err != nil {
+	if err := copier.copyDirectory(r, true); err != nil {
 		return PatchedFilesInPackageValue[TMetadata]{}, err
 	}
 

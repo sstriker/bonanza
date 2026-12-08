@@ -103,6 +103,7 @@ go_library(
         "starlark_value_encoders.go",
         "subresource_integrity.go",
         "successful_action_result.go",
+        "symlink_following_resolver.go",
         "target.go",
         "target_action.go",
         "target_action_command.go",

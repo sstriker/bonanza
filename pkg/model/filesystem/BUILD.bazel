@@ -10,7 +10,6 @@ go_library(
         "directory.go",
         "directory_access_parameters.go",
         "directory_cluster_object_parser.go",
-        "directory_component_walker.go",
         "directory_creation_parameters.go",
         "directory_entry_summarizer.go",
         "directory_merkle_tree_capturer.go",

@@ -18,9 +18,7 @@ import (
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/evaluation"
 	model_filesystem "bonanza.build/pkg/model/filesystem"
-	model_parser "bonanza.build/pkg/model/parser"
 	model_starlark "bonanza.build/pkg/model/starlark"
-	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_fetch_pb "bonanza.build/pkg/proto/model/fetch"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
@@ -34,9 +32,6 @@ import (
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/semaphore"
-
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 func (c *baseComputer[TReference, TMetadata]) ComputeSourceTreeValue(ctx context.Context, key model_analysis_pb.SourceTree_KeyView, e SourceTreeEnvironment[TReference, TMetadata]) (PatchedSourceTreeValue[TMetadata], error) {
@@ -394,43 +389,18 @@ func getSourceFileProperties[TReference object.BasicReference](
 		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, evaluation.ErrMissingDependency
 	}
 
-	componentWalker := newSourceTreeComponentWalker(ctx, directoryReaders.DirectoryEntries, sourceTree)
-	if err := path.Resolve(
-		path.UNIXFormat.NewParser(filePath),
-		path.NewLoopDetectingScopeWalker(path.NewRelativeScopeWalker(componentWalker)),
-	); err != nil {
-		if status.Code(err) == codes.NotFound {
+	r := newStoredDirectoryResolver(ctx, directoryReaders.DirectoryEntries, model_core.Nested(sourceTree, sourceTree.Message.GetRootDirectory()))
+	if err := r.resolve(path.UNIXFormat.NewParser(filePath)); err != nil {
+		if errors.Is(err, errSymlinkFollowingResolverFileNotFound) {
 			return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, nil
 		}
 		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, fmt.Errorf("failed to resolve path %#v: %w", filePath, err)
 	}
-	fileProperties := componentWalker.GetCurrentFileProperties()
-	if !fileProperties.IsSet() {
+	fileProperties, ok := r.getFile()
+	if !ok {
 		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, fmt.Errorf("path %#v resolves to a directory, while a file was expected", filePath)
 	}
 	return fileProperties, nil
-}
-
-// newSourceTreeComponentWalker creates a ComponentWalker that can be
-// used to resolve paths within the root directory of a SourceTree
-// value. As the root directory of a SourceTree value is closed, any
-// attempt to resolve paths above it is an error.
-func newSourceTreeComponentWalker[TReference object.BasicReference](
-	ctx context.Context,
-	directoryEntriesReader model_parser.MessageObjectReader[TReference, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]],
-	sourceTree model_core.Message[model_analysis_pb.SourceTree_ValueView, TReference],
-) *model_filesystem.DirectoryComponentWalker[TReference] {
-	return model_filesystem.NewDirectoryComponentWalker[TReference](
-		ctx,
-		directoryEntriesReader,
-		func() (path.ComponentWalker, error) {
-			return nil, errors.New("path resolves to a location above the root of the source tree")
-		},
-		model_core.Message[model_filesystem_pb.DirectoryReferenceView, TReference]{},
-		[]model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference]{
-			model_core.Nested(sourceTree, sourceTree.Message.GetRootDirectory()),
-		},
-	)
 }
 
 type jsonOrderedMapEntry[T any] struct {
