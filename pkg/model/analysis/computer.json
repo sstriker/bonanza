@@ -379,6 +379,7 @@
             "ActionEncoders",
             "ActionResult",
             "AnalysisEncoders",
+            "ArchiveContents",
             "BuiltinsModuleNames",
             "CanonicalRepoName",
             "CompiledBzlFile",
@@ -613,6 +614,7 @@
          "dependsOn": [
             "ActionEncoders",
             "ActionResult",
+            "ArchiveContents",
             "BuiltinsModuleNames",
             "CanonicalRepoName",
             "CompiledBzlFile",
