@@ -34,19 +34,178 @@ import (
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/semaphore"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func (c *baseComputer[TReference, TMetadata]) ComputeSourceTreeValue(ctx context.Context, key model_analysis_pb.SourceTree_KeyView, e SourceTreeEnvironment[TReference, TMetadata]) (PatchedSourceTreeValue[TMetadata], error) {
 	keyPath := key.GetPath()
-	if strings.Contains(keyPath, "/") {
-		// TODO: Add support for paths inside repos.
-		return PatchedSourceTreeValue[TMetadata]{}, errors.New("source trees of paths inside repos are not supported yet")
-	}
-	canonicalRepo, err := label.NewCanonicalRepo(keyPath)
+	canonicalRepoStr, repoRelativePath, isNested := strings.Cut(keyPath, "/")
+	canonicalRepo, err := label.NewCanonicalRepo(canonicalRepoStr)
 	if err != nil {
 		return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("invalid canonical repo: %w", err)
 	}
-	return c.fetchCanonicalRepo(ctx, canonicalRepo, e)
+	if !isNested {
+		return c.fetchCanonicalRepo(ctx, canonicalRepo, e)
+	}
+
+	// Path inside a repo. Validate the path, and split off its
+	// last component.
+	components := strings.Split(repoRelativePath, "/")
+	for _, component := range components {
+		if _, ok := path.NewComponent(component); !ok {
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("invalid path component %#v", component)
+		}
+	}
+	parentPath := keyPath[:len(keyPath)-len(components[len(components)-1])-1]
+	return c.narrowSourceTree(ctx, keyPath, parentPath, path.MustNewComponent(components[len(components)-1]), e)
+}
+
+// narrowSourceTree computes the SourceTree value of a path inside a
+// repo, by extracting the path from the SourceTree value of its
+// parent. As the value of the parent contains everything needed to
+// resolve the parent's path and is closed, no other values need to be
+// requested.
+func (c *baseComputer[TReference, TMetadata]) narrowSourceTree(ctx context.Context, keyPath, parentPath string, name path.Component, e SourceTreeEnvironment[TReference, TMetadata]) (PatchedSourceTreeValue[TMetadata], error) {
+	directoryCreationParameters, gotDirectoryCreationParameters := e.GetDirectoryCreationParametersObject(&model_analysis_pb.DirectoryCreationParameters_KeyBuilder{})
+	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
+	parentSourceTree := e.GetSourceTreeValue((&model_analysis_pb.SourceTree_KeyBuilder{}).SetPath(parentPath))
+	if !gotDirectoryCreationParameters || !gotDirectoryReaders || !parentSourceTree.IsSet() {
+		return PatchedSourceTreeValue[TMetadata]{}, evaluation.ErrMissingDependency
+	}
+
+	loadOptions := &changeTrackingDirectoryLoadOptions[TReference]{
+		context:                ctx,
+		directoryEntriesReader: directoryReaders.DirectoryEntries,
+	}
+	parentRootDirectory := &changeTrackingDirectory[TReference, TMetadata]{
+		unmodifiedDirectory: newUnmodifiedDirectoryFromContents(
+			model_core.Nested(parentSourceTree, parentSourceTree.Message.GetRootDirectory()),
+		),
+	}
+
+	// Copy the path, any symbolic links that need to be followed to
+	// resolve it, and anything that symbolic links contained in it
+	// can reach.
+	copier := newFileAndDependenciesCopier[TReference, TMetadata](loadOptions)
+	copier.allowDanglingSymlinks = true
+	reposRootDirectory := &changeTrackingDirectory[TReference, TMetadata]{}
+	if err := copier.copyFileAndDependencies(
+		&changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]{
+			changeTrackingDirectorySymlinkFollowingResolver: changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]{
+				loadOptions: loadOptions,
+				stack:       util.NewNonEmptyStack(parentRootDirectory),
+			},
+		},
+		util.NewNonEmptyStack(reposRootDirectory),
+		path.UNIXFormat.NewParser(keyPath),
+		/* fileType = */ nil,
+	); err != nil {
+		if !isDanglingSymlinkError(err) {
+			return PatchedSourceTreeValue[TMetadata]{}, err
+		}
+
+		// The path could not be resolved. If the path refers to
+		// a symbolic link whose target does not exist, keep
+		// everything up to the point where resolution of the
+		// target failed, so that resolution fails in the same
+		// way. If the path does not exist, return an empty
+		// directory.
+		isSymlink, err := changeTrackingDirectoryChildIsSymlink(parentRootDirectory, loadOptions, parentPath, name)
+		if err != nil {
+			return PatchedSourceTreeValue[TMetadata]{}, err
+		}
+		if !isSymlink {
+			reposRootDirectory = &changeTrackingDirectory[TReference, TMetadata]{}
+		}
+	}
+
+	return c.returnSourceTree(
+		ctx,
+		e,
+		reposRootDirectory,
+		directoryCreationParameters,
+		directoryReaders,
+		/* fileCreationParameters = */ nil,
+		/* patchedFiles = */ nil,
+	)
+}
+
+// SourceTreeEnvironmentForTesting is used to generate mocks for unit
+// testing ComputeSourceTreeValue().
+type SourceTreeEnvironmentForTesting SourceTreeEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
+
+// changeTrackingDirectoryChildIsSymlink returns true if a path resolves
+// to a directory that contains a symbolic link having a given name.
+// False is returned if the path does not resolve to a directory.
+func changeTrackingDirectoryChildIsSymlink[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	rootDirectory *changeTrackingDirectory[TReference, TMetadata],
+	loadOptions *changeTrackingDirectoryLoadOptions[TReference],
+	directoryPath string,
+	name path.Component,
+) (bool, error) {
+	resolver := changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]{
+		loadOptions: loadOptions,
+		stack:       util.NewNonEmptyStack(rootDirectory),
+	}
+	if err := path.Resolve(
+		path.UNIXFormat.NewParser(directoryPath),
+		path.NewLoopDetectingScopeWalker(path.NewRelativeScopeWalker(&resolver)),
+	); err != nil {
+		if isDanglingSymlinkError(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if resolver.file != nil {
+		return false, nil
+	}
+	d := resolver.stack.Peek()
+	if err := d.maybeLoadContents(loadOptions); err != nil {
+		return false, err
+	}
+	_, ok := d.symlinks[name]
+	return ok, nil
+}
+
+// getSourceFilePropertiesEnvironment contains the functions that
+// getSourceFileProperties() depends on.
+type getSourceFilePropertiesEnvironment[TReference any] interface {
+	DirectoryAccessParametersObjectGetter[TReference]
+	SourceTreeValueGetter[TReference]
+}
+
+// getSourceFileProperties returns the properties of a source file,
+// following any symbolic links. If the file does not exist, an unset
+// message is returned.
+func getSourceFileProperties[TReference object.BasicReference](
+	ctx context.Context,
+	e getSourceFilePropertiesEnvironment[TReference],
+	fileLabel label.CanonicalLabel,
+) (model_core.Message[model_filesystem_pb.FilePropertiesView, TReference], error) {
+	filePath := fileLabel.GetExternalRelativePath()
+	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
+	sourceTree := e.GetSourceTreeValue((&model_analysis_pb.SourceTree_KeyBuilder{}).SetPath(filePath))
+	if !gotDirectoryReaders || !sourceTree.IsSet() {
+		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, evaluation.ErrMissingDependency
+	}
+
+	componentWalker := newSourceTreeComponentWalker(ctx, directoryReaders.DirectoryEntries, sourceTree)
+	if err := path.Resolve(
+		path.UNIXFormat.NewParser(filePath),
+		path.NewLoopDetectingScopeWalker(path.NewRelativeScopeWalker(componentWalker)),
+	); err != nil {
+		if status.Code(err) == codes.NotFound {
+			return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, nil
+		}
+		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, fmt.Errorf("failed to resolve path %#v: %w", filePath, err)
+	}
+	fileProperties := componentWalker.GetCurrentFileProperties()
+	if !fileProperties.IsSet() {
+		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, fmt.Errorf("path %#v resolves to a directory, while a file was expected", filePath)
+	}
+	return fileProperties, nil
 }
 
 // newSourceTreeComponentWalker creates a ComponentWalker that can be
@@ -316,20 +475,20 @@ func (c *baseComputer[TReference, TMetadata]) fetchModuleFromRegistry(
 		if err != nil {
 			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("invalid single version override patch label %#v: %w", patchLabelStr, err)
 		}
-		patchPropertiesValue := e.GetFilePropertiesValue((&model_analysis_pb.FileProperties_KeyBuilder{}).
-			SetCanonicalRepo(patchLabel.GetCanonicalPackage().GetCanonicalRepo().String()).
-			SetPath(patchLabel.GetRepoRelativePath()))
-		if !patchPropertiesValue.IsSet() {
-			missingDependencies = true
-			continue
+		patchProperties, err := getSourceFileProperties(ctx, e, patchLabel)
+		if err != nil {
+			if errors.Is(err, evaluation.ErrMissingDependency) {
+				missingDependencies = true
+				continue
+			}
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("patch %#v: %w", patchLabelStr, err)
 		}
-		patchPropertiesValueExists := patchPropertiesValue.Message.GetExists()
-		if !patchPropertiesValueExists.IsSet() {
+		if !patchProperties.IsSet() {
 			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("patch %#v does not exist", patchLabelStr)
 		}
 
 		patchContentsEntry, err := model_filesystem.NewFileContentsEntry(
-			model_core.Nested(patchPropertiesValue, patchPropertiesValue.Message.GetExists().GetContents()),
+			model_core.Nested(patchProperties, patchProperties.Message.GetContents()),
 		)
 		if err != nil {
 			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("invalid file contents for patch %#v: %s", patchLabelStr, err)

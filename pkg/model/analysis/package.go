@@ -81,20 +81,17 @@ func (c *baseComputer[TReference, TMetadata]) computeTopLevelPackageValue(ctx co
 	}
 
 	for _, buildFileName := range dotbazel.BuildTargetNames {
-		buildFileProperties := e.GetFilePropertiesValue((&model_analysis_pb.FileProperties_KeyBuilder{}).
-			SetCanonicalRepo(canonicalRepo.String()).
-			SetPath(canonicalPackage.AppendTargetName(buildFileName).GetRepoRelativePath()))
-		if !buildFileProperties.IsSet() {
-			return PatchedPackageValue[TMetadata]{}, evaluation.ErrMissingDependency
+		buildFileLabel := canonicalPackage.AppendTargetName(buildFileName)
+		buildFileProperties, err := getSourceFileProperties(ctx, e, buildFileLabel)
+		if err != nil {
+			return PatchedPackageValue[TMetadata]{}, err
 		}
-		exists := buildFileProperties.Message.GetExists()
-		if !exists.IsSet() {
+		if !buildFileProperties.IsSet() {
 			continue
 		}
 
-		buildFileLabel := canonicalPackage.AppendTargetName(buildFileName)
 		buildFileContentsEntry, err := model_filesystem.NewFileContentsEntry(
-			model_core.Nested(buildFileProperties, buildFileProperties.Message.GetExists().GetContents()),
+			model_core.Nested(buildFileProperties, buildFileProperties.Message.GetContents()),
 		)
 		if err != nil {
 			return PatchedPackageValue[TMetadata]{}, fmt.Errorf("invalid contents for file %#v: %w", buildFileLabel.String(), err)

@@ -84,10 +84,11 @@
             "CanonicalRepoName",
             "CompiledBzlFile",
             "CompiledBzlFileGlobal",
+            "DirectoryAccessParameters",
             "FileAccessParameters",
             "FileCreationParameters",
-            "FileProperties",
             "RootModule",
+            "SourceTree",
             "StarlarkValueEncoders"
          ]
       },
@@ -255,19 +256,12 @@
             "type": "*model_filesystem.FileCreationParameters"
          }
       },
-      "FileProperties": {
-         "dependsOn": [
-            "DirectoryAccessParameters",
-            "SourceTree"
-         ]
-      },
       "FileRoot": {
          "dependsOn": [
             "DirectoryAccessParameters",
             "DirectoryCreationParameters",
             "FileAccessParameters",
             "FileCreationParameters",
-            "FileProperties",
             "FileRoot",
             "SourceTree",
             "TargetActionInputRoot",
@@ -340,10 +334,11 @@
       },
       "ModuleDotBazelContents": {
          "dependsOn": [
-            "FileProperties",
+            "DirectoryAccessParameters",
             "HTTPFileContents",
             "ModuleFinalBuildList",
-            "ModulesWithOverrides"
+            "ModulesWithOverrides",
+            "SourceTree"
          ]
       },
       "ModuleExtensionRepo": {
@@ -460,11 +455,12 @@
       },
       "ModulesWithRemoteOverrides": {
          "dependsOn": [
+            "DirectoryAccessParameters",
             "FileAccessParameters",
             "FileCreationParameters",
-            "FileProperties",
             "ModuleDotBazelContents",
             "RootModule",
+            "SourceTree",
             "StarlarkValueEncoders"
          ]
       },
@@ -475,15 +471,16 @@
             "CanonicalRepoName",
             "CompiledBzlFile",
             "CompiledBzlFileGlobal",
+            "DirectoryAccessParameters",
             "FileAccessParameters",
             "FileCreationParameters",
-            "FileProperties",
             "Glob",
             "MacroExpansionContext",
             "PackageTargets",
             "PackagesAtAndBelow",
             "RepoDefaultAttrs",
             "RootModule",
+            "SourceTree",
             "StarlarkValueEncoders",
             "Target"
          ]
@@ -605,9 +602,10 @@
       "RepoDefaultAttrs": {
          "dependsOn": [
             "CanonicalRepoName",
+            "DirectoryAccessParameters",
             "FileAccessParameters",
-            "FileProperties",
             "RootModule",
+            "SourceTree",
             "StarlarkValueEncoders"
          ]
       },
@@ -693,7 +691,6 @@
             "DirectoryCreationParameters",
             "FileAccessParameters",
             "FileCreationParameters",
-            "FileProperties",
             "FinalBuildListModuleDefinition",
             "HTTPArchiveContents",
             "HTTPFileContents",
