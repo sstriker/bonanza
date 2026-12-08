@@ -1,0 +1,36 @@
+diff --git lib/private/utils.bzl lib/private/utils.bzl
+--- lib/private/utils.bzl
++++ lib/private/utils.bzl
+@@ -51,16 +51,15 @@ def _to_label(param):
+     Returns:
+         a Label
+     """
+-    root_repo = "@@" if _is_bazel_6_or_greater() else "@"
+     param_type = type(param)
+     if param_type == "string":
+         if param.startswith("@"):
+             return Label(param)
+         if param.startswith("//"):
+-            return Label("{}{}".format(root_repo, param))
++            return Label("@@{}{}".format(native.repo_name(), param))
+         if param.startswith(":"):
+             param = param[1:]
+-        return Label("{}//{}:{}".format(root_repo, native.package_name(), param))
++        return Label("@@{}//{}:{}".format(native.repo_name(), native.package_name(), param))
+     elif param_type == "Label":
+         return param
+     else:
+diff --git lib/private/write_source_file.bzl lib/private/write_source_file.bzl
+--- lib/private/write_source_file.bzl
++++ lib/private/write_source_file.bzl
+@@ -95,10 +95,6 @@ def write_source_file(
+     if out_file:
+         out_file = utils.to_label(out_file)
+ 
+-        if utils.is_external_label(out_file):
+-            msg = "out file {} must be in the user workspace".format(out_file)
+-            fail(msg)
+-
+         if check_that_out_file_exists and out_file.package != native.package_name():
+             msg = "out file {} (in package '{}') must be a source file within the target's package: '{}'; set check_that_out_file_exists to False to work-around this requirement".format(out_file, out_file.package, native.package_name())
+             fail(msg)
