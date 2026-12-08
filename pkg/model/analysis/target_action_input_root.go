@@ -83,7 +83,9 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetActionInputRootValue(ct
 		return PatchedTargetActionInputRootValue[TMetadata]{}, fmt.Errorf("failed to get input files: %w", err)
 	}
 	if err := addFilesToMergedDirectory(
+		ctx,
 		e,
+		directoryReaders.DirectoryEntries,
 		inputs,
 		&rootDirectory,
 		model_analysis_pb.DirectoryLayout_INPUT_ROOT,
@@ -103,7 +105,9 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetActionInputRootValue(ct
 		// Add the tool's executable to the input root.
 		executable := model_core.Nested(tool, toolLeaf.GetExecutable())
 		if err := addFileToMergedDirectory(
+			ctx,
 			e,
+			directoryReaders.DirectoryEntries,
 			executable,
 			&rootDirectory,
 			model_analysis_pb.DirectoryLayout_INPUT_ROOT,
@@ -134,7 +138,9 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetActionInputRootValue(ct
 			return PatchedTargetActionInputRootValue[TMetadata]{}, fmt.Errorf("failed to get runfiles files of tool with path %#v: %w", executablePath, err)
 		}
 		if err := addFilesToMergedDirectory(
+			ctx,
 			e,
+			directoryReaders.DirectoryEntries,
 			runfilesFiles,
 			runfilesDirectory,
 			model_analysis_pb.DirectoryLayout_RUNFILES,

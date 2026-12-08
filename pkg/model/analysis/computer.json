@@ -283,6 +283,7 @@
             "DirectoryCreationParameters",
             "FileRoot",
             "FilesRoot",
+            "SourceTree",
             "StarlarkValueEncoders"
          ],
          "keyContainsReferences": true
@@ -781,6 +782,7 @@
             "FileCreationParameters",
             "FileRoot",
             "FilesRoot",
+            "SourceTree",
             "TargetAction"
          ],
          "keyContainsReferences": true
@@ -799,7 +801,9 @@
       "TargetCompletion": {
          "dependsOn": [
             "ConfiguredTarget",
+            "DirectoryAccessParameters",
             "FileRoot",
+            "SourceTree",
             "StarlarkValueEncoders",
             "TargetIncomingEdgeTransition",
             "TargetProvider"

@@ -18,7 +18,8 @@ import (
 
 // buildFilesInDepset requests the file roots of all files contained in
 // a depset, causing them to be built. If any of the files have not been
-// built yet, missingDependencies is set.
+// built yet, missingDependencies is set. Source files are only checked
+// for existence.
 func buildFilesInDepset[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
 	ctx context.Context,
 	e TargetCompletionEnvironment[TReference, TMetadata],
@@ -26,6 +27,12 @@ func buildFilesInDepset[TReference object.BasicReference, TMetadata model_core.R
 	depset model_core.Message[model_starlark_pb.DepsetView, TReference],
 	missingDependencies *bool,
 ) error {
+	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
+	if !gotDirectoryReaders {
+		*missingDependencies = true
+		return nil
+	}
+
 	var errIter error
 	for element := range model_starlark.AllListLeafElementsSkippingDuplicateParents(
 		ctx,
@@ -39,17 +46,16 @@ func buildFilesInDepset[TReference object.BasicReference, TMetadata model_core.R
 			return errors.New("depset contains an element that is not a File")
 		}
 
-		// TODO: Construct keys using builders.
-		patchedFile := model_core.Patch(e, model_core.Nested(element, element.Message.GetFile()))
-		fileRoot := e.GetFileRootValue(
-			model_core.NewPatchedMessage(
-				(&model_analysis_pb.FileRoot_KeyBuilder{}).
-					SetFile(patchedFile.Message).
-					SetDirectoryLayout(model_analysis_pb.DirectoryLayout_INPUT_ROOT),
-				patchedFile.Patcher,
-			),
-		)
-		if !fileRoot.IsSet() {
+		if _, err := getFileRootDirectory(
+			ctx,
+			e,
+			directoryReaders.DirectoryEntries,
+			model_core.Nested(element, elementFile),
+			model_analysis_pb.DirectoryLayout_INPUT_ROOT,
+		); err != nil {
+			if !errors.Is(err, evaluation.ErrMissingDependency) {
+				return err
+			}
 			*missingDependencies = true
 		}
 	}

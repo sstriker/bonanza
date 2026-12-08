@@ -35,55 +35,29 @@ import (
 )
 
 type getStarlarkFilePropertiesEnvironment[TReference any, TMetadata model_core.ReferenceMetadata] interface {
-	model_core.ExistingObjectCapturer[TReference, TMetadata]
+	getFileRootDirectoryEnvironment[TReference, TMetadata]
 
 	DirectoryAccessParametersObjectGetter[TReference]
-	FileRootValueGetter[TReference, TMetadata]
 }
 
+// getStarlarkFileProperties returns the properties of a file that is
+// either a source file or an output file.
 func getStarlarkFileProperties[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ctx context.Context, e getStarlarkFilePropertiesEnvironment[TReference, TMetadata], f model_core.Message[model_starlark_pb.FileView, TReference]) (model_core.Message[model_filesystem_pb.FilePropertiesView, TReference], error) {
-	if !f.Message.IsSet() {
-		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, errors.New("file not set")
-	}
-
 	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
-	patchedFile := model_core.Patch(e, f)
-	targetOutput := e.GetFileRootValue(
-		model_core.NewPatchedMessage(
-			(&model_analysis_pb.FileRoot_KeyBuilder{}).
-				SetFile(patchedFile.Message).
-				SetDirectoryLayout(model_analysis_pb.DirectoryLayout_INPUT_ROOT),
-			patchedFile.Patcher,
-		),
-	)
-	if !gotDirectoryReaders || !targetOutput.IsSet() {
+	if !gotDirectoryReaders {
 		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, evaluation.ErrMissingDependency
 	}
-
-	filePath, err := model_starlark.FileGetInputRootPath(f, nil)
+	d, err := getFileRootDirectory(ctx, e, directoryReaders.DirectoryEntries, f, model_analysis_pb.DirectoryLayout_INPUT_ROOT)
 	if err != nil {
 		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, err
 	}
-	componentWalker := model_filesystem.NewDirectoryComponentWalker[TReference](
-		ctx,
-		directoryReaders.DirectoryEntries,
-		func() (path.ComponentWalker, error) {
-			return nil, errors.New("path resolution escapes input root")
-		},
-		model_core.Message[model_filesystem_pb.DirectoryReferenceView, TReference]{},
-		[]model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference]{
-			model_core.Nested(targetOutput, targetOutput.Message.GetRootDirectory()),
-		},
-	)
-	if err := path.Resolve(
-		path.UNIXFormat.NewParser(filePath),
-		path.NewLoopDetectingScopeWalker(path.NewRelativeScopeWalker(componentWalker)),
-	); err != nil {
-		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, fmt.Errorf("failed to resolve path: %w", err)
+	componentWalker, err := d.resolveFile(ctx, directoryReaders.DirectoryEntries)
+	if err != nil {
+		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, err
 	}
 	fileProperties := componentWalker.GetCurrentFileProperties()
 	if !fileProperties.IsSet() {
-		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, errors.New("target output is a directory")
+		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, fmt.Errorf("path %#v resolves to a directory, while a file was expected", d.filePath)
 	}
 	return fileProperties, nil
 }
@@ -767,18 +741,13 @@ func (baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Cont
 			// the target and add a symlink to it.
 			directoryCreationParameters, gotDirectoryCreationParameters := e.GetDirectoryCreationParametersObject(&model_analysis_pb.DirectoryCreationParameters_KeyBuilder{})
 			directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
-			symlinkTargetFile := model_core.Nested(output, source.GetSymlink().GetTarget())
-			patchedSymlinkTargetFile := model_core.Patch(e, symlinkTargetFile)
-			symlinkTarget := e.GetFileRootValue(
-				model_core.NewPatchedMessage(
-					(&model_analysis_pb.FileRoot_KeyBuilder{}).
-						SetFile(patchedSymlinkTargetFile.Message).
-						SetDirectoryLayout(key.Message.GetDirectoryLayout()),
-					patchedSymlinkTargetFile.Patcher,
-				),
-			)
-			if !gotDirectoryCreationParameters || !gotDirectoryReaders || !symlinkTarget.IsSet() {
+			if !gotDirectoryCreationParameters || !gotDirectoryReaders {
 				return PatchedFileRootValue[TMetadata]{}, evaluation.ErrMissingDependency
+			}
+			symlinkTargetFile := model_core.Nested(output, source.GetSymlink().GetTarget())
+			targetRootDirectory, err := getFileRootDirectory(ctx, e, directoryReaders.DirectoryEntries, symlinkTargetFile, key.Message.GetDirectoryLayout())
+			if err != nil {
+				return PatchedFileRootValue[TMetadata]{}, err
 			}
 
 			symlinkPath, err := fileGetPathInDirectoryLayout(f, key.Message.GetDirectoryLayout())
@@ -787,27 +756,13 @@ func (baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Cont
 			}
 
 			// Validate the type and properties of the target file.
-			targetRootDirectory := model_core.Nested(symlinkTarget, symlinkTarget.Message.GetRootDirectory())
 			targetPath, err := fileGetPathInDirectoryLayout(symlinkTargetFile, key.Message.GetDirectoryLayout())
 			if err != nil {
 				return PatchedFileRootValue[TMetadata]{}, err
 			}
-			targetResolver := model_filesystem.NewDirectoryComponentWalker[TReference](
-				ctx,
-				directoryReaders.DirectoryEntries,
-				func() (path.ComponentWalker, error) {
-					return nil, errors.New("path escapes the root directory")
-				},
-				model_core.Message[model_filesystem_pb.DirectoryReferenceView, TReference]{},
-				[]model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference]{targetRootDirectory},
-			)
-			if err := path.Resolve(
-				path.UNIXFormat.NewParser(targetPath),
-				path.NewLoopDetectingScopeWalker(
-					path.NewRelativeScopeWalker(targetResolver),
-				),
-			); err != nil {
-				return PatchedFileRootValue[TMetadata]{}, fmt.Errorf("cannot resolve %#v: %w", targetPath, err)
+			targetResolver, err := targetRootDirectory.resolveFile(ctx, directoryReaders.DirectoryEntries)
+			if err != nil {
+				return PatchedFileRootValue[TMetadata]{}, err
 			}
 			targetFileProperties := targetResolver.GetCurrentFileProperties()
 			switch o.GetType() {
@@ -841,7 +796,7 @@ func (baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Cont
 			// Return a file root containing both the target
 			// and the symlink.
 			var rootDirectory model_filesystem.MergedDirectory[TReference]
-			rootDirectory.MergeDirectoryContents(targetRootDirectory)
+			targetRootDirectory.mergeInto(&rootDirectory)
 			symlinkResolver := mergedDirectoryResolver[TReference]{
 				directory: &rootDirectory,
 			}
@@ -878,64 +833,9 @@ func (baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Cont
 		}
 	}
 
-	// File refers to a source file. Extract the source file from
-	// the source tree of the repo. If the source file is a symbolic
-	// link, keep on following them until we reach a file. Create a
-	// directory hierarchy that contains the resulting file and all
-	// of the symbolic links that we encountered along the way.
-	directoryCreationParameters, gotDirectoryCreationParameters := e.GetDirectoryCreationParametersObject(&model_analysis_pb.DirectoryCreationParameters_KeyBuilder{})
-	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
-	sourceTree := e.GetSourceTreeValue((&model_analysis_pb.SourceTree_KeyBuilder{}).
-		SetPath(fileLabel.GetCanonicalRepo().String()))
-	if !gotDirectoryCreationParameters || !gotDirectoryReaders || !sourceTree.IsSet() {
-		return PatchedFileRootValue[TMetadata]{}, evaluation.ErrMissingDependency
-	}
-	loadOptions := &changeTrackingDirectoryLoadOptions[TReference]{
-		context:                ctx,
-		directoryEntriesReader: directoryReaders.DirectoryEntries,
-	}
-	copier := newFileAndDependenciesCopier[TReference, TMetadata](loadOptions)
-	var externalDirectory changeTrackingDirectory[TReference, TMetadata]
-	if err := copier.copyFileAndDependencies(
-		&changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]{
-			changeTrackingDirectorySymlinkFollowingResolver: changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]{
-				loadOptions: loadOptions,
-				stack: util.NewNonEmptyStack(&changeTrackingDirectory[TReference, TMetadata]{
-					unmodifiedDirectory: newUnmodifiedDirectoryFromContents(
-						model_core.Nested(sourceTree, sourceTree.Message.GetRootDirectory()),
-					),
-				}),
-			},
-		},
-		util.NewNonEmptyStack(&externalDirectory),
-		path.UNIXFormat.NewParser(fileLabel.GetExternalRelativePath()),
-		/* fileType = */ nil,
-	); err != nil {
-		return PatchedFileRootValue[TMetadata]{}, err
-	}
-
-	// Prepend "external" depending on whether this needs to go into
-	// the input root or the runfiles directory.
-	var rootDirectory *changeTrackingDirectory[TReference, TMetadata]
-	switch key.Message.GetDirectoryLayout() {
-	case model_analysis_pb.DirectoryLayout_INPUT_ROOT:
-		rootDirectory = &changeTrackingDirectory[TReference, TMetadata]{
-			directories: map[path.Component]*changeTrackingDirectory[TReference, TMetadata]{
-				model_starlark.ComponentExternal: &externalDirectory,
-			},
-		}
-	case model_analysis_pb.DirectoryLayout_RUNFILES:
-		rootDirectory = &externalDirectory
-	default:
-		return PatchedFileRootValue[TMetadata]{}, errors.New("unknown directory layout")
-	}
-	return createFileRootFromChangeTrackingDirectory(
-		ctx,
-		e,
-		directoryReaders.DirectoryEntries,
-		directoryCreationParameters,
-		rootDirectory,
-	)
+	// Source files are not processed by FileRoot, as their file
+	// roots can be obtained from SourceTree directly.
+	return PatchedFileRootValue[TMetadata]{}, fmt.Errorf("file %#v is a source file, which should be obtained through SourceTree", fileLabel.String())
 }
 
 func createFileRootFromChangeTrackingDirectory[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
@@ -1013,9 +913,10 @@ func (pathPrependingDirectory[TDirectory, TFile]) OpenForFileMerkleTreeCreation(
 // traversed, and copies over any symbolic links that are encountered
 // into another directory hierarchy.
 //
-// This implementation is used when FileRoot is called against a source
-// file. Any symbolic links that are encountered should be followed, but
-// also be captured so that they appear in input roots of actions.
+// This implementation is used by fileAndDependenciesCopier to copy
+// files out of source trees and target action results. Any symbolic
+// links that are encountered should be followed, but also be captured
+// so that they appear in input roots of actions.
 type symlinkRecordingComponentWalker[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	base         path.ComponentWalker
 	stack        util.NonEmptyStack[*changeTrackingDirectory[TReference, TMetadata]]

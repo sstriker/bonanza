@@ -44,6 +44,7 @@ go_library(
         "file_access_parameters.go",
         "file_creation_parameters.go",
         "file_root.go",
+        "file_root_directory.go",
         "files_in_package.go",
         "files_root.go",
         "final_build_list_module_definition.go",
