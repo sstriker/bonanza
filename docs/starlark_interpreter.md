@@ -770,10 +770,10 @@ func CompareKeys(t *Thread, x, y Value) (int, error)
 `Value.str` and `Value.bytes` used to be proto3 `string` and `bytes`
 fields, always stored inline. That puts a lower bound on the maximum
 object size, and forces arbitrary limits on reads, such as the 4 MiB
-limit on `stdout` in `repo.go`. It also means that strings that are
-not valid UTF-8 can't be stored, such as the octal escapes in
-`@bazel_lib//lib/private:strings.bzl`, as the Go protobuf library
-refuses to marshal them. We
+limit on `stdout` in `module_or_repository_context.go`. It also means
+that strings that are not valid UTF-8 can't be stored, such as the
+octal escapes in `@bazel_lib//lib/private:strings.bzl`, as the Go
+protobuf library refuses to marshal them. We
 want to experiment with smaller maximum object sizes, so large strings
 and bytes are stored as trees as well. Rather than adding yet another
 B-tree type, we reuse the encoding that `pkg/model/filesystem` already
@@ -815,9 +815,10 @@ message Value {
 The old `string str = 22` and `bytes bytes = 5` fields are removed. An
 added benefit: the inline form is `bytes`, not proto3 `string`, which
 the Go protobuf library requires to be valid UTF-8. That's why
-`repo.go` currently has to sanitize data with `bytesToValidString()`
-before it can be stored. With this layout, strings can hold arbitrary
-bytes, as in Bazel, and that sanitizing goes away.
+`module_or_repository_context.go` currently has to sanitize data with
+`bytesToValidString()` before it can be stored. With this layout,
+strings can hold arbitrary bytes, as in Bazel, and that sanitizing goes
+away.
 
 `pkg/model/filesystem` gets the matching helpers, so every user of the
 message gets the same canonical encoding:
