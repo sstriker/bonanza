@@ -17549,52 +17549,27 @@ func (b *RepoPlatformHostPath_KeyBuilder) Build() protorecord.Built[RepoPlatform
 
 // RepoPlatformHostPath_ValueBuilder constructs message bonanza.model.analysis.RepoPlatformHostPath.Value.
 type RepoPlatformHostPath_ValueBuilder struct {
-	oneofCapturedPathPayload protorecord.Built[[]byte]
-	state                    uint8
+	f1    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]]]
+	f2    protorecord.Built[protorecord.RepeatedString]
+	state uint8
 }
 
 var _ protorecord.PayloadBuilder = (*RepoPlatformHostPath_ValueBuilder)(nil)
 
-// SetFile sets field file. Providing an unset value clears the field.
-func (b *RepoPlatformHostPath_ValueBuilder) SetFile(value protorecord.Built[filesystem.FilePropertiesView]) *RepoPlatformHostPath_ValueBuilder {
+// SetRootDirectory sets repeated field root_directory. Providing an
+// unset value clears the field.
+func (b *RepoPlatformHostPath_ValueBuilder) SetRootDirectory(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]]]) *RepoPlatformHostPath_ValueBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
-	if value.IsSet() {
-		b.oneofCapturedPathPayload = value.Untyped()
-		b.state = b.state&^0xc | 0x4
-	} else {
-		b.state &^= 0x4
-	}
+	b.f1 = value
 	return b
 }
 
-// SetDirectory sets field directory. Providing an unset value clears the field.
-func (b *RepoPlatformHostPath_ValueBuilder) SetDirectory(value protorecord.Built[list.ListView[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]]]) *RepoPlatformHostPath_ValueBuilder {
+// SetUncapturedSymlinkPaths sets repeated field uncaptured_symlink_paths. Providing an
+// unset value clears the field.
+func (b *RepoPlatformHostPath_ValueBuilder) SetUncapturedSymlinkPaths(value protorecord.Built[protorecord.RepeatedString]) *RepoPlatformHostPath_ValueBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
-	if value.IsSet() {
-		b.oneofCapturedPathPayload = value.Untyped()
-		b.state = b.state&^0xc | 0x8
-	} else {
-		b.state &^= 0x8
-	}
+	b.f2 = value
 	return b
-}
-
-// HasFile returns whether field file is set.
-func (b *RepoPlatformHostPath_ValueBuilder) HasFile() bool {
-	return b.state&0x4 != 0
-}
-
-// HasDirectory returns whether field directory is set.
-func (b *RepoPlatformHostPath_ValueBuilder) HasDirectory() bool {
-	return b.state&0x8 != 0
-}
-
-// WhichCapturedPath returns which member of oneof captured_path is set.
-func (b *RepoPlatformHostPath_ValueBuilder) WhichCapturedPath() case_RepoPlatformHostPath_Value_CapturedPath {
-	if members := uint64(b.state & 0xc); members != 0 {
-		return case_RepoPlatformHostPath_Value_CapturedPath(bits.TrailingZeros64(members) - 1)
-	}
-	return 0
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -17603,10 +17578,17 @@ func (b *RepoPlatformHostPath_ValueBuilder) ComputeSize() (uint32, protorecord.P
 	var mask uint64
 	var payloadsSize uint64
 	var flags protorecord.PayloadFlags
-	if members := b.state & 0xc; members != 0 {
-		mask |= uint64(members)
-		payloadsSize += uint64(b.oneofCapturedPathPayload.SizeBytes())
-		flags |= b.oneofCapturedPathPayload.Flags()
+	if b.f1.IsSet() {
+		mask |= 0x4
+		elementsSize, _ := b.f1.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f1.Flags()
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		elementsSize, _ := b.f2.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f2.Flags()
 	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
@@ -17614,23 +17596,30 @@ func (b *RepoPlatformHostPath_ValueBuilder) ComputeSize() (uint32, protorecord.P
 // AppendTo appends the marshaled message to a buffer.
 func (b *RepoPlatformHostPath_ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [1]int
-	var layouts [1]protorecord.FieldLayout
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
 	n := 0
-	if members := b.state & 0xc; members != 0 {
-		mask |= uint64(members)
-		sizes[n] = int(b.oneofCapturedPathPayload.SizeBytes())
-		if b.oneofCapturedPathPayload.ContainsLinks() {
-			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
-		}
+	if b.f1.IsSet() {
+		mask |= 0x4
+		size, layout := b.f1.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		size, layout := b.f2.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
 		n++
 	}
 	if mask == 0 {
 		return dst
 	}
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
-	if mask&0xc != 0 {
-		dst = b.oneofCapturedPathPayload.AppendTo(dst)
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
 	}
 	return dst
 }

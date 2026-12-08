@@ -1,8 +1,8 @@
 # Design: source trees and files copied from the repo platform
 
-Status: in progress. Steps 1, 3, 4, 5 and 6 of the [migration
-plan](#migration-plan) have been implemented. The motivation below
-describes the state of affairs before this work started.
+Status: implemented. All steps of the [migration plan](#migration-plan)
+have been implemented. The motivation below describes the state of
+affairs before this work started.
 
 ## Motivation
 
@@ -130,26 +130,52 @@ the value of the parent directory: that would require capturing all of
 `/usr` just to obtain a single JDK. Instead, the value is computed as
 follows:
 
-- `RepoPlatformHostPath` captures a single path on a worker, without
-  following symbolic links (e.g., `cp -RP`). Intermediate components of
-  the path are resolved one at a time using `lstat()`. On systems with
-  a merged `/usr`, `/lib` is a symbolic link to `usr/lib`. Capturing
-  `/lib/x86_64-linux-gnu/libc.so.6` must therefore yield a symbolic link
-  `copied_from_repo_platform/lib -> usr/lib` and a regular file at
+- `RepoPlatformHostPath` captures a single path on a worker. Instead
+  of letting the operating system resolve the path, a shell script
+  resolves it one component at a time using `test -L` and `readlink`.
+  Every symbolic link it encounters is recreated at its original
+  location, and the file or directory the path resolves to is copied
+  using `cp -RP`, meaning symbolic links contained in it are not
+  followed. On systems with a merged `/usr`, `/lib` is a symbolic link
+  to `usr/lib`. Capturing `/lib/x86_64-linux-gnu/libc.so.6` therefore
+  yields a symbolic link `copied_from_repo_platform/lib -> usr/lib` and
+  a regular file at
   `copied_from_repo_platform/usr/lib/x86_64-linux-gnu/libc.so.6`.
   Creating a real directory named `lib` would conflict with any later
-  capture that observes `lib` as a symbolic link.
+  capture that observes `lib` as a symbolic link. Physical resolution
+  also ensures `..` components following a symbolic link are
+  interpreted the same way as on the host.
 
 - The value of `RepoPlatformHostPath` contains the captured tree with
-  all absolute symbolic links rewritten, plus the list of absolute paths
-  that are referenced by symbolic links but lie outside the captured
-  tree. `RepoPlatformHostPath` no longer invokes itself.
+  all absolute symbolic links rewritten, plus the absolute paths of
+  symbolic links contained in the captured directory whose targets may
+  lie outside of it (as determined using
+  `EscapementCountingScopeWalker`). Listing the paths of these
+  symbolic links instead of their targets means that keys of
+  `RepoPlatformHostPath` are always normalized paths, even if the
+  targets contain `..` components that need to be resolved physically.
+  `RepoPlatformHostPath` no longer invokes itself.
 
 - `SourceTree(copied_from_repo_platform/p)` requests
   `RepoPlatformHostPath(/p)`, and then requests `RepoPlatformHostPath`
-  for each of the paths that remain to be captured, merging the
-  results. It keeps track of the set of paths that have already been
-  captured, so that cycles of symbolic links on the host terminate.
+  for each of the symbolic links that remain to be captured, merging
+  the results. It keeps track of the set of paths that have already
+  been requested, so that cycles of symbolic links on the host
+  terminate. All paths discovered in one round are requested before
+  reporting missing dependencies, so that they are captured in
+  parallel. Finally, `p` is copied out of the merged tree in the same
+  way as when narrowing paths inside repos.
+
+Paths on the repo platform may contain `..` components. When a repo
+rule creates a symbolic link to `/usr/lib/../bin/java`, `path.Builder`
+cannot remove the `..` without knowing whether `/usr/lib` is a
+symbolic link. Unlike paths inside repos, keys of the shape
+`copied_from_repo_platform/p` therefore permit `..` components. These
+are resolved physically: by the capture script on the worker, and by
+following the captured symbolic links when copying `p` out of the
+merged tree. Paths that would go above the root directory are
+rejected, as `/..` resolves to `/` on the host, while it would escape
+`copied_from_repo_platform` in the repos root directory.
 
 `SourceTree(copied_from_repo_platform/p)` must not request
 `SourceTree` for the paths that remain to be captured. Doing so would
@@ -173,9 +199,11 @@ collide with any repo.
 
 As `SourceTree` accepts paths starting with
 `copied_from_repo_platform`, it must not be possible to reach them
-through a label (e.g., `@@copied_from_repo_platform//:etc/passwd`). The
-helper functions that convert labels to `SourceTree` paths should
-therefore reject it as a repo name.
+through a label (e.g., `@@copied_from_repo_platform//:etc/passwd`). As
+canonical repo names are required to contain a `+`, parsing such a
+label already fails. The helper functions that convert labels to
+`SourceTree` paths therefore don't need to perform any additional
+checks.
 
 ## `SourceTree`
 
@@ -489,17 +517,20 @@ Each step can be landed and validated separately.
    from the repo platform are still copied into repos at this point.
    `reposFilePropertiesResolver` can be removed.
 
-2. Introduce `copied_from_repo_platform`. Make `RepoPlatformHostPath`
-   non-recursive: capture without following symbolic links, resolve
-   intermediate components using `lstat()`, and return the list of
-   unresolved targets. Let `SourceTree(copied_from_repo_platform/p)`
-   compute the closure of a path on the repo platform. Let repo rules
-   rewrite symbolic links with targets on the repo platform to point
-   into `copied_from_repo_platform`, and merge the corresponding
+2. *(Done.)* Introduce `copied_from_repo_platform`. Make
+   `RepoPlatformHostPath` non-recursive: capture without following
+   symbolic links, resolve intermediate components using `lstat()`,
+   and return the list of symbolic links that remain to be captured.
+   Let `SourceTree(copied_from_repo_platform/p)` compute the closure of
+   a path on the repo platform. Let repo rules rewrite symbolic links
+   with targets on the repo platform to point into
+   `copied_from_repo_platform`, and merge the corresponding
    `SourceTree` values into their input roots. Reject
    `copied_from_repo_platform` as a repo name when converting labels to
    `SourceTree` paths. Remove
-   `changeTrackingDirectorySymlinksRelativizer`.
+   `changeTrackingDirectorySymlinksRelativizer`, folding the remaining
+   relativization of symbolic links within the stable input root into
+   `moduleOrRepositoryContext`.
 
    This must not happen before step 1: without `SourceTree`, nothing
    would be able to resolve symbolic links pointing into

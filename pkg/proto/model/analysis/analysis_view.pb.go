@@ -23891,12 +23891,17 @@ func (RepoPlatformHostPath_ValueView) validate(r protorecord.Region, maximumDept
 	for num, field := range record.Fields() {
 		switch num {
 		case 1:
-			if err := protorecord.ValidateMessageField[filesystem.FilePropertiesView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
-				return protorecord.FieldError("bonanza.model.analysis.RepoPlatformHostPath.Value", "file", err)
+			if err := protorecord.ValidateMessageField[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RepoPlatformHostPath.Value", "root_directory", err)
 			}
 		case 2:
-			if err := protorecord.ValidateMessageField[list.ListView[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]]](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
-				return protorecord.FieldError("bonanza.model.analysis.RepoPlatformHostPath.Value", "directory", err)
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RepoPlatformHostPath.Value", "uncaptured_symlink_paths", err)
 			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
@@ -23906,46 +23911,17 @@ func (RepoPlatformHostPath_ValueView) validate(r protorecord.Region, maximumDept
 			}
 		}
 	}
-	if err := record.CheckOneof(0xc); err != nil {
-		return protorecord.FieldError("bonanza.model.analysis.RepoPlatformHostPath.Value", "captured_path", err)
-	}
 	return nil
 }
 
-// case_RepoPlatformHostPath_Value_CapturedPath indicates which member of oneof bonanza.model.analysis.RepoPlatformHostPath.Value.captured_path is set.
-type case_RepoPlatformHostPath_Value_CapturedPath protorecord.FieldNumber
-
-const RepoPlatformHostPath_Value_CapturedPath_not_set_case case_RepoPlatformHostPath_Value_CapturedPath = 0
-const RepoPlatformHostPath_Value_File_case case_RepoPlatformHostPath_Value_CapturedPath = 1
-const RepoPlatformHostPath_Value_Directory_case case_RepoPlatformHostPath_Value_CapturedPath = 2
-
-// String returns the name of the member of the oneof.
-func (x case_RepoPlatformHostPath_Value_CapturedPath) String() string {
-	switch x {
-	case RepoPlatformHostPath_Value_CapturedPath_not_set_case:
-		return "not set"
-	case RepoPlatformHostPath_Value_File_case:
-		return "file"
-	case RepoPlatformHostPath_Value_Directory_case:
-		return "directory"
-	default:
-		return strconv.Itoa(int(x))
-	}
+// GetRootDirectory returns the value of field root_directory.
+func (v RepoPlatformHostPath_ValueView) GetRootDirectory() protorecord.RepeatedMessage[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]] {
+	return protorecord.NewRepeatedMessageFromValidatedField[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]](v.Message, 1)
 }
 
-// WhichCapturedPath returns which member of oneof captured_path is set.
-func (v RepoPlatformHostPath_ValueView) WhichCapturedPath() case_RepoPlatformHostPath_Value_CapturedPath {
-	return case_RepoPlatformHostPath_Value_CapturedPath(protorecord.WhichRecordField(v.Region(), 0xc))
-}
-
-// GetFile returns the value of field file.
-func (v RepoPlatformHostPath_ValueView) GetFile() filesystem.FilePropertiesView {
-	return filesystem.FilePropertiesView{Message: protorecord.GetRecordMessage(v.Message, 1)}
-}
-
-// GetDirectory returns the value of field directory.
-func (v RepoPlatformHostPath_ValueView) GetDirectory() list.ListView[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]] {
-	return list.ListView[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]]{Message: protorecord.GetRecordMessage(v.Message, 2)}
+// GetUncapturedSymlinkPaths returns the value of field uncaptured_symlink_paths.
+func (v RepoPlatformHostPath_ValueView) GetUncapturedSymlinkPaths() protorecord.RepeatedString {
+	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 2)
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -23964,12 +23940,10 @@ func (v RepoPlatformHostPath_ValueView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v RepoPlatformHostPath_ValueView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0xc, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
-			return filesystem.FilePropertiesView{Message: element}.HasUnknownFields()
-		case 2:
-			return list.ListView[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]]{Message: element}.HasUnknownFields()
+			return btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]{Message: element}.HasUnknownFields()
 		}
 		return false
 	})

@@ -2574,28 +2574,32 @@ message RepoPlatform {
 message RepoPlatformHostPath {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
-      template: "Resolving host path {absolutePath}"
+      template: "Capturing host path {absolutePath}"
     };
     // Absolute path of a file or directory on workers of the repo
-    // platform whose contents should be captured. If the path refers to
-    // a symlink, it should be followed.
+    // platform whose contents should be captured. If the path or any
+    // of its parent directories refers to a symbolic link, it is
+    // followed. The path may contain ".." components, which are
+    // resolved physically (i.e., relative to the target of a
+    // preceding symbolic link).
     string absolute_path = 1;
   }
 
   message Value {
-    oneof captured_path {
-      // The provided path corresponds to (a symlink pointing to) a
-      // file. The contents of the file are provided.
-      bonanza.model.filesystem.FileProperties file = 1;
+    // Root directory of the file system of the repo platform,
+    // containing the file or directory that the provided path refers
+    // to, and any symbolic links that were followed to reach it. All
+    // of these are placed at their original locations. Directories
+    // are captured without following symbolic links contained in
+    // them. Symbolic links having absolute targets are rewritten to
+    // relative ones.
+    repeated bonanza.model.filesystem.DirectoryEntry root_directory = 1;
 
-      // The provided path corresponds to (a symlink pointing to) a
-      // directory. The resulting directory may not contain any symlinks
-      // that escape the directory hierarchy. If such symlinks are
-      // encountered when creating this directory, they are expanded.
-      // The top level of the B-tree of the directory hierarchy is
-      // provided.
-      bonanza.encoding.protorecord.list.List<bonanza.model.filesystem.DirectoryEntry> directory = 2;
-    }
+    // Absolute paths of symbolic links contained in the captured
+    // directory whose targets may lie outside of it. These need to
+    // be captured separately to obtain the full closure of the
+    // provided path.
+    repeated string uncaptured_symlink_paths = 2;
   }
 }
 

@@ -380,7 +380,6 @@
             "HTTPFileContents",
             "ModuleDotBazelContents",
             "RegisteredRepoPlatform",
-            "RepoPlatformHostPath",
             "RootModule",
             "SourceTree",
             "StableInputRootPath",
@@ -617,7 +616,6 @@
             "DirectoryCreationParameters",
             "FileCreationParameters",
             "RegisteredRepoPlatform",
-            "RepoPlatformHostPath",
             "SuccessfulActionResult"
          ]
       },
