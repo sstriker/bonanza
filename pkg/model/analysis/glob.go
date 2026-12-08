@@ -8,6 +8,7 @@ import (
 
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/glob"
+	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/evaluation"
 	model_filesystem "bonanza.build/pkg/model/filesystem"
@@ -19,12 +20,21 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/util"
 )
 
+// globDirectory is a directory that is traversed by glob(), together
+// with its path relative to the root directory of the FilesInPackage
+// value. The latter is used to detect cycles.
+type globDirectory[TReference any] struct {
+	contents model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference]
+	path     *path.Trace
+}
+
 // globPathResolver is an implementation of path.ComponentWalker that
-// resolves paths within a given package, for the purpose of expanding
-// symbolic links encountered during glob() expansion.
+// resolves paths within the value of FilesInPackage, for the purpose
+// of resolving the package directory and expanding symbolic links
+// encountered during glob() expansion.
 type globPathResolver[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	walker  *globDirectoryWalker[TReference, TMetadata]
-	stack   util.NonEmptyStack[model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference]]
+	stack   util.NonEmptyStack[globDirectory[TReference]]
 	gotFile bool
 }
 
@@ -33,7 +43,7 @@ type globPathResolver[TReference object.BasicReference, TMetadata model_core.Ref
 func (r *globPathResolver[TReference, TMetadata]) lookupNode(name path.Component) (model_filesystem_pb.DirectoryLeaf_NodeView, error) {
 	w := r.walker
 	d := r.stack.Peek()
-	node, directoryIndex, err := model_filesystem.DirectoryLookupNode(w.context, w.directoryReaders.DirectoryEntries, d, name)
+	node, directoryIndex, err := model_filesystem.DirectoryLookupNode(w.context, w.directoryReaders.DirectoryEntries, d.contents, name)
 	if err != nil {
 		return model_filesystem_pb.DirectoryLeaf_NodeView{}, err
 	}
@@ -41,11 +51,14 @@ func (r *globPathResolver[TReference, TMetadata]) lookupNode(name path.Component
 		return model_filesystem_pb.DirectoryLeaf_NodeView{}, errors.New("path does not exist")
 	}
 	if node.Message.GetDirectory().IsSet() {
-		childDirectory, err := model_filesystem.DirectoryGetChild(w.context, w.directoryReaders.DirectoryEntries, d, directoryIndex)
+		childDirectory, err := model_filesystem.DirectoryGetChild(w.context, w.directoryReaders.DirectoryEntries, d.contents, directoryIndex)
 		if err != nil {
 			return model_filesystem_pb.DirectoryLeaf_NodeView{}, err
 		}
-		r.stack.Push(childDirectory)
+		r.stack.Push(globDirectory[TReference]{
+			contents: childDirectory,
+			path:     d.path.Append(name),
+		})
 	}
 	return node.Message, nil
 }
@@ -91,9 +104,8 @@ func (r *globPathResolver[TReference, TMetadata]) OnTerminal(name path.Component
 }
 
 func (r *globPathResolver[TReference, TMetadata]) OnUp() (path.ComponentWalker, error) {
-	_, ok := r.stack.PopSingle()
-	if !ok {
-		return nil, errors.New("path escapes package root directory")
+	if _, ok := r.stack.PopSingle(); !ok {
+		return nil, errors.New("path resolves to a location above the root directory")
 	}
 	return r, nil
 }
@@ -111,20 +123,36 @@ func globMatcherWriteString(m *glob.Matcher, s string) bool {
 
 type globDirectoryWalker[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	context            context.Context
-	computer           *baseComputer[TReference, TMetadata]
 	directoryReaders   *DirectoryReaders[TReference]
 	includeDirectories bool
 	matchedPaths       []string
+
+	// Paths of the directories that are currently being traversed,
+	// relative to the root directory of the FilesInPackage value.
+	// Used to detect cycles caused by symbolic links.
+	activeDirectoryPaths map[string]struct{}
 }
 
-func (w *globDirectoryWalker[TReference, TMetadata]) walkDirectory(dStack util.NonEmptyStack[model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference]], dPath *path.Trace, dMatcher *glob.Matcher) error {
-	var childMatcher glob.Matcher
-	d := dStack.Peek()
+// isPackage returns true if a directory is a package. glob() does not
+// match or descend into directories that belong to other packages.
+func (w *globDirectoryWalker[TReference, TMetadata]) isPackage(d globDirectory[TReference]) (bool, error) {
+	return directoryIsPackage(w.context, w.directoryReaders.DirectoryEntries, d.contents)
+}
 
+func (w *globDirectoryWalker[TReference, TMetadata]) walkDirectory(dStack util.NonEmptyStack[globDirectory[TReference]], dPath *path.Trace, dMatcher *glob.Matcher) error {
+	d := dStack.Peek()
+	activeDirectoryPath := d.path.GetUNIXString()
+	if _, ok := w.activeDirectoryPaths[activeDirectoryPath]; ok {
+		return fmt.Errorf("directory %#v resolves to one of its parent directories, causing infinite symbolic link expansion", dPath.GetUNIXString())
+	}
+	w.activeDirectoryPaths[activeDirectoryPath] = struct{}{}
+	defer delete(w.activeDirectoryPaths, activeDirectoryPath)
+
+	var childMatcher glob.Matcher
 	var errIter error
 	directoryIndex := uint64(0)
 MatchNodes:
-	for node := range model_filesystem.DirectoryAllNodes(w.context, w.directoryReaders.DirectoryEntries, d, &errIter) {
+	for node := range model_filesystem.DirectoryAllNodes(w.context, w.directoryReaders.DirectoryEntries, d.contents, &errIter) {
 		name, ok := path.NewComponent(node.Message.GetName())
 		if !ok {
 			return fmt.Errorf("invalid name for node %#v in directory %#v", node.Message.GetName(), dPath.GetUNIXString())
@@ -139,8 +167,27 @@ MatchNodes:
 				continue MatchNodes
 			}
 
-			// Check whether the directory itself is a match.
 			childPath := dPath.Append(name)
+			childDirectory, err := model_filesystem.DirectoryGetChild(
+				w.context,
+				w.directoryReaders.DirectoryEntries,
+				d.contents,
+				childDirectoryIndex,
+			)
+			if err != nil {
+				return fmt.Errorf("failed to get directory %#v: %w", childPath.GetUNIXString(), err)
+			}
+			child := globDirectory[TReference]{
+				contents: childDirectory,
+				path:     d.path.Append(name),
+			}
+			if isPackage, err := w.isPackage(child); err != nil {
+				return fmt.Errorf("failed to determine whether directory %#v is a package: %w", childPath.GetUNIXString(), err)
+			} else if isPackage {
+				continue MatchNodes
+			}
+
+			// Check whether the directory itself is a match.
 			if w.includeDirectories && childMatcher.IsMatch() {
 				w.matchedPaths = append(w.matchedPaths, childPath.GetUNIXString())
 			}
@@ -149,18 +196,8 @@ MatchNodes:
 			// reachable part of the NFA contains positive
 			// end states.
 			if childMatcher.WriteRune('/') {
-				childDirectory, err := model_filesystem.DirectoryGetChild(
-					w.context,
-					w.directoryReaders.DirectoryEntries,
-					d,
-					childDirectoryIndex,
-				)
-				if err != nil {
-					return fmt.Errorf("failed to get directory %#v: %w", childPath.GetUNIXString(), err)
-				}
-
-				dStack.Push(childDirectory)
-				err = w.walkDirectory(dStack, childPath, &childMatcher)
+				dStack.Push(child)
+				err := w.walkDirectory(dStack, childPath, &childMatcher)
 				dStack.PopSingle()
 				if err != nil {
 					return err
@@ -184,6 +221,8 @@ MatchNodes:
 				// paths below the symbolic link that
 				// match. Resolve the target of the
 				// symbolic link and continue traversal.
+				// Symbolic links may point to locations
+				// outside the package.
 				r := globPathResolver[TReference, TMetadata]{
 					walker: w,
 					stack:  dStack.Copy(),
@@ -194,6 +233,18 @@ MatchNodes:
 					path.NewLoopDetectingScopeWalker(path.NewRelativeScopeWalker(&r)),
 				); err != nil {
 					return fmt.Errorf("failed to resolve target of symbolic link %#v: %w", childPath.GetUNIXString(), err)
+				}
+
+				if !r.gotFile {
+					// Symbolic link resolves to a
+					// directory. Just like regular
+					// directories, it should be
+					// ignored if it's a package.
+					if isPackage, err := w.isPackage(r.stack.Peek()); err != nil {
+						return fmt.Errorf("failed to determine whether directory %#v is a package: %w", childPath.GetUNIXString(), err)
+					} else if isPackage {
+						continue MatchNodes
+					}
 				}
 
 				if terminalMatch && (r.gotFile || w.includeDirectories) {
@@ -208,8 +259,6 @@ MatchNodes:
 					// directory, and there may be
 					// paths inside that match the
 					// pattern.
-					//
-					// TODO: Add a recursion limit!
 					if err := w.walkDirectory(r.stack, childPath, &childMatcher); err != nil {
 						return err
 					}
@@ -223,7 +272,12 @@ MatchNodes:
 	return nil
 }
 
-func (c *baseComputer[TReference, TMetadata]) ComputeGlobValue(ctx context.Context, key model_analysis_pb.Glob_KeyView, e GlobEnvironment[TReference, TMetadata]) (PatchedGlobValue[TMetadata], error) {
+func (*baseComputer[TReference, TMetadata]) ComputeGlobValue(ctx context.Context, key model_analysis_pb.Glob_KeyView, e GlobEnvironment[TReference, TMetadata]) (PatchedGlobValue[TMetadata], error) {
+	canonicalPackage, err := label.NewCanonicalPackage(key.GetPackage())
+	if err != nil {
+		return PatchedGlobValue[TMetadata]{}, fmt.Errorf("invalid package: %w", err)
+	}
+
 	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
 	filesInPackageValue := e.GetFilesInPackageValue((&model_analysis_pb.FilesInPackage_KeyBuilder{}).
 		SetPackage(key.GetPackage()))
@@ -239,18 +293,30 @@ func (c *baseComputer[TReference, TMetadata]) ComputeGlobValue(ctx context.Conte
 	matcher.Initialize(nfa)
 
 	w := globDirectoryWalker[TReference, TMetadata]{
-		context:            ctx,
-		computer:           c,
-		directoryReaders:   directoryReaders,
-		includeDirectories: key.GetIncludeDirectories(),
+		context:              ctx,
+		directoryReaders:     directoryReaders,
+		includeDirectories:   key.GetIncludeDirectories(),
+		activeDirectoryPaths: map[string]struct{}{},
 	}
-	if err := w.walkDirectory(
-		util.NewNonEmptyStack(
-			model_core.Nested(filesInPackageValue, filesInPackageValue.Message.GetDirectory()),
-		),
-		nil,
-		&matcher,
+
+	// The value of FilesInPackage is a root directory containing
+	// repos. Look up the package's directory within it.
+	r := globPathResolver[TReference, TMetadata]{
+		walker: &w,
+		stack: util.NewNonEmptyStack(globDirectory[TReference]{
+			contents: model_core.Nested(filesInPackageValue, filesInPackageValue.Message.GetRootDirectory()),
+		}),
+	}
+	if err := path.Resolve(
+		path.UNIXFormat.NewParser(canonicalPackage.GetExternalRelativePath()),
+		path.NewLoopDetectingScopeWalker(path.NewRelativeScopeWalker(&r)),
 	); err != nil {
+		return PatchedGlobValue[TMetadata]{}, fmt.Errorf("failed to resolve package directory: %w", err)
+	}
+	if r.gotFile {
+		return PatchedGlobValue[TMetadata]{}, errors.New("package directory is a regular file")
+	}
+	if err := w.walkDirectory(r.stack, nil, &matcher); err != nil {
 		return PatchedGlobValue[TMetadata]{}, err
 	}
 
@@ -264,3 +330,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeGlobValue(ctx context.Conte
 			SetMatchedPaths(protorecord.BuildRepeatedString(w.matchedPaths...)),
 	), nil
 }
+
+// GlobEnvironmentForTesting is used to generate mocks for testing
+// ComputeGlobValue().
+type GlobEnvironmentForTesting GlobEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

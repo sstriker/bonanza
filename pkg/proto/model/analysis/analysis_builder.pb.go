@@ -9148,9 +9148,9 @@ type FilesInPackage_ValueBuilder struct {
 
 var _ protorecord.PayloadBuilder = (*FilesInPackage_ValueBuilder)(nil)
 
-// SetDirectory sets repeated field directory. Providing an
+// SetRootDirectory sets repeated field root_directory. Providing an
 // unset value clears the field.
-func (b *FilesInPackage_ValueBuilder) SetDirectory(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]]]) *FilesInPackage_ValueBuilder {
+func (b *FilesInPackage_ValueBuilder) SetRootDirectory(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]]]) *FilesInPackage_ValueBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f1 = value
 	return b

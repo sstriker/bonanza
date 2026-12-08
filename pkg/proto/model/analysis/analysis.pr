@@ -1419,10 +1419,17 @@ message FilesInPackage {
   }
 
   message Value {
-    // Directory of the package, with child directories removed that
-    // belong to nested packages. Furthermore, file contents are
-    // removed, thereby making all files empty.
-    repeated bonanza.model.filesystem.DirectoryEntry directory = 1;
+    // Root directory containing repos, holding the directory of the
+    // package at its original path. It contains everything that
+    // glob() may need to access: the contents of the package's
+    // directory, and anything that is reachable from it through
+    // directories that are not packages and symbolic links. Of
+    // directories that are packages, only the BUILD and BUILD.bazel
+    // files are retained. Directories that are merely traversed to
+    // resolve symbolic links only contain the entries needed for
+    // resolution. File contents are removed, thereby making all
+    // files empty.
+    repeated bonanza.model.filesystem.DirectoryEntry root_directory = 1;
   }
 }
 

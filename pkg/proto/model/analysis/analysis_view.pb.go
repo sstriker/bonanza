@@ -11807,7 +11807,7 @@ func (FilesInPackage_ValueView) validate(r protorecord.Region, maximumDepth, lin
 		switch num {
 		case 1:
 			if err := protorecord.ValidateMessageField[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
-				return protorecord.FieldError("bonanza.model.analysis.FilesInPackage.Value", "directory", err)
+				return protorecord.FieldError("bonanza.model.analysis.FilesInPackage.Value", "root_directory", err)
 			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
@@ -11820,8 +11820,8 @@ func (FilesInPackage_ValueView) validate(r protorecord.Region, maximumDepth, lin
 	return nil
 }
 
-// GetDirectory returns the value of field directory.
-func (v FilesInPackage_ValueView) GetDirectory() protorecord.RepeatedMessage[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]] {
+// GetRootDirectory returns the value of field root_directory.
+func (v FilesInPackage_ValueView) GetRootDirectory() protorecord.RepeatedMessage[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]] {
 	return protorecord.NewRepeatedMessageFromValidatedField[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]](v.Message, 1)
 }
 
