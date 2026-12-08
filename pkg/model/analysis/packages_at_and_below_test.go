@@ -49,7 +49,7 @@ func TestPackagesAtAndBelow(t *testing.T) {
 			),
 		}, true)
 		e.EXPECT().GetSourceTreeValue(
-			eqKey((&model_analysis_pb.SourceTree_KeyBuilder{}).SetPath("main+")),
+			eqKey((&model_analysis_pb.SourceTree_KeyBuilder{}).SetPath("main+/foo")),
 		).Return(newBuilderView[model_analysis_pb.SourceTree_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.SourceTree_ValueBuilder {
 			return setTestMessages(&model_analysis_pb.SourceTree_ValueBuilder{}, plainDirectory(
 				directoryNode("main+", plainDirectory(

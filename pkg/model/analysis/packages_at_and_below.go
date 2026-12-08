@@ -28,6 +28,10 @@ import (
 // expand recursive target patterns (e.g., "//foo/...").
 var allPackagesPattern = util.Must(glob.NewNFAFromPatterns([]string{"**"}, nil)).Bytes()
 
+// getPackageDirectory returns the contents of the directory
+// corresponding to a package. If the directory does not exist, an unset
+// message is returned. Symbolic links in the package path are not
+// followed.
 func getPackageDirectory[TReference object.BasicReference](
 	ctx context.Context,
 	e SourceTreeValueGetter[TReference],
@@ -39,9 +43,11 @@ func getPackageDirectory[TReference object.BasicReference](
 		return model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference]{}, errors.New("invalid base package")
 	}
 
-	canonicalRepoStr := canonicalPackage.GetCanonicalRepo().String()
+	// Request the source tree of the package directory, so that
+	// changes to other parts of the repo don't cause this function
+	// to be reevaluated.
 	sourceTree := e.GetSourceTreeValue((&model_analysis_pb.SourceTree_KeyBuilder{}).
-		SetPath(canonicalRepoStr))
+		SetPath(canonicalPackage.GetExternalRelativePath()))
 	if !sourceTree.IsSet() {
 		return model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference]{}, evaluation.ErrMissingDependency
 	}
@@ -49,12 +55,9 @@ func getPackageDirectory[TReference object.BasicReference](
 	// Traverse into the root directory of the repo, followed by the
 	// directory belonging to the package path.
 	baseDirectory := model_core.Nested(sourceTree, sourceTree.Message.GetRootDirectory())
-	for _, component := range append(
-		[]string{canonicalRepoStr},
-		strings.FieldsFunc(
-			canonicalPackage.GetPackagePath(),
-			func(r rune) bool { return r == '/' },
-		)...,
+	for _, component := range strings.FieldsFunc(
+		canonicalPackage.GetExternalRelativePath(),
+		func(r rune) bool { return r == '/' },
 	) {
 		name, ok := path.NewComponent(component)
 		if !ok {
