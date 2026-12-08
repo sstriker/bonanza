@@ -10,6 +10,7 @@ import (
 
 	"bonanza.build/pkg/crypto"
 	"bonanza.build/pkg/encoding/protorecord"
+	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	"bonanza.build/pkg/model/chunking"
 	model_command "bonanza.build/pkg/model/command"
 	model_core "bonanza.build/pkg/model/core"
@@ -18,9 +19,11 @@ import (
 	model_encoding "bonanza.build/pkg/model/encoding"
 	"bonanza.build/pkg/model/evaluation"
 	model_executewithstorage "bonanza.build/pkg/model/executewithstorage"
+	"bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	encryptedaction_pb "bonanza.build/pkg/proto/encryptedaction"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_command_pb "bonanza.build/pkg/proto/model/command"
+	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	"bonanza.build/pkg/remoteexecution"
 	"bonanza.build/pkg/storage/object"
@@ -208,5 +211,40 @@ func buildCommand[TReference object.BasicReference, TMetadata model_core.Referen
 		spill.NewListField((*model_command_pb.CommandBuilder).SetArguments, arguments),
 		spill.NewListField((*model_command_pb.CommandBuilder).SetEnvironmentVariables, environmentVariables),
 		spill.NewField((*model_command_pb.CommandBuilder).SetOutputPathPattern, outputPathPattern),
+	)
+}
+
+type (
+	// argumentListNode is a node of a B-tree of type
+	// Command.ArgumentNode that is under construction.
+	argumentListNode = btree.Node[model_command_pb.StringTemplateView, wellknown.EmptyView, struct{}]
+	// environmentVariableListNode is a node of a B-tree of type
+	// EnvironmentVariableList that is under construction.
+	environmentVariableListNode = btree.Node[model_command_pb.EnvironmentVariableView, model_command_pb.EnvironmentVariableListSummaryView, string]
+)
+
+// buildAllPatched converts the nodes of the root of a B-tree to their
+// built form, so that they can be provided to spill.NewListField().
+// Ownership of the references is transferred to the returned message.
+func buildAllPatched[
+	TLeafView messagetype.TemplateArgument[TLeafView],
+	TSummaryView messagetype.TemplateArgument[TSummaryView],
+	TSummary any,
+	TMetadata model_core.ReferenceMetadata,
+](nodes model_core.PatchedMessage[[]btree.Node[TLeafView, TSummaryView, TSummary], TMetadata]) model_core.PatchedMessage[protorecord.Built[protorecord.RepeatedMessage[model_core_btree_pb.NodeView[TLeafView, TSummaryView]]], TMetadata] {
+	return model_core.NewPatchedMessage(btree.BuildAll(nodes.Message), nodes.Patcher)
+}
+
+// newArgumentListLeaf creates a leaf of a B-tree of type Command.ArgumentNode
+// that is under construction.
+func newArgumentListLeaf(argument string) argumentListNode {
+	return btree.NewLeaf[model_command_pb.StringTemplateView, wellknown.EmptyView](model_command.NewPlainStringTemplate(argument), struct{}{})
+}
+
+func newArgumentsBuilder[TMetadata model_core.ReferenceMetadata](ctx context.Context, actionEncoder model_encoding.DeterministicBinaryEncoder, referenceFormat object.ReferenceFormat, objectCapturer model_core.CreatedObjectCapturer[TMetadata]) btree.Builder[model_command_pb.StringTemplateView, wellknown.EmptyView, struct{}, TMetadata] {
+	return btree.NewBuilder(
+		ctx,
+		newActionBTreeOptions(actionEncoder, referenceFormat, objectCapturer),
+		btree.Summarizer[model_command_pb.StringTemplateView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_command_pb.StringTemplateView]{}),
 	)
 }
