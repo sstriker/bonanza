@@ -1371,28 +1371,6 @@ message FileCreationParameters {
   }
 }
 
-message FileProperties {
-  message Key {
-    option (bonanza.model.evaluation.description.key_description) = {
-      template: "Obtaining properties of {path} in @@{canonicalRepo}"
-    };
-    // The canonical name of the repo that contains the file whose
-    // properties are being requested.
-    string canonical_repo = 1;
-
-    // Path of the files whose properties are being requested, relative
-    // to the root of the repo. The path MUST NOT contain "." or ".."
-    // components. It also MUST NOT contain leading, trailing, or
-    // redundant slashes.
-    string path = 2;
-  }
-
-  message Value {
-    // If set, the file exists, and its properties are provided.
-    bonanza.model.filesystem.FileProperties exists = 1;
-  }
-}
-
 enum DirectoryLayout {
   // Failed to provide a directory layout.
   UNKNOWN = 0;
@@ -2788,10 +2766,9 @@ message SourceTree {
     // contain leading, trailing, or redundant slashes.
     //
     // Requesting the source tree of a path consisting of just a
-    // canonical repo name causes the repo to be fetched.
-    //
-    // TODO: Only paths consisting of just a canonical repo name are
-    // supported right now.
+    // canonical repo name causes the repo to be fetched. Source trees
+    // of paths inside repos are computed by narrowing down the source
+    // tree of their parent directory.
     string path = 1;
   }
 
@@ -2804,6 +2781,12 @@ message SourceTree {
     // directories that symbolic links contained within can reach are
     // included as well. None of the symbolic links in this directory
     // hierarchy escape it.
+    //
+    // If the requested path does not exist, or one of its components
+    // resolves to a regular file, the directory is empty. If the
+    // requested path is a symbolic link whose target does not exist,
+    // the directory contains everything up to the point where
+    // resolution of the target fails.
     repeated bonanza.model.filesystem.DirectoryEntry root_directory = 1;
   }
 }

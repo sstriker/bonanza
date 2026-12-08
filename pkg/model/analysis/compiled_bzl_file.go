@@ -83,8 +83,6 @@ func (c *baseComputer[TReference, TMetadata]) ComputeCompiledBzlFileValue(ctx co
 	if err != nil {
 		return PatchedCompiledBzlFileValue[TMetadata]{}, fmt.Errorf("invalid label: %w", err)
 	}
-	canonicalPackage := canonicalLabel.GetCanonicalPackage()
-	canonicalRepo := canonicalPackage.GetCanonicalRepo()
 
 	if !gotStarlarkValueEncoders {
 		return PatchedCompiledBzlFileValue[TMetadata]{}, evaluation.ErrMissingDependency
@@ -96,24 +94,24 @@ func (c *baseComputer[TReference, TMetadata]) ComputeCompiledBzlFileValue(ctx co
 		return PatchedCompiledBzlFileValue[TMetadata]{}, err
 	}
 
-	bzlFileProperties := e.GetFilePropertiesValue((&model_analysis_pb.FileProperties_KeyBuilder{}).
-		SetCanonicalRepo(canonicalRepo.String()).
-		SetPath(canonicalLabel.GetRepoRelativePath()))
+	bzlFileProperties, bzlFilePropertiesErr := getSourceFileProperties(ctx, e, canonicalLabel)
 	fileReader, gotFileReader := e.GetFileAccessParametersObject(&model_analysis_pb.FileAccessParameters_KeyBuilder{})
 	bzlFileBuiltins, bzlFileBuiltinsErr := c.getBzlFileBuiltins(thread, e, valueReaders, builtinsModuleNames)
-	if !bzlFileProperties.IsSet() || !gotFileReader {
+	if bzlFilePropertiesErr != nil {
+		return PatchedCompiledBzlFileValue[TMetadata]{}, bzlFilePropertiesErr
+	}
+	if !gotFileReader {
 		return PatchedCompiledBzlFileValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 	if bzlFileBuiltinsErr != nil {
 		return PatchedCompiledBzlFileValue[TMetadata]{}, bzlFileBuiltinsErr
 	}
 
-	exists := bzlFileProperties.Message.GetExists()
-	if !exists.IsSet() {
+	if !bzlFileProperties.IsSet() {
 		return PatchedCompiledBzlFileValue[TMetadata]{}, fmt.Errorf("file %#v does not exist", canonicalLabel.String())
 	}
 	buildFileContentsEntry, err := model_filesystem.NewFileContentsEntry(
-		model_core.Nested(bzlFileProperties, bzlFileProperties.Message.GetExists().GetContents()),
+		model_core.Nested(bzlFileProperties, bzlFileProperties.Message.GetContents()),
 	)
 	if err != nil {
 		return PatchedCompiledBzlFileValue[TMetadata]{}, fmt.Errorf("invalid file contents: %w", err)

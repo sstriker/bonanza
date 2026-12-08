@@ -185,11 +185,11 @@ func TestDescribeKey(t *testing.T) {
 	})
 
 	t.Run("MultipleFields", func(t *testing.T) {
-		description, ok, err := model_evaluation.DescribeKey(analysisTestMessage(t, messagetype_pb.Name((model_analysis_pb.FileProperties_KeyView{}).Type()),
-			(&model_analysis_pb.FileProperties_KeyBuilder{}).SetCanonicalRepo("foo+").SetPath("bar/BUILD.bazel")))
+		description, ok, err := model_evaluation.DescribeKey(analysisTestMessage(t, messagetype_pb.Name((model_analysis_pb.CanonicalRepoName_KeyView{}).Type()),
+			(&model_analysis_pb.CanonicalRepoName_KeyBuilder{}).SetFromCanonicalRepo("foo+").SetToApparentRepo("bar")))
 		require.NoError(t, err)
 		require.True(t, ok)
-		require.Equal(t, "Obtaining properties of bar/BUILD.bazel in @@foo+", description.String())
+		require.Equal(t, "Resolving repo @bar as seen from @@foo+", description.String())
 	})
 
 	t.Run("AllFieldKinds", func(t *testing.T) {

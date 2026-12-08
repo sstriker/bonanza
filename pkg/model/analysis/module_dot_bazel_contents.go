@@ -23,25 +23,22 @@ import (
 
 type parseLocalModuleDotBazelEnvironment[TReference object.BasicReference] interface {
 	FileAccessParametersObjectGetter[TReference]
-	FilePropertiesValueGetter[TReference]
+	getSourceFilePropertiesEnvironment[TReference]
 }
 
 func (*baseComputer[TReference, TMetadata]) parseLocalModuleInstanceModuleDotBazel(ctx context.Context, moduleInstance label.ModuleInstance, e parseLocalModuleDotBazelEnvironment[TReference], handler dotbazel.RootHandler) error {
 	// Load a file that we know exists in storage already.
-	moduleFileProperties := e.GetFilePropertiesValue((&model_analysis_pb.FileProperties_KeyBuilder{}).
-		SetCanonicalRepo(moduleInstance.String()).
-		SetPath(dotbazel.ModuleFilename))
-	if !moduleFileProperties.IsSet() {
-		return evaluation.ErrMissingDependency
+	moduleFileProperties, err := getSourceFileProperties(ctx, e, moduleInstance.GetBareCanonicalRepo().GetRootPackage().AppendTargetName(dotbazel.ModuleTargetName))
+	if err != nil {
+		return err
 	}
-	exists := moduleFileProperties.Message.GetExists()
-	if !exists.IsSet() {
+	if !moduleFileProperties.IsSet() {
 		return fmt.Errorf("file %#v does not exist", dotbazel.ModuleTargetName.String())
 	}
 
 	return parseModuleDotBazel(
 		ctx,
-		model_core.Nested(moduleFileProperties, moduleFileProperties.Message.GetExists().GetContents()),
+		model_core.Nested(moduleFileProperties, moduleFileProperties.Message.GetContents()),
 		moduleInstance,
 		e,
 		handler,
@@ -250,13 +247,15 @@ func (baseComputer[TReference, TMetadata]) ComputeModuleDotBazelContentsValue(ct
 		},
 	); found { // Override found.
 		// Access the MODULE.bazel file that is part of the module's sources.
-		filePropertiesValue := e.GetFilePropertiesValue((&model_analysis_pb.FileProperties_KeyBuilder{}).
-			SetCanonicalRepo(canonicalRepo.String()).
-			SetPath(dotbazel.ModuleFilename))
-		if !filePropertiesValue.IsSet() {
-			return PatchedModuleDotBazelContentsValue[TMetadata]{}, evaluation.ErrMissingDependency
+		moduleFileLabel := canonicalRepo.GetRootPackage().AppendTargetName(dotbazel.ModuleTargetName)
+		fileProperties, err := getSourceFileProperties(ctx, e, moduleFileLabel)
+		if err != nil {
+			return PatchedModuleDotBazelContentsValue[TMetadata]{}, err
 		}
-		fileContents := model_core.Patch(e, model_core.Nested(filePropertiesValue, filePropertiesValue.Message.GetExists().GetContents()))
+		if !fileProperties.IsSet() {
+			return PatchedModuleDotBazelContentsValue[TMetadata]{}, fmt.Errorf("file %#v does not exist", moduleFileLabel.String())
+		}
+		fileContents := model_core.Patch(e, model_core.Nested(fileProperties, fileProperties.Message.GetContents()))
 		return model_core.NewPatchedMessage(
 			(&model_analysis_pb.ModuleDotBazelContents_ValueBuilder{}).SetContents(fileContents.Message),
 			fileContents.Patcher,

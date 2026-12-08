@@ -38,7 +38,6 @@ type getStarlarkFilePropertiesEnvironment[TReference any, TMetadata model_core.R
 	model_core.ExistingObjectCapturer[TReference, TMetadata]
 
 	DirectoryAccessParametersObjectGetter[TReference]
-	FilePropertiesValueGetter[TReference]
 	FileRootValueGetter[TReference, TMetadata]
 }
 

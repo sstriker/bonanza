@@ -1,7 +1,8 @@
 # Design: source trees and files copied from the repo platform
 
-Status: proposed. Nothing described in this document has been
-implemented yet.
+Status: in progress. Steps 1 and 3 of the [migration
+plan](#migration-plan) have been implemented. The motivation below
+describes the state of affairs before this work started.
 
 ## Motivation
 
@@ -68,10 +69,10 @@ the following:
 
 2. Replace `Repo` with a new function, `SourceTree`, which takes a
    path of shape `${repo}` or `${repo}/a/b/c`, referring to a file, a
-   directory or a symbolic link. It produces a small repos root directory that
-   contains that path, together with everything needed to resolve it
-   and everything that symbolic links contained in it can reach,
-   whether in the same repo, another repo or
+   directory or a symbolic link. It produces a small repos root
+   directory that contains that path, together with everything needed
+   to resolve it and everything that symbolic links contained in it can
+   reach, whether in the same repo, another repo or
    `copied_from_repo_platform`. Requesting `SourceTree` for a path
    consisting of just a repo name causes the repo to be fetched.
 
@@ -115,14 +116,24 @@ path resolution already uses `path.NewLoopDetectingScopeWalker()`.
 
 ### Capturing
 
-`RepoPlatformHostPath` should no longer invoke itself. Instead:
+Paths on the repo platform are exposed through `SourceTree` as well:
+`SourceTree(copied_from_repo_platform/usr/lib/jvm)` yields a repos root
+directory containing `copied_from_repo_platform/usr/lib/jvm`, together
+with everything its symbolic links can reach on the repo platform. For
+example, on a system with a merged `/usr`,
+`SourceTree(copied_from_repo_platform/bin/ls)` yields a symbolic link
+`copied_from_repo_platform/bin -> usr/bin` and a regular file at
+`copied_from_repo_platform/usr/bin/ls`.
 
-- The worker captures a path without following symbolic links (e.g.,
-  `cp -RP`).
+Unlike paths inside repos, these values are not computed by narrowing
+the value of the parent directory: that would require capturing all of
+`/usr` just to obtain a single JDK. Instead, the value is computed as
+follows:
 
-- Intermediate components of the path to capture are resolved one at a
-  time using `lstat()`. On systems with a merged `/usr`, `/lib` is a
-  symbolic link to `usr/lib`. Capturing
+- `RepoPlatformHostPath` captures a single path on a worker, without
+  following symbolic links (e.g., `cp -RP`). Intermediate components of
+  the path are resolved one at a time using `lstat()`. On systems with
+  a merged `/usr`, `/lib` is a symbolic link to `usr/lib`. Capturing
   `/lib/x86_64-linux-gnu/libc.so.6` must therefore yield a symbolic link
   `copied_from_repo_platform/lib -> usr/lib` and a regular file at
   `copied_from_repo_platform/usr/lib/x86_64-linux-gnu/libc.so.6`.
@@ -132,20 +143,39 @@ path resolution already uses `path.NewLoopDetectingScopeWalker()`.
 - The value of `RepoPlatformHostPath` contains the captured tree with
   all absolute symbolic links rewritten, plus the list of absolute paths
   that are referenced by symbolic links but lie outside the captured
-  tree. Following up on that list is the responsibility of the caller,
-  which tracks the set of paths that have already been visited. This
-  makes cycles on the host terminate, and keeps
-  `RepoPlatformHostPath` keys free of dependencies on each other.
+  tree. `RepoPlatformHostPath` no longer invokes itself.
+
+- `SourceTree(copied_from_repo_platform/p)` requests
+  `RepoPlatformHostPath(/p)`, and then requests `RepoPlatformHostPath`
+  for each of the paths that remain to be captured, merging the
+  results. It keeps track of the set of paths that have already been
+  captured, so that cycles of symbolic links on the host terminate.
+
+`SourceTree(copied_from_repo_platform/p)` must not request
+`SourceTree` for the paths that remain to be captured. Doing so would
+turn a cycle of symbolic links on the host that spans multiple captured
+paths (e.g., `/a/x -> /b` and `/b/y -> /a`) into a cycle in the
+evaluation graph. `RepoPlatformHostPath` is the non-recursive primitive
+that prevents this.
+
+Repo rules request `SourceTree(copied_from_repo_platform/p)` for
+absolute symbolic link targets on the repo platform, instead of
+following them up themselves. This means that the closure of a path on
+the repo platform is computed only once, even if multiple repo rules
+create symbolic links to it (e.g., to the same JDK).
 
 ### Reserving the name
 
 Canonical names of repos created by Bzlmod always contain a `+`, with
 the exception of a small number of built-in repos (e.g.,
 `bazel_tools`). `copied_from_repo_platform` therefore cannot collide
-with any repo created by a module. Even so, `ComputeSourceTreeValue`
-should explicitly reject it as the first component of a path, so that
-it cannot be reached through a label
-(`@@copied_from_repo_platform//...`).
+with any repo created by a module.
+
+As `SourceTree` accepts paths starting with
+`copied_from_repo_platform`, it must not be possible to reach them
+through a label (e.g., `@@copied_from_repo_platform//:etc/passwd`). The
+helper functions that convert labels to `SourceTree` paths should
+therefore reject it as a repo name.
 
 ## `SourceTree`
 
@@ -257,8 +287,11 @@ No additional values need to be requested to do this:
   (`externalRepoAddingPathUnpackerInto`). This also applies to targets
   that are provided as plain strings (e.g., `"../Y/foo"`).
 
-- The input root contains `copied_from_repo_platform` with all the
-  files that were captured.
+- Absolute symbolic links pointing to the repo platform are rewritten
+  to point into `copied_from_repo_platform`, and
+  `SourceTree(copied_from_repo_platform/${target})` is merged into the
+  input root for each of them (see
+  [Capturing](#capturing)).
 
 Symbolic links whose targets are not present in the input root (e.g.,
 ones created by commands run through `repository_ctx.execute()` that
@@ -334,11 +367,12 @@ cutoff points.
 ### Former callers of `FileProperties`
 
 Loading `MODULE.bazel`, `REPO.bazel`, `BUILD` and `.bzl` files, and
-patch files referenced by modules, currently request `FileProperties`.
-They instead request `SourceTree` for the file, and use a helper
-function that resolves the file's path within the value, following any
-symbolic links, and returns its properties. If the path does not exist
-or resolves to a directory, the helper reports so.
+patch files referenced by modules, used to request `FileProperties`.
+They now call `getSourceFileProperties()`, which requests `SourceTree`
+for the file, resolves the file's path within the value, following any
+symbolic links, and returns its properties. If the path does not exist,
+it returns an unset message. If it resolves to a directory, it returns
+an error.
 
 This removes `FileProperties` and `reposFilePropertiesResolver`. It also
 removes the clash between `model_analysis_pb.FileProperties` and
@@ -436,29 +470,33 @@ the base package's directory.
 
 Each step can be landed and validated separately.
 
-1. Replace `Repo` with `SourceTree`, initially only supporting paths
-   consisting of just a repo name. Let repo rules merge the values of
-   other repos into their input roots, and let
+1. *(Done.)* Replace `Repo` with `SourceTree`, initially only
+   supporting paths consisting of just a repo name. Let repo rules
+   merge the values of other repos into their input roots, and let
    `ComputeFilePropertiesValue()`, the source file case of `FileRoot`
-   and `getPackageDirectory()` resolve paths within the value. Files from the repo platform are
-   still copied into repos at this point. `reposFilePropertiesResolver`
-   can be removed.
+   and `getPackageDirectory()` resolve paths within the value. Files
+   from the repo platform are still copied into repos at this point.
+   `reposFilePropertiesResolver` can be removed.
 
 2. Introduce `copied_from_repo_platform`. Make `RepoPlatformHostPath`
    non-recursive: capture without following symbolic links, resolve
    intermediate components using `lstat()`, and return the list of
-   unresolved targets. Let repo rules rewrite symbolic links with
-   targets on the repo platform to point into
-   `copied_from_repo_platform`, and let `SourceTree(${repo})` populate
-   it. Remove `changeTrackingDirectorySymlinksRelativizer`.
+   unresolved targets. Let `SourceTree(copied_from_repo_platform/p)`
+   compute the closure of a path on the repo platform. Let repo rules
+   rewrite symbolic links with targets on the repo platform to point
+   into `copied_from_repo_platform`, and merge the corresponding
+   `SourceTree` values into their input roots. Reject
+   `copied_from_repo_platform` as a repo name when converting labels to
+   `SourceTree` paths. Remove
+   `changeTrackingDirectorySymlinksRelativizer`.
 
    This must not happen before step 1: without `SourceTree`, nothing
    would be able to resolve symbolic links pointing into
    `copied_from_repo_platform`. The new way of capturing can be
    developed and prototyped independently, though.
 
-3. Add support for paths inside repos to `SourceTree`. Migrate the
-   callers of `FileProperties` to request `SourceTree` for the file
+3. *(Done.)* Add support for paths inside repos to `SourceTree`. Migrate
+   the callers of `FileProperties` to request `SourceTree` for the file
    itself, and remove `FileProperties`.
 
 4. Let callers of `FileRoot` request `SourceTree` for source files, and
@@ -575,9 +613,21 @@ empty directory is already unambiguous.
 ### Separate fields for the repo name and the path
 
 The key of `SourceTree` could consist of a canonical repo name and a
-path relative to the root of the repo, like the key of
+path relative to the root of the repo, like the key of the former
 `FileProperties`. The root directory of a repo would then need to be
 expressed as an empty path. As `path.Trace.GetUNIXString()` returns
 `.` for an empty path, this would introduce an ambiguity between `""`
 and `"."`. Using a single path whose first component is the repo name
+avoids this.
+
+### Computing the closure of repo platform paths recursively
+
+`SourceTree(copied_from_repo_platform/p)` could compute its closure by
+requesting `SourceTree(copied_from_repo_platform/${target})` for each
+symbolic link target it was unable to capture, in the same way the
+former `RepoPlatformHostPath` invoked itself. This would give every path
+along the way its own cached value, but cycles of symbolic links on the
+host spanning multiple captured paths would become cycles in the
+evaluation graph. Keeping `RepoPlatformHostPath` non-recursive, and
+tracking visited paths within a single evaluation of `SourceTree`,
 avoids this.

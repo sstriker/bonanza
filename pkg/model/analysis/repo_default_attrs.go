@@ -23,23 +23,23 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoDefaultAttrsValue(ctx c
 		return PatchedRepoDefaultAttrsValue[TMetadata]{}, fmt.Errorf("invalid canonical repo: %w", err)
 	}
 
-	repoFileProperties := e.GetFilePropertiesValue((&model_analysis_pb.FileProperties_KeyBuilder{}).
-		SetCanonicalRepo(canonicalRepo.String()).
-		SetPath(dotbazel.RepoFilename))
-
+	repoFileLabel := canonicalRepo.GetRootPackage().AppendTargetName(dotbazel.RepoTargetName)
+	repoFileProperties, repoFilePropertiesErr := getSourceFileProperties(ctx, e, repoFileLabel)
 	fileReader, gotFileReader := e.GetFileAccessParametersObject(&model_analysis_pb.FileAccessParameters_KeyBuilder{})
-	if !repoFileProperties.IsSet() || !gotFileReader || !gotStarlarkValueEncoders {
+	if repoFilePropertiesErr != nil {
+		return PatchedRepoDefaultAttrsValue[TMetadata]{}, repoFilePropertiesErr
+	}
+	if !gotFileReader || !gotStarlarkValueEncoders {
 		return PatchedRepoDefaultAttrsValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
 	// Read the contents of REPO.bazel.
-	repoFileLabel := canonicalRepo.GetRootPackage().AppendTargetName(dotbazel.RepoTargetName)
-	if !repoFileProperties.Message.GetExists().IsSet() {
+	if !repoFileProperties.IsSet() {
 		return model_core.NewSimplePatchedMessage[TMetadata]((&model_analysis_pb.RepoDefaultAttrs_ValueBuilder{}).
 			SetInheritableAttrs(model_starlark.NewDefaultInheritableAttrsBuilder().Build())), nil
 	}
 	repoFileContentsEntry, err := model_filesystem.NewFileContentsEntry(
-		model_core.Nested(repoFileProperties, repoFileProperties.Message.GetExists().GetContents()),
+		model_core.Nested(repoFileProperties, repoFileProperties.Message.GetContents()),
 	)
 	if err != nil {
 		return PatchedRepoDefaultAttrsValue[TMetadata]{}, fmt.Errorf("invalid contents for file %#v: %w", repoFileLabel.String(), err)
