@@ -1,6 +1,6 @@
 # Design: source trees and files copied from the repo platform
 
-Status: in progress. Steps 1, 3, 4 and 5 of the [migration
+Status: in progress. Steps 1, 3, 4, 5 and 6 of the [migration
 plan](#migration-plan) have been implemented. The motivation below
 describes the state of affairs before this work started.
 
@@ -166,10 +166,10 @@ create symbolic links to it (e.g., to the same JDK).
 
 ### Reserving the name
 
-Canonical names of repos created by Bzlmod always contain a `+`, with
-the exception of a small number of built-in repos (e.g.,
-`bazel_tools`). `copied_from_repo_platform` therefore cannot collide
-with any repo created by a module.
+Canonical names of repos created by Bzlmod always contain a `+`. Unlike
+Bazel, Bonanza has no exceptions for built-in repos: `bazel_tools` is
+called `bazel_tools+`. `copied_from_repo_platform` therefore cannot
+collide with any repo.
 
 As `SourceTree` accepts paths starting with
 `copied_from_repo_platform`, it must not be possible to reach them
@@ -430,38 +430,44 @@ must accept identical entries on both sides.
 
 ### `FilesInPackage`
 
-`FilesInPackage` (used by `Glob`) calls `getPackageDirectory()`, which
-requests `SourceTree(${repo}/${package})` and walks down to the
-package's directory within the value. Its value is still just the
-package directory, with nested packages removed.
+`FilesInPackage` (used by `Glob`) requests `SourceTree(${repo}/${package})`
+and resolves the package's directory within it. Its value is a repos
+root directory, containing the package directory at its original path,
+plus everything `glob()` may reach from it through symbolic links. This
+allows `Glob` to follow symbolic links to any location, just like
+Bazel's `glob()`. `Glob` starts walking at the package's path within the
+value, and its symbolic link resolution only stops at the root of the
+value.
 
-`Glob` still follows symbolic links only within the package
-directory (`globPathResolver` fails with "path escapes package root
-directory"). Bazel's `glob()` follows symbolic links to any location.
-As the value of `SourceTree` is closed, `FilesInPackage` could provide
-this:
+The value is a subset of the value of `SourceTree`:
 
-- The value becomes a repos root directory containing the package
-  directory at its original path, plus everything that symbolic links
-  in the package can reach, as provided by `SourceTree`. `Glob` starts
-  walking at the package's path within it, and its symbolic link
-  resolution no longer stops at the package directory.
+- File contents are stripped everywhere.
 
-- File contents are stripped everywhere, as they are today.
-
-- Nested packages are currently removed from the listing altogether.
-  That no longer works if symbolic links point into them, as the
-  symbolic link would then dangle. Instead, the contents of a nested
-  package's directory should be replaced by just its `BUILD` or
-  `BUILD.bazel` file. `Glob` then checks whether a directory is a
+- Directories that are packages are reduced to just their `BUILD` or
+  `BUILD.bazel` file, which is all `Glob` needs to determine that it
+  should not descend into them. `Glob` checks whether a directory is a
   package whenever it descends into one, regardless of whether it got
   there through a symbolic link. This matches Bazel, which treats a
   directory reached through a symbolic link as a package boundary if
   it contains a `BUILD` file.
 
+- Directories are not reduced by identity, but by reachability.
+  Symbolic links may resolve through nested packages (e.g.,
+  `link -> nested/dir`, where `nested` is a package), and `glob()` may
+  descend into `link`. `FilesInPackage` therefore copies the parts of
+  `SourceTree` in the same way `Glob` traverses them: directories that
+  `Glob` may descend into are copied in full, while directories that
+  are merely traversed while resolving symbolic links only contain
+  the entries needed for resolution. Anything in `SourceTree` that is
+  only reachable from within nested packages is omitted.
+
 Because file contents are stripped, edits that only change the
 contents of files in a package yield an identical `FilesInPackage`
 value, and stop at that point if the evaluator performs early cutoff.
+
+`Glob` reports an error if symbolic links cause a directory to be
+traversed while it is already being traversed, as this would cause
+infinite expansion of patterns like `**`.
 
 ### `PackagesAtAndBelow`
 
@@ -511,10 +517,10 @@ Each step can be landed and validated separately.
    the current behavior of `Glob`: `FilesInPackage` still returns just
    the package directory, with nested packages removed.
 
-6. Change the behavior of `Glob`: let `FilesInPackage` return a repos
-   root directory, keep the `BUILD` files of nested packages instead of
-   removing those directories, and let `Glob` follow symbolic links
-   outside the package. Doing this separately from step 5 makes it
+6. *(Done.)* Change the behavior of `Glob`: let `FilesInPackage`
+   return a repos root directory, keep the `BUILD` files of nested
+   packages instead of removing those directories, and let `Glob`
+   follow symbolic links outside the package. Doing this separately from step 5 makes it
    easier to attribute changes in the results of `glob()`.
 
 ## Risks and open questions
