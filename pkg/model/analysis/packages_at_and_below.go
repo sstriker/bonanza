@@ -30,7 +30,7 @@ var allPackagesPattern = util.Must(glob.NewNFAFromPatterns([]string{"**"}, nil))
 
 func getPackageDirectory[TReference object.BasicReference](
 	ctx context.Context,
-	e RepoValueGetter[TReference],
+	e SourceTreeValueGetter[TReference],
 	directoryEntriesReader model_parser.MessageObjectReader[TReference, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]],
 	canonicalPackageStr string,
 ) (model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference], error) {
@@ -39,22 +39,22 @@ func getPackageDirectory[TReference object.BasicReference](
 		return model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference]{}, errors.New("invalid base package")
 	}
 
-	repoValue := e.GetRepoValue((&model_analysis_pb.Repo_KeyBuilder{}).
-		SetCanonicalRepo(canonicalPackage.GetCanonicalRepo().String()))
-	if !repoValue.IsSet() {
+	canonicalRepoStr := canonicalPackage.GetCanonicalRepo().String()
+	sourceTree := e.GetSourceTreeValue((&model_analysis_pb.SourceTree_KeyBuilder{}).
+		SetPath(canonicalRepoStr))
+	if !sourceTree.IsSet() {
 		return model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference]{}, evaluation.ErrMissingDependency
 	}
 
-	// Obtain the root directory of the repo.
-	baseDirectory, err := model_filesystem.DirectoryDereference(ctx, directoryEntriesReader, model_core.Nested(repoValue, repoValue.Message.GetRootDirectoryReference()))
-	if err != nil {
-		return model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference]{}, err
-	}
-
-	// Traverse into the directory belonging to the package path.
-	for component := range strings.FieldsFuncSeq(
-		canonicalPackage.GetPackagePath(),
-		func(r rune) bool { return r == '/' },
+	// Traverse into the root directory of the repo, followed by the
+	// directory belonging to the package path.
+	baseDirectory := model_core.Nested(sourceTree, sourceTree.Message.GetRootDirectory())
+	for _, component := range append(
+		[]string{canonicalRepoStr},
+		strings.FieldsFunc(
+			canonicalPackage.GetPackagePath(),
+			func(r rune) bool { return r == '/' },
+		)...,
 	) {
 		name, ok := path.NewComponent(component)
 		if !ok {

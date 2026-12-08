@@ -972,17 +972,18 @@ func parseSubresourceIntegrityOrSHA256(integrity, sha256 string) (*model_fetch_p
 
 func (c *baseComputer[TReference, TMetadata]) fetchModuleFromRegistry(
 	ctx context.Context,
+	canonicalRepo label.CanonicalRepo,
 	module label.Module,
 	moduleDefinition model_analysis_pb.BuildListModule_DefinitionView,
-	e RepoEnvironment[TReference, TMetadata],
+	e SourceTreeEnvironment[TReference, TMetadata],
 	singleVersionOverridePatchLabels []string,
 	singleVersionOverridePatchCommands []string,
 	singleVersionOverridePatchStrip int,
-) (PatchedRepoValue[TMetadata], error) {
+) (PatchedSourceTreeValue[TMetadata], error) {
 	moduleName := module.String()
 	fileReader, gotFileReader := e.GetFileAccessParametersObject(&model_analysis_pb.FileAccessParameters_KeyBuilder{})
 	if !gotFileReader {
-		return PatchedRepoValue[TMetadata]{}, evaluation.ErrMissingDependency
+		return PatchedSourceTreeValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
 	sourceJSONURL, err := url.JoinPath(
@@ -993,7 +994,7 @@ func (c *baseComputer[TReference, TMetadata]) fetchModuleFromRegistry(
 		"source.json",
 	)
 	if err != nil {
-		return PatchedRepoValue[TMetadata]{}, fmt.Errorf("failed to construct URL for module %s with version %s in registry %#v: %w", moduleName, moduleDefinition.GetVersion(), moduleDefinition.GetRegistryUrl(), err)
+		return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("failed to construct URL for module %s with version %s in registry %#v: %w", moduleName, moduleDefinition.GetVersion(), moduleDefinition.GetRegistryUrl(), err)
 	}
 
 	sourceJSONContentsValue := e.GetHTTPFileContentsValue(
@@ -1003,36 +1004,36 @@ func (c *baseComputer[TReference, TMetadata]) fetchModuleFromRegistry(
 					SetUrls(protorecord.BuildRepeatedString(sourceJSONURL)).Build()).Build()),
 	)
 	if !sourceJSONContentsValue.IsSet() {
-		return PatchedRepoValue[TMetadata]{}, evaluation.ErrMissingDependency
+		return PatchedSourceTreeValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 	sourceJSONContentsValueExists := sourceJSONContentsValue.Message.GetExists()
 	if !sourceJSONContentsValueExists.IsSet() {
-		return PatchedRepoValue[TMetadata]{}, fmt.Errorf("file at URL %#v does not exist", sourceJSONURL)
+		return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("file at URL %#v does not exist", sourceJSONURL)
 	}
 	sourceJSONContentsEntry, err := model_filesystem.NewFileContentsEntry(
 		model_core.Nested(sourceJSONContentsValue, sourceJSONContentsValue.Message.GetExists().GetContents()),
 	)
 	if err != nil {
-		return PatchedRepoValue[TMetadata]{}, fmt.Errorf("invalid file contents: %w", err)
+		return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("invalid file contents: %w", err)
 	}
 
 	sourceJSONData, err := fileReader.FileReadAll(ctx, sourceJSONContentsEntry, 1<<20)
 	if err != nil {
-		return PatchedRepoValue[TMetadata]{}, err
+		return PatchedSourceTreeValue[TMetadata]{}, err
 	}
 	var sourceJSON sourceJSON
 	if err := json.Unmarshal(sourceJSONData, &sourceJSON); err != nil {
-		return PatchedRepoValue[TMetadata]{}, fmt.Errorf("invalid JSON contents for %#v: %w", sourceJSONURL, err)
+		return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("invalid JSON contents for %#v: %w", sourceJSONURL, err)
 	}
 
 	archiveFormat, ok := inferArchiveFormatFromURL(sourceJSON.URL)
 	if !ok {
-		return PatchedRepoValue[TMetadata]{}, fmt.Errorf("cannot derive archive format from file extension of URL %#v", sourceJSONURL)
+		return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("cannot derive archive format from file extension of URL %#v", sourceJSONURL)
 	}
 
 	integrity, err := parseSubresourceIntegrity(sourceJSON.Integrity)
 	if err != nil {
-		return PatchedRepoValue[TMetadata]{}, fmt.Errorf("invalid subresource integrity %#v in %#v: %w", sourceJSON.Integrity, sourceJSONURL, err)
+		return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("invalid subresource integrity %#v in %#v: %w", sourceJSON.Integrity, sourceJSONURL, err)
 	}
 
 	// Download source archive and all patches that need to be
@@ -1063,12 +1064,12 @@ func (c *baseComputer[TReference, TMetadata]) fetchModuleFromRegistry(
 			overlayEntry.key,
 		)
 		if err != nil {
-			return PatchedRepoValue[TMetadata]{}, fmt.Errorf("failed to construct URL for overlay file %s of module %s with version %s in registry %#v: %w", overlayEntry.key, moduleName, moduleDefinition.GetVersion(), moduleDefinition.GetRegistryUrl(), err)
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("failed to construct URL for overlay file %s of module %s with version %s in registry %#v: %w", overlayEntry.key, moduleName, moduleDefinition.GetVersion(), moduleDefinition.GetRegistryUrl(), err)
 		}
 
 		integrity, err := parseSubresourceIntegrity(overlayEntry.value)
 		if err != nil {
-			return PatchedRepoValue[TMetadata]{}, fmt.Errorf("invalid subresource integrity %#v for overlay file %#v: %w", overlayEntry.value, overlayURL, err)
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("invalid subresource integrity %#v for overlay file %#v: %w", overlayEntry.value, overlayURL, err)
 		}
 
 		overlayContentsValue := e.GetHTTPFileContentsValue((&model_analysis_pb.HttpFileContents_KeyBuilder{}).
@@ -1082,7 +1083,7 @@ func (c *baseComputer[TReference, TMetadata]) fetchModuleFromRegistry(
 		}
 		overlayContentsValueExists := overlayContentsValue.Message.GetExists()
 		if !overlayContentsValueExists.IsSet() {
-			return PatchedRepoValue[TMetadata]{}, fmt.Errorf("overlay file at URL %#v does not exist", overlayURL)
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("overlay file at URL %#v does not exist", overlayURL)
 		}
 
 		overlayFiles = append(overlayFiles, overlayFile[TReference]{
@@ -1112,12 +1113,12 @@ func (c *baseComputer[TReference, TMetadata]) fetchModuleFromRegistry(
 			patchEntry.key,
 		)
 		if err != nil {
-			return PatchedRepoValue[TMetadata]{}, fmt.Errorf("failed to construct URL for patch %s of module %s with version %s in registry %#v: %w", patchEntry.key, moduleName, moduleDefinition.GetVersion(), moduleDefinition.GetRegistryUrl(), err)
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("failed to construct URL for patch %s of module %s with version %s in registry %#v: %w", patchEntry.key, moduleName, moduleDefinition.GetVersion(), moduleDefinition.GetRegistryUrl(), err)
 		}
 
 		integrity, err := parseSubresourceIntegrity(patchEntry.value)
 		if err != nil {
-			return PatchedRepoValue[TMetadata]{}, fmt.Errorf("invalid subresource integrity %#v for patch %#v: %w", patchEntry.value, patchURL, err)
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("invalid subresource integrity %#v for patch %#v: %w", patchEntry.value, patchURL, err)
 		}
 
 		patchContentsValue := e.GetHTTPFileContentsValue((&model_analysis_pb.HttpFileContents_KeyBuilder{}).
@@ -1131,14 +1132,14 @@ func (c *baseComputer[TReference, TMetadata]) fetchModuleFromRegistry(
 		}
 		patchContentsValueExists := patchContentsValue.Message.GetExists()
 		if !patchContentsValueExists.IsSet() {
-			return PatchedRepoValue[TMetadata]{}, fmt.Errorf("patch at URL %#v does not exist", patchEntry.key)
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("patch at URL %#v does not exist", patchEntry.key)
 		}
 
 		patchContentsEntry, err := model_filesystem.NewFileContentsEntry(
 			model_core.Nested(patchContentsValue, patchContentsValue.Message.GetExists().GetContents()),
 		)
 		if err != nil {
-			return PatchedRepoValue[TMetadata]{}, fmt.Errorf("invalid file contents for patch %#v: %w", patchEntry.key, err)
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("invalid file contents for patch %#v: %w", patchEntry.key, err)
 		}
 
 		patchesToApply = append(patchesToApply, patchToApply[TReference]{
@@ -1153,7 +1154,7 @@ func (c *baseComputer[TReference, TMetadata]) fetchModuleFromRegistry(
 	for _, patchLabelStr := range singleVersionOverridePatchLabels {
 		patchLabel, err := label.NewCanonicalLabel(patchLabelStr)
 		if err != nil {
-			return PatchedRepoValue[TMetadata]{}, fmt.Errorf("invalid single version override patch label %#v: %w", patchLabelStr, err)
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("invalid single version override patch label %#v: %w", patchLabelStr, err)
 		}
 		patchPropertiesValue := e.GetFilePropertiesValue((&model_analysis_pb.FileProperties_KeyBuilder{}).
 			SetCanonicalRepo(patchLabel.GetCanonicalPackage().GetCanonicalRepo().String()).
@@ -1164,14 +1165,14 @@ func (c *baseComputer[TReference, TMetadata]) fetchModuleFromRegistry(
 		}
 		patchPropertiesValueExists := patchPropertiesValue.Message.GetExists()
 		if !patchPropertiesValueExists.IsSet() {
-			return PatchedRepoValue[TMetadata]{}, fmt.Errorf("patch %#v does not exist", patchLabelStr)
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("patch %#v does not exist", patchLabelStr)
 		}
 
 		patchContentsEntry, err := model_filesystem.NewFileContentsEntry(
 			model_core.Nested(patchPropertiesValue, patchPropertiesValue.Message.GetExists().GetContents()),
 		)
 		if err != nil {
-			return PatchedRepoValue[TMetadata]{}, fmt.Errorf("invalid file contents for patch %#v: %s", patchLabelStr, err)
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("invalid file contents for patch %#v: %s", patchLabelStr, err)
 		}
 
 		patchesToApply = append(patchesToApply, patchToApply[TReference]{
@@ -1182,11 +1183,11 @@ func (c *baseComputer[TReference, TMetadata]) fetchModuleFromRegistry(
 	}
 
 	if missingDependencies {
-		return PatchedRepoValue[TMetadata]{}, evaluation.ErrMissingDependency
+		return PatchedSourceTreeValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 	archiveContentsValueExists := archiveContentsValue.Message.GetExists()
 	if !archiveContentsValueExists.IsSet() {
-		return PatchedRepoValue[TMetadata]{}, fmt.Errorf("file at URL %#v does not exist", sourceJSON.URL)
+		return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("file at URL %#v does not exist", sourceJSON.URL)
 	}
 
 	// Replace MODULE.bazel with the one that was used to perform
@@ -1203,6 +1204,7 @@ func (c *baseComputer[TReference, TMetadata]) fetchModuleFromRegistry(
 	return c.applyPatches(
 		ctx,
 		e,
+		canonicalRepo,
 		model_core.Nested(archiveContentsValue, archiveContentsValue.Message.GetExists().GetContents()),
 		sourceJSON.StripPrefix,
 		overlayFiles,
@@ -1235,17 +1237,18 @@ type applyPatchesEnvironment[TReference object.BasicReference, TMetadata model_c
 func (c *baseComputer[TReference, TMetadata]) applyPatches(
 	ctx context.Context,
 	e applyPatchesEnvironment[TReference, TMetadata],
+	canonicalRepo label.CanonicalRepo,
 	rootRef model_core.Message[model_filesystem_pb.DirectoryReferenceView, TReference],
 	stripPrefix string,
 	overlayFiles []overlayFile[TReference],
 	patches []patchToApply[TReference],
-) (PatchedRepoValue[TMetadata], error) {
+) (PatchedSourceTreeValue[TMetadata], error) {
 	fileReader, gotFileReader := e.GetFileAccessParametersObject(&model_analysis_pb.FileAccessParameters_KeyBuilder{})
 	directoryCreationParameters, gotDirectoryCreationParameters := e.GetDirectoryCreationParametersObject(&model_analysis_pb.DirectoryCreationParameters_KeyBuilder{})
 	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
 	fileCreationParameters, gotFileCreationParameters := e.GetFileCreationParametersObject(&model_analysis_pb.FileCreationParameters_KeyBuilder{})
 	if !gotFileReader || !gotDirectoryCreationParameters || !gotDirectoryReaders || !gotFileCreationParameters {
-		return PatchedRepoValue[TMetadata]{}, evaluation.ErrMissingDependency
+		return PatchedSourceTreeValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
 	rootDirectory := &changeTrackingDirectory[TReference, TMetadata]{
@@ -1265,7 +1268,7 @@ func (c *baseComputer[TReference, TMetadata]) applyPatches(
 		path.UNIXFormat.NewParser(stripPrefix),
 		path.NewRelativeScopeWalker(&rootDirectoryResolver),
 	); err != nil {
-		return PatchedRepoValue[TMetadata]{}, fmt.Errorf("failed to strip prefix %#v from contents: %w", stripPrefix, err)
+		return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("failed to strip prefix %#v from contents: %w", stripPrefix, err)
 	}
 	rootDirectory = rootDirectoryResolver.stack.Peek()
 
@@ -1300,13 +1303,13 @@ func (c *baseComputer[TReference, TMetadata]) applyPatches(
 	}
 	for _, overlay := range overlayFiles {
 		if err := addOverlayFile(overlay); err != nil {
-			return PatchedRepoValue[TMetadata]{}, err
+			return PatchedSourceTreeValue[TMetadata]{}, err
 		}
 	}
 
 	patchedFiles, err := c.filePool.NewFile(pool.ZeroHoleSource, 0)
 	if err != nil {
-		return PatchedRepoValue[TMetadata]{}, err
+		return PatchedSourceTreeValue[TMetadata]{}, err
 	}
 	defer patchedFiles.Close()
 	patchedFilesWriter := model_filesystem.NewSectionWriter(patchedFiles)
@@ -1326,14 +1329,21 @@ func (c *baseComputer[TReference, TMetadata]) applyPatches(
 			/* ignoreModuleFile = */ true,
 		)
 		if err != nil {
-			return PatchedRepoValue[TMetadata]{}, fmt.Errorf("patch %q: %w", patch.filename, err)
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("patch %q: %w", patch.filename, err)
 		}
 	}
 
-	return c.returnRepoMerkleTree(
+	// Repos fetched from registries cannot contain symbolic
+	// links pointing to other repos. Place the repo in an empty
+	// source tree as is.
+	return c.returnSourceTree(
 		ctx,
 		e,
-		rootDirectory,
+		&changeTrackingDirectory[TReference, TMetadata]{
+			directories: map[path.Component]*changeTrackingDirectory[TReference, TMetadata]{
+				path.MustNewComponent(canonicalRepo.String()): rootDirectory,
+			},
+		},
 		directoryCreationParameters,
 		directoryReaders,
 		fileCreationParameters,
@@ -1507,7 +1517,7 @@ type moduleOrRepositoryContextEnvironment[TReference object.BasicReference, TMet
 	HTTPFileContentsValueGetter[TReference]
 	RegisteredRepoPlatformValueGetter[TReference]
 	RepoPlatformHostPathValueGetter[TReference]
-	RepoValueGetter[TReference]
+	SourceTreeValueGetter[TReference]
 	RootModuleValueGetter[TReference]
 	StableInputRootPathObjectGetter
 	SuccessfulActionResultValueGetter[TReference, TMetadata]
@@ -1537,6 +1547,11 @@ type moduleOrRepositoryContext[TReference object.BasicReference, TMetadata model
 	virtualRootScopeWalkerFactory      *path.VirtualRootScopeWalkerFactory
 
 	inputRootDirectory *changeTrackingDirectory[TReference, TMetadata]
+	// Names of repos whose source trees have been merged into the
+	// input root directory. Source trees may also contain parts of
+	// other repos, meaning the presence of external/${repo} in the
+	// input root does not imply that the repo is present in full.
+	addedExternalRepos map[path.Component]struct{}
 	patchedFiles       filesystem.FileReader
 	patchedFilesWriter *model_filesystem.SectionWriter
 }
@@ -1549,6 +1564,7 @@ func (c *baseComputer[TReference, TMetadata]) newModuleOrRepositoryContext(ctx c
 		subdirectoryComponents: subdirectoryComponents,
 
 		inputRootDirectory: &changeTrackingDirectory[TReference, TMetadata]{},
+		addedExternalRepos: map[path.Component]struct{}{},
 	}, nil
 }
 
@@ -1721,36 +1737,38 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) getStableInputRootP
 }
 
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeAddExternalRepo(repoName path.Component) error {
-	if !slices.Equal(mrc.subdirectoryComponents, []path.Component{model_starlark.ComponentExternal, repoName}) {
-		// Path belongs to an external repo that is different
-		// from the repo that is currently being constructed.
-		externalDirectory, err := mrc.inputRootDirectory.getOrCreateDirectory(model_starlark.ComponentExternal)
-		if err != nil {
-			return fmt.Errorf("Failed to create directory %#v: %w", model_starlark.ComponentStrExternal, err)
-		}
-		if err := externalDirectory.maybeLoadContents(mrc.directoryLoadOptions); err != nil {
-			return fmt.Errorf("failed to load contents of %#v directory: %w", model_starlark.ComponentStrExternal, err)
-		}
-
-		if _, ok := externalDirectory.directories[repoName]; !ok {
-			// External repo does not exist within
-			// the input root. Fetch it.
-			repo := mrc.environment.GetRepoValue((&model_analysis_pb.Repo_KeyBuilder{}).
-				SetCanonicalRepo(repoName.String()))
-			if !repo.IsSet() {
-				return evaluation.ErrMissingDependency
-			}
-			repoDirectory, err := externalDirectory.getOrCreateDirectory(repoName)
-			if err != nil {
-				return fmt.Errorf("failed to create directory for repo: %w", err)
-			}
-			rootDirectoryReference := repo.Message.GetRootDirectoryReference()
-			if !rootDirectoryReference.IsSet() {
-				return errors.New("root directory reference is not set")
-			}
-			repoDirectory.unmodifiedDirectory = newUnmodifiedDirectoryFromReference(model_core.Nested(repo, rootDirectoryReference))
-		}
+	if slices.Equal(mrc.subdirectoryComponents, []path.Component{model_starlark.ComponentExternal, repoName}) {
+		// Path belongs to the repo that is currently being
+		// constructed.
+		return nil
 	}
+	if _, ok := mrc.addedExternalRepos[repoName]; ok {
+		// Repo has already been added to the input root.
+		return nil
+	}
+
+	// Path belongs to an external repo that is different from the
+	// repo that is currently being constructed. Merge its source
+	// tree into the input root. In addition to the repo itself,
+	// this provides any files in other repos that symbolic links
+	// contained in the repo may point to.
+	mrc.maybeGetDirectoryReaders()
+	sourceTree := mrc.environment.GetSourceTreeValue((&model_analysis_pb.SourceTree_KeyBuilder{}).
+		SetPath(repoName.String()))
+	if mrc.directoryLoadOptions == nil || !sourceTree.IsSet() {
+		return evaluation.ErrMissingDependency
+	}
+	externalDirectory, err := mrc.inputRootDirectory.getOrCreateDirectory(model_starlark.ComponentExternal)
+	if err != nil {
+		return fmt.Errorf("Failed to create directory %#v: %w", model_starlark.ComponentStrExternal, err)
+	}
+	if err := externalDirectory.mergeDirectoryMessage(
+		newUnmodifiedDirectoryFromContents(model_core.Nested(sourceTree, sourceTree.Message.GetRootDirectory())),
+		mrc.directoryLoadOptions,
+	); err != nil {
+		return fmt.Errorf("failed to merge source tree of repo %#v into %#v directory: %w", repoName.String(), model_starlark.ComponentStrExternal, err)
+	}
+	mrc.addedExternalRepos[repoName] = struct{}{}
 	return nil
 }
 
@@ -3256,16 +3274,16 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) relativizeSymlinks(
 	return sr.relativizeSymlinksRecursively(dStack, dPath, maximumEscapementLevels)
 }
 
-func (c *baseComputer[TReference, TMetadata]) fetchModuleExtensionRepo(ctx context.Context, canonicalRepo label.CanonicalRepo, apparentRepo label.ApparentRepo, e RepoEnvironment[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference]) (PatchedRepoValue[TMetadata], error) {
+func (c *baseComputer[TReference, TMetadata]) fetchModuleExtensionRepo(ctx context.Context, canonicalRepo label.CanonicalRepo, apparentRepo label.ApparentRepo, e SourceTreeEnvironment[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference]) (PatchedSourceTreeValue[TMetadata], error) {
 	// Obtain the definition of the declared repo.
 	repoValue := e.GetModuleExtensionRepoValue((&model_analysis_pb.ModuleExtensionRepo_KeyBuilder{}).
 		SetCanonicalRepo(canonicalRepo.String()))
 	if !repoValue.IsSet() {
-		return PatchedRepoValue[TMetadata]{}, evaluation.ErrMissingDependency
+		return PatchedSourceTreeValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 	repo := repoValue.Message.GetDefinition()
 	if !repo.IsSet() {
-		return PatchedRepoValue[TMetadata]{}, errors.New("no repo definition present")
+		return PatchedSourceTreeValue[TMetadata]{}, errors.New("no repo definition present")
 	}
 	return c.fetchRepo(
 		ctx,
@@ -3761,33 +3779,33 @@ func (rc *repositoryContext[TReference, TMetadata]) doTemplate(thread *eval.Thre
 	return eval.None, nil
 }
 
-func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, canonicalRepo label.CanonicalRepo, apparentRepo label.ApparentRepo, repo model_core.Message[model_starlark_pb.Repo_DefinitionView, TReference], e RepoEnvironment[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference]) (PatchedRepoValue[TMetadata], error) {
+func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, canonicalRepo label.CanonicalRepo, apparentRepo label.ApparentRepo, repo model_core.Message[model_starlark_pb.Repo_DefinitionView, TReference], e SourceTreeEnvironment[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference]) (PatchedSourceTreeValue[TMetadata], error) {
 	valueReaders := &starlarkValueEncoders.Readers
 	// Obtain the definition of the repository rule used by the repo.
 	rootModuleValue := e.GetRootModuleValue(&model_analysis_pb.RootModule_KeyBuilder{})
 	allBuiltinsModulesNames := e.GetBuiltinsModuleNamesValue(&model_analysis_pb.BuiltinsModuleNames_KeyBuilder{})
 	repositoryRuleDefinition, err := getRepositoryRuleDefinition(e, repo.Message.GetRepositoryRuleIdentifier())
 	if err != nil {
-		return PatchedRepoValue[TMetadata]{}, err
+		return PatchedSourceTreeValue[TMetadata]{}, err
 	}
 	if !repositoryRuleDefinition.IsSet() || !allBuiltinsModulesNames.IsSet() || !rootModuleValue.IsSet() {
-		return PatchedRepoValue[TMetadata]{}, evaluation.ErrMissingDependency
+		return PatchedSourceTreeValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
 	rootModuleName, err := label.NewModule(rootModuleValue.Message.GetRootModuleName())
 	if err != nil {
-		return PatchedRepoValue[TMetadata]{}, err
+		return PatchedSourceTreeValue[TMetadata]{}, err
 	}
 	rootRepo := rootModuleName.ToModuleInstance(nil).GetBareCanonicalRepo()
 	rootPackage := rootRepo.GetRootPackage()
 
 	thread, err := c.newStarlarkThread(ctx, e, starlarkValueEncoders, allBuiltinsModulesNames.Message.GetBuiltinsModuleNames().ToSlice())
 	if err != nil {
-		return PatchedRepoValue[TMetadata]{}, err
+		return PatchedSourceTreeValue[TMetadata]{}, err
 	}
 	implementation, repositoryRuleAttrs, err := c.decodeRepositoryRule(thread, repositoryRuleDefinition)
 	if err != nil {
-		return PatchedRepoValue[TMetadata]{}, err
+		return PatchedSourceTreeValue[TMetadata]{}, err
 	}
 	attrs := map[string]any{
 		"name": eval.String(canonicalRepo.String()),
@@ -3803,7 +3821,7 @@ func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, can
 		),
 	)
 	if errIter != nil {
-		return PatchedRepoValue[TMetadata]{}, errIter
+		return PatchedSourceTreeValue[TMetadata]{}, errIter
 	}
 
 	for _, publicAttr := range repositoryRuleAttrs.Public {
@@ -3813,25 +3831,25 @@ func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, can
 				/* currentIdentifier = */ nil,
 			)
 			if err != nil {
-				return PatchedRepoValue[TMetadata]{}, err
+				return PatchedSourceTreeValue[TMetadata]{}, err
 			}
 
 			// Determine the attribute type, so that the provided value can be canonicalized.
 			canonicalizer := publicAttr.AttrType.GetCanonicalizer(rootPackage)
 			canonicalizedValue, err := canonicalizer.Canonicalize(thread, decodedValue)
 			if err != nil {
-				return PatchedRepoValue[TMetadata]{}, fmt.Errorf("canonicalize attribute %#v: %w", publicAttr.Name, err)
+				return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("canonicalize attribute %#v: %w", publicAttr.Name, err)
 			}
 			attrs[publicAttr.Name] = canonicalizedValue
 			delete(attrValues, publicAttr.Name)
 		} else if d := publicAttr.Default; d != nil {
 			attrs[publicAttr.Name] = d
 		} else {
-			return PatchedRepoValue[TMetadata]{}, fmt.Errorf("missing value for mandatory attribute %#v", publicAttr.Name)
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("missing value for mandatory attribute %#v", publicAttr.Name)
 		}
 	}
 	if len(attrValues) > 0 {
-		return PatchedRepoValue[TMetadata]{}, fmt.Errorf("unknown attribute %#v", slices.Min(slices.Collect(maps.Keys(attrValues))))
+		return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("unknown attribute %#v", slices.Min(slices.Collect(maps.Keys(attrValues))))
 	}
 
 	for name, value := range repositoryRuleAttrs.Private {
@@ -3845,7 +3863,7 @@ func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, can
 	}
 	mrc, err := c.newModuleOrRepositoryContext(ctx, e, subdirectoryComponents)
 	if err != nil {
-		return PatchedRepoValue[TMetadata]{}, err
+		return PatchedSourceTreeValue[TMetadata]{}, err
 	}
 	defer mrc.release()
 
@@ -3866,30 +3884,52 @@ func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, can
 	if err != nil {
 		var evalErr *eval.Error
 		if !errors.Is(err, evaluation.ErrMissingDependency) && errors.As(err, &evalErr) {
-			return PatchedRepoValue[TMetadata]{}, errors.New(evalErr.Backtrace())
+			return PatchedSourceTreeValue[TMetadata]{}, errors.New(evalErr.Backtrace())
 		}
-		return PatchedRepoValue[TMetadata]{}, err
+		return PatchedSourceTreeValue[TMetadata]{}, err
 	}
 
 	if err := mrc.relativizeSymlinks(1); err != nil {
-		return PatchedRepoValue[TMetadata]{}, err
+		return PatchedSourceTreeValue[TMetadata]{}, err
 	}
 
-	// Capture the resulting external/${repo} directory.
-	repoDirectory, err := mrc.resolveRepoDirectory()
-	if err != nil {
-		return PatchedRepoValue[TMetadata]{}, err
+	if _, err := mrc.resolveRepoDirectory(); err != nil {
+		return PatchedSourceTreeValue[TMetadata]{}, err
 	}
-
 	if mrc.directoryCreationParameters == nil ||
 		mrc.directoryReaders == nil ||
 		mrc.fileCreationParameters == nil {
-		return PatchedRepoValue[TMetadata]{}, evaluation.ErrMissingDependency
+		return PatchedSourceTreeValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
-	return c.returnRepoMerkleTree(
+
+	// Create a source tree containing the resulting
+	// external/${repo} directory, and anything that symbolic links
+	// contained within can reach. The input root contains the
+	// source trees of all other repos that were accessed by the
+	// repo rule, meaning that this can be done without requesting
+	// any additional values. Symbolic links pointing to locations
+	// that are not present in the input root are left dangling.
+	copier := newFileAndDependenciesCopier[TReference, TMetadata](mrc.directoryLoadOptions)
+	copier.allowDanglingSymlinks = true
+	var reposRootDirectory changeTrackingDirectory[TReference, TMetadata]
+	if err := copier.copyFileAndDependencies(
+		&changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]{
+			changeTrackingDirectorySymlinkFollowingResolver: changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]{
+				loadOptions: mrc.directoryLoadOptions,
+				stack:       util.NewNonEmptyStack(mrc.inputRootDirectory.directories[model_starlark.ComponentExternal]),
+			},
+		},
+		util.NewNonEmptyStack(&reposRootDirectory),
+		path.UNIXFormat.NewParser(canonicalRepo.String()),
+		/* fileType = */ nil,
+	); err != nil {
+		return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("failed to create source tree: %w", err)
+	}
+
+	return c.returnSourceTree(
 		ctx,
 		e,
-		repoDirectory,
+		&reposRootDirectory,
 		mrc.directoryCreationParameters,
 		mrc.directoryReaders,
 		mrc.fileCreationParameters,
@@ -3948,35 +3988,56 @@ func (*baseComputer[TReference, TMetadata]) createMerkleTreeFromChangeTrackingDi
 	return model_core.NewPatchedMessage(reference.Message.Build(), reference.Patcher), nil
 }
 
-func (c *baseComputer[TReference, TMetadata]) returnRepoMerkleTree(
+// returnSourceTree creates a SourceTree value, given a directory
+// containing repos as siblings.
+func (*baseComputer[TReference, TMetadata]) returnSourceTree(
 	ctx context.Context,
 	e model_core.ObjectCapturer[TReference, TMetadata],
-	rootDirectory *changeTrackingDirectory[TReference, TMetadata],
+	reposRootDirectory *changeTrackingDirectory[TReference, TMetadata],
 	directoryCreationParameters *model_filesystem.DirectoryCreationParameters,
 	directoryReaders *DirectoryReaders[TReference],
 	fileCreationParameters *model_filesystem.FileCreationParameters,
 	patchedFiles io.ReaderAt,
-) (PatchedRepoValue[TMetadata], error) {
-	rootDirectoryReference, err := c.createMerkleTreeFromChangeTrackingDirectory(ctx, e, rootDirectory, directoryCreationParameters, directoryReaders, fileCreationParameters, patchedFiles)
-	if err != nil {
-		return PatchedRepoValue[TMetadata]{}, err
+) (PatchedSourceTreeValue[TMetadata], error) {
+	group, groupCtx := errgroup.WithContext(ctx)
+	var createdRootDirectory model_filesystem.CreatedDirectory[TMetadata]
+	group.Go(func() error {
+		return model_filesystem.CreateDirectoryMerkleTree(
+			groupCtx,
+			semaphore.NewWeighted(1),
+			group,
+			directoryCreationParameters,
+			&capturableChangeTrackingDirectory[TReference, TMetadata]{
+				options: &capturableChangeTrackingDirectoryOptions[TReference, TMetadata]{
+					context:                groupCtx,
+					directoryEntriesReader: directoryReaders.DirectoryEntries,
+					fileCreationParameters: fileCreationParameters,
+					fileMerkleTreeCapturer: model_filesystem.NewSimpleFileMerkleTreeCapturer(e),
+					patchedFiles:           patchedFiles,
+					objectCapturer:         e,
+				},
+				directory: reposRootDirectory,
+			},
+			model_filesystem.NewSimpleDirectoryMerkleTreeCapturer(e),
+			&createdRootDirectory,
+		)
+	})
+	if err := group.Wait(); err != nil {
+		return PatchedSourceTreeValue[TMetadata]{}, err
 	}
-	return model_core.NewPatchedMessage(
-		(&model_analysis_pb.Repo_ValueBuilder{}).SetRootDirectoryReference(rootDirectoryReference.Message),
-		rootDirectoryReference.Patcher,
-	), nil
+
+	patcher := model_core.NewReferencePatcher[TMetadata]()
+	value := &model_analysis_pb.SourceTree_ValueBuilder{}
+	model_filesystem.SetCreatedDirectoryEntries(&createdRootDirectory, patcher, value.SetRootDirectory)
+	return model_core.NewPatchedMessage(value, patcher), nil
 }
 
-func (c *baseComputer[TReference, TMetadata]) ComputeRepoValue(ctx context.Context, key model_analysis_pb.Repo_KeyView, e RepoEnvironment[TReference, TMetadata]) (PatchedRepoValue[TMetadata], error) {
+// fetchCanonicalRepo fetches the contents of a repo, and returns a
+// SourceTree value containing it.
+func (c *baseComputer[TReference, TMetadata]) fetchCanonicalRepo(ctx context.Context, canonicalRepo label.CanonicalRepo, e SourceTreeEnvironment[TReference, TMetadata]) (PatchedSourceTreeValue[TMetadata], error) {
 	starlarkValueEncoders, gotStarlarkValueEncoders := getStarlarkValueEncoders(e)
-
-	canonicalRepo, err := label.NewCanonicalRepo(key.GetCanonicalRepo())
-	if err != nil {
-		return PatchedRepoValue[TMetadata]{}, fmt.Errorf("invalid canonical repo: %w", err)
-	}
-
 	if !gotStarlarkValueEncoders {
-		return PatchedRepoValue[TMetadata]{}, evaluation.ErrMissingDependency
+		return PatchedSourceTreeValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 	if _, _, ok := canonicalRepo.GetModuleExtension(); ok {
 		return c.fetchModuleExtensionRepo(ctx, canonicalRepo, canonicalRepo.GetModuleInstance().GetModule().ToApparentRepo(), e, starlarkValueEncoders)
@@ -3997,15 +4058,33 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoValue(ctx context.Conte
 		localOverride := e.GetModuleWithLocalOverrideRootDirectoryValue((&model_analysis_pb.ModuleWithLocalOverrideRootDirectory_KeyBuilder{}).
 			SetModuleName(moduleName))
 		if !localOverride.IsSet() {
-			return PatchedRepoValue[TMetadata]{}, evaluation.ErrMissingDependency
+			return PatchedSourceTreeValue[TMetadata]{}, evaluation.ErrMissingDependency
 		}
 		if localOverrideRootDirectoryReference := localOverride.Message.GetRootDirectoryReference(); localOverrideRootDirectoryReference.IsSet() {
-			// Found matching module.
-			rootDirectoryReference := model_core.Patch(e, model_core.Nested(localOverride, localOverride.Message.GetRootDirectoryReference()))
-			return model_core.NewPatchedMessage(
-				(&model_analysis_pb.Repo_ValueBuilder{}).SetRootDirectoryReference(rootDirectoryReference.Message),
-				rootDirectoryReference.Patcher,
-			), nil
+			// Found matching module. Place it in an empty
+			// source tree as is.
+			directoryCreationParameters, gotDirectoryCreationParameters := e.GetDirectoryCreationParametersObject(&model_analysis_pb.DirectoryCreationParameters_KeyBuilder{})
+			directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
+			if !gotDirectoryCreationParameters || !gotDirectoryReaders {
+				return PatchedSourceTreeValue[TMetadata]{}, evaluation.ErrMissingDependency
+			}
+			return c.returnSourceTree(
+				ctx,
+				e,
+				&changeTrackingDirectory[TReference, TMetadata]{
+					directories: map[path.Component]*changeTrackingDirectory[TReference, TMetadata]{
+						path.MustNewComponent(canonicalRepo.String()): {
+							unmodifiedDirectory: newUnmodifiedDirectoryFromReference(
+								model_core.Nested(localOverride, localOverrideRootDirectoryReference),
+							),
+						},
+					},
+				},
+				directoryCreationParameters,
+				directoryReaders,
+				/* fileCreationParameters = */ nil,
+				/* patchedFiles = */ nil,
+			)
 		}
 
 		// Check to see if there is a MODULE.bazel override for this module.
@@ -4014,7 +4093,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoValue(ctx context.Conte
 		overrideDefinitionValue := e.GetModuleOverrideDefinitionValue((&model_analysis_pb.ModuleOverrideDefinition_KeyBuilder{}).
 			SetModuleName(moduleName))
 		if !overrideDefinitionValue.IsSet() {
-			return PatchedRepoValue[TMetadata]{}, evaluation.ErrMissingDependency
+			return PatchedSourceTreeValue[TMetadata]{}, evaluation.ErrMissingDependency
 		}
 		if overrideDefinition := overrideDefinitionValue.Message.GetDefinition(); overrideDefinition.IsSet() {
 			// Found the remote override
@@ -4038,9 +4117,9 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoValue(ctx context.Conte
 				singleVersionOverridePatchCommands = override.GetSingleVersion().GetPatchCommands().ToSlice()
 				singleVersionOverridePatchStrip = int(override.GetSingleVersion().GetPatchStrip())
 			case model_analysis_pb.ModuleOverride_Definition_MultipleVersions_case:
-				return PatchedRepoValue[TMetadata]{}, errors.New("module has a multiple version override, meaning that the module instance must contain a version number")
+				return PatchedSourceTreeValue[TMetadata]{}, errors.New("module has a multiple version override, meaning that the module instance must contain a version number")
 			default:
-				return PatchedRepoValue[TMetadata]{}, errors.New("unknown module override type")
+				return PatchedSourceTreeValue[TMetadata]{}, errors.New("unknown module override type")
 			}
 		}
 
@@ -4050,11 +4129,12 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoValue(ctx context.Conte
 		moduleDefinitionValue := e.GetFinalBuildListModuleDefinitionValue((&model_analysis_pb.FinalBuildListModuleDefinition_KeyBuilder{}).
 			SetModuleName(moduleName))
 		if !moduleDefinitionValue.IsSet() {
-			return PatchedRepoValue[TMetadata]{}, evaluation.ErrMissingDependency
+			return PatchedSourceTreeValue[TMetadata]{}, evaluation.ErrMissingDependency
 		}
 		if moduleDefinition := moduleDefinitionValue.Message.GetDefinition(); moduleDefinition.IsSet() {
 			return c.fetchModuleFromRegistry(
 				ctx,
+				canonicalRepo,
 				moduleInstance.GetModule(),
 				moduleDefinition,
 				e,
@@ -4065,5 +4145,5 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoValue(ctx context.Conte
 		}
 	}
 
-	return PatchedRepoValue[TMetadata]{}, errors.New("repo not found")
+	return PatchedSourceTreeValue[TMetadata]{}, errors.New("repo not found")
 }

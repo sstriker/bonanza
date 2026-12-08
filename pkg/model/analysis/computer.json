@@ -258,7 +258,7 @@
       "FileProperties": {
          "dependsOn": [
             "DirectoryAccessParameters",
-            "Repo"
+            "SourceTree"
          ]
       },
       "FileRoot": {
@@ -269,7 +269,7 @@
             "FileCreationParameters",
             "FileProperties",
             "FileRoot",
-            "Repo",
+            "SourceTree",
             "TargetActionInputRoot",
             "TargetActionResult",
             "TargetOutput"
@@ -280,7 +280,7 @@
          "dependsOn": [
             "DirectoryAccessParameters",
             "DirectoryCreationParameters",
-            "Repo"
+            "SourceTree"
          ]
       },
       "FilesRoot": {
@@ -384,9 +384,9 @@
             "HTTPFileContents",
             "ModuleDotBazelContents",
             "RegisteredRepoPlatform",
-            "Repo",
             "RepoPlatformHostPath",
             "RootModule",
+            "SourceTree",
             "StableInputRootPath",
             "StarlarkValueEncoders",
             "SuccessfulActionResult",
@@ -505,7 +505,7 @@
       "PackagesAtAndBelow": {
          "dependsOn": [
             "DirectoryAccessParameters",
-            "Repo"
+            "SourceTree"
          ]
       },
       "QueryExpansion": {
@@ -602,35 +602,6 @@
             "RegisteredToolchains"
          ]
       },
-      "Repo": {
-         "dependsOn": [
-            "ActionEncoders",
-            "ActionResult",
-            "BuiltinsModuleNames",
-            "CanonicalRepoName",
-            "CompiledBzlFile",
-            "CompiledBzlFileGlobal",
-            "DirectoryAccessParameters",
-            "DirectoryCreationParameters",
-            "FileAccessParameters",
-            "FileCreationParameters",
-            "FileProperties",
-            "FinalBuildListModuleDefinition",
-            "HTTPArchiveContents",
-            "HTTPFileContents",
-            "ModuleDotBazelContents",
-            "ModuleExtensionRepo",
-            "ModuleOverrideDefinition",
-            "ModuleWithLocalOverrideRootDirectory",
-            "RegisteredRepoPlatform",
-            "Repo",
-            "RepoPlatformHostPath",
-            "RootModule",
-            "StableInputRootPath",
-            "StarlarkValueEncoders",
-            "SuccessfulActionResult"
-         ]
-      },
       "RepoDefaultAttrs": {
          "dependsOn": [
             "CanonicalRepoName",
@@ -709,6 +680,35 @@
             "VisibleTarget"
          ],
          "keyContainsReferences": true
+      },
+      "SourceTree": {
+         "dependsOn": [
+            "ActionEncoders",
+            "ActionResult",
+            "BuiltinsModuleNames",
+            "CanonicalRepoName",
+            "CompiledBzlFile",
+            "CompiledBzlFileGlobal",
+            "DirectoryAccessParameters",
+            "DirectoryCreationParameters",
+            "FileAccessParameters",
+            "FileCreationParameters",
+            "FileProperties",
+            "FinalBuildListModuleDefinition",
+            "HTTPArchiveContents",
+            "HTTPFileContents",
+            "ModuleDotBazelContents",
+            "ModuleExtensionRepo",
+            "ModuleOverrideDefinition",
+            "ModuleWithLocalOverrideRootDirectory",
+            "RegisteredRepoPlatform",
+            "RepoPlatformHostPath",
+            "RootModule",
+            "SourceTree",
+            "StableInputRootPath",
+            "StarlarkValueEncoders",
+            "SuccessfulActionResult"
+         ]
       },
       "StableInputRootPath": {
          "dependsOn": [
