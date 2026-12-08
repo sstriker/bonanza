@@ -2532,31 +2532,6 @@ message RegisteredToolchainsForType {
   }
 }
 
-message Repo {
-  message Key {
-    option (bonanza.model.evaluation.description.key_description) = {
-      template: "Fetching @@{canonicalRepo}"
-    };
-    // The canonical name of the repo whose file contents are being
-    // requested.
-    string canonical_repo = 1;
-  }
-
-  message Value {
-    // The root directory containing the files in the repository.
-    //
-    // For this directory, maximum_symlink_escapement_levels may only
-    // have one of the following values:
-    //
-    // - 0: The repo does not contain any symbolic links, or all
-    //   symbolic links expand to paths within the same repo.
-    //
-    // - 1: The repo contains symbolic links that expand to paths in
-    //   other repos (e.g., "../other_repo/hello.txt").
-    bonanza.model.filesystem.DirectoryReference root_directory_reference = 1;
-  }
-}
-
 // A mapping of an apparent repo name to a canonical repo name.
 message RepoMapping {
   // The name of the apparent repo.
@@ -2798,6 +2773,38 @@ message StableInputRootPath {
     // Functions like module_ctx.path() and repository_ctx.path() should
     // return absolute paths that are representative of w
     string input_root_path = 1;
+  }
+}
+
+message SourceTree {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining source tree {path}"
+    };
+    // Path of a file, directory or symbolic link, of shape "${repo}"
+    // for the root directory of a repo, or "${repo}/a/b/c" for a path
+    // inside of it. The first component is a canonical repo name. The
+    // path MUST NOT contain "." or ".." components. It also MUST NOT
+    // contain leading, trailing, or redundant slashes.
+    //
+    // Requesting the source tree of a path consisting of just a
+    // canonical repo name causes the repo to be fetched.
+    //
+    // TODO: Only paths consisting of just a canonical repo name are
+    // supported right now.
+    string path = 1;
+  }
+
+  message Value {
+    // A directory containing the requested path, placed at the same
+    // location as it would appear inside a directory containing all
+    // repos as siblings (i.e., "external/" in an input root, or the
+    // root of a runfiles directory). Any symbolic links that need to be
+    // followed to resolve the requested path, and any files and
+    // directories that symbolic links contained within can reach are
+    // included as well. None of the symbolic links in this directory
+    // hierarchy escape it.
+    repeated bonanza.model.filesystem.DirectoryEntry root_directory = 1;
   }
 }
 

@@ -29,6 +29,9 @@ import (
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/semaphore"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type getStarlarkFilePropertiesEnvironment[TReference any, TMetadata model_core.ReferenceMetadata] interface {
@@ -145,7 +148,22 @@ func (changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]) On
 	return nil, errors.New("drive letters are not supported")
 }
 
-var errChangeTrackingDirectorySymlinkFollowingResolverFileNotFound = errors.New("file not found")
+var (
+	errChangeTrackingDirectorySymlinkFollowingResolverFileNotFound       = errors.New("file not found")
+	errChangeTrackingDirectorySymlinkFollowingResolverNotADirectory      = errors.New("path resolves to a file, while a directory was expected")
+	errChangeTrackingDirectorySymlinkFollowingResolverAboveRootDirectory = errors.New("path resolves to a location above the root directory")
+)
+
+// isDanglingSymlinkError returns true if an error returned by
+// changeTrackingDirectorySymlinkFollowingResolver indicates that a path
+// cannot be resolved, because it refers to a location that does not
+// exist.
+func isDanglingSymlinkError(err error) bool {
+	return errors.Is(err, errChangeTrackingDirectorySymlinkFollowingResolverFileNotFound) ||
+		errors.Is(err, errChangeTrackingDirectorySymlinkFollowingResolverNotADirectory) ||
+		errors.Is(err, errChangeTrackingDirectorySymlinkFollowingResolverAboveRootDirectory) ||
+		status.Code(err) == codes.InvalidArgument
+}
 
 func (r *changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]) OnDirectory(name path.Component) (path.GotDirectoryOrSymlink, error) {
 	d := r.stack.Peek()
@@ -161,7 +179,7 @@ func (r *changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata])
 		}, nil
 	}
 	if _, ok := d.files[name]; ok {
-		return nil, errors.New("path resolves to a file, while a directory was expected")
+		return nil, errChangeTrackingDirectorySymlinkFollowingResolverNotADirectory
 	}
 	if target, ok := d.symlinks[name]; ok {
 		return path.GotSymlink{
@@ -197,7 +215,7 @@ func (r *changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata])
 
 func (r *changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]) OnUp() (path.ComponentWalker, error) {
 	if _, ok := r.stack.PopSingle(); !ok {
-		return nil, errors.New("path resolves to a location above the root directory")
+		return nil, errChangeTrackingDirectorySymlinkFollowingResolverAboveRootDirectory
 	}
 	return r, nil
 }
@@ -223,6 +241,12 @@ type fileAndDependenciesCopierSource[TReference object.BasicReference, TMetadata
 type fileAndDependenciesCopier[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	loadOptions        *changeTrackingDirectoryLoadOptions[TReference]
 	directoriesScanned map[*changeTrackingDirectory[TReference, TMetadata]]struct{}
+
+	// If set, symbolic links contained in copied directories whose
+	// targets do not exist are left dangling, as opposed to causing
+	// copying to fail. This option is only supported if the source
+	// is a changeTrackingDirectoryFileAndDependenciesCopierSource.
+	allowDanglingSymlinks bool
 }
 
 func newFileAndDependenciesCopier[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
@@ -377,22 +401,23 @@ func (c *fileAndDependenciesCopier[TReference, TMetadata]) scanDirectoryDependen
 			trimmedOutputDirectories.Copy(),
 			target,
 			/* fileType = */ nil,
-		); err != nil {
+		); err != nil && (!c.allowDanglingSymlinks || !isDanglingSymlinkError(err)) {
 			return err
 		}
 	}
 	return nil
 }
 
-// targetActionFileAndDependenciesCopierSource can be used by
-// fileAndDependenciesCopier to copy files out of the output root
-// directory of a target action.
-type targetActionFileAndDependenciesCopierSource[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+// changeTrackingDirectoryFileAndDependenciesCopierSource can be used
+// by fileAndDependenciesCopier to copy files out of an existing
+// directory hierarchy, such as the output root directory of a target
+// action or the root directory of a source tree.
+type changeTrackingDirectoryFileAndDependenciesCopierSource[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]
 }
 
-func (s *targetActionFileAndDependenciesCopierSource[TReference, TMetadata]) clone() (fileAndDependenciesCopierSource[TReference, TMetadata], error) {
-	return &targetActionFileAndDependenciesCopierSource[TReference, TMetadata]{
+func (s *changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]) clone() (fileAndDependenciesCopierSource[TReference, TMetadata], error) {
+	return &changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]{
 		changeTrackingDirectorySymlinkFollowingResolver: changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]{
 			loadOptions: s.loadOptions,
 			stack:       s.stack.Copy(),
@@ -400,15 +425,15 @@ func (s *targetActionFileAndDependenciesCopierSource[TReference, TMetadata]) clo
 	}, nil
 }
 
-func (s *targetActionFileAndDependenciesCopierSource[TReference, TMetadata]) getCurrentFile() (*changeTrackingFile[TReference, TMetadata], error) {
+func (s *changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]) getCurrentFile() (*changeTrackingFile[TReference, TMetadata], error) {
 	return s.file, nil
 }
 
-func (s *targetActionFileAndDependenciesCopierSource[TReference, TMetadata]) mergeCurrentDirectoryInto(target *changeTrackingDirectory[TReference, TMetadata]) error {
+func (s *changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]) mergeCurrentDirectoryInto(target *changeTrackingDirectory[TReference, TMetadata]) error {
 	return target.mergeDirectory(s.stack.Peek(), s.loadOptions)
 }
 
-func (s *targetActionFileAndDependenciesCopierSource[TReference, TMetadata]) pushDirectory(name path.Component) error {
+func (s *changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]) pushDirectory(name path.Component) error {
 	d := s.stack.Peek()
 	if err := d.maybeLoadContents(s.loadOptions); err != nil {
 		return err
@@ -417,74 +442,11 @@ func (s *targetActionFileAndDependenciesCopierSource[TReference, TMetadata]) pus
 	return nil
 }
 
-func (s *targetActionFileAndDependenciesCopierSource[TReference, TMetadata]) popDirectory() error {
+func (s *changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]) popDirectory() error {
 	if _, ok := s.stack.PopSingle(); !ok {
 		panic("calls to popDirectory() should match pushDirectory()")
 	}
 	return nil
-}
-
-// sourceFileAndDependenciesCopierSource can be used by
-// fileAndDependenciesCopier to copy files out of one or more repos.
-type sourceFileAndDependenciesCopierSource[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
-	reposFilePropertiesResolver[TReference, TMetadata]
-	loadOptions *changeTrackingDirectoryLoadOptions[TReference]
-}
-
-func (s *sourceFileAndDependenciesCopierSource[TReference, TMetadata]) clone() (fileAndDependenciesCopierSource[TReference, TMetadata], error) {
-	currentDirectories, err := s.currentRepo.GetCurrentDirectoriesStack()
-	if err != nil {
-		return nil, err
-	}
-	newSource := &sourceFileAndDependenciesCopierSource[TReference, TMetadata]{
-		reposFilePropertiesResolver: reposFilePropertiesResolver[TReference, TMetadata]{
-			context:          s.context,
-			directoryReaders: s.directoryReaders,
-			environment:      s.environment,
-		},
-		loadOptions: s.loadOptions,
-	}
-	newSource.currentRepo = model_filesystem.NewDirectoryComponentWalker[TReference](
-		newSource.context,
-		newSource.directoryReaders.DirectoryEntries,
-		newSource.handleRepoOnUp,
-		model_core.Message[model_filesystem_pb.DirectoryReferenceView, TReference]{},
-		currentDirectories,
-	)
-	return newSource, nil
-}
-
-func (s *sourceFileAndDependenciesCopierSource[TReference, TMetadata]) getCurrentFile() (*changeTrackingFile[TReference, TMetadata], error) {
-	if s.currentRepo == nil {
-		return nil, nil
-	}
-	fileProperties := s.currentRepo.GetCurrentFileProperties()
-	if !fileProperties.IsSet() {
-		return nil, nil
-	}
-	return newChangeTrackingFileFromFileProperties[TReference, TMetadata](fileProperties)
-}
-
-func (s *sourceFileAndDependenciesCopierSource[TReference, TMetadata]) mergeCurrentDirectoryInto(target *changeTrackingDirectory[TReference, TMetadata]) error {
-	if s.currentRepo == nil {
-		return errors.New("not inside a repo")
-	}
-	// TODO: We should omit directories belonging to different packages.
-	currentDirectory, err := s.currentRepo.GetCurrentDirectory()
-	if err != nil {
-		return err
-	}
-	return target.mergeDirectoryMessage(newUnmodifiedDirectoryFromContents(currentDirectory), s.loadOptions)
-}
-
-func (s *sourceFileAndDependenciesCopierSource[TReference, TMetadata]) pushDirectory(name path.Component) error {
-	_, err := s.currentRepo.OnDirectory(name)
-	return err
-}
-
-func (s *sourceFileAndDependenciesCopierSource[TReference, TMetadata]) popDirectory() error {
-	_, err := s.currentRepo.OnUp()
-	return err
 }
 
 func (baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Context, key model_core.Message[model_analysis_pb.FileRoot_KeyView, TReference], e FileRootEnvironment[TReference, TMetadata]) (PatchedFileRootValue[TMetadata], error) {
@@ -561,7 +523,7 @@ func (baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Cont
 			trimmedOutputRootDirectory := &changeTrackingDirectory[TReference, TMetadata]{}
 			copier := newFileAndDependenciesCopier[TReference, TMetadata](loadOptions)
 			if err := copier.copyFileAndDependencies(
-				&targetActionFileAndDependenciesCopierSource[TReference, TMetadata]{
+				&changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]{
 					changeTrackingDirectorySymlinkFollowingResolver: changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]{
 						loadOptions: loadOptions,
 						stack:       util.NewNonEmptyStack(&originalOutputRootDirectory),
@@ -608,7 +570,7 @@ func (baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Cont
 				copier := newFileAndDependenciesCopier[TReference, TMetadata](loadOptions)
 				trimmedOutputRootDirectory = &changeTrackingDirectory[TReference, TMetadata]{}
 				if err = copier.copyFileAndDependencies(
-					&targetActionFileAndDependenciesCopierSource[TReference, TMetadata]{
+					&changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]{
 						changeTrackingDirectorySymlinkFollowingResolver: changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]{
 							loadOptions: loadOptions,
 							stack:       util.NewNonEmptyStack(&originalOutputRootDirectory),
@@ -918,13 +880,15 @@ func (baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Cont
 	}
 
 	// File refers to a source file. Extract the source file from
-	// the correct repo. If the source file is a symbolic link, keep
-	// on following them until we reach a file. Create a directory
-	// hierarchy that contains the resulting file and all of the
-	// symbolic links that we encountered along the way.
+	// the source tree of the repo. If the source file is a symbolic
+	// link, keep on following them until we reach a file. Create a
+	// directory hierarchy that contains the resulting file and all
+	// of the symbolic links that we encountered along the way.
 	directoryCreationParameters, gotDirectoryCreationParameters := e.GetDirectoryCreationParametersObject(&model_analysis_pb.DirectoryCreationParameters_KeyBuilder{})
 	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
-	if !gotDirectoryCreationParameters || !gotDirectoryReaders {
+	sourceTree := e.GetSourceTreeValue((&model_analysis_pb.SourceTree_KeyBuilder{}).
+		SetPath(fileLabel.GetCanonicalRepo().String()))
+	if !gotDirectoryCreationParameters || !gotDirectoryReaders || !sourceTree.IsSet() {
 		return PatchedFileRootValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 	loadOptions := &changeTrackingDirectoryLoadOptions[TReference]{
@@ -934,13 +898,15 @@ func (baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Cont
 	copier := newFileAndDependenciesCopier[TReference, TMetadata](loadOptions)
 	var externalDirectory changeTrackingDirectory[TReference, TMetadata]
 	if err := copier.copyFileAndDependencies(
-		&sourceFileAndDependenciesCopierSource[TReference, TMetadata]{
-			reposFilePropertiesResolver: reposFilePropertiesResolver[TReference, TMetadata]{
-				context:          ctx,
-				directoryReaders: directoryReaders,
-				environment:      e,
+		&changeTrackingDirectoryFileAndDependenciesCopierSource[TReference, TMetadata]{
+			changeTrackingDirectorySymlinkFollowingResolver: changeTrackingDirectorySymlinkFollowingResolver[TReference, TMetadata]{
+				loadOptions: loadOptions,
+				stack: util.NewNonEmptyStack(&changeTrackingDirectory[TReference, TMetadata]{
+					unmodifiedDirectory: newUnmodifiedDirectoryFromContents(
+						model_core.Nested(sourceTree, sourceTree.Message.GetRootDirectory()),
+					),
+				}),
 			},
-			loadOptions: loadOptions,
 		},
 		util.NewNonEmptyStack(&externalDirectory),
 		path.UNIXFormat.NewParser(fileLabel.GetExternalRelativePath()),

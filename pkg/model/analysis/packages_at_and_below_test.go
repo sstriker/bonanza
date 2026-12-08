@@ -3,7 +3,6 @@ package analysis_test
 import (
 	"testing"
 
-	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/glob"
 	"bonanza.build/pkg/model/analysis"
 	model_core "bonanza.build/pkg/model/core"
@@ -49,17 +48,15 @@ func TestPackagesAtAndBelow(t *testing.T) {
 				model_parser.NewProtoObjectParser[model_core.CreatedObjectTree, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](),
 			),
 		}, true)
-		e.EXPECT().GetRepoValue(
-			eqKey((&model_analysis_pb.Repo_KeyBuilder{}).SetCanonicalRepo("main+")),
-		).Return(testMessageBuilderView[model_analysis_pb.Repo_ValueView](newMessage(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.Repo_ValueBuilder {
-			return (&model_analysis_pb.Repo_ValueBuilder{}).
-				SetRootDirectoryReference((&model_filesystem_pb.DirectoryReferenceBuilder{}).
-					SetReference(attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
-						return testDirectoryMarshaler(plainDirectory(
-							directoryNode("foo", packageDirectory(fooChildren...)),
-						))
-					})).Build()).Build())
-		})))
+		e.EXPECT().GetSourceTreeValue(
+			eqKey((&model_analysis_pb.SourceTree_KeyBuilder{}).SetPath("main+")),
+		).Return(newBuilderView[model_analysis_pb.SourceTree_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.SourceTree_ValueBuilder {
+			return setTestMessages(&model_analysis_pb.SourceTree_ValueBuilder{}, plainDirectory(
+				directoryNode("main+", plainDirectory(
+					directoryNode("foo", packageDirectory(fooChildren...)),
+				)),
+			), (*model_analysis_pb.SourceTree_ValueBuilder).SetRootDirectory)
+		}))
 
 		var pattern []byte
 		if includes != nil {

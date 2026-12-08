@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 
+	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/evaluation"
-	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
-	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
-	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 
@@ -18,95 +16,30 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// reposFilePropertiesResolver resolves the properties of a file
-// contained in a repo. All repos are placed in a fictive root
-// directory, which allows symbolic links with targets of shape
-// "../${repo}/${file}" to resolve properly.
-type reposFilePropertiesResolver[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
-	context          context.Context
-	directoryReaders *DirectoryReaders[TReference]
-	environment      FilePropertiesEnvironment[TReference, TMetadata]
-
-	currentRepo *model_filesystem.DirectoryComponentWalker[TReference]
-}
-
-var _ path.ComponentWalker = (*reposFilePropertiesResolver[object.LocalReference, model_core.ReferenceMetadata])(nil)
-
-func (r *reposFilePropertiesResolver[TReference, TMetadata]) handleRepoOnUp() (path.ComponentWalker, error) {
-	r.currentRepo = nil
-	return r, nil
-}
-
-func (r *reposFilePropertiesResolver[TReference, TMetadata]) setCurrentRepo(name string) error {
-	repoValue := r.environment.GetRepoValue((&model_analysis_pb.Repo_KeyBuilder{}).
-		SetCanonicalRepo(name))
-	if !repoValue.IsSet() {
-		return evaluation.ErrMissingDependency
-	}
-
-	r.currentRepo = model_filesystem.NewDirectoryComponentWalker[TReference](
-		r.context,
-		r.directoryReaders.DirectoryEntries,
-		r.handleRepoOnUp,
-		model_core.Nested(repoValue, repoValue.Message.GetRootDirectoryReference()),
-		nil,
-	)
-	return nil
-}
-
-func (r *reposFilePropertiesResolver[TReference, TMetadata]) OnDirectory(name path.Component) (path.GotDirectoryOrSymlink, error) {
-	if r.currentRepo != nil {
-		return r.currentRepo.OnDirectory(name)
-	}
-	if err := r.setCurrentRepo(name.String()); err != nil {
-		return nil, err
-	}
-	return path.GotDirectory{
-		Child:        r.currentRepo,
-		IsReversible: true,
-	}, nil
-}
-
-func (r *reposFilePropertiesResolver[TReference, TMetadata]) OnTerminal(name path.Component) (*path.GotSymlink, error) {
-	return path.OnTerminalViaOnDirectory(r, name)
-}
-
-func (r *reposFilePropertiesResolver[TReference, TMetadata]) OnUp() (path.ComponentWalker, error) {
-	if r.currentRepo != nil {
-		return r.currentRepo.OnUp()
-	}
-	return nil, errors.New("path escapes repositories directory")
-}
-
-func (r *reposFilePropertiesResolver[TReference, TMetadata]) getCurrentFileProperties() (model_core.Message[model_filesystem_pb.FilePropertiesView, TReference], error) {
-	if r.currentRepo == nil {
-		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, errors.New("path resolves to a location outside any repo")
-	}
-	fileProperties := r.currentRepo.GetCurrentFileProperties()
-	if !fileProperties.IsSet() {
-		return model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, errors.New("path resolves to a directory, while a file was expected")
-	}
-	return fileProperties, nil
-}
-
 func (baseComputer[TReference, TMetadata]) ComputeFilePropertiesValue(ctx context.Context, key model_analysis_pb.FileProperties_KeyView, e FilePropertiesEnvironment[TReference, TMetadata]) (PatchedFilePropertiesValue[TMetadata], error) {
+	canonicalRepo, err := label.NewCanonicalRepo(key.GetCanonicalRepo())
+	if err != nil {
+		return PatchedFilePropertiesValue[TMetadata]{}, fmt.Errorf("invalid canonical repo: %w", err)
+	}
+
 	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
-	if !gotDirectoryReaders {
+	sourceTree := e.GetSourceTreeValue((&model_analysis_pb.SourceTree_KeyBuilder{}).
+		SetPath(canonicalRepo.String()))
+	if !gotDirectoryReaders || !sourceTree.IsSet() {
 		return PatchedFilePropertiesValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
-	resolver := reposFilePropertiesResolver[TReference, TMetadata]{
-		context:          ctx,
-		directoryReaders: directoryReaders,
-		environment:      e,
+	// Resolve the path of the file within the source tree of the
+	// repo, which also contains any files in other repos that
+	// symbolic links may point to.
+	filePath := canonicalRepo.String()
+	if p := key.GetPath(); p != "" {
+		filePath += "/" + p
 	}
-	if err := resolver.setCurrentRepo(key.GetCanonicalRepo()); err != nil {
-		return PatchedFilePropertiesValue[TMetadata]{}, fmt.Errorf("failed to resolve canonical repo directory: %w", err)
-	}
-
+	componentWalker := newSourceTreeComponentWalker(ctx, directoryReaders.DirectoryEntries, sourceTree)
 	if err := path.Resolve(
-		path.UNIXFormat.NewParser(key.GetPath()),
-		path.NewLoopDetectingScopeWalker(path.NewRelativeScopeWalker(resolver.currentRepo)),
+		path.UNIXFormat.NewParser(filePath),
+		path.NewLoopDetectingScopeWalker(path.NewRelativeScopeWalker(componentWalker)),
 	); err != nil {
 		if status.Code(err) == codes.NotFound {
 			return model_core.NewSimplePatchedMessage[TMetadata](
@@ -116,9 +49,9 @@ func (baseComputer[TReference, TMetadata]) ComputeFilePropertiesValue(ctx contex
 		return PatchedFilePropertiesValue[TMetadata]{}, fmt.Errorf("failed to resolve path: %w", err)
 	}
 
-	fileProperties, err := resolver.getCurrentFileProperties()
-	if err != nil {
-		return PatchedFilePropertiesValue[TMetadata]{}, err
+	fileProperties := componentWalker.GetCurrentFileProperties()
+	if !fileProperties.IsSet() {
+		return PatchedFilePropertiesValue[TMetadata]{}, errors.New("path resolves to a directory, while a file was expected")
 	}
 	patchedFileProperties := model_core.Patch(e, fileProperties)
 	return model_core.NewPatchedMessage(
