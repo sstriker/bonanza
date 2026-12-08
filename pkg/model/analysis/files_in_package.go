@@ -171,7 +171,7 @@ func (c *filesInPackageCopier[TReference, TMetadata]) copyDirectory(r *filesInPa
 				return err
 			}
 			directoryIndex++
-			r.pushDirectory(filesInPackageStackEntry[TReference, TMetadata]{
+			r.pushDirectory(name, filesInPackageStackEntry[TReference, TMetadata]{
 				source: childDirectory,
 				target: d.target.getOrCreateDirectory(name),
 			})

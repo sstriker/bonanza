@@ -1830,22 +1830,28 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) relativizeSymlinks(
 		return evaluation.ErrMissingDependency
 	}
 
-	dStack := util.NewNonEmptyStack(mrc.inputRootDirectory)
+	// Resolve symlink targets within the input root. Absolute
+	// paths are resolved relative to the input root if they reside
+	// below the stable input root path. Symlinks are not resolved
+	// any further than needed: if the target of a symlink is
+	// another symlink, it is left pointing to that symlink.
+	r := newChangeTrackingDirectoryResolver(mrc.directoryLoadOptions, mrc.inputRootDirectory)
+	r.allowAbsolutePaths = true
+	r.noFollowTerminal = true
 	var dPath *path.Trace
 	for _, component := range mrc.subdirectoryComponents {
-		var ok bool
-		d, ok := dStack.Peek().directories[component]
+		d, ok := r.getCurrentDirectory().directories[component]
 		if !ok {
 			return nil
 		}
-		dStack.Push(d)
+		r.pushDirectory(component, d)
 		dPath = dPath.Append(component)
 	}
 
 	// Capture all files on the repo platform in parallel, by only
 	// reporting missing dependencies at the very end.
 	missingDependencies := false
-	if err := mrc.relativizeSymlinksRecursively(dStack, dPath, maximumEscapementLevels, &missingDependencies); err != nil {
+	if err := mrc.relativizeSymlinksRecursively(r, dPath, maximumEscapementLevels, &missingDependencies); err != nil {
 		return err
 	}
 	if missingDependencies {
@@ -1854,8 +1860,8 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) relativizeSymlinks(
 	return nil
 }
 
-func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) relativizeSymlinksRecursively(dStack util.NonEmptyStack[*changeTrackingDirectory[TReference, TMetadata]], dPath *path.Trace, maximumEscapementLevels uint32, missingDependencies *bool) error {
-	d := dStack.Peek()
+func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) relativizeSymlinksRecursively(r *symlinkFollowingResolver[*changeTrackingDirectory[TReference, TMetadata], *changeTrackingFile[TReference, TMetadata]], dPath *path.Trace, maximumEscapementLevels uint32, missingDependencies *bool) error {
+	d := r.getCurrentDirectory()
 	if d.maximumSymlinkEscapementLevelsAtMost(maximumEscapementLevels) {
 		// This directory is guaranteed to not contain any symlinks
 		// that escape beyond the maximum number of permitted levels.
@@ -1877,20 +1883,16 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) relativizeSymlinksR
 
 		// Target of this symlink is absolute or has too many ".."
 		// components.
-		r := changeTrackingDirectoryNormalizingPathResolver[TReference, TMetadata]{
-			loadOptions: mrc.directoryLoadOptions,
-			directories: dStack.Copy(),
-			components:  append([]path.Component(nil), dPath.ToForwardPath().ToList()...),
-		}
-		normalizedPath, scopeWalker := path.EmptyBuilder.Join(mrc.virtualRootScopeWalkerFactory.New(&r))
-		if err := path.Resolve(target, scopeWalker); err != nil {
+		rTarget := r.clone()
+		normalizedPath, scopeWalker := path.EmptyBuilder.Join(mrc.virtualRootScopeWalkerFactory.New(rTarget))
+		if err := path.Resolve(target, path.NewLoopDetectingScopeWalker(scopeWalker)); err != nil {
 			return fmt.Errorf("failed to resolve symlink %#v: %w", dPath.Append(name).GetUNIXString(), err)
 		}
-		if r.gotScope {
+		if rTarget.isInRoot() {
 			// Symlink points to a file that resides inside
 			// the input root. Rewrite the target to be of
 			// shape "../../a/b/c".
-			newTarget := path.NewForwardPath(r.components...).RelativeToReversible(dPath.ToForwardPath())
+			newTarget := rTarget.getRealPath().RelativeToReversible(dPath.ToForwardPath())
 			if newTarget.GetUp() > int(maximumEscapementLevels) {
 				return fmt.Errorf("symlink %#v resolves to a path outside the repo", dPath.Append(name).GetUNIXString())
 			}
@@ -1947,12 +1949,11 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) relativizeSymlinksR
 	}
 
 	for name, dChild := range d.directories {
-		dStack.Push(dChild)
-		if err := mrc.relativizeSymlinksRecursively(dStack, dPath.Append(name), maximumEscapementLevels+1, missingDependencies); err != nil {
+		r.pushDirectory(name, dChild)
+		err := mrc.relativizeSymlinksRecursively(r, dPath.Append(name), maximumEscapementLevels+1, missingDependencies)
+		r.popDirectory()
+		if err != nil {
 			return err
-		}
-		if _, ok := dStack.PopSingle(); !ok {
-			panic("should have popped previously pushed directory")
 		}
 	}
 	return nil

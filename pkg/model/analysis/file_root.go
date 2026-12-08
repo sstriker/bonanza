@@ -253,7 +253,7 @@ func (c *fileAndDependenciesCopier[TReference, TMetadata]) scanDirectoryDependen
 	}
 
 	for name, targetChild := range d.target.directories {
-		r.pushDirectory(fileAndDependenciesCopierDirectory[TReference, TMetadata]{
+		r.pushDirectory(name, fileAndDependenciesCopierDirectory[TReference, TMetadata]{
 			source: d.source.directories[name],
 			target: targetChild,
 		})

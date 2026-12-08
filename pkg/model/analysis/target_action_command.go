@@ -123,7 +123,7 @@ func (r *filesUnderDirectoryReporter[TReference, TMetadata]) yieldFilesUnderCurr
 				return false, fmt.Errorf("contents of directory %#v are missing", childTrace.GetUNIXString())
 			}
 
-			r.resolver.pushDirectory(childDirectory)
+			r.resolver.pushDirectory(name, childDirectory)
 			if shouldContinue, err := r.yieldFilesUnderCurrentDirectory(childTrace); !shouldContinue {
 				return shouldContinue, err
 			}

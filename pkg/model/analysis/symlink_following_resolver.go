@@ -14,7 +14,6 @@ import (
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
-	"github.com/buildbarn/bb-storage/pkg/util"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -72,7 +71,16 @@ type symlinkFollowingResolverBackend[TDirectory, TFile any] interface {
 	lookupNode(directory TDirectory, name path.Component) (symlinkFollowingResolverNode[TDirectory, TFile], bool, error)
 }
 
-// symlinkFollowingResolver is an implementation of path.ComponentWalker
+// symlinkFollowingResolverDirectory is an entry in the stack of
+// directories maintained by symlinkFollowingResolver.
+type symlinkFollowingResolverDirectory[TDirectory any] struct {
+	// The name of the directory within its parent. Not set for the
+	// root directory.
+	name      path.Component
+	directory TDirectory
+}
+
+// symlinkFollowingResolver is an implementation of path.ScopeWalker
 // that resolves paths within a directory hierarchy, following any
 // symbolic links that are encountered along the way. Resolution is
 // confined to the directory hierarchy: paths that resolve to locations
@@ -81,15 +89,31 @@ type symlinkFollowingResolverBackend[TDirectory, TFile any] interface {
 // Upon successful resolution, the resolver either refers to a file or
 // a directory. The stack of directories that were traversed to reach
 // this location is retained, so that resolution can be continued (e.g.,
-// for resolving the targets of symbolic links contained in it).
+// for resolving the targets of symbolic links contained in it), and so
+// that the real path of the location can be obtained.
 type symlinkFollowingResolver[TDirectory, TFile any] struct {
 	backend symlinkFollowingResolverBackend[TDirectory, TFile]
-	stack   util.NonEmptyStack[TDirectory]
-	file    TFile
-	gotFile bool
+
+	// If set, absolute paths are resolved relative to the root
+	// directory. If not set, they cause resolution to fail.
+	allowAbsolutePaths bool
+
+	// If set, symbolic links in the final component of the path
+	// are not followed, and the final component is not looked up
+	// at all. This is similar to how lstat() works, except that
+	// the final component is also permitted to not exist.
+	noFollowTerminal bool
+
+	// Mutable fields.
+	stack         []symlinkFollowingResolverDirectory[TDirectory]
+	terminalName  *path.Component
+	trailingSlash bool
+	file          TFile
+	gotFile       bool
+	inRoot        bool
 }
 
-var _ path.ComponentWalker = (*symlinkFollowingResolver[any, any])(nil)
+var _ path.ScopeWalker = (*symlinkFollowingResolver[any, any])(nil)
 
 // newSymlinkFollowingResolver creates a symlinkFollowingResolver that
 // starts resolution in a given directory, which is also the root
@@ -97,7 +121,9 @@ var _ path.ComponentWalker = (*symlinkFollowingResolver[any, any])(nil)
 func newSymlinkFollowingResolver[TDirectory, TFile any](backend symlinkFollowingResolverBackend[TDirectory, TFile], rootDirectory TDirectory) *symlinkFollowingResolver[TDirectory, TFile] {
 	return &symlinkFollowingResolver[TDirectory, TFile]{
 		backend: backend,
-		stack:   util.NewNonEmptyStack(rootDirectory),
+		stack: []symlinkFollowingResolverDirectory[TDirectory]{{
+			directory: rootDirectory,
+		}},
 	}
 }
 
@@ -111,8 +137,10 @@ func (r *symlinkFollowingResolver[TDirectory, TFile]) resolve(p path.Parser) err
 // the current directory, without affecting the original resolver.
 func (r *symlinkFollowingResolver[TDirectory, TFile]) clone() *symlinkFollowingResolver[TDirectory, TFile] {
 	return &symlinkFollowingResolver[TDirectory, TFile]{
-		backend: r.backend,
-		stack:   r.stack.Copy(),
+		backend:            r.backend,
+		allowAbsolutePaths: r.allowAbsolutePaths,
+		noFollowTerminal:   r.noFollowTerminal,
+		stack:              append([]symlinkFollowingResolverDirectory[TDirectory](nil), r.stack...),
 	}
 }
 
@@ -120,20 +148,56 @@ func (r *symlinkFollowingResolver[TDirectory, TFile]) clone() *symlinkFollowingR
 // refers. If the path refers to a file, the directory containing the
 // file is returned.
 func (r *symlinkFollowingResolver[TDirectory, TFile]) getCurrentDirectory() TDirectory {
-	return r.stack.Peek()
+	return r.stack[len(r.stack)-1].directory
+}
+
+// getRealPath returns the path to which the resolved path refers,
+// relative to the root directory, with all symbolic links expanded. The
+// resulting path has a trailing slash if resolution did not end with a
+// filename (e.g., "a/b/" or "a/b/..").
+func (r *symlinkFollowingResolver[TDirectory, TFile]) getRealPath() path.ForwardPath {
+	components := make([]path.Component, 0, len(r.stack))
+	for _, d := range r.stack[1:] {
+		components = append(components, d.name)
+	}
+	if r.terminalName != nil {
+		components = append(components, *r.terminalName)
+	}
+	p := path.NewForwardPath(components...)
+	if r.trailingSlash {
+		// Joining without resolving anything yields a path
+		// having a trailing slash.
+		pWithTrailingSlash, _ := p.Join(path.VoidComponentWalker)
+		return *pWithTrailingSlash
+	}
+	return p
+}
+
+// isInRoot returns true if resolution of an absolute or relative path
+// was started, and no symbolic links were followed afterwards that
+// caused resolution to leave the root directory. This can be used in
+// combination with path.VirtualRootScopeWalkerFactory to determine
+// whether a path resolves to a location inside the directory
+// hierarchy.
+func (r *symlinkFollowingResolver[TDirectory, TFile]) isInRoot() bool {
+	return r.inRoot
 }
 
 // pushDirectory descends into a child of the current directory. This
 // can be used to perform a manual traversal of the directory hierarchy.
-func (r *symlinkFollowingResolver[TDirectory, TFile]) pushDirectory(d TDirectory) {
-	r.stack.Push(d)
+func (r *symlinkFollowingResolver[TDirectory, TFile]) pushDirectory(name path.Component, d TDirectory) {
+	r.stack = append(r.stack, symlinkFollowingResolverDirectory[TDirectory]{
+		name:      name,
+		directory: d,
+	})
 }
 
 // popDirectory undoes a call to pushDirectory().
 func (r *symlinkFollowingResolver[TDirectory, TFile]) popDirectory() {
-	if _, ok := r.stack.PopSingle(); !ok {
+	if len(r.stack) == 1 {
 		panic("attempted to pop the root directory")
 	}
+	r.stack = r.stack[:len(r.stack)-1]
 }
 
 // getFile returns the file to which the resolved path refers. If the
@@ -142,8 +206,30 @@ func (r *symlinkFollowingResolver[TDirectory, TFile]) getFile() (TFile, bool) {
 	return r.file, r.gotFile
 }
 
+func (r *symlinkFollowingResolver[TDirectory, TFile]) OnAbsolute() (path.ComponentWalker, error) {
+	if !r.allowAbsolutePaths {
+		return path.NewRelativeScopeWalker(r).OnAbsolute()
+	}
+	r.stack = r.stack[:1]
+	r.inRoot = true
+	return r, nil
+}
+
+func (r *symlinkFollowingResolver[TDirectory, TFile]) OnRelative() (path.ComponentWalker, error) {
+	r.inRoot = true
+	return r, nil
+}
+
+func (r *symlinkFollowingResolver[TDirectory, TFile]) OnDriveLetter(driveLetter rune) (path.ComponentWalker, error) {
+	return path.NewRelativeScopeWalker(r).OnDriveLetter(driveLetter)
+}
+
+func (r *symlinkFollowingResolver[TDirectory, TFile]) OnShare(server, share string) (path.ComponentWalker, error) {
+	return path.NewRelativeScopeWalker(r).OnShare(server, share)
+}
+
 func (r *symlinkFollowingResolver[TDirectory, TFile]) onComponent(name path.Component, isTerminal bool) (*path.GotSymlink, error) {
-	node, ok, err := r.backend.lookupNode(r.stack.Peek(), name)
+	node, ok, err := r.backend.lookupNode(r.getCurrentDirectory(), name)
 	if err != nil {
 		return nil, err
 	}
@@ -152,18 +238,23 @@ func (r *symlinkFollowingResolver[TDirectory, TFile]) onComponent(name path.Comp
 	}
 	switch node.kind {
 	case symlinkFollowingResolverNodeKindDirectory:
-		r.stack.Push(node.directory)
+		r.pushDirectory(name, node.directory)
 		return nil, nil
 	case symlinkFollowingResolverNodeKindFile:
 		if !isTerminal {
 			return nil, errSymlinkFollowingResolverNotADirectory
 		}
+		r.terminalName = &name
 		r.file = node.file
 		r.gotFile = true
 		return nil, nil
 	case symlinkFollowingResolverNodeKindSymlink:
+		// Resolution of the symbolic link's target calls into
+		// OnAbsolute() or OnRelative() if it continues within
+		// the directory hierarchy.
+		r.inRoot = false
 		return &path.GotSymlink{
-			Parent: path.NewRelativeScopeWalker(r),
+			Parent: r,
 			Target: node.symlinkTarget,
 		}, nil
 	default:
@@ -179,6 +270,7 @@ func (r *symlinkFollowingResolver[TDirectory, TFile]) OnDirectory(name path.Comp
 	if gotSymlink != nil {
 		return *gotSymlink, nil
 	}
+	r.trailingSlash = true
 	return path.GotDirectory{
 		Child:        r,
 		IsReversible: true,
@@ -186,13 +278,20 @@ func (r *symlinkFollowingResolver[TDirectory, TFile]) OnDirectory(name path.Comp
 }
 
 func (r *symlinkFollowingResolver[TDirectory, TFile]) OnTerminal(name path.Component) (*path.GotSymlink, error) {
+	r.trailingSlash = false
+	if r.noFollowTerminal {
+		r.terminalName = &name
+		return nil, nil
+	}
 	return r.onComponent(name, true)
 }
 
 func (r *symlinkFollowingResolver[TDirectory, TFile]) OnUp() (path.ComponentWalker, error) {
-	if _, ok := r.stack.PopSingle(); !ok {
+	if len(r.stack) == 1 {
 		return nil, errSymlinkFollowingResolverAboveRootDirectory
 	}
+	r.popDirectory()
+	r.trailingSlash = true
 	return r, nil
 }
 

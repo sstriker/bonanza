@@ -148,7 +148,7 @@ MatchNodes:
 			// reachable part of the NFA contains positive
 			// end states.
 			if childMatcher.WriteRune('/') {
-				dResolver.pushDirectory(child)
+				dResolver.pushDirectory(name, child)
 				err := w.walkDirectory(dResolver, childPath, &childMatcher)
 				dResolver.popDirectory()
 				if err != nil {
