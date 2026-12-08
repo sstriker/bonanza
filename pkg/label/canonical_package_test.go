@@ -82,6 +82,17 @@ func TestCanonicalPackage(t *testing.T) {
 		}
 	})
 
+	t.Run("GetExternalRelativePath", func(t *testing.T) {
+		for input, output := range map[string]string{
+			"@@com_github_buildbarn_bb_storage+":                  "com_github_buildbarn_bb_storage+",
+			"@@com_github_buildbarn_bb_storage+//cmd":             "com_github_buildbarn_bb_storage+/cmd",
+			"@@com_github_buildbarn_bb_storage+//cmd/hello_world": "com_github_buildbarn_bb_storage+/cmd/hello_world",
+		} {
+			canonicalPackage := util.Must(label.NewCanonicalPackage(input))
+			assert.Equal(t, output, canonicalPackage.GetExternalRelativePath())
+		}
+	})
+
 	t.Run("AppendLabel", func(t *testing.T) {
 		t.Run("AtRoot", func(t *testing.T) {
 			base := util.Must(label.NewCanonicalPackage("@@example+"))

@@ -1,6 +1,6 @@
 # Design: source trees and files copied from the repo platform
 
-Status: in progress. Steps 1, 3 and 4 of the [migration
+Status: in progress. Steps 1, 3, 4 and 5 of the [migration
 plan](#migration-plan) have been implemented. The motivation below
 describes the state of affairs before this work started.
 
@@ -431,14 +431,14 @@ must accept identical entries on both sides.
 ### `FilesInPackage`
 
 `FilesInPackage` (used by `Glob`) calls `getPackageDirectory()`, which
-requests the repo's contents and walks down to the package's
-directory. It should
-request `SourceTree(${repo}/${package})` instead.
+requests `SourceTree(${repo}/${package})` and walks down to the
+package's directory within the value. Its value is still just the
+package directory, with nested packages removed.
 
-Currently `Glob` follows symbolic links only within the package
+`Glob` still follows symbolic links only within the package
 directory (`globPathResolver` fails with "path escapes package root
 directory"). Bazel's `glob()` follows symbolic links to any location.
-As the value of `SourceTree` is closed, `FilesInPackage` can provide
+As the value of `SourceTree` is closed, `FilesInPackage` could provide
 this:
 
 - The value becomes a repos root directory containing the package
@@ -468,8 +468,8 @@ value, and stop at that point if the evaluator performs early cutoff.
 `PackagesAtAndBelow` also calls `getPackageDirectory()`. It scans for
 packages below a base package and does not follow symbolic links, so
 symbolic links reaching into other repos are irrelevant to it. It
-requests `SourceTree` for the base package, and ignores anything outside
-the base package's directory.
+ignores anything in the value of `SourceTree` outside the base
+package's directory.
 
 ## Migration plan
 
@@ -507,9 +507,9 @@ Each step can be landed and validated separately.
 4. *(Done.)* Let callers of `FileRoot` request `SourceTree` for source
    files, and make `FileRoot` reject files that don't have an owner.
 
-5. Migrate `FilesInPackage` to `SourceTree`, while keeping the current
-   behavior of `Glob`: `FilesInPackage` still returns just the package
-   directory, with nested packages removed.
+5. *(Done.)* Migrate `FilesInPackage` to `SourceTree`, while keeping
+   the current behavior of `Glob`: `FilesInPackage` still returns just
+   the package directory, with nested packages removed.
 
 6. Change the behavior of `Glob`: let `FilesInPackage` return a repos
    root directory, keep the `BUILD` files of nested packages instead of

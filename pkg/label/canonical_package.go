@@ -64,6 +64,19 @@ func (p CanonicalPackage) GetPackagePath() string {
 	return ""
 }
 
+// GetExternalRelativePath converts a package to a pathname string that
+// is relative to the "external/" directory containing all repos. For
+// the root package of a repo, the name of the repo is returned.
+func (p CanonicalPackage) GetExternalRelativePath() string {
+	repoAndPackage := p.value[2:]
+	if offset := strings.IndexByte(repoAndPackage, '/'); offset >= 0 {
+		// @@a//b/c -> a/b/c.
+		return repoAndPackage[:offset] + repoAndPackage[offset+1:]
+	}
+	// @@a -> a.
+	return repoAndPackage
+}
+
 func (p CanonicalPackage) concatenateApparentOrAbsolute(value string) string {
 	switch value[0] {
 	case '@':
