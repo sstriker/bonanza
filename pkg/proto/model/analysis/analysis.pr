@@ -2471,6 +2471,24 @@ message RegisteredRepoPlatformEnvironmentVariable {
   }
 }
 
+message RegisteredRepoPlatformOperatingSystem {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining operating system of registered repo platform"
+    };
+  }
+
+  message Value {
+    // The name of the architecture of the registered repo platform, as
+    // announced via repository_os.arch.
+    string arch = 1;
+
+    // The name of the operating system of the registered repo platform,
+    // as announced via repository_os.name.
+    string name = 2;
+  }
+}
+
 message RegisteredToolchain {
   message CompatibleWith {
     // List of constraints that must be satisfied by an execution platform
