@@ -1484,6 +1484,7 @@ type moduleOrRepositoryContextEnvironment[TReference object.BasicReference, TMet
 	HTTPFileContentsValueGetter[TReference]
 	RegisteredRepoPlatformValueGetter[TReference]
 	RegisteredRepoPlatformEnvironmentVariableValueGetter[TReference]
+	RegisteredRepoPlatformHostAccessValueGetter[TReference]
 	RegisteredRepoPlatformOperatingSystemValueGetter[TReference]
 	RepoPlatformHostPathValueGetter[TReference]
 	RepoValueGetter[TReference]
@@ -1497,6 +1498,12 @@ type moduleOrRepositoryContext[TReference object.BasicReference, TMetadata model
 	context                context.Context
 	environment            moduleOrRepositoryContextEnvironment[TReference, TMetadata]
 	subdirectoryComponents []path.Component
+
+	// If set, the identifier of the repository rule whose
+	// implementation function is evaluated using this context, which
+	// checkHostAccess() uses to determine whether it may access the
+	// host of the repo platform. It is empty for module extensions.
+	repositoryRuleIdentifier string
 
 	actionEncoder                      model_encoding.DeterministicBinaryEncoder
 	actionReaders                      *ActionReaders[TReference]
@@ -2109,6 +2116,9 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 	mrc.maybeGetFileReader()
 	mrc.maybeGetRepoPlatform()
 	stableInputRootPathError := mrc.maybeGetStableInputRootPath()
+	if err := mrc.checkHostAccess(); err != nil {
+		return nil, err
+	}
 	if mrc.actionEncoder == nil ||
 		mrc.directoryCreationParameters == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
@@ -2512,6 +2522,9 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doRead(thread *eval
 	mrc.maybeGetFileCreationParametersMessage()
 	mrc.maybeGetRepoPlatform()
 	stableInputRootPathError := mrc.maybeGetStableInputRootPath()
+	if err := mrc.checkHostAccess(); err != nil {
+		return nil, err
+	}
 	if mrc.actionEncoder == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
 		mrc.fileCreationParameters == nil ||
@@ -2642,6 +2655,9 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doWhich(thread *eva
 	mrc.maybeGetFileCreationParametersMessage()
 	mrc.maybeGetFileReader()
 	mrc.maybeGetRepoPlatform()
+	if err := mrc.checkHostAccess(); err != nil {
+		return nil, err
+	}
 	if mrc.actionEncoder == nil ||
 		mrc.directoryCreationParameters == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
@@ -2837,6 +2853,9 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) newHostCommandExecu
 	mrc.maybeGetFileCreationParameters()
 	mrc.maybeGetFileCreationParametersMessage()
 	mrc.maybeGetRepoPlatform()
+	if err := mrc.checkHostAccess(); err != nil {
+		return model_core.PatchedMessage[*model_analysis_pb.ExecuteRequestBuilder, TMetadata]{}, err
+	}
 	if mrc.actionEncoder == nil ||
 		mrc.directoryCreationParameters == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
@@ -3206,6 +3225,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) relativizeSymlinks(
 		environment:                   mrc.environment,
 		directoryLoadOptions:          mrc.directoryLoadOptions,
 		virtualRootScopeWalkerFactory: mrc.virtualRootScopeWalkerFactory,
+		checkHostAccess:               mrc.checkHostAccess,
 	}
 	return sr.relativizeSymlinksRecursively(dStack, dPath, maximumEscapementLevels)
 }
@@ -3720,7 +3740,7 @@ func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, can
 	// Obtain the definition of the repository rule used by the repo.
 	rootModuleValue := e.GetRootModuleValue(&model_analysis_pb.RootModule_KeyBuilder{})
 	allBuiltinsModulesNames := e.GetBuiltinsModuleNamesValue(&model_analysis_pb.BuiltinsModuleNames_KeyBuilder{})
-	repositoryRuleDefinition, err := getRepositoryRuleDefinition(e, repo.Message.GetRepositoryRuleIdentifier())
+	repositoryRuleDefinition, repositoryRuleIdentifier, err := getRepositoryRuleDefinition(e, repo.Message.GetRepositoryRuleIdentifier())
 	if err != nil {
 		return PatchedRepoValue[TMetadata]{}, err
 	}
@@ -3802,6 +3822,7 @@ func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, can
 		return PatchedRepoValue[TMetadata]{}, err
 	}
 	defer mrc.release()
+	mrc.repositoryRuleIdentifier = repositoryRuleIdentifier
 
 	// These are needed at the end to create the directory Merkle tree.
 	mrc.maybeGetDirectoryCreationParameters()

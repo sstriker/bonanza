@@ -162,6 +162,33 @@ message BuildSpecification {
     // module extensions and repository rules.
     RepoPlatform repo_platform = 10;
 
+    // Canonical Starlark identifiers of repository rules whose
+    // implementation functions may not access the host of the repo
+    // platform, meaning that they may not cause commands to be run on
+    // workers of the repo platform or files to be captured from them
+    // (e.g.,
+    // "@@bazel_tools+//tools/build_defs/repo:http.bzl%http_archive").
+    // Each identifier refers to the global to which the result of
+    // repository_rule() was assigned.
+    //
+    // These repository rules can still read repository_os, call
+    // getenv() and obtain the path at which workers of the repo
+    // platform expose input roots, meaning repo_platform needs to be
+    // set.
+    //
+    // Identifiers MUST be sorted alphabetically and MUST be unique.
+    //
+    // TODO: Results of these repository rules may still differ between
+    // repo platforms, as repository_os, getenv() and the input root
+    // path remain available. Account for this once repos can be
+    // evaluated for multiple repo platforms.
+    //
+    // TODO: Add support for module extensions and individual repos,
+    // and report identifiers that do not correspond to a repository
+    // rule that is used by the build.
+    repeated string
+        repo_platform_host_access_forbidden_repository_rule_identifiers = 19;
+
     // Encoders that should be used when creating Action and Result
     // messages that are processed and created by workers.
     repeated bonanza.model.encoding.BinaryEncoder action_encoders = 11;
@@ -2468,6 +2495,26 @@ message RegisteredRepoPlatformEnvironmentVariable {
     // This is provided on a per-variable basis, so that getenv() only
     // depends on the environment variable it reads.
     bonanza.model.command.EnvironmentVariable environment_variable = 1;
+  }
+}
+
+message RegisteredRepoPlatformHostAccess {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining whether repository rule {repositoryRuleIdentifier} may access the host of the registered repo platform"
+    };
+    // Canonical Starlark identifier of the global holding the
+    // definition of the repository rule.
+    string repository_rule_identifier = 1;
+  }
+
+  message Value {
+    // If set, the implementation function of the repository rule may
+    // not access the host of the repo platform.
+    //
+    // This is provided on a per-rule basis, so that restricting one
+    // repository rule doesn't affect repos created by others.
+    bool forbidden = 1;
   }
 }
 

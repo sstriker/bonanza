@@ -306,6 +306,11 @@ type changeTrackingDirectorySymlinksRelativizer[TReference object.BasicReference
 	environment                   RepoPlatformHostPathValueGetter[TReference]
 	directoryLoadOptions          *changeTrackingDirectoryLoadOptions[TReference]
 	virtualRootScopeWalkerFactory *path.VirtualRootScopeWalkerFactory
+
+	// If set, called before a symbolic link is replaced by a file or
+	// directory that is captured from the repo platform, so that
+	// this can be denied.
+	checkHostAccess func() error
 }
 
 func (sr *changeTrackingDirectorySymlinksRelativizer[TReference, TMetadata]) relativizeSymlinksRecursively(dStack util.NonEmptyStack[*changeTrackingDirectory[TReference, TMetadata]], dPath *path.Trace, maximumEscapementLevels uint32) error {
@@ -375,6 +380,11 @@ func (sr *changeTrackingDirectorySymlinksRelativizer[TReference, TMetadata]) rel
 				// upload this file to storage, so that
 				// we can replace the symlink with the
 				// actual contents.
+				if sr.checkHostAccess != nil {
+					if err := sr.checkHostAccess(); err != nil {
+						return fmt.Errorf("symlink %#v with target %#v: %w", dPath.Append(name).GetUNIXString(), normalizedPath.GetUNIXString(), err)
+					}
+				}
 				replacement := sr.environment.GetRepoPlatformHostPathValue(
 					(&model_analysis_pb.RepoPlatformHostPath_KeyBuilder{}).
 						SetAbsolutePath(normalizedPath.GetUNIXString()),

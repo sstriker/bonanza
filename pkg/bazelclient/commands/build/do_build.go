@@ -775,6 +775,12 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		logger.Fatal(formatted.Text("--repo_platform_exec_pkix_public_key, --repo_platform_os_arch and --repo_platform_os_name must either all be set or all be clear"))
 	}
 
+	repoHostAccessForbiddenRepositoryRuleIdentifiers, err := getRepoHostAccessForbiddenRepositoryRuleIdentifiers(commonFlags.RepoForbidHostAccess)
+	if err != nil {
+		logger.Fatal(formatted.Textf("Invalid --repo_forbid_host_access: %s", err))
+	}
+	buildSpecification.SetRepoPlatformHostAccessForbiddenRepositoryRuleIdentifiers(protorecord.BuildRepeatedString(repoHostAccessForbiddenRepositoryRuleIdentifiers...))
+
 	modules := make([]protorecord.Built[model_analysis_pb.BuildSpecification_Value_ModuleView], 0, len(moduleNames))
 	for i, moduleName := range moduleNames {
 		createdRootDirectory := createdModuleRootDirectories[i]
