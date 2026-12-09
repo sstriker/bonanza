@@ -380,6 +380,7 @@
             "HTTPFileContents",
             "ModuleDotBazelContents",
             "RegisteredRepoPlatform",
+            "RegisteredRepoPlatformEnvironmentVariable",
             "RootModule",
             "SourceTree",
             "StableInputRootPath",
@@ -578,6 +579,13 @@
          ],
          "isLookup": true
       },
+      "RegisteredRepoPlatformEnvironmentVariable": {
+         "dependsOn": [
+            "ActionEncoders",
+            "RegisteredRepoPlatform"
+         ],
+         "isLookup": true
+      },
       "RegisteredToolchains": {
          "dependsOn": [
             "AnalysisEncoders",
@@ -698,6 +706,7 @@
             "ModuleOverrideDefinition",
             "ModuleWithLocalOverrideRootDirectory",
             "RegisteredRepoPlatform",
+            "RegisteredRepoPlatformEnvironmentVariable",
             "RepoPlatformHostPath",
             "RootModule",
             "SourceTree",
