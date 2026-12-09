@@ -192,6 +192,50 @@ func TestGlob(t *testing.T) {
 		require.EqualError(t, err, "directory \"sub/loop/back\" resolves to one of its parent directories, causing infinite symbolic link expansion")
 	})
 
+	t.Run("DanglingSymlinks", func(t *testing.T) {
+		// Just like Bazel, glob() should skip symbolic links
+		// whose targets do not exist, instead of failing. This
+		// includes targets that traverse missing directories
+		// or regular files.
+		filesInPackage := func() []*model_filesystem_pb.DirectoryEntryBuilder {
+			return withDirectories(
+				newTestDirectory(emptyLeaves),
+				directoryNode("myrepo+", withDirectories(
+					newTestDirectory(emptyLeaves),
+					directoryNode("pkg", withDirectories(
+						newTestDirectory(&testLeaves{
+							Files: []*testFileNode{file("BUILD")},
+						}),
+						directoryNode("lib", newTestDirectory(&testLeaves{
+							Files: []*testFileNode{file("real.so")},
+							Symlinks: []*testSymlinkNode{
+								{Name: "dangling.so", Target: "missing.so"},
+								{Name: "missing_dir.so", Target: "../missing/dir/target.so"},
+								{Name: "through_file.so", Target: "real.so/target.so"},
+							},
+						})),
+					)),
+				)),
+			)
+		}
+
+		t.Run("Files", func(t *testing.T) {
+			value, err := compute(t, "@@myrepo+//pkg", filesInPackage(), []string{"lib/**"}, false)
+			requireMatchedPaths(t, value, err, []string{
+				"lib/real.so",
+			})
+		})
+
+		t.Run("IncludeDirectories", func(t *testing.T) {
+			value, err := compute(t, "@@myrepo+//pkg", filesInPackage(), []string{"**"}, true)
+			requireMatchedPaths(t, value, err, []string{
+				"BUILD",
+				"lib",
+				"lib/real.so",
+			})
+		})
+	})
+
 	t.Run("NonExistentPackage", func(t *testing.T) {
 		_, err := compute(t, "@@myrepo+//pkg", newTestDirectory(emptyLeaves), []string{"**"}, false)
 		require.ErrorContains(t, err, "failed to resolve package directory")

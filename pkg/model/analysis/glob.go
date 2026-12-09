@@ -178,6 +178,12 @@ MatchNodes:
 				r := dResolver.clone()
 				childPath := dPath.Append(name)
 				if err := r.resolve(path.UNIXFormat.NewParser(node.Message.GetSymlink().GetTarget())); err != nil {
+					if isDanglingSymlinkError(err) {
+						// Just like Bazel, ignore
+						// symbolic links whose
+						// targets do not exist.
+						continue MatchNodes
+					}
 					return fmt.Errorf("failed to resolve target of symbolic link %#v: %w", childPath.GetUNIXString(), err)
 				}
 

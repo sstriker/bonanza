@@ -185,8 +185,8 @@ func (c *filesInPackageCopier[TReference, TMetadata]) copyDirectory(r *filesInPa
 		case model_filesystem_pb.DirectoryLeaf_Node_Symlink_case:
 			// Copy the symbolic link, and whatever it points
 			// to. Symbolic links that cannot be resolved are
-			// left dangling. glob() reports an error if it
-			// needs to follow them.
+			// left dangling. glob() skips them, just like
+			// Bazel does.
 			target := node.Message.GetSymlink().GetTarget()
 			d.target.setSymlink(name, target)
 			rTarget := r.clone()
