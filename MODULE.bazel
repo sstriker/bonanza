@@ -42,7 +42,10 @@ git_override(
 git_override(
     module_name = "com_github_buildbarn_bb_storage",
     commit = "66f3bda08aeb0c3021b9e1fef4c30637f575b90a",
-    patches = ["//:patches/com_github_buildbarn_bb_storage/pr.diff"],
+    patches = [
+        "//:patches/com_github_buildbarn_bb_storage/pr.diff",
+        "//:patches/com_github_buildbarn_bb_storage/terminal-symlink-values.diff",
+    ],
     remote = "https://github.com/buildbarn/bb-storage.git",
 )
 

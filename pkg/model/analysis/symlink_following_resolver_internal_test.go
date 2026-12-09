@@ -94,3 +94,34 @@ func TestSymlinkFollowingResolverVirtualRoot(t *testing.T) {
 		require.Equal(t, errSymlinkFollowingResolverAboveRootDirectory, err)
 	})
 }
+
+func TestSymlinkFollowingResolverRelativePathTargets(t *testing.T) {
+	// relativizeSymlinks() stores the targets of symbolic links it
+	// rewrites as path.RelativePath. Resolving such a target must
+	// work if its final component is a symbolic link as well. The
+	// same holds for targets stored as *path.Builder.
+	builtTarget, scopeWalker := path.EmptyBuilder.Join(path.VoidScopeWalker)
+	require.NoError(t, path.Resolve(path.UNIXFormat.NewParser("to_dir"), scopeWalker))
+	newResolver := func() *symlinkFollowingResolver[*testChangeTrackingDirectory, *changeTrackingFile[model_core.CreatedObjectTree, model_core.CreatedObjectTree]] {
+		return newChangeTrackingDirectoryResolver(
+			&changeTrackingDirectoryLoadOptions[model_core.CreatedObjectTree]{
+				context: t.Context(),
+			},
+			&testChangeTrackingDirectory{
+				directories: map[path.Component]*testChangeTrackingDirectory{
+					path.MustNewComponent("dir"): {},
+				},
+				symlinks: map[path.Component]path.Parser{
+					path.MustNewComponent("rewritten"): path.NewRelativePath(0, path.NewForwardPath(path.MustNewComponent("to_dir"))),
+					path.MustNewComponent("built"):     builtTarget,
+					path.MustNewComponent("to_dir"):    path.UNIXFormat.NewParser("dir"),
+				},
+			},
+		)
+	}
+	for _, name := range []string{"rewritten", "built"} {
+		r := newResolver()
+		require.NoError(t, r.resolve(path.UNIXFormat.NewParser(name)), name)
+		require.Equal(t, "dir", r.getRealPath().GetUNIXString(), name)
+	}
+}

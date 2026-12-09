@@ -1,0 +1,20 @@
+diff --git pkg/filesystem/path/builder.go pkg/filesystem/path/builder.go
+--- pkg/filesystem/path/builder.go
++++ pkg/filesystem/path/builder.go
+@@ -446,5 +446,5 @@
+ 	if err != nil || r == nil {
+ 		return nil, nil, err
+ 	}
+-	return r, nil, nil
++	return *r, nil, nil
+ }
+diff --git pkg/filesystem/path/relative_path.go pkg/filesystem/path/relative_path.go
+--- pkg/filesystem/path/relative_path.go
++++ pkg/filesystem/path/relative_path.go
+@@ -146,5 +146,5 @@
+ 	if err != nil || r == nil {
+ 		return nil, nil, err
+ 	}
+-	return r, nil, nil
++	return *r, nil, nil
+ }
