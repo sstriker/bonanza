@@ -381,6 +381,7 @@
             "ModuleDotBazelContents",
             "RegisteredRepoPlatform",
             "RegisteredRepoPlatformEnvironmentVariable",
+            "RegisteredRepoPlatformHostAccess",
             "RegisteredRepoPlatformOperatingSystem",
             "RootModule",
             "SourceTree",
@@ -587,6 +588,12 @@
          ],
          "isLookup": true
       },
+      "RegisteredRepoPlatformHostAccess": {
+         "dependsOn": [
+            "BuildSpecification"
+         ],
+         "isLookup": true
+      },
       "RegisteredRepoPlatformOperatingSystem": {
          "dependsOn": [
             "RegisteredRepoPlatform"
@@ -714,6 +721,7 @@
             "ModuleWithLocalOverrideRootDirectory",
             "RegisteredRepoPlatform",
             "RegisteredRepoPlatformEnvironmentVariable",
+            "RegisteredRepoPlatformHostAccess",
             "RegisteredRepoPlatformOperatingSystem",
             "RepoPlatformHostPath",
             "RootModule",

@@ -195,6 +195,11 @@ var commonFlags = []flag{
 		flagType:    stringListFlagType{},
 	},
 	{
+		longName:    "repo_forbid_host_access",
+		description: "Canonical Starlark identifier of a repository rule whose implementation function may not access the host of the repo platform (e.g., \"@@bazel_tools+//tools/build_defs/repo:http.bzl%http_archive\"). This needs to be the identifier of the global to which the result of repository_rule() was assigned. Other identifiers, such as ones of globals that re-export a repository rule, currently restrict nothing. Fetching a repo fails if its repository rule attempts to run a command, look up a program, or read or inspect a path that is not part of the input root, or if it leaves a symbolic link in the repo whose target is not part of the input root. The values of --repo_platform_os_arch, --repo_platform_os_name and --repo_env remain available through repository_os and getenv(), and downloads are not affected. A repo platform still needs to be provided, as the path at which its workers expose input roots is obtained from it. This flag may be provided multiple times.",
+		flagType:    stringListFlagType{},
+	},
+	{
 		longName:    "repo_platform_exec_pkix_public_key",
 		description: "The PKIX public key of the workers that are used to execute commands as part of module extensions and repository rules, in base64 encoded form. If this argument is not provided, module extensions and repository rules cannot be evaluated.",
 		flagType:    stringFlagType{},

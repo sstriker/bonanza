@@ -951,7 +951,7 @@ func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, can
 	// Obtain the definition of the repository rule used by the repo.
 	rootModuleValue := e.GetRootModuleValue(&model_analysis_pb.RootModule_KeyBuilder{})
 	allBuiltinsModulesNames := e.GetBuiltinsModuleNamesValue(&model_analysis_pb.BuiltinsModuleNames_KeyBuilder{})
-	repositoryRuleDefinition, err := getRepositoryRuleDefinition(e, repo.Message.GetRepositoryRuleIdentifier())
+	repositoryRuleDefinition, repositoryRuleIdentifier, err := getRepositoryRuleDefinition(e, repo.Message.GetRepositoryRuleIdentifier())
 	if err != nil {
 		return PatchedSourceTreeValue[TMetadata]{}, err
 	}
@@ -1033,6 +1033,7 @@ func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, can
 		return PatchedSourceTreeValue[TMetadata]{}, err
 	}
 	defer mrc.release()
+	mrc.repositoryRuleIdentifier = repositoryRuleIdentifier
 
 	// These are needed at the end to create the directory Merkle tree.
 	mrc.maybeGetDirectoryCreationParameters()

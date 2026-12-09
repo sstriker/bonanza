@@ -677,6 +677,7 @@ type BuildSpecification_ValueBuilder struct {
 	f7    protorecord.Built[protorecord.RepeatedString]
 	f9    protorecord.Built[protorecord.RepeatedString]
 	f10   protorecord.Built[RepoPlatformView]
+	f19   protorecord.Built[protorecord.RepeatedString]
 	f11   protorecord.Built[protorecord.RepeatedMessage[encoding.BinaryEncoderView]]
 	f16   protorecord.Built[protorecord.RepeatedMessage[encoding.BinaryEncoderView]]
 	f17   protorecord.Built[protorecord.RepeatedMessage[encoding.BinaryEncoderView]]
@@ -756,6 +757,14 @@ func (b *BuildSpecification_ValueBuilder) SetBuiltinsModuleNames(value protoreco
 func (b *BuildSpecification_ValueBuilder) SetRepoPlatform(value protorecord.Built[RepoPlatformView]) *BuildSpecification_ValueBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f10 = value
+	return b
+}
+
+// SetRepoPlatformHostAccessForbiddenRepositoryRuleIdentifiers sets repeated field repo_platform_host_access_forbidden_repository_rule_identifiers. Providing an
+// unset value clears the field.
+func (b *BuildSpecification_ValueBuilder) SetRepoPlatformHostAccessForbiddenRepositoryRuleIdentifiers(value protorecord.Built[protorecord.RepeatedString]) *BuildSpecification_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f19 = value
 	return b
 }
 
@@ -947,14 +956,20 @@ func (b *BuildSpecification_ValueBuilder) ComputeSize() (uint32, protorecord.Pay
 		mask |= 0x80000
 		payloadsSize += uint64(len(b.f18))
 	}
+	if b.f19.IsSet() {
+		mask |= 0x100000
+		elementsSize, _ := b.f19.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f19.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [16]int
-	var layouts [16]protorecord.FieldLayout
+	var sizes [17]int
+	var layouts [17]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -1054,6 +1069,12 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = len(b.f18)
 		n++
 	}
+	if b.f19.IsSet() {
+		mask |= 0x100000
+		size, layout := b.f19.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -1105,6 +1126,9 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x80000 != 0 {
 		dst = append(dst, b.f18...)
+	}
+	if mask&0x100000 != 0 {
+		dst = b.f19.AppendTo(dst)
 	}
 	return dst
 }
@@ -16617,6 +16641,175 @@ func (b *RegisteredRepoPlatformEnvironmentVariable_ValueBuilder) Build() protore
 	}
 	b.state |= 0x1
 	return protorecord.BuildPayload[RegisteredRepoPlatformEnvironmentVariable_ValueView](b)
+}
+
+// RegisteredRepoPlatformHostAccessBuilder constructs message bonanza.model.analysis.RegisteredRepoPlatformHostAccess.
+type RegisteredRepoPlatformHostAccessBuilder struct {
+}
+
+var _ protorecord.PayloadBuilder = (*RegisteredRepoPlatformHostAccessBuilder)(nil)
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *RegisteredRepoPlatformHostAccessBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *RegisteredRepoPlatformHostAccessBuilder) AppendTo(dst []byte) []byte {
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *RegisteredRepoPlatformHostAccessBuilder) Build() protorecord.Built[RegisteredRepoPlatformHostAccessView] {
+	if b == nil {
+		return protorecord.Built[RegisteredRepoPlatformHostAccessView]{}
+	}
+	return protorecord.BuildPayload[RegisteredRepoPlatformHostAccessView](b)
+}
+
+// RegisteredRepoPlatformHostAccess_KeyBuilder constructs message bonanza.model.analysis.RegisteredRepoPlatformHostAccess.Key.
+type RegisteredRepoPlatformHostAccess_KeyBuilder struct {
+	f1    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*RegisteredRepoPlatformHostAccess_KeyBuilder)(nil)
+
+// SetRepositoryRuleIdentifier sets field repository_rule_identifier.
+func (b *RegisteredRepoPlatformHostAccess_KeyBuilder) SetRepositoryRuleIdentifier(value string) *RegisteredRepoPlatformHostAccess_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// GetRepositoryRuleIdentifier returns the value of field repository_rule_identifier.
+func (b *RegisteredRepoPlatformHostAccess_KeyBuilder) GetRepositoryRuleIdentifier() string {
+	return b.f1
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *RegisteredRepoPlatformHostAccess_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *RegisteredRepoPlatformHostAccess_KeyBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *RegisteredRepoPlatformHostAccess_KeyBuilder) Build() protorecord.Built[RegisteredRepoPlatformHostAccess_KeyView] {
+	if b == nil {
+		return protorecord.Built[RegisteredRepoPlatformHostAccess_KeyView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[RegisteredRepoPlatformHostAccess_KeyView](b)
+}
+
+// RegisteredRepoPlatformHostAccess_ValueBuilder constructs message bonanza.model.analysis.RegisteredRepoPlatformHostAccess.Value.
+type RegisteredRepoPlatformHostAccess_ValueBuilder struct {
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*RegisteredRepoPlatformHostAccess_ValueBuilder)(nil)
+
+// SetForbidden sets field forbidden.
+func (b *RegisteredRepoPlatformHostAccess_ValueBuilder) SetForbidden(value bool) *RegisteredRepoPlatformHostAccess_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x4
+	} else {
+		b.state &^= 0x4
+	}
+	return b
+}
+
+// GetForbidden returns the value of field forbidden.
+func (b *RegisteredRepoPlatformHostAccess_ValueBuilder) GetForbidden() bool {
+	return (b.state&0x4 != 0)
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *RegisteredRepoPlatformHostAccess_ValueBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.state&0x4 != 0 {
+		mask |= 0x4
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x4 != 0)))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *RegisteredRepoPlatformHostAccess_ValueBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.state&0x4 != 0 {
+		mask |= 0x4
+		sizes[n] = protorecord.SizeBool((b.state&0x4 != 0))
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x4 != 0))
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *RegisteredRepoPlatformHostAccess_ValueBuilder) Build() protorecord.Built[RegisteredRepoPlatformHostAccess_ValueView] {
+	if b == nil {
+		return protorecord.Built[RegisteredRepoPlatformHostAccess_ValueView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[RegisteredRepoPlatformHostAccess_ValueView](b)
 }
 
 // RegisteredRepoPlatformOperatingSystemBuilder constructs message bonanza.model.analysis.RegisteredRepoPlatformOperatingSystem.
