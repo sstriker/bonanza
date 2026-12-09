@@ -61,6 +61,7 @@ type moduleOrRepositoryContextEnvironment[TReference object.BasicReference, TMet
 	HTTPFileContentsValueGetter[TReference]
 	RegisteredRepoPlatformValueGetter[TReference]
 	RegisteredRepoPlatformEnvironmentVariableValueGetter[TReference]
+	RegisteredRepoPlatformHostAccessValueGetter[TReference]
 	RegisteredRepoPlatformOperatingSystemValueGetter[TReference]
 	SourceTreeValueGetter[TReference]
 	RootModuleValueGetter[TReference]
@@ -73,6 +74,12 @@ type moduleOrRepositoryContext[TReference object.BasicReference, TMetadata model
 	context                context.Context
 	environment            moduleOrRepositoryContextEnvironment[TReference, TMetadata]
 	subdirectoryComponents []path.Component
+
+	// If set, the identifier of the repository rule whose
+	// implementation function is evaluated using this context, which
+	// checkHostAccess() uses to determine whether it may access the
+	// host of the repo platform. It is empty for module extensions.
+	repositoryRuleIdentifier string
 
 	actionEncoder                      model_encoding.DeterministicBinaryEncoder
 	actionReaders                      *ActionReaders[TReference]
@@ -694,6 +701,9 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 	mrc.maybeGetFileReader()
 	mrc.maybeGetRepoPlatform()
 	stableInputRootPathError := mrc.maybeGetStableInputRootPath()
+	if err := mrc.checkHostAccess(); err != nil {
+		return nil, err
+	}
 	if mrc.actionEncoder == nil ||
 		mrc.directoryCreationParameters == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
@@ -1097,6 +1107,9 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doRead(thread *eval
 	mrc.maybeGetFileCreationParametersMessage()
 	mrc.maybeGetRepoPlatform()
 	stableInputRootPathError := mrc.maybeGetStableInputRootPath()
+	if err := mrc.checkHostAccess(); err != nil {
+		return nil, err
+	}
 	if mrc.actionEncoder == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
 		mrc.fileCreationParameters == nil ||
@@ -1227,6 +1240,9 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doWhich(thread *eva
 	mrc.maybeGetFileCreationParametersMessage()
 	mrc.maybeGetFileReader()
 	mrc.maybeGetRepoPlatform()
+	if err := mrc.checkHostAccess(); err != nil {
+		return nil, err
+	}
 	if mrc.actionEncoder == nil ||
 		mrc.directoryCreationParameters == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
@@ -1422,6 +1438,9 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) newHostCommandExecu
 	mrc.maybeGetFileCreationParameters()
 	mrc.maybeGetFileCreationParametersMessage()
 	mrc.maybeGetRepoPlatform()
+	if err := mrc.checkHostAccess(); err != nil {
+		return model_core.PatchedMessage[*model_analysis_pb.ExecuteRequestBuilder, TMetadata]{}, err
+	}
 	if mrc.actionEncoder == nil ||
 		mrc.directoryCreationParameters == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
@@ -1863,7 +1882,12 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) relativizeSymlinksR
 				[]string{model_starlark.ComponentStrExternal, copiedFromRepoPlatformName},
 				strings.Split(hostPath, "/")...,
 			)
-			if err := mrc.maybeAddRepoPlatformPath(hostPath); err != nil {
+			if err := mrc.checkHostAccess(); err != nil {
+				if !errors.Is(err, evaluation.ErrMissingDependency) {
+					return fmt.Errorf("symlink %#v with target %#v: %w", dPath.Append(name).GetUNIXString(), normalizedPath.GetUNIXString(), err)
+				}
+				*missingDependencies = true
+			} else if err := mrc.maybeAddRepoPlatformPath(hostPath); err != nil {
 				if !errors.Is(err, evaluation.ErrMissingDependency) {
 					return err
 				}
