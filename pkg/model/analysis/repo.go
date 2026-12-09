@@ -2422,17 +2422,11 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doGetenv(thread *ev
 		return nil, err
 	}
 
-	environmentVariableValue := mrc.environment.GetRegisteredRepoPlatformEnvironmentVariableValue(
-		(&model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_KeyBuilder{}).SetName(name),
-	)
-	if !environmentVariableValue.IsSet() {
-		return nil, evaluation.ErrMissingDependency
+	value, found, err := mrc.getRepoEnvironmentVariable(name)
+	if err != nil {
+		return nil, err
 	}
-	if environmentVariable := environmentVariableValue.Message.GetEnvironmentVariable(); environmentVariable.IsSet() {
-		value, err := model_command.ExpandStringTemplate(environmentVariable.GetValue(), mrc.getStableInputRootPathString)
-		if err != nil {
-			return nil, fmt.Errorf("environment variable %#v: %w", name, err)
-		}
+	if found {
 		return eval.String(value), nil
 	}
 	if defaultValue == nil {
