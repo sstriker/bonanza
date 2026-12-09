@@ -14,7 +14,7 @@ require (
 	github.com/bazelbuild/buildtools v0.0.0-20260904073137-eaa4d125b423
 	github.com/bluekeyes/go-gitdiff v0.9.0
 	github.com/buildbarn/bb-remote-execution v0.0.0-20261206130404-b8de922b7fe8
-	github.com/buildbarn/bb-storage v0.0.0-20261127055204-556e569cb85c
+	github.com/buildbarn/bb-storage v0.0.0-20261209120734-66f3bda08aeb
 	github.com/buildbarn/go-cdc v0.0.11
 	github.com/ericlagergren/siv v0.0.0-20220507050439-0b757b3aa5f1
 	github.com/google/uuid v1.6.0

@@ -331,7 +331,7 @@ func (sr *changeTrackingDirectorySymlinksRelativizer[TReference, TMetadata]) rel
 			r := changeTrackingDirectoryNormalizingPathResolver[TReference, TMetadata]{
 				loadOptions: sr.directoryLoadOptions,
 				directories: dStack.Copy(),
-				components:  append([]path.Component(nil), dPath.ToList()...),
+				components:  append([]path.Component(nil), dPath.ToForwardPath().ToList()...),
 			}
 			normalizedPath, scopeWalker := path.EmptyBuilder.Join(sr.virtualRootScopeWalkerFactory.New(&r))
 			if err := path.Resolve(target, scopeWalker); err != nil {
@@ -342,7 +342,7 @@ func (sr *changeTrackingDirectorySymlinksRelativizer[TReference, TMetadata]) rel
 				// inside the directory hierarchy.
 				// Rewrite the target of the symlink to
 				// be of shape "../../a/b/c".
-				directoryComponents := dPath.ToList()
+				directoryComponents := dPath.ToForwardPath().ToList()
 				targetComponents := r.components
 				matchingCount := 0
 				for matchingCount < len(directoryComponents) && matchingCount < len(targetComponents) && directoryComponents[matchingCount] == targetComponents[matchingCount] {
