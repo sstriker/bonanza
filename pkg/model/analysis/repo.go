@@ -1471,6 +1471,13 @@ func applyPatch[TReference object.BasicReference, TMetadata model_core.Reference
 
 // newRepositoryOS creates a repository_os object that can be embedded
 // into module_ctx and repository_ctx objects.
+//
+// TODO: This depends on the repo platform as a whole, causing callers
+// to be rerun if any environment variable changes, even if they only
+// access the name or architecture. Module extensions are always
+// affected, as module_ctx.os is created before the implementation is
+// called. Obtain the name, architecture and environment variables
+// separately, and only when accessed.
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) newRepositoryOS(thread *eval.Thread) (eval.Value, error) {
 	if err := mrc.maybeGetRepoEnvironmentVariables(); err != nil {
 		return nil, err
@@ -1506,6 +1513,7 @@ type moduleOrRepositoryContextEnvironment[TReference object.BasicReference, TMet
 	HTTPArchiveContentsValueGetter[TReference]
 	HTTPFileContentsValueGetter[TReference]
 	RegisteredRepoPlatformValueGetter[TReference]
+	RegisteredRepoPlatformEnvironmentVariableValueGetter[TReference]
 	RepoPlatformHostPathValueGetter[TReference]
 	RepoValueGetter[TReference]
 	RootModuleValueGetter[TReference]
@@ -2433,12 +2441,6 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doFile(thread *eval
 }
 
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doGetenv(thread *eval.Thread, b *eval.Builtin, args eval.Args) (eval.Value, error) {
-	mrc.maybeGetActionEncoder()
-	mrc.maybeGetRepoPlatform()
-	if mrc.actionReaders == nil || !mrc.repoPlatform.IsSet() {
-		return nil, evaluation.ErrMissingDependency
-	}
-
 	var name string
 	var defaultValue *string
 	if err := eval.UnpackArgs(
@@ -2449,27 +2451,14 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doGetenv(thread *ev
 		return nil, err
 	}
 
-	// TODO: Bazel only reruns module extensions and repository
-	// rules if the environment variables they read through getenv()
-	// change. We rerun all of them if any environment variable
-	// changes, as they depend on the repo platform as a whole.
-	environmentVariable, err := btree.Find(
-		mrc.context,
-		mrc.actionReaders.CommandEnvironmentVariableList,
-		model_core.Nested(mrc.repoPlatform, mrc.repoPlatform.Message.GetRepoPlatform().GetEnvironmentVariables()),
-		model_command.EnvironmentVariableListSummarizer,
-		func(leaf model_command_pb.EnvironmentVariableView) int {
-			return strings.Compare(name, leaf.GetName())
-		},
-		func(firstName string) int {
-			return strings.Compare(name, firstName)
-		},
+	environmentVariableValue := mrc.environment.GetRegisteredRepoPlatformEnvironmentVariableValue(
+		(&model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_KeyBuilder{}).SetName(name),
 	)
-	if err != nil {
-		return nil, err
+	if !environmentVariableValue.IsSet() {
+		return nil, evaluation.ErrMissingDependency
 	}
-	if environmentVariable.IsSet() {
-		value, err := model_command.ExpandStringTemplate(environmentVariable.Message.GetValue(), mrc.getStableInputRootPathString)
+	if environmentVariable := environmentVariableValue.Message.GetEnvironmentVariable(); environmentVariable.IsSet() {
+		value, err := model_command.ExpandStringTemplate(environmentVariable.GetValue(), mrc.getStableInputRootPathString)
 		if err != nil {
 			return nil, fmt.Errorf("environment variable %#v: %w", name, err)
 		}

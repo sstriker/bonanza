@@ -16644,6 +16644,176 @@ func (b *RegisteredRepoPlatform_ValueBuilder) Build() protorecord.Built[Register
 	return protorecord.BuildPayload[RegisteredRepoPlatform_ValueView](b)
 }
 
+// RegisteredRepoPlatformEnvironmentVariableBuilder constructs message bonanza.model.analysis.RegisteredRepoPlatformEnvironmentVariable.
+type RegisteredRepoPlatformEnvironmentVariableBuilder struct {
+}
+
+var _ protorecord.PayloadBuilder = (*RegisteredRepoPlatformEnvironmentVariableBuilder)(nil)
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *RegisteredRepoPlatformEnvironmentVariableBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *RegisteredRepoPlatformEnvironmentVariableBuilder) AppendTo(dst []byte) []byte {
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *RegisteredRepoPlatformEnvironmentVariableBuilder) Build() protorecord.Built[RegisteredRepoPlatformEnvironmentVariableView] {
+	if b == nil {
+		return protorecord.Built[RegisteredRepoPlatformEnvironmentVariableView]{}
+	}
+	return protorecord.BuildPayload[RegisteredRepoPlatformEnvironmentVariableView](b)
+}
+
+// RegisteredRepoPlatformEnvironmentVariable_KeyBuilder constructs message bonanza.model.analysis.RegisteredRepoPlatformEnvironmentVariable.Key.
+type RegisteredRepoPlatformEnvironmentVariable_KeyBuilder struct {
+	f1    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*RegisteredRepoPlatformEnvironmentVariable_KeyBuilder)(nil)
+
+// SetName sets field name.
+func (b *RegisteredRepoPlatformEnvironmentVariable_KeyBuilder) SetName(value string) *RegisteredRepoPlatformEnvironmentVariable_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// GetName returns the value of field name.
+func (b *RegisteredRepoPlatformEnvironmentVariable_KeyBuilder) GetName() string {
+	return b.f1
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *RegisteredRepoPlatformEnvironmentVariable_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *RegisteredRepoPlatformEnvironmentVariable_KeyBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *RegisteredRepoPlatformEnvironmentVariable_KeyBuilder) Build() protorecord.Built[RegisteredRepoPlatformEnvironmentVariable_KeyView] {
+	if b == nil {
+		return protorecord.Built[RegisteredRepoPlatformEnvironmentVariable_KeyView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[RegisteredRepoPlatformEnvironmentVariable_KeyView](b)
+}
+
+// RegisteredRepoPlatformEnvironmentVariable_ValueBuilder constructs message bonanza.model.analysis.RegisteredRepoPlatformEnvironmentVariable.Value.
+type RegisteredRepoPlatformEnvironmentVariable_ValueBuilder struct {
+	f1    protorecord.Built[command.EnvironmentVariableView]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*RegisteredRepoPlatformEnvironmentVariable_ValueBuilder)(nil)
+
+// SetEnvironmentVariable sets field environment_variable. Providing an unset value clears the field.
+func (b *RegisteredRepoPlatformEnvironmentVariable_ValueBuilder) SetEnvironmentVariable(value protorecord.Built[command.EnvironmentVariableView]) *RegisteredRepoPlatformEnvironmentVariable_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// HasEnvironmentVariable returns whether field environment_variable is set.
+func (b *RegisteredRepoPlatformEnvironmentVariable_ValueBuilder) HasEnvironmentVariable() bool {
+	return b.f1.IsSet()
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *RegisteredRepoPlatformEnvironmentVariable_ValueBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *RegisteredRepoPlatformEnvironmentVariable_ValueBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *RegisteredRepoPlatformEnvironmentVariable_ValueBuilder) Build() protorecord.Built[RegisteredRepoPlatformEnvironmentVariable_ValueView] {
+	if b == nil {
+		return protorecord.Built[RegisteredRepoPlatformEnvironmentVariable_ValueView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[RegisteredRepoPlatformEnvironmentVariable_ValueView](b)
+}
+
 // RegisteredToolchainBuilder constructs message bonanza.model.analysis.RegisteredToolchain.
 type RegisteredToolchainBuilder struct {
 	f1    protorecord.Built[RegisteredToolchain_CompatibleWithView]
