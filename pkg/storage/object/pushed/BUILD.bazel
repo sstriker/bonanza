@@ -1,0 +1,23 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "pushed",
+    srcs = ["cache.go"],
+    importpath = "bonanza.build/pkg/storage/object/pushed",
+    visibility = ["//visibility:public"],
+    deps = ["//pkg/storage/object"],
+)
+
+go_test(
+    name = "pushed_test",
+    srcs = ["cache_test.go"],
+    deps = [
+        ":pushed",
+        "//pkg/proto/storage/object",
+        "//pkg/storage/object",
+        "@com_github_buildbarn_bb_storage//pkg/util",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
+    ],
+)

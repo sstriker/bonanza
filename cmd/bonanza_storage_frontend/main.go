@@ -153,7 +153,7 @@ func serve[TLease any](
 			)
 			tag_pb.RegisterResolverServer(
 				s,
-				tag.NewResolverServer(tagResolver, nil),
+				tag.NewResolverServer(tagResolver, nil, objectDownloader),
 			)
 
 			// Services for uploading DAGs.

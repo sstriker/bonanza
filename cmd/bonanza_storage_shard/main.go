@@ -227,6 +227,7 @@ func main() {
 					tag.NewResolverServer(
 						tagStore,
 						clusterWatermark,
+						/* objectDownloader = */ nil,
 					),
 				)
 				tag_pb.RegisterUpdaterServer(

@@ -29,6 +29,7 @@ import (
 	object_existenceprecondition "bonanza.build/pkg/storage/object/existenceprecondition"
 	object_grpc "bonanza.build/pkg/storage/object/grpc"
 	object_local "bonanza.build/pkg/storage/object/local"
+	object_pushed "bonanza.build/pkg/storage/object/pushed"
 	object_readcaching "bonanza.build/pkg/storage/object/readcaching"
 	tag_grpc "bonanza.build/pkg/storage/tag/grpc"
 
@@ -81,6 +82,20 @@ func main() {
 				objectDownloader,
 				localObjectStore,
 			)
+		}
+
+		tagResolverClient := tag_pb.NewResolverClient(storageGRPCClient)
+		tagResolver := tag_grpc.NewResolver(
+			tagResolverClient,
+			/* leaseValidationContextSource = */ nil,
+		)
+		if c := configuration.GetResolveTagsWithObjectContents(); c != nil {
+			// Objects sent along with resolved tags are held
+			// in a cache, which is consulted before
+			// downloading objects from storage.
+			pushedObjectsCache := object_pushed.NewCache(int(c.GetMaximumPushedObjectsCount()))
+			objectDownloader = object_pushed.NewDownloader(objectDownloader, pushedObjectsCache)
+			tagResolver = tag_grpc.NewResolverWithObjectContents(tagResolverClient, pushedObjectsCache.Put)
 		}
 
 		parsedObjectPool, err := model_parser.NewParsedObjectPoolFromConfiguration(configuration.GetParsedObjectPool())
@@ -177,10 +192,7 @@ func main() {
 						dag_pb.NewUploaderClient(storageGRPCClient),
 						object.NewLimit(bufferedObjectsLimit),
 						configuration.GetBufferedObjectsCacheReplacementPolicy(),
-						tag_grpc.NewResolver(
-							tag_pb.NewResolverClient(storageGRPCClient),
-							/* leaseValidationContextSource = */ nil,
-						),
+						tagResolver,
 						cacheTagSignaturePrivateKey,
 						configuration.GetUploadConcurrency(),
 						cacheLookupResultIndirectionMaximumAge.AsDuration(),

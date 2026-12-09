@@ -375,6 +375,7 @@ type ResolveTagRequest struct {
 	xxx_hidden_Key                    *Key                           `protobuf:"bytes,2,opt,name=key"`
 	xxx_hidden_MinimumTimestamp       *timestamppb.Timestamp         `protobuf:"bytes,3,opt,name=minimum_timestamp,json=minimumTimestamp"`
 	xxx_hidden_LeaseValidationContext *object.LeaseValidationContext `protobuf:"bytes,4,opt,name=lease_validation_context,json=leaseValidationContext"`
+	xxx_hidden_IncludeObjectContents  bool                           `protobuf:"varint,5,opt,name=include_object_contents,json=includeObjectContents"`
 	unknownFields                     protoimpl.UnknownFields
 	sizeCache                         protoimpl.SizeCache
 }
@@ -432,6 +433,13 @@ func (x *ResolveTagRequest) GetLeaseValidationContext() *object.LeaseValidationC
 	return nil
 }
 
+func (x *ResolveTagRequest) GetIncludeObjectContents() bool {
+	if x != nil {
+		return x.xxx_hidden_IncludeObjectContents
+	}
+	return false
+}
+
 func (x *ResolveTagRequest) SetNamespace(v *object.Namespace) {
 	x.xxx_hidden_Namespace = v
 }
@@ -446,6 +454,10 @@ func (x *ResolveTagRequest) SetMinimumTimestamp(v *timestamppb.Timestamp) {
 
 func (x *ResolveTagRequest) SetLeaseValidationContext(v *object.LeaseValidationContext) {
 	x.xxx_hidden_LeaseValidationContext = v
+}
+
+func (x *ResolveTagRequest) SetIncludeObjectContents(v bool) {
+	x.xxx_hidden_IncludeObjectContents = v
 }
 
 func (x *ResolveTagRequest) HasNamespace() bool {
@@ -499,6 +511,7 @@ type ResolveTagRequest_builder struct {
 	Key                    *Key
 	MinimumTimestamp       *timestamppb.Timestamp
 	LeaseValidationContext *object.LeaseValidationContext
+	IncludeObjectContents  bool
 }
 
 func (b0 ResolveTagRequest_builder) Build() *ResolveTagRequest {
@@ -509,15 +522,17 @@ func (b0 ResolveTagRequest_builder) Build() *ResolveTagRequest {
 	x.xxx_hidden_Key = b.Key
 	x.xxx_hidden_MinimumTimestamp = b.MinimumTimestamp
 	x.xxx_hidden_LeaseValidationContext = b.LeaseValidationContext
+	x.xxx_hidden_IncludeObjectContents = b.IncludeObjectContents
 	return m0
 }
 
 type ResolveTagResponse struct {
-	state                  protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_SignedValue *SignedValue           `protobuf:"bytes,1,opt,name=signed_value,json=signedValue"`
-	xxx_hidden_Complete    bool                   `protobuf:"varint,2,opt,name=complete"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	state                     protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_SignedValue    *SignedValue           `protobuf:"bytes,1,opt,name=signed_value,json=signedValue"`
+	xxx_hidden_Complete       bool                   `protobuf:"varint,2,opt,name=complete"`
+	xxx_hidden_ObjectContents []byte                 `protobuf:"bytes,3,opt,name=object_contents,json=objectContents"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *ResolveTagResponse) Reset() {
@@ -559,12 +574,26 @@ func (x *ResolveTagResponse) GetComplete() bool {
 	return false
 }
 
+func (x *ResolveTagResponse) GetObjectContents() []byte {
+	if x != nil {
+		return x.xxx_hidden_ObjectContents
+	}
+	return nil
+}
+
 func (x *ResolveTagResponse) SetSignedValue(v *SignedValue) {
 	x.xxx_hidden_SignedValue = v
 }
 
 func (x *ResolveTagResponse) SetComplete(v bool) {
 	x.xxx_hidden_Complete = v
+}
+
+func (x *ResolveTagResponse) SetObjectContents(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_ObjectContents = v
 }
 
 func (x *ResolveTagResponse) HasSignedValue() bool {
@@ -581,8 +610,9 @@ func (x *ResolveTagResponse) ClearSignedValue() {
 type ResolveTagResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	SignedValue *SignedValue
-	Complete    bool
+	SignedValue    *SignedValue
+	Complete       bool
+	ObjectContents []byte
 }
 
 func (b0 ResolveTagResponse_builder) Build() *ResolveTagResponse {
@@ -591,6 +621,7 @@ func (b0 ResolveTagResponse_builder) Build() *ResolveTagResponse {
 	_, _ = b, x
 	x.xxx_hidden_SignedValue = b.SignedValue
 	x.xxx_hidden_Complete = b.Complete
+	x.xxx_hidden_ObjectContents = b.ObjectContents
 	return m0
 }
 
@@ -771,15 +802,17 @@ const file_bonanza_build_pkg_proto_storage_tag_tag_proto_rawDesc = "" +
 	"\x11ValueSigningInput\x12X\n" +
 	"\x10reference_format\x18\x01 \x01(\x0e2-.bonanza.storage.object.ReferenceFormat.ValueR\x0freferenceFormat\x12\x19\n" +
 	"\bkey_hash\x18\x02 \x01(\fR\akeyHash\x120\n" +
-	"\x05value\x18\x03 \x01(\v2\x1a.bonanza.storage.tag.ValueR\x05value\"\xb3\x02\n" +
+	"\x05value\x18\x03 \x01(\v2\x1a.bonanza.storage.tag.ValueR\x05value\"\xeb\x02\n" +
 	"\x11ResolveTagRequest\x12?\n" +
 	"\tnamespace\x18\x01 \x01(\v2!.bonanza.storage.object.NamespaceR\tnamespace\x12*\n" +
 	"\x03key\x18\x02 \x01(\v2\x18.bonanza.storage.tag.KeyR\x03key\x12G\n" +
 	"\x11minimum_timestamp\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x10minimumTimestamp\x12h\n" +
-	"\x18lease_validation_context\x18\x04 \x01(\v2..bonanza.storage.object.LeaseValidationContextR\x16leaseValidationContext\"u\n" +
+	"\x18lease_validation_context\x18\x04 \x01(\v2..bonanza.storage.object.LeaseValidationContextR\x16leaseValidationContext\x126\n" +
+	"\x17include_object_contents\x18\x05 \x01(\bR\x15includeObjectContents\"\x9e\x01\n" +
 	"\x12ResolveTagResponse\x12C\n" +
 	"\fsigned_value\x18\x01 \x01(\v2 .bonanza.storage.tag.SignedValueR\vsignedValue\x12\x1a\n" +
-	"\bcomplete\x18\x02 \x01(\bR\bcomplete\"\xc4\x02\n" +
+	"\bcomplete\x18\x02 \x01(\bR\bcomplete\x12'\n" +
+	"\x0fobject_contents\x18\x03 \x01(\fR\x0eobjectContents\"\xc4\x02\n" +
 	"\x10UpdateTagRequest\x12?\n" +
 	"\tnamespace\x18\x01 \x01(\v2!.bonanza.storage.object.NamespaceR\tnamespace\x12*\n" +
 	"\x03key\x18\x02 \x01(\v2\x18.bonanza.storage.tag.KeyR\x03key\x12C\n" +

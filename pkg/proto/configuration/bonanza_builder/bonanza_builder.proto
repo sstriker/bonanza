@@ -147,4 +147,20 @@ message ApplicationConfiguration {
   // rejected, ensuring that this process only reads and writes
   // encrypted objects on behalf of clients.
   bool permit_unencrypted_binary_encoders = 24;
+
+  // If set, request the contents of the object referenced by a cache
+  // tag along with resolving the tag, as opposed to downloading it
+  // separately afterwards. This saves a round trip for every cache hit.
+  //
+  // Storage must support ResolveTagRequest.include_object_contents.
+  ResolveTagsWithObjectContents resolve_tags_with_object_contents = 26;
+
+  message ResolveTagsWithObjectContents {
+    // The maximum number of objects received this way that are held
+    // in memory until they are read. If more objects are received,
+    // the oldest are discarded, and downloaded separately if needed.
+    //
+    // Recommended value: 10000
+    uint32 maximum_pushed_objects_count = 1;
+  }
 }

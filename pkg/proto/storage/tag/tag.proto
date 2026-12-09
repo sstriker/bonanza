@@ -120,6 +120,13 @@ message ResolveTagRequest {
   // Storage shards reject requests that leave it unset, while storage
   // frontends reject requests that set it.
   bonanza.storage.object.LeaseValidationContext lease_validation_context = 4;
+
+  // If set, and the tag refers to a complete graph, also return the
+  // contents of the object referenced by the tag. Clients that resolve
+  // a tag almost always read that object next, so this saves a
+  // round trip. Storage frontends honor this option; storage shards
+  // may ignore it.
+  bool include_object_contents = 5;
 }
 
 message ResolveTagResponse {
@@ -130,6 +137,12 @@ message ResolveTagResponse {
   // to the reference is valid. This implies that any transitively
   // referenced object is known to be present.
   bool complete = 2;
+
+  // If include_object_contents was set and the tag refers to a
+  // complete graph, the contents of the object referenced by the tag.
+  // The server may leave this field unset, even if requested, in which
+  // case the client needs to download the object separately.
+  bytes object_contents = 3;
 }
 
 message UpdateTagRequest {

@@ -16,6 +16,7 @@ import (
 type resolverServer struct {
 	resolver         Resolver[object.Namespace]
 	clusterWatermark *object.Watermark
+	objectDownloader object.Downloader[object.GlobalReference]
 }
 
 // NewResolverServer creates a gRPC server that is capable of resolving
@@ -28,10 +29,17 @@ type resolverServer struct {
 // requests indicate that the storage frontend is misconfigured to
 // forward requests to another storage frontend, instead of storage
 // shards.
-func NewResolverServer(resolver Resolver[object.Namespace], clusterWatermark *object.Watermark) tag_pb.ResolverServer {
+//
+// If objectDownloader is provided, requests that set
+// include_object_contents receive the contents of the object referenced
+// by the tag, if the tag refers to a complete graph. Storage frontends
+// provide it; storage shards leave it unset, as tags and the objects
+// they reference are typically stored on different shards.
+func NewResolverServer(resolver Resolver[object.Namespace], clusterWatermark *object.Watermark, objectDownloader object.Downloader[object.GlobalReference]) tag_pb.ResolverServer {
 	return &resolverServer{
 		resolver:         resolver,
 		clusterWatermark: clusterWatermark,
+		objectDownloader: objectDownloader,
 	}
 }
 
@@ -68,8 +76,21 @@ func (s *resolverServer) ResolveTag(ctx context.Context, request *tag_pb.Resolve
 	if err != nil {
 		return nil, err
 	}
+	var objectContents []byte
+	if complete && request.GetIncludeObjectContents() && s.objectDownloader != nil {
+		// Attaching the object's contents is merely an
+		// optimization. If downloading fails, let the client
+		// download the object itself.
+		if contents, err := s.objectDownloader.DownloadObject(ctx, object.GlobalReference{
+			InstanceName:   namespace.InstanceName,
+			LocalReference: signedValue.Value.Reference,
+		}); err == nil {
+			objectContents = contents.GetFullData()
+		}
+	}
 	return tag_pb.ResolveTagResponse_builder{
-		SignedValue: signedValue.ToProto(),
-		Complete:    complete,
+		SignedValue:    signedValue.ToProto(),
+		Complete:       complete,
+		ObjectContents: objectContents,
 	}.Build(), nil
 }

@@ -18,7 +18,13 @@ import (
 type resolver struct {
 	client                       tag_pb.ResolverClient
 	leaseValidationContextSource object.LeaseValidationContextSource
+	objectContentsSink           ObjectContentsSink
 }
+
+// ObjectContentsSink is called by resolvers created through
+// NewResolverWithObjectContents() to provide the contents of objects
+// that the server returned along with the tags referring to them.
+type ObjectContentsSink func(reference object.GlobalReference, contents *object.Contents)
 
 // NewResolver creates a tag resolver that forwards all requests to
 // resolve tags to a remote server using gRPC.
@@ -34,6 +40,18 @@ func NewResolver(client tag_pb.ResolverClient, leaseValidationContextSource obje
 	}
 }
 
+// NewResolverWithObjectContents creates a tag resolver that forwards
+// requests to a storage frontend using gRPC, similar to NewResolver().
+// In addition, it requests the contents of the objects referenced by
+// tags that refer to complete graphs. These are provided to sink, so
+// that the client does not need to download them separately.
+func NewResolverWithObjectContents(client tag_pb.ResolverClient, sink ObjectContentsSink) tag.Resolver[object.Namespace] {
+	return &resolver{
+		client:             client,
+		objectContentsSink: sink,
+	}
+}
+
 func (d *resolver) ResolveTag(ctx context.Context, namespace object.Namespace, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, bool, error) {
 	keyMessage, err := key.ToProto()
 	if err != nil {
@@ -46,9 +64,10 @@ func (d *resolver) ResolveTag(ctx context.Context, namespace object.Namespace, k
 	}
 
 	request := tag_pb.ResolveTagRequest_builder{
-		Namespace:        namespace.ToProto(),
-		Key:              keyMessage,
-		MinimumTimestamp: minimumTimestampMessage,
+		Namespace:             namespace.ToProto(),
+		Key:                   keyMessage,
+		MinimumTimestamp:      minimumTimestampMessage,
+		IncludeObjectContents: d.objectContentsSink != nil,
 	}.Build()
 	response, err := object.CallWithLeaseValidationContext(
 		ctx,
@@ -67,6 +86,17 @@ func (d *resolver) ResolveTag(ctx context.Context, namespace object.Namespace, k
 	if err != nil {
 		var badSignedValue tag.SignedValue
 		return badSignedValue, false, util.StatusWrapWithCode(err, codes.Internal, "Received invalid signed value from server")
+	}
+	if data := response.GetObjectContents(); len(data) > 0 && d.objectContentsSink != nil && response.GetComplete() {
+		// Validate the contents against the reference contained
+		// in the tag. Invalid contents are discarded, causing the
+		// object to be downloaded separately.
+		if contents, err := object.NewContentsFromFullData(signedValue.Value.Reference, data); err == nil {
+			d.objectContentsSink(object.GlobalReference{
+				InstanceName:   namespace.InstanceName,
+				LocalReference: signedValue.Value.Reference,
+			}, contents)
+		}
 	}
 	return signedValue, response.GetComplete(), nil
 }

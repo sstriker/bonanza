@@ -79,6 +79,9 @@ local statePath = std.extVar('STATE_PATH');
   remoteEvaluationConcurrency: 100,
   uploadConcurrency: std.extVar('NCPU'),
   objectStoreConcurrency: std.extVar('NCPU'),
+  resolveTagsWithObjectContents: {
+    maximumPushedObjectsCount: 10000,
+  },
   cacheLookupResultIndirectionMaximumAge: '86400s',
   cacheTagSignaturePrivateKey: |||
     -----BEGIN PRIVATE KEY-----
