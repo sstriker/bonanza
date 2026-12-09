@@ -1,6 +1,9 @@
 package evaluation
 
 import (
+	"fmt"
+	"os"
+	"log"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -1223,6 +1226,16 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesCompu
 		panic("key does not have any hoisted variable dependencies")
 	}
 
+	if len(value.Message) > 1<<20 {
+		// Gate-local diagnostic: name keys whose values approach the
+		// maximum object size.
+		if key, err := ks.keyMessageFetcher.getAny(context.Background(), rc); err == nil {
+			_ = os.WriteFile(fmt.Sprintf("/tmp/claude-0/s/202318017199/scratchpad/selfhost/large_value_%s.bin", key.Message.GetType().String()), value.Message, 0o644)
+			log.Printf("LARGE VALUE: key type %s, value %d bytes, %d direct variable dependencies, key %s", key.Message.GetType().String(), len(value.Message), len(directVariableDependencies), key.Message.Raw())
+		} else {
+			log.Printf("LARGE VALUE: value %d bytes, key fetch failed: %s", len(value.Message), err)
+		}
+	}
 	return &variableDependenciesComputedValueState[TReference, TMetadata]{
 		variableDependencyValueState: variableDependencyValueState[TReference, TMetadata]{
 			dependenciesHashRecordReference: rc.computeDependenciesHashRecordReference(ks.keyReference, value),
