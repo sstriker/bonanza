@@ -2435,6 +2435,27 @@ message RegisteredRepoPlatform {
   }
 }
 
+message RegisteredRepoPlatformEnvironmentVariable {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining environment variable {name} of registered repo platform"
+    };
+    // The name of the environment variable.
+    string name = 1;
+  }
+
+  message Value {
+    // The environment variable of the registered repo platform having
+    // the provided name, which is equal to the name in the key. If not
+    // set, the repo platform has no environment variable with this
+    // name.
+    //
+    // This is provided on a per-variable basis, so that getenv() only
+    // depends on the environment variable it reads.
+    bonanza.model.command.EnvironmentVariable environment_variable = 1;
+  }
+}
+
 message RegisteredToolchain {
   message CompatibleWith {
     // List of constraints that must be satisfied by an execution platform
