@@ -2,6 +2,7 @@ package pushed_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	object_pb "bonanza.build/pkg/proto/storage/object"
@@ -40,7 +41,7 @@ func TestCache(t *testing.T) {
 		// Pushed objects are returned once, after which the
 		// base downloader is used.
 		base := &countingDownloader{}
-		cache := pushed.NewCache(10)
+		cache := pushed.NewCache(10, 1024)
 		downloader := pushed.NewDownloader(base, cache)
 		reference, contents := newTestContents(t, "Hello")
 		cache.Put(reference, contents)
@@ -58,7 +59,7 @@ func TestCache(t *testing.T) {
 	t.Run("Eviction", func(t *testing.T) {
 		// If the cache is full, the oldest entry is discarded.
 		base := &countingDownloader{}
-		cache := pushed.NewCache(2)
+		cache := pushed.NewCache(2, 1024)
 		downloader := pushed.NewDownloader(base, cache)
 		r1, c1 := newTestContents(t, "One")
 		r2, c2 := newTestContents(t, "Two")
@@ -76,5 +77,72 @@ func TestCache(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, c3, got)
 		require.Equal(t, 1, base.calls)
+	})
+
+	t.Run("SizeLimit", func(t *testing.T) {
+		// Objects are also discarded once their total size
+		// exceeds the limit. Objects larger than the limit are
+		// not cached at all.
+		base := &countingDownloader{}
+		cache := pushed.NewCache(10, 7)
+		downloader := pushed.NewDownloader(base, cache)
+		r1, c1 := newTestContents(t, "One")
+		r2, c2 := newTestContents(t, "Two")
+		r3, c3 := newTestContents(t, "Three")
+		r4, c4 := newTestContents(t, "TooLargeToCache")
+		cache.Put(r1, c1)
+		cache.Put(r2, c2)
+		cache.Put(r3, c3)
+		cache.Put(r4, c4)
+
+		_, err := downloader.DownloadObject(ctx, r1)
+		require.Equal(t, codes.NotFound, status.Code(err))
+		_, err = downloader.DownloadObject(ctx, r2)
+		require.Equal(t, codes.NotFound, status.Code(err))
+		got, err := downloader.DownloadObject(ctx, r3)
+		require.NoError(t, err)
+		require.Equal(t, c3, got)
+		_, err = downloader.DownloadObject(ctx, r4)
+		require.Equal(t, codes.NotFound, status.Code(err))
+		require.Equal(t, 3, base.calls)
+	})
+
+	t.Run("PutAfterRead", func(t *testing.T) {
+		// An object that is pushed again after being read must
+		// not be discarded on behalf of its earlier copy.
+		base := &countingDownloader{}
+		cache := pushed.NewCache(2, 1024)
+		downloader := pushed.NewDownloader(base, cache)
+		r1, c1 := newTestContents(t, "One")
+		r2, c2 := newTestContents(t, "Two")
+		cache.Put(r1, c1)
+		_, err := downloader.DownloadObject(ctx, r1)
+		require.NoError(t, err)
+		cache.Put(r2, c2)
+		cache.Put(r1, c1)
+
+		got, err := downloader.DownloadObject(ctx, r1)
+		require.NoError(t, err)
+		require.Equal(t, c1, got)
+		got, err = downloader.DownloadObject(ctx, r2)
+		require.NoError(t, err)
+		require.Equal(t, c2, got)
+		require.Equal(t, 0, base.calls)
+	})
+
+	t.Run("ManyReads", func(t *testing.T) {
+		// Reading every object right after it is pushed must
+		// not cause the cache to grow.
+		base := &countingDownloader{}
+		cache := pushed.NewCache(2, 1024)
+		downloader := pushed.NewDownloader(base, cache)
+		for i := range 1000 {
+			r, c := newTestContents(t, fmt.Sprintf("Object %d", i))
+			cache.Put(r, c)
+			got, err := downloader.DownloadObject(ctx, r)
+			require.NoError(t, err)
+			require.Equal(t, c, got)
+		}
+		require.Equal(t, 0, base.calls)
 	})
 }

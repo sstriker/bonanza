@@ -502,10 +502,11 @@ func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
 }
 
 type ApplicationConfiguration_ResolveTagsWithObjectContents struct {
-	state                                protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_MaximumPushedObjectsCount uint32                 `protobuf:"varint,1,opt,name=maximum_pushed_objects_count,json=maximumPushedObjectsCount"`
-	unknownFields                        protoimpl.UnknownFields
-	sizeCache                            protoimpl.SizeCache
+	state                                    protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_MaximumPushedObjectsCount     uint32                 `protobuf:"varint,1,opt,name=maximum_pushed_objects_count,json=maximumPushedObjectsCount"`
+	xxx_hidden_MaximumPushedObjectsSizeBytes uint64                 `protobuf:"varint,2,opt,name=maximum_pushed_objects_size_bytes,json=maximumPushedObjectsSizeBytes"`
+	unknownFields                            protoimpl.UnknownFields
+	sizeCache                                protoimpl.SizeCache
 }
 
 func (x *ApplicationConfiguration_ResolveTagsWithObjectContents) Reset() {
@@ -540,14 +541,26 @@ func (x *ApplicationConfiguration_ResolveTagsWithObjectContents) GetMaximumPushe
 	return 0
 }
 
+func (x *ApplicationConfiguration_ResolveTagsWithObjectContents) GetMaximumPushedObjectsSizeBytes() uint64 {
+	if x != nil {
+		return x.xxx_hidden_MaximumPushedObjectsSizeBytes
+	}
+	return 0
+}
+
 func (x *ApplicationConfiguration_ResolveTagsWithObjectContents) SetMaximumPushedObjectsCount(v uint32) {
 	x.xxx_hidden_MaximumPushedObjectsCount = v
+}
+
+func (x *ApplicationConfiguration_ResolveTagsWithObjectContents) SetMaximumPushedObjectsSizeBytes(v uint64) {
+	x.xxx_hidden_MaximumPushedObjectsSizeBytes = v
 }
 
 type ApplicationConfiguration_ResolveTagsWithObjectContents_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	MaximumPushedObjectsCount uint32
+	MaximumPushedObjectsCount     uint32
+	MaximumPushedObjectsSizeBytes uint64
 }
 
 func (b0 ApplicationConfiguration_ResolveTagsWithObjectContents_builder) Build() *ApplicationConfiguration_ResolveTagsWithObjectContents {
@@ -555,6 +568,7 @@ func (b0 ApplicationConfiguration_ResolveTagsWithObjectContents_builder) Build()
 	b, x := &b0, m0
 	_, _ = b, x
 	x.xxx_hidden_MaximumPushedObjectsCount = b.MaximumPushedObjectsCount
+	x.xxx_hidden_MaximumPushedObjectsSizeBytes = b.MaximumPushedObjectsSizeBytes
 	return m0
 }
 
@@ -562,7 +576,7 @@ var File_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_p
 
 const file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_rawDesc = "" +
 	"\n" +
-	"Kbonanza.build/pkg/proto/configuration/bonanza_builder/bonanza_builder.proto\x12%bonanza.configuration.bonanza_builder\x1a?bonanza.build/pkg/proto/configuration/model/parser/parser.proto\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1a\\github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/filesystem.proto\x1aOgithub.com/buildbarn/bb-storage/pkg/proto/configuration/eviction/eviction.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/x509/x509.proto\x1a\x1egoogle/protobuf/duration.proto\"\xb4\x11\n" +
+	"Kbonanza.build/pkg/proto/configuration/bonanza_builder/bonanza_builder.proto\x12%bonanza.configuration.bonanza_builder\x1a?bonanza.build/pkg/proto/configuration/model/parser/parser.proto\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1a\\github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/filesystem.proto\x1aOgithub.com/buildbarn/bb-storage/pkg/proto/configuration/eviction/eviction.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/x509/x509.proto\x1a\x1egoogle/protobuf/duration.proto\"\xff\x11\n" +
 	"\x18ApplicationConfiguration\x12E\n" +
 	"\x06global\x18\x01 \x01(\v2-.buildbarn.configuration.global.ConfigurationR\x06global\x12a\n" +
 	"\x13storage_grpc_client\x18\x03 \x01(\v21.buildbarn.configuration.grpc.ClientConfigurationR\x11storageGrpcClient\x12V\n" +
@@ -589,9 +603,10 @@ const file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder
 	"!resolve_tags_with_object_contents\x18\x1a \x01(\v2].bonanza.configuration.bonanza_builder.ApplicationConfiguration.ResolveTagsWithObjectContentsR\x1dresolveTagsWithObjectContents\x1a;\n" +
 	"\rWorkerIdEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a`\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a\xaa\x01\n" +
 	"\x1dResolveTagsWithObjectContents\x12?\n" +
-	"\x1cmaximum_pushed_objects_count\x18\x01 \x01(\rR\x19maximumPushedObjectsCountB<Z5bonanza.build/pkg/proto/configuration/bonanza_builder\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"\x1cmaximum_pushed_objects_count\x18\x01 \x01(\rR\x19maximumPushedObjectsCount\x12H\n" +
+	"!maximum_pushed_objects_size_bytes\x18\x02 \x01(\x04R\x1dmaximumPushedObjectsSizeBytesB<Z5bonanza.build/pkg/proto/configuration/bonanza_builder\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_goTypes = []any{

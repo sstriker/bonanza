@@ -162,5 +162,13 @@ message ApplicationConfiguration {
     //
     // Recommended value: 10000
     uint32 maximum_pushed_objects_count = 1;
+
+    // The maximum total size of the objects held in memory. Objects
+    // are discarded in the same way once this size is exceeded, and
+    // objects larger than this size are not held at all. If unset,
+    // no objects are held.
+    //
+    // Recommended value: 64 MiB
+    uint64 maximum_pushed_objects_size_bytes = 2;
   }
 }

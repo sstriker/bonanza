@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 
 	"bonanza.build/pkg/crypto"
@@ -69,6 +70,26 @@ func main() {
 				object_pb.NewDownloaderClient(storageGRPCClient),
 			),
 		)
+
+		tagResolverClient := tag_pb.NewResolverClient(storageGRPCClient)
+		tagResolver := tag_grpc.NewResolver(
+			tagResolverClient,
+			/* leaseValidationContextSource = */ nil,
+		)
+		if c := configuration.GetResolveTagsWithObjectContents(); c != nil {
+			// Objects sent along with resolved tags are held
+			// in a cache, which is consulted before
+			// downloading objects from storage. It is placed
+			// below the local object store, so that the
+			// local object store also caches these objects.
+			pushedObjectsCache := object_pushed.NewCache(
+				int(c.GetMaximumPushedObjectsCount()),
+				int(min(c.GetMaximumPushedObjectsSizeBytes(), math.MaxInt)),
+			)
+			objectDownloader = object_pushed.NewDownloader(objectDownloader, pushedObjectsCache)
+			tagResolver = tag_grpc.NewResolverWithObjectContents(tagResolverClient, pushedObjectsCache.Put)
+		}
+
 		if localObjectStoreConfiguration := configuration.GetLocalObjectStore(); localObjectStoreConfiguration != nil {
 			localObjectStore, err := object_local.NewStoreFromConfiguration(
 				dependenciesGroup,
@@ -82,20 +103,6 @@ func main() {
 				objectDownloader,
 				localObjectStore,
 			)
-		}
-
-		tagResolverClient := tag_pb.NewResolverClient(storageGRPCClient)
-		tagResolver := tag_grpc.NewResolver(
-			tagResolverClient,
-			/* leaseValidationContextSource = */ nil,
-		)
-		if c := configuration.GetResolveTagsWithObjectContents(); c != nil {
-			// Objects sent along with resolved tags are held
-			// in a cache, which is consulted before
-			// downloading objects from storage.
-			pushedObjectsCache := object_pushed.NewCache(int(c.GetMaximumPushedObjectsCount()))
-			objectDownloader = object_pushed.NewDownloader(objectDownloader, pushedObjectsCache)
-			tagResolver = tag_grpc.NewResolverWithObjectContents(tagResolverClient, pushedObjectsCache.Put)
 		}
 
 		parsedObjectPool, err := model_parser.NewParsedObjectPoolFromConfiguration(configuration.GetParsedObjectPool())

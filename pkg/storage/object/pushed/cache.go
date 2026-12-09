@@ -10,55 +10,106 @@ import (
 	"bonanza.build/pkg/storage/object"
 )
 
+type cacheEntry struct {
+	contents *object.Contents
+	sequence uint64
+}
+
+type queuedReference struct {
+	reference object.GlobalReference
+	sequence  uint64
+}
+
 // Cache of object contents that were pushed by a server. Entries are
 // removed as soon as they are read, as clients typically read the
-// object once and cache the parsed result elsewhere. If the cache is
-// full, the oldest entry is discarded.
+// object once and cache the parsed result elsewhere. The cache is
+// bounded both in the number of objects and in their total size. If
+// either limit is exceeded, the oldest entries are discarded.
 type Cache struct {
-	lock         sync.Mutex
-	entries      map[object.GlobalReference]*object.Contents
-	order        []object.GlobalReference
-	next         int
-	maximumCount int
+	lock             sync.Mutex
+	entries          map[object.GlobalReference]cacheEntry
+	queue            []queuedReference
+	nextSequence     uint64
+	totalSizeBytes   int
+	maximumCount     int
+	maximumSizeBytes int
 }
 
 // NewCache creates a cache that holds the contents of up to
-// maximumCount objects.
-func NewCache(maximumCount int) *Cache {
+// maximumCount objects, whose total size does not exceed
+// maximumSizeBytes.
+func NewCache(maximumCount, maximumSizeBytes int) *Cache {
 	return &Cache{
-		entries:      make(map[object.GlobalReference]*object.Contents, maximumCount),
-		order:        make([]object.GlobalReference, 0, maximumCount),
-		maximumCount: maximumCount,
+		entries:          map[object.GlobalReference]cacheEntry{},
+		maximumCount:     maximumCount,
+		maximumSizeBytes: maximumSizeBytes,
 	}
 }
 
-// Put the contents of an object into the cache.
+// Put the contents of an object into the cache. Objects that are larger
+// than the maximum size of the cache are ignored.
 func (c *Cache) Put(reference object.GlobalReference, contents *object.Contents) {
+	sizeBytes := len(contents.GetFullData())
+	if c.maximumCount <= 0 || sizeBytes > c.maximumSizeBytes {
+		return
+	}
+
 	c.lock.Lock()
 	defer c.lock.Unlock()
 	if _, ok := c.entries[reference]; ok {
 		return
 	}
-	if len(c.order) < c.maximumCount {
-		c.order = append(c.order, reference)
-	} else {
-		// Overwrite the oldest entry. It may already have been
-		// removed by a read, in which case this is a no-op.
-		delete(c.entries, c.order[c.next])
-		c.order[c.next] = reference
-		c.next = (c.next + 1) % c.maximumCount
+	c.nextSequence++
+	c.entries[reference] = cacheEntry{
+		contents: contents,
+		sequence: c.nextSequence,
 	}
-	c.entries[reference] = contents
+	c.queue = append(c.queue, queuedReference{
+		reference: reference,
+		sequence:  c.nextSequence,
+	})
+	c.totalSizeBytes += sizeBytes
+
+	// Discard the oldest entries until the cache is within bounds.
+	// The queue may contain entries that were already removed by
+	// reads, or that were replaced by a more recent Put() of the
+	// same object. Those are skipped.
+	for len(c.entries) > c.maximumCount || c.totalSizeBytes > c.maximumSizeBytes {
+		oldest := c.queue[0]
+		c.queue = c.queue[1:]
+		if entry, ok := c.entries[oldest.reference]; ok && entry.sequence == oldest.sequence {
+			c.removeLocked(oldest.reference, entry)
+		}
+	}
+
+	// Entries removed by reads leave stale elements in the queue.
+	// Compact it once it holds considerably more elements than the
+	// cache, so that its size remains proportional to the cache's.
+	if len(c.queue) > 2*len(c.entries)+16 {
+		queue := make([]queuedReference, 0, len(c.entries))
+		for _, q := range c.queue {
+			if entry, ok := c.entries[q.reference]; ok && entry.sequence == q.sequence {
+				queue = append(queue, q)
+			}
+		}
+		c.queue = queue
+	}
+}
+
+func (c *Cache) removeLocked(reference object.GlobalReference, entry cacheEntry) {
+	delete(c.entries, reference)
+	c.totalSizeBytes -= len(entry.contents.GetFullData())
 }
 
 func (c *Cache) take(reference object.GlobalReference) (*object.Contents, bool) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
-	contents, ok := c.entries[reference]
-	if ok {
-		delete(c.entries, reference)
+	entry, ok := c.entries[reference]
+	if !ok {
+		return nil, false
 	}
-	return contents, ok
+	c.removeLocked(reference, entry)
+	return entry.contents, true
 }
 
 type downloader struct {
