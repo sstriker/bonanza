@@ -8,6 +8,7 @@ import (
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/core/btree"
 	"bonanza.build/pkg/model/evaluation"
 	model_starlark "bonanza.build/pkg/model/starlark"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
@@ -44,11 +45,12 @@ func getTargetPlatformInfoProvider[TReference object.BasicReference, TMetadata m
 }
 
 func (*baseComputer[TReference, TMetadata]) ComputeCompatibleToolchainsForTypeValue(ctx context.Context, key model_core.Message[model_analysis_pb.CompatibleToolchainsForType_KeyView, TReference], e CompatibleToolchainsForTypeEnvironment[TReference, TMetadata]) (PatchedCompatibleToolchainsForTypeValue[TMetadata], error) {
+	analysisReaders, gotAnalysisReaders := getAnalysisReaders(e)
 	valueReaders, gotValueReaders := getStarlarkValueReaders(e)
 
 	registeredToolchains := e.GetRegisteredToolchainsForTypeValue((&model_analysis_pb.RegisteredToolchainsForType_KeyBuilder{}).
 		SetToolchainType(key.Message.GetToolchainType()))
-	if !registeredToolchains.IsSet() || !gotValueReaders {
+	if !registeredToolchains.IsSet() || !gotAnalysisReaders || !gotValueReaders {
 		return PatchedCompatibleToolchainsForTypeValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
@@ -68,17 +70,22 @@ func (*baseComputer[TReference, TMetadata]) ComputeCompatibleToolchainsForTypeVa
 	}
 
 	missingDependencies := false
-	allToolchains := registeredToolchains.Message.GetToolchains()
 	patcher := model_core.NewReferencePatcher[TMetadata]()
 	var compatibleToolchains []protorecord.Built[model_analysis_pb.RegisteredToolchainView]
+	var errIter error
 FindCompatibleToolchains:
-	for toolchain := range allToolchains.Values() {
-		if compatibleWith := toolchain.GetCompatibleWith(); compatibleWith.IsSet() && !constraintsAreCompatible(slices.Values(constraints), compatibleWith.GetTarget().Values()) {
+	for toolchain := range btree.AllLeaves(
+		ctx,
+		analysisReaders.RegisteredToolchain,
+		model_core.Nested(registeredToolchains, registeredToolchains.Message.GetToolchains()),
+		&errIter,
+	) {
+		if compatibleWith := toolchain.Message.GetCompatibleWith(); compatibleWith.IsSet() && !constraintsAreCompatible(slices.Values(constraints), compatibleWith.GetTarget().Values()) {
 			// Missing incompatible constraint value.
 			continue FindCompatibleToolchains
 		}
 
-		for targetSetting := range toolchain.GetTargetSettings().Values() {
+		for targetSetting := range toolchain.Message.GetTargetSettings().Values() {
 			targetSettingLabel, err := label.NewCanonicalLabel(targetSetting)
 			if err != nil {
 				return PatchedCompatibleToolchainsForTypeValue[TMetadata]{}, fmt.Errorf("invalid target setting label %#v: %w", targetSettingLabel, err)
@@ -102,7 +109,10 @@ FindCompatibleToolchains:
 				continue FindCompatibleToolchains
 			}
 		}
-		compatibleToolchains = append(compatibleToolchains, model_core.Patch(e, model_core.Nested(registeredToolchains, toolchain)).Merge(patcher))
+		compatibleToolchains = append(compatibleToolchains, model_core.Patch(e, toolchain).Merge(patcher))
+	}
+	if errIter != nil {
+		return PatchedCompatibleToolchainsForTypeValue[TMetadata]{}, errIter
 	}
 	if missingDependencies {
 		return PatchedCompatibleToolchainsForTypeValue[TMetadata]{}, evaluation.ErrMissingDependency
@@ -114,3 +124,7 @@ FindCompatibleToolchains:
 		patcher,
 	), nil
 }
+
+// CompatibleToolchainsForTypeEnvironmentForTesting is used to generate
+// mocks for testing ComputeCompatibleToolchainsForTypeValue().
+type CompatibleToolchainsForTypeEnvironmentForTesting CompatibleToolchainsForTypeEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

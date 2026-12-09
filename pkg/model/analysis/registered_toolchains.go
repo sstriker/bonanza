@@ -9,8 +9,10 @@ import (
 
 	"bonanza.build/pkg/dotbazel"
 	"bonanza.build/pkg/encoding/protorecord"
+	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/core/btree"
 	"bonanza.build/pkg/model/evaluation"
 	model_starlark "bonanza.build/pkg/model/starlark"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
@@ -308,13 +310,13 @@ func (registeredToolchainExtractingModuleDotBazelHandler[TReference, TMetadata])
 }
 
 func (c *baseComputer[TReference, TMetadata]) ComputeRegisteredToolchainsValue(ctx context.Context, key model_analysis_pb.RegisteredToolchains_KeyView, e RegisteredToolchainsEnvironment[TReference, TMetadata]) (PatchedRegisteredToolchainsValue[TMetadata], error) {
-	analysisReaders, gotAnalysisReaders := getAnalysisReaders(e)
+	analysisEncoders, gotAnalysisEncoders := getAnalysisEncoders(e)
 	valueReaders, gotValueReaders := getStarlarkValueReaders(e)
 
 	registeredToolchainsByType := map[string][]*model_analysis_pb.RegisteredToolchainBuilder{}
 	missingDependencies := false
 
-	if !gotAnalysisReaders || !gotValueReaders {
+	if !gotAnalysisEncoders || !gotValueReaders {
 		return PatchedRegisteredToolchainsValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 	if err := c.visitModuleDotBazelFilesBreadthFirst(ctx, e, func(moduleInstance label.ModuleInstance, ignoreDevDependencies bool) dotbazel.ChildHandler {
@@ -323,7 +325,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRegisteredToolchainsValue(c
 			computer:                   c,
 			environment:                e,
 			valueReaders:               valueReaders,
-			analysisReaders:            analysisReaders,
+			analysisReaders:            &analysisEncoders.Readers,
 			labelResolver:              newLabelResolver(e),
 			moduleInstance:             moduleInstance,
 			ignoreDevDependencies:      ignoreDevDependencies,
@@ -336,15 +338,82 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRegisteredToolchainsValue(c
 	if missingDependencies {
 		return PatchedRegisteredToolchainsValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
+	return c.encodeRegisteredToolchains(ctx, e, analysisEncoders, registeredToolchainsByType)
+}
 
-	toolchainTypes := make([]protorecord.Built[model_analysis_pb.RegisteredToolchains_Value_RegisteredToolchainTypeView], 0, len(registeredToolchainsByType))
+// encodeRegisteredToolchains converts the toolchains that were
+// registered, grouped by type and listed in the order in which
+// registration occurred, to a RegisteredToolchains value.
+//
+// Projects may register too many toolchains to fit in a single object.
+// Toolchain types are therefore stored in a B-tree, with the toolchains
+// of each type stored in a B-tree of their own. This allows
+// RegisteredToolchainsForType to look up a type and return its
+// toolchains without copying them.
+func (c *baseComputer[TReference, TMetadata]) encodeRegisteredToolchains(
+	ctx context.Context,
+	e model_core.CreatedObjectCapturer[TMetadata],
+	analysisEncoders *Encoders[TReference],
+	registeredToolchainsByType map[string][]*model_analysis_pb.RegisteredToolchainBuilder,
+) (PatchedRegisteredToolchainsValue[TMetadata], error) {
+	btreeOptions := c.btreeOptions(e, analysisEncoders)
+	toolchainTypesBuilder := btree.NewBuilder(
+		ctx,
+		btreeOptions,
+		btree.Summarizer[model_analysis_pb.RegisteredToolchains_Value_RegisteredToolchainTypeView, model_analysis_pb.RegisteredToolchainTypeListSummaryView, string](registeredToolchainTypeListSummarizer),
+	)
+	defer toolchainTypesBuilder.Discard()
+
 	for _, toolchainType := range slices.Sorted(maps.Keys(registeredToolchainsByType)) {
-		toolchainTypes = append(toolchainTypes, (&model_analysis_pb.RegisteredToolchains_Value_RegisteredToolchainTypeBuilder{}).
-			SetToolchainType(toolchainType).
-			SetToolchains(protorecord.BuildAll(registeredToolchainsByType[toolchainType])).
-			Build())
+		toolchainsBuilder := btree.NewBuilder(
+			ctx,
+			btreeOptions,
+			btree.Summarizer[model_analysis_pb.RegisteredToolchainView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_analysis_pb.RegisteredToolchainView]{}),
+		)
+		for _, toolchain := range registeredToolchainsByType[toolchainType] {
+			if err := toolchainsBuilder.PushLeaf(
+				model_core.NewSimplePatchedMessage[TMetadata](toolchain.Build()),
+				struct{}{},
+			); err != nil {
+				toolchainsBuilder.Discard()
+				return PatchedRegisteredToolchainsValue[TMetadata]{}, err
+			}
+		}
+		toolchainsList, err := toolchainsBuilder.FinalizeList()
+		if err != nil {
+			toolchainsBuilder.Discard()
+			return PatchedRegisteredToolchainsValue[TMetadata]{}, err
+		}
+
+		if err := toolchainTypesBuilder.PushLeaf(
+			model_core.NewPatchedMessage(
+				(&model_analysis_pb.RegisteredToolchains_Value_RegisteredToolchainTypeBuilder{}).
+					SetToolchainType(toolchainType).
+					SetToolchains(btree.BuildAll(toolchainsList.Message)).
+					Build(),
+				toolchainsList.Patcher,
+			),
+			toolchainType,
+		); err != nil {
+			return PatchedRegisteredToolchainsValue[TMetadata]{}, err
+		}
 	}
-	return model_core.NewSimplePatchedMessage[TMetadata](
-		(&model_analysis_pb.RegisteredToolchains_ValueBuilder{}).SetToolchainTypes(protorecord.BuildRepeatedMessage(toolchainTypes...)),
-	), nil
+	toolchainTypesList, err := toolchainTypesBuilder.FinalizeList()
+	if err != nil {
+		return PatchedRegisteredToolchainsValue[TMetadata]{}, err
+	}
+
+	value := (&model_analysis_pb.RegisteredToolchains_ValueBuilder{}).SetToolchainTypes(btree.BuildAll(toolchainTypesList.Message))
+	return model_core.NewPatchedMessage(value, toolchainTypesList.Patcher), nil
+}
+
+// registeredToolchainTypeListSummarizer is the summarizer of B-trees of
+// type RegisteredToolchains.Value.ToolchainTypeNode, whose parent nodes
+// hold the label of the first toolchain type contained in them.
+var registeredToolchainTypeListSummarizer = btree.FirstKeySummarizer[model_analysis_pb.RegisteredToolchains_Value_RegisteredToolchainTypeView, model_analysis_pb.RegisteredToolchainTypeListSummaryView, string]{
+	LeafKey:   model_analysis_pb.RegisteredToolchains_Value_RegisteredToolchainTypeView.GetToolchainType,
+	ParentKey: model_analysis_pb.RegisteredToolchainTypeListSummaryView.GetFirstToolchainType,
+	BuildKey: func(firstToolchainType string) protorecord.Built[model_analysis_pb.RegisteredToolchainTypeListSummaryView] {
+		return (&model_analysis_pb.RegisteredToolchainTypeListSummaryBuilder{}).SetFirstToolchainType(firstToolchainType).Build()
+	},
 }

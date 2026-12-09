@@ -23348,6 +23348,98 @@ func (v RegisteredToolchain_CompatibleWithView) HasUnknownFields() bool {
 	})
 }
 
+// RegisteredToolchainTypeListSummaryView is a read-only view of message bonanza.model.analysis.RegisteredToolchainTypeListSummary.
+type RegisteredToolchainTypeListSummaryView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (RegisteredToolchainTypeListSummaryView) FromValidatedRegion(r protorecord.Region) RegisteredToolchainTypeListSummaryView {
+	return RegisteredToolchainTypeListSummaryView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.RegisteredToolchainTypeListSummary. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (RegisteredToolchainTypeListSummaryView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("RegisteredToolchainTypeListSummary").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.RegisteredToolchainTypeListSummary
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v RegisteredToolchainTypeListSummaryView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (RegisteredToolchainTypeListSummaryView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return RegisteredToolchainTypeListSummaryView{}, err
+	}
+	return RegisteredToolchainTypeListSummaryView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.RegisteredToolchainTypeListSummary.
+func (RegisteredToolchainTypeListSummaryView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RegisteredToolchainTypeListSummary", "first_toolchain_type", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetFirstToolchainType returns the value of field first_toolchain_type.
+func (v RegisteredToolchainTypeListSummaryView) GetFirstToolchainType() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v RegisteredToolchainTypeListSummaryView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v RegisteredToolchainTypeListSummaryView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v RegisteredToolchainTypeListSummaryView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
+}
+
 // RegisteredToolchainsView is a read-only view of message bonanza.model.analysis.RegisteredToolchains.
 type RegisteredToolchainsView struct {
 	protorecord.Message
@@ -23550,7 +23642,7 @@ func (RegisteredToolchains_ValueView) validate(r protorecord.Region, maximumDept
 	for num, field := range record.Fields() {
 		switch num {
 		case 1:
-			if err := protorecord.ValidateMessageField[RegisteredToolchains_Value_RegisteredToolchainTypeView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+			if err := protorecord.ValidateMessageField[btree.NodeView[RegisteredToolchains_Value_RegisteredToolchainTypeView, RegisteredToolchainTypeListSummaryView]](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.RegisteredToolchains.Value", "toolchain_types", err)
 			}
 		default:
@@ -23565,8 +23657,8 @@ func (RegisteredToolchains_ValueView) validate(r protorecord.Region, maximumDept
 }
 
 // GetToolchainTypes returns the value of field toolchain_types.
-func (v RegisteredToolchains_ValueView) GetToolchainTypes() protorecord.RepeatedMessage[RegisteredToolchains_Value_RegisteredToolchainTypeView] {
-	return protorecord.NewRepeatedMessageFromValidatedField[RegisteredToolchains_Value_RegisteredToolchainTypeView](v.Message, 1)
+func (v RegisteredToolchains_ValueView) GetToolchainTypes() protorecord.RepeatedMessage[btree.NodeView[RegisteredToolchains_Value_RegisteredToolchainTypeView, RegisteredToolchainTypeListSummaryView]] {
+	return protorecord.NewRepeatedMessageFromValidatedField[btree.NodeView[RegisteredToolchains_Value_RegisteredToolchainTypeView, RegisteredToolchainTypeListSummaryView]](v.Message, 1)
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -23588,7 +23680,7 @@ func (v RegisteredToolchains_ValueView) HasUnknownFields() bool {
 	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
-			return RegisteredToolchains_Value_RegisteredToolchainTypeView{Message: element}.HasUnknownFields()
+			return btree.NodeView[RegisteredToolchains_Value_RegisteredToolchainTypeView, RegisteredToolchainTypeListSummaryView]{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -23651,7 +23743,7 @@ func (RegisteredToolchains_Value_RegisteredToolchainTypeView) validate(r protore
 				return protorecord.FieldError("bonanza.model.analysis.RegisteredToolchains.Value.RegisteredToolchainType", "toolchain_type", err)
 			}
 		case 2:
-			if err := protorecord.ValidateMessageField[RegisteredToolchainView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+			if err := protorecord.ValidateMessageField[btree.NodeView[RegisteredToolchainView, wellknown.EmptyView]](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.RegisteredToolchains.Value.RegisteredToolchainType", "toolchains", err)
 			}
 		default:
@@ -23672,8 +23764,8 @@ func (v RegisteredToolchains_Value_RegisteredToolchainTypeView) GetToolchainType
 }
 
 // GetToolchains returns the value of field toolchains.
-func (v RegisteredToolchains_Value_RegisteredToolchainTypeView) GetToolchains() protorecord.RepeatedMessage[RegisteredToolchainView] {
-	return protorecord.NewRepeatedMessageFromValidatedField[RegisteredToolchainView](v.Message, 2)
+func (v RegisteredToolchains_Value_RegisteredToolchainTypeView) GetToolchains() protorecord.RepeatedMessage[btree.NodeView[RegisteredToolchainView, wellknown.EmptyView]] {
+	return protorecord.NewRepeatedMessageFromValidatedField[btree.NodeView[RegisteredToolchainView, wellknown.EmptyView]](v.Message, 2)
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -23695,7 +23787,7 @@ func (v RegisteredToolchains_Value_RegisteredToolchainTypeView) HasUnknownFields
 	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
-			return RegisteredToolchainView{Message: element}.HasUnknownFields()
+			return btree.NodeView[RegisteredToolchainView, wellknown.EmptyView]{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -23918,7 +24010,7 @@ func (RegisteredToolchainsForType_ValueView) validate(r protorecord.Region, maxi
 	for num, field := range record.Fields() {
 		switch num {
 		case 2:
-			if err := protorecord.ValidateMessageField[RegisteredToolchainView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+			if err := protorecord.ValidateMessageField[btree.NodeView[RegisteredToolchainView, wellknown.EmptyView]](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.RegisteredToolchainsForType.Value", "toolchains", err)
 			}
 		default:
@@ -23933,8 +24025,8 @@ func (RegisteredToolchainsForType_ValueView) validate(r protorecord.Region, maxi
 }
 
 // GetToolchains returns the value of field toolchains.
-func (v RegisteredToolchainsForType_ValueView) GetToolchains() protorecord.RepeatedMessage[RegisteredToolchainView] {
-	return protorecord.NewRepeatedMessageFromValidatedField[RegisteredToolchainView](v.Message, 2)
+func (v RegisteredToolchainsForType_ValueView) GetToolchains() protorecord.RepeatedMessage[btree.NodeView[RegisteredToolchainView, wellknown.EmptyView]] {
+	return protorecord.NewRepeatedMessageFromValidatedField[btree.NodeView[RegisteredToolchainView, wellknown.EmptyView]](v.Message, 2)
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -23956,7 +24048,7 @@ func (v RegisteredToolchainsForType_ValueView) HasUnknownFields() bool {
 	return protorecord.RecordHasUnknownFields(v.Message, 0x8, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
-			return RegisteredToolchainView{Message: element}.HasUnknownFields()
+			return btree.NodeView[RegisteredToolchainView, wellknown.EmptyView]{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -31893,6 +31985,12 @@ type QueryTargetListView = btree.NodeView[QueryTargetView, wellknown.EmptyView]
 // QueryTargetList_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.QueryTarget,google.protobuf.Empty>.Parent.
 type QueryTargetList_ParentView = btree.Node_ParentView[QueryTargetView, wellknown.EmptyView]
 
+// RegisteredToolchainListView is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.RegisteredToolchain,google.protobuf.Empty>.
+type RegisteredToolchainListView = btree.NodeView[RegisteredToolchainView, wellknown.EmptyView]
+
+// RegisteredToolchainList_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.RegisteredToolchain,google.protobuf.Empty>.Parent.
+type RegisteredToolchainList_ParentView = btree.Node_ParentView[RegisteredToolchainView, wellknown.EmptyView]
+
 // TargetLabelListView is an alias of bonanza.model.core.btree.Node<google.protobuf.StringValue,bonanza.model.analysis.TargetLabelListSummary>.
 type TargetLabelListView = btree.NodeView[wellknown.StringValueView, TargetLabelListSummaryView]
 
@@ -31940,3 +32038,9 @@ type ModuleExtensionRepos_Value_RepoNodeView = btree.NodeView[starlark.RepoView,
 
 // ModuleExtensionRepos_Value_RepoNode_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.starlark.Repo,bonanza.model.analysis.RepoListSummary>.Parent.
 type ModuleExtensionRepos_Value_RepoNode_ParentView = btree.Node_ParentView[starlark.RepoView, RepoListSummaryView]
+
+// RegisteredToolchains_Value_ToolchainTypeNodeView is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.RegisteredToolchains.Value.RegisteredToolchainType,bonanza.model.analysis.RegisteredToolchainTypeListSummary>.
+type RegisteredToolchains_Value_ToolchainTypeNodeView = btree.NodeView[RegisteredToolchains_Value_RegisteredToolchainTypeView, RegisteredToolchainTypeListSummaryView]
+
+// RegisteredToolchains_Value_ToolchainTypeNode_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.RegisteredToolchains.Value.RegisteredToolchainType,bonanza.model.analysis.RegisteredToolchainTypeListSummary>.Parent.
+type RegisteredToolchains_Value_ToolchainTypeNode_ParentView = btree.Node_ParentView[RegisteredToolchains_Value_RegisteredToolchainTypeView, RegisteredToolchainTypeListSummaryView]

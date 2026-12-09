@@ -2560,6 +2560,20 @@ message RegisteredToolchain {
   string toolchain = 3;
 }
 
+// Properties of toolchains that were registered for a single toolchain
+// type, listed in the order in which registration occurred and stored
+// as a B-tree.
+alias RegisteredToolchainList = bonanza.model.core.btree.Node<RegisteredToolchain, google.protobuf.Empty>;
+
+// Summary of the toolchain types contained in parent nodes of
+// RegisteredToolchains.Value.ToolchainTypeNode.
+message RegisteredToolchainTypeListSummary {
+  // The label of the first toolchain type contained in this B-tree.
+  // This field can be used to efficiently look up toolchain types
+  // contained in the B-tree.
+  string first_toolchain_type = 1;
+}
+
 message RegisteredToolchains {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
@@ -2575,12 +2589,16 @@ message RegisteredToolchains {
 
       // Properties of the toolchains that were registered, listed in
       // the order in which registration occurred.
-      repeated RegisteredToolchain toolchains = 2;
+      repeated RegisteredToolchainList toolchains = 2;
     }
 
-    // Toolchain types for which one or more toolchains are registered,
-    // sorted by toolchain type label.
-    repeated RegisteredToolchainType toolchain_types = 1;
+    // A node of a B-tree containing toolchain types for which one or
+    // more toolchains are registered, sorted by toolchain type label.
+    alias ToolchainTypeNode = bonanza.model.core.btree.Node<RegisteredToolchainType, RegisteredToolchainTypeListSummary>;
+
+    // B-tree of toolchain types for which one or more toolchains are
+    // registered, sorted by toolchain type label.
+    repeated ToolchainTypeNode toolchain_types = 1;
   }
 }
 
@@ -2599,7 +2617,7 @@ message RegisteredToolchainsForType {
     // requested type, listed in the order in which registration
     // occurred. An empty list is returned if no toolchains for this
     // type were registered.
-    repeated RegisteredToolchain toolchains = 2;
+    repeated RegisteredToolchainList toolchains = 2;
   }
 }
 

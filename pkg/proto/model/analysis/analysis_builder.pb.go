@@ -17178,6 +17178,73 @@ func (b *RegisteredToolchain_CompatibleWithBuilder) Build() protorecord.Built[Re
 	return protorecord.BuildPayload[RegisteredToolchain_CompatibleWithView](b)
 }
 
+// RegisteredToolchainTypeListSummaryBuilder constructs message bonanza.model.analysis.RegisteredToolchainTypeListSummary.
+type RegisteredToolchainTypeListSummaryBuilder struct {
+	f1    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*RegisteredToolchainTypeListSummaryBuilder)(nil)
+
+// SetFirstToolchainType sets field first_toolchain_type.
+func (b *RegisteredToolchainTypeListSummaryBuilder) SetFirstToolchainType(value string) *RegisteredToolchainTypeListSummaryBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// GetFirstToolchainType returns the value of field first_toolchain_type.
+func (b *RegisteredToolchainTypeListSummaryBuilder) GetFirstToolchainType() string {
+	return b.f1
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *RegisteredToolchainTypeListSummaryBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *RegisteredToolchainTypeListSummaryBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *RegisteredToolchainTypeListSummaryBuilder) Build() protorecord.Built[RegisteredToolchainTypeListSummaryView] {
+	if b == nil {
+		return protorecord.Built[RegisteredToolchainTypeListSummaryView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[RegisteredToolchainTypeListSummaryView](b)
+}
+
 // RegisteredToolchainsBuilder constructs message bonanza.model.analysis.RegisteredToolchains.
 type RegisteredToolchainsBuilder struct {
 }
@@ -17244,7 +17311,7 @@ func (b *RegisteredToolchains_KeyBuilder) Build() protorecord.Built[RegisteredTo
 
 // RegisteredToolchains_ValueBuilder constructs message bonanza.model.analysis.RegisteredToolchains.Value.
 type RegisteredToolchains_ValueBuilder struct {
-	f1    protorecord.Built[protorecord.RepeatedMessage[RegisteredToolchains_Value_RegisteredToolchainTypeView]]
+	f1    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[RegisteredToolchains_Value_RegisteredToolchainTypeView, RegisteredToolchainTypeListSummaryView]]]
 	state uint8
 }
 
@@ -17252,7 +17319,7 @@ var _ protorecord.PayloadBuilder = (*RegisteredToolchains_ValueBuilder)(nil)
 
 // SetToolchainTypes sets repeated field toolchain_types. Providing an
 // unset value clears the field.
-func (b *RegisteredToolchains_ValueBuilder) SetToolchainTypes(value protorecord.Built[protorecord.RepeatedMessage[RegisteredToolchains_Value_RegisteredToolchainTypeView]]) *RegisteredToolchains_ValueBuilder {
+func (b *RegisteredToolchains_ValueBuilder) SetToolchainTypes(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[RegisteredToolchains_Value_RegisteredToolchainTypeView, RegisteredToolchainTypeListSummaryView]]]) *RegisteredToolchains_ValueBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f1 = value
 	return b
@@ -17311,7 +17378,7 @@ func (b *RegisteredToolchains_ValueBuilder) Build() protorecord.Built[Registered
 // RegisteredToolchains_Value_RegisteredToolchainTypeBuilder constructs message bonanza.model.analysis.RegisteredToolchains.Value.RegisteredToolchainType.
 type RegisteredToolchains_Value_RegisteredToolchainTypeBuilder struct {
 	f1    string
-	f2    protorecord.Built[protorecord.RepeatedMessage[RegisteredToolchainView]]
+	f2    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[RegisteredToolchainView, wellknown.EmptyView]]]
 	state uint8
 }
 
@@ -17326,7 +17393,7 @@ func (b *RegisteredToolchains_Value_RegisteredToolchainTypeBuilder) SetToolchain
 
 // SetToolchains sets repeated field toolchains. Providing an
 // unset value clears the field.
-func (b *RegisteredToolchains_Value_RegisteredToolchainTypeBuilder) SetToolchains(value protorecord.Built[protorecord.RepeatedMessage[RegisteredToolchainView]]) *RegisteredToolchains_Value_RegisteredToolchainTypeBuilder {
+func (b *RegisteredToolchains_Value_RegisteredToolchainTypeBuilder) SetToolchains(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[RegisteredToolchainView, wellknown.EmptyView]]]) *RegisteredToolchains_Value_RegisteredToolchainTypeBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f2 = value
 	return b
@@ -17500,7 +17567,7 @@ func (b *RegisteredToolchainsForType_KeyBuilder) Build() protorecord.Built[Regis
 
 // RegisteredToolchainsForType_ValueBuilder constructs message bonanza.model.analysis.RegisteredToolchainsForType.Value.
 type RegisteredToolchainsForType_ValueBuilder struct {
-	f2    protorecord.Built[protorecord.RepeatedMessage[RegisteredToolchainView]]
+	f2    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[RegisteredToolchainView, wellknown.EmptyView]]]
 	state uint8
 }
 
@@ -17508,7 +17575,7 @@ var _ protorecord.PayloadBuilder = (*RegisteredToolchainsForType_ValueBuilder)(n
 
 // SetToolchains sets repeated field toolchains. Providing an
 // unset value clears the field.
-func (b *RegisteredToolchainsForType_ValueBuilder) SetToolchains(value protorecord.Built[protorecord.RepeatedMessage[RegisteredToolchainView]]) *RegisteredToolchainsForType_ValueBuilder {
+func (b *RegisteredToolchainsForType_ValueBuilder) SetToolchains(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[RegisteredToolchainView, wellknown.EmptyView]]]) *RegisteredToolchainsForType_ValueBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f2 = value
 	return b
@@ -23311,6 +23378,12 @@ type QueryTargetListBuilder = btree.NodeBuilder[QueryTargetView, wellknown.Empty
 // QueryTargetList_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.QueryTarget,google.protobuf.Empty>.Parent.
 type QueryTargetList_ParentBuilder = btree.Node_ParentBuilder[QueryTargetView, wellknown.EmptyView]
 
+// RegisteredToolchainListBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.RegisteredToolchain,google.protobuf.Empty>.
+type RegisteredToolchainListBuilder = btree.NodeBuilder[RegisteredToolchainView, wellknown.EmptyView]
+
+// RegisteredToolchainList_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.RegisteredToolchain,google.protobuf.Empty>.Parent.
+type RegisteredToolchainList_ParentBuilder = btree.Node_ParentBuilder[RegisteredToolchainView, wellknown.EmptyView]
+
 // TargetLabelListBuilder is an alias of bonanza.model.core.btree.Node<google.protobuf.StringValue,bonanza.model.analysis.TargetLabelListSummary>.
 type TargetLabelListBuilder = btree.NodeBuilder[wellknown.StringValueView, TargetLabelListSummaryView]
 
@@ -23358,3 +23431,9 @@ type ModuleExtensionRepos_Value_RepoNodeBuilder = btree.NodeBuilder[starlark.Rep
 
 // ModuleExtensionRepos_Value_RepoNode_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.starlark.Repo,bonanza.model.analysis.RepoListSummary>.Parent.
 type ModuleExtensionRepos_Value_RepoNode_ParentBuilder = btree.Node_ParentBuilder[starlark.RepoView, RepoListSummaryView]
+
+// RegisteredToolchains_Value_ToolchainTypeNodeBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.RegisteredToolchains.Value.RegisteredToolchainType,bonanza.model.analysis.RegisteredToolchainTypeListSummary>.
+type RegisteredToolchains_Value_ToolchainTypeNodeBuilder = btree.NodeBuilder[RegisteredToolchains_Value_RegisteredToolchainTypeView, RegisteredToolchainTypeListSummaryView]
+
+// RegisteredToolchains_Value_ToolchainTypeNode_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.RegisteredToolchains.Value.RegisteredToolchainType,bonanza.model.analysis.RegisteredToolchainTypeListSummary>.Parent.
+type RegisteredToolchains_Value_ToolchainTypeNode_ParentBuilder = btree.Node_ParentBuilder[RegisteredToolchains_Value_RegisteredToolchainTypeView, RegisteredToolchainTypeListSummaryView]

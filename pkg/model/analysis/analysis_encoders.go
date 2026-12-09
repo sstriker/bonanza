@@ -39,6 +39,8 @@ type Readers[TReference any] struct {
 	ModuleExtensionRepoMappingValueMapping model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.ModuleExtensionRepoMapping_Value_RepoMappingNodeView]]
 	ModuleExtensionReposValueRepo          model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.ModuleExtensionRepos_Value_RepoNodeView]]
 	PackageValueTarget                     model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.TargetListView]]
+	RegisteredToolchain                    model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.RegisteredToolchainListView]]
+	RegisteredToolchainsValueToolchainType model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.RegisteredToolchains_Value_ToolchainTypeNodeView]]
 	TargetActionDefinition                 model_parser.MessageObjectReader[TReference, model_analysis_pb.TargetActionDefinitionView]
 	TargetLabel                            model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.TargetLabelListView]]
 	TestSuiteTest                          model_parser.MessageObjectReader[TReference, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]]
@@ -153,6 +155,20 @@ func (c *baseComputer[TReference, TMetadata]) ComputeAnalysisEncodersObject(valu
 				model_parser.NewChainedObjectParser(
 					encodedObjectParser,
 					model_parser.NewProtoObjectParser[TReference, list_pb.ListView[model_analysis_pb.TargetListView]](),
+				),
+			),
+			RegisteredToolchain: model_parser.LookupParsedObjectReader(
+				c.parsedObjectPoolIngester,
+				model_parser.NewChainedObjectParser(
+					encodedObjectParser,
+					model_parser.NewProtoObjectParser[TReference, list_pb.ListView[model_analysis_pb.RegisteredToolchainListView]](),
+				),
+			),
+			RegisteredToolchainsValueToolchainType: model_parser.LookupParsedObjectReader(
+				c.parsedObjectPoolIngester,
+				model_parser.NewChainedObjectParser(
+					encodedObjectParser,
+					model_parser.NewProtoObjectParser[TReference, list_pb.ListView[model_analysis_pb.RegisteredToolchains_Value_ToolchainTypeNodeView]](),
 				),
 			),
 			TargetActionDefinition: model_parser.LookupParsedObjectReader(

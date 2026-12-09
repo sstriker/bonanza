@@ -1,14 +1,14 @@
 package evaluation
 
 import (
-	"fmt"
-	"os"
-	"log"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"log"
 	"maps"
+	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
