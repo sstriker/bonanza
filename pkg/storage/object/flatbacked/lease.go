@@ -31,17 +31,6 @@ func NewLeaseFromTime(t time.Time) Lease {
 	return Lease(t.UnixNano())
 }
 
-// GetLeaseRenewalCutoff computes the lease below which leases should be
-// renewed proactively. It lies leaseRenewalFraction of the cluster's
-// retention (i.e., the time between the watermark and the current
-// time) above the watermark.
-func GetLeaseRenewalCutoff(watermark, now time.Time, leaseRenewalFraction float64) time.Time {
-	if !now.After(watermark) {
-		return watermark
-	}
-	return watermark.Add(time.Duration(float64(now.Sub(watermark)) * leaseRenewalFraction))
-}
-
 type leaseMarshaler struct{}
 
 func (leaseMarshaler) MarshalLease(lease Lease, dst []byte) []byte {

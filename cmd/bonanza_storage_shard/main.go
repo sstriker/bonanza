@@ -76,6 +76,19 @@ func main() {
 			return watermark
 		}
 
+		// Leases are only renewed proactively for objects that
+		// are at risk of being overwritten in the near future,
+		// as determined by the local object store. Objects in
+		// other shards are assumed to be at a similar risk, as
+		// objects are spread evenly across shards.
+		getLeaseRenewalCutoff := func() time.Time {
+			cutoff := getWatermark()
+			if localCutoff := localObjectStore.GetLeaseRenewalCutoff(); cutoff.Before(localCutoff) {
+				cutoff = localCutoff
+			}
+			return cutoff
+		}
+
 		// Create a map for leases of objects, so that
 		// UploadDag() can reliably enforce that clients upload
 		// complete DAGs.
@@ -131,11 +144,10 @@ func main() {
 			dependenciesGroup,
 			configuration.GetLocalObjectStore(),
 			&object_local.LeaseTrackingConfiguration{
-				Clock:              clock.SystemClock,
-				WatermarkLookahead: watermarkLookahead.AsDuration(),
-				MinimumSafeSince: func() time.Time {
-					return object_flatbacked.GetLeaseRenewalCutoff(getWatermark(), clock.SystemClock.Now(), leaseRenewalFraction)
-				},
+				Clock:                clock.SystemClock,
+				WatermarkLookahead:   watermarkLookahead.AsDuration(),
+				MinimumSafeSince:     getLeaseRenewalCutoff,
+				LeaseRenewalFraction: leaseRenewalFraction,
 				GetLastIncarnationsHash: func() []byte {
 					return clusterWatermark.GetLastIncarnationsHash()
 				},
@@ -183,15 +195,14 @@ func main() {
 			localObjectStore,
 			clock.SystemClock,
 			getWatermark,
-			leaseRenewalFraction,
+			getLeaseRenewalCutoff,
 			leasesMap,
 		)
 
 		tagStore := tag_local.NewStore(
 			tagsMap,
 			clock.SystemClock,
-			getWatermark,
-			leaseRenewalFraction,
+			getLeaseRenewalCutoff,
 		)
 
 		// Expose all storage backends via gRPC.

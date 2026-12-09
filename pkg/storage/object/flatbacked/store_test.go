@@ -22,13 +22,13 @@ func TestStore(t *testing.T) {
 
 	flatStore := NewMockFlatStoreForTesting(ctrl)
 	clock := NewMockClock(ctrl)
-	var watermark time.Time
+	var watermark, leaseRenewalCutoff time.Time
 	leasesMap := NewMockLeasesMap(ctrl)
 	store := object_flatbacked.NewStore(
 		flatStore,
 		clock,
 		func() time.Time { return watermark },
-		/* leaseRenewalFraction = */ 0.5,
+		func() time.Time { return leaseRenewalCutoff },
 		leasesMap,
 	)
 
@@ -252,7 +252,8 @@ func TestStore(t *testing.T) {
 			// that are only close to the watermark are
 			// accepted.
 			watermark = time.Unix(1750784450, 0)
-			clock.EXPECT().Now().Return(time.Unix(1750784570, 0)).Times(2)
+			leaseRenewalCutoff = time.Unix(1750784510, 0)
+			clock.EXPECT().Now().Return(time.Unix(1750784570, 0))
 			flatStore.EXPECT().UploadObject(
 				ctx,
 				object.MustNewSHA256V1FlatReference("b4684e6f6b2b7c2685d4732965be683c3cc6c4917b866b9fc6ef641c2bcc0bdc", 85),

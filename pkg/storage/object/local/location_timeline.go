@@ -171,6 +171,20 @@ func (lt *locationTimeline) getLookaheadBytes(maximumLocation uint64, lookahead 
 // written to the location-blob map will still be present once the
 // minimum location has been raised to a given value.
 func (lt *locationTimeline) getWatermark(minimumLocation uint64, now time.Time) time.Time {
+	watermark := lt.peekWatermark(minimumLocation, now)
+	if watermark.Before(lt.lastWatermark) {
+		watermark = lt.lastWatermark
+	}
+	lt.lastWatermark = watermark
+	return watermark
+}
+
+// peekWatermark is identical to getWatermark, except that it does not
+// guarantee that the value returned never decreases, and does not
+// affect values returned by subsequent calls to getWatermark. It can
+// be used to compute what the watermark would be if the minimum
+// location were raised further than it is going to be.
+func (lt *locationTimeline) peekWatermark(minimumLocation uint64, now time.Time) time.Time {
 	i := sort.Search(len(lt.entries), func(i int) bool {
 		return lt.entries[i].location >= minimumLocation
 	})
@@ -189,10 +203,6 @@ func (lt *locationTimeline) getWatermark(minimumLocation uint64, now time.Time) 
 	if watermark.Before(lt.floor) {
 		watermark = lt.floor
 	}
-	if watermark.Before(lt.lastWatermark) {
-		watermark = lt.lastWatermark
-	}
-	lt.lastWatermark = watermark
 	return watermark
 }
 

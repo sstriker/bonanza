@@ -24,6 +24,16 @@ type LeaseTrackingConfiguration struct {
 	// so that they get a new lease. This is only used by Store.
 	MinimumSafeSince func() time.Time
 
+	// The lease renewal cutoff reported by GetLeaseRenewalCutoff()
+	// is computed as if, on top of the data that is overwritten
+	// within the watermark lookahead, this fraction of the capacity
+	// of the location-blob map is overwritten as well. Leases of
+	// objects stored in that part of the location-blob map should
+	// be renewed proactively. As long as the location-blob map has
+	// enough free space, no data gets overwritten, and the cutoff
+	// is equal to the watermark.
+	LeaseRenewalFraction float64
+
 	// If set, the value returned by this function is persisted as
 	// part of a clean shutdown, and reported by GetIncarnation()
 	// after the next startup. This is used by storage shards to
@@ -60,13 +70,19 @@ type leaseTracker struct {
 	// this amount.
 	maximumLocationSpan uint64
 
+	// The amount of data, beyond what is written during the
+	// watermark lookahead, that is assumed to be overwritten when
+	// computing the lease renewal cutoff.
+	leaseRenewalBytes uint64
+
 	// The incarnation of the store, and the last incarnations hash
 	// that was persisted alongside it.
 	incarnation          []byte
 	lastIncarnationsHash []byte
 
-	locationTimeline locationTimeline
-	watermark        time.Time
+	locationTimeline   locationTimeline
+	watermark          time.Time
+	leaseRenewalCutoff time.Time
 }
 
 // newLeaseTracker creates a leaseTracker. State is only persisted when
@@ -85,6 +101,7 @@ func newLeaseTracker(configuration *LeaseTrackingConfiguration, state *pb.LeaseT
 		watermarkLookahead:      configuration.WatermarkLookahead,
 		getLastIncarnationsHash: configuration.GetLastIncarnationsHash,
 		maximumLocationSpan:     maximumLocationSpan,
+		leaseRenewalBytes:       uint64(configuration.LeaseRenewalFraction * float64(maximumLocationSpan)),
 		incarnation:             state.GetIncarnation(),
 		lastIncarnationsHash:    state.GetLastIncarnationsHash(),
 		locationTimeline: newLocationTimelineFromPersistentState(
@@ -135,6 +152,20 @@ func (lt *leaseTracker) update(minimumLocation, maximumLocation uint64) {
 			overwrittenLocation = futureMaximumLocation - lt.maximumLocationSpan
 		}
 		lt.watermark = lt.locationTimeline.getWatermark(overwrittenLocation, now)
+
+		// Compute the lease renewal cutoff in the same way, but
+		// assume that more data is overwritten. Objects that are
+		// not at risk of being overwritten in the near future
+		// don't need to have their leases renewed, regardless of
+		// how long ago they were written.
+		renewalOverwrittenLocation := minimumLocation
+		if renewalMaximumLocation := futureMaximumLocation + lt.leaseRenewalBytes; renewalMaximumLocation > minimumLocation+lt.maximumLocationSpan {
+			renewalOverwrittenLocation = renewalMaximumLocation - lt.maximumLocationSpan
+		}
+		lt.leaseRenewalCutoff = lt.locationTimeline.peekWatermark(renewalOverwrittenLocation, now)
+		if lt.leaseRenewalCutoff.Before(lt.watermark) {
+			lt.leaseRenewalCutoff = lt.watermark
+		}
 	}
 }
 
@@ -173,6 +204,13 @@ func (lt *leaseTracker) getWatermark() time.Time {
 		return time.Time{}
 	}
 	return lt.watermark
+}
+
+func (lt *leaseTracker) getLeaseRenewalCutoff() time.Time {
+	if lt == nil {
+		return time.Time{}
+	}
+	return lt.leaseRenewalCutoff
 }
 
 // getPersistentState returns the state that needs to be persisted to

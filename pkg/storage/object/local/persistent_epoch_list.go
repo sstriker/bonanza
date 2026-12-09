@@ -339,6 +339,13 @@ func (el *PersistentEpochList) GetWatermark() time.Time {
 	return el.leaseTracker.getWatermark()
 }
 
+// GetLeaseRenewalCutoff returns the point in time below which leases
+// of objects should be renewed proactively. If lease tracking is
+// disabled, the zero time is returned.
+func (el *PersistentEpochList) GetLeaseRenewalCutoff() time.Time {
+	return el.leaseTracker.getLeaseRenewalCutoff()
+}
+
 // GetIncarnation returns the incarnation of the store, and the last
 // incarnations hash that was persisted alongside it.
 func (el *PersistentEpochList) GetIncarnation() ([]byte, []byte) {

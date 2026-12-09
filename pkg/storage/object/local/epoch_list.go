@@ -37,6 +37,12 @@ type EpochList interface {
 	// never decreases.
 	GetWatermark() time.Time
 
+	// GetLeaseRenewalCutoff returns the point in time below which
+	// leases of objects should be renewed proactively, because the
+	// objects are at risk of being overwritten in the near future.
+	// It is never below the watermark.
+	GetLeaseRenewalCutoff() time.Time
+
 	// GetIncarnation returns the incarnation of the store, which
 	// changes whenever the store starts without access to the state
 	// needed to compute leases of existing objects. It also returns

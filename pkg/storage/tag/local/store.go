@@ -14,9 +14,8 @@ import (
 )
 
 type store struct {
-	clock                clock.Clock
-	getWatermark         func() time.Time
-	leaseRenewalFraction float64
+	clock                 clock.Clock
+	getLeaseRenewalCutoff func() time.Time
 
 	lock    sync.RWMutex
 	tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}]
@@ -32,17 +31,15 @@ type ValueWithLease struct {
 // NewStore creates a tag store that is backed by local disks.
 //
 // Tags are reported as being complete if the lease of the object they
-// reference is sufficiently far above the watermark of the cluster,
-// which is provided by getWatermark. Tags with leases that are less
-// than leaseRenewalFraction of the cluster's retention above the
-// watermark are reported as being incomplete, so that the caller
-// renews them before they expire.
-func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clock.Clock, getWatermark func() time.Time, leaseRenewalFraction float64) tag.Store[object.Namespace, object_flatbacked.Lease] {
+// reference is at or above the cutoff returned by
+// getLeaseRenewalCutoff. This cutoff must not be below the watermark
+// of the cluster. Tags with leases below it are reported as being
+// incomplete, so that the caller renews them before they expire.
+func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clock.Clock, getLeaseRenewalCutoff func() time.Time) tag.Store[object.Namespace, object_flatbacked.Lease] {
 	return &store{
-		clock:                clock,
-		getWatermark:         getWatermark,
-		leaseRenewalFraction: leaseRenewalFraction,
-		tagsMap:              tagsMap,
+		clock:                 clock,
+		getLeaseRenewalCutoff: getLeaseRenewalCutoff,
+		tagsMap:               tagsMap,
 	}
 }
 
@@ -54,9 +51,7 @@ func (s *store) ResolveTag(ctx context.Context, namespace object.Namespace, key 
 		var badSignedValue tag.SignedValue
 		return badSignedValue, false, err
 	}
-	leaseIncompleteCutoff := object_flatbacked.NewLeaseFromTime(
-		object_flatbacked.GetLeaseRenewalCutoff(s.getWatermark(), s.clock.Now(), s.leaseRenewalFraction),
-	)
+	leaseIncompleteCutoff := object_flatbacked.NewLeaseFromTime(s.getLeaseRenewalCutoff())
 	return valueWithLease.SignedValue, valueWithLease.Lease != 0 && valueWithLease.Lease >= leaseIncompleteCutoff, nil
 }
 
