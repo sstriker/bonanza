@@ -297,7 +297,7 @@ func (c *baseComputer[TReference, TMetadata]) applyTransition(
 	ctx context.Context,
 	thread *eval.Thread,
 	e model_core.ObjectCapturer[TReference, TMetadata],
-	analysisEncoders *Encoders[TReference],
+	analysisEncoders *Encoders[TReference, TMetadata],
 	configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference],
 	buildSettingValuesToApply []buildSettingValueToApply[TReference],
 	keepExistingOverride func(label string) bool,
@@ -394,14 +394,13 @@ func (c *baseComputer[TReference, TMetadata]) applyTransition(
 		return model_core.NewSimplePatchedMessage[TMetadata, *model_core_pb.DecodableReferenceBuilder](nil), nil
 	}
 
-	createdConfiguration, err := model_core.MarshalAndEncodeDeterministic(
-		model_core.NewPatchedMessage[protorecord.PayloadBuilder](
+	createdConfiguration, err := analysisEncoders.Creators.BuildSettingOverride.CreateObject(
+		model_core.NewPatchedMessage(
 			(&list_pb.ListBuilder[model_starlark_pb.BuildSettingOverrideListView]{}).
-				SetElements(btree.BuildAll(buildSettingOverrides.Message)),
+				SetElements(btree.BuildAll(buildSettingOverrides.Message)).
+				Build(),
 			buildSettingOverrides.Patcher,
 		),
-		c.referenceFormat,
-		analysisEncoders.Encoder,
 	)
 	if err != nil {
 		return model_core.PatchedMessage[*model_core_pb.DecodableReferenceBuilder, TMetadata]{}, fmt.Errorf("failed to marshal configuration: %w", err)
@@ -780,7 +779,7 @@ func (c *baseComputer[TReference, TMetadata]) performDynamicTransition(
 
 type performAndApplyUserDefinedTransitionResult[TMetadata model_core.ReferenceMetadata] = model_core.PatchedMessage[*model_analysis_pb.UserDefinedTransition_Value_SuccessBuilder, TMetadata]
 
-func (c *baseComputer[TReference, TMetadata]) performAndApplyUserDefinedTransition(ctx context.Context, e performUserDefinedTransitionEnvironment[TReference, TMetadata], analysisEncoders *Encoders[TReference], starlarkValueEncoders *StarlarkValueEncoders[TReference], transition model_core.Message[model_starlark_pb.Transition_UserDefinedView, TReference], configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference], attrParameter eval.Value) (performAndApplyUserDefinedTransitionResult[TMetadata], error) {
+func (c *baseComputer[TReference, TMetadata]) performAndApplyUserDefinedTransition(ctx context.Context, e performUserDefinedTransitionEnvironment[TReference, TMetadata], analysisEncoders *Encoders[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference], transition model_core.Message[model_starlark_pb.Transition_UserDefinedView, TReference], configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference], attrParameter eval.Value) (performAndApplyUserDefinedTransitionResult[TMetadata], error) {
 	analysisReaders := &analysisEncoders.Readers
 	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
 	if err != nil {
@@ -850,7 +849,7 @@ func singleTransitionResult[TReference any](reference model_core.Message[model_c
 func (c *baseComputer[TReference, TMetadata]) performUserDefinedTransitionCached(
 	ctx context.Context,
 	e performUserDefinedTransitionCachedEnvironment[TReference, TMetadata],
-	analysisEncoders *Encoders[TReference],
+	analysisEncoders *Encoders[TReference, TMetadata],
 	starlarkValueEncoders *StarlarkValueEncoders[TReference],
 	transition model_core.Message[model_starlark_pb.Transition_UserDefinedView, TReference],
 	configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference],
@@ -918,7 +917,7 @@ type performTransitionEnvironment[TReference object.BasicReference, TMetadata mo
 func (c *baseComputer[TReference, TMetadata]) performTransition(
 	ctx context.Context,
 	e performTransitionEnvironment[TReference, TMetadata],
-	analysisEncoders *Encoders[TReference],
+	analysisEncoders *Encoders[TReference, TMetadata],
 	starlarkValueEncoders *StarlarkValueEncoders[TReference],
 	transition model_core.Message[model_starlark_pb.TransitionView, TReference],
 	configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference],

@@ -30,13 +30,13 @@ func newStructFields(keys []string, values ...*model_starlark_pb.ValueBuilder) *
 // newTestConfigurationReference returns a reference to a configuration
 // in which the target platform is @@platforms+//host.
 func newTestConfigurationReference(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[model_core_pb.DecodableReferenceView] {
-	return attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
+	return attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[list_pb.ListView[model_starlark_pb.BuildSettingOverrideListView]] {
 		return (&list_pb.ListBuilder[model_starlark_pb.BuildSettingOverrideListView]{}).SetElements(protorecord.BuildAll([]*model_starlark_pb.BuildSettingOverrideListBuilder{
 			(&model_starlark_pb.BuildSettingOverrideListBuilder{}).
 				SetLeaf((&model_starlark_pb.BuildSettingOverrideBuilder{}).
 					SetLabel("@@bazel_tools+//command_line_option:platforms").
 					SetValue(labelListValue("@@platforms+//host").Build()).Build()),
-		}))
+		})).Build()
 	})).Build()
 }
 
@@ -371,13 +371,13 @@ func TestVisibleTargetCheckVisibility(t *testing.T) {
 	// configuration in which --check_visibility is set to the
 	// provided value.
 	newConfigurationReference := func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree], checkVisibility bool) protorecord.Built[model_core_pb.DecodableReferenceView] {
-		return attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
+		return attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[list_pb.ListView[model_starlark_pb.BuildSettingOverrideListView]] {
 			return (&list_pb.ListBuilder[model_starlark_pb.BuildSettingOverrideListView]{}).SetElements(protorecord.BuildAll([]*model_starlark_pb.BuildSettingOverrideListBuilder{
 				(&model_starlark_pb.BuildSettingOverrideListBuilder{}).
 					SetLeaf((&model_starlark_pb.BuildSettingOverrideBuilder{}).
 						SetLabel(checkVisibilityStr).
 						SetValue((&model_starlark_pb.ValueBuilder{}).SetBool(checkVisibility).Build()).Build()),
-			}))
+			})).Build()
 		})).Build()
 	}
 	// newEnvironment returns an environment in which

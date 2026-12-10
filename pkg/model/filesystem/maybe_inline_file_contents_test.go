@@ -103,8 +103,8 @@ func TestMaybeInlineFileContents(t *testing.T) {
 		metadata1 := NewMockReferenceMetadata(ctrl)
 		chunkReference := object.MustNewSHA256V1LocalReference("7d27b804bcf8980229bfab2ec517d6730610a2302c9ae3c194b5159cc4aeae59", 6, 0, 0, 0)
 		capturer.EXPECT().CaptureChunk(gomock.Any(), gomock.Any()).
-			DoAndReturn(func(ctx context.Context, contents *object.Contents) (model_core.ReferenceMetadata, error) {
-				require.Equal(t, chunkReference, contents.GetLocalReference())
+			DoAndReturn(func(ctx context.Context, createdObject model_core.CreatedObject[model_core.ReferenceMetadata]) (model_core.ReferenceMetadata, error) {
+				require.Equal(t, chunkReference, createdObject.GetLocalReference())
 				return metadata1, nil
 			})
 

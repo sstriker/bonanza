@@ -4,7 +4,6 @@ import (
 	"context"
 
 	model_core "bonanza.build/pkg/model/core"
-	"bonanza.build/pkg/storage/object"
 )
 
 // FileMerkleTreeCapturer is provided by callers of CreateFileMerkleTree
@@ -18,7 +17,7 @@ import (
 // The methods below return metadata. The metadata for the root object
 // will be returned by CreateFileMerkleTree.
 type FileMerkleTreeCapturer[TMetadata model_core.ReferenceMetadata] interface {
-	CaptureChunk(ctx context.Context, contents *object.Contents) (TMetadata, error)
+	CaptureChunk(ctx context.Context, createdObject model_core.CreatedObject[TMetadata]) (TMetadata, error)
 	CaptureFileContentsList(ctx context.Context, createdObject model_core.CreatedObject[TMetadata]) (TMetadata, error)
 }
 
@@ -31,7 +30,7 @@ type chunkDiscardingFileMerkleTreeCapturer struct{}
 // full contents of a file in memory.
 var ChunkDiscardingFileMerkleTreeCapturer FileMerkleTreeCapturer[model_core.CreatedObjectTree] = chunkDiscardingFileMerkleTreeCapturer{}
 
-func (chunkDiscardingFileMerkleTreeCapturer) CaptureChunk(ctx context.Context, contents *object.Contents) (model_core.CreatedObjectTree, error) {
+func (chunkDiscardingFileMerkleTreeCapturer) CaptureChunk(ctx context.Context, createdObject model_core.CreatedObject[model_core.CreatedObjectTree]) (model_core.CreatedObjectTree, error) {
 	return model_core.CreatedObjectTree{}, nil
 }
 
@@ -58,8 +57,8 @@ func NewSimpleFileMerkleTreeCapturer[TMetadata model_core.ReferenceMetadata](cap
 	}
 }
 
-func (c simpleFileMerkleTreeCapturer[TMetadata]) CaptureChunk(ctx context.Context, contents *object.Contents) (TMetadata, error) {
-	return c.capturer.CaptureCreatedObject(ctx, model_core.CreatedObject[TMetadata]{Contents: contents})
+func (c simpleFileMerkleTreeCapturer[TMetadata]) CaptureChunk(ctx context.Context, createdObject model_core.CreatedObject[TMetadata]) (TMetadata, error) {
+	return c.capturer.CaptureCreatedObject(ctx, createdObject)
 }
 
 func (c simpleFileMerkleTreeCapturer[TMetadata]) CaptureFileContentsList(ctx context.Context, createdObject model_core.CreatedObject[TMetadata]) (TMetadata, error) {

@@ -10,7 +10,6 @@ import (
 	"bonanza.build/pkg/encoding/utf8stat"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
-	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	"bonanza.build/pkg/storage/dag"
 
@@ -71,6 +70,8 @@ func maybeWriteHole[T model_core.ReferenceMetadata](treeBuilder btree.Builder[mo
 // references. If the file is empty, the file contents are left unset.
 func CreateFileMerkleTree[T model_core.ReferenceMetadata](ctx context.Context, parameters *FileCreationParameters, f cdc.Peeker, capturer FileMerkleTreeCapturer[T]) (model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], T], error) {
 	chunkReader := parameters.contentDefinedChunker.NewChunkReader(f)
+	chunkCreator := model_core.DeterministicMessageObjectCreator[T, wellknown.BytesValueView](parameters.chunkCreator)
+	chunkCapturer := model_core.CreatedObjectCapturerFunc[T](capturer.CaptureChunk)
 	treeBuilder := btree.NewBuilder(
 		ctx,
 		btree.Options[T]{
@@ -113,11 +114,11 @@ func CreateFileMerkleTree[T model_core.ReferenceMetadata](ctx context.Context, p
 			}
 			currentHoleSizeBytes = 0
 
-			encodedChunk, err := parameters.EncodeChunk(chunk)
-			if err != nil {
-				return model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], T]{}, err
-			}
-			chunkMetadata, err := capturer.CaptureChunk(ctx, encodedChunk.Value)
+			capturedChunk, err := chunkCreator.WriteObject(
+				ctx,
+				chunkCapturer,
+				model_core.NewSimplePatchedMessage[T]((&wellknown.BytesValueBuilder{}).SetValue(chunk).Build()),
+			)
 			if err != nil {
 				return model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], T]{}, err
 			}
@@ -127,12 +128,7 @@ func CreateFileMerkleTree[T model_core.ReferenceMetadata](ctx context.Context, p
 				model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[T]) fileContentsNode {
 					return newFileContentsPart(
 						(&model_filesystem_pb.FilePartBuilder{}).
-							SetChunkReference((&model_core_pb.DecodableReferenceBuilder{}).
-								SetReference(patcher.AddReference(model_core.MetadataEntry[T]{
-									LocalReference: encodedChunk.Value.GetLocalReference(),
-									Metadata:       chunkMetadata,
-								})).
-								SetDecodingParameters(encodedChunk.GetDecodingParameters()).Build()),
+							SetChunkReference(patcher.AddDecodableReference(capturedChunk).Build()),
 						uint64(len(chunk)),
 						utf8stat.Compute(chunk),
 					)

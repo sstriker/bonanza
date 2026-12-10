@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"bonanza.build/pkg/encoding/protorecord"
+	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	model_core "bonanza.build/pkg/model/core"
 	model_parser "bonanza.build/pkg/model/parser"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
@@ -319,14 +320,16 @@ func (w *smallFileWalker) GetContents(ctx context.Context) (*object.Contents, []
 	if n, err := r.ReadAt(data, 0); n != len(data) {
 		return nil, nil, util.StatusWrapf(err, "Failed to read %#v", w.pathTrace.GetUNIXString())
 	}
-	contents, err := w.options.fileParameters.EncodeChunk(data)
+	createdChunk, err := w.options.fileParameters.chunkCreator.CreateObject(
+		model_core.NewSimplePatchedMessage[model_core.ReferenceMetadata]((&wellknown.BytesValueBuilder{}).SetValue(data).Build()),
+	)
 	if err != nil {
 		return nil, nil, util.StatusWrapf(err, "Failed to encode %#v", w.pathTrace.GetUNIXString())
 	}
-	if actualReference := contents.Value.GetLocalReference(); actualReference != w.reference {
+	if actualReference := createdChunk.Value.GetLocalReference(); actualReference != w.reference {
 		return nil, nil, status.Errorf(codes.InvalidArgument, "File %#v has reference %s, while %s was expected", w.pathTrace.GetUNIXString(), actualReference, w.reference)
 	}
-	return contents.Value, nil, nil
+	return createdChunk.Value.Contents, nil, nil
 }
 
 func (smallFileWalker) Discard() {}
@@ -518,14 +521,16 @@ func (w *concatenatedFileChunkWalker) GetContents(ctx context.Context) (*object.
 	if n, err := w.options.file.ReadAt(data, int64(w.offsetBytes)); n != len(data) {
 		return nil, nil, util.StatusWrapf(err, "Failed to read %#v at offset %d", w.options.pathTrace.GetUNIXString(), w.offsetBytes)
 	}
-	contents, err := w.options.fileParameters.EncodeChunk(data)
+	createdChunk, err := w.options.fileParameters.chunkCreator.CreateObject(
+		model_core.NewSimplePatchedMessage[model_core.ReferenceMetadata]((&wellknown.BytesValueBuilder{}).SetValue(data).Build()),
+	)
 	if err != nil {
 		return nil, nil, util.StatusWrapf(err, "Failed to encode %#v", w.options.pathTrace.GetUNIXString())
 	}
-	if actualReference := contents.Value.GetLocalReference(); actualReference != w.reference {
+	if actualReference := createdChunk.Value.GetLocalReference(); actualReference != w.reference {
 		return nil, nil, status.Errorf(codes.InvalidArgument, "Chunk at offset %d in file %#v has reference %s, while %s was expected", w.offsetBytes, w.options.pathTrace.GetUNIXString(), actualReference, w.reference)
 	}
-	return contents.Value, nil, nil
+	return createdChunk.Value.Contents, nil, nil
 }
 
 func (w *concatenatedFileChunkWalker) Discard() {

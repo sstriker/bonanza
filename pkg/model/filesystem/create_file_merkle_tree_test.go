@@ -72,8 +72,8 @@ func TestCreateFileMerkleTree(t *testing.T) {
 		capturer := NewMockFileMerkleTreeCapturerForTesting(ctrl)
 		metadata1 := NewMockReferenceMetadata(ctrl)
 		capturer.EXPECT().CaptureChunk(gomock.Any(), gomock.Any()).
-			DoAndReturn(func(ctx context.Context, contents *object.Contents) (model_core.ReferenceMetadata, error) {
-				require.Equal(t, object.MustNewSHA256V1LocalReference("7d27b804bcf8980229bfab2ec517d6730610a2302c9ae3c194b5159cc4aeae59", 6, 0, 0, 0), contents.GetLocalReference())
+			DoAndReturn(func(ctx context.Context, createdObject model_core.CreatedObject[model_core.ReferenceMetadata]) (model_core.ReferenceMetadata, error) {
+				require.Equal(t, object.MustNewSHA256V1LocalReference("7d27b804bcf8980229bfab2ec517d6730610a2302c9ae3c194b5159cc4aeae59", 6, 0, 0, 0), createdObject.GetLocalReference())
 				return metadata1, nil
 			})
 
@@ -260,5 +260,21 @@ func TestCreateChunkDiscardingFileMerkleTree(t *testing.T) {
 		require.Equal(t, uint64(sizeBytes), model_filesystem.GetFileContentsStats(
 			protorecord.ToView(properties).GetContents(),
 		).GetTotalSizeBytes())
+
+		// Uploading the file should yield all objects of its
+		// Merkle tree. Chunks are recreated from the file, which
+		// should be closed once all objects have been obtained.
+		var walk func(reference object.LocalReference, w dag.ObjectContentsWalker)
+		walk = func(reference object.LocalReference, w dag.ObjectContentsWalker) {
+			contents, children, err := w.GetContents(context.Background())
+			require.NoError(t, err)
+			require.Equal(t, reference, contents.GetLocalReference())
+			require.Len(t, children, contents.GetDegree())
+			for i, child := range children {
+				walk(contents.GetOutgoingReference(i), child)
+			}
+		}
+		walk(references[0], walkers[0])
+		require.True(t, f.closed)
 	}
 }

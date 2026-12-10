@@ -26,6 +26,10 @@ type FileCreationParameters struct {
 	referenceFormat            object.ReferenceFormat
 	contentDefinedChunker      cdc.ContentDefinedChunker
 	fileContentsListParameters chunking.Parameters
+
+	// Creator of chunks of files, which is converted to the type of
+	// metadata used by the caller.
+	chunkCreator model_core.DeterministicMessageObjectCreator[model_core.ReferenceMetadata, wellknown.BytesValueView]
 }
 
 // NewFileCreationParameters validates the file creation parameters
@@ -58,6 +62,7 @@ func NewFileCreationParameters(m model_filesystem_pb.FileCreationParametersView,
 			chunkParameters.GetHorizonSizeBytes(),
 		),
 		fileContentsListParameters: fileContentsListParameters,
+		chunkCreator:               model_core.NewDeterministicMessageObjectCreator[model_core.ReferenceMetadata, wellknown.BytesValueView](referenceFormat, accessParameters.chunkEncoder),
 	}, nil
 }
 
@@ -74,27 +79,4 @@ func (p *FileCreationParameters) NewChunkingReader(r io.Reader) *bufio.Reader {
 			p.contentDefinedChunker.GetMaximumPeekSizeBytes(),
 		),
 	)
-}
-
-// EncodeChunk encodes the data of a small file, or a region of a large
-// file into an object that can be written to storage. The object
-// contains a google.protobuf.BytesValue holding the data.
-func (p *FileCreationParameters) EncodeChunk(data []byte) (model_core.Decodable[*object.Contents], error) {
-	// Callers like CreateFileMerkleTree() reuse the buffer
-	// containing the data, while encoders take ownership of the
-	// buffer provided to them, and the resulting object may outlive
-	// this call. Copy the data into a buffer that has enough
-	// capacity to encode it in place.
-	chunk := (&wellknown.BytesValueBuilder{}).SetValue(data)
-	chunkSizeBytes, _ := chunk.ComputeSize()
-	buf := make([]byte, 0, max(int(chunkSizeBytes), p.chunkEncoder.GetEncodingCapacityBytes(int(chunkSizeBytes))))
-	encodedChunk, decodingParameters, err := p.chunkEncoder.EncodeBinary(chunk.AppendTo(buf), 0)
-	if err != nil {
-		return model_core.Decodable[*object.Contents]{}, err
-	}
-	contents, err := p.referenceFormat.NewContents(nil, encodedChunk)
-	if err != nil {
-		return model_core.Decodable[*object.Contents]{}, err
-	}
-	return model_core.NewDecodable(contents, decodingParameters)
 }

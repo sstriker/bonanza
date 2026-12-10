@@ -77,11 +77,11 @@ func TestRegisteredToolchains(t *testing.T) {
 		// order in which the target patterns were registered.
 		// Objects holding toolchains should be reused, without
 		// being loaded. Types should be sorted.
-		toolchainsObject := newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
+		toolchainsObject := newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[list_pb.ListView[model_analysis_pb.RegisteredToolchainNodeView]] {
 			return (&list_pb.ListBuilder[model_analysis_pb.RegisteredToolchainNodeView]{}).SetElements(protorecord.BuildAll([]*model_analysis_pb.RegisteredToolchainNodeBuilder{
 				newTestToolchainNode("@@z+//:toolchain1"),
 				newTestToolchainNode("@@z+//:toolchain2"),
-			}))
+			})).Build()
 		})
 		newParent := func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RegisteredToolchainNodeBuilder {
 			return (&model_analysis_pb.RegisteredToolchainNodeBuilder{}).

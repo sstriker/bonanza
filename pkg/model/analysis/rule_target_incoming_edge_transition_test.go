@@ -197,7 +197,7 @@ def _impl(settings, attr):
 		require.NoError(t, err)
 		requireEqualPatchedBuilders(t, func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RuleTargetIncomingEdgeTransition_ValueBuilder {
 			return (&model_analysis_pb.RuleTargetIncomingEdgeTransition_ValueBuilder{}).
-				SetOutputConfigurationReference(attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
+				SetOutputConfigurationReference(attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[list_pb.ListView[model_starlark_pb.BuildSettingOverrideListView]] {
 					return (&list_pb.ListBuilder[model_starlark_pb.BuildSettingOverrideListView]{}).SetElements(protorecord.BuildAll([]*model_starlark_pb.BuildSettingOverrideListBuilder{
 						(&model_starlark_pb.BuildSettingOverrideListBuilder{}).
 							SetLeaf((&model_starlark_pb.BuildSettingOverrideBuilder{}).
@@ -207,7 +207,7 @@ def _impl(settings, attr):
 							SetLeaf((&model_starlark_pb.BuildSettingOverrideBuilder{}).
 								SetLabel("@@rules+//:setting").
 								SetValue(labelValue(want).Build()).Build()),
-					}))
+					})).Build()
 				})).Build())
 		}, value)
 	}
