@@ -532,21 +532,28 @@ func (rc *RecursiveComputer[TReference, TMetadata]) computeDependenciesHashRecor
 	return util.Must(object.NewLocalReferenceFromData(rc.referenceFormat, dependenciesHashRecord.OutgoingReferences, dependenciesHashRecord.Message.Raw()))
 }
 
+// newVariableDependencyValueState creates the part of a value state
+// that is shared by all keys whose values can be used as a variable
+// dependency of other keys.
+func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependencyValueState(keyReference object.LocalReference, value model_core.TopLevelMessage[[]byte, TReference]) variableDependencyValueState[TReference, TMetadata] {
+	return variableDependencyValueState[TReference, TMetadata]{
+		dependenciesHashRecordReference: rc.computeDependenciesHashRecordReference(keyReference, value),
+	}
+}
+
 // OverrideKeyState overrides the value for a given key. This prevents
 // the key from getting evaluated, and causes evaluation of keys that
 // depend on it to receive the injected value.
 func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReference object.LocalReference, value model_core.TopLevelMessage[[]byte, TReference]) error {
-	dependenciesHashRecordReference := rc.computeDependenciesHashRecordReference(keyReference, value)
+	variableDependencyValueState := rc.newVariableDependencyValueState(keyReference, value)
 	rc.lock.Lock()
 	if _, ok := rc.keys[keyReference]; !ok {
 		rc.keys[keyReference] = &KeyState[TReference, TMetadata]{
 			keyReference: keyReference,
 			isLookup:     true,
 			valueState: &overriddenValueState[TReference, TMetadata]{
-				variableDependencyValueState: variableDependencyValueState[TReference, TMetadata]{
-					dependenciesHashRecordReference: dependenciesHashRecordReference,
-				},
-				value: value,
+				variableDependencyValueState: variableDependencyValueState,
+				value:                        value,
 			},
 		}
 	}
@@ -1140,6 +1147,22 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) GetObject(patch
 // implements a strategy for determining which dependencies are stored
 // above or below a given key.
 //
+// Whether a dependency is hoisted or nested is determined by comparing
+// it against the key to which the graphlet belongs. For both of them a
+// reference of a DependenciesHashRecord message is computed, which are
+// compared using object.LocalReference.CompareByHeight(). This means
+// that they are ordered by the height and maximum total parents size of
+// their values, followed by the degree and size of their values. The
+// hash acts as a tie breaker. Dependencies that come before the key
+// along this order are hoisted, while those that come after it are
+// nested.
+//
+// The idea behind this is that small and shallow values are less likely
+// to change than large and deep ones, and that changes to them are more
+// likely to be relevant. Looking up graphlets by such values therefore
+// yields higher cache hit rates. As this is a total order, graphlets
+// are guaranteed not to nest each other cyclically.
+//
 // The nested variable dependencies differ from the hoisted variable
 // dependencies in that these are only needed when actually constructing
 // the graphlet of the current key. The hoisted variable dependencies
@@ -1148,9 +1171,10 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) GetObject(patch
 // just the nested variable dependencies, the hoisted variable
 // dependencies map can be set to nil.
 type variableDependenciesGatherer[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
-	keyRawReference             []byte
-	hoistedVariableDependencies map[*KeyState[TReference, TMetadata]]struct{}
-	nestedVariableDependencies  map[*KeyState[TReference, TMetadata]]struct{}
+	keyState                        *KeyState[TReference, TMetadata]
+	dependenciesHashRecordReference object.LocalReference
+	hoistedVariableDependencies     map[*KeyState[TReference, TMetadata]]struct{}
+	nestedVariableDependencies      map[*KeyState[TReference, TMetadata]]struct{}
 }
 
 // gatherDependencies recursively gathers variable dependencies that
@@ -1159,30 +1183,26 @@ type variableDependenciesGatherer[TReference object.BasicReference, TMetadata mo
 // RecursiveComputer's lock held.
 func (g *variableDependenciesGatherer[TReference, TMetadata]) gatherDependencies(variableDependencies []*KeyState[TReference, TMetadata]) {
 	for _, ksDep := range variableDependencies {
-		if cmp := bytes.Compare(g.keyRawReference, ksDep.keyReference.GetRawReference()); cmp < 0 {
-			// Hoist dependencies having a higher key reference.
-			// That way the size of this graphlet remains bounded.
+		if ksDep == g.keyState {
+			// Cyclic dependency. Neither hoist nor nest it, as
+			// storing it once is enough.
+		} else if ksDep.isLookup || ksDep.valueState.getDependenciesHashRecordReference().CompareByHeight(g.dependenciesHashRecordReference) < 0 {
+			// Hoist dependencies whose values are smaller
+			// and shallower than that of the current key.
+			//
+			// Keys that only have acyclic dependencies and
+			// only look up data within their parents are
+			// also better hoisted, as they mostly just
+			// cause churn.
 			if g.hoistedVariableDependencies != nil {
 				g.hoistedVariableDependencies[ksDep] = struct{}{}
 			}
-		} else if cmp > 0 {
-			if ksDep.isLookup {
-				// Keys that only have acyclic dependencies
-				// and only look up data within their parents
-				// are better hoisted, as they mostly just
-				// cause churn.
-				if g.hoistedVariableDependencies != nil {
-					g.hoistedVariableDependencies[ksDep] = struct{}{}
-				}
-			} else if _, ok := g.nestedVariableDependencies[ksDep]; !ok {
-				// Dependencies having a lower key reference
-				// can be stored inside this graphlet.
-				g.nestedVariableDependencies[ksDep] = struct{}{}
-				g.gatherDependencies(ksDep.valueState.getHoistedDependencies())
-			}
-		} else {
-			// Cyclic dependency. Neither hoist nor nest it, as
-			// storing it once is enough.
+		} else if _, ok := g.nestedVariableDependencies[ksDep]; !ok {
+			// Dependencies whose values are larger and
+			// deeper than that of the current key can be
+			// stored inside this graphlet.
+			g.nestedVariableDependencies[ksDep] = struct{}{}
+			g.gatherDependencies(ksDep.valueState.getHoistedDependencies())
 		}
 	}
 }
@@ -1201,10 +1221,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesCompu
 	}
 	// Gathering dependencies requires access to the value states
 	// of other keys, which may be replaced concurrently.
+	variableDependencyValueState := rc.newVariableDependencyValueState(ks.keyReference, value)
 	gatherer := variableDependenciesGatherer[TReference, TMetadata]{
-		keyRawReference:             ks.keyReference.GetRawReference(),
-		hoistedVariableDependencies: map[*KeyState[TReference, TMetadata]]struct{}{},
-		nestedVariableDependencies:  map[*KeyState[TReference, TMetadata]]struct{}{},
+		keyState:                        ks,
+		dependenciesHashRecordReference: variableDependencyValueState.dependenciesHashRecordReference,
+		hoistedVariableDependencies:     map[*KeyState[TReference, TMetadata]]struct{}{},
+		nestedVariableDependencies:      map[*KeyState[TReference, TMetadata]]struct{}{},
 	}
 	rc.lock.RLock()
 	gatherer.gatherDependencies(directVariableDependencies)
@@ -1215,9 +1237,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesCompu
 	}
 
 	return &variableDependenciesComputedValueState[TReference, TMetadata]{
-		variableDependencyValueState: variableDependencyValueState[TReference, TMetadata]{
-			dependenciesHashRecordReference: rc.computeDependenciesHashRecordReference(ks.keyReference, value),
-		},
+		variableDependencyValueState: variableDependencyValueState,
 		computedValueState: computedValueState[TReference, TMetadata]{
 			value: value,
 		},
@@ -1484,7 +1504,8 @@ type valueState[TReference object.BasicReference, TMetadata model_core.Reference
 	// Get a reference of a DependenciesHashRecord message
 	// containing the key and value. This reference is necessary
 	// when performing cache lookups for keys that depend on this
-	// one.
+	// one. It is also used to determine whether this key is hoisted
+	// or nested by keys that depend on it.
 	getDependenciesHashRecordReference() object.LocalReference
 
 	// Returns true if the value state is an
@@ -1678,6 +1699,10 @@ func (noDependenciesValueState[TReference, TMetadata]) isVariableDependency() bo
 
 type variableDependencyValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	dependenciesHashRecordReference object.LocalReference
+
+	// Reference of an object containing just the value. It is used
+	// to determine whether the key is hoisted or nested when used
+	// as a dependency.
 }
 
 func (vs *variableDependencyValueState[TReference, TMetadata]) getDependenciesHashRecordReference() object.LocalReference {
@@ -1710,8 +1735,9 @@ func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) buildGr
 	// Attach evaluations of direct and transitive dependencies that
 	// did not get hoisted to the parent.
 	gatherer := variableDependenciesGatherer[TReference, TMetadata]{
-		keyRawReference:            ks.keyReference.GetRawReference(),
-		nestedVariableDependencies: map[*KeyState[TReference, TMetadata]]struct{}{},
+		keyState:                        ks,
+		dependenciesHashRecordReference: vs.dependenciesHashRecordReference,
+		nestedVariableDependencies:      map[*KeyState[TReference, TMetadata]]struct{}{},
 	}
 	rc.lock.RLock()
 	gatherer.gatherDependencies(vs.directVariableDependencies)
@@ -1938,9 +1964,7 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 				return vs.fallBackToValueLookup(ctx, rc, ks)
 			}
 			return &variableDependenciesUploadedValueState[TReference, TMetadata]{
-				variableDependencyValueState: variableDependencyValueState[TReference, TMetadata]{
-					dependenciesHashRecordReference: rc.computeDependenciesHashRecordReference(ks.keyReference, value),
-				},
+				variableDependencyValueState:     rc.newVariableDependencyValueState(ks.keyReference, value),
 				hitGraphletLookupResultReference: lookupResultReference,
 				hoistedVariableDependencies:      dependencies,
 			}, nil
