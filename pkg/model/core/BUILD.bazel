@@ -14,6 +14,7 @@ go_library(
         "message_view.go",
         "noop_reference_metadata.go",
         "object_capturer.go",
+        "object_kind.go",
         "patched_message.go",
         "patched_message_list.go",
         "reference_patcher.go",

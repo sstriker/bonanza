@@ -221,6 +221,10 @@ func TestMessageObjectWriter(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, expectedContents, createdObject.Value.Contents)
 				require.Equal(t, expectedDecodingParameters, createdObject.GetDecodingParameters())
+
+				// Objects are labeled with the type of
+				// the message they contain.
+				require.Equal(t, "bonanza.model.core.Opaque", createdObject.Value.Kind.String())
 			}
 		})
 	}
@@ -248,6 +252,7 @@ func TestMessageObjectWriter(t *testing.T) {
 		)
 		require.NoError(t, err)
 		require.Equal(t, expectedObject.Value.Contents, capturedObject.Contents)
+		require.Equal(t, model_core.MessageObjectKind[model_core_pb.OpaqueView](), capturedObject.Kind)
 		require.Equal(t, expectedObject.Value.GetLocalReference(), metadataEntry.Value.LocalReference)
 		require.Equal(t, expectedObject.GetDecodingParameters(), metadataEntry.GetDecodingParameters())
 	})

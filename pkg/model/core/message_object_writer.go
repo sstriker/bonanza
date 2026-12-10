@@ -14,9 +14,13 @@ import (
 // MessageObjectReader: a writer is created once for a given message
 // type and encoder, after which it can be used to create any number of
 // objects.
+//
+// Objects created by the writer are labeled with an ObjectKind derived
+// from the message type, which capturers may use to report metrics.
 type MessageObjectWriter[TMetadata ReferenceMetadata, TView any] struct {
 	referenceFormat object.ReferenceFormat
 	encoder         model_encoding.DeterministicBinaryEncoder
+	kind            ObjectKind
 }
 
 // NewMessageObjectWriter creates a MessageObjectWriter for messages of
@@ -31,6 +35,7 @@ func NewMessageObjectWriter[
 	return MessageObjectWriter[TMetadata, TView]{
 		referenceFormat: referenceFormat,
 		encoder:         encoder,
+		kind:            MessageObjectKind[TView](),
 	}
 }
 
@@ -38,7 +43,12 @@ func NewMessageObjectWriter[
 // object without capturing it. This can be used if the object needs to
 // be inspected before it is captured.
 func (w MessageObjectWriter[TMetadata, TView]) EncodeObject(m PatchedMessage[protorecord.Built[TView], TMetadata]) (Decodable[CreatedObject[TMetadata]], error) {
-	return marshalAndEncodeDeterministic(m, w.referenceFormat, w.encoder)
+	createdObject, err := marshalAndEncodeDeterministic(m, w.referenceFormat, w.encoder)
+	if err != nil {
+		return Decodable[CreatedObject[TMetadata]]{}, err
+	}
+	createdObject.Value.Kind = w.kind
+	return createdObject, nil
 }
 
 // WriteObject marshals and encodes a message, and captures the
@@ -69,6 +79,7 @@ func (w MessageObjectWriter[TMetadata, TView]) WriteObject(
 type KeyedMessageObjectWriter[TMetadata ReferenceMetadata, TView any] struct {
 	referenceFormat object.ReferenceFormat
 	encoder         model_encoding.KeyedBinaryEncoder
+	kind            ObjectKind
 }
 
 // NewKeyedMessageObjectWriter creates a KeyedMessageObjectWriter for
@@ -83,6 +94,7 @@ func NewKeyedMessageObjectWriter[
 	return KeyedMessageObjectWriter[TMetadata, TView]{
 		referenceFormat: referenceFormat,
 		encoder:         encoder,
+		kind:            MessageObjectKind[TView](),
 	}
 }
 
@@ -90,7 +102,12 @@ func NewKeyedMessageObjectWriter[
 // decoding parameters, returning the resulting object without capturing
 // it.
 func (w KeyedMessageObjectWriter[TMetadata, TView]) EncodeObject(m PatchedMessage[protorecord.Built[TView], TMetadata], decodingParameters []byte) (CreatedObject[TMetadata], error) {
-	return marshalAndEncodeKeyed(m, w.referenceFormat, w.encoder, decodingParameters)
+	createdObject, err := marshalAndEncodeKeyed(m, w.referenceFormat, w.encoder, decodingParameters)
+	if err != nil {
+		return CreatedObject[TMetadata]{}, err
+	}
+	createdObject.Kind = w.kind
+	return createdObject, nil
 }
 
 // WriteObject marshals and encodes a message using the provided
