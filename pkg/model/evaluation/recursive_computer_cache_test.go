@@ -42,6 +42,10 @@ type cacheTestStorage struct {
 	lock    sync.Mutex
 	objects map[object.LocalReference]*object.Contents
 	tags    map[[sha256.Size]byte]object.LocalReference
+
+	// Statistics on the objects and tags that were written.
+	capturedObjects, capturedBytes, newObjects, newBytes, tagUpdates int
+	objectReads, objectReadBytes, tagResolves                        int
 }
 
 func newCacheTestStorage() *cacheTestStorage {
@@ -57,7 +61,14 @@ func (cacheTestMetadata) Discard() {}
 
 func (s *cacheTestStorage) CaptureCreatedObject(ctx context.Context, createdObject model_core.CreatedObject[model_core.ReferenceMetadata]) (model_core.ReferenceMetadata, error) {
 	s.lock.Lock()
-	s.objects[createdObject.Contents.GetLocalReference()] = createdObject.Contents
+	reference := createdObject.Contents.GetLocalReference()
+	s.capturedObjects++
+	s.capturedBytes += reference.GetSizeBytes()
+	if _, ok := s.objects[reference]; !ok {
+		s.newObjects++
+		s.newBytes += reference.GetSizeBytes()
+	}
+	s.objects[reference] = createdObject.Contents
 	s.lock.Unlock()
 	return cacheTestMetadata{}, nil
 }
@@ -73,6 +84,8 @@ func (*cacheTestStorage) ReferenceObject(capturedObject model_core.MetadataEntry
 func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.LocalReference) (model_core.Message[[]byte, object.LocalReference], error) {
 	s.lock.Lock()
 	contents, ok := s.objects[reference]
+	s.objectReads++
+	s.objectReadBytes += reference.GetSizeBytes()
 	s.lock.Unlock()
 	if !ok {
 		return model_core.Message[[]byte, object.LocalReference]{}, status.Error(codes.NotFound, "Object not found")
@@ -83,6 +96,7 @@ func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.Loca
 func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]byte) (object.LocalReference, error) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
+	s.tagResolves++
 	reference, ok := s.tags[keyHash]
 	if !ok {
 		return object.LocalReference{}, status.Error(codes.NotFound, "Tag not found")
@@ -93,6 +107,7 @@ func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]
 func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) error {
 	s.lock.Lock()
 	s.tags[keyHash] = reference
+	s.tagUpdates++
 	s.lock.Unlock()
 	return nil
 }
@@ -193,6 +208,7 @@ type cacheTestHarness struct {
 	// The number of hoisted dependencies up to which dependencies
 	// are nested into graphlets during the next build.
 	maximumHoistedDependenciesCount int
+	lastPerType                     string
 
 	// If set, called by build() after evaluation completes and
 	// before results are uploaded.
