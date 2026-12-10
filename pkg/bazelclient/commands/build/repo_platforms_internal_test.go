@@ -86,6 +86,7 @@ func TestGetRepoPlatforms(t *testing.T) {
 			{repoPlatformFlags{osName: []string{"=linux"}}, "--repo_platform_os_name==linux: repo platform name \"\" is not a valid pathname component"},
 			{repoPlatformFlags{osArch: []string{".=amd64"}}, "--repo_platform_os_arch=.=amd64: repo platform name \".\" is not a valid pathname component"},
 			{repoPlatformFlags{osArch: []string{"..=amd64"}}, "--repo_platform_os_arch=..=amd64: repo platform name \"..\" is not a valid pathname component"},
+			{repoPlatformFlags{osName: []string{"none=linux"}}, "--repo_platform_os_name=none=linux: repo platform \"none\" is built in, and cannot be given properties"},
 			{repoPlatformFlags{environment: []string{"PATH"}}, "--repo_platform_env=PATH is not of shape <name>=<variable>[=<value>]"},
 			{repoPlatformFlags{environment: []string{"macos==1"}}, "--repo_platform_env of repo platform \"macos\": environment variable name of \"=1\" is empty"},
 		} {

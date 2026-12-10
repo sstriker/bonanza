@@ -12,6 +12,21 @@ import (
 )
 
 func (baseComputer[TReference, TMetadata]) ComputeRegisteredRepoPlatformValue(ctx context.Context, key model_analysis_pb.RegisteredRepoPlatform_KeyView, e RegisteredRepoPlatformEnvironment[TReference, TMetadata]) (PatchedRegisteredRepoPlatformValue[TMetadata], error) {
+	name := key.GetName()
+	if name == noneRepoPlatformName {
+		// Built-in repo platform that has no workers and no
+		// operating system. As it doesn't depend on the build
+		// specification, module extensions and repository rules
+		// evaluated on it yield the same results in all builds,
+		// except for the environment variables provided through
+		// --repo_env that they read.
+		return model_core.NewSimplePatchedMessage[TMetadata](
+			(&model_analysis_pb.RegisteredRepoPlatform_ValueBuilder{}).SetRepoPlatform(
+				(&model_analysis_pb.RepoPlatformBuilder{}).SetName(noneRepoPlatformName).Build(),
+			),
+		), nil
+	}
+
 	buildSpecification := e.GetBuildSpecificationValue(&model_analysis_pb.BuildSpecification_KeyBuilder{})
 	if !buildSpecification.IsSet() {
 		return PatchedRegisteredRepoPlatformValue[TMetadata]{}, evaluation.ErrMissingDependency
@@ -19,7 +34,6 @@ func (baseComputer[TReference, TMetadata]) ComputeRegisteredRepoPlatformValue(ct
 
 	// Repo platforms are provided by the client through the
 	// --repo_platform* command line flags, sorted by name.
-	name := key.GetName()
 	repoPlatforms := buildSpecification.Message.GetRepoPlatforms()
 	index, ok := sort.Find(
 		repoPlatforms.Len(),
@@ -39,9 +53,13 @@ func (baseComputer[TReference, TMetadata]) ComputeRegisteredRepoPlatformValue(ct
 	), nil
 }
 
-// defaultRepoPlatformName is the name of the repo platform on which
-// module extensions and repository rules are evaluated.
-const defaultRepoPlatformName = "default"
+// noneRepoPlatformName is the name of the built-in repo platform that
+// has no workers and no operating system.
+//
+// Unlike Bazel, in which module extensions and repository rules always
+// observe the host on which Bazel runs, this allows them to be
+// evaluated without depending on any host.
+const noneRepoPlatformName = "none"
 
 // getRepoPlatformExecPKIXPublicKey returns the public key of the
 // workers of a repo platform, which is needed to run commands on it.

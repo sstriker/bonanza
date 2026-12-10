@@ -64,6 +64,9 @@ func getRepoPlatforms(flags repoPlatformFlags, lookupEnv func(string) (string, b
 		if _, ok := path.NewComponent(name); !ok {
 			return nil, "", fmt.Errorf("--%s=%s: repo platform name %#v is not a valid pathname component", flagName, flag, name)
 		}
+		if name == noneRepoPlatformName {
+			return nil, "", fmt.Errorf("--%s=%s: repo platform %#v is built in, and cannot be given properties", flagName, flag, name)
+		}
 		platform, ok := platforms[name]
 		if !ok {
 			platform = &repoPlatform{name: name}

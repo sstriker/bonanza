@@ -35,21 +35,21 @@ func TestRepoEnvironmentVariables(t *testing.T) {
 		}
 		return protorecord.BuildRepeatedMessage(leaves...)
 	}
-	// compute computes the environment variables of repo platform
-	// "macos", given the ones provided through --repo_env and the
-	// ones of the repo platform.
-	compute := func(common, platform variables) (model_analysis.PatchedRepoEnvironmentVariablesValue[model_core.CreatedObjectTree], error) {
+	// computeOnRepoPlatform computes the environment variables of
+	// a repo platform, given the ones provided through --repo_env
+	// and the ones of the repo platform.
+	computeOnRepoPlatform := func(repoPlatformName string, common, platform variables) (model_analysis.PatchedRepoEnvironmentVariablesValue[model_core.CreatedObjectTree], error) {
 		e := NewMockRepoEnvironmentVariablesEnvironmentForTesting(ctrl)
 		e.EXPECT().GetActionEncodersObject(eqKey(&model_analysis_pb.ActionEncoders_KeyBuilder{})).Return(bct.newActionEncoders(), true)
 		e.EXPECT().GetBuildSpecificationValue(eqKey(&model_analysis_pb.BuildSpecification_KeyBuilder{})).
 			Return(newBuilderView[model_analysis_pb.BuildSpecification_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.BuildSpecification_ValueBuilder {
 				return (&model_analysis_pb.BuildSpecification_ValueBuilder{}).SetRepoEnvironmentVariables(newEnvironmentVariableList(common))
 			}))
-		e.EXPECT().GetRegisteredRepoPlatformValue(eqKey((&model_analysis_pb.RegisteredRepoPlatform_KeyBuilder{}).SetName("macos"))).
+		e.EXPECT().GetRegisteredRepoPlatformValue(eqKey((&model_analysis_pb.RegisteredRepoPlatform_KeyBuilder{}).SetName(repoPlatformName))).
 			Return(newBuilderView[model_analysis_pb.RegisteredRepoPlatform_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RegisteredRepoPlatform_ValueBuilder {
 				return (&model_analysis_pb.RegisteredRepoPlatform_ValueBuilder{}).SetRepoPlatform(
 					(&model_analysis_pb.RepoPlatformBuilder{}).
-						SetName("macos").
+						SetName(repoPlatformName).
 						SetEnvironmentVariables(newEnvironmentVariableList(platform)).
 						Build(),
 				)
@@ -61,10 +61,13 @@ func TestRepoEnvironmentVariables(t *testing.T) {
 		return bct.computer.ComputeRepoEnvironmentVariablesValue(
 			ctx,
 			testBuilderView[model_analysis_pb.RepoEnvironmentVariables_KeyView](
-				(&model_analysis_pb.RepoEnvironmentVariables_KeyBuilder{}).SetRepoPlatformName("macos"),
+				(&model_analysis_pb.RepoEnvironmentVariables_KeyBuilder{}).SetRepoPlatformName(repoPlatformName),
 			),
 			e,
 		)
+	}
+	compute := func(common, platform variables) (model_analysis.PatchedRepoEnvironmentVariablesValue[model_core.CreatedObjectTree], error) {
+		return computeOnRepoPlatform("macos", common, platform)
 	}
 	requireVariables := func(t *testing.T, want variables, got model_analysis.PatchedRepoEnvironmentVariablesValue[model_core.CreatedObjectTree]) {
 		t.Helper()
@@ -120,5 +123,15 @@ func TestRepoEnvironmentVariables(t *testing.T) {
 		value, err := compute(nil, platform)
 		require.NoError(t, err)
 		requireVariables(t, platform, value)
+	})
+
+	t.Run("None", func(t *testing.T) {
+		// Like Bazel, --repo_env applies to all module
+		// extensions and repository rules, including the ones
+		// evaluated on the built-in repo platform "none".
+		common := variables{{"HOME", "/root"}, {"PATH", "/usr/bin:/bin"}}
+		value, err := computeOnRepoPlatform("none", common, nil)
+		require.NoError(t, err)
+		requireVariables(t, common, value)
 	})
 }

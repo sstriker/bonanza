@@ -169,6 +169,11 @@ func TestSourceTreeRepositoryRule(t *testing.T) {
 					),
 				),
 			)), true).AnyTimes()
+		e.EXPECT().GetRepoStrategyValue(
+			eqKey((&model_analysis_pb.RepoStrategy_KeyBuilder{}).SetIdentifier("@@rules+//:defs.bzl%my_repo_rule")),
+		).Return(newBuilderView[model_analysis_pb.RepoStrategy_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RepoStrategy_ValueBuilder {
+			return (&model_analysis_pb.RepoStrategy_ValueBuilder{}).SetRepoPlatformName("default")
+		})).AnyTimes()
 		bct.filePool.EXPECT().NewFile(gomock.Any(), gomock.Any()).
 			DoAndReturn(func(pool.HoleSource, uint64) (filesystem.FileReadWriter, error) {
 				return &inMemoryFile{}, nil

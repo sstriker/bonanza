@@ -205,7 +205,7 @@ var commonFlags = []flag{
 	},
 	{
 		longName:    "repo_env",
-		description: "Specifies an environment variable to provide to module extensions and repository rules, in the form of <name>=<value>. If only a name is given, the value is taken from the environment of bonanza_bazel. Module extensions and repository rules see these both through getenv() and repository_os.environ, and in the commands they run. No other environment variables are provided.",
+		description: "Specifies an environment variable to provide to module extensions and repository rules, in the form of <name>=<value>. If only a name is given, the value is taken from the environment of bonanza_bazel. Module extensions and repository rules see these both through getenv() and repository_os.environ, and in the commands they run. Like in Bazel, these are provided to all of them, regardless of the repo platform on which they are evaluated, including \"none\". Variables provided through --repo_platform_env take precedence. No other environment variables are provided.",
 		flagType:    stringListFlagType{},
 	},
 	{
@@ -215,7 +215,7 @@ var commonFlags = []flag{
 	},
 	{
 		longName:    "repo_platform_exec_pkix_public_key",
-		description: "The PKIX public key of the workers of a repo platform that are used to execute commands as part of module extensions and repository rules, in the form of <name>=<base64 encoded key>. A repo platform exists if any of the --repo_platform* flags names it. Names of repo platforms are used as pathname components, meaning they cannot be empty, \".\" or \"..\", and cannot contain slashes. Module extensions and repository rules are evaluated on the repo platform named \"default\", which always exists. Repo platforms without a key have no workers: module extensions and repository rules evaluated on them can read their properties, but cannot run commands. This flag may be provided multiple times. If it is provided multiple times for the same repo platform, the last one wins.",
+		description: "The PKIX public key of the workers of a repo platform that are used to execute commands as part of module extensions and repository rules, in the form of <name>=<base64 encoded key>. A repo platform exists if any of the --repo_platform* flags names it. Names of repo platforms are used as pathname components, meaning they cannot be empty, \".\" or \"..\", and cannot contain slashes. A repo platform named \"default\" always exists, on which module extensions and repository rules are evaluated unless --repo_strategy says otherwise. Repo platforms without a key have no workers: module extensions and repository rules evaluated on them can read their properties, but cannot run commands, and observe the input root at \"/input_root\". This flag may be provided multiple times. If it is provided multiple times for the same repo platform, the last one wins.",
 		flagType:    stringListFlagType{},
 	},
 	{
@@ -226,6 +226,11 @@ var commonFlags = []flag{
 	{
 		longName:    "repo_platform_os_name",
 		description: "The name of the operating system of the workers of a repo platform, as announced via repository_os.name, in the form of <name>=<value>. This should match the value of the \"os.name\" Java property converted to lower case (e.g., \"linux\", \"mac os x\", \"windows 10\"). If not provided, reading repository_os.name fails. This flag may be provided multiple times. If it is provided multiple times for the same repo platform, the last one wins.",
+		flagType:    stringListFlagType{},
+	},
+	{
+		longName:    "repo_strategy",
+		description: "Specifies the repo platform on which module extensions and repository rules are evaluated, in the form of [<rule>=]<platform>. <rule> is either the name of a module extension or repository rule (e.g., \"git_repository\"), which applies to all having that name, or its canonical Starlark identifier (e.g., \"@@bazel_tools+//tools/build_defs/repo:git.bzl%git_repository\"), which applies to just that one and takes precedence over the name. The identifier needs to be the one of the global to which the result of module_extension() or repository_rule() was assigned. Use the identifier for names that are ambiguous or cryptic, such as the single-letter names of some of rules_rust's module extensions (e.g., \"@@rules_rust+//rust/private:internal_extensions.bzl%i\" and \"@@rules_rust+//cargo/private:internal_extensions.bzl%i\" are both named \"i\"). Without <rule>, the repo platform applies to everything for which no other value is provided, which is \"default\" if not specified. <platform> is the name of a repo platform that is named by one of the --repo_platform* flags, \"default\" or \"none\". Like Bazel's --strategy, values are split at the first \"=\", this flag may be provided multiple times, and if it is provided multiple times for the same rule, the last one wins. Unlike --strategy, a value without <rule> sets the default: Bazel stores such a value under an empty mnemonic that no action has, and takes its default from a separate flag, --spawn_strategy. Unlike Bazel, in which module extensions and repository rules always observe the host on which Bazel runs, the built-in repo platform \"none\" has no workers and no operating system: repository_os.arch and repository_os.name are empty strings. Only the environment variables of --repo_env are provided, and module extensions and repository rules only depend on those they read. On it, and on any other repo platform without a PKIX public key, paths outside the input root don't exist, which() returns None, and running a command, reading or listing such a path, or leaving a symbolic link to it in a repo fails. Results obtained on \"none\" don't depend on any worker.",
 		flagType:    stringListFlagType{},
 	},
 }

@@ -24,9 +24,10 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoEnvironmentVariablesVal
 	}
 
 	// The environment variables provided through --repo_env apply
-	// to all repo platforms. They don't depend on the workers of
-	// the repo platform, so that module extensions and repository
-	// rules can read them without the repo platform having any.
+	// to all repo platforms, including "none", as they do in Bazel.
+	// They don't depend on the workers of the repo platform, so that
+	// module extensions and repository rules can read them without
+	// the repo platform having any.
 	commonEnvironmentVariables := model_core.Nested(buildSpecification, buildSpecification.Message.GetRepoEnvironmentVariables())
 	platformEnvironmentVariables := model_core.Nested(repoPlatform, repoPlatform.Message.GetRepoPlatform().GetEnvironmentVariables())
 	if platformEnvironmentVariables.Message.Len() == 0 {

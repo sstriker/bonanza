@@ -206,6 +206,45 @@ message BuildSpecification {
   }
 
   message Value {
+    // Assignment of module extensions and repository rules to the
+    // repo platforms on which they are evaluated, as provided through
+    // --repo_strategy.
+    message RepoStrategy {
+      message Entry {
+        // The module extension or repository rule that the entry
+        // applies to. This is one of the following:
+        //
+        // - The canonical Starlark identifier of the global to which
+        //   the result of module_extension() or repository_rule() was
+        //   assigned (e.g.,
+        //   "@@bazel_tools+//tools/build_defs/repo:git.bzl%git_repository").
+        // - Just the name of such a global (e.g., "git_repository"),
+        //   which applies to all module extensions and repository
+        //   rules having that name for which no entry with a
+        //   canonical Starlark identifier is present.
+        string rule = 1;
+
+        // The name of the repo platform on which the module extension
+        // or repository rule is evaluated. This is either the name of
+        // one of BuildSpecification.repo_platforms, or "none".
+        string repo_platform_name = 2;
+      }
+
+      // The name of the repo platform on which module extensions and
+      // repository rules are evaluated for which no entry is present.
+      // This is either the name of one of
+      // BuildSpecification.repo_platforms, or "none". It MUST be set.
+      string default_repo_platform_name = 1;
+
+      // Entries for individual module extensions and repository
+      // rules. Entries MUST be sorted by rule, and rules MUST be
+      // unique.
+      //
+      // TODO: Report entries that do not correspond to a module
+      // extension or repository rule that is used by the build.
+      repeated Entry entries = 2;
+    }
+
     message Module {
       // The name of the module for which source code is provided, without
       // the leading "@" (e.g., "rules_go").
@@ -283,10 +322,22 @@ message BuildSpecification {
     // can be evaluated. Platforms MUST be sorted by name, and names
     // MUST be unique.
     //
-    // The platform named "default" is the one on which module
-    // extensions and repository rules are evaluated. It MUST be
-    // present.
+    // The platform named "default" MUST be present. No platform may
+    // be named "none", as that name refers to a built-in repo platform
+    // that has no workers and no operating system: repository_os.arch
+    // and repository_os.name are empty strings. Its environment
+    // variables are those of repo_environment_variables.
+    //
+    // Unlike Bazel, in which module extensions and repository rules
+    // always observe the host on which Bazel runs, the results of the
+    // ones evaluated on "none" don't depend on any host. See
+    // RepoPlatform.exec_pkix_public_key for how these observe a
+    // platform without workers.
     repeated RepoPlatform repo_platforms = 20;
+
+    // The repo platforms on which module extensions and repository
+    // rules are evaluated.
+    RepoStrategy repo_strategy = 21;
 
     // Environment variables of module extensions and repository rules,
     // and of the commands they run, as provided through --repo_env.
@@ -294,8 +345,9 @@ message BuildSpecification {
     // of the B-tree are encoded using the action encoders, so that the
     // B-tree can be embedded into commands.
     //
-    // These apply to all repo platforms. Individual repo platforms may
-    // override them.
+    // These apply to all repo platforms, including "none", as
+    // --repo_env does in Bazel. Individual repo platforms may override
+    // them.
     repeated bonanza.model.command.EnvironmentVariableList
         repo_environment_variables = 19;
 
@@ -2581,7 +2633,8 @@ message RegisteredRepoPlatform {
     option (bonanza.model.evaluation.description.key_description) = {
       template: "Obtaining registered repo platform {name}"
     };
-    // The name of the repo platform.
+    // The name of the repo platform. This is either the name of one
+    // of BuildSpecification.repo_platforms, or "none".
     string name = 1;
   }
 
@@ -2815,6 +2868,20 @@ message RepoPlatform {
   // If empty, the repo platform has no workers. Module extensions and
   // repository rules can then still read its properties, but cannot
   // run commands on it or access its files.
+  //
+  // Unlike Bazel, in which a host is always present, module
+  // extensions and repository rules observe such a platform as a host
+  // that contains nothing but the input root, which is exposed at
+  // "/input_root":
+  //
+  // - Paths outside the input root don't exist: path.exists and
+  //   path.is_dir are False, and which() returns None.
+  // - Anything that needs a host fails with an error stating how to
+  //   place the module extension or repository rule on a repo
+  //   platform that has workers: execute(), read(), path.readdir()
+  //   and path.realpath on paths outside the input root, and leaving
+  //   symbolic links in a repo whose targets are outside the input
+  //   root.
   bytes exec_pkix_public_key = 1;
 
   message OperatingSystem {
@@ -2830,7 +2897,7 @@ message RepoPlatform {
   // The operating system of the repo platform, as announced via
   // repository_os. Reading repository_os.arch or repository_os.name
   // fails if this field is not set, or if the string it would return
-  // is empty.
+  // is empty, except on the built-in repo platform "none".
   OperatingSystem operating_system = 5;
 
   // Environment variables that are specific to this repo platform.
@@ -2879,6 +2946,27 @@ message RepoPlatformHostPath {
     // found by inspecting the maximum symlink escapement levels of
     // the captured directory and its children.
     repeated bonanza.model.filesystem.DirectoryEntry root_directory = 1;
+  }
+}
+
+message RepoStrategy {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining repo platform on which {identifier} is evaluated"
+    };
+    // Canonical Starlark identifier of the global holding the
+    // definition of the module extension or repository rule.
+    string identifier = 1;
+  }
+
+  message Value {
+    // The name of the repo platform on which the module extension or
+    // repository rule is evaluated. This is either the name of one of
+    // BuildSpecification.repo_platforms, or "none".
+    //
+    // This is provided on a per-rule basis, so that placing one
+    // module extension or repository rule doesn't affect the others.
+    string repo_platform_name = 1;
   }
 }
 

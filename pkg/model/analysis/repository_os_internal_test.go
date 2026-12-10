@@ -114,7 +114,7 @@ func TestRepositoryOS(t *testing.T) {
 			moduleOrRepositoryContext: &moduleOrRepositoryContext[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{
 				context:          t.Context(),
 				environment:      e,
-				repoPlatformName: defaultRepoPlatformName,
+				repoPlatformName: "default",
 			},
 		}
 	}

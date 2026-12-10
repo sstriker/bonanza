@@ -45,6 +45,9 @@ func (ro *repositoryOS[TReference, TMetadata]) Attr(thread *eval.Thread, name st
 	mrc := ro.moduleOrRepositoryContext
 	switch name {
 	case "arch":
+		if err := mrc.maybeGetRepoPlatformName(); err != nil {
+			return nil, err
+		}
 		v := mrc.environment.GetRegisteredRepoPlatformOperatingSystemValue((&model_analysis_pb.RegisteredRepoPlatformOperatingSystem_KeyBuilder{}).SetRepoPlatformName(mrc.repoPlatformName))
 		if !v.IsSet() {
 			return nil, evaluation.ErrMissingDependency
@@ -53,6 +56,9 @@ func (ro *repositoryOS[TReference, TMetadata]) Attr(thread *eval.Thread, name st
 	case "environ":
 		return &repositoryOSEnviron[TReference, TMetadata]{moduleOrRepositoryContext: mrc}, nil
 	case "name":
+		if err := mrc.maybeGetRepoPlatformName(); err != nil {
+			return nil, err
+		}
 		v := mrc.environment.GetRegisteredRepoPlatformOperatingSystemValue((&model_analysis_pb.RegisteredRepoPlatformOperatingSystem_KeyBuilder{}).SetRepoPlatformName(mrc.repoPlatformName))
 		if !v.IsSet() {
 			return nil, evaluation.ErrMissingDependency
@@ -68,8 +74,13 @@ func (ro *repositoryOS[TReference, TMetadata]) Attr(thread *eval.Thread, name st
 // Repo platforms don't need to announce an operating system, in which
 // case reading these fails, so that module extensions and repository
 // rules don't silently select files for the wrong one.
+//
+// Unlike Bazel, in which the host always has an operating system, the
+// built-in repo platform without an operating system yields empty
+// strings, so that repository rules that merely test for an operating
+// system, such as http_archive(), can be evaluated on it.
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) getRepositoryOSProperty(name, value string) (eval.Value, error) {
-	if value == "" {
+	if value == "" && mrc.repoPlatformName != noneRepoPlatformName {
 		return nil, fmt.Errorf("repo platform %#v does not announce repository_os.%s; provide --repo_platform_os_%s=%s=<value>", mrc.repoPlatformName, name, name, mrc.repoPlatformName)
 	}
 	return eval.String(value), nil
@@ -88,6 +99,9 @@ func (repositoryOS[TReference, TMetadata]) AttrNames(*eval.Thread) ([]string, er
 // templates expanded. Only this variable is requested, so that the
 // caller does not depend on the others.
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) getRepoEnvironmentVariable(name string) (string, bool, error) {
+	if err := mrc.maybeGetRepoPlatformName(); err != nil {
+		return "", false, err
+	}
 	environmentVariableValue := mrc.environment.GetRepoEnvironmentVariableValue(
 		(&model_analysis_pb.RepoEnvironmentVariable_KeyBuilder{}).
 			SetName(name).

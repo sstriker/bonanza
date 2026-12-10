@@ -20,13 +20,24 @@ import (
 )
 
 func (c *baseComputer[TReference, TMetadata]) ComputeStableInputRootPathValue(ctx context.Context, key model_analysis_pb.StableInputRootPath_KeyView, e StableInputRootPathEnvironment[TReference, TMetadata]) (PatchedStableInputRootPathValue[TMetadata], error) {
+	repoPlatform := e.GetRegisteredRepoPlatformValue((&model_analysis_pb.RegisteredRepoPlatform_KeyBuilder{}).SetName(key.GetRepoPlatformName()))
+	if repoPlatform.IsSet() && len(repoPlatform.Message.GetRepoPlatform().GetExecPkixPublicKey()) == 0 {
+		// Unlike Bazel, in which a host is always present, repo
+		// platforms don't need to have workers. As there is no
+		// worker to ask, use a fixed path, so that results
+		// don't depend on any worker.
+		return model_core.NewSimplePatchedMessage[TMetadata](
+			(&model_analysis_pb.StableInputRootPath_ValueBuilder{}).
+				SetInputRootPath(repoPlatformWithoutWorkersInputRootPath),
+		), nil
+	}
+
 	actionEncoders, gotActionEncoders := e.GetActionEncodersObject(&model_analysis_pb.ActionEncoders_KeyBuilder{})
 	directoryCreationParametersValue := e.GetDirectoryCreationParametersValue(&model_analysis_pb.DirectoryCreationParameters_KeyBuilder{})
 	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
 	fileCreationParametersValue := e.GetFileCreationParametersValue(&model_analysis_pb.FileCreationParameters_KeyBuilder{})
 	fileReader, gotFileReader := e.GetFileAccessParametersObject(&model_analysis_pb.FileAccessParameters_KeyBuilder{})
 	repoEnvironmentVariables := e.GetRepoEnvironmentVariablesValue((&model_analysis_pb.RepoEnvironmentVariables_KeyBuilder{}).SetRepoPlatformName(key.GetRepoPlatformName()))
-	repoPlatform := e.GetRegisteredRepoPlatformValue((&model_analysis_pb.RegisteredRepoPlatform_KeyBuilder{}).SetName(key.GetRepoPlatformName()))
 	if !gotActionEncoders ||
 		!directoryCreationParametersValue.IsSet() ||
 		!gotDirectoryReaders ||
@@ -36,10 +47,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeStableInputRootPathValue(ct
 		!repoPlatform.IsSet() {
 		return PatchedStableInputRootPathValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
-	execPKIXPublicKey, err := getRepoPlatformExecPKIXPublicKey(repoPlatform.Message.GetRepoPlatform())
-	if err != nil {
-		return PatchedStableInputRootPathValue[TMetadata]{}, err
-	}
+	execPKIXPublicKey := repoPlatform.Message.GetRepoPlatform().GetExecPkixPublicKey()
 
 	// Construct a command that simply invokes "pwd" inside of the
 	// stable input root path.
@@ -129,6 +137,15 @@ func (c *baseComputer[TReference, TMetadata]) ComputeStableInputRootPathValue(ct
 			SetInputRootPath(strings.TrimSuffix(string(stdout), "\n")),
 	), nil
 }
+
+// repoPlatformWithoutWorkersInputRootPath is the path at which module
+// extensions and repository rules observe the input root if they are
+// evaluated on a repo platform that has no workers.
+const repoPlatformWithoutWorkersInputRootPath = "/input_root"
+
+// StableInputRootPathEnvironmentForTesting is used to generate mocks
+// for testing ComputeStableInputRootPathValue().
+type StableInputRootPathEnvironmentForTesting StableInputRootPathEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
 
 func (baseComputer[TReference, TMetadata]) ComputeStableInputRootPathObject(stableInputRootPath model_core.Message[model_analysis_pb.StableInputRootPath_ValueView, TReference]) (*model_starlark.BarePath, error) {
 	// TODO: This currently assumes UNIX-based paths. We should

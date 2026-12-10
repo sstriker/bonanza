@@ -775,6 +775,27 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	}
 	buildSpecification.SetRepoPlatforms(protorecord.BuildRepeatedMessage(builtRepoPlatforms...))
 
+	repoStrategy, err := getRepoStrategy(commonFlags.RepoStrategy, repoPlatforms)
+	if err != nil {
+		logger.Fatal(formatted.Textf("Invalid repo strategy: %s", err))
+	}
+	repoStrategyEntries := make([]protorecord.Built[model_analysis_pb.BuildSpecification_Value_RepoStrategy_EntryView], 0, len(repoStrategy.entries))
+	for _, entry := range repoStrategy.entries {
+		repoStrategyEntries = append(
+			repoStrategyEntries,
+			(&model_analysis_pb.BuildSpecification_Value_RepoStrategy_EntryBuilder{}).
+				SetRule(entry.rule).
+				SetRepoPlatformName(entry.repoPlatformName).
+				Build(),
+		)
+	}
+	buildSpecification.SetRepoStrategy(
+		(&model_analysis_pb.BuildSpecification_Value_RepoStrategyBuilder{}).
+			SetDefaultRepoPlatformName(repoStrategy.defaultRepoPlatformName).
+			SetEntries(protorecord.BuildRepeatedMessage(repoStrategyEntries...)).
+			Build(),
+	)
+
 	modules := make([]protorecord.Built[model_analysis_pb.BuildSpecification_Value_ModuleView], 0, len(moduleNames))
 	for i, moduleName := range moduleNames {
 		createdRootDirectory := createdModuleRootDirectories[i]
