@@ -513,6 +513,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			})
 		})
 
+		recursiveComputer.LogPrototypeStatisticsAndDumpGraph()
 		outcomes, err := recursiveComputer.GetEvaluations(ctx, requestedKeyStates)
 		if err != nil {
 			setFailure(status.Convert(err))
