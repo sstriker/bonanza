@@ -46,36 +46,6 @@ import (
 // actions to be stable.
 const repoRuleStableInputRootPathUUID = "c6add83b-eeae-4755-9dde-68ad80fed342"
 
-// newRepositoryOS creates a repository_os object that can be embedded
-// into module_ctx and repository_ctx objects.
-//
-// TODO: This depends on the repo platform as a whole, causing callers
-// to be rerun if any environment variable changes, even if they only
-// access the name or architecture. Module extensions are always
-// affected, as module_ctx.os is created before the implementation is
-// called. Obtain the name, architecture and environment variables
-// separately, and only when accessed.
-func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) newRepositoryOS(thread *eval.Thread) (eval.Value, error) {
-	if err := mrc.maybeGetRepoEnvironmentVariables(); err != nil {
-		return nil, err
-	}
-	repoPlatform := mrc.repoPlatform.Message.GetRepoPlatform()
-	repoEnvironmentVariables := mrc.repoEnvironmentVariables
-	environEntries := make([][2]eval.Value, 0, len(repoEnvironmentVariables))
-	for _, name := range slices.Sorted(maps.Keys(repoEnvironmentVariables)) {
-		environEntries = append(environEntries, [2]eval.Value{eval.String(name), eval.String(repoEnvironmentVariables[name])})
-	}
-	environDict, err := eval.NewImmutableDict(thread, environEntries)
-	if err != nil {
-		return nil, err
-	}
-	return model_starlark.NewStructFromDict[TReference, TMetadata](nil, map[string]any{
-		"arch":    eval.String(repoPlatform.GetOsArch()),
-		"environ": environDict,
-		"name":    eval.String(repoPlatform.GetOsName()),
-	}), nil
-}
-
 type moduleOrRepositoryContextEnvironment[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] interface {
 	model_core.ObjectCapturer[TReference, TMetadata]
 
@@ -92,6 +62,7 @@ type moduleOrRepositoryContextEnvironment[TReference object.BasicReference, TMet
 	HTTPFileContentsValueGetter[TReference]
 	RegisteredRepoPlatformValueGetter[TReference]
 	RegisteredRepoPlatformEnvironmentVariableValueGetter[TReference]
+	RegisteredRepoPlatformOperatingSystemValueGetter[TReference]
 	SourceTreeValueGetter[TReference]
 	RootModuleValueGetter[TReference]
 	StableInputRootPathObjectGetter
