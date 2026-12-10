@@ -102,8 +102,12 @@ func (e *repositoryOSAllVariablesTestEnvironment) GetRegisteredRepoPlatformValue
 		(&model_analysis_pb.RegisteredRepoPlatform_ValueBuilder{}).SetRepoPlatform(
 			setTestMessages(
 				(&model_analysis_pb.RepoPlatformBuilder{}).
-					SetOsArch("amd64").
-					SetOsName("linux"),
+					SetOperatingSystem(
+						(&model_analysis_pb.RepoPlatform_OperatingSystemBuilder{}).
+							SetArch("amd64").
+							SetName("linux").
+							Build(),
+					),
 				leaves,
 				(*model_analysis_pb.RepoPlatformBuilder).SetEnvironmentVariables,
 			).Build(),
@@ -124,8 +128,12 @@ func TestRepositoryOS(t *testing.T) {
 	}
 	newLinuxAMD64 := func() *model_analysis_pb.RegisteredRepoPlatformOperatingSystem_ValueBuilder {
 		return (&model_analysis_pb.RegisteredRepoPlatformOperatingSystem_ValueBuilder{}).
-			SetArch("amd64").
-			SetName("linux")
+			SetOperatingSystem(
+				(&model_analysis_pb.RepoPlatform_OperatingSystemBuilder{}).
+					SetArch("amd64").
+					SetName("linux").
+					Build(),
+			)
 	}
 	var stableInputRootPath model_starlark.PathResolver
 	require.NoError(t, path.Resolve(path.UNIXFormat.NewParser("/stable/root"), &stableInputRootPath))

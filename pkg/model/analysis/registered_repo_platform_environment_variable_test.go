@@ -54,8 +54,12 @@ func TestRegisteredRepoPlatformEnvironmentVariable(t *testing.T) {
 				setTestMessages(
 					(&model_analysis_pb.RepoPlatformBuilder{}).
 						SetExecPkixPublicKey([]byte(execPKIXPublicKey)).
-						SetOsArch("amd64").
-						SetOsName("linux"),
+						SetOperatingSystem(
+							(&model_analysis_pb.RepoPlatform_OperatingSystemBuilder{}).
+								SetArch("amd64").
+								SetName("linux").
+								Build(),
+						),
 					environmentVariables(patcher),
 					(*model_analysis_pb.RepoPlatformBuilder).SetEnvironmentVariables,
 				).Build(),

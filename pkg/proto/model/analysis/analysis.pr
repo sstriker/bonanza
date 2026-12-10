@@ -2604,13 +2604,8 @@ message RegisteredRepoPlatformOperatingSystem {
   }
 
   message Value {
-    // The name of the architecture of the registered repo platform, as
-    // announced via repository_os.arch.
-    string arch = 1;
-
-    // The name of the operating system of the registered repo platform,
-    // as announced via repository_os.name.
-    string name = 2;
+    // The operating system of the registered repo platform.
+    RepoPlatform.OperatingSystem operating_system = 1;
   }
 }
 
@@ -2773,12 +2768,19 @@ message RepoPlatform {
   // should be used to execute commands in PKIX, ASN.1 DER form.
   bytes exec_pkix_public_key = 1;
 
-  // The name of the architecture to announce via repository_os.arch.
-  string os_arch = 2;
+  message OperatingSystem {
+    // The name of the architecture to announce via
+    // repository_os.arch.
+    string arch = 1;
 
-  // The name of the operating system to announce via
-  // repository_os.name.
-  string os_name = 3;
+    // The name of the operating system to announce via
+    // repository_os.name.
+    string name = 2;
+  }
+
+  // The operating system of the repo platform, as announced via
+  // repository_os.
+  OperatingSystem operating_system = 5;
 
   // Environment variables of module extensions and repository rules,
   // and of the commands they run, as provided through --repo_env.

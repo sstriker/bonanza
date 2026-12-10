@@ -14,11 +14,15 @@ func (baseComputer[TReference, TMetadata]) ComputeRegisteredRepoPlatformOperatin
 		return PatchedRegisteredRepoPlatformOperatingSystemValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
-	repoPlatform := repoPlatformValue.Message.GetRepoPlatform()
+	operatingSystem := repoPlatformValue.Message.GetRepoPlatform().GetOperatingSystem()
 	return model_core.NewSimplePatchedMessage[TMetadata](
 		(&model_analysis_pb.RegisteredRepoPlatformOperatingSystem_ValueBuilder{}).
-			SetArch(repoPlatform.GetOsArch()).
-			SetName(repoPlatform.GetOsName()),
+			SetOperatingSystem(
+				(&model_analysis_pb.RepoPlatform_OperatingSystemBuilder{}).
+					SetArch(operatingSystem.GetArch()).
+					SetName(operatingSystem.GetName()).
+					Build(),
+			),
 	), nil
 }
 

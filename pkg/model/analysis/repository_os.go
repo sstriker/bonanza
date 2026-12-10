@@ -49,7 +49,7 @@ func (ro *repositoryOS[TReference, TMetadata]) Attr(thread *eval.Thread, name st
 		if !v.IsSet() {
 			return nil, evaluation.ErrMissingDependency
 		}
-		return eval.String(v.Message.GetArch()), nil
+		return eval.String(v.Message.GetOperatingSystem().GetArch()), nil
 	case "environ":
 		return &repositoryOSEnviron[TReference, TMetadata]{moduleOrRepositoryContext: mrc}, nil
 	case "name":
@@ -57,7 +57,7 @@ func (ro *repositoryOS[TReference, TMetadata]) Attr(thread *eval.Thread, name st
 		if !v.IsSet() {
 			return nil, evaluation.ErrMissingDependency
 		}
-		return eval.String(v.Message.GetName()), nil
+		return eval.String(v.Message.GetOperatingSystem().GetName()), nil
 	default:
 		return nil, eval.NoSuchAttrError{Value: ro, Name: name}
 	}

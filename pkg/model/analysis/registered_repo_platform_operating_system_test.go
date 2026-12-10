@@ -31,8 +31,12 @@ func TestRegisteredRepoPlatformOperatingSystem(t *testing.T) {
 				setTestMessages(
 					(&model_analysis_pb.RepoPlatformBuilder{}).
 						SetExecPkixPublicKey([]byte(execPKIXPublicKey)).
-						SetOsArch(osArch).
-						SetOsName(osName),
+						SetOperatingSystem(
+							(&model_analysis_pb.RepoPlatform_OperatingSystemBuilder{}).
+								SetArch(osArch).
+								SetName(osName).
+								Build(),
+						),
 					environmentVariablesLeaves,
 					(*model_analysis_pb.RepoPlatformBuilder).SetEnvironmentVariables,
 				).Build(),
@@ -62,8 +66,12 @@ func TestRegisteredRepoPlatformOperatingSystem(t *testing.T) {
 		t.Helper()
 		requireEqualPatchedBuilders(t, func(*model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RegisteredRepoPlatformOperatingSystem_ValueBuilder {
 			return (&model_analysis_pb.RegisteredRepoPlatformOperatingSystem_ValueBuilder{}).
-				SetArch(arch).
-				SetName(name)
+				SetOperatingSystem(
+					(&model_analysis_pb.RepoPlatform_OperatingSystemBuilder{}).
+						SetArch(arch).
+						SetName(name).
+						Build(),
+				)
 		}, got)
 	}
 

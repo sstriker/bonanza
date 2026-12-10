@@ -749,8 +749,12 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		buildSpecification.SetRepoPlatform(
 			(&model_analysis_pb.RepoPlatformBuilder{}).
 				SetExecPkixPublicKey(repoPlatformExecPKIXPublicKey).
-				SetOsArch(commonFlags.RepoPlatformOsArch).
-				SetOsName(commonFlags.RepoPlatformOsName).
+				SetOperatingSystem(
+					(&model_analysis_pb.RepoPlatform_OperatingSystemBuilder{}).
+						SetArch(commonFlags.RepoPlatformOsArch).
+						SetName(commonFlags.RepoPlatformOsName).
+						Build(),
+				).
 				SetEnvironmentVariables(btree.BuildAll(repoEnvironmentList.Merge(buildSpecificationPatcher))).
 				Build(),
 		)
