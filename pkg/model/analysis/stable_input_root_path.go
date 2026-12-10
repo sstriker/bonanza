@@ -25,12 +25,14 @@ func (c *baseComputer[TReference, TMetadata]) ComputeStableInputRootPathValue(ct
 	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
 	fileCreationParametersValue := e.GetFileCreationParametersValue(&model_analysis_pb.FileCreationParameters_KeyBuilder{})
 	fileReader, gotFileReader := e.GetFileAccessParametersObject(&model_analysis_pb.FileAccessParameters_KeyBuilder{})
+	repoEnvironmentVariables := e.GetRepoEnvironmentVariablesValue(&model_analysis_pb.RepoEnvironmentVariables_KeyBuilder{})
 	repoPlatform := e.GetRegisteredRepoPlatformValue(&model_analysis_pb.RegisteredRepoPlatform_KeyBuilder{})
 	if !gotActionEncoders ||
 		!directoryCreationParametersValue.IsSet() ||
 		!gotDirectoryReaders ||
 		!fileCreationParametersValue.IsSet() ||
 		!gotFileReader ||
+		!repoEnvironmentVariables.IsSet() ||
 		!repoPlatform.IsSet() {
 		return PatchedStableInputRootPathValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
@@ -38,7 +40,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeStableInputRootPathValue(ct
 	// Construct a command that simply invokes "pwd" inside of the
 	// stable input root path.
 	referenceFormat := c.referenceFormat
-	environmentVariableList := model_core.Patch(e, model_core.Nested(repoPlatform, repoPlatform.Message.GetRepoPlatform().GetEnvironmentVariables()))
+	environmentVariableList := model_core.Patch(e, model_core.Nested(repoEnvironmentVariables, repoEnvironmentVariables.Message.GetEnvironmentVariables()))
 
 	command, err := buildCommand(
 		ctx,

@@ -24,20 +24,20 @@ import (
 type getenvTestEnvironment struct {
 	moduleOrRepositoryContextEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
 
-	environmentVariables         map[string]*model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueBuilder
+	environmentVariables         map[string]*model_analysis_pb.RepoEnvironmentVariable_ValueBuilder
 	stableInputRootPath          *model_starlark.BarePath
 	requestedNames               []string
 	requestedStableInputRootPath bool
 }
 
-func (e *getenvTestEnvironment) GetRegisteredRepoPlatformEnvironmentVariableValue(key *model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_KeyBuilder) model_core.Message[model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueView, model_core.CreatedObjectTree] {
-	name := builderToView[model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_KeyView](key).GetName()
+func (e *getenvTestEnvironment) GetRepoEnvironmentVariableValue(key *model_analysis_pb.RepoEnvironmentVariable_KeyBuilder) model_core.Message[model_analysis_pb.RepoEnvironmentVariable_ValueView, model_core.CreatedObjectTree] {
+	name := builderToView[model_analysis_pb.RepoEnvironmentVariable_KeyView](key).GetName()
 	e.requestedNames = append(e.requestedNames, name)
 	value, ok := e.environmentVariables[name]
 	if !ok {
-		return model_core.Message[model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueView, model_core.CreatedObjectTree]{}
+		return model_core.Message[model_analysis_pb.RepoEnvironmentVariable_ValueView, model_core.CreatedObjectTree]{}
 	}
-	return model_core.NewSimpleMessage[model_core.CreatedObjectTree](builderToView[model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueView](value))
+	return model_core.NewSimpleMessage[model_core.CreatedObjectTree](builderToView[model_analysis_pb.RepoEnvironmentVariable_ValueView](value))
 }
 
 func (e *getenvTestEnvironment) GetStableInputRootPathObject(key *model_analysis_pb.StableInputRootPath_KeyBuilder) (*model_starlark.BarePath, bool) {
@@ -49,18 +49,18 @@ func TestModuleOrRepositoryContextGetenv(t *testing.T) {
 	var stableInputRootPath model_starlark.PathResolver
 	require.NoError(t, path.Resolve(path.UNIXFormat.NewParser("/stable/root"), &stableInputRootPath))
 
-	newValue := func(environmentVariable *model_command_pb.EnvironmentVariableBuilder) *model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueBuilder {
-		return (&model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueBuilder{}).
+	newValue := func(environmentVariable *model_command_pb.EnvironmentVariableBuilder) *model_analysis_pb.RepoEnvironmentVariable_ValueBuilder {
+		return (&model_analysis_pb.RepoEnvironmentVariable_ValueBuilder{}).
 			SetEnvironmentVariable(environmentVariable.Build())
 	}
-	newPlainValue := func(name, value string) *model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueBuilder {
+	newPlainValue := func(name, value string) *model_analysis_pb.RepoEnvironmentVariable_ValueBuilder {
 		return newValue((&model_command_pb.EnvironmentVariableBuilder{}).
 			SetName(name).
 			SetValue(model_command.NewPlainStringTemplate(value)))
 	}
 	// getenv calls getenv() through a Starlark thread, as module
 	// extensions and repository rules do.
-	getenv := func(environmentVariables map[string]*model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueBuilder, stableInputRootPath *model_starlark.BarePath, args ...eval.Value) (*getenvTestEnvironment, eval.Value, error) {
+	getenv := func(environmentVariables map[string]*model_analysis_pb.RepoEnvironmentVariable_ValueBuilder, stableInputRootPath *model_starlark.BarePath, args ...eval.Value) (*getenvTestEnvironment, eval.Value, error) {
 		e := &getenvTestEnvironment{
 			environmentVariables: environmentVariables,
 			stableInputRootPath:  stableInputRootPath,
@@ -87,7 +87,7 @@ func TestModuleOrRepositoryContextGetenv(t *testing.T) {
 	})
 
 	t.Run("Set", func(t *testing.T) {
-		e, value, err := getenv(map[string]*model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueBuilder{
+		e, value, err := getenv(map[string]*model_analysis_pb.RepoEnvironmentVariable_ValueBuilder{
 			"JAVA_HOME": newPlainValue("JAVA_HOME", "/usr/lib/jvm"),
 		}, stableInputRootPath.CurrentPath, eval.String("JAVA_HOME"), eval.String("/opt/jdk"))
 		require.NoError(t, err)
@@ -99,7 +99,7 @@ func TestModuleOrRepositoryContextGetenv(t *testing.T) {
 	t.Run("SetToEmpty", func(t *testing.T) {
 		// Environment variables that are set to the empty
 		// string should not yield the default value.
-		_, value, err := getenv(map[string]*model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueBuilder{
+		_, value, err := getenv(map[string]*model_analysis_pb.RepoEnvironmentVariable_ValueBuilder{
 			"JAVA_HOME": newPlainValue("JAVA_HOME", ""),
 		}, stableInputRootPath.CurrentPath, eval.String("JAVA_HOME"), eval.String("/opt/jdk"))
 		require.NoError(t, err)
@@ -107,7 +107,7 @@ func TestModuleOrRepositoryContextGetenv(t *testing.T) {
 	})
 
 	t.Run("UnsetWithDefault", func(t *testing.T) {
-		_, value, err := getenv(map[string]*model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueBuilder{
+		_, value, err := getenv(map[string]*model_analysis_pb.RepoEnvironmentVariable_ValueBuilder{
 			"JAVA_HOME": newValue(nil),
 		}, stableInputRootPath.CurrentPath, eval.String("JAVA_HOME"), eval.String("/opt/jdk"))
 		require.NoError(t, err)
@@ -115,15 +115,15 @@ func TestModuleOrRepositoryContextGetenv(t *testing.T) {
 	})
 
 	t.Run("UnsetWithoutDefault", func(t *testing.T) {
-		_, value, err := getenv(map[string]*model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueBuilder{
+		_, value, err := getenv(map[string]*model_analysis_pb.RepoEnvironmentVariable_ValueBuilder{
 			"JAVA_HOME": newValue(nil),
 		}, stableInputRootPath.CurrentPath, eval.String("JAVA_HOME"))
 		require.NoError(t, err)
 		require.Equal(t, eval.None, value)
 	})
 
-	newTemplatedEnvironmentVariables := func() map[string]*model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueBuilder {
-		return map[string]*model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueBuilder{
+	newTemplatedEnvironmentVariables := func() map[string]*model_analysis_pb.RepoEnvironmentVariable_ValueBuilder {
+		return map[string]*model_analysis_pb.RepoEnvironmentVariable_ValueBuilder{
 			"JAVA_HOME": newValue((&model_command_pb.EnvironmentVariableBuilder{}).
 				SetName("JAVA_HOME").
 				SetValue((&model_command_pb.StringTemplateBuilder{}).

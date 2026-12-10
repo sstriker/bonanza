@@ -16,8 +16,8 @@ import (
 )
 
 // repositoryOS is the repository_os object that is exposed as
-// module_ctx.os and repository_ctx.os. Properties of the repo platform
-// are only requested when its attributes are read.
+// module_ctx.os and repository_ctx.os. The values of its attributes
+// are only requested when they are read.
 type repositoryOS[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	moduleOrRepositoryContext *moduleOrRepositoryContext[TReference, TMetadata]
 }
@@ -76,8 +76,8 @@ func (repositoryOS[TReference, TMetadata]) AttrNames(*eval.Thread) ([]string, er
 // templates expanded. Only this variable is requested, so that the
 // caller does not depend on the others.
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) getRepoEnvironmentVariable(name string) (string, bool, error) {
-	environmentVariableValue := mrc.environment.GetRegisteredRepoPlatformEnvironmentVariableValue(
-		(&model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_KeyBuilder{}).SetName(name),
+	environmentVariableValue := mrc.environment.GetRepoEnvironmentVariableValue(
+		(&model_analysis_pb.RepoEnvironmentVariable_KeyBuilder{}).SetName(name),
 	)
 	if !environmentVariableValue.IsSet() {
 		return "", false, evaluation.ErrMissingDependency
@@ -96,7 +96,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) getRepoEnvironmentV
 // repositoryOSEnviron is the dict that is exposed as
 // repository_os.environ. Looking up a variable only requests that
 // variable. Operations that need all entries request all environment
-// variables of the repo platform.
+// variables.
 type repositoryOSEnviron[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	eval.DictMarker
 

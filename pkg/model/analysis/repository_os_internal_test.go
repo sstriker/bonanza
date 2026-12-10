@@ -35,9 +35,9 @@ type repositoryOSTestEnvironment struct {
 	operatingSystem         *model_analysis_pb.RegisteredRepoPlatformOperatingSystem_ValueBuilder
 	operatingSystemRequests int
 
-	// Environment variables of the repo platform, sorted by name. If
-	// nil, the values of RegisteredRepoPlatformEnvironmentVariable
-	// and RegisteredRepoPlatform have not been evaluated yet.
+	// Environment variables provided through --repo_env, sorted by
+	// name. If nil, the values of RepoEnvironmentVariable and
+	// RepoEnvironmentVariables have not been evaluated yet.
 	environmentVariables        []*model_command_pb.EnvironmentVariableBuilder
 	environmentVariableRequests []string
 
@@ -53,19 +53,19 @@ func (e *repositoryOSTestEnvironment) GetRegisteredRepoPlatformOperatingSystemVa
 	return model_core.NewSimpleMessage[model_core.CreatedObjectTree](builderToView[model_analysis_pb.RegisteredRepoPlatformOperatingSystem_ValueView](e.operatingSystem))
 }
 
-func (e *repositoryOSTestEnvironment) GetRegisteredRepoPlatformEnvironmentVariableValue(key *model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_KeyBuilder) model_core.Message[model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueView, model_core.CreatedObjectTree] {
-	name := builderToView[model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_KeyView](key).GetName()
+func (e *repositoryOSTestEnvironment) GetRepoEnvironmentVariableValue(key *model_analysis_pb.RepoEnvironmentVariable_KeyBuilder) model_core.Message[model_analysis_pb.RepoEnvironmentVariable_ValueView, model_core.CreatedObjectTree] {
+	name := builderToView[model_analysis_pb.RepoEnvironmentVariable_KeyView](key).GetName()
 	e.environmentVariableRequests = append(e.environmentVariableRequests, name)
 	if e.environmentVariables == nil {
-		return model_core.Message[model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueView, model_core.CreatedObjectTree]{}
+		return model_core.Message[model_analysis_pb.RepoEnvironmentVariable_ValueView, model_core.CreatedObjectTree]{}
 	}
-	value := &model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueBuilder{}
+	value := &model_analysis_pb.RepoEnvironmentVariable_ValueBuilder{}
 	if i := slices.IndexFunc(e.environmentVariables, func(environmentVariable *model_command_pb.EnvironmentVariableBuilder) bool {
 		return environmentVariable.GetName() == name
 	}); i >= 0 {
 		value.SetEnvironmentVariable(e.environmentVariables[i].Build())
 	}
-	return model_core.NewSimpleMessage[model_core.CreatedObjectTree](builderToView[model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueView](value))
+	return model_core.NewSimpleMessage[model_core.CreatedObjectTree](builderToView[model_analysis_pb.RepoEnvironmentVariable_ValueView](value))
 }
 
 func (e *repositoryOSTestEnvironment) GetStableInputRootPathObject(key *model_analysis_pb.StableInputRootPath_KeyBuilder) (*model_starlark.BarePath, bool) {
@@ -74,43 +74,34 @@ func (e *repositoryOSTestEnvironment) GetStableInputRootPathObject(key *model_an
 }
 
 // repositoryOSAllVariablesTestEnvironment additionally provides the
-// values that are needed to obtain all environment variables of the
-// repo platform at once.
+// values that are needed to obtain all environment variables at once.
 type repositoryOSAllVariablesTestEnvironment struct {
 	repositoryOSTestEnvironment
 
-	repoPlatformRequests int
+	repoEnvironmentVariablesRequests int
 }
 
 // GetActionEncodersObject returns action encoders without any readers,
 // as the environment variables are stored in the value of
-// RegisteredRepoPlatform itself.
+// RepoEnvironmentVariables itself.
 func (*repositoryOSAllVariablesTestEnvironment) GetActionEncodersObject(key *model_analysis_pb.ActionEncoders_KeyBuilder) (*ActionEncoders[model_core.CreatedObjectTree], bool) {
 	return &ActionEncoders[model_core.CreatedObjectTree]{}, true
 }
 
-func (e *repositoryOSAllVariablesTestEnvironment) GetRegisteredRepoPlatformValue(key *model_analysis_pb.RegisteredRepoPlatform_KeyBuilder) model_core.Message[model_analysis_pb.RegisteredRepoPlatform_ValueView, model_core.CreatedObjectTree] {
-	e.repoPlatformRequests++
+func (e *repositoryOSAllVariablesTestEnvironment) GetRepoEnvironmentVariablesValue(key *model_analysis_pb.RepoEnvironmentVariables_KeyBuilder) model_core.Message[model_analysis_pb.RepoEnvironmentVariables_ValueView, model_core.CreatedObjectTree] {
+	e.repoEnvironmentVariablesRequests++
 	if e.environmentVariables == nil {
-		return model_core.Message[model_analysis_pb.RegisteredRepoPlatform_ValueView, model_core.CreatedObjectTree]{}
+		return model_core.Message[model_analysis_pb.RepoEnvironmentVariables_ValueView, model_core.CreatedObjectTree]{}
 	}
 	leaves := make([]*model_command_pb.EnvironmentVariableListBuilder, 0, len(e.environmentVariables))
 	for _, environmentVariable := range e.environmentVariables {
 		leaves = append(leaves, (&model_command_pb.EnvironmentVariableListBuilder{}).SetLeaf(environmentVariable.Build()))
 	}
-	return model_core.NewSimpleMessage[model_core.CreatedObjectTree](builderToView[model_analysis_pb.RegisteredRepoPlatform_ValueView](
-		(&model_analysis_pb.RegisteredRepoPlatform_ValueBuilder{}).SetRepoPlatform(
-			setTestMessages(
-				(&model_analysis_pb.RepoPlatformBuilder{}).
-					SetOperatingSystem(
-						(&model_analysis_pb.RepoPlatform_OperatingSystemBuilder{}).
-							SetArch("amd64").
-							SetName("linux").
-							Build(),
-					),
-				leaves,
-				(*model_analysis_pb.RepoPlatformBuilder).SetEnvironmentVariables,
-			).Build(),
+	return model_core.NewSimpleMessage[model_core.CreatedObjectTree](builderToView[model_analysis_pb.RepoEnvironmentVariables_ValueView](
+		setTestMessages(
+			&model_analysis_pb.RepoEnvironmentVariables_ValueBuilder{},
+			leaves,
+			(*model_analysis_pb.RepoEnvironmentVariables_ValueBuilder).SetEnvironmentVariables,
 		),
 	))
 }
@@ -142,9 +133,9 @@ func TestRepositoryOS(t *testing.T) {
 			SetName(name).
 			SetValue(model_command.NewPlainStringTemplate(value))
 	}
-	// newEnvironmentVariables returns the environment variables of
-	// the repo platform. The value of JAVA_HOME refers to the input
-	// root, which expands to the stable input root path.
+	// newEnvironmentVariables returns the environment variables
+	// provided through --repo_env. The value of JAVA_HOME refers to
+	// the input root, which expands to the stable input root path.
 	newEnvironmentVariables := func() []*model_command_pb.EnvironmentVariableBuilder {
 		return []*model_command_pb.EnvironmentVariableBuilder{
 			newEnvironmentVariable("HOME", "/root"),
@@ -317,7 +308,7 @@ func TestRepositoryOS(t *testing.T) {
 	t.Run("EnvironLookups", func(t *testing.T) {
 		// Looking up environment variables in the way the http
 		// rules in bazel_tools do should only request those
-		// variables, and not the repo platform as a whole.
+		// variables, and not all of them.
 		e := &repositoryOSTestEnvironment{
 			operatingSystem:      newLinuxAMD64(),
 			environmentVariables: newEnvironmentVariables(),
@@ -403,7 +394,7 @@ c = os.environ.get("X", "default")
 
 	t.Run("EnvironAllEntries", func(t *testing.T) {
 		// Operations that need all entries should request all
-		// environment variables of the repo platform once, and
+		// environment variables once, and
 		// behave like an immutable dict containing all
 		// environment variables, sorted by name.
 		source := `
@@ -426,7 +417,7 @@ u2 = {"HOME": "/home"} | os.environ
 		e := newAllVariablesTestEnvironment()
 		globals, err := execSnippet(t, newTestRepositoryOS(e), source)
 		require.NoError(t, err)
-		require.Equal(t, 1, e.repoPlatformRequests)
+		require.Equal(t, 1, e.repoEnvironmentVariablesRequests)
 		require.Empty(t, e.environmentVariableRequests)
 
 		got := reprGlobals(t, globals)
@@ -440,8 +431,8 @@ u2 = {"HOME": "/home"} | os.environ
 	})
 
 	t.Run("EnvironAllEntriesNotEvaluatedYet", func(t *testing.T) {
-		// If the repo platform has not been computed yet,
-		// operations that need all entries should cause
+		// If the environment variables have not been computed
+		// yet, operations that need all entries should cause
 		// evaluation to be restarted.
 		for _, source := range []string{
 			`l = len(os.environ)`,
@@ -451,7 +442,7 @@ u2 = {"HOME": "/home"} | os.environ
 			e := &repositoryOSAllVariablesTestEnvironment{}
 			_, err := execSnippet(t, newTestRepositoryOS(e), source)
 			require.True(t, errors.Is(err, evaluation.ErrMissingDependency), source)
-			require.Equal(t, 1, e.repoPlatformRequests, source)
+			require.Equal(t, 1, e.repoEnvironmentVariablesRequests, source)
 		}
 	})
 
@@ -490,7 +481,7 @@ c = os.environ["LANG"]
 		require.Equal(t, eval.String("/root"), globals["a"])
 		require.Equal(t, eval.False, globals["b"])
 		require.Equal(t, eval.String("C"), globals["c"])
-		require.Equal(t, 1, e.repoPlatformRequests)
+		require.Equal(t, 1, e.repoEnvironmentVariablesRequests)
 		require.Empty(t, e.environmentVariableRequests)
 	})
 
@@ -501,7 +492,7 @@ c = os.environ["LANG"]
 		globals, err := execSnippet(t, newTestRepositoryOS(e), `a = 1 in os.environ`)
 		require.NoError(t, err)
 		require.Equal(t, map[string]eval.Value{"a": eval.False}, globals)
-		require.Equal(t, 1, e.repoPlatformRequests)
+		require.Equal(t, 1, e.repoEnvironmentVariablesRequests)
 		require.Empty(t, e.environmentVariableRequests)
 
 		_, wantErr := execSnippet(t, newInMemoryRepositoryOS(t), `b = [] in os.environ`)
@@ -544,7 +535,7 @@ c = os.environ["LANG"]
 			"LANG":      "C",
 			"PATH":      "/usr/bin:/bin",
 		}, environment)
-		require.Equal(t, 1, e.repoPlatformRequests)
+		require.Equal(t, 1, e.repoEnvironmentVariablesRequests)
 		require.Empty(t, e.environmentVariableRequests)
 	})
 

@@ -685,9 +685,53 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	buildSpecificationPatcher := model_core.NewReferencePatcher[dag.ObjectContentsWalker]()
 	chunkingParameters := util.Must(chunking.NewParameters(8*1024, 8*8*1024, referenceFormat))
 
+	// Store the environment variables provided through --repo_env
+	// in a B-tree, so that they can be embedded into commands. They
+	// are provided regardless of whether a repo platform is
+	// configured, so that module extensions and repository rules
+	// that don't run commands can read them.
+	repoEnvironment, err := getRepoEnvironment(commonFlags.RepoEnv, os.LookupEnv)
+	if err != nil {
+		logger.Fatal(formatted.Textf("Invalid --repo_env: %s", err))
+	}
+	actionEncoder, err := binaryEncoderFactory.NewDeterministicBinaryEncoder(
+		actionEncoders,
+		uint32(referenceFormat.GetMaximumObjectSizeBytes()),
+	)
+	if err != nil {
+		logger.Fatal(formatted.Textf("Failed to create action encoder: %s", err))
+	}
+	repoEnvironmentBuilder := btree.NewBuilder(
+		ctx,
+		btree.Options[dag.ObjectContentsWalker]{
+			Capturer:           model_core.WalkableCreatedObjectCapturer,
+			Encoder:            actionEncoder,
+			ChunkingParameters: chunkingParameters,
+		},
+		btree.Summarizer[model_command_pb.EnvironmentVariableView, model_command_pb.EnvironmentVariableListSummaryView, string](model_command.EnvironmentVariableListSummarizer),
+	)
+	for _, name := range slices.Sorted(maps.Keys(repoEnvironment)) {
+		if err := repoEnvironmentBuilder.PushLeaf(
+			model_core.NewSimplePatchedMessage[dag.ObjectContentsWalker](
+				(&model_command_pb.EnvironmentVariableBuilder{}).
+					SetName(name).
+					SetValue(model_command.NewPlainStringTemplate(repoEnvironment[name])).
+					Build(),
+			),
+			name,
+		); err != nil {
+			logger.Fatal(formatted.Textf("Failed to store --repo_env: %s", err))
+		}
+	}
+	repoEnvironmentList, err := repoEnvironmentBuilder.FinalizeList()
+	if err != nil {
+		logger.Fatal(formatted.Textf("Failed to store --repo_env: %s", err))
+	}
+	buildSpecification.SetRepoEnvironmentVariables(btree.BuildAll(repoEnvironmentList.Merge(buildSpecificationPatcher)))
+
 	// Only provide a repo platform if one is configured. Without
-	// it, module extensions and repository rules cannot be
-	// evaluated.
+	// it, module extensions and repository rules cannot run
+	// commands, nor read repository_os.arch and repository_os.name.
 	repoPlatformFlagsSet := 0
 	for _, v := range []string{
 		commonFlags.RepoPlatformExecPkixPublicKey,
@@ -706,46 +750,6 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 			logger.Fatal(formatted.Textf("Failed to base64 decode --repo_platform_exec_pkix_public_key: %s", err))
 		}
 
-		// Store the environment variables provided through
-		// --repo_env in a B-tree, so that they can be embedded
-		// into commands.
-		repoEnvironment, err := getRepoEnvironment(commonFlags.RepoEnv, os.LookupEnv)
-		if err != nil {
-			logger.Fatal(formatted.Textf("Invalid --repo_env: %s", err))
-		}
-		actionEncoder, err := binaryEncoderFactory.NewDeterministicBinaryEncoder(
-			actionEncoders,
-			uint32(referenceFormat.GetMaximumObjectSizeBytes()),
-		)
-		if err != nil {
-			logger.Fatal(formatted.Textf("Failed to create action encoder: %s", err))
-		}
-		repoEnvironmentBuilder := btree.NewBuilder(
-			ctx,
-			btree.Options[dag.ObjectContentsWalker]{
-				Capturer:           model_core.WalkableCreatedObjectCapturer,
-				Encoder:            actionEncoder,
-				ChunkingParameters: chunkingParameters,
-			},
-			btree.Summarizer[model_command_pb.EnvironmentVariableView, model_command_pb.EnvironmentVariableListSummaryView, string](model_command.EnvironmentVariableListSummarizer),
-		)
-		for _, name := range slices.Sorted(maps.Keys(repoEnvironment)) {
-			if err := repoEnvironmentBuilder.PushLeaf(
-				model_core.NewSimplePatchedMessage[dag.ObjectContentsWalker](
-					(&model_command_pb.EnvironmentVariableBuilder{}).
-						SetName(name).
-						SetValue(model_command.NewPlainStringTemplate(repoEnvironment[name])).
-						Build(),
-				),
-				name,
-			); err != nil {
-				logger.Fatal(formatted.Textf("Failed to store --repo_env: %s", err))
-			}
-		}
-		repoEnvironmentList, err := repoEnvironmentBuilder.FinalizeList()
-		if err != nil {
-			logger.Fatal(formatted.Textf("Failed to store --repo_env: %s", err))
-		}
 		buildSpecification.SetRepoPlatform(
 			(&model_analysis_pb.RepoPlatformBuilder{}).
 				SetExecPkixPublicKey(repoPlatformExecPKIXPublicKey).
@@ -755,7 +759,6 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 						SetName(commonFlags.RepoPlatformOsName).
 						Build(),
 				).
-				SetEnvironmentVariables(btree.BuildAll(repoEnvironmentList.Merge(buildSpecificationPatcher))).
 				Build(),
 		)
 	default:

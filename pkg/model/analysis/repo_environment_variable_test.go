@@ -18,7 +18,7 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-func TestRegisteredRepoPlatformEnvironmentVariable(t *testing.T) {
+func TestRepoEnvironmentVariable(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(t.Context(), t)
 	bct := newBaseComputerTester(ctrl)
 
@@ -45,30 +45,21 @@ func TestRegisteredRepoPlatformEnvironmentVariable(t *testing.T) {
 				})).Build()).
 				SetSummary((&model_command_pb.EnvironmentVariableListSummaryBuilder{}).SetFirstName(environmentVariables[0].GetName()).Build()).Build())
 	}
-	// newRepoPlatformValue creates the value of RegisteredRepoPlatform
-	// for a repo platform having the provided public key and
-	// environment variables.
-	newRepoPlatformValue := func(execPKIXPublicKey string, environmentVariables func(*model_core.ReferencePatcher[model_core.CreatedObjectTree]) []*model_command_pb.EnvironmentVariableListBuilder) model_core.Message[model_analysis_pb.RegisteredRepoPlatform_ValueView, model_core.CreatedObjectTree] {
-		return newBuilderView[model_analysis_pb.RegisteredRepoPlatform_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RegisteredRepoPlatform_ValueBuilder {
-			return (&model_analysis_pb.RegisteredRepoPlatform_ValueBuilder{}).SetRepoPlatform(
-				setTestMessages(
-					(&model_analysis_pb.RepoPlatformBuilder{}).
-						SetExecPkixPublicKey([]byte(execPKIXPublicKey)).
-						SetOperatingSystem(
-							(&model_analysis_pb.RepoPlatform_OperatingSystemBuilder{}).
-								SetArch("amd64").
-								SetName("linux").
-								Build(),
-						),
-					environmentVariables(patcher),
-					(*model_analysis_pb.RepoPlatformBuilder).SetEnvironmentVariables,
-				).Build(),
+	// newRepoEnvironmentVariablesValue creates the value of
+	// RepoEnvironmentVariables containing the provided environment
+	// variables.
+	newRepoEnvironmentVariablesValue := func(environmentVariables func(*model_core.ReferencePatcher[model_core.CreatedObjectTree]) []*model_command_pb.EnvironmentVariableListBuilder) model_core.Message[model_analysis_pb.RepoEnvironmentVariables_ValueView, model_core.CreatedObjectTree] {
+		return newBuilderView[model_analysis_pb.RepoEnvironmentVariables_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RepoEnvironmentVariables_ValueBuilder {
+			return setTestMessages(
+				&model_analysis_pb.RepoEnvironmentVariables_ValueBuilder{},
+				environmentVariables(patcher),
+				(*model_analysis_pb.RepoEnvironmentVariables_ValueBuilder).SetEnvironmentVariables,
 			)
 		})
 	}
-	// newLeaves can be provided to newRepoPlatformValue() to create a
-	// repo platform whose environment variables are all stored in
-	// the RegisteredRepoPlatform value itself.
+	// newLeaves can be provided to newRepoEnvironmentVariablesValue()
+	// to create a value whose environment variables are all stored in
+	// the value itself.
 	newLeaves := func(environmentVariables ...*model_command_pb.EnvironmentVariableBuilder) func(*model_core.ReferencePatcher[model_core.CreatedObjectTree]) []*model_command_pb.EnvironmentVariableListBuilder {
 		return func(*model_core.ReferencePatcher[model_core.CreatedObjectTree]) []*model_command_pb.EnvironmentVariableListBuilder {
 			nodes := make([]*model_command_pb.EnvironmentVariableListBuilder, 0, len(environmentVariables))
@@ -78,54 +69,54 @@ func TestRegisteredRepoPlatformEnvironmentVariable(t *testing.T) {
 			return nodes
 		}
 	}
-	expectGetActionEncodersObject := func(e *MockRegisteredRepoPlatformEnvironmentVariableEnvironmentForTesting) *gomock.Call {
+	expectGetActionEncodersObject := func(e *MockRepoEnvironmentVariableEnvironmentForTesting) *gomock.Call {
 		return e.EXPECT().GetActionEncodersObject(eqKey(&model_analysis_pb.ActionEncoders_KeyBuilder{}))
 	}
-	expectGetRegisteredRepoPlatformValue := func(e *MockRegisteredRepoPlatformEnvironmentVariableEnvironmentForTesting) *gomock.Call {
-		return e.EXPECT().GetRegisteredRepoPlatformValue(eqKey(&model_analysis_pb.RegisteredRepoPlatform_KeyBuilder{}))
+	expectGetRepoEnvironmentVariablesValue := func(e *MockRepoEnvironmentVariableEnvironmentForTesting) *gomock.Call {
+		return e.EXPECT().GetRepoEnvironmentVariablesValue(eqKey(&model_analysis_pb.RepoEnvironmentVariables_KeyBuilder{}))
 	}
-	computeEnvironmentVariable := func(e *MockRegisteredRepoPlatformEnvironmentVariableEnvironmentForTesting, name string) (model_analysis.PatchedRegisteredRepoPlatformEnvironmentVariableValue[model_core.CreatedObjectTree], error) {
-		return bct.computer.ComputeRegisteredRepoPlatformEnvironmentVariableValue(
+	computeEnvironmentVariable := func(e *MockRepoEnvironmentVariableEnvironmentForTesting, name string) (model_analysis.PatchedRepoEnvironmentVariableValue[model_core.CreatedObjectTree], error) {
+		return bct.computer.ComputeRepoEnvironmentVariableValue(
 			ctx,
-			testBuilderView[model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_KeyView](
-				(&model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_KeyBuilder{}).SetName(name),
+			testBuilderView[model_analysis_pb.RepoEnvironmentVariable_KeyView](
+				(&model_analysis_pb.RepoEnvironmentVariable_KeyBuilder{}).SetName(name),
 			),
 			e,
 		)
 	}
 	// requireEnvironmentVariable requires that the value contains the
 	// provided environment variable, or none if nil.
-	requireEnvironmentVariable := func(t *testing.T, want *model_command_pb.EnvironmentVariableBuilder, got model_analysis.PatchedRegisteredRepoPlatformEnvironmentVariableValue[model_core.CreatedObjectTree]) {
+	requireEnvironmentVariable := func(t *testing.T, want *model_command_pb.EnvironmentVariableBuilder, got model_analysis.PatchedRepoEnvironmentVariableValue[model_core.CreatedObjectTree]) {
 		t.Helper()
-		requireEqualPatchedBuilders(t, func(*model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueBuilder {
-			return (&model_analysis_pb.RegisteredRepoPlatformEnvironmentVariable_ValueBuilder{}).SetEnvironmentVariable(want.Build())
+		requireEqualPatchedBuilders(t, func(*model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RepoEnvironmentVariable_ValueBuilder {
+			return (&model_analysis_pb.RepoEnvironmentVariable_ValueBuilder{}).SetEnvironmentVariable(want.Build())
 		}, got)
 	}
 
 	t.Run("MissingActionEncoders", func(t *testing.T) {
 		// All dependencies should be requested before
 		// returning, so that they can be computed in parallel.
-		e := NewMockRegisteredRepoPlatformEnvironmentVariableEnvironmentForTesting(ctrl)
+		e := NewMockRepoEnvironmentVariableEnvironmentForTesting(ctrl)
 		expectGetActionEncodersObject(e).Return(nil, false)
-		expectGetRegisteredRepoPlatformValue(e).Return(newRepoPlatformValue("key", newLeaves(newEnvironmentVariable("HOME", "/root"))))
+		expectGetRepoEnvironmentVariablesValue(e).Return(newRepoEnvironmentVariablesValue(newLeaves(newEnvironmentVariable("HOME", "/root"))))
 
 		_, err := computeEnvironmentVariable(e, "HOME")
 		require.Equal(t, evaluation.ErrMissingDependency, err)
 	})
 
-	t.Run("MissingRepoPlatform", func(t *testing.T) {
-		e := NewMockRegisteredRepoPlatformEnvironmentVariableEnvironmentForTesting(ctrl)
+	t.Run("MissingEnvironmentVariables", func(t *testing.T) {
+		e := NewMockRepoEnvironmentVariableEnvironmentForTesting(ctrl)
 		expectGetActionEncodersObject(e).Return(bct.newActionEncoders(), true)
-		expectGetRegisteredRepoPlatformValue(e).Return(model_core.Message[model_analysis_pb.RegisteredRepoPlatform_ValueView, model_core.CreatedObjectTree]{})
+		expectGetRepoEnvironmentVariablesValue(e).Return(model_core.Message[model_analysis_pb.RepoEnvironmentVariables_ValueView, model_core.CreatedObjectTree]{})
 
 		_, err := computeEnvironmentVariable(e, "HOME")
 		require.Equal(t, evaluation.ErrMissingDependency, err)
 	})
 
 	t.Run("Found", func(t *testing.T) {
-		// The environment variable should be returned as stored
-		// in the repo platform, without expanding the directives
-		// contained in its value.
+		// The environment variable should be returned as stored,
+		// without expanding the directives contained in its
+		// value.
 		newJavaHome := func() *model_command_pb.EnvironmentVariableBuilder {
 			return (&model_command_pb.EnvironmentVariableBuilder{}).
 				SetName("JAVA_HOME").
@@ -138,9 +129,9 @@ func TestRegisteredRepoPlatformEnvironmentVariable(t *testing.T) {
 					)).
 					Build())
 		}
-		e := NewMockRegisteredRepoPlatformEnvironmentVariableEnvironmentForTesting(ctrl)
+		e := NewMockRepoEnvironmentVariableEnvironmentForTesting(ctrl)
 		expectGetActionEncodersObject(e).Return(bct.newActionEncoders(), true)
-		expectGetRegisteredRepoPlatformValue(e).Return(newRepoPlatformValue("key", newLeaves(
+		expectGetRepoEnvironmentVariablesValue(e).Return(newRepoEnvironmentVariablesValue(newLeaves(
 			newEnvironmentVariable("HOME", "/root"),
 			newJavaHome(),
 			newEnvironmentVariable("PATH", "/usr/bin:/bin"),
@@ -160,9 +151,9 @@ func TestRegisteredRepoPlatformEnvironmentVariable(t *testing.T) {
 			{newEnvironmentVariable("HOME", "/root")},
 			{newEnvironmentVariable("JAVA", "/usr/bin/java"), newEnvironmentVariable("PATH", "/usr/bin:/bin")},
 		} {
-			e := NewMockRegisteredRepoPlatformEnvironmentVariableEnvironmentForTesting(ctrl)
+			e := NewMockRepoEnvironmentVariableEnvironmentForTesting(ctrl)
 			expectGetActionEncodersObject(e).Return(bct.newActionEncoders(), true)
-			expectGetRegisteredRepoPlatformValue(e).Return(newRepoPlatformValue("key", newLeaves(environmentVariables...)))
+			expectGetRepoEnvironmentVariablesValue(e).Return(newRepoEnvironmentVariablesValue(newLeaves(environmentVariables...)))
 
 			value, err := computeEnvironmentVariable(e, "JAVA_HOME")
 			require.NoError(t, err)
@@ -173,9 +164,9 @@ func TestRegisteredRepoPlatformEnvironmentVariable(t *testing.T) {
 	t.Run("EmptyValue", func(t *testing.T) {
 		// Environment variables that are set to the empty string
 		// should be distinguishable from ones that are not set.
-		e := NewMockRegisteredRepoPlatformEnvironmentVariableEnvironmentForTesting(ctrl)
+		e := NewMockRepoEnvironmentVariableEnvironmentForTesting(ctrl)
 		expectGetActionEncodersObject(e).Return(bct.newActionEncoders(), true)
-		expectGetRegisteredRepoPlatformValue(e).Return(newRepoPlatformValue("key", newLeaves(
+		expectGetRepoEnvironmentVariablesValue(e).Return(newRepoEnvironmentVariablesValue(newLeaves(
 			newEnvironmentVariable("FOO", ""),
 		)))
 
@@ -186,23 +177,22 @@ func TestRegisteredRepoPlatformEnvironmentVariable(t *testing.T) {
 	})
 
 	t.Run("Unrelated", func(t *testing.T) {
-		// Repo platforms that only differ in their public keys
-		// and other environment variables should yield the
-		// same value, so that dependents remain cached when
-		// those change.
-		for _, repoPlatformValue := range []model_core.Message[model_analysis_pb.RegisteredRepoPlatform_ValueView, model_core.CreatedObjectTree]{
-			newRepoPlatformValue("key1", newLeaves(
+		// Lists that only differ in other environment variables
+		// should yield the same value, so that dependents
+		// remain cached when those change.
+		for _, repoEnvironmentVariablesValue := range []model_core.Message[model_analysis_pb.RepoEnvironmentVariables_ValueView, model_core.CreatedObjectTree]{
+			newRepoEnvironmentVariablesValue(newLeaves(
 				newEnvironmentVariable("HOME", "/root"),
 				newEnvironmentVariable("PATH", "/usr/bin:/bin"),
 			)),
-			newRepoPlatformValue("key2", newLeaves(
+			newRepoEnvironmentVariablesValue(newLeaves(
 				newEnvironmentVariable("HOME", "/root"),
 				newEnvironmentVariable("PATH", "/usr/local/bin:/usr/bin:/bin"),
 			)),
 		} {
-			e := NewMockRegisteredRepoPlatformEnvironmentVariableEnvironmentForTesting(ctrl)
+			e := NewMockRepoEnvironmentVariableEnvironmentForTesting(ctrl)
 			expectGetActionEncodersObject(e).Return(bct.newActionEncoders(), true)
-			expectGetRegisteredRepoPlatformValue(e).Return(repoPlatformValue)
+			expectGetRepoEnvironmentVariablesValue(e).Return(repoEnvironmentVariablesValue)
 
 			value, err := computeEnvironmentVariable(e, "HOME")
 			require.NoError(t, err)
@@ -215,7 +205,7 @@ func TestRegisteredRepoPlatformEnvironmentVariable(t *testing.T) {
 		// store in a single object are stored as B-trees, which
 		// should be searched using the names of the first
 		// environment variables in each object.
-		repoPlatformValue := newRepoPlatformValue("key", func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) []*model_command_pb.EnvironmentVariableListBuilder {
+		repoEnvironmentVariablesValue := newRepoEnvironmentVariablesValue(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) []*model_command_pb.EnvironmentVariableListBuilder {
 			return []*model_command_pb.EnvironmentVariableListBuilder{
 				newEnvironmentVariablesParent(
 					patcher,
@@ -238,9 +228,9 @@ func TestRegisteredRepoPlatformEnvironmentVariable(t *testing.T) {
 			"MAIL":   nil,
 			"USER":   nil,
 		} {
-			e := NewMockRegisteredRepoPlatformEnvironmentVariableEnvironmentForTesting(ctrl)
+			e := NewMockRepoEnvironmentVariableEnvironmentForTesting(ctrl)
 			expectGetActionEncodersObject(e).Return(bct.newActionEncoders(), true)
-			expectGetRegisteredRepoPlatformValue(e).Return(repoPlatformValue)
+			expectGetRepoEnvironmentVariablesValue(e).Return(repoEnvironmentVariablesValue)
 
 			value, err := computeEnvironmentVariable(e, name)
 			require.NoError(t, err)

@@ -61,8 +61,9 @@ type moduleOrRepositoryContextEnvironment[TReference object.BasicReference, TMet
 	HTTPArchiveContentsValueGetter[TReference]
 	HTTPFileContentsValueGetter[TReference]
 	RegisteredRepoPlatformValueGetter[TReference]
-	RegisteredRepoPlatformEnvironmentVariableValueGetter[TReference]
 	RegisteredRepoPlatformOperatingSystemValueGetter[TReference]
+	RepoEnvironmentVariableValueGetter[TReference]
+	RepoEnvironmentVariablesValueGetter[TReference]
 	SourceTreeValueGetter[TReference]
 	RootModuleValueGetter[TReference]
 	StableInputRootPathObjectGetter
@@ -88,6 +89,7 @@ type moduleOrRepositoryContext[TReference object.BasicReference, TMetadata model
 	fileReader                         *model_filesystem.FileReader[TReference]
 	pathUnpackerInto                   unpack.UnpackerInto[*model_starlark.BarePath]
 	repoEnvironmentVariables           map[string]string
+	repoEnvironmentVariablesValue      model_core.Message[model_analysis_pb.RepoEnvironmentVariables_ValueView, TReference]
 	repoPlatform                       model_core.Message[model_analysis_pb.RegisteredRepoPlatform_ValueView, TReference]
 	stableInputRootPath                *model_starlark.BarePath
 	virtualRootScopeWalkerFactory      *path.VirtualRootScopeWalkerFactory
@@ -218,14 +220,14 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeInitializePatc
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeGetRepoEnvironmentVariables() error {
 	if mrc.repoEnvironmentVariables == nil {
 		mrc.maybeGetActionEncoder()
-		mrc.maybeGetRepoPlatform()
-		if mrc.actionReaders == nil || !mrc.repoPlatform.IsSet() {
+		mrc.maybeGetRepoEnvironmentVariablesValue()
+		if mrc.actionReaders == nil || !mrc.repoEnvironmentVariablesValue.IsSet() {
 			return evaluation.ErrMissingDependency
 		}
 		environment, err := getRepoEnvironmentVariables(
 			mrc.context,
 			mrc.actionReaders.CommandEnvironmentVariableList,
-			mrc.repoPlatform,
+			mrc.repoEnvironmentVariablesValue,
 			mrc.getStableInputRootPathString,
 		)
 		if err != nil {
@@ -234,6 +236,12 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeGetRepoEnviron
 		mrc.repoEnvironmentVariables = environment
 	}
 	return nil
+}
+
+func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeGetRepoEnvironmentVariablesValue() {
+	if !mrc.repoEnvironmentVariablesValue.IsSet() {
+		mrc.repoEnvironmentVariablesValue = mrc.environment.GetRepoEnvironmentVariablesValue(&model_analysis_pb.RepoEnvironmentVariables_KeyBuilder{})
+	}
 }
 
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeGetRepoPlatform() {
@@ -870,10 +878,10 @@ func bytesToValidString(p []byte) (string, bool) {
 
 // newCommandEnvironmentVariableList creates the list of environment
 // variables of a command that is run as part of a module extension or
-// repository rule. It contains the environment variables of the repo
-// platform, overridden by the ones that are provided explicitly.
-// String templates contained in the environment variables of the repo
-// platform are preserved, so that they are expanded by the worker.
+// repository rule. It contains the environment variables provided
+// through --repo_env, overridden by the ones that are provided
+// explicitly. String templates contained in the former are preserved,
+// so that they are expanded by the worker.
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) newCommandEnvironmentVariableList(environment map[string]string) (model_core.PatchedMessage[protorecord.Built[protorecord.RepeatedMessage[model_command_pb.EnvironmentVariableListView]], TMetadata], error) {
 	var badMessage model_core.PatchedMessage[protorecord.Built[protorecord.RepeatedMessage[model_command_pb.EnvironmentVariableListView]], TMetadata]
 	builder := btree.NewBuilder(
@@ -902,7 +910,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) newCommandEnvironme
 	for repoEnvironmentVariable := range btree.AllLeaves(
 		mrc.context,
 		mrc.actionReaders.CommandEnvironmentVariableList,
-		model_core.Nested(mrc.repoPlatform, mrc.repoPlatform.Message.GetRepoPlatform().GetEnvironmentVariables()),
+		model_core.Nested(mrc.repoEnvironmentVariablesValue, mrc.repoEnvironmentVariablesValue.Message.GetEnvironmentVariables()),
 		&errIter,
 	) {
 		name := repoEnvironmentVariable.Message.GetName()
@@ -944,6 +952,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 	mrc.maybeGetFileCreationParametersMessage()
 	mrc.maybeGetFileReader()
 	mrc.maybeGetRepoPlatform()
+	mrc.maybeGetRepoEnvironmentVariablesValue()
 	stableInputRootPathError := mrc.maybeGetStableInputRootPath()
 	if mrc.actionEncoder == nil ||
 		mrc.directoryCreationParameters == nil ||
@@ -952,7 +961,8 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 		mrc.fileCreationParameters == nil ||
 		!mrc.fileCreationParametersMessage.IsSet() ||
 		mrc.fileReader == nil ||
-		!mrc.repoPlatform.IsSet() {
+		!mrc.repoPlatform.IsSet() ||
+		!mrc.repoEnvironmentVariablesValue.IsSet() {
 		return nil, evaluation.ErrMissingDependency
 	}
 	if stableInputRootPathError != nil {
@@ -1505,13 +1515,15 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doRead(thread *eval
 	mrc.maybeGetFileCreationParameters()
 	mrc.maybeGetFileCreationParametersMessage()
 	mrc.maybeGetRepoPlatform()
+	mrc.maybeGetRepoEnvironmentVariablesValue()
 	stableInputRootPathError := mrc.maybeGetStableInputRootPath()
 	if mrc.actionEncoder == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
 		mrc.fileCreationParameters == nil ||
 		!mrc.fileCreationParametersMessage.IsSet() ||
 		mrc.fileReader == nil ||
-		!mrc.repoPlatform.IsSet() {
+		!mrc.repoPlatform.IsSet() ||
+		!mrc.repoEnvironmentVariablesValue.IsSet() {
 		return nil, evaluation.ErrMissingDependency
 	}
 	if stableInputRootPathError != nil {
@@ -1519,7 +1531,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doRead(thread *eval
 	}
 
 	referenceFormat := mrc.computer.referenceFormat
-	environmentVariableList := model_core.Patch(mrc.environment, model_core.Nested(mrc.repoPlatform, mrc.repoPlatform.Message.GetRepoPlatform().GetEnvironmentVariables()))
+	environmentVariableList := model_core.Patch(mrc.environment, model_core.Nested(mrc.repoEnvironmentVariablesValue, mrc.repoEnvironmentVariablesValue.Message.GetEnvironmentVariables()))
 
 	command, err := buildCommand(
 		mrc.context,
@@ -1636,13 +1648,15 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doWhich(thread *eva
 	mrc.maybeGetFileCreationParametersMessage()
 	mrc.maybeGetFileReader()
 	mrc.maybeGetRepoPlatform()
+	mrc.maybeGetRepoEnvironmentVariablesValue()
 	if mrc.actionEncoder == nil ||
 		mrc.directoryCreationParameters == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
 		mrc.directoryReaders == nil ||
 		!mrc.fileCreationParametersMessage.IsSet() ||
 		mrc.fileReader == nil ||
-		!mrc.repoPlatform.IsSet() {
+		!mrc.repoPlatform.IsSet() ||
+		!mrc.repoEnvironmentVariablesValue.IsSet() {
 		return nil, evaluation.ErrMissingDependency
 	}
 
@@ -1655,7 +1669,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doWhich(thread *eva
 	}
 
 	referenceFormat := mrc.computer.referenceFormat
-	environmentVariableList := model_core.Patch(mrc.environment, model_core.Nested(mrc.repoPlatform, mrc.repoPlatform.Message.GetRepoPlatform().GetEnvironmentVariables()))
+	environmentVariableList := model_core.Patch(mrc.environment, model_core.Nested(mrc.repoEnvironmentVariablesValue, mrc.repoEnvironmentVariablesValue.Message.GetEnvironmentVariables()))
 
 	command, err := buildCommand(
 		mrc.context,
@@ -1814,18 +1828,20 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) newHostCommandExecu
 	mrc.maybeGetFileCreationParameters()
 	mrc.maybeGetFileCreationParametersMessage()
 	mrc.maybeGetRepoPlatform()
+	mrc.maybeGetRepoEnvironmentVariablesValue()
 	if mrc.actionEncoder == nil ||
 		mrc.directoryCreationParameters == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
 		mrc.directoryReaders == nil ||
 		mrc.fileCreationParameters == nil ||
 		!mrc.fileCreationParametersMessage.IsSet() ||
-		!mrc.repoPlatform.IsSet() {
+		!mrc.repoPlatform.IsSet() ||
+		!mrc.repoEnvironmentVariablesValue.IsSet() {
 		return model_core.PatchedMessage[*model_analysis_pb.ExecuteRequestBuilder, TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
 	referenceFormat := mrc.computer.referenceFormat
-	environmentVariableList := model_core.Patch(mrc.environment, model_core.Nested(mrc.repoPlatform, mrc.repoPlatform.Message.GetRepoPlatform().GetEnvironmentVariables()))
+	environmentVariableList := model_core.Patch(mrc.environment, model_core.Nested(mrc.repoEnvironmentVariablesValue, mrc.repoEnvironmentVariablesValue.Message.GetEnvironmentVariables()))
 
 	command, err := buildCommand(
 		mrc.context,

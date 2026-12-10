@@ -4,11 +4,9 @@ import (
 	"testing"
 
 	model_analysis "bonanza.build/pkg/model/analysis"
-	model_command "bonanza.build/pkg/model/command"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/evaluation"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
-	model_command_pb "bonanza.build/pkg/proto/model/command"
 
 	"github.com/stretchr/testify/require"
 
@@ -21,32 +19,20 @@ func TestRegisteredRepoPlatformOperatingSystem(t *testing.T) {
 
 	// newRepoPlatformValue creates the value of RegisteredRepoPlatform
 	// for a repo platform having the provided properties.
-	newRepoPlatformValue := func(execPKIXPublicKey, osArch, osName string, environmentVariables ...*model_command_pb.EnvironmentVariableBuilder) model_core.Message[model_analysis_pb.RegisteredRepoPlatform_ValueView, model_core.CreatedObjectTree] {
+	newRepoPlatformValue := func(execPKIXPublicKey, osArch, osName string) model_core.Message[model_analysis_pb.RegisteredRepoPlatform_ValueView, model_core.CreatedObjectTree] {
 		return newBuilderView[model_analysis_pb.RegisteredRepoPlatform_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RegisteredRepoPlatform_ValueBuilder {
-			environmentVariablesLeaves := make([]*model_command_pb.EnvironmentVariableListBuilder, 0, len(environmentVariables))
-			for _, environmentVariable := range environmentVariables {
-				environmentVariablesLeaves = append(environmentVariablesLeaves, (&model_command_pb.EnvironmentVariableListBuilder{}).SetLeaf(environmentVariable.Build()))
-			}
 			return (&model_analysis_pb.RegisteredRepoPlatform_ValueBuilder{}).SetRepoPlatform(
-				setTestMessages(
-					(&model_analysis_pb.RepoPlatformBuilder{}).
-						SetExecPkixPublicKey([]byte(execPKIXPublicKey)).
-						SetOperatingSystem(
-							(&model_analysis_pb.RepoPlatform_OperatingSystemBuilder{}).
-								SetArch(osArch).
-								SetName(osName).
-								Build(),
-						),
-					environmentVariablesLeaves,
-					(*model_analysis_pb.RepoPlatformBuilder).SetEnvironmentVariables,
-				).Build(),
+				(&model_analysis_pb.RepoPlatformBuilder{}).
+					SetExecPkixPublicKey([]byte(execPKIXPublicKey)).
+					SetOperatingSystem(
+						(&model_analysis_pb.RepoPlatform_OperatingSystemBuilder{}).
+							SetArch(osArch).
+							SetName(osName).
+							Build(),
+					).
+					Build(),
 			)
 		})
-	}
-	newEnvironmentVariable := func(name, value string) *model_command_pb.EnvironmentVariableBuilder {
-		return (&model_command_pb.EnvironmentVariableBuilder{}).
-			SetName(name).
-			SetValue(model_command.NewPlainStringTemplate(value))
 	}
 	expectGetRegisteredRepoPlatformValue := func(e *MockRegisteredRepoPlatformOperatingSystemEnvironmentForTesting) *gomock.Call {
 		return e.EXPECT().GetRegisteredRepoPlatformValue(eqKey(&model_analysis_pb.RegisteredRepoPlatform_KeyBuilder{}))
@@ -100,10 +86,9 @@ func TestRegisteredRepoPlatformOperatingSystem(t *testing.T) {
 
 	t.Run("IndependentOfOtherProperties", func(t *testing.T) {
 		// Repo platforms that only differ in their public keys
-		// and environment variables should yield the same value,
-		// so that module extensions and repository rules that
-		// only read repository_os.arch and repository_os.name
-		// remain cached when those change.
+		// should yield the same value, so that module extensions
+		// and repository rules that only read repository_os.arch
+		// and repository_os.name remain cached when those change.
 		for _, repoPlatformValue := range []model_core.Message[model_analysis_pb.RegisteredRepoPlatform_ValueView, model_core.CreatedObjectTree]{
 			newRepoPlatformValue(
 				"key1",
@@ -114,8 +99,6 @@ func TestRegisteredRepoPlatformOperatingSystem(t *testing.T) {
 				"key2",
 				"amd64",
 				"linux",
-				newEnvironmentVariable("HOME", "/root"),
-				newEnvironmentVariable("PATH", "/usr/bin:/bin"),
 			),
 		} {
 			e := NewMockRegisteredRepoPlatformOperatingSystemEnvironmentForTesting(ctrl)

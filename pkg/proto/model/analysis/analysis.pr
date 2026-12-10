@@ -282,9 +282,22 @@ message BuildSpecification {
     // The platform that should be used for executing commands as part
     // of module extensions and repository rules.
     //
-    // If this field is not set, the build will be unable to evaluate
-    // module extensions and repository rules.
+    // If this field is not set, module extensions and repository rules
+    // will be unable to run commands, or to read the properties of the
+    // operating system of the repo platform.
     RepoPlatform repo_platform = 10;
+
+    // Environment variables of module extensions and repository rules,
+    // and of the commands they run, as provided through --repo_env.
+    // Entries MUST be sorted by name, and names MUST be unique. Objects
+    // of the B-tree are encoded using the action encoders, so that the
+    // B-tree can be embedded into commands.
+    //
+    // These are not part of repo_platform, so that module extensions
+    // and repository rules can read them without a repo platform being
+    // provided.
+    repeated bonanza.model.command.EnvironmentVariableList
+        repo_environment_variables = 19;
 
     // Encoders that should be used when creating Action and Result
     // messages that are processed and created by workers.
@@ -2575,27 +2588,6 @@ message RegisteredRepoPlatform {
   }
 }
 
-message RegisteredRepoPlatformEnvironmentVariable {
-  message Key {
-    option (bonanza.model.evaluation.description.key_description) = {
-      template: "Obtaining environment variable {name} of registered repo platform"
-    };
-    // The name of the environment variable.
-    string name = 1;
-  }
-
-  message Value {
-    // The environment variable of the registered repo platform having
-    // the provided name, which is equal to the name in the key. If not
-    // set, the repo platform has no environment variable with this
-    // name.
-    //
-    // This is provided on a per-variable basis, so that getenv() only
-    // depends on the environment variable it reads.
-    bonanza.model.command.EnvironmentVariable environment_variable = 1;
-  }
-}
-
 message RegisteredRepoPlatformOperatingSystem {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
@@ -2763,6 +2755,42 @@ message RepoDefaultAttrs {
 
 // The platform that is used to execute commands as part of module
 // extensions and repository rules.
+message RepoEnvironmentVariable {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining repo environment variable {name}"
+    };
+    // The name of the environment variable.
+    string name = 1;
+  }
+
+  message Value {
+    // The environment variable of module extensions and repository
+    // rules having the provided name, which is equal to the name in the
+    // key. If not set, no environment variable with this name is
+    // provided.
+    //
+    // This is provided on a per-variable basis, so that getenv() only
+    // depends on the environment variable it reads.
+    bonanza.model.command.EnvironmentVariable environment_variable = 1;
+  }
+}
+
+message RepoEnvironmentVariables {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining repo environment variables"
+    };
+  }
+
+  message Value {
+    // All environment variables of module extensions and repository
+    // rules, and of the commands they run, as provided through
+    // --repo_env.
+    repeated bonanza.model.command.EnvironmentVariableList environment_variables = 1;
+  }
+}
+
 message RepoPlatform {
   // The elliptic-curve public key that identifies the platform that
   // should be used to execute commands in PKIX, ASN.1 DER form.
@@ -2781,13 +2809,6 @@ message RepoPlatform {
   // The operating system of the repo platform, as announced via
   // repository_os.
   OperatingSystem operating_system = 5;
-
-  // Environment variables of module extensions and repository rules,
-  // and of the commands they run, as provided through --repo_env.
-  // Entries MUST be sorted by name, and names MUST be unique. Objects
-  // of the B-tree are encoded using the action encoders, so that the
-  // B-tree can be embedded into commands.
-  repeated bonanza.model.command.EnvironmentVariableList environment_variables = 4;
 }
 
 message RepoPlatformHostPath {
