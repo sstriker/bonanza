@@ -298,6 +298,7 @@ go_test(
         "//pkg/starlark/eval",
         "//pkg/starlark/resolve",
         "//pkg/starlark/syntax",
+        "//pkg/starlark/unpack",
         "//pkg/storage/object",
         "@com_github_buildbarn_bb_remote_execution//pkg/filesystem/pool",
         "@com_github_buildbarn_bb_storage//pkg/filesystem",  # keep
