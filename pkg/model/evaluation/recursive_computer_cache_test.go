@@ -191,6 +191,10 @@ type cacheTestHarness struct {
 	// Queues to use for the next build. If unset, build() creates
 	// its own.
 	queues model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata]
+
+	// If set, called by build() after evaluation completes and
+	// before results are uploaded.
+	inspect func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
 }
 
 const cacheTestIndirectionMaximumAge = time.Hour
@@ -321,6 +325,10 @@ func (h *cacheTestHarness) build(
 		queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
 		return recursiveComputer.WaitForEvaluation(ctx, probeKeyState)
 	}))
+
+	if h.inspect != nil {
+		h.inspect(recursiveComputer)
+	}
 
 	// Upload all results into the cache.
 	recursiveComputer.GracefullyStopUploading()
@@ -698,6 +706,101 @@ func TestRecursiveComputerCacheLookupQueue(t *testing.T) {
 	require.Equal(t, uint32(13), value)
 	require.NotZero(t, evaluations[keyB])
 	require.NotZero(t, evaluations[keyRoot])
+}
+
+func TestRecursiveComputerCacheHoistingOrder(t *testing.T) {
+	// Key D depends on key X, which returns the value of overridden
+	// key I. Whether D hoists or nests X depends on how the values
+	// of D and X compare.
+	ctx := context.Background()
+	const keyI, keyX, keyD = 1, 1000, 1001
+	const large = 4000000000
+
+	// newBuild returns a function that performs a build using a
+	// given function for D. The resulting function returns whether
+	// X is hoisted by D, meaning that it is part of the evaluations
+	// of D at the top level, as opposed to being nested into the
+	// graphlet of D. It also returns the number of times each key
+	// was evaluated. Successive builds share the same cache.
+	newBuild := func(t *testing.T, functionD func(x uint32) uint32) func(valueI uint32) (bool, map[uint32]int) {
+		h := newCacheTestHarness(t)
+		return func(valueI uint32) (bool, map[uint32]int) {
+			functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+				keyX: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+					return get(keyI)
+				},
+				keyD: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+					x, ok := get(keyX)
+					return functionD(x), ok
+				},
+			}
+			isHoisted := false
+			h.inspect = func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+				ksD, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(keyD))
+				require.NoError(t, err)
+				evaluations, err := recursiveComputer.GetEvaluations(ctx, []*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{ksD})
+				require.NoError(t, err)
+				for _, node := range evaluations.Message {
+					if bytes.Equal(node.Summary, cacheTestKeyReference(keyX).GetRawReference()) {
+						isHoisted = true
+					}
+				}
+				evaluations.Discard()
+			}
+			value, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyI: valueI}, keyD)
+			require.Equal(t, functionD(valueI), value)
+			return isHoisted, evaluations
+		}
+	}
+	negate := func(x uint32) uint32 { return large - x }
+
+	t.Run("SmallerValue", func(t *testing.T) {
+		// The value of X is zero, which is smaller than the
+		// value of D. X should be hoisted.
+		isHoisted, evaluations := newBuild(t, negate)(0)
+		require.True(t, isHoisted)
+		require.Equal(t, map[uint32]int{keyX: 1, keyD: 2}, evaluations)
+	})
+
+	t.Run("LargerValue", func(t *testing.T) {
+		// The value of D is zero, which is smaller than the
+		// value of X. X should be nested.
+		isHoisted, evaluations := newBuild(t, negate)(large)
+		require.False(t, isHoisted)
+		require.Equal(t, map[uint32]int{keyX: 1, keyD: 2}, evaluations)
+	})
+
+	t.Run("Alternating", func(t *testing.T) {
+		// Even though the keys remain the same, X alternates
+		// between being hoisted and nested as the values
+		// change.
+		build := newBuild(t, negate)
+		isHoisted, evaluations := build(0)
+		require.True(t, isHoisted)
+		require.Equal(t, map[uint32]int{keyX: 1, keyD: 2}, evaluations)
+
+		isHoisted, evaluations = build(large)
+		require.False(t, isHoisted)
+		require.Equal(t, map[uint32]int{keyX: 1, keyD: 1}, evaluations)
+
+		for i := 0; i < 2; i++ {
+			// TODO: D is recomputed, even though it was
+			// computed for this value of X before. While X
+			// was hoisted, the graphlet of D had the same
+			// dependencies as its value, meaning that no
+			// separate lookup result for the value was
+			// stored. The lookup results for the graphlet
+			// were subsequently replaced by ones that
+			// depend on I instead of X.
+			isHoisted, evaluations = build(0)
+			require.True(t, isHoisted)
+			require.Equal(t, map[uint32]int{keyD: 1}, evaluations)
+
+			isHoisted, evaluations = build(large)
+			require.False(t, isHoisted)
+			require.Empty(t, evaluations)
+		}
+	})
 }
 
 func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
