@@ -472,7 +472,6 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 		ks = &KeyState[TReference, TMetadata]{
 			keyReference:      keyReference,
 			keyMessageFetcher: keyMessageFetcher,
-			isLookup:          rc.base.IsLookup(keyTypeName),
 			valueState:        initialValueState[TReference, TMetadata]{},
 			evaluationQueue:   rc.evaluationQueuePicker.PickQueue(keyTypeName, false),
 			cacheLookupQueue:  rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
@@ -550,7 +549,6 @@ func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReferenc
 	if _, ok := rc.keys[keyReference]; !ok {
 		rc.keys[keyReference] = &KeyState[TReference, TMetadata]{
 			keyReference: keyReference,
-			isLookup:     true,
 			valueState: &overriddenValueState[TReference, TMetadata]{
 				variableDependencyValueState: variableDependencyValueState,
 				value:                        value,
@@ -1163,6 +1161,9 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) GetObject(patch
 // yields higher cache hit rates. As this is a total order, graphlets
 // are guaranteed not to nest each other cyclically.
 //
+// Keys that are overridden are always hoisted, as these are the inputs
+// of the build.
+//
 // The nested variable dependencies differ from the hoisted variable
 // dependencies in that these are only needed when actually constructing
 // the graphlet of the current key. The hoisted variable dependencies
@@ -1186,14 +1187,16 @@ func (g *variableDependenciesGatherer[TReference, TMetadata]) gatherDependencies
 		if ksDep == g.keyState {
 			// Cyclic dependency. Neither hoist nor nest it, as
 			// storing it once is enough.
-		} else if ksDep.isLookup || ksDep.valueState.getDependenciesHashRecordReference().CompareByHeight(g.dependenciesHashRecordReference) < 0 {
+		} else if ksDep.valueState.isOverridden() || ksDep.valueState.getDependenciesHashRecordReference().CompareByHeight(g.dependenciesHashRecordReference) < 0 {
 			// Hoist dependencies whose values are smaller
 			// and shallower than that of the current key.
 			//
-			// Keys that only have acyclic dependencies and
-			// only look up data within their parents are
-			// also better hoisted, as they mostly just
-			// cause churn.
+			// Keys that are overridden must always be
+			// hoisted. As they are inputs of the build that
+			// don't have any dependencies of their own,
+			// nesting them would cause cache lookups for
+			// the graphlet to no longer depend on their
+			// values.
 			if g.hoistedVariableDependencies != nil {
 				g.hoistedVariableDependencies[ksDep] = struct{}{}
 			}
@@ -1324,7 +1327,6 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// when the key is first requested as a dependency, which is
 	// before any code that reads it can obtain the KeyState.
 	keyMessageFetcher messageFetcher[TReference, TMetadata]
-	isLookup          bool
 
 	// Pointers to siblings in the keyStateList.
 	previousKey *KeyState[TReference, TMetadata]
@@ -1470,6 +1472,10 @@ type valueState[TReference object.BasicReference, TMetadata model_core.Reference
 
 	// Returns true if the key has been evaluated.
 	isEvaluated() bool
+	// Returns true if the value of the key was provided through
+	// OverrideKeyState(), meaning that it is an input of the build
+	// that has no dependencies of its own.
+	isOverridden() bool
 	// isCacheLookup returns true if the value of the key is being
 	// looked up in the cache, meaning that it should be processed
 	// by the cache lookup queue.
@@ -1532,6 +1538,10 @@ func (unevaluatedValueState[TReference, TMetadata]) isEvaluated() bool {
 	return false
 }
 
+func (unevaluatedValueState[TReference, TMetadata]) isOverridden() bool {
+	return false
+}
+
 func (unevaluatedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], error) {
 	panic("key has not finished evaluating")
 }
@@ -1585,6 +1595,10 @@ func (evaluatedValueState[TReference, TMetadata]) isCacheLookup() bool {
 
 func (evaluatedValueState[TReference, TMetadata]) isEvaluated() bool {
 	return true
+}
+
+func (evaluatedValueState[TReference, TMetadata]) isOverridden() bool {
+	return false
 }
 
 func (evaluatedValueState[TReference, TMetadata]) disableCacheLookup() valueState[TReference, TMetadata] {
@@ -2705,6 +2719,10 @@ func (vs *overriddenValueState[TReference, TMetadata]) getValue(ctx context.Cont
 
 func (overriddenValueState[TReference, TMetadata]) getError() error {
 	return nil
+}
+
+func (overriddenValueState[TReference, TMetadata]) isOverridden() bool {
+	return true
 }
 
 func (vs *overriddenValueState[TReference, TMetadata]) getGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
