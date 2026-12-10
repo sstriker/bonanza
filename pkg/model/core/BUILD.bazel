@@ -10,6 +10,7 @@ go_library(
         "dynamic_message_unmarshaler.go",
         "leak_checking_object_manager.go",
         "message.go",
+        "message_object_writer.go",
         "message_view.go",
         "noop_reference_metadata.go",
         "object_capturer.go",
