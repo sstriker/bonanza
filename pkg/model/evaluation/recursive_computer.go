@@ -2,6 +2,7 @@ package evaluation
 
 import (
 	"bytes"
+	"container/heap"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"bonanza.build/pkg/ds"
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	"bonanza.build/pkg/model/chunking"
@@ -107,6 +109,7 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// Instead, they are overwritten with ones only describing the
 	// current evaluation.
 	cacheLookupResultIndirectionMaximumAge time.Duration
+	maximumHoistedDependenciesCount        int
 
 	lock sync.RWMutex
 
@@ -149,6 +152,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	cacheKeyedEncoder model_encoding.KeyedBinaryEncoder,
 	clock clock.Clock,
 	cacheLookupResultIndirectionMaximumAge time.Duration,
+	maximumHoistedDependenciesCount int,
 ) *RecursiveComputer[TReference, TMetadata] {
 	rc := &RecursiveComputer[TReference, TMetadata]{
 		base:                      base,
@@ -166,6 +170,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		clock:                     clock,
 
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
+		maximumHoistedDependenciesCount:        maximumHoistedDependenciesCount,
 
 		btreeOptions: btree.Options[TMetadata]{
 			Capturer:           objectManager,
@@ -1140,72 +1145,252 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) GetObject(patch
 	return object, true
 }
 
+// nestableKeyStatesHeap is a binary heap of keys that have been
+// evaluated, sorted by the references of their DependenciesHashRecord
+// messages. Keys having the largest and deepest values are returned
+// first.
+type nestableKeyStatesHeap[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	ds.Slice[*KeyState[TReference, TMetadata]]
+}
+
+func (h nestableKeyStatesHeap[TReference, TMetadata]) Less(i, j int) bool {
+	return h.Slice[i].valueState.getDependenciesHashRecordReference().CompareByHeight(h.Slice[j].valueState.getDependenciesHashRecordReference()) > 0
+}
+
+// compareKeyStatesByHeight compares two keys by the references of their
+// DependenciesHashRecord messages.
+func compareKeyStatesByHeight[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](a, b *KeyState[TReference, TMetadata]) int {
+	return a.valueState.getDependenciesHashRecordReference().CompareByHeight(b.valueState.getDependenciesHashRecordReference())
+}
+
+// computeSettledDependencies computes the settled dependencies of a
+// key, given its hoisted dependencies.
+//
+// The hoisted dependencies of a key may contain ones that come after
+// the key itself when comparing the references of their
+// DependenciesHashRecord messages. This happens if nesting
+// them would have caused the key to have too many hoisted dependencies.
+// If a parent were to nest the key, it would end up hoisting
+// dependencies that are worse than the key it nested.
+//
+// The settled dependencies of a key are the ones that are obtained by
+// taking the key's hoisted dependencies, and repeatedly replacing all
+// dependencies that come after the key by their settled dependencies.
+// As a result, all of them come before the key. Because any dependency
+// that comes after the key also comes after any parent that is
+// permitted to nest the key, the outcome does not depend on the parent.
+// This means it can be computed once.
+//
+// Nil is returned if the key cannot be settled, meaning that parents
+// must always hoist it. This is the case if:
+//
+//   - A dependency is encountered that is overridden and comes after
+//     the key. As overridden keys cannot be nested, nesting the key
+//     would unavoidably cause the parent to depend on a key that is
+//     worse. This is typically the case for keys that extract a small
+//     value from a large input of the build.
+//
+//   - A dependency is encountered that cannot be settled itself.
+//
+//   - Settling requires replacing more dependencies than the maximum
+//     number of hoisted dependencies, or yields more dependencies than
+//     that. This bounds the amount of work and memory needed per key.
+//
+// As this requires access to the value states of the dependencies,
+// this function must be called with the RecursiveComputer's lock held.
+func computeSettledDependencies[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](dependenciesHashRecordReference object.LocalReference, hoistedVariableDependencies []*KeyState[TReference, TMetadata], maximumHoistedDependenciesCount int) []*KeyState[TReference, TMetadata] {
+	settledVariableDependencies := map[*KeyState[TReference, TMetadata]]struct{}{}
+	replacedVariableDependencies := map[*KeyState[TReference, TMetadata]]struct{}{}
+	pendingVariableDependencies := slices.Clone(hoistedVariableDependencies)
+	for len(pendingVariableDependencies) > 0 {
+		ksDep := pendingVariableDependencies[len(pendingVariableDependencies)-1]
+		pendingVariableDependencies = pendingVariableDependencies[:len(pendingVariableDependencies)-1]
+		if _, ok := settledVariableDependencies[ksDep]; ok {
+			continue
+		}
+		if _, ok := replacedVariableDependencies[ksDep]; ok {
+			continue
+		}
+		switch c := ksDep.valueState.getDependenciesHashRecordReference().CompareByHeight(dependenciesHashRecordReference); {
+		case c < 0:
+			settledVariableDependencies[ksDep] = struct{}{}
+		case c > 0:
+			if ksDep.valueState.isOverridden() {
+				return nil
+			}
+			settledDependencies := ksDep.valueState.getSettledDependencies()
+			if settledDependencies == nil || len(replacedVariableDependencies) >= maximumHoistedDependenciesCount {
+				return nil
+			}
+			replacedVariableDependencies[ksDep] = struct{}{}
+			pendingVariableDependencies = append(pendingVariableDependencies, settledDependencies...)
+		default:
+			// Cyclic dependency on the key itself.
+		}
+	}
+	if len(replacedVariableDependencies) == 0 {
+		// All hoisted dependencies already come before the
+		// key. There is no need to store a separate list.
+		return hoistedVariableDependencies
+	}
+	if len(settledVariableDependencies) > max(maximumHoistedDependenciesCount, 1) {
+		return nil
+	}
+	return sortedKeyStates(settledVariableDependencies)
+}
+
 // variableDependenciesGatherer can be used to compute the hoisted and
 // nested variable dependencies of a graphlet. In other words, it
 // implements a strategy for determining which dependencies are stored
 // above or below a given key.
 //
-// Whether a dependency is hoisted or nested is determined by comparing
-// it against the key to which the graphlet belongs. For both of them a
-// reference of a DependenciesHashRecord message is computed, which are
-// compared using object.LocalReference.CompareByHeight(). This means
-// that they are ordered by the height and maximum total parents size of
-// their values, followed by the degree and size of their values. The
-// hash acts as a tie breaker. Dependencies that come before the key
-// along this order are hoisted, while those that come after it are
-// nested.
+// Dependencies are ordered by comparing the references of their
+// DependenciesHashRecord messages using
+// object.LocalReference.CompareByHeight(). This means that they are
+// ordered by the height and maximum total parents size of their
+// values, followed by the degree and size of their values. The hash
+// acts as a tie breaker. Small and shallow values are less likely to change
+// than large and deep ones, and changes to them are more likely to be
+// relevant. Looking up graphlets by such values therefore yields
+// higher cache hit rates. The goal is thus to end up with a set of
+// hoisted dependencies whose values are as small and shallow as
+// possible.
 //
-// The idea behind this is that small and shallow values are less likely
-// to change than large and deep ones, and that changes to them are more
-// likely to be relevant. Looking up graphlets by such values therefore
-// yields higher cache hit rates. As this is a total order, graphlets
-// are guaranteed not to nest each other cyclically.
+// Initially, all direct variable dependencies of the key are hoisted.
+// Nesting a hoisted dependency replaces it by its settled dependencies
+// (see computeSettledDependencies()), all of which come before it
+// along the order described above. Dependencies are nested if all of
+// the following conditions hold:
 //
-// Keys that are overridden are always hoisted, as these are the inputs
-// of the build.
+//   - The dependency comes after the key to which the graphlet belongs
+//     along the order described above. As this is a total order,
+//     graphlets are guaranteed not to nest each other cyclically.
+//
+//   - The dependency is not a key that is overridden. As those are
+//     inputs of the build that don't have any dependencies of their
+//     own, nesting them would cause cache lookups for the graphlet to
+//     no longer depend on their values.
+//
+//   - The dependency can be settled.
+//
+//   - Nesting the dependency should not cause the number of hoisted
+//     dependencies of the graphlet to exceed a configured maximum,
+//     unless it does not cause the number to grow. This bounds the
+//     amount of data that needs to be stored per graphlet, and the
+//     number of keys whose values need to be known to perform a cache
+//     lookup.
+//
+// Dependencies are considered largest and deepest values first. As
+// nesting a dependency only yields ones that come before it, each
+// dependency is considered exactly once. If the maximum prevents some
+// of them from being nested, the ones having the smallest and
+// shallowest values are thus the ones that were not replaced by
+// something else.
 //
 // The nested variable dependencies differ from the hoisted variable
 // dependencies in that these are only needed when actually constructing
 // the graphlet of the current key. The hoisted variable dependencies
 // need to be tracked in the value state permanently, as those are also
-// used when constructing graphlets for parents. To permit recomputing
-// just the nested variable dependencies, the hoisted variable
-// dependencies map can be set to nil.
+// used when constructing graphlets for parents.
 type variableDependenciesGatherer[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	keyState                        *KeyState[TReference, TMetadata]
 	dependenciesHashRecordReference object.LocalReference
+	maximumHoistedDependenciesCount int
 	hoistedVariableDependencies     map[*KeyState[TReference, TMetadata]]struct{}
 	nestedVariableDependencies      map[*KeyState[TReference, TMetadata]]struct{}
+	nestableVariableDependencies    nestableKeyStatesHeap[TReference, TMetadata]
 }
 
-// gatherDependencies recursively gathers variable dependencies that
-// should either be hoisted or nested. As this requires access to the
-// value states of the dependencies, this method must be called with the
-// RecursiveComputer's lock held.
-func (g *variableDependenciesGatherer[TReference, TMetadata]) gatherDependencies(variableDependencies []*KeyState[TReference, TMetadata]) {
-	for _, ksDep := range variableDependencies {
-		if ksDep == g.keyState {
-			// Cyclic dependency. Neither hoist nor nest it, as
-			// storing it once is enough.
-		} else if ksDep.valueState.isOverridden() || ksDep.valueState.getDependenciesHashRecordReference().CompareByHeight(g.dependenciesHashRecordReference) < 0 {
-			// Hoist dependencies whose values are smaller
-			// and shallower than that of the current key.
-			//
-			// Keys that are overridden must always be
-			// hoisted. As they are inputs of the build that
-			// don't have any dependencies of their own,
-			// nesting them would cause cache lookups for
-			// the graphlet to no longer depend on their
-			// values.
-			if g.hoistedVariableDependencies != nil {
-				g.hoistedVariableDependencies[ksDep] = struct{}{}
+// newVariableDependenciesGatherer creates a variableDependenciesGatherer
+// for the graphlet belonging to a given key, whose
+// DependenciesHashRecord message has a given reference. The maximum
+// number of hoisted dependencies may be exceeded if the key has more
+// direct dependencies that cannot be nested.
+func newVariableDependenciesGatherer[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ks *KeyState[TReference, TMetadata], dependenciesHashRecordReference object.LocalReference, maximumHoistedDependenciesCount int) *variableDependenciesGatherer[TReference, TMetadata] {
+	return &variableDependenciesGatherer[TReference, TMetadata]{
+		keyState:                        ks,
+		dependenciesHashRecordReference: dependenciesHashRecordReference,
+		maximumHoistedDependenciesCount: maximumHoistedDependenciesCount,
+		hoistedVariableDependencies:     map[*KeyState[TReference, TMetadata]]struct{}{},
+		nestedVariableDependencies:      map[*KeyState[TReference, TMetadata]]struct{}{},
+	}
+}
+
+// isNew returns whether a dependency is neither hoisted nor nested.
+func (g *variableDependenciesGatherer[TReference, TMetadata]) isNew(ksDep *KeyState[TReference, TMetadata]) bool {
+	if ksDep == g.keyState {
+		// Cyclic dependency. Neither hoist nor nest it, as
+		// storing it once is enough.
+		return false
+	}
+	if _, ok := g.hoistedVariableDependencies[ksDep]; ok {
+		return false
+	}
+	_, ok := g.nestedVariableDependencies[ksDep]
+	return !ok
+}
+
+// hoistDependency hoists a dependency that is neither hoisted nor
+// nested, and queues it if it is eligible for nesting.
+func (g *variableDependenciesGatherer[TReference, TMetadata]) hoistDependency(ksDep *KeyState[TReference, TMetadata]) {
+	g.hoistedVariableDependencies[ksDep] = struct{}{}
+	if !ksDep.valueState.isOverridden() &&
+		ksDep.valueState.getDependenciesHashRecordReference().CompareByHeight(g.dependenciesHashRecordReference) > 0 &&
+		ksDep.valueState.getSettledDependencies() != nil {
+		heap.Push(&g.nestableVariableDependencies, ksDep)
+	}
+}
+
+// nestDependency nests a hoisted dependency, replacing it by its
+// settled dependencies. All dependencies that had to be replaced to
+// settle it are nested as well.
+func (g *variableDependenciesGatherer[TReference, TMetadata]) nestDependency(ksDep *KeyState[TReference, TMetadata]) {
+	delete(g.hoistedVariableDependencies, ksDep)
+	g.nestedVariableDependencies[ksDep] = struct{}{}
+	pendingVariableDependencies := []*KeyState[TReference, TMetadata]{ksDep}
+	for len(pendingVariableDependencies) > 0 {
+		ksNested := pendingVariableDependencies[len(pendingVariableDependencies)-1]
+		pendingVariableDependencies = pendingVariableDependencies[:len(pendingVariableDependencies)-1]
+		for _, ksHoisted := range ksNested.valueState.getHoistedDependencies() {
+			if g.isNew(ksHoisted) {
+				if compareKeyStatesByHeight(ksHoisted, ksDep) > 0 {
+					g.nestedVariableDependencies[ksHoisted] = struct{}{}
+					pendingVariableDependencies = append(pendingVariableDependencies, ksHoisted)
+				} else {
+					g.hoistDependency(ksHoisted)
+				}
 			}
-		} else if _, ok := g.nestedVariableDependencies[ksDep]; !ok {
-			// Dependencies whose values are larger and
-			// deeper than that of the current key can be
-			// stored inside this graphlet.
-			g.nestedVariableDependencies[ksDep] = struct{}{}
-			g.gatherDependencies(ksDep.valueState.getHoistedDependencies())
+		}
+	}
+}
+
+// gatherDependencies gathers variable dependencies that should either
+// be hoisted or nested, given the direct variable dependencies of a
+// key. As this requires access to the value states of the dependencies,
+// this method must be called with the RecursiveComputer's lock held.
+func (g *variableDependenciesGatherer[TReference, TMetadata]) gatherDependencies(directVariableDependencies []*KeyState[TReference, TMetadata]) {
+	for _, ksDep := range directVariableDependencies {
+		if g.isNew(ksDep) {
+			g.hoistDependency(ksDep)
+		}
+	}
+	for g.nestableVariableDependencies.Len() > 0 {
+		ksDep := heap.Pop(&g.nestableVariableDependencies).(*KeyState[TReference, TMetadata])
+
+		// Determine how many hoisted dependencies the graphlet
+		// would have if the dependency were nested. This may be
+		// an overestimation if some of the dependencies that
+		// need to be replaced to settle it are already hoisted.
+		currentCount := len(g.hoistedVariableDependencies)
+		newCount := currentCount - 1
+		for _, ksSettled := range ksDep.valueState.getSettledDependencies() {
+			if g.isNew(ksSettled) {
+				newCount++
+			}
+		}
+
+		if newCount <= g.maximumHoistedDependenciesCount || newCount <= currentCount {
+			g.nestDependency(ksDep)
 		}
 	}
 }
@@ -1225,16 +1410,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesCompu
 	// Gathering dependencies requires access to the value states
 	// of other keys, which may be replaced concurrently.
 	variableDependencyValueState := rc.newVariableDependencyValueState(ks.keyReference, value)
-	gatherer := variableDependenciesGatherer[TReference, TMetadata]{
-		keyState:                        ks,
-		dependenciesHashRecordReference: variableDependencyValueState.dependenciesHashRecordReference,
-		hoistedVariableDependencies:     map[*KeyState[TReference, TMetadata]]struct{}{},
-		nestedVariableDependencies:      map[*KeyState[TReference, TMetadata]]struct{}{},
-	}
+	gatherer := newVariableDependenciesGatherer(ks, variableDependencyValueState.dependenciesHashRecordReference, rc.maximumHoistedDependenciesCount)
 	rc.lock.RLock()
 	gatherer.gatherDependencies(directVariableDependencies)
-	rc.lock.RUnlock()
 	hoistedVariableDependencies := sortedKeyStates(gatherer.hoistedVariableDependencies)
+	settledVariableDependencies := computeSettledDependencies(variableDependencyValueState.dependenciesHashRecordReference, hoistedVariableDependencies, rc.maximumHoistedDependenciesCount)
+	rc.lock.RUnlock()
 	if len(hoistedVariableDependencies) == 0 {
 		panic("key does not have any hoisted variable dependencies")
 	}
@@ -1246,6 +1427,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesCompu
 		},
 		directVariableDependencies:  directVariableDependencies,
 		hoistedVariableDependencies: hoistedVariableDependencies,
+		settledVariableDependencies: settledVariableDependencies,
 	}
 }
 
@@ -1506,6 +1688,11 @@ type valueState[TReference object.BasicReference, TMetadata model_core.Reference
 	// evaluation is not contained within. These dependencies need
 	// to be placed in a graphlet at a higher level.
 	getHoistedDependencies() []*KeyState[TReference, TMetadata]
+	// getSettledDependencies returns the dependencies by which
+	// this key is replaced if a parent nests it into its graphlet
+	// (see computeSettledDependencies()). Nil is returned if the
+	// key cannot be nested.
+	getSettledDependencies() []*KeyState[TReference, TMetadata]
 
 	// Get a reference of a DependenciesHashRecord message
 	// containing the key and value. This reference is necessary
@@ -1583,6 +1770,10 @@ func (computingValueState[TReference, TMetadata]) getHoistedDependencies() []*Ke
 	return nil
 }
 
+func (computingValueState[TReference, TMetadata]) getSettledDependencies() []*KeyState[TReference, TMetadata] {
+	return nil
+}
+
 type evaluatedValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct{}
 
 func (evaluatedValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
@@ -1643,6 +1834,10 @@ func (earlyFailedValueState[TReference, TMetadata]) getHoistedDependencies() []*
 	return nil
 }
 
+func (earlyFailedValueState[TReference, TMetadata]) getSettledDependencies() []*KeyState[TReference, TMetadata] {
+	return nil
+}
+
 type evaluationFailedValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	evaluatedValueState[TReference, TMetadata]
 
@@ -1690,6 +1885,10 @@ func (vs *evaluationFailedValueState[TReference, TMetadata]) getHoistedDependenc
 	return vs.directVariableDependencies
 }
 
+func (evaluationFailedValueState[TReference, TMetadata]) getSettledDependencies() []*KeyState[TReference, TMetadata] {
+	return nil
+}
+
 type noDependenciesValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	evaluatedValueState[TReference, TMetadata]
 }
@@ -1703,6 +1902,10 @@ func (noDependenciesValueState[TReference, TMetadata]) getHoistedDependencies() 
 	return nil
 }
 
+func (noDependenciesValueState[TReference, TMetadata]) getSettledDependencies() []*KeyState[TReference, TMetadata] {
+	return nil
+}
+
 func (noDependenciesValueState[TReference, TMetadata]) getDependenciesHashRecordReference() object.LocalReference {
 	panic("key cannot be used as a dependency, as its value is not variable")
 }
@@ -1713,10 +1916,6 @@ func (noDependenciesValueState[TReference, TMetadata]) isVariableDependency() bo
 
 type variableDependencyValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	dependenciesHashRecordReference object.LocalReference
-
-	// Reference of an object containing just the value. It is used
-	// to determine whether the key is hoisted or nested when used
-	// as a dependency.
 }
 
 func (vs *variableDependencyValueState[TReference, TMetadata]) getDependenciesHashRecordReference() object.LocalReference {
@@ -1734,6 +1933,7 @@ type variableDependenciesComputedValueState[TReference object.BasicReference, TM
 
 	directVariableDependencies  []*KeyState[TReference, TMetadata]
 	hoistedVariableDependencies []*KeyState[TReference, TMetadata]
+	settledVariableDependencies []*KeyState[TReference, TMetadata]
 
 	// If set, the value was obtained from a cache entry having the
 	// same set of direct variable dependencies. This means that
@@ -1745,14 +1945,14 @@ func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) getHois
 	return vs.hoistedVariableDependencies
 }
 
+func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) getSettledDependencies() []*KeyState[TReference, TMetadata] {
+	return vs.settledVariableDependencies
+}
+
 func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) buildGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], value model_core.TopLevelMessage[[]byte, TReference]) (variableDependenciesMarshaledValueState[TReference, TMetadata], model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
 	// Attach evaluations of direct and transitive dependencies that
 	// did not get hoisted to the parent.
-	gatherer := variableDependenciesGatherer[TReference, TMetadata]{
-		keyState:                        ks,
-		dependenciesHashRecordReference: vs.dependenciesHashRecordReference,
-		nestedVariableDependencies:      map[*KeyState[TReference, TMetadata]]struct{}{},
-	}
+	gatherer := newVariableDependenciesGatherer(ks, vs.dependenciesHashRecordReference, rc.maximumHoistedDependenciesCount)
 	rc.lock.RLock()
 	gatherer.gatherDependencies(vs.directVariableDependencies)
 	rc.lock.RUnlock()
@@ -1773,6 +1973,7 @@ func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) buildGr
 		variableDependencyValueState: vs.variableDependencyValueState,
 		graphlet:                     graphlet,
 		hoistedVariableDependencies:  vs.hoistedVariableDependencies,
+		settledVariableDependencies:  vs.settledVariableDependencies,
 		directVariableDependencies:   vs.directVariableDependencies,
 		valueIsCached:                vs.valueIsCached,
 	}, graphlet, nil
@@ -1784,12 +1985,17 @@ type variableDependenciesMarshaledValueState[TReference object.BasicReference, T
 
 	graphlet                    model_core.Message[model_evaluation_pb.GraphletView, TReference]
 	hoistedVariableDependencies []*KeyState[TReference, TMetadata]
+	settledVariableDependencies []*KeyState[TReference, TMetadata]
 	directVariableDependencies  []*KeyState[TReference, TMetadata]
 	valueIsCached               bool
 }
 
 func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) getHoistedDependencies() []*KeyState[TReference, TMetadata] {
 	return vs.hoistedVariableDependencies
+}
+
+func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) getSettledDependencies() []*KeyState[TReference, TMetadata] {
+	return vs.settledVariableDependencies
 }
 
 type initialValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
@@ -1881,6 +2087,10 @@ func (vs initialValueState[TReference, TMetadata]) getGraphlet(ctx context.Conte
 }
 
 func (initialValueState[TReference, TMetadata]) getHoistedDependencies() []*KeyState[TReference, TMetadata] {
+	return nil
+}
+
+func (initialValueState[TReference, TMetadata]) getSettledDependencies() []*KeyState[TReference, TMetadata] {
 	return nil
 }
 
@@ -1977,10 +2187,15 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			if err != nil {
 				return vs.fallBackToValueLookup(ctx, rc, ks)
 			}
+			variableDependencyValueState := rc.newVariableDependencyValueState(ks.keyReference, value)
+			rc.lock.RLock()
+			settledVariableDependencies := computeSettledDependencies(variableDependencyValueState.dependenciesHashRecordReference, dependencies, rc.maximumHoistedDependenciesCount)
+			rc.lock.RUnlock()
 			return &variableDependenciesUploadedValueState[TReference, TMetadata]{
-				variableDependencyValueState:     rc.newVariableDependencyValueState(ks.keyReference, value),
+				variableDependencyValueState:     variableDependencyValueState,
 				hitGraphletLookupResultReference: lookupResultReference,
 				hoistedVariableDependencies:      dependencies,
+				settledVariableDependencies:      settledVariableDependencies,
 			}, nil
 		case model_evaluation_cache_pb.LookupResult_HitValue_case:
 			if vs.scope != model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookup_VALUE {
@@ -2065,6 +2280,10 @@ func (vs *lookingUpValueState[TReference, TMetadata]) getGraphlet(ctx context.Co
 }
 
 func (lookingUpValueState[TReference, TMetadata]) getHoistedDependencies() []*KeyState[TReference, TMetadata] {
+	return nil
+}
+
+func (lookingUpValueState[TReference, TMetadata]) getSettledDependencies() []*KeyState[TReference, TMetadata] {
 	return nil
 }
 
@@ -2250,6 +2469,7 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload
 		variableDependencyValueState:     vs.variableDependencyValueState,
 		hitGraphletLookupResultReference: hitGraphletLookupResultReference,
 		hoistedVariableDependencies:      vs.hoistedVariableDependencies,
+		settledVariableDependencies:      vs.settledVariableDependencies,
 	}, nil
 }
 
@@ -2658,6 +2878,7 @@ type variableDependenciesUploadedValueState[TReference object.BasicReference, TM
 
 	hitGraphletLookupResultReference model_core.Decodable[TReference]
 	hoistedVariableDependencies      []*KeyState[TReference, TMetadata]
+	settledVariableDependencies      []*KeyState[TReference, TMetadata]
 }
 
 func (vs *variableDependenciesUploadedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], error) {
@@ -2700,6 +2921,10 @@ func (vs *variableDependenciesUploadedValueState[TReference, TMetadata]) getGrap
 
 func (vs *variableDependenciesUploadedValueState[TReference, TMetadata]) getHoistedDependencies() []*KeyState[TReference, TMetadata] {
 	return vs.hoistedVariableDependencies
+}
+
+func (vs *variableDependenciesUploadedValueState[TReference, TMetadata]) getSettledDependencies() []*KeyState[TReference, TMetadata] {
+	return vs.settledVariableDependencies
 }
 
 type overriddenValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
@@ -2750,6 +2975,10 @@ func graphletView(builder *model_evaluation_pb.GraphletBuilder) model_evaluation
 }
 
 func (overriddenValueState[TReference, TMetadata]) getHoistedDependencies() []*KeyState[TReference, TMetadata] {
+	return nil
+}
+
+func (overriddenValueState[TReference, TMetadata]) getSettledDependencies() []*KeyState[TReference, TMetadata] {
 	return nil
 }
 
