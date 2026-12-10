@@ -13,6 +13,7 @@ import (
 	"bonanza.build/pkg/storage/object"
 	object_grpc "bonanza.build/pkg/storage/object/grpc"
 	object_local "bonanza.build/pkg/storage/object/local"
+	object_metrics "bonanza.build/pkg/storage/object/metrics"
 	object_mirrored "bonanza.build/pkg/storage/object/mirrored"
 	object_readcaching "bonanza.build/pkg/storage/object/readcaching"
 	object_sharded "bonanza.build/pkg/storage/object/sharded"
@@ -52,7 +53,7 @@ func main() {
 		if err := watermarkPollInterval.CheckValid(); err != nil {
 			return util.StatusWrap(err, "Invalid watermark poll interval")
 		}
-		objectStoreA, tagStoreA, err := createShardsForReplica(grpcClientFactory, configuration.GetShardsReplicaA(), watermarkPollInterval.AsDuration(), dependenciesGroup)
+		objectStoreA, tagStoreA, err := createShardsForReplica(grpcClientFactory, "replica_a", configuration.GetShardsReplicaA(), watermarkPollInterval.AsDuration(), dependenciesGroup)
 		if err != nil {
 			return util.StatusWrap(err, "Failed to create storage shards for replica A")
 		}
@@ -66,7 +67,7 @@ func main() {
 		}
 
 		// Combine mirrored replicas together.
-		objectStoreB, tagStoreB, err := createShardsForReplica(grpcClientFactory, configuration.GetShardsReplicaB(), watermarkPollInterval.AsDuration(), dependenciesGroup)
+		objectStoreB, tagStoreB, err := createShardsForReplica(grpcClientFactory, "replica_b", configuration.GetShardsReplicaB(), watermarkPollInterval.AsDuration(), dependenciesGroup)
 		if err != nil {
 			return util.StatusWrap(err, "Failed to create storage shards for replica B")
 		}
@@ -168,7 +169,7 @@ func serve[TLease any](
 	return nil
 }
 
-func createShardsForReplica(grpcClientFactory bb_grpc.ClientFactory, shards map[string]*bonanza_storage_frontend.ApplicationConfiguration_Shard, watermarkPollInterval time.Duration, dependenciesGroup program.Group) (object.Store[object.GlobalReference, []byte], tag.Store[object.Namespace, []byte], error) {
+func createShardsForReplica(grpcClientFactory bb_grpc.ClientFactory, replicaName string, shards map[string]*bonanza_storage_frontend.ApplicationConfiguration_Shard, watermarkPollInterval time.Duration, dependenciesGroup program.Group) (object.Store[object.GlobalReference, []byte], tag.Store[object.Namespace, []byte], error) {
 	// Create gRPC clients for each shard.
 	shardNames := make([]string, 0, len(shards))
 	weightedShards := make([]object_sharded.WeightedShard, 0, len(shards))
@@ -217,12 +218,21 @@ func createShardsForReplica(grpcClientFactory bb_grpc.ClientFactory, shards map[
 	tagResolvers := make([]tag.Resolver[object.Namespace], 0, len(shards))
 	tagUpdaters := make([]tag.Updater[object.Namespace, []byte], 0, len(shards))
 	for i, grpcClient := range grpcClients {
-		objectDownloaders = append(objectDownloaders, object_grpc.NewDownloader(
-			object_pb.NewDownloaderClient(grpcClient),
+		backend := replicaName + "/" + shardNames[i]
+		objectDownloaders = append(objectDownloaders, object_metrics.NewDownloader(
+			object_grpc.NewDownloader(
+				object_pb.NewDownloaderClient(grpcClient),
+			),
+			clock.SystemClock,
+			backend,
 		))
-		objectUploaders = append(objectUploaders, object_grpc.NewUploader(
-			uploaderClients[i],
-			replicaWatermark.GetLeaseValidationContextSource(i),
+		objectUploaders = append(objectUploaders, object_metrics.NewUploader(
+			object_grpc.NewUploader(
+				uploaderClients[i],
+				replicaWatermark.GetLeaseValidationContextSource(i),
+			),
+			clock.SystemClock,
+			backend,
 		))
 		tagResolvers = append(tagResolvers, tag_grpc.NewResolver(
 			tag_pb.NewResolverClient(grpcClient),
