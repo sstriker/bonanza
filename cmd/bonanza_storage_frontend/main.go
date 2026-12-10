@@ -48,13 +48,6 @@ func main() {
 			return util.StatusWrap(err, "Failed to apply global configuration options")
 		}
 
-		maximumUnfinalizedParentsLimitConfiguration := configuration.GetMaximumUnfinalizedParentsLimit()
-		if maximumUnfinalizedParentsLimitConfiguration == nil {
-			return status.Error(codes.InvalidArgument, "No maximum unfinalized parents limit provided")
-		}
-		maximumUnfinalizedParentsLimit := object.NewLimit(maximumUnfinalizedParentsLimitConfiguration)
-
-		// Construct object and tag stores for mirrored replicas.
 		watermarkPollInterval := configuration.GetWatermarkPollInterval()
 		if err := watermarkPollInterval.CheckValid(); err != nil {
 			return util.StatusWrap(err, "Invalid watermark poll interval")
@@ -63,81 +56,116 @@ func main() {
 		if err != nil {
 			return util.StatusWrap(err, "Failed to create storage shards for replica A")
 		}
+		if len(configuration.GetShardsReplicaB()) == 0 {
+			// Only a single replica. Don't perform any mirroring.
+			if err := serve(ctx, &configuration, grpcClientFactory, siblingsGroup, dependenciesGroup, objectStoreA, objectStoreA, tagStoreA, tagStoreA); err != nil {
+				return err
+			}
+			lifecycleState.MarkReadyAndWait(siblingsGroup)
+			return nil
+		}
+
+		// Combine mirrored replicas together.
 		objectStoreB, tagStoreB, err := createShardsForReplica(grpcClientFactory, configuration.GetShardsReplicaB(), watermarkPollInterval.AsDuration(), dependenciesGroup)
 		if err != nil {
 			return util.StatusWrap(err, "Failed to create storage shards for replica B")
 		}
-
-		// Combine mirrored replicas together.
-		objectDownloader := object_mirrored.NewDownloader(objectStoreA, objectStoreB)
-		objectUploader := object_mirrored.NewUploader(objectStoreA, objectStoreB)
-		objectStoreSemaphore := semaphore.NewWeighted(configuration.GetObjectStoreConcurrency())
-
-		if localObjectStoreConfiguration := configuration.GetLocalObjectStore(); localObjectStoreConfiguration != nil {
-			localObjectStore, err := object_local.NewStoreFromConfiguration(
-				dependenciesGroup,
-				localObjectStoreConfiguration,
-				/* leaseTracking = */ nil,
-			)
-			if err != nil {
-				return util.StatusWrap(err, "Failed to create local object store")
-			}
-			objectDownloader = object_readcaching.NewDownloader(
-				objectDownloader,
-				localObjectStore,
-			)
-		}
-
-		tagUpdater := tag_mirrored.NewUpdater(tagStoreA, tagStoreB)
-		tagResolver := tag_leaserenewing.NewResolver(
-			tag.NewStore(
-				tag_mirrored.NewResolver(tagStoreA, tagStoreB),
-				tagUpdater,
-			),
-			objectUploader,
-			objectStoreSemaphore,
-			maximumUnfinalizedParentsLimit,
-		)
-		dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-			for tagResolver.ProcessSingleObject(ctx) {
-			}
-			return nil
-		})
-
-		if err := bb_grpc.NewServersFromConfigurationAndServe(
-			configuration.GetGrpcServers(),
-			func(s grpc.ServiceRegistrar) {
-				// Services for downloading DAGs.
-				object_pb.RegisterDownloaderServer(
-					s,
-					object.NewDownloaderServer(objectDownloader),
-				)
-				tag_pb.RegisterResolverServer(
-					s,
-					tag.NewResolverServer(tagResolver, nil),
-				)
-
-				// Services for uploading DAGs.
-				dag_pb.RegisterUploaderServer(
-					s,
-					dag.NewUploaderServer(
-						objectUploader,
-						objectStoreSemaphore,
-						tagUpdater,
-						configuration.GetMaximumUnfinalizedDagsCount(),
-						maximumUnfinalizedParentsLimit,
-					),
-				)
-			},
-			siblingsGroup,
+		if err := serve(
+			ctx,
+			&configuration,
 			grpcClientFactory,
+			siblingsGroup,
+			dependenciesGroup,
+			object_mirrored.NewDownloader(objectStoreA, objectStoreB),
+			object_mirrored.NewUploader(objectStoreA, objectStoreB),
+			tag_mirrored.NewResolver(tagStoreA, tagStoreB),
+			tag_mirrored.NewUpdater(tagStoreA, tagStoreB),
 		); err != nil {
-			return util.StatusWrap(err, "gRPC server failure")
+			return err
 		}
-
 		lifecycleState.MarkReadyAndWait(siblingsGroup)
 		return nil
 	})
+}
+
+// serve exposes the provided object and tag stores via gRPC. It is
+// generic with respect to the type of lease, so that it can be used
+// both with a single replica and with mirrored replicas.
+func serve[TLease any](
+	ctx context.Context,
+	configuration *bonanza_storage_frontend.ApplicationConfiguration,
+	grpcClientFactory bb_grpc.ClientFactory,
+	siblingsGroup, dependenciesGroup program.Group,
+	objectDownloader object.Downloader[object.GlobalReference],
+	objectUploader object.Uploader[object.GlobalReference, TLease],
+	baseTagResolver tag.Resolver[object.Namespace],
+	tagUpdater tag.Updater[object.Namespace, TLease],
+) error {
+	maximumUnfinalizedParentsLimitConfiguration := configuration.GetMaximumUnfinalizedParentsLimit()
+	if maximumUnfinalizedParentsLimitConfiguration == nil {
+		return status.Error(codes.InvalidArgument, "No maximum unfinalized parents limit provided")
+	}
+	maximumUnfinalizedParentsLimit := object.NewLimit(maximumUnfinalizedParentsLimitConfiguration)
+	objectStoreSemaphore := semaphore.NewWeighted(configuration.GetObjectStoreConcurrency())
+
+	if localObjectStoreConfiguration := configuration.GetLocalObjectStore(); localObjectStoreConfiguration != nil {
+		localObjectStore, err := object_local.NewStoreFromConfiguration(
+			dependenciesGroup,
+			localObjectStoreConfiguration,
+			/* leaseTracking = */ nil,
+		)
+		if err != nil {
+			return util.StatusWrap(err, "Failed to create local object store")
+		}
+		objectDownloader = object_readcaching.NewDownloader(
+			objectDownloader,
+			localObjectStore,
+		)
+	}
+
+	tagResolver := tag_leaserenewing.NewResolver(
+		tag.NewStore(baseTagResolver, tagUpdater),
+		objectUploader,
+		objectStoreSemaphore,
+		maximumUnfinalizedParentsLimit,
+	)
+	dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+		for tagResolver.ProcessSingleObject(ctx) {
+		}
+		return nil
+	})
+
+	if err := bb_grpc.NewServersFromConfigurationAndServe(
+		configuration.GetGrpcServers(),
+		func(s grpc.ServiceRegistrar) {
+			// Services for downloading DAGs.
+			object_pb.RegisterDownloaderServer(
+				s,
+				object.NewDownloaderServer(objectDownloader),
+			)
+			tag_pb.RegisterResolverServer(
+				s,
+				tag.NewResolverServer(tagResolver, nil),
+			)
+
+			// Services for uploading DAGs.
+			dag_pb.RegisterUploaderServer(
+				s,
+				dag.NewUploaderServer(
+					objectUploader,
+					objectStoreSemaphore,
+					tagUpdater,
+					configuration.GetMaximumUnfinalizedDagsCount(),
+					maximumUnfinalizedParentsLimit,
+				),
+			)
+		},
+		siblingsGroup,
+		grpcClientFactory,
+	); err != nil {
+		return util.StatusWrap(err, "gRPC server failure")
+	}
+	return nil
 }
 
 func createShardsForReplica(grpcClientFactory bb_grpc.ClientFactory, shards map[string]*bonanza_storage_frontend.ApplicationConfiguration_Shard, watermarkPollInterval time.Duration, dependenciesGroup program.Group) (object.Store[object.GlobalReference, []byte], tag.Store[object.Namespace, []byte], error) {
