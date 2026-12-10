@@ -45,6 +45,7 @@ local shard = std.extVar('SHARD');
   },
   leaseRenewalFraction: 0.5,
   watermarkLookahead: '60s',
+  maximumConcurrentUploadsPerStream: 100,
 
   tagsMap: {
     onBlockDevice: { file: {

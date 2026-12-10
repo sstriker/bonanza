@@ -26,17 +26,18 @@ const (
 )
 
 type ApplicationConfiguration struct {
-	state                              protoimpl.MessageState         `protogen:"opaque.v1"`
-	xxx_hidden_Global                  *global.Configuration          `protobuf:"bytes,1,opt,name=global"`
-	xxx_hidden_GrpcServers             *[]*grpc.ServerConfiguration   `protobuf:"bytes,2,rep,name=grpc_servers,json=grpcServers"`
-	xxx_hidden_LocalObjectStore        *local.StoreConfiguration      `protobuf:"bytes,3,opt,name=local_object_store,json=localObjectStore"`
-	xxx_hidden_TagsMap                 *lossymap.HashMapConfiguration `protobuf:"bytes,4,opt,name=tags_map,json=tagsMap"`
-	xxx_hidden_LeasesMap               *lossymap.HashMapConfiguration `protobuf:"bytes,5,opt,name=leases_map,json=leasesMap"`
-	xxx_hidden_LeaseRenewalFraction    float64                        `protobuf:"fixed64,7,opt,name=lease_renewal_fraction,json=leaseRenewalFraction"`
-	xxx_hidden_WatermarkLookahead      *durationpb.Duration           `protobuf:"bytes,8,opt,name=watermark_lookahead,json=watermarkLookahead"`
-	xxx_hidden_MaximumTagTimestampSkew *durationpb.Duration           `protobuf:"bytes,9,opt,name=maximum_tag_timestamp_skew,json=maximumTagTimestampSkew"`
-	unknownFields                      protoimpl.UnknownFields
-	sizeCache                          protoimpl.SizeCache
+	state                                        protoimpl.MessageState         `protogen:"opaque.v1"`
+	xxx_hidden_Global                            *global.Configuration          `protobuf:"bytes,1,opt,name=global"`
+	xxx_hidden_GrpcServers                       *[]*grpc.ServerConfiguration   `protobuf:"bytes,2,rep,name=grpc_servers,json=grpcServers"`
+	xxx_hidden_LocalObjectStore                  *local.StoreConfiguration      `protobuf:"bytes,3,opt,name=local_object_store,json=localObjectStore"`
+	xxx_hidden_TagsMap                           *lossymap.HashMapConfiguration `protobuf:"bytes,4,opt,name=tags_map,json=tagsMap"`
+	xxx_hidden_LeasesMap                         *lossymap.HashMapConfiguration `protobuf:"bytes,5,opt,name=leases_map,json=leasesMap"`
+	xxx_hidden_LeaseRenewalFraction              float64                        `protobuf:"fixed64,7,opt,name=lease_renewal_fraction,json=leaseRenewalFraction"`
+	xxx_hidden_WatermarkLookahead                *durationpb.Duration           `protobuf:"bytes,8,opt,name=watermark_lookahead,json=watermarkLookahead"`
+	xxx_hidden_MaximumTagTimestampSkew           *durationpb.Duration           `protobuf:"bytes,9,opt,name=maximum_tag_timestamp_skew,json=maximumTagTimestampSkew"`
+	xxx_hidden_MaximumConcurrentUploadsPerStream uint32                         `protobuf:"varint,10,opt,name=maximum_concurrent_uploads_per_stream,json=maximumConcurrentUploadsPerStream"`
+	unknownFields                                protoimpl.UnknownFields
+	sizeCache                                    protoimpl.SizeCache
 }
 
 func (x *ApplicationConfiguration) Reset() {
@@ -122,6 +123,13 @@ func (x *ApplicationConfiguration) GetMaximumTagTimestampSkew() *durationpb.Dura
 	return nil
 }
 
+func (x *ApplicationConfiguration) GetMaximumConcurrentUploadsPerStream() uint32 {
+	if x != nil {
+		return x.xxx_hidden_MaximumConcurrentUploadsPerStream
+	}
+	return 0
+}
+
 func (x *ApplicationConfiguration) SetGlobal(v *global.Configuration) {
 	x.xxx_hidden_Global = v
 }
@@ -152,6 +160,10 @@ func (x *ApplicationConfiguration) SetWatermarkLookahead(v *durationpb.Duration)
 
 func (x *ApplicationConfiguration) SetMaximumTagTimestampSkew(v *durationpb.Duration) {
 	x.xxx_hidden_MaximumTagTimestampSkew = v
+}
+
+func (x *ApplicationConfiguration) SetMaximumConcurrentUploadsPerStream(v uint32) {
+	x.xxx_hidden_MaximumConcurrentUploadsPerStream = v
 }
 
 func (x *ApplicationConfiguration) HasGlobal() bool {
@@ -223,14 +235,15 @@ func (x *ApplicationConfiguration) ClearMaximumTagTimestampSkew() {
 type ApplicationConfiguration_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Global                  *global.Configuration
-	GrpcServers             []*grpc.ServerConfiguration
-	LocalObjectStore        *local.StoreConfiguration
-	TagsMap                 *lossymap.HashMapConfiguration
-	LeasesMap               *lossymap.HashMapConfiguration
-	LeaseRenewalFraction    float64
-	WatermarkLookahead      *durationpb.Duration
-	MaximumTagTimestampSkew *durationpb.Duration
+	Global                            *global.Configuration
+	GrpcServers                       []*grpc.ServerConfiguration
+	LocalObjectStore                  *local.StoreConfiguration
+	TagsMap                           *lossymap.HashMapConfiguration
+	LeasesMap                         *lossymap.HashMapConfiguration
+	LeaseRenewalFraction              float64
+	WatermarkLookahead                *durationpb.Duration
+	MaximumTagTimestampSkew           *durationpb.Duration
+	MaximumConcurrentUploadsPerStream uint32
 }
 
 func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
@@ -245,6 +258,7 @@ func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
 	x.xxx_hidden_LeaseRenewalFraction = b.LeaseRenewalFraction
 	x.xxx_hidden_WatermarkLookahead = b.WatermarkLookahead
 	x.xxx_hidden_MaximumTagTimestampSkew = b.MaximumTagTimestampSkew
+	x.xxx_hidden_MaximumConcurrentUploadsPerStream = b.MaximumConcurrentUploadsPerStream
 	return m0
 }
 
@@ -252,7 +266,7 @@ var File_bonanza_build_pkg_proto_configuration_bonanza_storage_shard_bonanza_sto
 
 const file_bonanza_build_pkg_proto_configuration_bonanza_storage_shard_bonanza_storage_shard_proto_rawDesc = "" +
 	"\n" +
-	"Wbonanza.build/pkg/proto/configuration/bonanza_storage_shard/bonanza_storage_shard.proto\x12+bonanza.configuration.bonanza_storage_shard\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aOgithub.com/buildbarn/bb-storage/pkg/proto/configuration/lossymap/lossymap.proto\x1a\x1egoogle/protobuf/duration.proto\"\xa9\x05\n" +
+	"Wbonanza.build/pkg/proto/configuration/bonanza_storage_shard/bonanza_storage_shard.proto\x12+bonanza.configuration.bonanza_storage_shard\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aOgithub.com/buildbarn/bb-storage/pkg/proto/configuration/lossymap/lossymap.proto\x1a\x1egoogle/protobuf/duration.proto\"\xfb\x05\n" +
 	"\x18ApplicationConfiguration\x12E\n" +
 	"\x06global\x18\x01 \x01(\v2-.buildbarn.configuration.global.ConfigurationR\x06global\x12T\n" +
 	"\fgrpc_servers\x18\x02 \x03(\v21.buildbarn.configuration.grpc.ServerConfigurationR\vgrpcServers\x12l\n" +
@@ -262,7 +276,9 @@ const file_bonanza_build_pkg_proto_configuration_bonanza_storage_shard_bonanza_s
 	"leases_map\x18\x05 \x01(\v26.buildbarn.configuration.lossymap.HashMapConfigurationR\tleasesMap\x124\n" +
 	"\x16lease_renewal_fraction\x18\a \x01(\x01R\x14leaseRenewalFraction\x12J\n" +
 	"\x13watermark_lookahead\x18\b \x01(\v2\x19.google.protobuf.DurationR\x12watermarkLookahead\x12V\n" +
-	"\x1amaximum_tag_timestamp_skew\x18\t \x01(\v2\x19.google.protobuf.DurationR\x17maximumTagTimestampSkewBBZ;bonanza.build/pkg/proto/configuration/bonanza_storage_shard\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"\x1amaximum_tag_timestamp_skew\x18\t \x01(\v2\x19.google.protobuf.DurationR\x17maximumTagTimestampSkew\x12P\n" +
+	"%maximum_concurrent_uploads_per_stream\x18\n" +
+	" \x01(\rR!maximumConcurrentUploadsPerStreamBBZ;bonanza.build/pkg/proto/configuration/bonanza_storage_shard\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_bonanza_build_pkg_proto_configuration_bonanza_storage_shard_bonanza_storage_shard_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_bonanza_build_pkg_proto_configuration_bonanza_storage_shard_bonanza_storage_shard_proto_goTypes = []any{
