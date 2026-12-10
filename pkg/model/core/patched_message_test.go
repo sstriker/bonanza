@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
@@ -163,7 +164,7 @@ func TestMarshalOpaqueBuilder(t *testing.T) {
 }
 
 // newReferenceListForTesting creates a message for testing
-// MarshalAndEncodeDeterministic(), containing a list of references.
+// DeterministicMessageObjectCreator, containing a list of references.
 func newReferenceListForTesting(referencesCount int) model_core.PatchedMessage[*model_core_pb.OpaqueBuilder, model_core.NoopReferenceMetadata] {
 	patcher := model_core.NewReferencePatcher[model_core.NoopReferenceMetadata]()
 	references := make([]*model_core_pb.Reference, 0, referencesCount)
@@ -191,7 +192,7 @@ func (longDecodingParametersEncoder) EncodeBinary(buf []byte, offset int) ([]byt
 	return buf, make([]byte, 17), nil
 }
 
-func TestMarshalAndEncodeDeterministic(t *testing.T) {
+func TestDeterministicMessageObjectCreator(t *testing.T) {
 	encryptingEncoder := util.Must(model_encoding.NewEncryptingDeterministicBinaryEncoder(
 		/* key = */ []byte{
 			0x10, 0xc2, 0xfe, 0xfd, 0x4b, 0x11, 0x43, 0x9b,
@@ -225,20 +226,44 @@ func TestMarshalAndEncodeDeterministic(t *testing.T) {
 				require.NoError(t, err)
 				expectedContents := object.MustNewContents(referenceFormat.ToProto(), expectedReferences, encodedData)
 
-				createdObject, err := model_core.MarshalAndEncodeDeterministic(
-					newReferenceListForTesting(referencesCount),
-					referenceFormat,
-					encoder,
-				)
+				creator := model_core.NewDeterministicMessageObjectCreator[model_core.NoopReferenceMetadata, model_core_pb.OpaqueView](referenceFormat, encoder)
+				createdObject, err := creator.CreateObject(model_core.BuildPatched(newReferenceListForTesting(referencesCount)))
 				require.NoError(t, err)
 				require.Equal(t, expectedContents, createdObject.Value.Contents)
 				require.Equal(t, expectedDecodingParameters, createdObject.GetDecodingParameters())
 			}
 		})
 	}
+
+	t.Run("WriteObject", func(t *testing.T) {
+		// WriteObject() should capture the same object that
+		// CreateObject() returns, and return its reference.
+		creator := model_core.NewDeterministicMessageObjectCreator[model_core.NoopReferenceMetadata, model_core_pb.OpaqueView](
+			referenceFormat,
+			model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		)
+		expectedObject, err := creator.CreateObject(model_core.BuildPatched(newReferenceListForTesting(3)))
+		require.NoError(t, err)
+
+		var capturedObject model_core.CreatedObject[model_core.NoopReferenceMetadata]
+		metadataEntry, err := creator.WriteObject(
+			context.Background(),
+			model_core.CreatedObjectCapturerFunc[model_core.NoopReferenceMetadata](
+				func(ctx context.Context, createdObject model_core.CreatedObject[model_core.NoopReferenceMetadata]) (model_core.NoopReferenceMetadata, error) {
+					capturedObject = createdObject
+					return model_core.NoopReferenceMetadata{}, nil
+				},
+			),
+			model_core.BuildPatched(newReferenceListForTesting(3)),
+		)
+		require.NoError(t, err)
+		require.Equal(t, expectedObject.Value.Contents, capturedObject.Contents)
+		require.Equal(t, expectedObject.Value.GetLocalReference(), metadataEntry.Value.LocalReference)
+		require.Equal(t, expectedObject.GetDecodingParameters(), metadataEntry.GetDecodingParameters())
+	})
 }
 
-func TestMarshalAndEncodeDeterministicInvalidDecodingParameters(t *testing.T) {
+func TestDeterministicMessageObjectCreatorInvalidDecodingParameters(t *testing.T) {
 	// If the decoding parameters are invalid, no object is returned.
 	// The metadata of its outgoing references should be discarded.
 	metadata := NewMockReferenceMetadata(gomock.NewController(t))
@@ -249,32 +274,37 @@ func TestMarshalAndEncodeDeterministicInvalidDecodingParameters(t *testing.T) {
 		Metadata:       metadata,
 	})
 
-	_, err := model_core.MarshalAndEncodeDeterministic(
-		model_core.NewPatchedMessage(
-			(&model_core_pb.OpaqueBuilder{}).SetReferences(protorecord.BuildRepeatedLink(reference)),
-			patcher,
-		),
+	creator := model_core.NewDeterministicMessageObjectCreator[*MockReferenceMetadata, model_core_pb.OpaqueView](
 		object.SHA256V1ReferenceFormat,
 		longDecodingParametersEncoder{
 			DeterministicBinaryEncoder: model_encoding.NewChainedDeterministicBinaryEncoder(nil),
 		},
 	)
+	_, err := creator.CreateObject(
+		model_core.BuildPatched(
+			model_core.NewPatchedMessage(
+				(&model_core_pb.OpaqueBuilder{}).SetReferences(protorecord.BuildRepeatedLink(reference)),
+				patcher,
+			),
+		),
+	)
 	require.ErrorContains(t, err, "DecodingParameters is 17 bytes in size, which exceeds the permitted maximum of 16 bytes")
 }
 
-func BenchmarkMarshalAndEncodeDeterministic(b *testing.B) {
+func BenchmarkDeterministicMessageObjectCreator(b *testing.B) {
 	encoder := util.Must(model_encoding.NewEncryptingDeterministicBinaryEncoder(
 		/* key = */ make([]byte, 32),
 		/* additionalData = */ nil,
 	))
+	creator := model_core.NewDeterministicMessageObjectCreator[model_core.NoopReferenceMetadata, model_core_pb.OpaqueView](object.SHA256V1ReferenceFormat, encoder)
 	for _, referencesCount := range []int{10, 1000} {
 		b.Run(strconv.Itoa(referencesCount), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				b.StopTimer()
-				m := newReferenceListForTesting(referencesCount)
+				m := model_core.BuildPatched(newReferenceListForTesting(referencesCount))
 				b.StartTimer()
-				if _, err := model_core.MarshalAndEncodeDeterministic(m, object.SHA256V1ReferenceFormat, encoder); err != nil {
+				if _, err := creator.CreateObject(m); err != nil {
 					b.Fatal(err)
 				}
 			}

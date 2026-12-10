@@ -69,8 +69,11 @@ var fakeCapturer = model_core.ExistingObjectCapturerFunc[object.LocalReference, 
 	},
 )
 
-func fakeStorageStore[TMessage protorecord.PayloadBuilder](t *testing.T, fs fakeStorage, message model_core.PatchedMessage[TMessage, model_core.NoopReferenceMetadata]) object.LocalReference {
-	created, err := model_core.MarshalAndEncodeDeterministic(message, object.SHA256V1ReferenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil))
+func fakeStorageStore[TView messagetype_pb.TemplateArgument[TView]](t *testing.T, fs fakeStorage, message model_core.PatchedMessage[protorecord.Built[TView], model_core.NoopReferenceMetadata]) object.LocalReference {
+	created, err := model_core.NewDeterministicMessageObjectCreator[model_core.NoopReferenceMetadata, TView](
+		object.SHA256V1ReferenceFormat,
+		model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+	).CreateObject(message)
 	require.NoError(t, err)
 	reference := created.Value.GetLocalReference()
 	fs[reference] = created.Value.Contents
@@ -90,7 +93,8 @@ func (fs fakeStorage) newConfiguration(t *testing.T, settings ...string) object.
 	}
 	return fakeStorageStore(t, fs, model_core.NewSimplePatchedMessage[model_core.NoopReferenceMetadata](
 		(&list_pb.ListBuilder[model_starlark_pb.BuildSettingOverrideListView]{}).
-			SetElements(protorecord.BuildRepeatedMessage(overrides...)),
+			SetElements(protorecord.BuildRepeatedMessage(overrides...)).
+			Build(),
 	))
 }
 
@@ -184,9 +188,10 @@ func newFakeEvaluations(patcher *fakePatcher, evaluations []fakeEvaluation) prot
 
 func (fs fakeStorage) newOutcomes(t *testing.T, evaluations ...fakeEvaluation) string {
 	return model_core.DecodableLocalReferenceToString(model_core.Decodable[object.LocalReference]{
-		Value: fakeStorageStore(t, fs, model_core.MustBuildPatchedMessage(func(patcher *fakePatcher) *list_pb.ListBuilder[model_evaluation_pb.EvaluationsView] {
+		Value: fakeStorageStore(t, fs, model_core.MustBuildPatchedMessage(func(patcher *fakePatcher) protorecord.Built[list_pb.ListView[model_evaluation_pb.EvaluationsView]] {
 			return (&list_pb.ListBuilder[model_evaluation_pb.EvaluationsView]{}).
-				SetElements(newFakeEvaluations(patcher, evaluations))
+				SetElements(newFakeEvaluations(patcher, evaluations)).
+				Build()
 		})),
 	})
 }
@@ -428,14 +433,14 @@ func TestDiffPages(t *testing.T) {
 // newFile creates an object containing the contents of a file.
 func (fs fakeStorage) newFile(t *testing.T, contents string) object.LocalReference {
 	return fakeStorageStore(t, fs, model_core.NewSimplePatchedMessage[model_core.NoopReferenceMetadata](
-		(&wellknown.BytesValueBuilder{}).SetValue([]byte(contents)),
+		(&wellknown.BytesValueBuilder{}).SetValue([]byte(contents)).Build(),
 	))
 }
 
 // newDirectory creates an object containing a directory, given the names
 // and contents of its files.
 func (fs fakeStorage) newDirectory(t *testing.T, files ...[2]string) object.LocalReference {
-	return fakeStorageStore(t, fs, model_core.MustBuildPatchedMessage(func(patcher *fakePatcher) *list_pb.ListBuilder[model_filesystem_pb.DirectoryEntryView] {
+	return fakeStorageStore(t, fs, model_core.MustBuildPatchedMessage(func(patcher *fakePatcher) protorecord.Built[list_pb.ListView[model_filesystem_pb.DirectoryEntryView]] {
 		entries := make([]protorecord.Built[model_filesystem_pb.DirectoryEntryView], 0, len(files))
 		for _, file := range files {
 			entries = append(entries, (&model_filesystem_pb.DirectoryEntryBuilder{}).
@@ -459,7 +464,8 @@ func (fs fakeStorage) newDirectory(t *testing.T, files ...[2]string) object.Loca
 				Build())
 		}
 		return (&list_pb.ListBuilder[model_filesystem_pb.DirectoryEntryView]{}).
-			SetElements(protorecord.BuildRepeatedMessage(entries...))
+			SetElements(protorecord.BuildRepeatedMessage(entries...)).
+			Build()
 	}))
 }
 
