@@ -26,6 +26,12 @@ message ActionTagKeyData {
   // of the objects that are written to the cache, actions using
   // different chunking parameters should not share cache entries.
   bonanza.model.chunking.Parameters chunking_parameters = 3;
+
+  // The number of hoisted dependencies up to which dependencies are
+  // nested into graphlets. As this affects the shape of graphlets that
+  // are written to the cache, actions using different values should
+  // not share cache entries.
+  uint32 maximum_hoisted_dependencies_count = 4;
 }
 
 // DependenciesHashRecord is a message for which a reference is computed
