@@ -119,6 +119,15 @@ func (ActionTagKeyDataView) validate(r protorecord.Region, maximumDepth, linkTab
 			if err := protorecord.ValidateMessageField[chunking.ParametersView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.evaluation.cache.ActionTagKeyData", "chunking_parameters", err)
 			}
+		case 4:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.cache.ActionTagKeyData", "maximum_hoisted_dependencies_count", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -146,6 +155,12 @@ func (v ActionTagKeyDataView) GetChunkingParameters() chunking.ParametersView {
 	return chunking.ParametersView{Message: protorecord.GetRecordMessage(v.Message, 3)}
 }
 
+// GetMaximumHoistedDependenciesCount returns the value of field maximum_hoisted_dependencies_count.
+func (v ActionTagKeyDataView) GetMaximumHoistedDependenciesCount() uint32 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 4)
+	return uint32(protorecord.DecodeUint(payload))
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ActionTagKeyDataView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -162,7 +177,7 @@ func (v ActionTagKeyDataView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ActionTagKeyDataView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x14, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0x14, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return tag.CommonKeyDataView{Message: element}.HasUnknownFields()
