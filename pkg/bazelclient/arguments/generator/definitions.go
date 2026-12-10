@@ -209,19 +209,24 @@ var commonFlags = []flag{
 		flagType:    stringListFlagType{},
 	},
 	{
+		longName:    "repo_platform_env",
+		description: "Specifies an environment variable that module extensions and repository rules observe on a single repo platform, in the form of <name>=<variable>=<value>. It takes precedence over a variable provided through --repo_env, which applies to all repo platforms. If only <name>=<variable> is given, the value is taken from the environment of bonanza_bazel. Unlike Bazel, which only has --repo_env, this lets repo platforms differ in variables such as PATH. This flag may be provided multiple times.",
+		flagType:    stringListFlagType{},
+	},
+	{
 		longName:    "repo_platform_exec_pkix_public_key",
-		description: "The PKIX public key of the workers that are used to execute commands as part of module extensions and repository rules, in base64 encoded form. If this argument is not provided, module extensions and repository rules cannot be evaluated.",
-		flagType:    stringFlagType{},
+		description: "The PKIX public key of the workers of a repo platform that are used to execute commands as part of module extensions and repository rules, in the form of <name>=<base64 encoded key>. A repo platform exists if any of the --repo_platform* flags names it. Names of repo platforms are used as pathname components, meaning they cannot be empty, \".\" or \"..\", and cannot contain slashes. Module extensions and repository rules are evaluated on the repo platform named \"default\", which always exists. Repo platforms without a key have no workers: module extensions and repository rules evaluated on them can read their properties, but cannot run commands. This flag may be provided multiple times. If it is provided multiple times for the same repo platform, the last one wins.",
+		flagType:    stringListFlagType{},
 	},
 	{
 		longName:    "repo_platform_os_arch",
-		description: "The name of the architecture of the workers that are used to execute commands as part of module extensions and repository rules, as announced via repository_os.arch. This should match the value of the \"os.arch\" Java property converted to lower case (e.g., \"aarch64\" for ARM64, \"amd64\" for x86-64, \"x86\" for x86-32).",
-		flagType:    stringFlagType{},
+		description: "The name of the architecture of the workers of a repo platform, as announced via repository_os.arch, in the form of <name>=<value>. This should match the value of the \"os.arch\" Java property converted to lower case (e.g., \"aarch64\" for ARM64, \"amd64\" for x86-64, \"x86\" for x86-32). If not provided, reading repository_os.arch fails. This flag may be provided multiple times. If it is provided multiple times for the same repo platform, the last one wins.",
+		flagType:    stringListFlagType{},
 	},
 	{
 		longName:    "repo_platform_os_name",
-		description: "The name of the operating system of the workers that are used to execute commands as part of module extensions and repository rules, as announced via repository_os.name. This should match the value of the \"os.name\" Java property converted to lower case (e.g., \"linux\", \"mac os x\", \"windows 10\").",
-		flagType:    stringFlagType{},
+		description: "The name of the operating system of the workers of a repo platform, as announced via repository_os.name, in the form of <name>=<value>. This should match the value of the \"os.name\" Java property converted to lower case (e.g., \"linux\", \"mac os x\", \"windows 10\"). If not provided, reading repository_os.name fails. This flag may be provided multiple times. If it is provided multiple times for the same repo platform, the last one wins.",
+		flagType:    stringListFlagType{},
 	},
 }
 

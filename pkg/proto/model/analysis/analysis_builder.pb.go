@@ -1357,7 +1357,7 @@ type BuildSpecification_ValueBuilder struct {
 	f6    protorecord.Built[BuildSpecification_Value_UseLockfileView]
 	f7    protorecord.Built[protorecord.RepeatedString]
 	f9    protorecord.Built[protorecord.RepeatedString]
-	f10   protorecord.Built[RepoPlatformView]
+	f20   protorecord.Built[protorecord.RepeatedMessage[RepoPlatformView]]
 	f19   protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[command.EnvironmentVariableView, command.EnvironmentVariableListSummaryView]]]
 	f11   protorecord.Built[protorecord.RepeatedMessage[encoding.BinaryEncoderView]]
 	f16   protorecord.Built[protorecord.RepeatedMessage[encoding.BinaryEncoderView]]
@@ -1434,10 +1434,11 @@ func (b *BuildSpecification_ValueBuilder) SetBuiltinsModuleNames(value protoreco
 	return b
 }
 
-// SetRepoPlatform sets field repo_platform. Providing an unset value clears the field.
-func (b *BuildSpecification_ValueBuilder) SetRepoPlatform(value protorecord.Built[RepoPlatformView]) *BuildSpecification_ValueBuilder {
+// SetRepoPlatforms sets repeated field repo_platforms. Providing an
+// unset value clears the field.
+func (b *BuildSpecification_ValueBuilder) SetRepoPlatforms(value protorecord.Built[protorecord.RepeatedMessage[RepoPlatformView]]) *BuildSpecification_ValueBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
-	b.f10 = value
+	b.f20 = value
 	return b
 }
 
@@ -1526,11 +1527,6 @@ func (b *BuildSpecification_ValueBuilder) GetIgnoreRootModuleDevDependencies() b
 	return (b.state&0x200 != 0)
 }
 
-// HasRepoPlatform returns whether field repo_platform is set.
-func (b *BuildSpecification_ValueBuilder) HasRepoPlatform() bool {
-	return b.f10.IsSet()
-}
-
 // GetRuleImplementationWrapperIdentifier returns the value of field rule_implementation_wrapper_identifier.
 func (b *BuildSpecification_ValueBuilder) GetRuleImplementationWrapperIdentifier() string {
 	return b.f13
@@ -1598,11 +1594,6 @@ func (b *BuildSpecification_ValueBuilder) ComputeSize() (uint32, protorecord.Pay
 		payloadsSize += uint64(elementsSize)
 		flags |= b.f9.Flags()
 	}
-	if b.f10.IsSet() {
-		mask |= 0x800
-		payloadsSize += uint64(b.f10.SizeBytes())
-		flags |= b.f10.Flags()
-	}
 	if b.f11.IsSet() {
 		mask |= 0x1000
 		elementsSize, _ := b.f11.FieldSize()
@@ -1642,6 +1633,12 @@ func (b *BuildSpecification_ValueBuilder) ComputeSize() (uint32, protorecord.Pay
 		elementsSize, _ := b.f19.FieldSize()
 		payloadsSize += uint64(elementsSize)
 		flags |= b.f19.Flags()
+	}
+	if b.f20.IsSet() {
+		mask |= 0x200000
+		elementsSize, _ := b.f20.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f20.Flags()
 	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
@@ -1704,14 +1701,6 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 		sizes[n], layouts[n] = int(size), layout
 		n++
 	}
-	if b.f10.IsSet() {
-		mask |= 0x800
-		sizes[n] = int(b.f10.SizeBytes())
-		if b.f10.ContainsLinks() {
-			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
-		}
-		n++
-	}
 	if b.f11.IsSet() {
 		mask |= 0x1000
 		size, layout := b.f11.FieldSize()
@@ -1756,6 +1745,12 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 		sizes[n], layouts[n] = int(size), layout
 		n++
 	}
+	if b.f20.IsSet() {
+		mask |= 0x200000
+		size, layout := b.f20.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -1784,9 +1779,6 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 	if mask&0x400 != 0 {
 		dst = b.f9.AppendTo(dst)
 	}
-	if mask&0x800 != 0 {
-		dst = b.f10.AppendTo(dst)
-	}
 	if mask&0x1000 != 0 {
 		dst = b.f11.AppendTo(dst)
 	}
@@ -1810,6 +1802,9 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x100000 != 0 {
 		dst = b.f19.AppendTo(dst)
+	}
+	if mask&0x200000 != 0 {
+		dst = b.f20.AppendTo(dst)
 	}
 	return dst
 }
@@ -17345,9 +17340,23 @@ func (b *RegisteredRepoPlatformBuilder) Build() protorecord.Built[RegisteredRepo
 
 // RegisteredRepoPlatform_KeyBuilder constructs message bonanza.model.analysis.RegisteredRepoPlatform.Key.
 type RegisteredRepoPlatform_KeyBuilder struct {
+	f1    string
+	state uint8
 }
 
 var _ protorecord.PayloadBuilder = (*RegisteredRepoPlatform_KeyBuilder)(nil)
+
+// SetName sets field name.
+func (b *RegisteredRepoPlatform_KeyBuilder) SetName(value string) *RegisteredRepoPlatform_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// GetName returns the value of field name.
+func (b *RegisteredRepoPlatform_KeyBuilder) GetName() string {
+	return b.f1
+}
 
 // ComputeSize returns the size of the marshaled message, and its
 // flags.
@@ -17355,11 +17364,31 @@ func (b *RegisteredRepoPlatform_KeyBuilder) ComputeSize() (uint32, protorecord.P
 	var mask uint64
 	var payloadsSize uint64
 	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *RegisteredRepoPlatform_KeyBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
 	return dst
 }
 
@@ -17372,6 +17401,7 @@ func (b *RegisteredRepoPlatform_KeyBuilder) Build() protorecord.Built[Registered
 	if b == nil {
 		return protorecord.Built[RegisteredRepoPlatform_KeyView]{}
 	}
+	b.state |= 0x1
 	return protorecord.BuildPayload[RegisteredRepoPlatform_KeyView](b)
 }
 
@@ -17480,9 +17510,23 @@ func (b *RegisteredRepoPlatformOperatingSystemBuilder) Build() protorecord.Built
 
 // RegisteredRepoPlatformOperatingSystem_KeyBuilder constructs message bonanza.model.analysis.RegisteredRepoPlatformOperatingSystem.Key.
 type RegisteredRepoPlatformOperatingSystem_KeyBuilder struct {
+	f1    string
+	state uint8
 }
 
 var _ protorecord.PayloadBuilder = (*RegisteredRepoPlatformOperatingSystem_KeyBuilder)(nil)
+
+// SetRepoPlatformName sets field repo_platform_name.
+func (b *RegisteredRepoPlatformOperatingSystem_KeyBuilder) SetRepoPlatformName(value string) *RegisteredRepoPlatformOperatingSystem_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// GetRepoPlatformName returns the value of field repo_platform_name.
+func (b *RegisteredRepoPlatformOperatingSystem_KeyBuilder) GetRepoPlatformName() string {
+	return b.f1
+}
 
 // ComputeSize returns the size of the marshaled message, and its
 // flags.
@@ -17490,11 +17534,31 @@ func (b *RegisteredRepoPlatformOperatingSystem_KeyBuilder) ComputeSize() (uint32
 	var mask uint64
 	var payloadsSize uint64
 	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *RegisteredRepoPlatformOperatingSystem_KeyBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
 	return dst
 }
 
@@ -17507,6 +17571,7 @@ func (b *RegisteredRepoPlatformOperatingSystem_KeyBuilder) Build() protorecord.B
 	if b == nil {
 		return protorecord.Built[RegisteredRepoPlatformOperatingSystem_KeyView]{}
 	}
+	b.state |= 0x1
 	return protorecord.BuildPayload[RegisteredRepoPlatformOperatingSystem_KeyView](b)
 }
 
@@ -18671,6 +18736,7 @@ func (b *RepoEnvironmentVariableBuilder) Build() protorecord.Built[RepoEnvironme
 // RepoEnvironmentVariable_KeyBuilder constructs message bonanza.model.analysis.RepoEnvironmentVariable.Key.
 type RepoEnvironmentVariable_KeyBuilder struct {
 	f1    string
+	f2    string
 	state uint8
 }
 
@@ -18683,9 +18749,21 @@ func (b *RepoEnvironmentVariable_KeyBuilder) SetName(value string) *RepoEnvironm
 	return b
 }
 
+// SetRepoPlatformName sets field repo_platform_name.
+func (b *RepoEnvironmentVariable_KeyBuilder) SetRepoPlatformName(value string) *RepoEnvironmentVariable_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
 // GetName returns the value of field name.
 func (b *RepoEnvironmentVariable_KeyBuilder) GetName() string {
 	return b.f1
+}
+
+// GetRepoPlatformName returns the value of field repo_platform_name.
+func (b *RepoEnvironmentVariable_KeyBuilder) GetRepoPlatformName() string {
+	return b.f2
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -18698,18 +18776,27 @@ func (b *RepoEnvironmentVariable_KeyBuilder) ComputeSize() (uint32, protorecord.
 		mask |= 0x4
 		payloadsSize += uint64(len(b.f1))
 	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(len(b.f2))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *RepoEnvironmentVariable_KeyBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [1]int
-	var layouts [1]protorecord.FieldLayout
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
 		sizes[n] = len(b.f1)
+		n++
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		sizes[n] = len(b.f2)
 		n++
 	}
 	if mask == 0 {
@@ -18718,6 +18805,9 @@ func (b *RepoEnvironmentVariable_KeyBuilder) AppendTo(dst []byte) []byte {
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
 	if mask&0x4 != 0 {
 		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = append(dst, b.f2...)
 	}
 	return dst
 }
@@ -18840,9 +18930,23 @@ func (b *RepoEnvironmentVariablesBuilder) Build() protorecord.Built[RepoEnvironm
 
 // RepoEnvironmentVariables_KeyBuilder constructs message bonanza.model.analysis.RepoEnvironmentVariables.Key.
 type RepoEnvironmentVariables_KeyBuilder struct {
+	f1    string
+	state uint8
 }
 
 var _ protorecord.PayloadBuilder = (*RepoEnvironmentVariables_KeyBuilder)(nil)
+
+// SetRepoPlatformName sets field repo_platform_name.
+func (b *RepoEnvironmentVariables_KeyBuilder) SetRepoPlatformName(value string) *RepoEnvironmentVariables_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// GetRepoPlatformName returns the value of field repo_platform_name.
+func (b *RepoEnvironmentVariables_KeyBuilder) GetRepoPlatformName() string {
+	return b.f1
+}
 
 // ComputeSize returns the size of the marshaled message, and its
 // flags.
@@ -18850,11 +18954,31 @@ func (b *RepoEnvironmentVariables_KeyBuilder) ComputeSize() (uint32, protorecord
 	var mask uint64
 	var payloadsSize uint64
 	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *RepoEnvironmentVariables_KeyBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
 	return dst
 }
 
@@ -18867,6 +18991,7 @@ func (b *RepoEnvironmentVariables_KeyBuilder) Build() protorecord.Built[RepoEnvi
 	if b == nil {
 		return protorecord.Built[RepoEnvironmentVariables_KeyView]{}
 	}
+	b.state |= 0x1
 	return protorecord.BuildPayload[RepoEnvironmentVariables_KeyView](b)
 }
 
@@ -18938,12 +19063,21 @@ func (b *RepoEnvironmentVariables_ValueBuilder) Build() protorecord.Built[RepoEn
 
 // RepoPlatformBuilder constructs message bonanza.model.analysis.RepoPlatform.
 type RepoPlatformBuilder struct {
+	f6    string
 	f1    []byte
 	f5    protorecord.Built[RepoPlatform_OperatingSystemView]
+	f7    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[command.EnvironmentVariableView, command.EnvironmentVariableListSummaryView]]]
 	state uint8
 }
 
 var _ protorecord.PayloadBuilder = (*RepoPlatformBuilder)(nil)
+
+// SetName sets field name.
+func (b *RepoPlatformBuilder) SetName(value string) *RepoPlatformBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f6 = value
+	return b
+}
 
 // SetExecPkixPublicKey sets field exec_pkix_public_key.
 func (b *RepoPlatformBuilder) SetExecPkixPublicKey(value []byte) *RepoPlatformBuilder {
@@ -18957,6 +19091,19 @@ func (b *RepoPlatformBuilder) SetOperatingSystem(value protorecord.Built[RepoPla
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f5 = value
 	return b
+}
+
+// SetEnvironmentVariables sets repeated field environment_variables. Providing an
+// unset value clears the field.
+func (b *RepoPlatformBuilder) SetEnvironmentVariables(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[command.EnvironmentVariableView, command.EnvironmentVariableListSummaryView]]]) *RepoPlatformBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f7 = value
+	return b
+}
+
+// GetName returns the value of field name.
+func (b *RepoPlatformBuilder) GetName() string {
+	return b.f6
 }
 
 // GetExecPkixPublicKey returns the value of field exec_pkix_public_key.
@@ -18984,14 +19131,24 @@ func (b *RepoPlatformBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		payloadsSize += uint64(b.f5.SizeBytes())
 		flags |= b.f5.Flags()
 	}
+	if !(len(b.f6) == 0) {
+		mask |= 0x80
+		payloadsSize += uint64(len(b.f6))
+	}
+	if b.f7.IsSet() {
+		mask |= 0x100
+		elementsSize, _ := b.f7.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f7.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *RepoPlatformBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [2]int
-	var layouts [2]protorecord.FieldLayout
+	var sizes [4]int
+	var layouts [4]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
@@ -19006,6 +19163,17 @@ func (b *RepoPlatformBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if !(len(b.f6) == 0) {
+		mask |= 0x80
+		sizes[n] = len(b.f6)
+		n++
+	}
+	if b.f7.IsSet() {
+		mask |= 0x100
+		size, layout := b.f7.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -19015,6 +19183,12 @@ func (b *RepoPlatformBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x40 != 0 {
 		dst = b.f5.AppendTo(dst)
+	}
+	if mask&0x80 != 0 {
+		dst = append(dst, b.f6...)
+	}
+	if mask&0x100 != 0 {
+		dst = b.f7.AppendTo(dst)
 	}
 	return dst
 }
@@ -19158,17 +19332,30 @@ func (b *RepoPlatformHostPathBuilder) Build() protorecord.Built[RepoPlatformHost
 
 // RepoPlatformHostPath_KeyBuilder constructs message bonanza.model.analysis.RepoPlatformHostPath.Key.
 type RepoPlatformHostPath_KeyBuilder struct {
+	f2    string
 	f1    string
 	state uint8
 }
 
 var _ protorecord.PayloadBuilder = (*RepoPlatformHostPath_KeyBuilder)(nil)
 
+// SetRepoPlatformName sets field repo_platform_name.
+func (b *RepoPlatformHostPath_KeyBuilder) SetRepoPlatformName(value string) *RepoPlatformHostPath_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
 // SetAbsolutePath sets field absolute_path.
 func (b *RepoPlatformHostPath_KeyBuilder) SetAbsolutePath(value string) *RepoPlatformHostPath_KeyBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f1 = value
 	return b
+}
+
+// GetRepoPlatformName returns the value of field repo_platform_name.
+func (b *RepoPlatformHostPath_KeyBuilder) GetRepoPlatformName() string {
+	return b.f2
 }
 
 // GetAbsolutePath returns the value of field absolute_path.
@@ -19186,18 +19373,27 @@ func (b *RepoPlatformHostPath_KeyBuilder) ComputeSize() (uint32, protorecord.Pay
 		mask |= 0x4
 		payloadsSize += uint64(len(b.f1))
 	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(len(b.f2))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *RepoPlatformHostPath_KeyBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [1]int
-	var layouts [1]protorecord.FieldLayout
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
 		sizes[n] = len(b.f1)
+		n++
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		sizes[n] = len(b.f2)
 		n++
 	}
 	if mask == 0 {
@@ -19206,6 +19402,9 @@ func (b *RepoPlatformHostPath_KeyBuilder) AppendTo(dst []byte) []byte {
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
 	if mask&0x4 != 0 {
 		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = append(dst, b.f2...)
 	}
 	return dst
 }
@@ -20341,9 +20540,23 @@ func (b *StableInputRootPathBuilder) Build() protorecord.Built[StableInputRootPa
 
 // StableInputRootPath_KeyBuilder constructs message bonanza.model.analysis.StableInputRootPath.Key.
 type StableInputRootPath_KeyBuilder struct {
+	f1    string
+	state uint8
 }
 
 var _ protorecord.PayloadBuilder = (*StableInputRootPath_KeyBuilder)(nil)
+
+// SetRepoPlatformName sets field repo_platform_name.
+func (b *StableInputRootPath_KeyBuilder) SetRepoPlatformName(value string) *StableInputRootPath_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// GetRepoPlatformName returns the value of field repo_platform_name.
+func (b *StableInputRootPath_KeyBuilder) GetRepoPlatformName() string {
+	return b.f1
+}
 
 // ComputeSize returns the size of the marshaled message, and its
 // flags.
@@ -20351,11 +20564,31 @@ func (b *StableInputRootPath_KeyBuilder) ComputeSize() (uint32, protorecord.Payl
 	var mask uint64
 	var payloadsSize uint64
 	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *StableInputRootPath_KeyBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
 	return dst
 }
 
@@ -20368,6 +20601,7 @@ func (b *StableInputRootPath_KeyBuilder) Build() protorecord.Built[StableInputRo
 	if b == nil {
 		return protorecord.Built[StableInputRootPath_KeyView]{}
 	}
+	b.state |= 0x1
 	return protorecord.BuildPayload[StableInputRootPath_KeyView](b)
 }
 

@@ -687,9 +687,9 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 
 	// Store the environment variables provided through --repo_env
 	// in a B-tree, so that they can be embedded into commands. They
-	// are provided regardless of whether a repo platform is
-	// configured, so that module extensions and repository rules
-	// that don't run commands can read them.
+	// are provided to all repo platforms, regardless of whether
+	// these have workers, so that module extensions and repository
+	// rules that don't run commands can read them.
 	repoEnvironment, err := getRepoEnvironment(commonFlags.RepoEnv, os.LookupEnv)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Invalid --repo_env: %s", err))
@@ -701,69 +701,79 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create action encoder: %s", err))
 	}
-	repoEnvironmentBuilder := btree.NewBuilder(
-		ctx,
-		btree.Options[dag.ObjectContentsWalker]{
-			Capturer:           model_core.WalkableCreatedObjectCapturer,
-			Encoder:            actionEncoder,
-			ChunkingParameters: chunkingParameters,
-		},
-		btree.Summarizer[model_command_pb.EnvironmentVariableView, model_command_pb.EnvironmentVariableListSummaryView, string](model_command.EnvironmentVariableListSummarizer),
-	)
-	for _, name := range slices.Sorted(maps.Keys(repoEnvironment)) {
-		if err := repoEnvironmentBuilder.PushLeaf(
-			model_core.NewSimplePatchedMessage[dag.ObjectContentsWalker](
-				(&model_command_pb.EnvironmentVariableBuilder{}).
-					SetName(name).
-					SetValue(model_command.NewPlainStringTemplate(repoEnvironment[name])).
-					Build(),
-			),
-			name,
-		); err != nil {
-			logger.Fatal(formatted.Textf("Failed to store --repo_env: %s", err))
+	newEnvironmentVariableList := func(environment map[string]string) (protorecord.Built[protorecord.RepeatedMessage[model_command_pb.EnvironmentVariableListView]], error) {
+		builder := btree.NewBuilder(
+			ctx,
+			btree.Options[dag.ObjectContentsWalker]{
+				Capturer:           model_core.WalkableCreatedObjectCapturer,
+				Encoder:            actionEncoder,
+				ChunkingParameters: chunkingParameters,
+			},
+			btree.Summarizer[model_command_pb.EnvironmentVariableView, model_command_pb.EnvironmentVariableListSummaryView, string](model_command.EnvironmentVariableListSummarizer),
+		)
+		for _, name := range slices.Sorted(maps.Keys(environment)) {
+			if err := builder.PushLeaf(
+				model_core.NewSimplePatchedMessage[dag.ObjectContentsWalker](
+					(&model_command_pb.EnvironmentVariableBuilder{}).
+						SetName(name).
+						SetValue(model_command.NewPlainStringTemplate(environment[name])).
+						Build(),
+				),
+				name,
+			); err != nil {
+				return protorecord.Built[protorecord.RepeatedMessage[model_command_pb.EnvironmentVariableListView]]{}, err
+			}
 		}
+		list, err := builder.FinalizeList()
+		if err != nil {
+			return protorecord.Built[protorecord.RepeatedMessage[model_command_pb.EnvironmentVariableListView]]{}, err
+		}
+		return btree.BuildAll(list.Merge(buildSpecificationPatcher)), nil
 	}
-	repoEnvironmentList, err := repoEnvironmentBuilder.FinalizeList()
+	repoEnvironmentList, err := newEnvironmentVariableList(repoEnvironment)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to store --repo_env: %s", err))
 	}
-	buildSpecification.SetRepoEnvironmentVariables(btree.BuildAll(repoEnvironmentList.Merge(buildSpecificationPatcher)))
+	buildSpecification.SetRepoEnvironmentVariables(repoEnvironmentList)
 
-	// Only provide a repo platform if one is configured. Without
-	// it, module extensions and repository rules cannot run
-	// commands, nor read repository_os.arch and repository_os.name.
-	repoPlatformFlagsSet := 0
-	for _, v := range []string{
-		commonFlags.RepoPlatformExecPkixPublicKey,
-		commonFlags.RepoPlatformOsArch,
-		commonFlags.RepoPlatformOsName,
-	} {
-		if v != "" {
-			repoPlatformFlagsSet++
-		}
+	// Provide all repo platforms that are named by the
+	// --repo_platform* flags. The default one is always provided,
+	// even if it has no workers or properties.
+	repoPlatforms, err := getRepoPlatforms(
+		repoPlatformFlags{
+			execPKIXPublicKeys: commonFlags.RepoPlatformExecPkixPublicKey,
+			osArch:             commonFlags.RepoPlatformOsArch,
+			osName:             commonFlags.RepoPlatformOsName,
+			environment:        commonFlags.RepoPlatformEnv,
+		},
+		os.LookupEnv,
+	)
+	if err != nil {
+		logger.Fatal(formatted.Textf("Invalid repo platforms: %s", err))
 	}
-	switch repoPlatformFlagsSet {
-	case 0:
-	case 3:
-		repoPlatformExecPKIXPublicKey, err := base64.StdEncoding.DecodeString(commonFlags.RepoPlatformExecPkixPublicKey)
-		if err != nil {
-			logger.Fatal(formatted.Textf("Failed to base64 decode --repo_platform_exec_pkix_public_key: %s", err))
+	builtRepoPlatforms := make([]protorecord.Built[model_analysis_pb.RepoPlatformView], 0, len(repoPlatforms))
+	for _, repoPlatform := range repoPlatforms {
+		builder := (&model_analysis_pb.RepoPlatformBuilder{}).
+			SetName(repoPlatform.name).
+			SetExecPkixPublicKey(repoPlatform.execPKIXPublicKey)
+		if repoPlatform.osArch != "" || repoPlatform.osName != "" {
+			builder.SetOperatingSystem(
+				(&model_analysis_pb.RepoPlatform_OperatingSystemBuilder{}).
+					SetArch(repoPlatform.osArch).
+					SetName(repoPlatform.osName).
+					Build(),
+			)
 		}
-
-		buildSpecification.SetRepoPlatform(
-			(&model_analysis_pb.RepoPlatformBuilder{}).
-				SetExecPkixPublicKey(repoPlatformExecPKIXPublicKey).
-				SetOperatingSystem(
-					(&model_analysis_pb.RepoPlatform_OperatingSystemBuilder{}).
-						SetArch(commonFlags.RepoPlatformOsArch).
-						SetName(commonFlags.RepoPlatformOsName).
-						Build(),
-				).
-				Build(),
-		)
-	default:
-		logger.Fatal(formatted.Text("--repo_platform_exec_pkix_public_key, --repo_platform_os_arch and --repo_platform_os_name must either all be set or all be clear"))
+		if len(repoPlatform.environment) > 0 {
+			environmentList, err := newEnvironmentVariableList(repoPlatform.environment)
+			if err != nil {
+				logger.Fatal(formatted.Textf("Failed to store --repo_platform_env: %s", err))
+			}
+			builder.SetEnvironmentVariables(environmentList)
+		}
+		builtRepoPlatforms = append(builtRepoPlatforms, builder.Build())
 	}
+	buildSpecification.SetRepoPlatforms(protorecord.BuildRepeatedMessage(builtRepoPlatforms...))
 
 	modules := make([]protorecord.Built[model_analysis_pb.BuildSpecification_Value_ModuleView], 0, len(moduleNames))
 	for i, moduleName := range moduleNames {

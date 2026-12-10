@@ -45,22 +45,34 @@ func (ro *repositoryOS[TReference, TMetadata]) Attr(thread *eval.Thread, name st
 	mrc := ro.moduleOrRepositoryContext
 	switch name {
 	case "arch":
-		v := mrc.environment.GetRegisteredRepoPlatformOperatingSystemValue(&model_analysis_pb.RegisteredRepoPlatformOperatingSystem_KeyBuilder{})
+		v := mrc.environment.GetRegisteredRepoPlatformOperatingSystemValue((&model_analysis_pb.RegisteredRepoPlatformOperatingSystem_KeyBuilder{}).SetRepoPlatformName(mrc.repoPlatformName))
 		if !v.IsSet() {
 			return nil, evaluation.ErrMissingDependency
 		}
-		return eval.String(v.Message.GetOperatingSystem().GetArch()), nil
+		return mrc.getRepositoryOSProperty(name, v.Message.GetOperatingSystem().GetArch())
 	case "environ":
 		return &repositoryOSEnviron[TReference, TMetadata]{moduleOrRepositoryContext: mrc}, nil
 	case "name":
-		v := mrc.environment.GetRegisteredRepoPlatformOperatingSystemValue(&model_analysis_pb.RegisteredRepoPlatformOperatingSystem_KeyBuilder{})
+		v := mrc.environment.GetRegisteredRepoPlatformOperatingSystemValue((&model_analysis_pb.RegisteredRepoPlatformOperatingSystem_KeyBuilder{}).SetRepoPlatformName(mrc.repoPlatformName))
 		if !v.IsSet() {
 			return nil, evaluation.ErrMissingDependency
 		}
-		return eval.String(v.Message.GetOperatingSystem().GetName()), nil
+		return mrc.getRepositoryOSProperty(name, v.Message.GetOperatingSystem().GetName())
 	default:
 		return nil, eval.NoSuchAttrError{Value: ro, Name: name}
 	}
+}
+
+// getRepositoryOSProperty returns the value of repository_os.arch or
+// repository_os.name, given what the repo platform announces for it.
+// Repo platforms don't need to announce an operating system, in which
+// case reading these fails, so that module extensions and repository
+// rules don't silently select files for the wrong one.
+func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) getRepositoryOSProperty(name, value string) (eval.Value, error) {
+	if value == "" {
+		return nil, fmt.Errorf("repo platform %#v does not announce repository_os.%s; provide --repo_platform_os_%s=%s=<value>", mrc.repoPlatformName, name, name, mrc.repoPlatformName)
+	}
+	return eval.String(value), nil
 }
 
 func (repositoryOS[TReference, TMetadata]) AttrNames(*eval.Thread) ([]string, error) {
@@ -77,7 +89,9 @@ func (repositoryOS[TReference, TMetadata]) AttrNames(*eval.Thread) ([]string, er
 // caller does not depend on the others.
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) getRepoEnvironmentVariable(name string) (string, bool, error) {
 	environmentVariableValue := mrc.environment.GetRepoEnvironmentVariableValue(
-		(&model_analysis_pb.RepoEnvironmentVariable_KeyBuilder{}).SetName(name),
+		(&model_analysis_pb.RepoEnvironmentVariable_KeyBuilder{}).
+			SetName(name).
+			SetRepoPlatformName(mrc.repoPlatformName),
 	)
 	if !environmentVariableValue.IsSet() {
 		return "", false, evaluation.ErrMissingDependency

@@ -112,8 +112,9 @@ func TestRepositoryOS(t *testing.T) {
 	newTestRepositoryOS := func(e moduleOrRepositoryContextEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]) *repositoryOS[model_core.CreatedObjectTree, model_core.CreatedObjectTree] {
 		return &repositoryOS[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{
 			moduleOrRepositoryContext: &moduleOrRepositoryContext[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{
-				context:     t.Context(),
-				environment: e,
+				context:          t.Context(),
+				environment:      e,
+				repoPlatformName: defaultRepoPlatformName,
 			},
 		}
 	}
@@ -276,6 +277,37 @@ func TestRepositoryOS(t *testing.T) {
 		require.True(t, errors.Is(err, evaluation.ErrMissingDependency))
 
 		require.Equal(t, 2, e.operatingSystemRequests)
+	})
+
+	t.Run("ArchAndNameNotAnnounced", func(t *testing.T) {
+		// Repo platforms don't need to announce an operating
+		// system. Reading a property that is not announced
+		// should fail with an error naming the flag to provide,
+		// instead of yielding an empty string.
+		e := &repositoryOSTestEnvironment{operatingSystem: &model_analysis_pb.RegisteredRepoPlatformOperatingSystem_ValueBuilder{}}
+		os := newTestRepositoryOS(e)
+		thread := eval.NewThread(t.Context(), nil)
+
+		_, err := os.Attr(thread, "arch")
+		require.EqualError(t, err, "repo platform \"default\" does not announce repository_os.arch; provide --repo_platform_os_arch=default=<value>")
+		_, err = os.Attr(thread, "name")
+		require.EqualError(t, err, "repo platform \"default\" does not announce repository_os.name; provide --repo_platform_os_name=default=<value>")
+
+		// A property that is announced can still be read if the
+		// other one is not.
+		e.operatingSystem.SetOperatingSystem(
+			(&model_analysis_pb.RepoPlatform_OperatingSystemBuilder{}).SetArch("aarch64").Build(),
+		)
+		arch, err := os.Attr(thread, "arch")
+		require.NoError(t, err)
+		require.Equal(t, eval.String("aarch64"), arch)
+		_, err = os.Attr(thread, "name")
+		require.EqualError(t, err, "repo platform \"default\" does not announce repository_os.name; provide --repo_platform_os_name=default=<value>")
+
+		// For other repo platforms, the flag needs to name it.
+		os.moduleOrRepositoryContext.repoPlatformName = "macos"
+		_, err = os.Attr(thread, "name")
+		require.EqualError(t, err, "repo platform \"macos\" does not announce repository_os.name; provide --repo_platform_os_name=macos=<value>")
 	})
 
 	t.Run("Hasattr", func(t *testing.T) {

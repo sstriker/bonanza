@@ -2,7 +2,9 @@ package analysis
 
 import (
 	"context"
-	"errors"
+	"fmt"
+	"sort"
+	"strings"
 
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/evaluation"
@@ -15,14 +17,18 @@ func (baseComputer[TReference, TMetadata]) ComputeRegisteredRepoPlatformValue(ct
 		return PatchedRegisteredRepoPlatformValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
-	// The repo platform is provided by the client through the
-	// --repo_platform_* command line flags. Without it, we cannot
-	// execute any commands as part of module extensions and
-	// repository rules.
-	repoPlatform := buildSpecification.Message.GetRepoPlatform()
-	if !repoPlatform.IsSet() {
-		return PatchedRegisteredRepoPlatformValue[TMetadata]{}, errors.New("no repo platform specified, meaning module extensions and repository rules cannot be evaluated")
+	// Repo platforms are provided by the client through the
+	// --repo_platform* command line flags, sorted by name.
+	name := key.GetName()
+	repoPlatforms := buildSpecification.Message.GetRepoPlatforms()
+	index, ok := sort.Find(
+		repoPlatforms.Len(),
+		func(i int) int { return strings.Compare(name, repoPlatforms.At(i).GetName()) },
+	)
+	if !ok {
+		return PatchedRegisteredRepoPlatformValue[TMetadata]{}, fmt.Errorf("repo platform %#v is not provided by the build specification", name)
 	}
+	repoPlatform := repoPlatforms.At(index)
 
 	patcher := model_core.NewReferencePatcher[TMetadata]()
 	return model_core.NewPatchedMessage(
@@ -32,3 +38,21 @@ func (baseComputer[TReference, TMetadata]) ComputeRegisteredRepoPlatformValue(ct
 		patcher,
 	), nil
 }
+
+// defaultRepoPlatformName is the name of the repo platform on which
+// module extensions and repository rules are evaluated.
+const defaultRepoPlatformName = "default"
+
+// getRepoPlatformExecPKIXPublicKey returns the public key of the
+// workers of a repo platform, which is needed to run commands on it.
+func getRepoPlatformExecPKIXPublicKey(repoPlatform model_analysis_pb.RepoPlatformView) ([]byte, error) {
+	execPKIXPublicKey := repoPlatform.GetExecPkixPublicKey()
+	if len(execPKIXPublicKey) == 0 {
+		return nil, fmt.Errorf("repo platform %#v has no workers, meaning commands cannot be run on it", repoPlatform.GetName())
+	}
+	return execPKIXPublicKey, nil
+}
+
+// RegisteredRepoPlatformEnvironmentForTesting is used to generate
+// mocks for testing ComputeRegisteredRepoPlatformValue().
+type RegisteredRepoPlatformEnvironmentForTesting RegisteredRepoPlatformEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

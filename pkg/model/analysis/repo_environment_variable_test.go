@@ -73,13 +73,15 @@ func TestRepoEnvironmentVariable(t *testing.T) {
 		return e.EXPECT().GetActionEncodersObject(eqKey(&model_analysis_pb.ActionEncoders_KeyBuilder{}))
 	}
 	expectGetRepoEnvironmentVariablesValue := func(e *MockRepoEnvironmentVariableEnvironmentForTesting) *gomock.Call {
-		return e.EXPECT().GetRepoEnvironmentVariablesValue(eqKey(&model_analysis_pb.RepoEnvironmentVariables_KeyBuilder{}))
+		return e.EXPECT().GetRepoEnvironmentVariablesValue(eqKey((&model_analysis_pb.RepoEnvironmentVariables_KeyBuilder{}).SetRepoPlatformName("macos")))
 	}
 	computeEnvironmentVariable := func(e *MockRepoEnvironmentVariableEnvironmentForTesting, name string) (model_analysis.PatchedRepoEnvironmentVariableValue[model_core.CreatedObjectTree], error) {
 		return bct.computer.ComputeRepoEnvironmentVariableValue(
 			ctx,
 			testBuilderView[model_analysis_pb.RepoEnvironmentVariable_KeyView](
-				(&model_analysis_pb.RepoEnvironmentVariable_KeyBuilder{}).SetName(name),
+				(&model_analysis_pb.RepoEnvironmentVariable_KeyBuilder{}).
+					SetName(name).
+					SetRepoPlatformName("macos"),
 			),
 			e,
 		)

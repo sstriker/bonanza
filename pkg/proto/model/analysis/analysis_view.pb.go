@@ -2223,9 +2223,9 @@ func (BuildSpecification_ValueView) validate(r protorecord.Region, maximumDepth,
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value", "builtins_module_names", err)
 			}
-		case 10:
+		case 20:
 			if err := protorecord.ValidateMessageField[RepoPlatformView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
-				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value", "repo_platform", err)
+				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value", "repo_platforms", err)
 			}
 		case 19:
 			if err := protorecord.ValidateMessageField[btree.NodeView[command.EnvironmentVariableView, command.EnvironmentVariableListSummaryView]](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
@@ -2332,9 +2332,9 @@ func (v BuildSpecification_ValueView) GetBuiltinsModuleNames() protorecord.Repea
 	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 9)
 }
 
-// GetRepoPlatform returns the value of field repo_platform.
-func (v BuildSpecification_ValueView) GetRepoPlatform() RepoPlatformView {
-	return RepoPlatformView{Message: protorecord.GetRecordMessage(v.Message, 10)}
+// GetRepoPlatforms returns the value of field repo_platforms.
+func (v BuildSpecification_ValueView) GetRepoPlatforms() protorecord.RepeatedMessage[RepoPlatformView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[RepoPlatformView](v.Message, 20)
 }
 
 // GetRepoEnvironmentVariables returns the value of field repo_environment_variables.
@@ -2397,7 +2397,7 @@ func (v BuildSpecification_ValueView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v BuildSpecification_ValueView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x1fdfec, 0x1618e4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x3fd7ec, 0x3610e4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return BuildSpecification_Value_ModuleView{Message: element}.HasUnknownFields()
@@ -2407,7 +2407,7 @@ func (v BuildSpecification_ValueView) HasUnknownFields() bool {
 			return filesystem.FileCreationParametersView{Message: element}.HasUnknownFields()
 		case 6:
 			return BuildSpecification_Value_UseLockfileView{Message: element}.HasUnknownFields()
-		case 10:
+		case 20:
 			return RepoPlatformView{Message: element}.HasUnknownFields()
 		case 19:
 			return btree.NodeView[command.EnvironmentVariableView, command.EnvironmentVariableListSummaryView]{Message: element}.HasUnknownFields()
@@ -23526,6 +23526,15 @@ func (RegisteredRepoPlatform_KeyView) validate(r protorecord.Region, maximumDept
 	}
 	for num, field := range record.Fields() {
 		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RegisteredRepoPlatform.Key", "name", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -23535,6 +23544,12 @@ func (RegisteredRepoPlatform_KeyView) validate(r protorecord.Region, maximumDept
 		}
 	}
 	return nil
+}
+
+// GetName returns the value of field name.
+func (v RegisteredRepoPlatform_KeyView) GetName() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -23553,7 +23568,7 @@ func (v RegisteredRepoPlatform_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v RegisteredRepoPlatform_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
 }
 
 // RegisteredRepoPlatform_ValueView is a read-only view of message bonanza.model.analysis.RegisteredRepoPlatform.Value.
@@ -23772,6 +23787,15 @@ func (RegisteredRepoPlatformOperatingSystem_KeyView) validate(r protorecord.Regi
 	}
 	for num, field := range record.Fields() {
 		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RegisteredRepoPlatformOperatingSystem.Key", "repo_platform_name", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -23781,6 +23805,12 @@ func (RegisteredRepoPlatformOperatingSystem_KeyView) validate(r protorecord.Regi
 		}
 	}
 	return nil
+}
+
+// GetRepoPlatformName returns the value of field repo_platform_name.
+func (v RegisteredRepoPlatformOperatingSystem_KeyView) GetRepoPlatformName() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -23799,7 +23829,7 @@ func (v RegisteredRepoPlatformOperatingSystem_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v RegisteredRepoPlatformOperatingSystem_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
 }
 
 // RegisteredRepoPlatformOperatingSystem_ValueView is a read-only view of message bonanza.model.analysis.RegisteredRepoPlatformOperatingSystem.Value.
@@ -25570,6 +25600,15 @@ func (RepoEnvironmentVariable_KeyView) validate(r protorecord.Region, maximumDep
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.RepoEnvironmentVariable.Key", "name", err)
 			}
+		case 2:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RepoEnvironmentVariable.Key", "repo_platform_name", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -25584,6 +25623,12 @@ func (RepoEnvironmentVariable_KeyView) validate(r protorecord.Region, maximumDep
 // GetName returns the value of field name.
 func (v RepoEnvironmentVariable_KeyView) GetName() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// GetRepoPlatformName returns the value of field repo_platform_name.
+func (v RepoEnvironmentVariable_KeyView) GetRepoPlatformName() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 2)
 	return protorecord.StringFromBytes(payload)
 }
 
@@ -25603,7 +25648,7 @@ func (v RepoEnvironmentVariable_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v RepoEnvironmentVariable_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0, nil)
 }
 
 // RepoEnvironmentVariable_ValueView is a read-only view of message bonanza.model.analysis.RepoEnvironmentVariable.Value.
@@ -25822,6 +25867,15 @@ func (RepoEnvironmentVariables_KeyView) validate(r protorecord.Region, maximumDe
 	}
 	for num, field := range record.Fields() {
 		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RepoEnvironmentVariables.Key", "repo_platform_name", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -25831,6 +25885,12 @@ func (RepoEnvironmentVariables_KeyView) validate(r protorecord.Region, maximumDe
 		}
 	}
 	return nil
+}
+
+// GetRepoPlatformName returns the value of field repo_platform_name.
+func (v RepoEnvironmentVariables_KeyView) GetRepoPlatformName() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -25849,7 +25909,7 @@ func (v RepoEnvironmentVariables_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v RepoEnvironmentVariables_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
 }
 
 // RepoEnvironmentVariables_ValueView is a read-only view of message bonanza.model.analysis.RepoEnvironmentVariables.Value.
@@ -25991,6 +26051,15 @@ func (RepoPlatformView) validate(r protorecord.Region, maximumDepth, linkTableSi
 	}
 	for num, field := range record.Fields() {
 		switch num {
+		case 6:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RepoPlatform", "name", err)
+			}
 		case 1:
 			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
 				if flagged {
@@ -26004,6 +26073,10 @@ func (RepoPlatformView) validate(r protorecord.Region, maximumDepth, linkTableSi
 			if err := protorecord.ValidateMessageField[RepoPlatform_OperatingSystemView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.RepoPlatform", "operating_system", err)
 			}
+		case 7:
+			if err := protorecord.ValidateMessageField[btree.NodeView[command.EnvironmentVariableView, command.EnvironmentVariableListSummaryView]](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RepoPlatform", "environment_variables", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -26015,6 +26088,12 @@ func (RepoPlatformView) validate(r protorecord.Region, maximumDepth, linkTableSi
 	return nil
 }
 
+// GetName returns the value of field name.
+func (v RepoPlatformView) GetName() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 6)
+	return protorecord.StringFromBytes(payload)
+}
+
 // GetExecPkixPublicKey returns the value of field exec_pkix_public_key.
 func (v RepoPlatformView) GetExecPkixPublicKey() []byte {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -26024,6 +26103,11 @@ func (v RepoPlatformView) GetExecPkixPublicKey() []byte {
 // GetOperatingSystem returns the value of field operating_system.
 func (v RepoPlatformView) GetOperatingSystem() RepoPlatform_OperatingSystemView {
 	return RepoPlatform_OperatingSystemView{Message: protorecord.GetRecordMessage(v.Message, 5)}
+}
+
+// GetEnvironmentVariables returns the value of field environment_variables.
+func (v RepoPlatformView) GetEnvironmentVariables() protorecord.RepeatedMessage[btree.NodeView[command.EnvironmentVariableView, command.EnvironmentVariableListSummaryView]] {
+	return protorecord.NewRepeatedMessageFromValidatedField[btree.NodeView[command.EnvironmentVariableView, command.EnvironmentVariableListSummaryView]](v.Message, 7)
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -26042,10 +26126,12 @@ func (v RepoPlatformView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v RepoPlatformView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x44, 0x40, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c4, 0x140, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 5:
 			return RepoPlatform_OperatingSystemView{Message: element}.HasUnknownFields()
+		case 7:
+			return btree.NodeView[command.EnvironmentVariableView, command.EnvironmentVariableListSummaryView]{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -26282,6 +26368,15 @@ func (RepoPlatformHostPath_KeyView) validate(r protorecord.Region, maximumDepth,
 	}
 	for num, field := range record.Fields() {
 		switch num {
+		case 2:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RepoPlatformHostPath.Key", "repo_platform_name", err)
+			}
 		case 1:
 			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
 				if flagged {
@@ -26300,6 +26395,12 @@ func (RepoPlatformHostPath_KeyView) validate(r protorecord.Region, maximumDepth,
 		}
 	}
 	return nil
+}
+
+// GetRepoPlatformName returns the value of field repo_platform_name.
+func (v RepoPlatformHostPath_KeyView) GetRepoPlatformName() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 2)
+	return protorecord.StringFromBytes(payload)
 }
 
 // GetAbsolutePath returns the value of field absolute_path.
@@ -26324,7 +26425,7 @@ func (v RepoPlatformHostPath_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v RepoPlatformHostPath_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0, nil)
 }
 
 // RepoPlatformHostPath_ValueView is a read-only view of message bonanza.model.analysis.RepoPlatformHostPath.Value.
@@ -27945,6 +28046,15 @@ func (StableInputRootPath_KeyView) validate(r protorecord.Region, maximumDepth, 
 	}
 	for num, field := range record.Fields() {
 		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.StableInputRootPath.Key", "repo_platform_name", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -27954,6 +28064,12 @@ func (StableInputRootPath_KeyView) validate(r protorecord.Region, maximumDepth, 
 		}
 	}
 	return nil
+}
+
+// GetRepoPlatformName returns the value of field repo_platform_name.
+func (v StableInputRootPath_KeyView) GetRepoPlatformName() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -27972,7 +28088,7 @@ func (v StableInputRootPath_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v StableInputRootPath_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
 }
 
 // StableInputRootPath_ValueView is a read-only view of message bonanza.model.analysis.StableInputRootPath.Value.

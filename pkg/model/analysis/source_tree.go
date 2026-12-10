@@ -39,17 +39,21 @@ func (c *baseComputer[TReference, TMetadata]) ComputeSourceTreeValue(ctx context
 	keyPath := key.GetPath()
 	repoName, repoRelativePath, isNested := strings.Cut(keyPath, "/")
 	if repoName == copiedFromRepoPlatformName {
-		// Path on the repo platform. As these are not
+		// Path on a repo platform. As these are not
 		// contained in a repo that can be fetched, it is not
 		// possible to compute these by narrowing the value of
 		// the parent directory.
+		repoPlatformName, hostPath, isNested := strings.Cut(repoRelativePath, "/")
+		if _, ok := path.NewComponent(repoPlatformName); !ok {
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("invalid repo platform name %#v", repoPlatformName)
+		}
 		if !isNested {
 			return PatchedSourceTreeValue[TMetadata]{}, errors.New("the root directory of the repo platform cannot be captured")
 		}
-		if err := validateRepoPlatformSourceTreePath(repoRelativePath); err != nil {
+		if err := validateRepoPlatformSourceTreePath(hostPath); err != nil {
 			return PatchedSourceTreeValue[TMetadata]{}, err
 		}
-		return c.captureRepoPlatformSourceTree(ctx, keyPath, repoRelativePath, e)
+		return c.captureRepoPlatformSourceTree(ctx, keyPath, repoPlatformName, hostPath, e)
 	}
 
 	canonicalRepo, err := label.NewCanonicalRepo(repoName)
@@ -69,21 +73,35 @@ func (c *baseComputer[TReference, TMetadata]) ComputeSourceTreeValue(ctx context
 }
 
 // copiedFromRepoPlatformName is the name of the fictive repo
-// containing files that are copied from the repo platform, using the
-// same pathname layout as the repo platform itself. Canonical names of
-// repos always contain a "+", meaning that this name cannot collide
-// with any repo, and that it cannot be reached through labels.
+// containing files that are copied from repo platforms. It contains one
+// directory per repo platform, named after the repo platform, which
+// uses the same pathname layout as the repo platform itself. Canonical
+// names of repos always contain a "+", meaning that this name cannot
+// collide with any repo, and that it cannot be reached through labels.
 const copiedFromRepoPlatformName = "copied_from_repo_platform"
 
-var componentCopiedFromRepoPlatform = path.MustNewComponent(copiedFromRepoPlatformName)
+// getCopiedFromRepoPlatformPath returns the path of the directory
+// containing files that are copied from a given repo platform,
+// relative to the directory containing all repos.
+func getCopiedFromRepoPlatformPath(repoPlatformName string) (path.ForwardPath, error) {
+	repoPlatformComponent, ok := path.NewComponent(repoPlatformName)
+	if !ok {
+		return path.ForwardPath{}, fmt.Errorf("invalid repo platform name %#v", repoPlatformName)
+	}
+	return path.NewForwardPath(path.MustNewComponent(copiedFromRepoPlatformName), repoPlatformComponent), nil
+}
 
 // getRepoPlatformSourceTreeKeyPath returns the path to set in the key
-// of SourceTree to capture an absolute path on the repo platform. The
+// of SourceTree to capture an absolute path on a repo platform. The
 // path may contain ".." components, as these are resolved physically
 // while capturing.
-func getRepoPlatformSourceTreeKeyPath(hostPath *path.Builder) (string, error) {
+func getRepoPlatformSourceTreeKeyPath(repoPlatformName string, hostPath *path.Builder) (string, error) {
+	copiedFromRepoPlatformPath, err := getCopiedFromRepoPlatformPath(repoPlatformName)
+	if err != nil {
+		return "", err
+	}
 	keyPath, scopeWalker := path.EmptyBuilder.Join(path.VoidScopeWalker)
-	if err := path.Resolve(path.NewForwardPath(componentCopiedFromRepoPlatform), scopeWalker); err != nil {
+	if err := path.Resolve(copiedFromRepoPlatformPath, scopeWalker); err != nil {
 		return "", err
 	}
 	keyPath, scopeWalker = keyPath.Join(path.VoidScopeWalker)
@@ -105,10 +123,16 @@ func getRepoPlatformAbsolutePath(hostPath path.Parser) (string, error) {
 	return absolutePath.GetUNIXString(), nil
 }
 
-// copiedFromRepoPlatformDirectoryPath is the path of the directory in
-// the input root at which files copied from the repo platform are
-// placed.
-var copiedFromRepoPlatformDirectoryPath = path.NewForwardPath(model_starlark.ComponentExternal, componentCopiedFromRepoPlatform)
+// getCopiedFromRepoPlatformDirectoryPath returns the path of the
+// directory in the input root at which files copied from a repo
+// platform are placed.
+func getCopiedFromRepoPlatformDirectoryPath(repoPlatformName string) (path.ForwardPath, error) {
+	copiedFromRepoPlatformPath, err := getCopiedFromRepoPlatformPath(repoPlatformName)
+	if err != nil {
+		return path.ForwardPath{}, err
+	}
+	return path.NewForwardPath(append([]path.Component{model_starlark.ComponentExternal}, copiedFromRepoPlatformPath.ToList()...)...), nil
+}
 
 // validateSourceTreePath validates that a path relative to the root
 // of a repo only consists of valid pathname components.
@@ -252,7 +276,7 @@ func copySourceTreePath[TReference object.BasicReference, TMetadata model_core.R
 // SourceTree is deliberately not requested for these symbolic links,
 // as cycles of symbolic links would then turn into cycles in the
 // evaluation graph.
-func (c *baseComputer[TReference, TMetadata]) captureRepoPlatformSourceTree(ctx context.Context, keyPath, hostPath string, e SourceTreeEnvironment[TReference, TMetadata]) (PatchedSourceTreeValue[TMetadata], error) {
+func (c *baseComputer[TReference, TMetadata]) captureRepoPlatformSourceTree(ctx context.Context, keyPath, repoPlatformName, hostPath string, e SourceTreeEnvironment[TReference, TMetadata]) (PatchedSourceTreeValue[TMetadata], error) {
 	directoryCreationParameters, gotDirectoryCreationParameters := e.GetDirectoryCreationParametersObject(&model_analysis_pb.DirectoryCreationParameters_KeyBuilder{})
 	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
 	if !gotDirectoryCreationParameters || !gotDirectoryReaders {
@@ -278,6 +302,7 @@ func (c *baseComputer[TReference, TMetadata]) captureRepoPlatformSourceTree(ctx 
 		missingDependencies := false
 		for _, currentPath := range currentPaths {
 			hostPathValue := e.GetRepoPlatformHostPathValue((&model_analysis_pb.RepoPlatformHostPath_KeyBuilder{}).
+				SetRepoPlatformName(repoPlatformName).
 				SetAbsolutePath(currentPath))
 			if !hostPathValue.IsSet() {
 				missingDependencies = true
@@ -325,7 +350,11 @@ func (c *baseComputer[TReference, TMetadata]) captureRepoPlatformSourceTree(ctx 
 	reposRootDirectory, err := copySourceTreePath(
 		&changeTrackingDirectory[TReference, TMetadata]{
 			directories: map[path.Component]*changeTrackingDirectory[TReference, TMetadata]{
-				componentCopiedFromRepoPlatform: &capturedRootDirectory,
+				path.MustNewComponent(copiedFromRepoPlatformName): {
+					directories: map[path.Component]*changeTrackingDirectory[TReference, TMetadata]{
+						path.MustNewComponent(repoPlatformName): &capturedRootDirectory,
+					},
+				},
 			},
 		},
 		loadOptions,
