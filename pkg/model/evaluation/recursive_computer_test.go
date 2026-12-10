@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -129,6 +130,7 @@ func TestRecursiveComputer(t *testing.T) {
 			cacheKeyedEncoder,
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -248,6 +250,7 @@ func TestRecursiveComputer(t *testing.T) {
 					NewMockKeyedBinaryEncoder(ctrl),
 					clock.SystemClock,
 					/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+					/* maximumHoistedDependenciesCount = */ math.MaxInt,
 				)
 
 				keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -341,6 +344,7 @@ func TestRecursiveComputer(t *testing.T) {
 			cacheKeyedEncoder,
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -410,6 +414,7 @@ func TestRecursiveComputer(t *testing.T) {
 			NewMockKeyedBinaryEncoder(ctrl),
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -485,6 +490,7 @@ func TestRecursiveComputer(t *testing.T) {
 			NewMockKeyedBinaryEncoder(ctrl),
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -561,6 +567,7 @@ func TestRecursiveComputer(t *testing.T) {
 			cacheKeyedEncoder,
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 		)
 
 		keyState2, err := recursiveComputer.GetOrCreateKeyState(
@@ -687,6 +694,7 @@ func TestRecursiveComputer(t *testing.T) {
 			cacheKeyedEncoder,
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -766,6 +774,7 @@ func TestRecursiveComputer(t *testing.T) {
 			cacheKeyedEncoder,
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -858,6 +867,7 @@ func TestRecursiveComputer(t *testing.T) {
 			cacheKeyedEncoder,
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -952,6 +962,7 @@ func TestRecursiveComputer(t *testing.T) {
 			cacheKeyedEncoder,
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -1042,6 +1053,7 @@ func TestRecursiveComputer(t *testing.T) {
 			cacheKeyedEncoder,
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(18))
@@ -1138,6 +1150,7 @@ func TestRecursiveComputerObject(t *testing.T) {
 			NewMockKeyedBinaryEncoder(ctrl),
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 		), queues
 	}
 	computeValue := func(onObject func(any)) func(context.Context, model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {
