@@ -29,9 +29,14 @@ message ActionTagKeyData {
 }
 
 // DependenciesHashRecord is a message for which a reference is computed
-// for every key that has been evaluated. Hashes of the references of
-// all hoisted dependencies of a key are used to look up the key's
-// graphlet or value in the cache.
+// for every key that has been evaluated. These references are used for
+// two purposes:
+//
+// - Hashes of the references of all hoisted dependencies of a key are
+//   used to look up the key's graphlet or value in the cache.
+//
+// - References are compared against each other to determine whether a
+//   dependency is hoisted or nested into the graphlet of a key.
 //
 // As the reference of the key is stored as plain bytes, as opposed to
 // being an outgoing reference of the object, the height, degree and
