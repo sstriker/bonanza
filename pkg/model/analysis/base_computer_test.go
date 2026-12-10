@@ -19,6 +19,7 @@ import (
 	model_parser "bonanza.build/pkg/model/parser"
 	model_starlark "bonanza.build/pkg/model/starlark"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
+	"bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_chunking_pb "bonanza.build/pkg/proto/model/chunking"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
@@ -185,7 +186,7 @@ func (bct *baseComputerTester) newFileReader() *model_filesystem.FileReader[mode
 // newAnalysisEncoders creates the object that analysis functions
 // obtain from AnalysisEncoders, which tests can return when the
 // analysis function requests it.
-func (bct *baseComputerTester) newAnalysisEncoders() *model_analysis.Encoders[model_core.CreatedObjectTree] {
+func (bct *baseComputerTester) newAnalysisEncoders() *model_analysis.Encoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree] {
 	return util.Must(bct.computer.ComputeAnalysisEncodersObject(
 		model_core.NewSimpleMessage[model_core.CreatedObjectTree](
 			testBuilderView[model_analysis_pb.AnalysisEncoders_ValueView](&model_analysis_pb.AnalysisEncoders_ValueBuilder{}),
@@ -240,15 +241,14 @@ func newBuilderView[TView model_core.ViewParser[TView], TBuilder protorecord.Pay
 }
 
 // newMessage creates a new storage object as part of tests.
-func newObject(
-	builder func(childPatcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder,
+func newObject[TView messagetype.TemplateArgument[TView]](
+	builder func(childPatcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[TView],
 ) model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]] {
 	return util.Must(
-		model_core.MarshalAndEncodeDeterministic(
-			model_core.MustBuildPatchedMessage(builder),
+		model_core.NewMessageObjectWriter[model_core.CreatedObjectTree, TView](
 			util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)),
 			model_encoding.NewChainedDeterministicBinaryEncoder(nil),
-		),
+		).EncodeObject(model_core.MustBuildPatchedMessage(builder)),
 	)
 }
 
@@ -273,8 +273,8 @@ func newTestModuleDotBazelContentsValue(contents string) model_core.Message[mode
 		return (&model_analysis_pb.ModuleDotBazelContents_ValueBuilder{}).
 			SetContents((&model_filesystem_pb.FileContentsBuilder{}).
 				SetLeaf((&model_filesystem_pb.FilePartBuilder{}).
-					SetChunkReference(attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
-						return (&wellknown.BytesValueBuilder{}).SetValue([]byte(contents))
+					SetChunkReference(attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[wellknown.BytesValueView] {
+						return (&wellknown.BytesValueBuilder{}).SetValue([]byte(contents)).Build()
 					})).Build()).
 					SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).
 						SetTotalSizeBytes(uint64(len(contents))).Build()).Build()).Build())

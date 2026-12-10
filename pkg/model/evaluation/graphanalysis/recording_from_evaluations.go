@@ -47,16 +47,12 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRecordingFromEvaluationsVal
 	if err != nil {
 		return PatchedRecordingFromEvaluationsValue[TMetadata]{}, fmt.Errorf("failed to create recording: %w", err)
 	}
-	createdRecording, err := model_core.MarshalAndEncodeDeterministic(recording, c.referenceFormat, encoder)
+	capturedRecording, err := model_core.NewMessageObjectWriter[TMetadata, model_graphanalysis_pb.RecordingView](c.referenceFormat, encoder).WriteObject(ctx, e, model_core.BuildPatched(recording))
 	if err != nil {
-		return PatchedRecordingFromEvaluationsValue[TMetadata]{}, fmt.Errorf("failed to create recording object: %w", err)
+		return PatchedRecordingFromEvaluationsValue[TMetadata]{}, fmt.Errorf("failed to create and capture recording object: %w", err)
 	}
-	return model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (*model_graphanalysis_pb.RecordingFromEvaluations_ValueBuilder, error) {
-		recordingReference, err := patcher.CaptureAndAddDecodableReference(ctx, createdRecording, e)
-		if err != nil {
-			return nil, err
-		}
+	return model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_graphanalysis_pb.RecordingFromEvaluations_ValueBuilder {
 		return (&model_graphanalysis_pb.RecordingFromEvaluations_ValueBuilder{}).
-			SetRecordingReference(recordingReference.Build()), nil
-	})
+			SetRecordingReference(patcher.AddDecodableReference(capturedRecording).Build())
+	}), nil
 }

@@ -146,7 +146,7 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 	)
 
 	// Construct an Action message.
-	actionMessage, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) (protorecord.PayloadBuilder, error) {
+	actionMessage, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) (*model_evaluation_pb.ActionBuilder, error) {
 		// Keep these parameters constant, so that the
 		// graphlets that are returned remain comparable
 		// across evaluations.
@@ -173,7 +173,10 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create action message: %s", err))
 	}
-	createdAction, err := model_core.MarshalAndEncodeDeterministic(actionMessage, referenceFormat, evaluationEncoder)
+	createdAction, err := model_core.NewMessageObjectWriter[dag.ObjectContentsWalker, model_evaluation_pb.ActionView](
+		referenceFormat,
+		evaluationEncoder,
+	).EncodeObject(model_core.BuildPatched(actionMessage))
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create action object: %s", err))
 	}

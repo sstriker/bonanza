@@ -275,7 +275,10 @@ func TestComputeRecordingFromEvaluationsValue(t *testing.T) {
 					Build()).
 				Build())
 	}
-	createdOutcomes, err := model_core.MarshalAndEncodeDeterministic(
+	createdOutcomes, err := model_core.NewMessageObjectWriter[model_core.ReferenceMetadata, list_pb.ListView[model_evaluation_pb.EvaluationsView]](
+		referenceFormat,
+		encoder,
+	).EncodeObject(
 		model_core.NewSimplePatchedMessage[model_core.ReferenceMetadata](
 			(&list_pb.ListBuilder[model_evaluation_pb.EvaluationsView]{}).
 				SetElements(protorecord.BuildRepeatedMessage(
@@ -293,10 +296,8 @@ func TestComputeRecordingFromEvaluationsValue(t *testing.T) {
 						Build()).Build(),
 					(&model_evaluation_pb.EvaluationsBuilder{}).SetLeaf(newEvaluatedKey(2, (&model_evaluation_pb.EvaluationBuilder{}).
 						SetValue((&model_core_pb.OpaqueBuilder{}).SetValue([]byte("two")).Build())).Build()).Build(),
-				)),
+				)).Build(),
 		),
-		referenceFormat,
-		encoder,
 	)
 	require.NoError(t, err)
 	_, err = e.CaptureCreatedObject(ctx, createdOutcomes.Value)

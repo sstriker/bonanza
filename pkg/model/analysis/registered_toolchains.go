@@ -114,7 +114,7 @@ type registeredToolchainTypeNode = btree.Node[model_analysis_pb.RegisteredToolch
 func (c *baseComputer[TReference, TMetadata]) buildToolchainTypes(
 	ctx context.Context,
 	e model_core.ObjectCapturer[TReference, TMetadata],
-	analysisEncoders *Encoders[TReference],
+	analysisEncoders *Encoders[TReference, TMetadata],
 	toolchains toolchainsByType[TReference],
 ) (model_core.PatchedMessage[[]registeredToolchainTypeNode, TMetadata], error) {
 	toolchainTypesBuilder := btree.NewBuilder(
@@ -141,7 +141,7 @@ func (c *baseComputer[TReference, TMetadata]) buildToolchainTypes(
 func (c *baseComputer[TReference, TMetadata]) buildToolchainType(
 	ctx context.Context,
 	e model_core.ObjectCapturer[TReference, TMetadata],
-	analysisEncoders *Encoders[TReference],
+	analysisEncoders *Encoders[TReference, TMetadata],
 	toolchainType string,
 	sources []toolchainsSource[TReference],
 ) (model_core.PatchedMessage[protorecord.Built[model_analysis_pb.RegisteredToolchainTypeView], TMetadata], error) {

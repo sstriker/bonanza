@@ -29,13 +29,13 @@ func TestBuildSettingValue(t *testing.T) {
 	// configuration in which the provided build setting is set to
 	// "overridden".
 	newConfigurationReference := func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree], overrideLabel string) protorecord.Built[model_core_pb.DecodableReferenceView] {
-		return attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
+		return attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[list_pb.ListView[model_starlark_pb.BuildSettingOverrideListView]] {
 			return (&list_pb.ListBuilder[model_starlark_pb.BuildSettingOverrideListView]{}).SetElements(protorecord.BuildAll([]*model_starlark_pb.BuildSettingOverrideListBuilder{
 				(&model_starlark_pb.BuildSettingOverrideListBuilder{}).
 					SetLeaf((&model_starlark_pb.BuildSettingOverrideBuilder{}).
 						SetLabel(overrideLabel).
 						SetValue(stringValue("overridden").Build()).Build()),
-			}))
+			})).Build()
 		})).Build()
 	}
 	// newEnvironment returns an environment in which
