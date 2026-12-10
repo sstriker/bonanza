@@ -171,10 +171,6 @@ func (*cacheTestComputer) ComputeObject(keyTypeName string, value model_core.Top
 	panic("values do not have objects")
 }
 
-func (*cacheTestComputer) IsLookup(keyTypeName string) bool {
-	return false
-}
-
 // cacheTestHarness can be used to perform successive builds that
 // share the same cache.
 type cacheTestHarness struct {
