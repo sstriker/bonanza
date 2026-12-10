@@ -221,7 +221,12 @@ func (DependenciesHashRecordView) validate(r protorecord.Region, maximumDepth, l
 	for num, field := range record.Fields() {
 		switch num {
 		case 1:
-			if err := protorecord.ValidateLinkField(field.Region, field.Layout, linkTableSize); err != nil {
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return nil
+			}); err != nil {
 				return protorecord.FieldError("bonanza.model.evaluation.cache.DependenciesHashRecord", "key_reference", err)
 			}
 		case 2:
@@ -240,9 +245,9 @@ func (DependenciesHashRecordView) validate(r protorecord.Region, maximumDepth, l
 }
 
 // GetKeyReference returns the value of field key_reference.
-// The boolean return value indicates whether the field is set.
-func (v DependenciesHashRecordView) GetKeyReference() (core.Reference, bool) {
-	return protorecord.GetRecordLink[core.Reference](v.Message, 1)
+func (v DependenciesHashRecordView) GetKeyReference() []byte {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return payload
 }
 
 // GetValue returns the value of field value.

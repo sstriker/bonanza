@@ -143,19 +143,15 @@ func (b *ActionTagKeyDataBuilder) Build() protorecord.Built[ActionTagKeyDataView
 
 // DependenciesHashRecordBuilder constructs message bonanza.model.evaluation.cache.DependenciesHashRecord.
 type DependenciesHashRecordBuilder struct {
-	f1    *core.Reference
+	f1    []byte
 	f2    protorecord.Built[core.OpaqueView]
 	state uint8
 }
 
 var _ protorecord.PayloadBuilder = (*DependenciesHashRecordBuilder)(nil)
 
-// SetKeyReference sets field key_reference. Providing nil clears the field.
-// The index is not copied, as it is only read when the message is
-// marshaled. This permits it to be assigned after the field is set,
-// but also means that modifying it afterwards, even after Build() has
-// been called, affects the marshaled message.
-func (b *DependenciesHashRecordBuilder) SetKeyReference(value *core.Reference) *DependenciesHashRecordBuilder {
+// SetKeyReference sets field key_reference.
+func (b *DependenciesHashRecordBuilder) SetKeyReference(value []byte) *DependenciesHashRecordBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f1 = value
 	return b
@@ -168,9 +164,9 @@ func (b *DependenciesHashRecordBuilder) SetValue(value protorecord.Built[core.Op
 	return b
 }
 
-// HasKeyReference returns whether field key_reference is set.
-func (b *DependenciesHashRecordBuilder) HasKeyReference() bool {
-	return b.f1 != nil
+// GetKeyReference returns the value of field key_reference.
+func (b *DependenciesHashRecordBuilder) GetKeyReference() []byte {
+	return b.f1
 }
 
 // HasValue returns whether field value is set.
@@ -184,10 +180,9 @@ func (b *DependenciesHashRecordBuilder) ComputeSize() (uint32, protorecord.Paylo
 	var mask uint64
 	var payloadsSize uint64
 	var flags protorecord.PayloadFlags
-	if b.f1 != nil {
+	if !(len(b.f1) == 0) {
 		mask |= 0x4
-		payloadsSize += protorecord.LinkSizeBytes
-		flags |= protorecord.LinkFlags
+		payloadsSize += uint64(len(b.f1))
 	}
 	if b.f2.IsSet() {
 		mask |= 0x8
@@ -203,9 +198,9 @@ func (b *DependenciesHashRecordBuilder) AppendTo(dst []byte) []byte {
 	var sizes [2]int
 	var layouts [2]protorecord.FieldLayout
 	n := 0
-	if b.f1 != nil {
+	if !(len(b.f1) == 0) {
 		mask |= 0x4
-		sizes[n], layouts[n] = protorecord.LinkSizeBytes, protorecord.FieldLayoutLinkOrMessageWithLinks
+		sizes[n] = len(b.f1)
 		n++
 	}
 	if b.f2.IsSet() {
@@ -221,7 +216,7 @@ func (b *DependenciesHashRecordBuilder) AppendTo(dst []byte) []byte {
 	}
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
 	if mask&0x4 != 0 {
-		dst = protorecord.AppendLink(dst, int(*b.f1))
+		dst = append(dst, b.f1...)
 	}
 	if mask&0x8 != 0 {
 		dst = b.f2.AppendTo(dst)
