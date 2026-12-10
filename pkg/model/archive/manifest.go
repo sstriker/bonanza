@@ -132,7 +132,10 @@ func (m *Manifest) ToContents(referenceFormat object.ReferenceFormat) (*object.C
 		}
 	}
 
-	createdObject, err := model_core.MarshalAndEncodeDeterministic(
+	createdObject, err := model_core.NewDeterministicMessageObjectCreator[model_core.NoopReferenceMetadata, model_core_pb.TopLevelAnyView](
+		referenceFormat,
+		model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+	).CreateObject(
 		model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[model_core.NoopReferenceMetadata]) protorecord.Built[model_core_pb.TopLevelAnyView] {
 			addRoot := func(root object.LocalReference) *model_core_pb.Reference {
 				return patcher.AddReference(model_core.MetadataEntry[model_core.NoopReferenceMetadata]{
@@ -160,8 +163,6 @@ func (m *Manifest) ToContents(referenceFormat object.ReferenceFormat) (*object.C
 					Build(),
 			)
 		}),
-		referenceFormat,
-		model_encoding.NewChainedDeterministicBinaryEncoder(nil),
 	)
 	if err != nil {
 		return nil, util.StatusWrap(err, "Failed to create manifest object")

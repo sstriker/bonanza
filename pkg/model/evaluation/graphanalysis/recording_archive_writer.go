@@ -52,9 +52,10 @@ type recordingArchiveEntry struct {
 //
 // All objects are held in memory until the archive is written.
 type RecordingArchiveWriter struct {
-	referenceFormat    object.ReferenceFormat
 	encoder            model_encoding.DeterministicBinaryEncoder
 	chunkingParameters chunking.Parameters
+	recordingCreator   model_core.DeterministicMessageObjectCreator[model_core.NoopReferenceMetadata, model_graphanalysis_pb.RecordingView]
+	manifestCreator    model_core.DeterministicMessageObjectCreator[model_core.NoopReferenceMetadata, model_core_pb.TopLevelAnyView]
 
 	objects recordingArchiveObjects
 	entries []recordingArchiveEntry
@@ -65,9 +66,13 @@ type RecordingArchiveWriter struct {
 // objects, except for the manifest.
 func NewRecordingArchiveWriter(referenceFormat object.ReferenceFormat, encoder model_encoding.DeterministicBinaryEncoder, chunkingParameters chunking.Parameters) *RecordingArchiveWriter {
 	return &RecordingArchiveWriter{
-		referenceFormat:    referenceFormat,
 		encoder:            encoder,
 		chunkingParameters: chunkingParameters,
+		recordingCreator:   model_core.NewDeterministicMessageObjectCreator[model_core.NoopReferenceMetadata, model_graphanalysis_pb.RecordingView](referenceFormat, encoder),
+		manifestCreator: model_core.NewDeterministicMessageObjectCreator[model_core.NoopReferenceMetadata, model_core_pb.TopLevelAnyView](
+			referenceFormat,
+			model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		),
 		objects: recordingArchiveObjects{
 			objects: map[object.LocalReference]*object.Contents{},
 		},
@@ -90,17 +95,13 @@ func (w *RecordingArchiveWriter) Append(ctx context.Context, name string, outcom
 	if err != nil {
 		return util.StatusWrap(err, "Failed to create recording")
 	}
-	createdRecording, err := model_core.MarshalAndEncodeDeterministic(recording, w.referenceFormat, w.encoder)
+	capturedRecording, err := w.recordingCreator.WriteObject(ctx, &w.objects, model_core.BuildPatched(recording))
 	if err != nil {
-		return util.StatusWrap(err, "Failed to create recording object")
-	}
-	capturedRecording, err := createdRecording.Value.Capture(ctx, &w.objects)
-	if err != nil {
-		return util.StatusWrap(err, "Failed to capture recording object")
+		return util.StatusWrap(err, "Failed to create and capture recording object")
 	}
 	w.entries = append(w.entries, recordingArchiveEntry{
 		name:               name,
-		recordingReference: model_core.CopyDecodable(createdRecording, capturedRecording.LocalReference),
+		recordingReference: model_core.CopyDecodable(capturedRecording, capturedRecording.Value.LocalReference),
 	})
 	return nil
 }
@@ -108,7 +109,9 @@ func (w *RecordingArchiveWriter) Append(ctx context.Context, name string, outcom
 // Write all recordings that were appended to a file, which must be
 // empty.
 func (w *RecordingArchiveWriter) Write(ctx context.Context, f bar.WritableFile) error {
-	createdManifest, err := model_core.MarshalAndEncodeDeterministic(
+	capturedManifest, err := w.manifestCreator.WriteObject(
+		ctx,
+		&w.objects,
 		model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[model_core.NoopReferenceMetadata]) protorecord.Built[model_core_pb.TopLevelAnyView] {
 			entries := make([]protorecord.Built[model_graphanalysis_pb.RecordingArchiveManifest_EntryView], 0, len(w.entries))
 			for _, entry := range w.entries {
@@ -129,21 +132,15 @@ func (w *RecordingArchiveWriter) Write(ctx context.Context, f bar.WritableFile) 
 					Build(),
 			)
 		}),
-		w.referenceFormat,
-		model_encoding.NewChainedDeterministicBinaryEncoder(nil),
 	)
 	if err != nil {
-		return util.StatusWrap(err, "Failed to create manifest object")
-	}
-	capturedManifest, err := createdManifest.Value.Capture(ctx, &w.objects)
-	if err != nil {
-		return util.StatusWrap(err, "Failed to capture manifest object")
+		return util.StatusWrap(err, "Failed to create and capture manifest object")
 	}
 	return bar.Write(
 		ctx,
 		f,
 		&w.objects,
-		capturedManifest.LocalReference,
+		capturedManifest.Value.LocalReference,
 		recordingArchiveParentsLimit,
 		semaphore.NewWeighted(recordingArchiveWriteConcurrency),
 	)

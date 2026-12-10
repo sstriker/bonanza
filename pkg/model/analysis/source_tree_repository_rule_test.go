@@ -43,8 +43,8 @@ func TestSourceTreeRepositoryRule(t *testing.T) {
 			Properties: (&model_filesystem_pb.FilePropertiesBuilder{}).
 				SetContents((&model_filesystem_pb.FileContentsBuilder{}).
 					SetLeaf((&model_filesystem_pb.FilePartBuilder{}).
-						SetChunkReference(attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
-							return (&wellknown.BytesValueBuilder{}).SetValue([]byte(data))
+						SetChunkReference(attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[wellknown.BytesValueView] {
+							return (&wellknown.BytesValueBuilder{}).SetValue([]byte(data)).Build()
 						})).Build()).
 						SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).
 							SetTotalSizeBytes(uint64(len(data))).

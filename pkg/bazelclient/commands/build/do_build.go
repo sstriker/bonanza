@@ -770,11 +770,10 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 			modules = append(modules, module.Build())
 			continue
 		}
-		createdObject, err := model_core.MarshalAndEncodeDeterministic(
-			createdRootDirectory.MoveContents(),
+		createdObject, err := model_core.NewDeterministicMessageObjectCreator[model_core.CreatedObjectTree, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](
 			referenceFormat,
 			directoryParameters.GetEncoder(),
-		)
+		).CreateObject(model_core.BuildPatched(createdRootDirectory.MoveContents()))
 		if err != nil {
 			logger.Fatal(formatted.Textf("Failed to create root directory object for module %#v: %s", moduleName.String(), err))
 		}
@@ -869,7 +868,7 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		}
 	*/
 
-	overrides, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) (protorecord.PayloadBuilder, error) {
+	overrides, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) (*list_pb.ListBuilder[model_evaluation_pb.EvaluationsView], error) {
 		buildSpecificationKey := model_core.NewSimpleTopLevelMessage[object.LocalReference](model_core.PackAny(
 			(model_analysis_pb.BuildSpecification_KeyView{}).Type(),
 			&model_analysis_pb.BuildSpecification_KeyBuilder{},
@@ -897,7 +896,10 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create overrides list message: %s", err))
 	}
-	createdOverrides, err := model_core.MarshalAndEncodeDeterministic(overrides, referenceFormat, evaluationEncoder)
+	createdOverrides, err := model_core.NewDeterministicMessageObjectCreator[dag.ObjectContentsWalker, list_pb.ListView[model_evaluation_pb.EvaluationsView]](
+		referenceFormat,
+		evaluationEncoder,
+	).CreateObject(model_core.BuildPatched(overrides))
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create overrides list object: %s", err))
 	}
@@ -907,11 +909,10 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	// results are partitioned into graphlets.
 	var createdHoistedKeys *model_core.Decodable[model_core.CreatedObject[dag.ObjectContentsWalker]]
 	if hoistedKeys != nil {
-		created, err := model_core.MarshalAndEncodeDeterministic(
-			model_core.NewSimplePatchedMessage[dag.ObjectContentsWalker](hoistedKeys.ToBuilder()),
+		created, err := model_core.NewDeterministicMessageObjectCreator[dag.ObjectContentsWalker, model_evaluation_pb.HoistedKeysView](
 			referenceFormat,
 			evaluationEncoder,
-		)
+		).CreateObject(model_core.NewSimplePatchedMessage[dag.ObjectContentsWalker](hoistedKeys.ToBuilder().Build()))
 		if err != nil {
 			logger.Fatal(formatted.Textf("Failed to create set of hoisted keys: %s", err))
 		}

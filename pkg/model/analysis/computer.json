@@ -5,7 +5,7 @@
             "BuildSpecification"
          ],
          "objectType": {
-            "type": "*ActionEncoders[TReference]"
+            "type": "*ActionEncoders[TReference, TMetadata]"
          }
       },
       "ActionResult": {
@@ -20,7 +20,7 @@
             "BuildSpecification"
          ],
          "objectType": {
-            "type": "*Encoders[TReference]"
+            "type": "*Encoders[TReference, TMetadata]"
          }
       },
       "ArchiveContents": {
