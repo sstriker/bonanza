@@ -1,0 +1,8 @@
+# Local self-host setup only: the demo cluster's worker as an execution platform.
+platform(
+    name = "demo_worker",
+    exec_properties = {
+        "pkix_public_key": "MCowBQYDK2VuAyEAM6QayAzb9lMiEsUBmrMV3ICThaM5NLGv0QnyC3H9hWw=",
+    },
+    parents = ["@platforms//host"],
+)
