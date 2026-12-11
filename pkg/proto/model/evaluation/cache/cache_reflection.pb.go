@@ -16,7 +16,7 @@ import (
 )
 
 const rawCacheFileDescriptor = "" +
-	"\x1eX\r\xd4\r\n\x00Z\x01\x0e\x02\x1a\x03\xe2\x03\x00\x05" +
+	"\x1e|\x0f\xf8\x0f\f\x00Z\x01\x0e\x02\x1a\x03\xe2\x03\x00\x05\xc4\x06" +
 	"\f\xbe\x00bonanza.model.evaluation.cache.ActionTagKeyData\x06.t\xa6" +
 	"\\@DHcommonTagKeyData\x01\r\a" +
 	"\x1cx|keyReferencesWithOverridesHash\x02\v" +
@@ -41,7 +41,7 @@ const rawCacheFileDescriptor = "" +
 	"\x04\b" +
 	"\xdc\x01,048hitGraphlet\x03\r\x06\x02" +
 	"\xdc\x01 $(,hitValue\x04\r\x04\x05" +
-	"\f\xce\x00bonanza.model.evaluation.cache.LookupResult.Initial\x04\x00r\x00\xde\x00" +
+	"\f\xce\x00bonanza.model.evaluation.cache.LookupResult.Initial\x06\x00r\x00\xde\x00\x1c\x01" +
 	"\xdc\bx|\x80\x86graphletVariableDependencyKeys\x01\r\x05\x02\x04" +
 	"\b\x05" +
 	"$\x04\x01" +
@@ -55,6 +55,11 @@ const rawCacheFileDescriptor = "" +
 	"\f\x04\x04\x04" +
 	"\x04\b" +
 	"\\`dhcontainsIndirectionSince\x03\r\t" +
+	"\xbc\x01048<graphletHits\x04\r\x01\x06" +
+	"\f\xfe\x00bonanza.model.evaluation.cache.LookupResult.Initial.GraphletH" +
+	"it\x02\x1e" +
+	"\x1c(,tagKeyHash\x01\v" +
+	"\\TX\\lookupResultReference\x02\r\x04" +
 	"\x06\x04\x10&" +
 	"\x04INVALID" +
 	"\f GRAPHLET\x01" +
