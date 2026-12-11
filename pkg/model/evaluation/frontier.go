@@ -72,7 +72,7 @@ func (s *StopSet) isEmpty() bool {
 
 // containsTier returns whether keys of a given tier are part of the
 // stop set.
-func (s *StopSet) containsTier(tier int) bool {
+func (s *StopSet) containsTier(tier int8) bool {
 	return tier >= 0 && s.tiers&(1<<tier) != 0
 }
 
@@ -180,12 +180,12 @@ func (f *Frontier) GetNeverNestedKeyTypesHash() []byte {
 
 // getTier returns the tier of a key type, or -1 if keys of the type
 // are not part of the frontier.
-func (f *Frontier) getTier(keyTypeName string) int {
+func (f *Frontier) getTier(keyTypeName string) int8 {
 	if f == nil {
 		return -1
 	}
 	if tier, ok := f.keyTypes[keyTypeName]; ok {
-		return tier
+		return int8(tier)
 	}
 	return -1
 }
@@ -207,26 +207,19 @@ func (rc *RecursiveComputer[TReference, TMetadata]) SetFrontier(frontier *Fronti
 // frontierKeyState contains the properties of a key that pertain to
 // the frontier.
 type frontierKeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
-	// The tier of the key's type, or -1 if the key's type is not
-	// part of the frontier.
-	tier int
-
-	// Whether the key is requested, meaning that it has the deep
-	// entries of requested keys.
-	isRequested bool
-
 	// Cuts of the key, per stop set, that have been computed while
 	// writing deep entries. These are used to compute cuts of
 	// parents more efficiently. Protected by the
 	// RecursiveComputer's lock.
 	cuts map[*StopSet][]*KeyState[TReference, TMetadata]
 
-	// Lists of keys in the cut of the key, per stop set, that were
-	// read from storage while looking up deep entries. If the cut
-	// computed while writing deep entries is identical, the list
-	// does not need to be written. Protected by the
-	// RecursiveComputer's lock.
-	cutsRead map[*StopSet][]*KeyState[TReference, TMetadata]
+	// The tier of the key's type, or -1 if the key's type is not
+	// part of the frontier.
+	tier int8
+
+	// Whether the key is requested, meaning that it has the deep
+	// entries of requested keys.
+	isRequested bool
 }
 
 // isNeverNested returns whether the key's type is part of the

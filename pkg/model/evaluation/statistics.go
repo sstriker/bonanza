@@ -121,7 +121,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetStatistics() RecursiveCom
 		EvaluatableKeys: rc.evaluatableKeysCount,
 		EvaluatingKeys:  rc.evaluatingKeys.count,
 		EvaluatedKeys:   rc.evaluatedKeys.count + rc.uploadingKeys.count,
-		CompletedKeys:   rc.completedKeys.count,
+		CompletedKeys:   rc.completedKeysCount,
 	}
 }
 

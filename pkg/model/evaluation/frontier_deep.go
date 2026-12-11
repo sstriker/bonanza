@@ -388,7 +388,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadDeepEntries(ctx contex
 		var dependenciesHash [32]byte
 		if ok {
 			for _, ksDep := range cut {
-				if vsDep := ksDep.valueState; !vsDep.isEvaluated() || vsDep.getError() != nil || !vsDep.isVariableDependency() || (!stopSet.isEmpty() && ksDep.keyMessageFetcher == nil) {
+				if vsDep := ksDep.valueState; !vsDep.isEvaluated() || vsDep.getError() != nil || !vsDep.isVariableDependency() || (!stopSet.isEmpty() && !ksDep.keyMessage.isSet()) {
 					ok = false
 					break
 				}

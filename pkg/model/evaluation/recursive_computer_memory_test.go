@@ -2,7 +2,11 @@ package evaluation_test
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
+	"runtime/pprof"
 	"testing"
 
 	model_core "bonanza.build/pkg/model/core"
@@ -57,7 +61,7 @@ func measureRetainedBytesPerKey(ctx context.Context, t *testing.T, h *cacheTestH
 	h.afterUpload = func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
 		recursiveComputer = rc
 	}
-	h.build(ctx, t, functions, overrides, root)
+	_, evaluations := h.build(ctx, t, functions, overrides, root)
 	h.afterUpload = nil
 
 	var stats runtime.MemStats
@@ -65,13 +69,29 @@ func measureRetainedBytesPerKey(ctx context.Context, t *testing.T, h *cacheTestH
 	runtime.GC()
 	runtime.ReadMemStats(&stats)
 	withComputer := stats.HeapAlloc
+	if directory := os.Getenv("TEST_UNDECLARED_OUTPUTS_DIR"); directory != "" && os.Getenv("MEMORY_TEST_PROFILE") != "" {
+		f, err := os.Create(filepath.Join(directory, fmt.Sprintf("heap-%d.pprof", h.builds)))
+		require.NoError(t, err)
+		require.NoError(t, pprof.WriteHeapProfile(f))
+		require.NoError(t, f.Close())
+	}
 	statistics := recursiveComputer.GetStatistics()
 	recursiveComputer = nil
 	runtime.GC()
 	runtime.GC()
 	runtime.ReadMemStats(&stats)
 	withoutComputer := stats.HeapAlloc
+	if directory := os.Getenv("TEST_UNDECLARED_OUTPUTS_DIR"); directory != "" && os.Getenv("MEMORY_TEST_PROFILE") != "" {
+		f, err := os.Create(filepath.Join(directory, fmt.Sprintf("heap-%d-without.pprof", h.builds)))
+		require.NoError(t, err)
+		require.NoError(t, pprof.WriteHeapProfile(f))
+		require.NoError(t, f.Close())
+	}
 	require.Greater(t, withComputer, withoutComputer)
+
+	// Exclude the test's own data, which the computer refers to.
+	runtime.KeepAlive(functions)
+	runtime.KeepAlive(evaluations)
 	return float64(withComputer-withoutComputer) / float64(statistics.Keys), statistics
 }
 
@@ -95,4 +115,62 @@ func TestRecursiveComputerKeyStateMemory(t *testing.T) {
 	warmBytesPerKey, warmStatistics := measureRetainedBytesPerKey(ctx, t, h)
 	require.Equal(t, uint64(memoryTestKeysCount+10+1), warmStatistics.Keys)
 	t.Logf("warm: %.0f bytes per key, %d keys, peak blocked keys %d", warmBytesPerKey, warmStatistics.Keys, warmStatistics.PeakBlockedKeys)
+
+	// Before key states were reduced to stubs after upload, and key
+	// messages were stored compactly, this was 831 and 1,926 bytes.
+	// Allow for noise when other tests run in the same process.
+	require.Less(t, coldBytesPerKey, 700.0)
+	require.Less(t, warmBytesPerKey, 700.0)
+}
+
+// TestRecursiveComputerDepthFirstAdmission checks that queueing keys
+// last in, first out bounds the number of keys that are blocked at the
+// same time on a wide graph: a root depending on many keys, each of
+// which depends on its own set of keys. First in, first out blocks
+// every key of the middle layer at once.
+func TestRecursiveComputerDepthFirstAdmission(t *testing.T) {
+	ctx := context.Background()
+	const middleCount, childrenCount = 1000, 10
+	const root, firstMiddle, firstChild = 100, 1000, 100000
+	functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+		root: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			sum, ok := uint32(0), true
+			for i := uint32(0); i < middleCount; i++ {
+				v, okDependency := get(firstMiddle + i)
+				sum += v
+				ok = ok && okDependency
+			}
+			return sum, ok
+		},
+	}
+	for i := uint32(0); i < middleCount; i++ {
+		functions[firstMiddle+i] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			sum, ok := uint32(0), true
+			for j := uint32(0); j < childrenCount; j++ {
+				v, okDependency := get(firstChild + i*childrenCount + j)
+				sum += v
+				ok = ok && okDependency
+			}
+			return sum, ok
+		}
+		for j := uint32(0); j < childrenCount; j++ {
+			functions[firstChild+i*childrenCount+j] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				return get(1)
+			}
+		}
+	}
+
+	peakBlockedKeys := map[bool]uint64{}
+	for _, depthFirst := range []bool{false, true} {
+		h := newCacheTestHarness(t)
+		h.depthFirstAdmission = &depthFirst
+		h.afterUpload = func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+			peakBlockedKeys[depthFirst] = rc.GetStatistics().PeakBlockedKeys
+		}
+		value, _ := h.build(ctx, t, functions, map[uint32]uint32{1: 1}, root)
+		require.Equal(t, uint32(middleCount*childrenCount), value)
+	}
+	t.Logf("peak blocked keys: first in, first out %d; depth first %d", peakBlockedKeys[false], peakBlockedKeys[true])
+	require.Greater(t, peakBlockedKeys[false], uint64(middleCount/2))
+	require.Less(t, peakBlockedKeys[true], uint64(middleCount/10))
 }

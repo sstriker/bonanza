@@ -217,6 +217,9 @@ type cacheTestHarness struct {
 	// If set, called by build() after evaluation completes and
 	// before results are uploaded.
 	inspect func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
+	// If set, whether keys are queued last in, first out.
+	depthFirstAdmission *bool
+
 	// If set, called by build() after results are uploaded.
 	afterUpload func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
 }
@@ -377,6 +380,9 @@ func (h *cacheTestHarness) build(
 		h.maximumHoistedDependenciesCount,
 	)
 	recursiveComputer.SetFrontier(h.frontier)
+	if h.depthFirstAdmission != nil {
+		recursiveComputer.SetDepthFirstAdmission(*h.depthFirstAdmission)
+	}
 
 	for key, value := range overrides {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))
