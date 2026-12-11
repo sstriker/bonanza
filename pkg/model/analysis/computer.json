@@ -579,8 +579,7 @@
       "RegisteredRepoPlatformOperatingSystem": {
          "dependsOn": [
             "RegisteredRepoPlatform"
-         ],
-         "isLookup": true
+         ]
       },
       "RegisteredToolchains": {
          "dependsOn": [
@@ -618,16 +617,14 @@
          "dependsOn": [
             "ActionEncoders",
             "RepoEnvironmentVariables"
-         ],
-         "isLookup": true
+         ]
       },
       "RepoEnvironmentVariables": {
          "dependsOn": [
             "ActionEncoders",
             "BuildSpecification",
             "RegisteredRepoPlatform"
-         ],
-         "isLookup": true
+         ]
       },
       "RepoPlatformHostPath": {
          "dependsOn": [
@@ -643,8 +640,7 @@
       "RepoStrategy": {
          "dependsOn": [
             "BuildSpecification"
-         ],
-         "isLookup": true
+         ]
       },
       "ResolvedToolchains": {
          "dependsOn": [
