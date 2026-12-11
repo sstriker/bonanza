@@ -4,13 +4,16 @@ import (
 	"context"
 	"time"
 
+	object_pb "bonanza.build/pkg/proto/storage/object"
 	tag_pb "bonanza.build/pkg/proto/storage/tag"
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 type resolverServer struct {
@@ -35,28 +38,82 @@ func NewResolverServer(resolver Resolver[object.Namespace], clusterWatermark *ob
 	}
 }
 
-func (s *resolverServer) ResolveTag(ctx context.Context, request *tag_pb.ResolveTagRequest) (*tag_pb.ResolveTagResponse, error) {
-	leaseValidationContext := request.GetLeaseValidationContext()
+func (s *resolverServer) processLeaseValidationContext(leaseValidationContext *object_pb.LeaseValidationContext) error {
 	if s.clusterWatermark != nil {
 		if err := s.clusterWatermark.ProcessLeaseValidationContext(leaseValidationContext); err != nil {
-			return nil, util.StatusWrap(err, "Invalid lease validation context")
+			return util.StatusWrap(err, "Invalid lease validation context")
 		}
 	} else if leaseValidationContext != nil {
-		return nil, status.Error(codes.InvalidArgument, "This server is not a storage shard, and does not accept lease validation contexts")
+		return status.Error(codes.InvalidArgument, "This server is not a storage shard, and does not accept lease validation contexts")
 	}
+	return nil
+}
 
-	namespace, err := object.NewNamespace(request.GetNamespace())
+func (s *resolverServer) ResolveTag(ctx context.Context, request *tag_pb.ResolveTagRequest) (*tag_pb.ResolveTagResponse, error) {
+	if err := s.processLeaseValidationContext(request.GetLeaseValidationContext()); err != nil {
+		return nil, err
+	}
+	return s.resolveTag(ctx, request.GetNamespace(), request.GetKey(), request.GetMinimumTimestamp())
+}
+
+// ResolveTags resolves tags that are sent over a stream. Operations
+// are processed concurrently, and the result of each operation is
+// returned as soon as it has completed.
+func (s *resolverServer) ResolveTags(stream grpc.BidiStreamingServer[tag_pb.ResolveTagsRequest, tag_pb.ResolveTagsResponse]) error {
+	return serveOperationStream(
+		stream.Context(),
+		stream.Recv,
+		func(results []*tag_pb.ResolveTagsResponse_Result) error {
+			return stream.Send(tag_pb.ResolveTagsResponse_builder{
+				Results: results,
+			}.Build())
+		},
+		func(request *tag_pb.ResolveTagsRequest) ([]*tag_pb.ResolveTagsRequest_Operation, []*tag_pb.ResolveTagsResponse_Result) {
+			operations := request.GetOperations()
+			if err := s.processLeaseValidationContext(request.GetLeaseValidationContext()); err != nil {
+				errorStatus := status.Convert(err).Proto()
+				results := make([]*tag_pb.ResolveTagsResponse_Result, 0, len(operations))
+				for _, operation := range operations {
+					results = append(results, tag_pb.ResolveTagsResponse_Result_builder{
+						Id:    operation.GetId(),
+						Error: errorStatus,
+					}.Build())
+				}
+				return nil, results
+			}
+			return operations, nil
+		},
+		func(ctx context.Context, operation *tag_pb.ResolveTagsRequest_Operation) *tag_pb.ResolveTagsResponse_Result {
+			response, err := s.resolveTag(ctx, operation.GetNamespace(), operation.GetKey(), operation.GetMinimumTimestamp())
+			if err != nil {
+				return tag_pb.ResolveTagsResponse_Result_builder{
+					Id:    operation.GetId(),
+					Error: status.Convert(err).Proto(),
+				}.Build()
+			}
+			return tag_pb.ResolveTagsResponse_Result_builder{
+				Id:       operation.GetId(),
+				Resolved: response,
+			}.Build()
+		},
+	)
+}
+
+// resolveTag resolves a single tag, after the lease validation context
+// has been processed.
+func (s *resolverServer) resolveTag(ctx context.Context, namespaceMessage *object_pb.Namespace, keyMessage *tag_pb.Key, minimumTimestampMessage *timestamppb.Timestamp) (*tag_pb.ResolveTagResponse, error) {
+	namespace, err := object.NewNamespace(namespaceMessage)
 	if err != nil {
 		return nil, util.StatusWrap(err, "Invalid namespace")
 	}
 
-	key, err := NewKeyFromProto(request.GetKey())
+	key, err := NewKeyFromProto(keyMessage)
 	if err != nil {
 		return nil, err
 	}
 
 	var minimumTimestamp *time.Time
-	if ts := request.GetMinimumTimestamp(); ts != nil {
+	if ts := minimumTimestampMessage; ts != nil {
 		if err := ts.CheckValid(); err != nil {
 			return nil, util.StatusWrapWithCode(err, codes.InvalidArgument, "Invalid minimum timestamp")
 		}
