@@ -28,6 +28,7 @@ import (
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	model_evaluation_cache_pb "bonanza.build/pkg/proto/model/evaluation/cache"
 	"bonanza.build/pkg/storage/object"
+	"bonanza.build/pkg/storage/tag"
 	bonanza_sync "bonanza.build/pkg/sync"
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
@@ -827,23 +828,52 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeLookupResult(ctx contex
 // that it references. If either the tag or the object does not exist,
 // found is set to false.
 func (rc *RecursiveComputer[TReference, TMetadata]) readLookupResult(ctx context.Context, tagKeyHash model_tag.DecodableKeyHash) (model_core.Message[model_evaluation_cache_pb.LookupResultView, TReference], model_core.Decodable[TReference], bool, error) {
+	lookupResult, lookupResultReference, found, _, err := rc.readLookupResultWithCacheControl(ctx, tagKeyHash, tag.CacheControl{})
+	return lookupResult, lookupResultReference, found, err
+}
+
+// readLookupResultForUpdate is identical to readLookupResult, except
+// that it should be used if the tag is about to be updated based on
+// its current value. It ensures that the tag is resolved against
+// storage, and that tag resolvers that cache results don't retain the
+// value that is about to be replaced.
+func (rc *RecursiveComputer[TReference, TMetadata]) readLookupResultForUpdate(ctx context.Context, tagKeyHash model_tag.DecodableKeyHash) (model_core.Message[model_evaluation_cache_pb.LookupResultView, TReference], model_core.Decodable[TReference], bool, error) {
+	lookupResult, lookupResultReference, found, _, err := rc.readLookupResultWithCacheControl(ctx, tagKeyHash, tag.CacheControl{Bypass: true, NoStore: true})
+	return lookupResult, lookupResultReference, found, err
+}
+
+// readLookupResultWithCacheControl is identical to readLookupResult,
+// except that it interacts with tag resolvers that cache results. It
+// returns whether the tag was served from a cache, in which case the
+// lookup result may be outdated.
+//
+// If the object referenced by a tag that was served from a cache is
+// absent, the tag is resolved once more against storage. This causes
+// the cache entry to be replaced or evicted.
+func (rc *RecursiveComputer[TReference, TMetadata]) readLookupResultWithCacheControl(ctx context.Context, tagKeyHash model_tag.DecodableKeyHash, cacheControl tag.CacheControl) (model_core.Message[model_evaluation_cache_pb.LookupResultView, TReference], model_core.Decodable[TReference], bool, bool, error) {
 	var badLookupResult model_core.Message[model_evaluation_cache_pb.LookupResultView, TReference]
 	var badReference model_core.Decodable[TReference]
-	lookupResultReference, err := model_tag.ResolveDecodableTag(ctx, rc.tagStore, tagKeyHash)
-	if err != nil {
-		if status.Code(err) == codes.NotFound {
-			return badLookupResult, badReference, false, nil
+	for {
+		cacheControl.ServedFromCache = false
+		lookupResultReference, err := model_tag.ResolveDecodableTag(tag.NewContextWithCacheControl(ctx, &cacheControl), rc.tagStore, tagKeyHash)
+		if err != nil {
+			if status.Code(err) == codes.NotFound {
+				return badLookupResult, badReference, false, false, nil
+			}
+			return badLookupResult, badReference, false, false, err
 		}
-		return badLookupResult, badReference, false, err
-	}
-	lookupResult, err := rc.lookupResultReader.ReadObject(ctx, lookupResultReference)
-	if err != nil {
-		if status.Code(err) == codes.NotFound {
-			return badLookupResult, badReference, false, nil
+		lookupResult, err := rc.lookupResultReader.ReadObject(ctx, lookupResultReference)
+		if err == nil {
+			return lookupResult, lookupResultReference, true, cacheControl.ServedFromCache, nil
 		}
-		return badLookupResult, badReference, false, err
+		if status.Code(err) != codes.NotFound {
+			return badLookupResult, badReference, false, false, err
+		}
+		if !cacheControl.ServedFromCache {
+			return badLookupResult, badReference, false, false, nil
+		}
+		cacheControl.Bypass = true
 	}
-	return lookupResult, lookupResultReference, true, nil
 }
 
 // forEachCachedKey iterates over a list of keys that is stored in a
@@ -2003,13 +2033,25 @@ type initialValueState[TReference object.BasicReference, TMetadata model_core.Re
 }
 
 func (initialValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
+	return evaluateInitialLookup(ctx, rc, ks /* bypassTagCache = */, false)
+}
+
+// evaluateInitialLookup performs the initial cache lookup of a key.
+//
+// If the initial lookup result is served from a tag resolver that
+// caches results, it may be outdated. This is harmless if it leads to
+// a hit, as hits are keyed by the values of all of their dependencies.
+// If it leads to a miss, lookingUpValueState calls this function once
+// more with bypassTagCache set, so that the lookup is repeated using
+// the initial lookup result that is present in storage.
+func evaluateInitialLookup[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], bypassTagCache bool) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
 	rootTagKeyHash, err := rc.getCacheLookupTagKeyHash(ks, nil)
 	if err != nil {
 		return &earlyFailedValueState[TReference, TMetadata]{
 			err: err,
 		}, nil
 	}
-	rootLookupResult, rootLookupResultReference, found, err := rc.readLookupResult(ctx, rootTagKeyHash)
+	rootLookupResult, rootLookupResultReference, found, initialServedFromTagCache, err := rc.readLookupResultWithCacheControl(ctx, rootTagKeyHash, tag.CacheControl{Bypass: bypassTagCache})
 	if err != nil {
 		return &earlyFailedValueState[TReference, TMetadata]{
 			err: err,
@@ -2050,12 +2092,14 @@ func (initialValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc
 			return (&lookingUpValueState[TReference, TMetadata]{
 				scope:                       model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookup_GRAPHLET,
 				valueVariableDependencyKeys: valueVariableDependencyKeys,
+				initialServedFromTagCache:   initialServedFromTagCache,
 			}).fallBackToValueLookup(ctx, rc, ks)
 		}
 		return (&lookingUpValueState[TReference, TMetadata]{
 			scope:                       model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookup_GRAPHLET,
 			dependencies:                dependencies,
 			valueVariableDependencyKeys: valueVariableDependencyKeys,
+			initialServedFromTagCache:   initialServedFromTagCache,
 		}).evaluate(ctx, rc, ks)
 	case model_evaluation_cache_pb.LookupResult_HitValue_case:
 		// It turns out the current key does not have any
@@ -2119,6 +2163,12 @@ type lookingUpValueState[TReference object.BasicReference, TMetadata model_core.
 	// dependencies of the key that should be used to perform a
 	// lookup of the value in case the graphlet cannot be found.
 	valueVariableDependencyKeys model_core.Message[protorecord.RepeatedMessage[model_evaluation_pb.KeysView], TReference]
+
+	// Whether the initial lookup result was served from a tag
+	// resolver that caches results. If so, it may be outdated,
+	// meaning that a miss needs to be confirmed by repeating the
+	// lookup against storage.
+	initialServedFromTagCache bool
 }
 
 func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
@@ -2153,6 +2203,7 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 				scope:                       vs.scope,
 				dependencies:                dependencies,
 				valueVariableDependencyKeys: vs.valueVariableDependencyKeys,
+				initialServedFromTagCache:   vs.initialServedFromTagCache,
 			}, unevaluatedDependencies
 		}
 
@@ -2253,10 +2304,17 @@ func (vs *lookingUpValueState[TReference, TMetadata]) fallBackToValueLookup(ctx 
 		}
 		if ok {
 			return (&lookingUpValueState[TReference, TMetadata]{
-				scope:        model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookup_VALUE,
-				dependencies: dependencies,
+				scope:                     model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookup_VALUE,
+				dependencies:              dependencies,
+				initialServedFromTagCache: vs.initialServedFromTagCache,
 			}).evaluate(ctx, rc, ks)
 		}
+	}
+	if vs.initialServedFromTagCache {
+		// The miss may have been caused by an outdated
+		// initial lookup result. Repeat the lookup, using the
+		// initial lookup result that is present in storage.
+		return evaluateInitialLookup(ctx, rc, ks /* bypassTagCache = */, true)
 	}
 	return &computingValueState[TReference, TMetadata]{}, nil
 }
@@ -2503,7 +2561,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 	if err != nil {
 		return badReference, err
 	}
-	rootLookupResult, _, found, err := rc.readLookupResult(ctx, rootTagKeyHash)
+	rootLookupResult, _, found, err := rc.readLookupResultForUpdate(ctx, rootTagKeyHash)
 	if err != nil {
 		return badReference, err
 	}
@@ -2710,7 +2768,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadLookupResultChain(
 		// the overlapping ones. If there is no overlap or the
 		// lookup result is of a different kind, overwrite it.
 		additionalDependencies, needsUpdate := remainingDependencies, true
-		existingLookupResult, _, found, err := rc.readLookupResult(ctx, tagKeyHash)
+		existingLookupResult, _, found, err := rc.readLookupResultForUpdate(ctx, tagKeyHash)
 		if err != nil {
 			return badReference, false, err
 		}
