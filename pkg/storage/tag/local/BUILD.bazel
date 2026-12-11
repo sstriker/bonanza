@@ -25,7 +25,10 @@ go_library(
 
 go_test(
     name = "local_test",
-    srcs = ["store_test.go"],
+    srcs = [
+        "block_device_backed_tag_record_array_test.go",
+        "store_test.go",
+    ],
     deps = [
         ":local",
         "//pkg/storage/object",

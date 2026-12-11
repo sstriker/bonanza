@@ -26,7 +26,7 @@ func TestResolver(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(context.Background(), t)
 
 	client := NewMockResolverClient(ctrl)
-	updater := grpc.NewResolver(client, nil)
+	updater := grpc.NewResolver(client, nil /* verifySignatures = */, true)
 
 	t.Run("BackendFailure", func(t *testing.T) {
 		// Errors reported by the backend should be propagated.
