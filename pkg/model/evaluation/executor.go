@@ -270,6 +270,13 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			return result
 		}
 
+		// PROTOTYPE: the computer factory may provide a set of
+		// key types that are never nested.
+		var frontier *Frontier
+		if frontierProvider, ok := e.computerFactory.(FrontierProvider); ok {
+			frontier = frontierProvider.GetFrontier()
+		}
+
 		cacheTagSignaturePublicKey := e.cacheTagSignaturePrivateKey.Public().(ed25519.PublicKey)
 		commonTagKeyData := (&model_tag_pb.CommonKeyDataBuilder{}).
 			SetSignaturePublicKey(crypto.MarshalPKIXEd25519PublicKey(cacheTagSignaturePublicKey)).
@@ -279,7 +286,8 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			SetCommonTagKeyData(commonTagKeyData.Build()).
 			SetKeyReferencesWithOverridesHash(keyReferencesWithOverridesHasher.Sum(nil)).
 			SetChunkingParameters(protorecord.NewEmbedded(actionMessage.Message.GetChunkingParameters(), func(int) *int { panic("action tag key data cannot contain references") })).
-			SetMaximumHoistedDependenciesCount(e.maximumHoistedDependenciesCount)
+			SetMaximumHoistedDependenciesCount(e.maximumHoistedDependenciesCount).
+			SetNeverNestedKeyTypesHash(frontier.GetNeverNestedKeyTypesHash())
 		actionTagKeyReference, err := object.NewLocalReferenceFromData(referenceFormat, object.OutgoingReferencesList[object.LocalReference]{}, util.Must(protorecord.Marshal(actionTagKeyData.Build())))
 		if err != nil {
 			setFailure(status.Convert(err))
@@ -385,6 +393,8 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			int(e.maximumHoistedDependenciesCount),
 		)
 
+		recursiveComputer.SetFrontier(frontier)
+
 		// Create KeyState for keys for which overrides are present.
 		var errIterRegisterOverrides error
 		for override := range btree.AllLeaves(ctx, evaluationsReader, overrides, &errIterRegisterOverrides) {
@@ -447,6 +457,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				return result
 			}
 			requestedKeyStates = append(requestedKeyStates, keyState)
+			recursiveComputer.MarkRequestedKey(keyState)
 		}
 
 		// Perform the build.

@@ -112,6 +112,8 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// current evaluation.
 	cacheLookupResultIndirectionMaximumAge time.Duration
 	maximumHoistedDependenciesCount        int
+	frontier                               *Frontier
+	overriddenKeys                         map[*KeyState[TReference, TMetadata]]struct{}
 
 	lock sync.RWMutex
 
@@ -187,7 +189,8 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 			MinimumSizeBytes: chunkingParameters.GetMinimumSizeBytes(),
 		},
 
-		keys: map[object.LocalReference]*KeyState[TReference, TMetadata]{},
+		keys:           map[object.LocalReference]*KeyState[TReference, TMetadata]{},
+		overriddenKeys: map[*KeyState[TReference, TMetadata]]struct{}{},
 	}
 	rc.blockedKeys.init()
 	rc.evaluatingKeys.init()
@@ -412,6 +415,10 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextUploadableKey(ctx
 	if err != nil {
 		return false, err
 	}
+	// PROTOTYPE: store deep entries of the key.
+	if err := rc.uploadDeepEntries(ctx, ks, newValueState); err != nil {
+		return false, err
+	}
 
 	rc.lock.Lock()
 	ks.valueState = newValueState
@@ -480,9 +487,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 		ks = &KeyState[TReference, TMetadata]{
 			keyReference:      keyReference,
 			keyMessageFetcher: keyMessageFetcher,
-			valueState:        initialValueState[TReference, TMetadata]{},
-			evaluationQueue:   rc.evaluationQueuePicker.PickQueue(keyTypeName, false),
-			cacheLookupQueue:  rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
+			frontierKeyState: frontierKeyState[TReference, TMetadata]{
+				tier: rc.frontier.getTier(keyTypeName),
+			},
+			valueState:       initialValueState[TReference, TMetadata]{},
+			evaluationQueue:  rc.evaluationQueuePicker.PickQueue(keyTypeName, false),
+			cacheLookupQueue: rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
 		}
 		rc.keys[keyReference] = ks
 		rc.enqueueForEvaluation(ks)
@@ -555,13 +565,18 @@ func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReferenc
 	variableDependencyValueState := rc.newVariableDependencyValueState(keyReference, value)
 	rc.lock.Lock()
 	if _, ok := rc.keys[keyReference]; !ok {
-		rc.keys[keyReference] = &KeyState[TReference, TMetadata]{
+		ks := &KeyState[TReference, TMetadata]{
 			keyReference: keyReference,
+			frontierKeyState: frontierKeyState[TReference, TMetadata]{
+				tier: -1,
+			},
 			valueState: &overriddenValueState[TReference, TMetadata]{
 				variableDependencyValueState: variableDependencyValueState,
 				value:                        value,
 			},
 		}
+		rc.keys[keyReference] = ks
+		rc.overriddenKeys[ks] = struct{}{}
 	}
 	rc.lock.Unlock()
 	return nil
@@ -1314,6 +1329,11 @@ func compareKeyStatesByHeight[TReference object.BasicReference, TMetadata model_
 //
 //   - A dependency is encountered that cannot be settled itself.
 //
+//   - A dependency is encountered that is part of the frontier and
+//     comes after the key. Keys that are part of the frontier are
+//     never nested, so they cannot be replaced by their settled
+//     dependencies either.
+//
 //   - Settling requires replacing more dependencies than the maximum
 //     number of hoisted dependencies, or yields more dependencies than
 //     that. This bounds the amount of work and memory needed per key.
@@ -1337,7 +1357,11 @@ func computeSettledDependencies[TReference object.BasicReference, TMetadata mode
 		case c < 0:
 			settledVariableDependencies[ksDep] = struct{}{}
 		case c > 0:
-			if ksDep.valueState.isOverridden() {
+			if ksDep.valueState.isOverridden() || ksDep.isNeverNested() {
+				// PROTOTYPE: keys that are part of the
+				// frontier are treated like overridden
+				// keys. They are never replaced by
+				// their settled dependencies.
 				return nil
 			}
 			settledDependencies := ksDep.valueState.getSettledDependencies()
@@ -1392,6 +1416,8 @@ func computeSettledDependencies[TReference object.BasicReference, TMetadata mode
 //     inputs of the build that don't have any dependencies of their
 //     own, nesting them would cause cache lookups for the graphlet to
 //     no longer depend on their values.
+//
+//   - PROTOTYPE: The dependency's type is not part of the frontier.
 //
 //   - The dependency can be settled.
 //
@@ -1457,6 +1483,7 @@ func (g *variableDependenciesGatherer[TReference, TMetadata]) isNew(ksDep *KeySt
 func (g *variableDependenciesGatherer[TReference, TMetadata]) hoistDependency(ksDep *KeyState[TReference, TMetadata]) {
 	g.hoistedVariableDependencies[ksDep] = struct{}{}
 	if !ksDep.valueState.isOverridden() &&
+		!ksDep.isNeverNested() &&
 		ksDep.valueState.getDependenciesHashRecordReference().CompareByHeight(g.dependenciesHashRecordReference) > 0 &&
 		ksDep.valueState.getSettledDependencies() != nil {
 		heap.Push(&g.nestableVariableDependencies, ksDep)
@@ -1475,7 +1502,13 @@ func (g *variableDependenciesGatherer[TReference, TMetadata]) nestDependency(ksD
 		pendingVariableDependencies = pendingVariableDependencies[:len(pendingVariableDependencies)-1]
 		for _, ksHoisted := range ksNested.valueState.getHoistedDependencies() {
 			if g.isNew(ksHoisted) {
-				if compareKeyStatesByHeight(ksHoisted, ksDep) > 0 {
+				// PROTOTYPE: keys that are part of the
+				// frontier are never nested. As the
+				// dependency was settled, this should
+				// not occur. Check it nonetheless, so
+				// that the frontier does not depend on
+				// the settling rules.
+				if compareKeyStatesByHeight(ksHoisted, ksDep) > 0 && !ksHoisted.isNeverNested() {
 					g.nestedVariableDependencies[ksHoisted] = struct{}{}
 					pendingVariableDependencies = append(pendingVariableDependencies, ksHoisted)
 				} else {
@@ -1631,6 +1664,8 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// when the key is first requested as a dependency, which is
 	// before any code that reads it can obtain the KeyState.
 	keyMessageFetcher messageFetcher[TReference, TMetadata]
+	// PROTOTYPE: properties of the key that pertain to the frontier.
+	frontierKeyState[TReference, TMetadata]
 
 	// Pointers to siblings in the keyStateList.
 	previousKey *KeyState[TReference, TMetadata]
@@ -2125,6 +2160,11 @@ type initialValueState[TReference object.BasicReference, TMetadata model_core.Re
 }
 
 func (initialValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
+	// PROTOTYPE: keys having deep entries first attempt to obtain
+	// a hit on those, coarse to fine.
+	if len(rc.getDeepStopSets(ks)) > 0 {
+		return (&deepLookingUpValueState[TReference, TMetadata]{}).evaluate(ctx, rc, ks)
+	}
 	return evaluateInitialLookup(ctx, rc, ks /* bypassTagCache = */, false)
 }
 
@@ -3113,6 +3153,12 @@ type variableDependenciesUploadedValueState[TReference object.BasicReference, TM
 	hitGraphletLookupResultReference model_core.Decodable[TReference]
 	hoistedVariableDependencies      []*KeyState[TReference, TMetadata]
 	settledVariableDependencies      []*KeyState[TReference, TMetadata]
+
+	// PROTOTYPE: if the value was obtained through a hit on a deep
+	// entry, the stop set of that entry. The hoisted dependencies
+	// are then the keys in the cut, as opposed to the dependencies
+	// under which the graphlet was stored.
+	deepStopSet *StopSet
 }
 
 func (vs *variableDependenciesUploadedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], error) {

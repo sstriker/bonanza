@@ -45,6 +45,7 @@ type cacheTestStorage struct {
 	objects map[object.LocalReference]*object.Contents
 	tags    map[[sha256.Size]byte]object.LocalReference
 
+	// The number of tags that were resolved successfully.
 	tagResolvesFound int
 
 	// If set, values of tags that are served as if they were held
@@ -148,7 +149,7 @@ type cacheTestComputer struct {
 func (*cacheTestComputer) getValue(e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata], key uint32) (uint32, bool) {
 	value := e.GetValue(
 		model_core.NewSimplePatchedMessage[model_core.ReferenceMetadata](newTestKey(
-			&wrapperspb.UInt32Value{Value: key},
+			cacheTestKeyMessage(key),
 		)),
 		uint32ValueUnmarshaler,
 	)
@@ -172,7 +173,17 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 		), nil
 	}
 
-	n := decodeTestKey(key).(*wrapperspb.UInt32Value).Value
+	var n uint32
+	switch k := decodeTestKey(key).(type) {
+	case *wrapperspb.UInt32Value:
+		n = k.Value
+	case *wrapperspb.Int64Value:
+		n = uint32(k.Value)
+	case *wrapperspb.UInt64Value:
+		n = uint32(k.Value)
+	default:
+		panic("unexpected key type")
+	}
 	c.lock.Lock()
 	c.evaluations[n]++
 	c.lock.Unlock()
@@ -220,6 +231,12 @@ type cacheTestHarness struct {
 	// parameters don't share evaluation cache entries.
 	chunkingParameters    chunking.Parameters
 	actionTagKeyReference object.LocalReference
+
+	// The frontier to use during the next build, if any.
+	frontier *model_evaluation.Frontier
+	// If set, the root key is marked as being requested, meaning
+	// that it has the deep entries of requested keys.
+	markRootRequested bool
 
 	// If set, called by build() after evaluation completes and
 	// before results are uploaded.
@@ -281,11 +298,56 @@ func newCacheTestHarness(t *testing.T) *cacheTestHarness {
 	}
 }
 
+// cacheTestFrontierKeyBase is the lowest key number for which keys
+// are encoded as google.protobuf.Int64Value, as opposed to
+// google.protobuf.UInt32Value. This permits tests to declare these
+// keys as being part of the frontier.
+const cacheTestFrontierKeyBase = 1 << 24
+
+var cacheTestFrontier = model_evaluation.NewFrontier([]model_evaluation.FrontierTier{{
+	Name:     "test",
+	KeyTypes: []string{"google.protobuf.Int64Value"},
+}}, nil)
+
+// cacheTestDeepFrontierKeyBase is the lowest key number for which
+// keys are encoded as google.protobuf.UInt64Value. This permits tests
+// to declare these keys as being part of a second tier of the frontier.
+const cacheTestDeepFrontierKeyBase = 2 << 24
+
+// cacheTestDeepFrontier is a frontier consisting of two tiers. Keys in
+// the "high" tier have deep entries that stop at the "low" tier.
+// Requested keys have a whole-build entry, and deep entries that stop
+// at the "low" tier, and at both tiers.
+var cacheTestDeepFrontier = model_evaluation.NewFrontier(
+	[]model_evaluation.FrontierTier{
+		{
+			Name:     "low",
+			KeyTypes: []string{"google.protobuf.Int64Value"},
+		},
+		{
+			Name:        "high",
+			KeyTypes:    []string{"google.protobuf.UInt64Value"},
+			DeepStopSet: []string{"low"},
+		},
+	},
+	[][]string{{}, {"low"}, {"low", "high"}},
+)
+
+func cacheTestKeyMessage(n uint32) proto.Message {
+	if n >= cacheTestDeepFrontierKeyBase {
+		return &wrapperspb.UInt64Value{Value: uint64(n)}
+	}
+	if n >= cacheTestFrontierKeyBase {
+		return &wrapperspb.Int64Value{Value: int64(n)}
+	}
+	return &wrapperspb.UInt32Value{Value: n}
+}
+
 func cacheTestKey(n uint32) model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference] {
 	return util.Must(
 		marshalTestTopLevelAny(
 			model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
-				&wrapperspb.UInt32Value{Value: n},
+				cacheTestKeyMessage(n),
 			),
 		),
 	)
@@ -338,9 +400,16 @@ func (h *cacheTestHarness) build(
 		cacheTestIndirectionMaximumAge,
 		h.maximumHoistedDependenciesCount,
 	)
+	recursiveComputer.SetFrontier(h.frontier)
 
 	for key, value := range overrides {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))
+	}
+
+	if h.markRootRequested {
+		rootKeyState, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(root))
+		require.NoError(t, err)
+		recursiveComputer.MarkRequestedKey(rootKeyState)
 	}
 
 	h.builds++
@@ -1153,9 +1222,11 @@ func TestRecursiveComputerCacheSettledDependencies(t *testing.T) {
 	// top level, as opposed to being nested into the graphlet of
 	// D. These are the keys that are hoisted by D, and the ones
 	// that are hoisted by those keys.
+	var frontier *model_evaluation.Frontier
 	getHoistedKeys := func(t *testing.T, maximumHoistedDependenciesCount int, functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool), overrides map[uint32]uint32, keys ...uint32) []uint32 {
 		h := newCacheTestHarness(t)
 		h.maximumHoistedDependenciesCount = maximumHoistedDependenciesCount
+		h.frontier = frontier
 		hoistedKeys := []uint32{}
 		h.inspect = func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
 			ksD, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(keyD))
@@ -1213,6 +1284,44 @@ func TestRecursiveComputerCacheSettledDependencies(t *testing.T) {
 				keyX,
 			),
 		)
+	})
+
+	t.Run("FrontierKeyNeverNested", func(t *testing.T) {
+		// D returns zero and depends on F, which returns a
+		// larger value and depends on A. Without a frontier, D
+		// nests F, and subsequently A. If F is part of the
+		// frontier, D must hoist it. A remains hoisted by F.
+		const keyF = cacheTestFrontierKeyBase + 1
+		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+			keyD: constant(0, keyF),
+			keyF: constant(1000, keyA),
+			keyA: constant(1, keyI),
+		}
+		overrides := map[uint32]uint32{keyI: 0}
+		require.Empty(t, getHoistedKeys(t, math.MaxInt, functions, overrides, keyF, keyA))
+		frontier = cacheTestFrontier
+		defer func() { frontier = nil }()
+		require.Equal(t, []uint32{keyF, keyA}, getHoistedKeys(t, math.MaxInt, functions, overrides, keyF, keyA))
+	})
+
+	t.Run("FrontierKeyNeverSettledThrough", func(t *testing.T) {
+		// D returns zero and depends on X, which depends on F.
+		// F returns an even larger value. Without a frontier,
+		// X can be settled by replacing F by its settled
+		// dependencies, meaning D nests both X and F. If F is
+		// part of the frontier, X cannot be settled, so D must
+		// hoist X, while X hoists F.
+		const keyF = cacheTestFrontierKeyBase + 2
+		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+			keyD: constant(0, keyX),
+			keyX: constant(1000, keyF),
+			keyF: constant(1000000000, keyI),
+		}
+		overrides := map[uint32]uint32{keyI: 0}
+		require.Empty(t, getHoistedKeys(t, math.MaxInt, functions, overrides, keyX, keyF))
+		frontier = cacheTestFrontier
+		defer func() { frontier = nil }()
+		require.Equal(t, []uint32{keyX, keyF}, getHoistedKeys(t, math.MaxInt, functions, overrides, keyX, keyF))
 	})
 
 	// D returns zero and depends on X. X depends on Y and Z1 to Z3.
@@ -1389,4 +1498,100 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, evaluations.Message)
 	evaluations.Discard()
+}
+
+func TestRecursiveComputerCacheDeepEntries(t *testing.T) {
+	ctx := context.Background()
+
+	// R is requested and depends on override C and on H, which is
+	// part of the "high" tier. H depends on X, which is not part of
+	// the frontier and depends on L1 and L2, which are part of the
+	// "low" tier. L1 and L2 depend on overrides A and B.
+	const keyA, keyB, keyC = 1, 2, 3
+	const keyR, keyX = 100, 101
+	const keyL1, keyL2 = cacheTestFrontierKeyBase + 1, cacheTestFrontierKeyBase + 2
+	const keyH = cacheTestDeepFrontierKeyBase + 1
+	functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+		keyR: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			c, okC := get(keyC)
+			h, okH := get(keyH)
+			return c + h, okC && okH
+		},
+		keyH: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			x, ok := get(keyX)
+			return 10 * x, ok
+		},
+		keyX: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			l1, okL1 := get(keyL1)
+			l2, okL2 := get(keyL2)
+			return l1 + l2, okL1 && okL2
+		},
+		keyL1: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			a, ok := get(keyA)
+			return a, ok
+		},
+		keyL2: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			// L2 only depends on whether B is odd.
+			b, ok := get(keyB)
+			return b % 2, ok
+		},
+	}
+	h := newCacheTestHarness(t)
+	h.frontier = cacheTestDeepFrontier
+	h.markRootRequested = true
+
+	// build performs a build, returning the value of R, the keys
+	// that were evaluated, and the number of tags that were
+	// resolved successfully.
+	build := func(a, b, c uint32) (uint32, []uint32, int) {
+		before := h.storage.tagResolvesFound
+		value, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyA: a, keyB: b, keyC: c}, keyR)
+		evaluatedKeys := []uint32{}
+		for key := range evaluations {
+			evaluatedKeys = append(evaluatedKeys, key)
+		}
+		slices.Sort(evaluatedKeys)
+		return value, evaluatedKeys, h.storage.tagResolvesFound - before
+	}
+
+	// The initial build computes everything.
+	value, evaluations, _ := build(5, 1, 1000)
+	require.Equal(t, uint32(1000+10*(5+1)), value)
+	require.Equal(t, []uint32{keyR, keyX, keyL1, keyL2, keyH}, evaluations)
+
+	// Building with identical inputs obtains a hit on the
+	// whole-build entry, which is keyed by the values of the
+	// overridden keys. That is the only tag that is resolved.
+	value, evaluations, resolves := build(5, 1, 1000)
+	require.Equal(t, uint32(1000+10*(5+1)), value)
+	require.Empty(t, evaluations)
+	require.Equal(t, 1, resolves)
+
+	// Changing B in such a way that the value of L2 remains the
+	// same causes the whole-build entry to miss. The deep entry
+	// of R that stops at the "low" tier yields a hit, meaning that
+	// neither H nor X are evaluated.
+	value, evaluations, _ = build(5, 3, 1000)
+	require.Equal(t, uint32(1000+10*(5+1)), value)
+	require.Equal(t, []uint32{keyL2}, evaluations)
+
+	// Changing C causes all deep entries of R to miss, as C is
+	// part of every cut. R is recomputed, but H obtains a hit on
+	// its own deep entry, meaning that X is not evaluated.
+	value, evaluations, _ = build(5, 3, 2000)
+	require.Equal(t, uint32(2000+10*(5+1)), value)
+	require.Equal(t, []uint32{keyR}, evaluations)
+
+	// Returning to the original inputs yields a hit on the
+	// whole-build entry that was written by the first build.
+	value, evaluations, resolves = build(5, 1, 1000)
+	require.Equal(t, uint32(1000+10*(5+1)), value)
+	require.Empty(t, evaluations)
+	require.Equal(t, 1, resolves)
+
+	// Changing A changes L1, X and H. Everything above A is
+	// recomputed, and results are correct.
+	value, evaluations, _ = build(7, 1, 1000)
+	require.Equal(t, uint32(1000+10*(7+1)), value)
+	require.Equal(t, []uint32{keyR, keyX, keyL1, keyH}, evaluations)
 }

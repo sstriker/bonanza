@@ -7,6 +7,8 @@ go_library(
         "computer.go",
         "environment.go",
         "executor.go",
+        "frontier.go",
+        "frontier_deep.go",
         "graphlet.go",
         "graphlet_hit_index_metrics.go",
         "key_message_types.go",
