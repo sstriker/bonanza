@@ -129,7 +129,7 @@ type cacheTestComputer struct {
 func (*cacheTestComputer) getValue(e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata], key uint32) (uint32, bool) {
 	value := e.GetValue(
 		model_core.NewSimplePatchedMessage[model_core.ReferenceMetadata](newTestKey(
-			&wrapperspb.UInt32Value{Value: key},
+			cacheTestKeyMessage(key),
 		)),
 		uint32ValueUnmarshaler,
 	)
@@ -153,7 +153,15 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 		), nil
 	}
 
-	n := decodeTestKey(key).(*wrapperspb.UInt32Value).Value
+	var n uint32
+	switch k := decodeTestKey(key).(type) {
+	case *wrapperspb.UInt32Value:
+		n = k.Value
+	case *wrapperspb.Int64Value:
+		n = uint32(k.Value)
+	default:
+		panic("unexpected key type")
+	}
 	c.lock.Lock()
 	c.evaluations[n]++
 	c.lock.Unlock()
@@ -193,6 +201,9 @@ type cacheTestHarness struct {
 	// The number of hoisted dependencies up to which dependencies
 	// are nested into graphlets during the next build.
 	maximumHoistedDependenciesCount int
+
+	// The frontier to use during the next build, if any.
+	frontier *model_evaluation.Frontier
 
 	// If set, called by build() after evaluation completes and
 	// before results are uploaded.
@@ -252,11 +263,29 @@ func newCacheTestHarness(t *testing.T) *cacheTestHarness {
 	}
 }
 
+// cacheTestFrontierKeyBase is the lowest key number for which keys
+// are encoded as google.protobuf.Int64Value, as opposed to
+// google.protobuf.UInt32Value. This permits tests to declare these
+// keys as being part of the frontier.
+const cacheTestFrontierKeyBase = 1 << 24
+
+var cacheTestFrontier = model_evaluation.NewFrontier([]model_evaluation.FrontierTier{{
+	Name:     "test",
+	KeyTypes: []string{"google.protobuf.Int64Value"},
+}})
+
+func cacheTestKeyMessage(n uint32) proto.Message {
+	if n >= cacheTestFrontierKeyBase {
+		return &wrapperspb.Int64Value{Value: int64(n)}
+	}
+	return &wrapperspb.UInt32Value{Value: n}
+}
+
 func cacheTestKey(n uint32) model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference] {
 	return util.Must(
 		marshalTestTopLevelAny(
 			model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
-				&wrapperspb.UInt32Value{Value: n},
+				cacheTestKeyMessage(n),
 			),
 		),
 	)
@@ -309,6 +338,7 @@ func (h *cacheTestHarness) build(
 		cacheTestIndirectionMaximumAge,
 		h.maximumHoistedDependenciesCount,
 	)
+	recursiveComputer.SetFrontier(h.frontier)
 
 	for key, value := range overrides {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))
@@ -963,9 +993,11 @@ func TestRecursiveComputerCacheSettledDependencies(t *testing.T) {
 	// top level, as opposed to being nested into the graphlet of
 	// D. These are the keys that are hoisted by D, and the ones
 	// that are hoisted by those keys.
+	var frontier *model_evaluation.Frontier
 	getHoistedKeys := func(t *testing.T, maximumHoistedDependenciesCount int, functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool), overrides map[uint32]uint32, keys ...uint32) []uint32 {
 		h := newCacheTestHarness(t)
 		h.maximumHoistedDependenciesCount = maximumHoistedDependenciesCount
+		h.frontier = frontier
 		hoistedKeys := []uint32{}
 		h.inspect = func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
 			ksD, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(keyD))
@@ -1023,6 +1055,44 @@ func TestRecursiveComputerCacheSettledDependencies(t *testing.T) {
 				keyX,
 			),
 		)
+	})
+
+	t.Run("FrontierKeyNeverNested", func(t *testing.T) {
+		// D returns zero and depends on F, which returns a
+		// larger value and depends on A. Without a frontier, D
+		// nests F, and subsequently A. If F is part of the
+		// frontier, D must hoist it. A remains hoisted by F.
+		const keyF = cacheTestFrontierKeyBase + 1
+		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+			keyD: constant(0, keyF),
+			keyF: constant(1000, keyA),
+			keyA: constant(1, keyI),
+		}
+		overrides := map[uint32]uint32{keyI: 0}
+		require.Empty(t, getHoistedKeys(t, math.MaxInt, functions, overrides, keyF, keyA))
+		frontier = cacheTestFrontier
+		defer func() { frontier = nil }()
+		require.Equal(t, []uint32{keyF, keyA}, getHoistedKeys(t, math.MaxInt, functions, overrides, keyF, keyA))
+	})
+
+	t.Run("FrontierKeyNeverSettledThrough", func(t *testing.T) {
+		// D returns zero and depends on X, which depends on F.
+		// F returns an even larger value. Without a frontier,
+		// X can be settled by replacing F by its settled
+		// dependencies, meaning D nests both X and F. If F is
+		// part of the frontier, X cannot be settled, so D must
+		// hoist X, while X hoists F.
+		const keyF = cacheTestFrontierKeyBase + 2
+		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+			keyD: constant(0, keyX),
+			keyX: constant(1000, keyF),
+			keyF: constant(1000000000, keyI),
+		}
+		overrides := map[uint32]uint32{keyI: 0}
+		require.Empty(t, getHoistedKeys(t, math.MaxInt, functions, overrides, keyX, keyF))
+		frontier = cacheTestFrontier
+		defer func() { frontier = nil }()
+		require.Equal(t, []uint32{keyX, keyF}, getHoistedKeys(t, math.MaxInt, functions, overrides, keyX, keyF))
 	})
 
 	// D returns zero and depends on X. X depends on Y and Z1 to Z3.

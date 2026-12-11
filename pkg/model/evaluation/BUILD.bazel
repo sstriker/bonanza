@@ -7,6 +7,7 @@ go_library(
         "computer.go",
         "environment.go",
         "executor.go",
+        "frontier.go",
         "graphlet.go",
         "key_message_types.go",
         "leak_checking_computer.go",

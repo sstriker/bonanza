@@ -32,6 +32,13 @@ message ActionTagKeyData {
   // are written to the cache, actions using different values should
   // not share cache entries.
   uint32 maximum_hoisted_dependencies_count = 4;
+
+  // PROTOTYPE: SHA-256 hash of the key types that are never nested
+  // into graphlets, and through which graphlets are never settled
+  // (the global frontier set). As this affects the shape of graphlets
+  // that are written to the cache, actions using different sets
+  // should not share cache entries. Empty if no such set is used.
+  bytes never_nested_key_types_hash = 5;
 }
 
 // DependenciesHashRecord is a message for which a reference is computed

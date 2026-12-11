@@ -21,6 +21,7 @@ type ActionTagKeyDataBuilder struct {
 	f1    protorecord.Built[tag.CommonKeyDataView]
 	f2    []byte
 	f3    protorecord.Built[chunking.ParametersView]
+	f5    []byte
 	f4    uint32
 	state uint8
 }
@@ -55,6 +56,13 @@ func (b *ActionTagKeyDataBuilder) SetMaximumHoistedDependenciesCount(value uint3
 	return b
 }
 
+// SetNeverNestedKeyTypesHash sets field never_nested_key_types_hash.
+func (b *ActionTagKeyDataBuilder) SetNeverNestedKeyTypesHash(value []byte) *ActionTagKeyDataBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f5 = value
+	return b
+}
+
 // HasCommonTagKeyData returns whether field common_tag_key_data is set.
 func (b *ActionTagKeyDataBuilder) HasCommonTagKeyData() bool {
 	return b.f1.IsSet()
@@ -73,6 +81,11 @@ func (b *ActionTagKeyDataBuilder) HasChunkingParameters() bool {
 // GetMaximumHoistedDependenciesCount returns the value of field maximum_hoisted_dependencies_count.
 func (b *ActionTagKeyDataBuilder) GetMaximumHoistedDependenciesCount() uint32 {
 	return b.f4
+}
+
+// GetNeverNestedKeyTypesHash returns the value of field never_nested_key_types_hash.
+func (b *ActionTagKeyDataBuilder) GetNeverNestedKeyTypesHash() []byte {
+	return b.f5
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -99,14 +112,18 @@ func (b *ActionTagKeyDataBuilder) ComputeSize() (uint32, protorecord.PayloadFlag
 		mask |= 0x20
 		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f4)))
 	}
+	if !(len(b.f5) == 0) {
+		mask |= 0x40
+		payloadsSize += uint64(len(b.f5))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ActionTagKeyDataBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [4]int
-	var layouts [4]protorecord.FieldLayout
+	var sizes [5]int
+	var layouts [5]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -134,6 +151,11 @@ func (b *ActionTagKeyDataBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = protorecord.SizeUint(uint64(b.f4))
 		n++
 	}
+	if !(len(b.f5) == 0) {
+		mask |= 0x40
+		sizes[n] = len(b.f5)
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -149,6 +171,9 @@ func (b *ActionTagKeyDataBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x20 != 0 {
 		dst = protorecord.AppendUint(dst, uint64(b.f4))
+	}
+	if mask&0x40 != 0 {
+		dst = append(dst, b.f5...)
 	}
 	return dst
 }
