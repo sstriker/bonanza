@@ -63,10 +63,15 @@ message ApplicationConfiguration {
   // renewed prematurely.
   //
   // To prevent DAGs from becoming incomplete while they are in use,
-  // leases that are less than this fraction of the retention above the
-  // watermark are renewed proactively. Objects in the local object
-  // store whose leases are below this threshold are rewritten, so that
-  // they get a new lease.
+  // leases of objects are renewed proactively if the objects would be
+  // overwritten once this fraction of the capacity of the local object
+  // store has been written, on top of what is written during the
+  // watermark lookahead. Objects in the local object store whose
+  // leases are below this threshold are rewritten, so that they get a
+  // new lease. As long as the local object store has enough free
+  // space, no data is at risk of being overwritten, and no leases are
+  // renewed. Once it is full and data is written at a steady rate,
+  // leases of objects in the oldest fraction of the store are renewed.
   //
   // Setting this lower than 0.5 means that leases are renewed less
   // frequently, reducing the amount of traffic caused by traversing

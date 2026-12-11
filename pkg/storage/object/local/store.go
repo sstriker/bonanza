@@ -25,6 +25,11 @@ type Store interface {
 
 	GetWatermark() time.Time
 
+	// GetLeaseRenewalCutoff returns the point in time below which
+	// leases should be renewed proactively. See
+	// EpochList.GetLeaseRenewalCutoff().
+	GetLeaseRenewalCutoff() time.Time
+
 	// GetIncarnation returns the incarnation of the store, and the
 	// last incarnations hash that was persisted alongside it. See
 	// EpochList.GetIncarnation().
@@ -263,4 +268,10 @@ func (s *store) GetWatermark() time.Time {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 	return s.epochList.GetWatermark()
+}
+
+func (s *store) GetLeaseRenewalCutoff() time.Time {
+	s.lock.RLock()
+	defer s.lock.RUnlock()
+	return s.epochList.GetLeaseRenewalCutoff()
 }

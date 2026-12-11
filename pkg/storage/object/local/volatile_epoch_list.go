@@ -116,6 +116,10 @@ func (el *volatileEpochList) GetWatermark() time.Time {
 	return el.leaseTracker.getWatermark()
 }
 
+func (el *volatileEpochList) GetLeaseRenewalCutoff() time.Time {
+	return el.leaseTracker.getLeaseRenewalCutoff()
+}
+
 func (el *volatileEpochList) InvalidateLeases() {
 	el.leaseTracker.invalidate()
 	el.updateWatermark()

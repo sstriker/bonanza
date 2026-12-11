@@ -16,10 +16,10 @@ import (
 )
 
 type store struct {
-	base                 object.Store[object.FlatReference, time.Time]
-	clock                clock.Clock
-	getWatermark         func() time.Time
-	leaseRenewalFraction float64
+	base                  object.Store[object.FlatReference, time.Time]
+	clock                 clock.Clock
+	getWatermark          func() time.Time
+	getLeaseRenewalCutoff func() time.Time
 
 	lock      sync.Mutex
 	leasesMap lossymap.Map[object.LocalReference, Lease, Lease]
@@ -41,23 +41,23 @@ type LeasesMap = lossymap.Map[object.LocalReference, Lease, Lease]
 // watermark of the cluster does not exceed it. The lease of a parent
 // object is the minimum of its own timestamp and that of its children.
 //
-// The watermark is provided by getWatermark. Leases that are less than
-// leaseRenewalFraction of the cluster's retention (i.e., the time
-// between the watermark and the current time) above the watermark are
-// renewed proactively.
+// The watermark is provided by getWatermark. Leases below the cutoff
+// returned by getLeaseRenewalCutoff are renewed proactively. This
+// cutoff should only exceed the watermark for objects that are at risk
+// of being overwritten in the near future.
 func NewStore(
 	base object.Store[object.FlatReference, time.Time],
 	clock clock.Clock,
 	getWatermark func() time.Time,
-	leaseRenewalFraction float64,
+	getLeaseRenewalCutoff func() time.Time,
 	leasesMap LeasesMap,
 ) object.Store[object.LocalReference, Lease] {
 	return &store{
-		base:                 base,
-		clock:                clock,
-		getWatermark:         getWatermark,
-		leaseRenewalFraction: leaseRenewalFraction,
-		leasesMap:            leasesMap,
+		base:                  base,
+		clock:                 clock,
+		getWatermark:          getWatermark,
+		getLeaseRenewalCutoff: getLeaseRenewalCutoff,
+		leasesMap:             leasesMap,
 	}
 }
 
@@ -118,8 +118,8 @@ func (s *store) UploadObject(ctx context.Context, reference object.LocalReferenc
 			// during the second call.
 			watermark := s.getWatermark()
 			leaseExpirationCutoff := NewLeaseFromTime(watermark)
-			leaseIncompleteCutoff := NewLeaseFromTime(GetLeaseRenewalCutoff(watermark, s.clock.Now(), s.leaseRenewalFraction))
-			if len(childrenLeases) > 0 {
+			leaseIncompleteCutoff := NewLeaseFromTime(s.getLeaseRenewalCutoff())
+			if len(childrenLeases) > 0 || leaseIncompleteCutoff < leaseExpirationCutoff {
 				leaseIncompleteCutoff = leaseExpirationCutoff
 			}
 

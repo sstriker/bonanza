@@ -21,8 +21,9 @@ func TestVolatileEpochListWatermarkLookahead(t *testing.T) {
 		clock := NewMockClock(ctrl)
 		clock.EXPECT().Now().DoAndReturn(func() time.Time { return now }).AnyTimes()
 		el := local.NewVolatileEpochList(maximumLocationSpan, random.NewFastSingleThreadedGenerator(), &local.LeaseTrackingConfiguration{
-			Clock:              clock,
-			WatermarkLookahead: time.Minute,
+			Clock:                clock,
+			WatermarkLookahead:   time.Minute,
+			LeaseRenewalFraction: 0.5,
 		})
 		for i := 1; i <= seconds; i++ {
 			now = t0.Add(time.Duration(i) * time.Second)
@@ -38,6 +39,22 @@ func TestVolatileEpochListWatermarkLookahead(t *testing.T) {
 		el := newEpochList(ctrl, 10000, 120)
 		require.Equal(t, t0, el.GetWatermark())
 		require.Equal(t, t0, el.GetSafeSince(0))
+
+		// Even if another 5000 bytes are written on top of the
+		// lookahead, nothing is overwritten. Leases don't need
+		// to be renewed, regardless of how old they are.
+		require.Equal(t, t0, el.GetLeaseRenewalCutoff())
+	})
+
+	t.Run("PartiallyFull", func(t *testing.T) {
+		// 6000 of 10000 bytes used. The lookahead of 1220 bytes
+		// still fits, but writing another 5000 bytes would
+		// overwrite data up to location 2220, which was written
+		// at 223s. Leases of that data need to be renewed.
+		ctrl := gomock.NewController(t)
+		el := newEpochList(ctrl, 10000, 600)
+		require.Equal(t, t0, el.GetWatermark())
+		require.Equal(t, t0.Add(223*time.Second), el.GetLeaseRenewalCutoff())
 	})
 
 	t.Run("Full", func(t *testing.T) {
@@ -47,5 +64,9 @@ func TestVolatileEpochListWatermarkLookahead(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		el := newEpochList(ctrl, 5000, 600)
 		require.Equal(t, t0.Add(223*time.Second), el.GetWatermark())
+
+		// Writing another 2500 bytes overwrites data up to
+		// location 4720, which was written at 473s.
+		require.Equal(t, t0.Add(473*time.Second), el.GetLeaseRenewalCutoff())
 	})
 }
