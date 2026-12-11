@@ -45,6 +45,14 @@ type cacheTestStorage struct {
 
 	// The number of tags that were resolved successfully.
 	tagResolvesFound int
+	// The number of tags that were updated.
+	tagUpdates int
+	// Tags that were resolved successfully since the last call to
+	// collectGarbage().
+	resolvedTags map[[sha256.Size]byte]struct{}
+	// Tags that were updated since the last call to
+	// collectGarbage().
+	updatedTags map[[sha256.Size]byte]struct{}
 }
 
 func newCacheTestStorage() *cacheTestStorage {
@@ -91,12 +99,62 @@ func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]
 		return object.LocalReference{}, status.Error(codes.NotFound, "Tag not found")
 	}
 	s.tagResolvesFound++
+	if s.resolvedTags == nil {
+		s.resolvedTags = map[[sha256.Size]byte]struct{}{}
+	}
+	s.resolvedTags[keyHash] = struct{}{}
 	return reference, nil
+}
+
+// collectGarbage simulates the expiration of leases. Objects are
+// removed, unless they can be reached from a tag that was resolved or
+// updated since the previous call. Tags are kept, but may refer to
+// objects that no longer exist. The number of objects removed is
+// returned.
+func (s *cacheTestStorage) collectGarbage() int {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	reachable := map[object.LocalReference]struct{}{}
+	var pending []object.LocalReference
+	for keyHash := range s.resolvedTags {
+		pending = append(pending, s.tags[keyHash])
+	}
+	for keyHash := range s.updatedTags {
+		pending = append(pending, s.tags[keyHash])
+	}
+	for len(pending) > 0 {
+		reference := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if _, ok := reachable[reference]; ok {
+			continue
+		}
+		reachable[reference] = struct{}{}
+		if contents, ok := s.objects[reference]; ok {
+			for i := 0; i < reference.GetDegree(); i++ {
+				pending = append(pending, contents.GetOutgoingReference(i))
+			}
+		}
+	}
+	removed := 0
+	for reference := range s.objects {
+		if _, ok := reachable[reference]; !ok {
+			delete(s.objects, reference)
+			removed++
+		}
+	}
+	s.resolvedTags = nil
+	s.updatedTags = nil
+	return removed
 }
 
 func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) error {
 	s.lock.Lock()
 	s.tags[keyHash] = reference
+	s.tagUpdates++
+	if s.updatedTags == nil {
+		s.updatedTags = map[[sha256.Size]byte]struct{}{}
+	}
+	s.updatedTags[keyHash] = struct{}{}
 	s.lock.Unlock()
 	return nil
 }
@@ -219,6 +277,9 @@ type cacheTestHarness struct {
 	inspect func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
 	// If set, whether keys are queued last in, first out.
 	depthFirstAdmission *bool
+
+	// If set, the router of units of fan-out.
+	fanOutRouter model_evaluation.FanOutRouter
 
 	// If set, called by build() after results are uploaded.
 	afterUpload func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
@@ -352,6 +413,28 @@ func (h *cacheTestHarness) build(
 	overrides map[uint32]uint32,
 	root uint32,
 ) (uint32, map[uint32]int) {
+	b := h.startBuild(t, functions, overrides, root)
+	require.NoError(t, b.evaluate(ctx))
+	return b.finish(ctx, t)
+}
+
+// cacheTestBuild is a build that is in progress.
+type cacheTestBuild struct {
+	harness           *cacheTestHarness
+	computer          *cacheTestComputer
+	queues            model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata]
+	recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]
+	probeKeyState     *model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]
+}
+
+// startBuild creates the RecursiveComputer of a build, without
+// evaluating any keys.
+func (h *cacheTestHarness) startBuild(
+	t *testing.T,
+	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
+	overrides map[uint32]uint32,
+	root uint32,
+) *cacheTestBuild {
 	computer := &cacheTestComputer{
 		functions:   functions,
 		root:        root,
@@ -383,6 +466,9 @@ func (h *cacheTestHarness) build(
 	if h.depthFirstAdmission != nil {
 		recursiveComputer.SetDepthFirstAdmission(*h.depthFirstAdmission)
 	}
+	if h.fanOutRouter != nil {
+		recursiveComputer.SetFanOutRouter(h.fanOutRouter)
+	}
 
 	for key, value := range overrides {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))
@@ -405,12 +491,29 @@ func (h *cacheTestHarness) build(
 		),
 	)
 	require.NoError(t, err)
+	return &cacheTestBuild{
+		harness:           h,
+		computer:          computer,
+		queues:            queues,
+		recursiveComputer: recursiveComputer,
+		probeKeyState:     probeKeyState,
+	}
+}
 
-	require.NoError(t, program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-		queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
-		return recursiveComputer.WaitForEvaluation(ctx, probeKeyState)
-	}))
+// evaluate evaluates keys until the probe key has been evaluated, or
+// evaluation is stalled.
+func (b *cacheTestBuild) evaluate(ctx context.Context) error {
+	return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+		b.queues.ProcessAllEvaluatableKeys(dependenciesGroup, b.recursiveComputer)
+		return b.recursiveComputer.WaitForEvaluation(ctx, b.probeKeyState)
+	})
+}
 
+// finish uploads the results of a build into the cache. It returns the
+// value of the root key, and the number of times each key was
+// evaluated.
+func (b *cacheTestBuild) finish(ctx context.Context, t *testing.T) (uint32, map[uint32]int) {
+	h, recursiveComputer := b.harness, b.recursiveComputer
 	if h.inspect != nil {
 		h.inspect(recursiveComputer)
 	}
@@ -427,7 +530,7 @@ func (h *cacheTestHarness) build(
 	if h.afterUpload != nil {
 		h.afterUpload(recursiveComputer)
 	}
-	return computer.rootValue, computer.evaluations
+	return b.computer.rootValue, b.computer.evaluations
 }
 
 func TestRecursiveComputerCache(t *testing.T) {

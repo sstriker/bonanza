@@ -836,6 +836,7 @@ func (b *LookupResult_InitialBuilder) Build() protorecord.Built[LookupResult_Ini
 // LookupResult_HitDeepBuilder constructs message bonanza.model.evaluation.cache.LookupResult.HitDeep.
 type LookupResult_HitDeepBuilder struct {
 	f1    protorecord.Built[core.DecodableReferenceView]
+	f2    protorecord.Built[list.ListView[btree.NodeView[core.DecodableReferenceView, wellknown.EmptyView]]]
 	state uint8
 }
 
@@ -848,9 +849,21 @@ func (b *LookupResult_HitDeepBuilder) SetGraphletLookupResultReference(value pro
 	return b
 }
 
+// SetCoveredLookupResults sets field covered_lookup_results. Providing an unset value clears the field.
+func (b *LookupResult_HitDeepBuilder) SetCoveredLookupResults(value protorecord.Built[list.ListView[btree.NodeView[core.DecodableReferenceView, wellknown.EmptyView]]]) *LookupResult_HitDeepBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
 // HasGraphletLookupResultReference returns whether field graphlet_lookup_result_reference is set.
 func (b *LookupResult_HitDeepBuilder) HasGraphletLookupResultReference() bool {
 	return b.f1.IsSet()
+}
+
+// HasCoveredLookupResults returns whether field covered_lookup_results is set.
+func (b *LookupResult_HitDeepBuilder) HasCoveredLookupResults() bool {
+	return b.f2.IsSet()
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -864,19 +877,32 @@ func (b *LookupResult_HitDeepBuilder) ComputeSize() (uint32, protorecord.Payload
 		payloadsSize += uint64(b.f1.SizeBytes())
 		flags |= b.f1.Flags()
 	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		payloadsSize += uint64(b.f2.SizeBytes())
+		flags |= b.f2.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *LookupResult_HitDeepBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [1]int
-	var layouts [1]protorecord.FieldLayout
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
 		sizes[n] = int(b.f1.SizeBytes())
 		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		sizes[n] = int(b.f2.SizeBytes())
+		if b.f2.ContainsLinks() {
 			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
 		}
 		n++
@@ -887,6 +913,9 @@ func (b *LookupResult_HitDeepBuilder) AppendTo(dst []byte) []byte {
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
 	if mask&0x4 != 0 {
 		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
 	}
 	return dst
 }
@@ -903,3 +932,9 @@ func (b *LookupResult_HitDeepBuilder) Build() protorecord.Built[LookupResult_Hit
 	b.state |= 0x1
 	return protorecord.BuildPayload[LookupResult_HitDeepView](b)
 }
+
+// LookupResultReferencesBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.core.DecodableReference,google.protobuf.Empty>.
+type LookupResultReferencesBuilder = btree.NodeBuilder[core.DecodableReferenceView, wellknown.EmptyView]
+
+// LookupResultReferences_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.core.DecodableReference,google.protobuf.Empty>.Parent.
+type LookupResultReferences_ParentBuilder = btree.Node_ParentBuilder[core.DecodableReferenceView, wellknown.EmptyView]

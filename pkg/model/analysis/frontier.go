@@ -84,6 +84,18 @@ var frontierTiers = []evaluation.FrontierTier{
 			"bonanza.model.analysis.FilesRoot.Key",
 		},
 	},
+	{
+		// PROTOTYPE: fan-out units that are not part of G
+		// (fanout-design.md §5.2, frontier-set.md §3).
+		// BuildResult depends on one TargetCompletion per
+		// requested target, so without it, the root of a large
+		// build would hold the private keys of every target.
+		// These keys only have a whole-input entry.
+		Name: "completion",
+		KeyTypes: []string{
+			"bonanza.model.analysis.TargetCompletion.Key",
+		},
+	},
 }
 
 // requestedKeyStopSets are the stop sets of the deep entries of
@@ -101,7 +113,9 @@ var requestedKeyStopSets = [][]string{
 // BONANZA_PROTO_FRONTIER=0 in the builder's environment, which yields
 // tag keys and graphlets identical to the ones of builders without
 // this prototype. Setting BONANZA_PROTO_FRONTIER=nodeep only disables
-// deep entries.
+// deep entries. Setting BONANZA_PROTO_FRONTIER=nowholeinput disables
+// the whole-input entries of keys that are not requested, and lets
+// outcomes include keys below frontier keys (fanout-design.md §3.2).
 var Frontier = newFrontier()
 
 func newFrontier() *evaluation.Frontier {
@@ -114,8 +128,10 @@ func newFrontier() *evaluation.Frontier {
 			tiers[i].DeepStopSet = nil
 		}
 		return evaluation.NewFrontier(tiers, nil)
-	default:
+	case "nowholeinput":
 		return evaluation.NewFrontier(frontierTiers, requestedKeyStopSets)
+	default:
+		return evaluation.NewFrontier(frontierTiers, requestedKeyStopSets).WithWholeInputEntries()
 	}
 }
 

@@ -107,6 +107,9 @@ type RecursiveComputerStatistics struct {
 	EvaluatedKeys uint64
 	// Number of keys whose evaluation and upload completed.
 	CompletedKeys uint64
+	// PROTOTYPE: number of keys that wait for another builder to
+	// evaluate them (fan-out).
+	WaitingKeys uint64
 }
 
 // GetStatistics returns counters on the number of keys that the
@@ -122,6 +125,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetStatistics() RecursiveCom
 		EvaluatingKeys:  rc.evaluatingKeys.count,
 		EvaluatedKeys:   rc.evaluatedKeys.count + rc.uploadingKeys.count,
 		CompletedKeys:   rc.completedKeysCount,
+		WaitingKeys:     rc.waitingKeys.count,
 	}
 }
 
@@ -161,6 +165,7 @@ func sampleStatisticsDuringAction(ctx context.Context, clock clock.Clock, interv
 		keyStatesCurrent.WithLabelValues("Evaluating").Set(float64(stats.EvaluatingKeys))
 		keyStatesCurrent.WithLabelValues("Evaluated").Set(float64(stats.EvaluatedKeys))
 		keyStatesCurrent.WithLabelValues("Completed").Set(float64(stats.CompletedKeys))
+		keyStatesCurrent.WithLabelValues("Waiting").Set(float64(stats.WaitingKeys))
 		if heapBytes > baseline && heapBytes-baseline > peakHeapBytes {
 			peakHeapBytes = heapBytes - baseline
 			keysAtPeakHeap = stats.Keys

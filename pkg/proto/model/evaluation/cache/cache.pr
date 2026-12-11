@@ -203,5 +203,26 @@ message LookupResult {
     // this is an outgoing reference, the lease of the deep entry's
     // tag covers the graphlet.
     bonanza.model.core.DecodableReference graphlet_lookup_result_reference = 1;
+
+    // PROTOTYPE: references to the objects that lookups of the keys
+    // between the key and its cut need, sorted by reference
+    // (f6-design.md §4.4). A hit on the deep entry skips these
+    // lookups, so they are no longer renewed by being read. As these
+    // are outgoing references, the lease of the deep entry's tag
+    // covers them instead.
+    //
+    // For every key between the key and its cut, these are the
+    // lookup results along the chain leading to its graphlet (the
+    // initial lookup result, lookup results returning missing
+    // dependencies, and the graphlet), or the LookupResult of a deep
+    // entry of that key, if the stop set of that entry contains the
+    // stop set of this entry. Keys in the cut, and keys below it,
+    // are not covered, so that everything referenced is a function
+    // of the values of the keys in the cut.
+    bonanza.encoding.protorecord.list.List<LookupResultReferences> covered_lookup_results = 2;
   }
 }
+
+// PROTOTYPE: a list of references to LookupResult messages, stored as
+// a B-tree.
+alias LookupResultReferences = bonanza.model.core.btree.Node<bonanza.model.core.DecodableReference, google.protobuf.Empty>;

@@ -1,0 +1,163 @@
+package evaluation
+
+import (
+	"context"
+	"errors"
+
+	model_core "bonanza.build/pkg/model/core"
+	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
+	"bonanza.build/pkg/storage/object"
+)
+
+// PROTOTYPE: fan-out of the evaluation of a build across builders
+// (fanout-design.md §3.2 item 3, and §4).
+//
+// Keys in the frontier are units of fan-out, provided that they have
+// whole-input entries (Frontier.WithWholeInputEntries). A
+// RecursiveComputer may be given a FanOutRouter, which decides which
+// units are evaluated elsewhere. Such units are only looked up through
+// their whole-input entry. If that yields a miss, the key is placed in
+// the waiting state instead of being evaluated. Keys depending on it
+// are blocked until the key is resumed or failed.
+//
+// When no key can make progress, and at least one key is waiting, the
+// RecursiveComputer is stalled. WaitForEvaluation() then returns
+// ErrStalled for keys that have not been evaluated. The cycle detector
+// does not consider keys that are blocked on waiting keys to be part
+// of a cycle.
+
+// ErrStalled is returned by WaitForEvaluation() if a key cannot be
+// evaluated, because evaluation depends on keys that are waiting to be
+// evaluated by another builder.
+var ErrStalled = errors.New("evaluation depends on keys that are evaluated by other builders")
+
+// FanOutRouter decides whether units of fan-out that need to be
+// evaluated are evaluated by this RecursiveComputer, or delegated.
+type FanOutRouter interface {
+	ShouldDelegate(keyReference object.LocalReference, keyTypeName string) bool
+}
+
+// SetFanOutRouter sets the router that decides which units of fan-out
+// are evaluated elsewhere. Units are only delegated if the frontier
+// has whole-input entries. The router may change its decisions over
+// time (e.g., when escalating from collapsed mode).
+func (rc *RecursiveComputer[TReference, TMetadata]) SetFanOutRouter(router FanOutRouter) {
+	rc.lock.Lock()
+	rc.fanOutRouter = router
+	rc.lock.Unlock()
+}
+
+// shouldDelegate returns whether a key that needs to be looked up
+// should only be looked up through its whole-input entry, and be
+// placed in the waiting state if that yields a miss.
+func (rc *RecursiveComputer[TReference, TMetadata]) shouldDelegate(ks *KeyState[TReference, TMetadata]) bool {
+	rc.lock.RLock()
+	router := rc.fanOutRouter
+	eligible := router != nil &&
+		rc.frontier.hasWholeInputEntries() &&
+		ks.isNeverNested() &&
+		!ks.isRequested &&
+		!ks.evaluateLocally
+	rc.lock.RUnlock()
+	if !eligible {
+		return false
+	}
+	key, err := ks.keyMessage.get()
+	if err != nil {
+		return false
+	}
+	return router.ShouldDelegate(ks.keyReference, internKeyTypeName(key.Message.GetType()))
+}
+
+// waitingValueState is the value state of a unit of fan-out that is
+// evaluated by another builder. It is not queued for evaluation. Keys
+// depending on it are blocked on it.
+type waitingValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	unevaluatedValueState[TReference, TMetadata]
+}
+
+func (waitingValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
+	panic("waiting keys are not evaluated")
+}
+
+func (waitingValueState[TReference, TMetadata]) disableCacheLookup() valueState[TReference, TMetadata] {
+	return nil
+}
+
+func (waitingValueState[TReference, TMetadata]) gotFailedDependency(err NestedError[TReference, TMetadata]) valueState[TReference, TMetadata] {
+	panic("waiting keys are not blocked on other keys")
+}
+
+func (vs *waitingValueState[TReference, TMetadata]) getGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
+	return vs, model_core.NewSimpleMessage[TReference](graphletView(&model_evaluation_pb.GraphletBuilder{})), nil
+}
+
+func (waitingValueState[TReference, TMetadata]) getHoistedDependencies() []*KeyState[TReference, TMetadata] {
+	return nil
+}
+
+func (waitingValueState[TReference, TMetadata]) getSettledDependencies() []*KeyState[TReference, TMetadata] {
+	return nil
+}
+
+// setStalledLocked marks the RecursiveComputer as stalled, waking up
+// callers of WaitForEvaluation().
+func (rc *RecursiveComputer[TReference, TMetadata]) setStalledLocked() {
+	if !rc.stalled {
+		rc.stalled = true
+		if rc.stalledWait != nil {
+			close(rc.stalledWait)
+			rc.stalledWait = nil
+		}
+	}
+}
+
+// IsStalled returns whether no key can make progress, because
+// evaluation depends on keys that are waiting.
+func (rc *RecursiveComputer[TReference, TMetadata]) IsStalled() bool {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	return rc.stalled
+}
+
+// GetWaitingKeys returns the keys that are waiting to be evaluated by
+// another builder, in the order in which they started waiting.
+func (rc *RecursiveComputer[TReference, TMetadata]) GetWaitingKeys() []*KeyState[TReference, TMetadata] {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	keyStates := make([]*KeyState[TReference, TMetadata], 0, rc.waitingKeys.count)
+	for ks := rc.waitingKeys.head.nextKey; ks != &rc.waitingKeys.head; ks = ks.nextKey {
+		keyStates = append(keyStates, ks)
+	}
+	return keyStates
+}
+
+// ResumeWaitingKey causes a waiting key to be looked up again. This
+// should be called after another builder has evaluated the key, so
+// that the lookup of its whole-input entry yields a hit. If the lookup
+// yields a miss, the key is evaluated by this RecursiveComputer.
+func (rc *RecursiveComputer[TReference, TMetadata]) ResumeWaitingKey(ks *KeyState[TReference, TMetadata]) {
+	rc.lock.Lock()
+	defer rc.lock.Unlock()
+	if _, ok := ks.valueState.(*waitingValueState[TReference, TMetadata]); !ok {
+		return
+	}
+	rc.waitingKeys.remove(ks)
+	ks.evaluateLocally = true
+	ks.valueState = initialValueState[TReference, TMetadata]{}
+	rc.enqueueForEvaluation(ks)
+}
+
+// FailWaitingKey marks a waiting key as failed. This should be called
+// if another builder failed to evaluate the key.
+func (rc *RecursiveComputer[TReference, TMetadata]) FailWaitingKey(ks *KeyState[TReference, TMetadata], err error) {
+	rc.lock.Lock()
+	defer rc.lock.Unlock()
+	if _, ok := ks.valueState.(*waitingValueState[TReference, TMetadata]); !ok {
+		return
+	}
+	rc.waitingKeys.remove(ks)
+	ks.valueState = &earlyFailedValueState[TReference, TMetadata]{err: err}
+	rc.stalled = false
+	rc.evaluatedKeyState(ks)
+}
