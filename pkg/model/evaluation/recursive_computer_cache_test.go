@@ -14,6 +14,7 @@ import (
 
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
+	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_evaluation "bonanza.build/pkg/model/evaluation"
@@ -212,6 +213,14 @@ type cacheTestHarness struct {
 	// are nested into graphlets during the next build.
 	maximumHoistedDependenciesCount int
 
+	// The chunking parameters and action tag key reference to use
+	// during the next build. The executor derives the action tag
+	// key reference from the chunking parameters and the hoisting
+	// limit, meaning that builds using different values of these
+	// parameters don't share evaluation cache entries.
+	chunkingParameters    chunking.Parameters
+	actionTagKeyReference object.LocalReference
+
 	// If set, called by build() after evaluation completes and
 	// before results are uploaded.
 	inspect func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
@@ -231,6 +240,8 @@ func newCacheTestHarness(t *testing.T) *cacheTestHarness {
 	))
 	return &cacheTestHarness{
 		maximumHoistedDependenciesCount: math.MaxInt,
+		chunkingParameters:              testChunkingParameters,
+		actionTagKeyReference:           object.MustNewSHA256V1LocalReference("9aa6b4ec3b3a1b6c3c4d7b0b07dcb1f3ee5e2e2a59a4b2e5e1f4e0de8d0e5c1a", 100, 0, 0, 0),
 
 		storage: storage,
 		clock: &cacheTestClock{
@@ -313,10 +324,10 @@ func (h *cacheTestHarness) build(
 		computer,
 		queues,
 		object.SHA256V1ReferenceFormat,
-		testChunkingParameters,
+		h.chunkingParameters,
 		h.storage,
 		h.storage,
-		/* actionTagKeyReference = */ object.MustNewSHA256V1LocalReference("9aa6b4ec3b3a1b6c3c4d7b0b07dcb1f3ee5e2e2a59a4b2e5e1f4e0de8d0e5c1a", 100, 0, 0, 0),
+		h.actionTagKeyReference,
 		h.graphletReader,
 		h.lookupResultReader,
 		h.lookupResultInitialReader,
@@ -1292,10 +1303,10 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		computer,
 		queues,
 		object.SHA256V1ReferenceFormat,
-		testChunkingParameters,
+		h.chunkingParameters,
 		h.storage,
 		h.storage,
-		/* actionTagKeyReference = */ object.MustNewSHA256V1LocalReference("9aa6b4ec3b3a1b6c3c4d7b0b07dcb1f3ee5e2e2a59a4b2e5e1f4e0de8d0e5c1a", 100, 0, 0, 0),
+		h.actionTagKeyReference,
 		h.graphletReader,
 		h.lookupResultReader,
 		h.lookupResultInitialReader,
