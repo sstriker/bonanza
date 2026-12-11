@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""corpus_analyze.py <name> <top label> [--models=K] [--workspace=<dir name>]
+"""corpus_analyze.py <name> <top label> [--models=K] [--workspace=<dir name>] [--suffix=_full] [--rec=<recording or profile>]
+                  [--touch-repo=<canonical repo of the git tree>] [--no-touch]
 Post-processing of corpus.sh output (corpus/out_<name>):
   per step: translate the dump twice into corpus/out_<name>/tr/
      lo  action results change only when an execution node says so; analysis-only dumps have none, so a source
@@ -16,8 +17,11 @@ R = '/home/user/bench92/refgraphs/'; sys.path.insert(0, R); from classify import
 name, top = sys.argv[1], sys.argv[2]
 K = int(next((a.split('=')[1] for a in sys.argv if a.startswith('--models=')), 3))
 ws = next((a.split('=')[1] for a in sys.argv if a.startswith('--workspace=')), name)
-W = R + 'corpus/' + name; O = R + 'corpus/out_' + name; T = O + '/tr'; os.makedirs(T, exist_ok=True)
-REC = '/home/user/bench92/graphs/bbs2/edit2.full.txt'
+SUF = next((a.split('=', 1)[1] for a in sys.argv if a.startswith('--suffix=')), '')        # e.g. _full (corpus_full.sh output)
+REC = next((a.split('=', 1)[1] for a in sys.argv if a.startswith('--rec=')), '/home/user/bench92/graphs/bbs2/edit2.full.txt')   # recording or rec_profile.py output
+TREPO = next((a.split('=', 1)[1] for a in sys.argv if a.startswith('--touch-repo=')), '')  # repository that holds the git tree's files ('' = main)
+NOTOUCH = '--no-touch' in sys.argv   # full builds: FILE nodes carry real digests, so touched files are not salted
+W = R + 'corpus/' + name; O = R + 'corpus/out_' + name + SUF; T = O + '/tr'; os.makedirs(T, exist_ok=True)
 steps = []
 for l in open(O + '/steps.txt'):
     s, c, d = l.split()
@@ -37,13 +41,13 @@ def repo_of(nm):
     if t in ('FileRoot', 'TargetOutput'): return ident.split('/')[1] if ident.startswith('external/') else ('' if not ident.startswith('bazel-out') else (ident.split('/external/')[1].split('/')[0] if '/external/' in ident else ''))
     return m.group(1) if m else ''
 prev = None; models = 0; rows = []
-churn = gzip.open(f'{R}churn/{name}.jsonl.gz', 'wt')
+churn = gzip.open(f'{R}churn/{name}{SUF}.jsonl.gz', 'wt')
 for i, (s, c, d) in enumerate(steps):
     files = [f for f in git('diff', '--name-only', steps[i - 1][1], c).split('\n') if f] if i else []
     ks = collections.Counter(kind(f) for f in files)
     cls = 'base' if not i else 'dep' if ks['dep'] else 'bzl' if ks['bzl'] else 'BUILD' if ks['BUILD'] else 'src' if ks['src'] else 'doc/ci'
     for f in files: touch[f] = c[:12]
-    tf = f'{T}/{s}.touch'; open(tf, 'w').write(''.join(f'{f}\t{x}\n' for f, x in touch.items()))
+    tf = f'{T}/{s}.touch'; open(tf, 'w').write('' if NOTOUCH else ''.join(f'{TREPO + "//" if TREPO else ""}{f}\t{x}\n' for f, x in touch.items()))
     for v, extra in (('lo', []), ('hi', ['--assume-outputs-change'])):
         out = f'{T}/{s}.{v}.full.txt'
         if not os.path.exists(out) and not os.path.exists(out + '.gz'):

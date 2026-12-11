@@ -8,14 +8,14 @@
            if (entry.keepsEdges()) {
              GroupedDeps deps = GroupedDeps.decompress(entry.getCompressedDirectDepsForDoneEntry());
              for (int i = 0; i < deps.numGroups(); i++) {
-@@ -371,6 +372,53 @@
+@@ -371,6 +372,96 @@
          });
    }
  
 +  /**
 +   * LOCAL PATCH (reference-graph extraction, not for upstream): one line describing a done node's
 +   * value. "changed" is the version at which the value last changed according to Skyframe's own
-+   * change pruning; "hash" is {@code hashCode()} of the value; "eq" says whether the value's class
++   * change pruning; "hash" (only with -Dskyframe.dump.hash=true) is {@code hashCode()} of the value; "eq" says whether the value's class
 +   * overrides {@code equals} (without it, every re-evaluation counts as a change); "sha" is a
 +   * SHA-256 over {@code debugPrint} output with timestamps, inode numbers and identity hash codes
 +   * removed, computed only with --host_jvm_args=-Dskyframe.dump.sha=true.
@@ -35,11 +35,54 @@
 +      } catch (NoSuchMethodException e) {
 +        hasEquals = false;
 +      }
-+      sb.append(String.format(" hash=%08x eq=%d class=%s", value.hashCode(), hasEquals ? 1 : 0, clazz.getName()));
-+      if (Boolean.getBoolean("skyframe.dump.sha")) {
++      // hashCode() is opt-in: on deeply shared Starlark structures (StarlarkList of StarlarkInfo, LLVM
++      // overlay) it does not cache and takes exponential time.
++      if (Boolean.getBoolean("skyframe.dump.hash")) {
++        sb.append(String.format(" hash=%08x", value.hashCode()));
++      }
++      sb.append(String.format(" eq=%d class=%s", hasEquals ? 1 : 0, clazz.getName()));
++      // Value classes whose debugPrint is skipped (skyframe.dump.sha.skip, comma-separated simple names).
++      // AspectValue.toString prints a provider map through Object.toString, i.e. its deep hashCode, which
++      // takes exponential time on the LLVM overlay; the identity hash it prints carries no content anyway.
++      java.util.List<String> skipNames =
++          java.util.Arrays.asList(System.getProperty("skyframe.dump.sha.skip", "AspectValue").split(","));
++      boolean skip = false;
++      for (Class<?> c = clazz; c != null && !skip; c = c.getSuperclass()) {
++        skip = skipNames.contains(c.getSimpleName());
++      }
++      if (skip && Boolean.getBoolean("skyframe.dump.sha")) {
++        sb.append(" sha=skipped");
++      } else if (Boolean.getBoolean("skyframe.dump.sha")) {
++        // debugPrint output is capped (skyframe.dump.sha.cap bytes, default 64 MiB); a capped value is
++        // marked "capped=1" and its digest covers the first cap bytes only.
++        final long cap = Long.getLong("skyframe.dump.sha.cap", 64L << 20);
++        final boolean[] capped = {false};
 +        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
-+        try (PrintStream printed = new PrintStream(bytes, false, "UTF-8")) {
++        java.io.OutputStream bounded =
++            new java.io.FilterOutputStream(bytes) {
++              @Override
++              public void write(int b) throws java.io.IOException {
++                if (bytes.size() >= cap) {
++                  capped[0] = true;
++                  throw new java.io.IOException("cap");
++                }
++                bytes.write(b);
++              }
++
++              @Override
++              public void write(byte[] b, int off, int len) throws java.io.IOException {
++                if (bytes.size() + len > cap) {
++                  capped[0] = true;
++                  throw new java.io.IOException("cap");
++                }
++                bytes.write(b, off, len);
++              }
++            };
++        try (PrintStream printed = new PrintStream(bounded, false, "UTF-8")) {
 +          value.debugPrint(printed);
++        }
++        if (capped[0]) {
++          sb.append(" capped=1");
 +        }
 +        // Drop what is not content: file timestamps and inode numbers, and identity hash codes.
 +        String text =

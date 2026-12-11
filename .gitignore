@@ -2,3 +2,4 @@ refgraphs/corpus
 refgraphs/ob_*
 refgraphs/bazel-patch/bazel-9.3.3-valuedigest
 refgraphs/__pycache__/
+refgraphs/bazel-patch/bazel-9.3.3-valuedigest2

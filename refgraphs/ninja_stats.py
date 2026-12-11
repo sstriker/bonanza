@@ -47,17 +47,27 @@ def stats(label, rule, ins, oo, outs):
         for f in ins[s] | oo[s]: consumers[f] += 1
     phony = [s for s in steps if rule[s] == 'phony']
     # depth in steps: longest chain step <- file <- step ...
-    sdeps = {s: {producer[f] for f in ins[s] | oo[s] if f in producer} for s in steps}
-    depth = {}
-    for r in steps:
-        if r in depth: continue
-        st = [(r, iter(sdeps[r]))]; depth[r] = -1
-        while st:
-            k, it = st[-1]
-            for d in it:
-                if d not in depth: depth[d] = -1; st.append((d, iter(sdeps[d]))); break
-            else:
-                depth[k] = 1 + max((depth[d] for d in sdeps[k] if depth[d] >= 0), default=0); st.pop()
+    def depths(sdeps):
+        depth = {}
+        for r in steps:
+            if r in depth: continue
+            st = [(r, iter(sdeps[r]))]; depth[r] = -1
+            while st:
+                k, it = st[-1]
+                for d in it:
+                    if d not in depth: depth[d] = -1; st.append((d, iter(sdeps[d]))); break
+                else:
+                    depth[k] = 1 + max((depth[d] for d in sdeps[k] if depth[d] >= 0), default=0); st.pop()
+        return depth
+    depth = depths({s: {producer[f] for f in ins[s] | oo[s] if f in producer} for s in steps})
+    # without order-only edges and without counting phony steps (CMake chains phony targets through order-only deps)
+    real = depths({s: {producer[f] for f in ins[s] if f in producer} for s in steps})
+    def real_depth():
+        dd = {}
+        sd = {s: {producer[f] for f in ins[s] if f in producer} for s in steps}
+        for s in sorted(steps, key=lambda s: real[s]):
+            dd[s] = (0 if rule[s] == 'phony' else 1) + max((dd[d] for d in sd[s]), default=0)
+        return dd
     src = [f for f in files if f not in producer]
     rc = collections.Counter(rule[s] for s in steps)
     def rkind(r):
@@ -70,6 +80,7 @@ def stats(label, rule, ins, oo, outs):
             'steps_non_phony': len(steps) - len(phony),
             'input_edges': sum(nin), 'order_only_edges': sum(len(oo[s]) for s in steps), 'output_edges': sum(len(outs[s]) for s in steps),
             'depth_steps_max': max(depth.values(), default=0),
+            'depth_steps_max_inputs_only_non_phony': max(real_depth().values(), default=0),
             'inputs_per_step': pct(nin), 'inputs_per_step_hist': hist(nin), 'inputs_per_step_mean': sum(nin) / max(1, len(steps)),
             'consumers_per_file': pct([consumers[f] for f in files]), 'consumers_hist': hist([consumers[f] for f in files]),
             'one_consumer_share': sum(1 for f in files if consumers[f] == 1) / max(1, len(files)),
