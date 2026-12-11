@@ -180,6 +180,7 @@ func main() {
 						tag_grpc.NewResolver(
 							tag_pb.NewResolverClient(storageGRPCClient),
 							/* leaseValidationContextSource = */ nil,
+							/* verifySignatures = */ true,
 						),
 						cacheTagSignaturePrivateKey,
 						configuration.GetUploadConcurrency(),

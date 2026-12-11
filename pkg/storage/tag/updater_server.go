@@ -14,6 +14,7 @@ import (
 type updaterServer struct {
 	updater          Updater[object.Namespace, []byte]
 	clusterWatermark *object.Watermark
+	verifySignatures bool
 }
 
 // NewUpdaterServer creates a gRPC server that is capable of creating or
@@ -22,10 +23,15 @@ type updaterServer struct {
 //
 // Requests are required to contain a lease validation context, which
 // is processed by clusterWatermark.
-func NewUpdaterServer(updater Updater[object.Namespace, []byte], clusterWatermark *object.Watermark) tag.UpdaterServer {
+//
+// If verifySignatures is false, signatures of values are not verified
+// before they are stored. This means that any party that is able to
+// reach this server is able to store values that clients reject.
+func NewUpdaterServer(updater Updater[object.Namespace, []byte], clusterWatermark *object.Watermark, verifySignatures bool) tag.UpdaterServer {
 	return &updaterServer{
 		updater:          updater,
 		clusterWatermark: clusterWatermark,
+		verifySignatures: verifySignatures,
 	}
 }
 
@@ -44,7 +50,12 @@ func (s *updaterServer) UpdateTag(ctx context.Context, request *tag.UpdateTagReq
 		return nil, util.StatusWrap(err, "Invalid key")
 	}
 
-	signedValue, err := NewSignedValueFromProto(request.GetSignedValue(), namespace.ReferenceFormat, key)
+	var signedValue SignedValue
+	if s.verifySignatures {
+		signedValue, err = NewSignedValueFromProto(request.GetSignedValue(), namespace.ReferenceFormat, key)
+	} else {
+		signedValue, err = NewSignedValueFromProtoWithoutVerification(request.GetSignedValue(), namespace.ReferenceFormat)
+	}
 	if err != nil {
 		return nil, util.StatusWrap(err, "Invalid signed value")
 	}

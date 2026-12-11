@@ -1,0 +1,75 @@
+package local_test
+
+import (
+	"crypto/ed25519"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"bonanza.build/pkg/storage/object"
+	"bonanza.build/pkg/storage/tag"
+	tag_local "bonanza.build/pkg/storage/tag/local"
+
+	"github.com/buildbarn/bb-storage/pkg/lossymap"
+	"github.com/stretchr/testify/require"
+)
+
+func TestBlockDeviceBackedTagRecordArray(t *testing.T) {
+	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	key := tag.Key{
+		SignaturePublicKey: *(*[ed25519.PublicKeySize]byte)(publicKey),
+		Hash:               [...]byte{1, 31: 0},
+	}
+	value := tag.Value{
+		Reference: object.MustNewSHA256V1LocalReference("185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969", 100, 0, 0, 0),
+		Timestamp: time.Unix(1000, 0),
+	}
+	signedValue, err := value.Sign(privateKey, key.Hash)
+	require.NoError(t, err)
+	unsignedValue := tag.SignedValue{Value: value}
+
+	recordSize := tag_local.TagRecordArrayFactory.GetBlockDeviceBackedRecordSize()
+	for _, verifySignaturesOnRead := range []bool{true, false} {
+		file, err := os.Create(filepath.Join(t.TempDir(), "tags"))
+		require.NoError(t, err)
+		defer file.Close()
+		require.NoError(t, file.Truncate(int64(4*recordSize)))
+		recordArray := tag_local.NewBlockDeviceBackedReferenceTagRecordArray(file, verifySignaturesOnRead)
+
+		// Records that were never written must be invalid.
+		_, err = recordArray.Get(0, struct{}{})
+		require.Equal(t, lossymap.ErrRecordInvalidOrExpired, err)
+
+		// Records can be read back.
+		record := lossymap.Record[tag.Key, tag_local.ValueWithLease]{
+			RecordKey: lossymap.RecordKey[tag.Key]{Key: key, Attempt: 3},
+			Value:     tag_local.ValueWithLease{SignedValue: signedValue, Lease: 123},
+		}
+		require.NoError(t, recordArray.Put(1, record, struct{}{}))
+		readRecord, err := recordArray.Get(1, struct{}{})
+		require.NoError(t, err)
+		require.Equal(t, record, readRecord)
+
+		// Corruption is detected by the checksum, even if
+		// signatures are not verified.
+		_, err = file.WriteAt([]byte{0xff}, int64(recordSize)+70)
+		require.NoError(t, err)
+		_, err = recordArray.Get(1, struct{}{})
+		require.Equal(t, lossymap.ErrRecordInvalidOrExpired, err)
+
+		// A record holding an invalid signature is only
+		// rejected if signatures are verified upon reading.
+		// Callers are expected to verify signatures before
+		// writing.
+		record.Value.SignedValue = unsignedValue
+		require.NoError(t, recordArray.Put(2, record, struct{}{}))
+		_, err = recordArray.Get(2, struct{}{})
+		if verifySignaturesOnRead {
+			require.Equal(t, lossymap.ErrRecordInvalidOrExpired, err)
+		} else {
+			require.NoError(t, err)
+		}
+	}
+}
