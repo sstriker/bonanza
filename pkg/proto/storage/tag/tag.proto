@@ -5,6 +5,7 @@ package bonanza.storage.tag;
 import "bonanza.build/pkg/proto/storage/object/object.proto";
 import "google/protobuf/empty.proto";
 import "google/protobuf/timestamp.proto";
+import "google/rpc/status.proto";
 
 option features.field_presence = IMPLICIT;
 option go_package = "bonanza.build/pkg/proto/storage/tag";
@@ -44,11 +45,36 @@ service Resolver {
   //
   // This method is only provided by storage frontends.
   rpc GetStorageState(google.protobuf.Empty) returns (GetStorageStateResponse);
+
+  // Resolve the references of objects that are associated with tags,
+  // by sending operations over a stream. This follows the design of
+  // bonanza.storage.object.Uploader.UploadObjects().
+  //
+  // Clients that resolve many tags concurrently (builders against
+  // storage frontends, storage frontends against storage shards) send
+  // all of their operations over a single stream, as opposed to
+  // issuing a call per tag. This removes the per-call overhead of
+  // gRPC.
+  //
+  // The server processes operations concurrently, and returns the
+  // result of each operation as soon as it has completed. Results may
+  // thus be returned in a different order than the one in which
+  // operations were sent, and slow operations (e.g., ones that cause
+  // the leases of large graphs to be renewed) do not delay the results
+  // of others. Failures of individual operations are reported as part
+  // of their results, and do not terminate the stream.
+  rpc ResolveTags(stream ResolveTagsRequest)
+      returns (stream ResolveTagsResponse);
 }
 
 service Updater {
   // Store a tag, or update a tag to refer to another object.
   rpc UpdateTag(UpdateTagRequest) returns (google.protobuf.Empty);
+
+  // Store or update tags, by sending operations over a stream. The
+  // semantics of the stream are identical to those of
+  // Resolver.ResolveTags().
+  rpc UpdateTags(stream UpdateTagsRequest) returns (stream UpdateTagsResponse);
 }
 
 message Key {
@@ -182,4 +208,98 @@ message UpdateTagRequest {
   // This field is mandatory. The Updater service is only exposed by
   // storage shards, and only called by storage frontends.
   bonanza.storage.object.LeaseValidationContext lease_validation_context = 5;
+}
+
+message ResolveTagsRequest {
+  message Operation {
+    // An identifier chosen by the client, which is returned as part of
+    // the operation's result. It MUST differ from the identifiers of
+    // all other operations sent over the same stream whose results
+    // have not been returned yet.
+    uint64 id = 1;
+
+    // The namespace in which the tag resides.
+    bonanza.storage.object.Namespace namespace = 2;
+
+    // The key of the tag to request.
+    Key key = 3;
+
+    // See ResolveTagRequest.minimum_timestamp.
+    google.protobuf.Timestamp minimum_timestamp = 4;
+  }
+
+  // Information needed by storage shards to check the leases of the
+  // objects referenced by the tags, which applies to all operations
+  // contained in this message. If it is invalid, all of these
+  // operations fail.
+  //
+  // See ResolveTagRequest.lease_validation_context for when this field
+  // needs to be set.
+  bonanza.storage.object.LeaseValidationContext lease_validation_context = 1;
+
+  // The operations to perform.
+  repeated Operation operations = 2;
+}
+
+message ResolveTagsResponse {
+  message Result {
+    // The identifier of the operation to which this result belongs.
+    uint64 id = 1;
+
+    oneof type {
+      // The tag was resolved.
+      ResolveTagResponse resolved = 2;
+
+      // The operation failed. For example, the tag does not exist
+      // (NOT_FOUND).
+      google.rpc.Status error = 3;
+    }
+  }
+
+  // Results of operations that have completed, in arbitrary order.
+  repeated Result results = 1;
+}
+
+message UpdateTagsRequest {
+  message Operation {
+    // An identifier chosen by the client, which is returned as part of
+    // the operation's result. It MUST differ from the identifiers of
+    // all other operations sent over the same stream whose results
+    // have not been returned yet.
+    uint64 id = 1;
+
+    // The namespace in which to create the tag.
+    bonanza.storage.object.Namespace namespace = 2;
+
+    // The key of the tag that should be updated.
+    Key key = 3;
+
+    // See UpdateTagRequest.signed_value.
+    SignedValue signed_value = 4;
+
+    // The lease of the object referenced by the tag.
+    bytes lease = 5;
+  }
+
+  // Information needed by storage shards to detect that leases are
+  // invalid, which applies to all operations contained in this
+  // message. If it is invalid, all of these operations fail. This
+  // field is mandatory.
+  bonanza.storage.object.LeaseValidationContext lease_validation_context = 1;
+
+  // The operations to perform.
+  repeated Operation operations = 2;
+}
+
+message UpdateTagsResponse {
+  message Result {
+    // The identifier of the operation to which this result belongs.
+    uint64 id = 1;
+
+    // If set, the operation failed.
+    google.rpc.Status error = 2;
+  }
+
+  // Results of operations that have completed, in arbitrary order.
+  repeated Result results = 1;
 }

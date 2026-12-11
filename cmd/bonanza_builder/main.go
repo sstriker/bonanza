@@ -144,7 +144,7 @@ func main() {
 		binaryEncoderFactory := model_encoding.NewBinaryEncoderFactory(configuration.GetPermitUnencryptedBinaryEncoders())
 
 		tagResolverClient := tag_pb.NewResolverClient(storageGRPCClient)
-		tagResolver := tag_grpc.NewResolver(
+		tagResolver := tag_grpc.NewStreamingResolver(
 			tagResolverClient,
 			/* leaseValidationContextSource = */ nil,
 			/* verifySignatures = */ true,

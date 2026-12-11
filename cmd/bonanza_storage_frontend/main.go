@@ -261,12 +261,12 @@ func createShardsForReplica(grpcClientFactory bb_grpc.ClientFactory, replicaName
 			clock.SystemClock,
 			backend,
 		))
-		tagResolvers = append(tagResolvers, tag_grpc.NewResolver(
+		tagResolvers = append(tagResolvers, tag_grpc.NewStreamingResolver(
 			tag_pb.NewResolverClient(grpcClient),
 			replicaWatermark.GetLeaseValidationContextSource(i),
 			/* verifySignatures = */ tag.GetPrototypeVerificationMode() == tag.PrototypeVerificationModeAll,
 		))
-		tagUpdaters = append(tagUpdaters, tag_grpc.NewUpdater(
+		tagUpdaters = append(tagUpdaters, tag_grpc.NewStreamingUpdater(
 			tag_pb.NewUpdaterClient(grpcClient),
 			replicaWatermark.GetLeaseValidationContextSource(i),
 		))
