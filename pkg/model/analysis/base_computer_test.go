@@ -66,6 +66,7 @@ func newBaseComputerTester(ctrl *gomock.Controller) *baseComputerTester {
 			util.Must(chunking.NewParameters(32*1024, 8*32*1024, object.SHA256V1ReferenceFormat)),
 			filePool,
 			executionClient,
+			/* actionCache = */ nil,
 			bzlFileBuiltins,
 			buildFileBuiltins,
 			semaphore.NewWeighted(1),

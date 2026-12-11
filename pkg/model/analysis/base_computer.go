@@ -63,20 +63,22 @@ func NewBaseComputerFactory[TReference object.BasicReference, TMetadata model_co
 	}
 }
 
-func (cf *baseComputerFactory[TReference, TMetadata]) NewComputer(namespace object.Namespace, parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[TReference], objectExporter model_core.ObjectExporter[TReference, object.LocalReference], chunkingParameters chunking.Parameters) evaluation.Computer[TReference, TMetadata] {
+func (cf *baseComputerFactory[TReference, TMetadata]) NewComputer(namespace object.Namespace, parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[TReference], objectExporter model_core.ObjectExporter[TReference, object.LocalReference], chunkingParameters chunking.Parameters, actionCache model_executewithstorage.ActionCache[TReference]) evaluation.Computer[TReference, TMetadata] {
+	executionClient := model_executewithstorage.NewObjectExportingClient(
+		model_executewithstorage.NewNamespaceAddingClient(
+			cf.executionClient,
+			namespace,
+		),
+		objectExporter,
+	)
 	return NewTypedComputer(
 		NewBaseComputer[TReference, TMetadata](
 			parsedObjectPoolIngester,
 			namespace.ReferenceFormat,
 			chunkingParameters,
 			cf.filePool,
-			model_executewithstorage.NewObjectExportingClient(
-				model_executewithstorage.NewNamespaceAddingClient(
-					cf.executionClient,
-					namespace,
-				),
-				objectExporter,
-			),
+			executionClient,
+			actionCache,
 			cf.bzlFileBuiltins,
 			cf.buildFileBuiltins,
 			cf.objectStoreSemaphore,
@@ -91,6 +93,8 @@ type baseComputer[TReference object.BasicReference, TMetadata model_core.Referen
 	chunkingParameters       chunking.Parameters
 	filePool                 pool.FilePool
 	executionClient          remoteexecution.Client[*model_executewithstorage.Action[TReference], *model_core.Decodable[TReference], *model_core.Decodable[TReference]]
+	commandExecutionClient   remoteexecution.Client[*model_executewithstorage.Action[TReference], *model_core.Decodable[TReference], *model_core.Decodable[TReference]]
+	actionCache              model_executewithstorage.ActionCache[TReference]
 	bzlFileBuiltins          map[string]eval.Value
 	buildFileBuiltins        map[string]eval.Value
 	discardingObjectCapturer model_core.ObjectCapturer[TReference, model_core.NoopReferenceMetadata]
@@ -100,23 +104,39 @@ type baseComputer[TReference object.BasicReference, TMetadata model_core.Referen
 
 // NewBaseComputer constructs a computer that is capable of performing
 // builds of Bazel projects.
+//
+// If actionCache is not nil, it is used to obtain the results of
+// actions that were executed previously. This allows changes to
+// parameters that only affect the shape of the evaluation graph (e.g.,
+// the hoisting limit or chunking parameters) to require reanalysis, but
+// not the execution of actions. The results of all commands are
+// cached. The results of fetches are only cached if they succeeded and
+// an integrity was provided, as the results of other fetches depend on
+// external state.
 func NewBaseComputer[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
 	parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[TReference],
 	referenceFormat object.ReferenceFormat,
 	chunkingParameters chunking.Parameters,
 	filePool pool.FilePool,
 	executionClient remoteexecution.Client[*model_executewithstorage.Action[TReference], *model_core.Decodable[TReference], *model_core.Decodable[TReference]],
+	actionCache model_executewithstorage.ActionCache[TReference],
 	bzlFileBuiltins map[string]eval.Value,
 	buildFileBuiltins map[string]eval.Value,
 	objectStoreSemaphore *semaphore.Weighted,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
 ) Computer[TReference, TMetadata] {
+	commandExecutionClient := executionClient
+	if actionCache != nil {
+		commandExecutionClient = model_executewithstorage.NewCachingClient(executionClient, actionCache)
+	}
 	return &baseComputer[TReference, TMetadata]{
 		parsedObjectPoolIngester: parsedObjectPoolIngester,
 		referenceFormat:          referenceFormat,
 		chunkingParameters:       chunkingParameters,
 		filePool:                 filePool,
 		executionClient:          executionClient,
+		commandExecutionClient:   commandExecutionClient,
+		actionCache:              actionCache,
 		bzlFileBuiltins:          bzlFileBuiltins,
 		buildFileBuiltins:        buildFileBuiltins,
 		discardingObjectCapturer: model_core.NewDiscardingObjectCapturer[TReference](),
