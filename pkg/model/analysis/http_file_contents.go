@@ -155,7 +155,7 @@ func (c *baseComputer[TReference, TMetadata]) runFetch(
 	fetchPlatformECDHPublicKey *ecdh.PublicKey,
 	action *model_executewithstorage.Action[TReference],
 	actionAdditionalData *encryptedaction_pb.Action_AdditionalData,
-	actionEncoders *ActionEncoders[TReference],
+	actionEncoders *ActionEncoders[TReference, TMetadata],
 	e HTTPFileContentsEnvironment[TReference, TMetadata],
 ) (*model_core.Decodable[TReference], error) {
 	var resultReference *model_core.Decodable[TReference]

@@ -153,8 +153,8 @@ func (rc *tagBackedActionCache[TReference, TMetadata]) UpdateActionResult(
 	if err != nil {
 		return err
 	}
-	createdEntry, err := model_core.MarshalAndEncodeKeyed(
-		model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_executewithstorage_pb.ActionResultCacheEntryBuilder {
+	createdEntry, err := model_core.NewKeyedMessageObjectWriter[TMetadata, model_executewithstorage_pb.ActionResultCacheEntryView](rc.referenceFormat, rc.entryEncoder).EncodeObject(
+		model_core.BuildPatched(model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_executewithstorage_pb.ActionResultCacheEntryBuilder {
 			return (&model_executewithstorage_pb.ActionResultCacheEntryBuilder{}).
 				SetResultReference(patcher.AddDecodableReference(
 					model_core.CopyDecodable(
@@ -162,9 +162,7 @@ func (rc *tagBackedActionCache[TReference, TMetadata]) UpdateActionResult(
 						model_core.CaptureExistingObject(rc.objectManager, resultReference.Value),
 					),
 				).Build())
-		}),
-		rc.referenceFormat,
-		rc.entryEncoder,
+		})),
 		tagKeyHash.GetDecodingParameters(),
 	)
 	if err != nil {
