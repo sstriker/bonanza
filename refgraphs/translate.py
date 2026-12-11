@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Translate a Bazel 9.3.3 Skyframe dump (+ aquery) into a Bonanza-style key graph (reference-graphs.md §4.3).
 
-usage: translate.py <dump.sky.pkl.gz> <aquery.json.gz> <recorded.full.txt> <out.full.txt> [--report out.json]
+usage: translate.py <dump.sky.pkl.gz> <aquery.json.gz> <recorded.full.txt | profile.json> <out.full.txt> [--report out.json]
+(profile.json: rec_profile.py output, the only parts of the recording the translator reads)
 
 Output is in the format of a Bonanza recording after complete_graph.py, so graphstats.py and the F6 model
 scripts read it unchanged:  key type lookup-flag override-flag fingerprint dep,dep,...
@@ -439,10 +440,14 @@ def emit(G, C, val, fn, rec_path, out_path):
         for d in G.deps[x]:
             if d not in seen: seen.add(d); st.append(d)
     tails = collections.defaultdict(list); lkt = set()
-    for line in open(rec_path):
-        f = line.split(' ', 5); t = f[1].replace('bonanza.model.analysis.', '').replace('.Key', '')
-        tails[t].append(f[4][64:80])
-        if f[2] == '1': lkt.add(t)
+    if rec_path.endswith('.json'):   # profile written by rec_profile.py instead of the recording itself
+        prof = json.load(open(rec_path)); lkt = set(prof['lookup_types'])
+        for t, v in prof['tails'].items(): tails[t] = v
+    else:
+        for line in open(rec_path):
+            f = line.split(' ', 5); t = f[1].replace('bonanza.model.analysis.', '').replace('.Key', '')
+            tails[t].append(f[4][64:80])
+            if f[2] == '1': lkt.add(t)
     H = lambda *parts: hashlib.sha256('\x00'.join(parts).encode()).hexdigest()
     CONTENT_ONLY = ('ACTION_EXECUTION', 'TARGET_COMPLETION')
     def node_digest(s):
@@ -518,7 +523,7 @@ if __name__ == '__main__':
     sky = pickle.load(gzip.open(a[0]))   # our own file, written by parse_dump.py
     aq = json.load(gzip.open(a[1])) if a[1] != '-' else None
     sys.path.insert(0, '/home/user/bench92/refgraphs'); import graphstats
-    rec_stats = graphstats.stats(graphstats.load(a[2]))
+    rec_stats = json.load(open(a[2])) if a[2].endswith('.json') else graphstats.stats(graphstats.load(a[2]))
     sys.setrecursionlimit(1000000)
     G, C, val, stats = translate(sky, aq, rec_stats)
     seen, V = emit(G, C, val, sky['fn'], a[2], a[3])
