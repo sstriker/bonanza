@@ -1,0 +1,85 @@
+{
+ "files": 31892,
+ "source_files": 12849,
+ "generated_files": 19043,
+ "steps": 10902,
+ "input_edges": 21362624,
+ "input_edges_without_headers": 63114,
+ "output_edges": 19435,
+ "depth_steps_max": 15,
+ "inputs_per_step": {
+  "50": 1365,
+  "90": 3880,
+  "99": 6379,
+  "100": 6503
+ },
+ "inputs_per_step_without_headers": {
+  "50": 4,
+  "90": 5,
+  "99": 31,
+  "100": 3872
+ },
+ "inputs_per_step_hist": {
+  "0-0": 32,
+  "1-1": 1485,
+  "2-2": 6,
+  "3-4": 42,
+  "5-8": 317,
+  "9-16": 110,
+  "17-32": 110,
+  "33-64": 338,
+  "65-128": 497,
+  "129-512": 364,
+  "513+": 7601
+ },
+ "declared_headers_per_object_compile": {
+  "50": 3371,
+  "90": 6099,
+  "99": 6374,
+  "100": 6498
+ },
+ "declared_headers_per_object_compile_mean": 3217.7625,
+ "consumers_per_file": {
+  "50": 1,
+  "90": 2609,
+  "99": 7597,
+  "100": 8859
+ },
+ "consumers_hist": {
+  "0-0": 11671,
+  "1-1": 5437,
+  "2-2": 551,
+  "3-4": 6862,
+  "5-8": 13,
+  "9-16": 302,
+  "17-32": 294,
+  "33-64": 7,
+  "65-128": 162,
+  "129-512": 440,
+  "513+": 6153
+ },
+ "one_consumer_share": 0.1704816254860153,
+ "kinds": {
+  "CppCompile(object)": 4880,
+  "CppCompile(header parse)": 3569,
+  "Symlink": 1257,
+  "TdGenerate": 510,
+  "CppArchive": 211,
+  "CppLink": 199,
+  "SolibSymlink": 195,
+  "TemplateExpand": 26,
+  "FileWrite": 17,
+  "RepoMappingManifest": 8,
+  "SourceSymlinkManifest": 7,
+  "RunfilesTree": 7,
+  "CcStrip": 4,
+  "TranslateBuildInfo": 4,
+  "CopyFile": 2,
+  "RunBinary": 1,
+  "PyCompile": 1,
+  "PyWriteBuildData": 1,
+  "UnresolvedSymlink": 1,
+  "PythonZipper": 1,
+  "ExecutableSymlink": 1
+ }
+}

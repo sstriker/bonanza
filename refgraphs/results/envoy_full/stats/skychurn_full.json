@@ -1,0 +1,408 @@
+[
+ {
+  "step": "s01_bc481b43c",
+  "commit": "bc481b43c2a7",
+  "date": "2026-12-10T18:57:43-05:00",
+  "class": "src",
+  "files": 7,
+  "nodes": 88884,
+  "changed": 2,
+  "recomputed_only": 9,
+  "new": 0,
+  "removed": 0,
+  "changed_by_fn": {
+   "PRECOMPUTED": 1,
+   "ACTION_EXECUTION": 1
+  },
+  "recomputed_by_fn": {
+   "BUILD_DRIVER": 6,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "ERROR_TRANSIENCE": 1,
+   "CLIENT_ENVIRONMENT_VARIABLE": 1
+  },
+  "main_repo_share_changed": 1.0
+ },
+ {
+  "step": "s02_b57419119",
+  "commit": "b57419119cb0",
+  "date": "2026-12-10T19:27:45-05:00",
+  "class": "src",
+  "files": 3,
+  "nodes": 88884,
+  "changed": 2,
+  "recomputed_only": 9,
+  "new": 0,
+  "removed": 0,
+  "changed_by_fn": {
+   "PRECOMPUTED": 1,
+   "ACTION_EXECUTION": 1
+  },
+  "recomputed_by_fn": {
+   "BUILD_DRIVER": 6,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "ERROR_TRANSIENCE": 1,
+   "CLIENT_ENVIRONMENT_VARIABLE": 1
+  },
+  "main_repo_share_changed": 1.0
+ },
+ {
+  "step": "s03_9431383e0",
+  "commit": "9431383e021f",
+  "date": "2026-12-10T19:34:46-05:00",
+  "class": "doc/ci",
+  "files": 1,
+  "nodes": 88884,
+  "changed": 2,
+  "recomputed_only": 9,
+  "new": 0,
+  "removed": 0,
+  "changed_by_fn": {
+   "PRECOMPUTED": 1,
+   "ACTION_EXECUTION": 1
+  },
+  "recomputed_by_fn": {
+   "BUILD_DRIVER": 6,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "ERROR_TRANSIENCE": 1,
+   "CLIENT_ENVIRONMENT_VARIABLE": 1
+  },
+  "main_repo_share_changed": 1.0
+ },
+ {
+  "step": "s04_42392facf",
+  "commit": "42392facf10e",
+  "date": "2026-12-10T20:30:35-05:00",
+  "class": "src",
+  "files": 10,
+  "nodes": 88884,
+  "changed": 2,
+  "recomputed_only": 9,
+  "new": 0,
+  "removed": 0,
+  "changed_by_fn": {
+   "PRECOMPUTED": 1,
+   "ACTION_EXECUTION": 1
+  },
+  "recomputed_by_fn": {
+   "BUILD_DRIVER": 6,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "ERROR_TRANSIENCE": 1,
+   "CLIENT_ENVIRONMENT_VARIABLE": 1
+  },
+  "main_repo_share_changed": 1.0
+ },
+ {
+  "step": "s05_16fd71f42",
+  "commit": "16fd71f42de5",
+  "date": "2026-12-10T20:42:46-05:00",
+  "class": "BUILD",
+  "files": 35,
+  "nodes": 89785,
+  "changed": 314,
+  "recomputed_only": 433,
+  "new": 1672,
+  "removed": 771,
+  "changed_by_fn": {
+   "CONFIGURED_TARGET": 273,
+   "ACTION_EXECUTION": 17,
+   "FILE": 8,
+   "FILE_STATE": 8,
+   "ARTIFACT": 7,
+   "PRECOMPUTED": 1
+  },
+  "recomputed_by_fn": {
+   "CONFIGURED_TARGET": 303,
+   "ACTION_EXECUTION": 112,
+   "BUILD_DRIVER": 6,
+   "TARGET_COMPLETION": 6,
+   "PACKAGE": 1,
+   "TARGET_PATTERN": 1
+  },
+  "main_repo_share_changed": 0.42356687898089174
+ },
+ {
+  "step": "s06_34ff794cd",
+  "commit": "34ff794cde3e",
+  "date": "2026-12-10T18:54:25-08:00",
+  "class": "BUILD",
+  "files": 34,
+  "nodes": 90030,
+  "changed": 383,
+  "recomputed_only": 545,
+  "new": 1472,
+  "removed": 1227,
+  "changed_by_fn": {
+   "CONFIGURED_TARGET": 213,
+   "ACTION_EXECUTION": 155,
+   "FILE": 6,
+   "FILE_STATE": 6,
+   "ARTIFACT": 2,
+   "PRECOMPUTED": 1
+  },
+  "recomputed_by_fn": {
+   "CONFIGURED_TARGET": 483,
+   "ACTION_EXECUTION": 43,
+   "BUILD_DRIVER": 6,
+   "TARGET_COMPLETION": 6,
+   "PACKAGE": 4,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1
+  },
+  "main_repo_share_changed": 1.0
+ },
+ {
+  "step": "s07_dc2255c2a",
+  "commit": "dc2255c2a2c6",
+  "date": "2026-12-11T14:15:55+05:30",
+  "class": "src",
+  "files": 6,
+  "nodes": 90033,
+  "changed": 15,
+  "recomputed_only": 15,
+  "new": 3,
+  "removed": 0,
+  "changed_by_fn": {
+   "ACTION_EXECUTION": 4,
+   "FILE": 3,
+   "FILE_STATE": 3,
+   "ARTIFACT": 3,
+   "PRECOMPUTED": 1,
+   "CONFIGURED_TARGET": 1
+  },
+  "recomputed_by_fn": {
+   "BUILD_DRIVER": 6,
+   "ARTIFACT_NESTED_SET": 4,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "TARGET_COMPLETION": 1,
+   "ACTION_EXECUTION": 1,
+   "ERROR_TRANSIENCE": 1
+  },
+  "main_repo_share_changed": 1.0
+ },
+ {
+  "step": "s08_aa68caa17",
+  "commit": "aa68caa17763",
+  "date": "2026-12-11T11:04:54+01:00",
+  "class": "src",
+  "files": 3,
+  "nodes": 90033,
+  "changed": 2,
+  "recomputed_only": 9,
+  "new": 0,
+  "removed": 0,
+  "changed_by_fn": {
+   "PRECOMPUTED": 1,
+   "ACTION_EXECUTION": 1
+  },
+  "recomputed_by_fn": {
+   "BUILD_DRIVER": 6,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "ERROR_TRANSIENCE": 1,
+   "CLIENT_ENVIRONMENT_VARIABLE": 1
+  },
+  "main_repo_share_changed": 1.0
+ },
+ {
+  "step": "s09_3233bacb6",
+  "commit": "3233bacb62c8",
+  "date": "2026-12-11T11:57:52+01:00",
+  "class": "BUILD",
+  "files": 6,
+  "nodes": 90033,
+  "changed": 2,
+  "recomputed_only": 9,
+  "new": 0,
+  "removed": 0,
+  "changed_by_fn": {
+   "PRECOMPUTED": 1,
+   "ACTION_EXECUTION": 1
+  },
+  "recomputed_by_fn": {
+   "BUILD_DRIVER": 6,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "ERROR_TRANSIENCE": 1,
+   "CLIENT_ENVIRONMENT_VARIABLE": 1
+  },
+  "main_repo_share_changed": 1.0
+ },
+ {
+  "step": "s10_2b376d448",
+  "commit": "2b376d44895b",
+  "date": "2026-12-11T11:58:57+01:00",
+  "class": "src",
+  "files": 4,
+  "nodes": 90034,
+  "changed": 7,
+  "recomputed_only": 11,
+  "new": 1,
+  "removed": 0,
+  "changed_by_fn": {
+   "ACTION_EXECUTION": 3,
+   "PRECOMPUTED": 1,
+   "FILE_STATE": 1,
+   "FILE": 1,
+   "ARTIFACT": 1
+  },
+  "recomputed_by_fn": {
+   "BUILD_DRIVER": 6,
+   "TARGET_COMPLETION": 1,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "ERROR_TRANSIENCE": 1,
+   "ARTIFACT_NESTED_SET": 1,
+   "CLIENT_ENVIRONMENT_VARIABLE": 1
+  },
+  "main_repo_share_changed": 1.0
+ },
+ {
+  "step": "s11_4f21877c0",
+  "commit": "4f21877c0260",
+  "date": "2026-12-11T07:19:37-05:00",
+  "class": "BUILD",
+  "files": 5,
+  "nodes": 90034,
+  "changed": 2,
+  "recomputed_only": 9,
+  "new": 0,
+  "removed": 0,
+  "changed_by_fn": {
+   "PRECOMPUTED": 1,
+   "ACTION_EXECUTION": 1
+  },
+  "recomputed_by_fn": {
+   "BUILD_DRIVER": 6,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "ERROR_TRANSIENCE": 1,
+   "CLIENT_ENVIRONMENT_VARIABLE": 1
+  },
+  "main_repo_share_changed": 1.0
+ },
+ {
+  "step": "s12_99979a04a",
+  "commit": "99979a04ad3f",
+  "date": "2026-12-11T20:27:18+08:00",
+  "class": "src",
+  "files": 2,
+  "nodes": 90049,
+  "changed": 9,
+  "recomputed_only": 32,
+  "new": 15,
+  "removed": 0,
+  "changed_by_fn": {
+   "ACTION_EXECUTION": 5,
+   "PRECOMPUTED": 1,
+   "ARTIFACT": 1,
+   "FILE": 1,
+   "FILE_STATE": 1
+  },
+  "recomputed_by_fn": {
+   "ARTIFACT_NESTED_SET": 12,
+   "ACTION_EXECUTION": 8,
+   "BUILD_DRIVER": 6,
+   "TARGET_COMPLETION": 3,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "ERROR_TRANSIENCE": 1
+  },
+  "main_repo_share_changed": 1.0
+ },
+ {
+  "step": "s13_e0a8b37d7",
+  "commit": "e0a8b37d79d9",
+  "date": "2026-12-11T20:28:53+08:00",
+  "class": "src",
+  "files": 4,
+  "nodes": 90049,
+  "changed": 11,
+  "recomputed_only": 12,
+  "new": 1,
+  "removed": 1,
+  "changed_by_fn": {
+   "ACTION_EXECUTION": 3,
+   "FILE": 2,
+   "FILE_STATE": 2,
+   "PRECOMPUTED": 2,
+   "ARTIFACT": 2
+  },
+  "recomputed_by_fn": {
+   "BUILD_DRIVER": 6,
+   "ARTIFACT_NESTED_SET": 2,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "TARGET_COMPLETION": 1,
+   "ERROR_TRANSIENCE": 1,
+   "CLIENT_ENVIRONMENT_VARIABLE": 1
+  },
+  "main_repo_share_changed": 1.0
+ },
+ {
+  "step": "s14_913bc9f97",
+  "commit": "913bc9f97c8e",
+  "date": "2026-12-11T12:33:21+00:00",
+  "class": "src",
+  "files": 14,
+  "nodes": 90194,
+  "changed": 23,
+  "recomputed_only": 399,
+  "new": 188,
+  "removed": 43,
+  "changed_by_fn": {
+   "ACTION_EXECUTION": 7,
+   "ARTIFACT": 5,
+   "FILE": 5,
+   "FILE_STATE": 5,
+   "PRECOMPUTED": 1
+  },
+  "recomputed_by_fn": {
+   "ARTIFACT_NESTED_SET": 238,
+   "ACTION_EXECUTION": 146,
+   "BUILD_DRIVER": 6,
+   "TARGET_COMPLETION": 6,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "ERROR_TRANSIENCE": 1
+  },
+  "main_repo_share_changed": 1.0
+ },
+ {
+  "step": "s15_d5ff58747",
+  "commit": "d5ff587475e7",
+  "date": "2026-12-11T12:58:57+00:00",
+  "class": "src",
+  "files": 2,
+  "nodes": 90194,
+  "changed": 2,
+  "recomputed_only": 9,
+  "new": 0,
+  "removed": 0,
+  "changed_by_fn": {
+   "PRECOMPUTED": 1,
+   "ACTION_EXECUTION": 1
+  },
+  "recomputed_by_fn": {
+   "BUILD_DRIVER": 6,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "ERROR_TRANSIENCE": 1,
+   "CLIENT_ENVIRONMENT_VARIABLE": 1
+  },
+  "main_repo_share_changed": 1.0
+ },
+ {
+  "step": "s16_b94c5d62f",
+  "commit": "b94c5d62fe47",
+  "date": "2026-12-11T14:41:26+00:00",
+  "class": "src",
+  "files": 7,
+  "nodes": 90194,
+  "changed": 2,
+  "recomputed_only": 9,
+  "new": 0,
+  "removed": 0,
+  "changed_by_fn": {
+   "PRECOMPUTED": 1,
+   "ACTION_EXECUTION": 1
+  },
+  "recomputed_by_fn": {
+   "BUILD_DRIVER": 6,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "ERROR_TRANSIENCE": 1,
+   "CLIENT_ENVIRONMENT_VARIABLE": 1
+  },
+  "main_repo_share_changed": 1.0
+ }
+]

@@ -1,0 +1,207 @@
+[
+ {
+  "finished": {
+   "overallSuccess": true,
+   "finishTimeMillis": "1797008956955",
+   "exitCode": {
+    "name": "SUCCESS"
+   },
+   "finishTime": "2026-12-11T17:09:16.955Z"
+  }
+ },
+ {
+  "buildMetrics": {
+   "actionSummary": {
+    "actionsExecuted": "1",
+    "actionData": [
+     {
+      "mnemonic": "BazelWorkspaceStatusAction",
+      "actionsExecuted": "1",
+      "firstStartedMs": "1797008956775",
+      "lastEndedMs": "1797008956779",
+      "actionsCreated": "1"
+     },
+     {
+      "mnemonic": "TranslateBuildInfo",
+      "actionsCreated": "4"
+     },
+     {
+      "mnemonic": "CcStrip",
+      "actionsCreated": "2"
+     },
+     {
+      "mnemonic": "RepoMappingManifest",
+      "actionsCreated": "2"
+     },
+     {
+      "mnemonic": "FileWrite",
+      "actionsCreated": "8"
+     },
+     {
+      "mnemonic": "TemplateExpand",
+      "actionsCreated": "20"
+     },
+     {
+      "mnemonic": "SolibSymlink",
+      "actionsCreated": "50"
+     },
+     {
+      "mnemonic": "CppArchive",
+      "actionsCreated": "65"
+     },
+     {
+      "mnemonic": "Symlink",
+      "actionsCreated": "175"
+     },
+     {
+      "mnemonic": "CppLink",
+      "actionsCreated": "52"
+     },
+     {
+      "mnemonic": "TdGenerate",
+      "actionsCreated": "46"
+     },
+     {
+      "mnemonic": "SourceSymlinkManifest",
+      "actionsCreated": "2"
+     },
+     {
+      "mnemonic": "CopyFile",
+      "actionsCreated": "2"
+     },
+     {
+      "mnemonic": "RunfilesTree",
+      "actionsCreated": "2"
+     },
+     {
+      "mnemonic": "CppCompile",
+      "actionsCreated": "5272"
+     }
+    ],
+    "runnerCount": [
+     {
+      "name": "total",
+      "count": 1
+     },
+     {
+      "name": "internal",
+      "count": 1
+     }
+    ],
+    "actionCacheStatistics": {
+     "sizeInBytes": "1425136",
+     "saveTimeInMs": "7",
+     "misses": 1,
+     "missDetails": [
+      {},
+      {
+       "reason": "DIFFERENT_DEPS"
+      },
+      {
+       "reason": "DIFFERENT_ENVIRONMENT"
+      },
+      {
+       "reason": "DIFFERENT_FILES"
+      },
+      {
+       "reason": "CORRUPTED_CACHE_ENTRY"
+      },
+      {
+       "reason": "NOT_CACHED"
+      },
+      {
+       "reason": "UNCONDITIONAL_EXECUTION",
+       "count": 1
+      },
+      {
+       "reason": "DIGEST_MISMATCH"
+      }
+     ]
+    }
+   },
+   "memoryMetrics": {
+    "garbageMetrics": [
+     {
+      "type": "G1 Eden Space",
+      "garbageCollected": "260046848"
+     }
+    ]
+   },
+   "targetMetrics": {},
+   "packageMetrics": {},
+   "timingMetrics": {
+    "cpuTimeInMs": "1530",
+    "wallTimeInMs": "535",
+    "analysisPhaseTimeInMs": "131",
+    "executionPhaseTimeInMs": "43",
+    "actionsExecutionStartInMs": "480",
+    "criticalPathTime": "0.003365844s"
+   },
+   "cumulativeMetrics": {
+    "numAnalyses": 7,
+    "numBuilds": 4
+   },
+   "artifactMetrics": {
+    "sourceArtifactsRead": {},
+    "outputArtifactsSeen": {
+     "sizeInBytes": "116",
+     "count": 2
+    },
+    "outputArtifactsFromActionCache": {},
+    "topLevelArtifacts": {}
+   },
+   "buildGraphMetrics": {
+    "postInvocationSkyframeNodeCount": 42620,
+    "changedValues": [
+     {
+      "skyfunctionName": "CLIENT_ENVIRONMENT_VARIABLE",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "REPOSITORY_ENVIRONMENT_VARIABLE",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "PRECOMPUTED",
+      "count": "1"
+     }
+    ],
+    "builtValues": [
+     {
+      "skyfunctionName": "ACTION_EXECUTION",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "BUILD_DRIVER",
+      "count": "2"
+     }
+    ],
+    "evaluatedValues": [
+     {
+      "skyfunctionName": "ACTION_EXECUTION",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "BUILD_DRIVER",
+      "count": "2"
+     }
+    ]
+   },
+   "networkMetrics": {
+    "systemNetworkStats": {
+     "bytesSent": "2539302",
+     "bytesRecv": "4440924",
+     "packetsSent": "5241",
+     "packetsRecv": "4783",
+     "peakBytesSentPerSec": "2200205",
+     "peakBytesRecvPerSec": "2022257",
+     "peakPacketsSentPerSec": "520",
+     "peakPacketsRecvPerSec": "426"
+    }
+   },
+   "workerPoolMetrics": {},
+   "dynamicExecutionMetrics": {},
+   "remoteAnalysisCacheStatistics": {}
+  }
+ }
+]

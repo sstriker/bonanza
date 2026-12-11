@@ -1,0 +1,1 @@
+//source/common/http:filter_manager_lib //source/common/grpc:async_client_lib //source/extensions/filters/udp/udp_proxy:udp_proxy_filter_lib //source/common/listener_manager:listener_manager_lib //source/common/http/http2:codec_lib //source/common/http/http1:codec_lib

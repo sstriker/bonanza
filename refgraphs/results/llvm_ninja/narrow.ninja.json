@@ -1,0 +1,117 @@
+{
+ "files": 2154,
+ "source_files": 1014,
+ "generated_files": 1140,
+ "steps": 1140,
+ "steps_non_phony": 1078,
+ "input_edges": 4131,
+ "order_only_edges": 2114,
+ "output_edges": 1213,
+ "depth_steps_max": 27,
+ "depth_steps_max_inputs_only_non_phony": 5,
+ "inputs_per_step": {
+  "50": 3,
+  "90": 3,
+  "99": 23,
+  "100": 186
+ },
+ "inputs_per_step_hist": {
+  "0-0": 51,
+  "1-1": 36,
+  "2-2": 47,
+  "3-4": 975,
+  "5-8": 7,
+  "9-16": 7,
+  "17-32": 9,
+  "33-64": 2,
+  "65-128": 5,
+  "129-512": 1,
+  "513+": 0
+ },
+ "inputs_per_step_mean": 3.623684210526316,
+ "consumers_per_file": {
+  "50": 1,
+  "90": 1,
+  "99": 36,
+  "100": 559
+ },
+ "consumers_hist": {
+  "0-0": 2,
+  "1-1": 2006,
+  "2-2": 70,
+  "3-4": 5,
+  "5-8": 8,
+  "9-16": 22,
+  "17-32": 17,
+  "33-64": 12,
+  "65-128": 7,
+  "129-512": 3,
+  "513+": 2
+ },
+ "one_consumer_share": 0.9312906220984215,
+ "rule_kinds": {
+  "CXX_COMPILER": 975,
+  "phony": 62,
+  "CUSTOM_COMMAND": 60,
+  "STATIC_LIBRARY_LINKER": 29,
+  "C_COMPILER": 9,
+  "ASM_COMPILER__LLVMSupportBlake3_unscanned_Release": 4,
+  "EXECUTABLE_LINKER": 1
+ },
+ "rules_distinct": 66,
+ "depth_by_kind": {
+  "phony": {
+   "50": 10,
+   "90": 19,
+   "99": 27,
+   "100": 27
+  },
+  "STATIC_LIBRARY_LINKER": {
+   "50": 16,
+   "90": 24,
+   "99": 26,
+   "100": 26
+  },
+  "CXX_COMPILER": {
+   "50": 15,
+   "90": 23,
+   "99": 24,
+   "100": 24
+  },
+  "CUSTOM_COMMAND": {
+   "50": 8,
+   "90": 8,
+   "99": 11,
+   "100": 11
+  },
+  "EXECUTABLE_LINKER": {
+   "50": 7,
+   "90": 7,
+   "99": 7,
+   "100": 7
+  },
+  "C_COMPILER": {
+   "50": 3,
+   "90": 3,
+   "99": 3,
+   "100": 3
+  },
+  "ASM_COMPILER__LLVMSupportBlake3_unscanned_Release": {
+   "50": 2,
+   "90": 2,
+   "99": 2,
+   "100": 2
+  }
+ },
+ "deps_log": {
+  "objects_with_deps": 1067,
+  "deps_edges": 456872,
+  "deps_per_object": {
+   "50": 435,
+   "90": 531,
+   "99": 576,
+   "100": 1778
+  },
+  "deps_per_object_mean": 428.18369259606374
+ }
+}

@@ -1,0 +1,2464 @@
+{
+ "keys": 137409,
+ "edges": 769474,
+ "dangling_edges": 0,
+ "roots": 1,
+ "leaves": 1,
+ "overridden": 1,
+ "lookup_flag": 42,
+ "depth_max": 346,
+ "one_parent_share": 0.7230094098639827,
+ "zero_parent": 1,
+ "outdeg": {
+  "50": 3,
+  "90": 8,
+  "99": 72,
+  "100": 11747
+ },
+ "indeg": {
+  "50": 1,
+  "90": 4,
+  "99": 41,
+  "100": 71455
+ },
+ "outdeg_hist": {
+  "0-0": 1,
+  "1-1": 26966,
+  "2-2": 38978,
+  "3-4": 43400,
+  "5-8": 16968,
+  "9-16": 3007,
+  "17-32": 5522,
+  "33-64": 1143,
+  "65-128": 614,
+  "129-512": 804,
+  "513+": 6
+ },
+ "indeg_hist": {
+  "0-0": 1,
+  "1-1": 99348,
+  "2-2": 8855,
+  "3-4": 19849,
+  "5-8": 4404,
+  "9-16": 2008,
+  "17-32": 1114,
+  "33-64": 1137,
+  "65-128": 384,
+  "129-512": 193,
+  "513+": 116
+ },
+ "outdeg_mean": 5.599880648283591,
+ "value_bytes_total": 74537289,
+ "value_size": {
+  "50": 155,
+  "90": 764,
+  "99": 7205,
+  "100": 378454
+ },
+ "types": {
+  "Override": {
+   "count": 1,
+   "out_edges": 0,
+   "in_edges": 19,
+   "outdeg": {
+    "50": 0,
+    "90": 0,
+    "99": 0,
+    "100": 0
+   },
+   "indeg": {
+    "50": 19,
+    "90": 19,
+    "99": 19,
+    "100": 19
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "size": {
+    "50": 1188,
+    "90": 1188,
+    "99": 1188,
+    "100": 1188
+   },
+   "size_sum": 1188
+  },
+  "AnalysisEncoders": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 71455,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 71455,
+    "90": 71455,
+    "99": 71455,
+    "100": 71455
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "size": {
+    "50": 79,
+    "90": 79,
+    "99": 79,
+    "100": 79
+   },
+   "size_sum": 79
+  },
+  "StarlarkValueEncoders": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 49440,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 49440,
+    "90": 49440,
+    "99": 49440,
+    "100": 49440
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "size": {
+    "50": 155,
+    "90": 155,
+    "99": 155,
+    "100": 155
+   },
+   "size_sum": 155
+  },
+  "ActionEncoders": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 22202,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 22202,
+    "90": 22202,
+    "99": 22202,
+    "100": 22202
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "size": {
+    "50": 79,
+    "90": 79,
+    "99": 79,
+    "100": 79
+   },
+   "size_sum": 79
+  },
+  "DirectoryAccessParameters": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 28478,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 28478,
+    "90": 28478,
+    "99": 28478,
+    "100": 28478
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "size": {
+    "50": 80,
+    "90": 80,
+    "99": 80,
+    "100": 80
+   },
+   "size_sum": 80
+  },
+  "DirectoryCreationParameters": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 30886,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 30886,
+    "90": 30886,
+    "99": 30886,
+    "100": 30886
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "size": {
+    "50": 89,
+    "90": 89,
+    "99": 89,
+    "100": 89
+   },
+   "size_sum": 89
+  },
+  "FileCreationParameters": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 23256,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 23256,
+    "90": 23256,
+    "99": 23256,
+    "100": 23256
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "size": {
+    "50": 173,
+    "90": 173,
+    "99": 173,
+    "100": 173
+   },
+   "size_sum": 173
+  },
+  "BuiltinsModuleNames": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 11486,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 11486,
+    "90": 11486,
+    "99": 11486,
+    "100": 11486
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "size": {
+    "50": 72,
+    "90": 72,
+    "99": 72,
+    "100": 72
+   },
+   "size_sum": 72
+  },
+  "RootModule": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 236,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 236,
+    "90": 236,
+    "99": 236,
+    "100": 236
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "size": {
+    "50": 76,
+    "90": 76,
+    "99": 76,
+    "100": 76
+   },
+   "size_sum": 76
+  },
+  "RepoEnvironmentVariables": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 23,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 23,
+    "90": 23,
+    "99": 23,
+    "100": 23
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "size": {
+    "50": 199,
+    "90": 199,
+    "99": 199,
+    "100": 199
+   },
+   "size_sum": 199
+  },
+  "RegisteredRepoPlatform": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 1,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "size": {
+    "50": 103,
+    "90": 103,
+    "99": 103,
+    "100": 103
+   },
+   "size_sum": 103
+  },
+  "RegisteredFetchPlatform": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 904,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 904,
+    "90": 904,
+    "99": 904,
+    "100": 904
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "size": {
+    "50": 89,
+    "90": 89,
+    "99": 89,
+    "100": 89
+   },
+   "size_sum": 89
+  },
+  "ModuleRegistryUrls": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 1,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "size": {
+    "50": 69,
+    "90": 69,
+    "99": 69,
+    "100": 69
+   },
+   "size_sum": 69
+  },
+  "ModulesWithLocalOverrides": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 1,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "size": {
+    "50": 116,
+    "90": 116,
+    "99": 116,
+    "100": 116
+   },
+   "size_sum": 116
+  },
+  "RuleImplementationWrappersIdentifiers": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 1,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "size": {
+    "50": 183,
+    "90": 183,
+    "99": 183,
+    "100": 183
+   },
+   "size_sum": 183
+  },
+  "FileAccessParameters": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 1974,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 1974,
+    "90": 1974,
+    "99": 1974,
+    "100": 1974
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "size": {
+    "50": 119,
+    "90": 119,
+    "99": 119,
+    "100": 119
+   },
+   "size_sum": 119
+  },
+  "ModulesWithOverrides": {
+   "count": 1,
+   "out_edges": 2,
+   "in_edges": 187,
+   "outdeg": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "indeg": {
+    "50": 187,
+    "90": 187,
+    "99": 187,
+    "100": 187
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 4,
+    "90": 4,
+    "99": 4,
+    "100": 4
+   },
+   "size": {
+    "50": 139,
+    "90": 139,
+    "99": 139,
+    "100": 139
+   },
+   "size_sum": 139
+  },
+  "ModulesWithMultipleVersions": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 129,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 129,
+    "90": 129,
+    "99": 129,
+    "100": 129
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 5,
+    "90": 5,
+    "99": 5,
+    "100": 5
+   },
+   "size": {
+    "50": 42,
+    "90": 42,
+    "99": 42,
+    "100": 42
+   },
+   "size_sum": 42
+  },
+  "ModulesWithRemoteOverrides": {
+   "count": 1,
+   "out_edges": 3,
+   "in_edges": 2,
+   "outdeg": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "indeg": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "size": {
+    "50": 1200,
+    "90": 1200,
+    "99": 1200,
+    "100": 1200
+   },
+   "size_sum": 1200
+  },
+  "StableInputRootPath": {
+   "count": 1,
+   "out_edges": 6,
+   "in_edges": 104,
+   "outdeg": {
+    "50": 6,
+    "90": 6,
+    "99": 6,
+    "100": 6
+   },
+   "indeg": {
+    "50": 104,
+    "90": 104,
+    "99": 104,
+    "100": 104
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "size": {
+    "50": 126,
+    "90": 126,
+    "99": 126,
+    "100": 126
+   },
+   "size_sum": 126
+  },
+  "RuleImplementationWrappers": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 7627,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 7627,
+    "90": 7627,
+    "99": 7627,
+    "100": 7627
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "size": {
+    "50": 194,
+    "90": 194,
+    "99": 194,
+    "100": 194
+   },
+   "size_sum": 194
+  },
+  "EmptyDefaultInfo": {
+   "count": 1,
+   "out_edges": 3,
+   "in_edges": 13783,
+   "outdeg": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "indeg": {
+    "50": 13783,
+    "90": 13783,
+    "99": 13783,
+    "100": 13783
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "size": {
+    "50": 464,
+    "90": 464,
+    "99": 464,
+    "100": 464
+   },
+   "size_sum": 464
+  },
+  "ModuleRoughBuildList": {
+   "count": 1,
+   "out_edges": 726,
+   "in_edges": 1,
+   "outdeg": {
+    "50": 726,
+    "90": 726,
+    "99": 726,
+    "100": 726
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 5,
+    "90": 5,
+    "99": 5,
+    "100": 5
+   },
+   "size": {
+    "50": 23168,
+    "90": 23168,
+    "99": 23168,
+    "100": 23168
+   },
+   "size_sum": 23168
+  },
+  "ModuleFinalBuildList": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 183,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 183,
+    "90": 183,
+    "99": 183,
+    "100": 183
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 6,
+    "90": 6,
+    "99": 6,
+    "100": 6
+   },
+   "size": {
+    "50": 4935,
+    "90": 4935,
+    "99": 4935,
+    "100": 4935
+   },
+   "size_sum": 4935
+  },
+  "UsedModuleExtensions": {
+   "count": 1,
+   "out_edges": 188,
+   "in_edges": 46,
+   "outdeg": {
+    "50": 188,
+    "90": 188,
+    "99": 188,
+    "100": 188
+   },
+   "indeg": {
+    "50": 46,
+    "90": 46,
+    "99": 46,
+    "100": 46
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 8,
+    "90": 8,
+    "99": 8,
+    "100": 8
+   },
+   "size": {
+    "50": 22231,
+    "90": 22231,
+    "99": 22231,
+    "100": 22231
+   },
+   "size_sum": 22231
+  },
+  "RegisteredToolchains": {
+   "count": 1,
+   "out_edges": 11747,
+   "in_edges": 7,
+   "outdeg": {
+    "50": 11747,
+    "90": 11747,
+    "99": 11747,
+    "100": 11747
+   },
+   "indeg": {
+    "50": 7,
+    "90": 7,
+    "99": 7,
+    "100": 7
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 64,
+    "90": 64,
+    "99": 64,
+    "100": 64
+   },
+   "size": {
+    "50": 288,
+    "90": 288,
+    "99": 288,
+    "100": 288
+   },
+   "size_sum": 288
+  },
+  "RegisteredExecutionPlatforms": {
+   "count": 1,
+   "out_edges": 188,
+   "in_edges": 1,
+   "outdeg": {
+    "50": 188,
+    "90": 188,
+    "99": 188,
+    "100": 188
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 8,
+    "90": 8,
+    "99": 8,
+    "100": 8
+   },
+   "size": {
+    "50": 241,
+    "90": 241,
+    "99": 241,
+    "100": 241
+   },
+   "size_sum": 241
+  },
+  "CompatibleExecutionPlatforms": {
+   "count": 1,
+   "out_edges": 1,
+   "in_edges": 19,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 19,
+    "90": 19,
+    "99": 19,
+    "100": 19
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 9,
+    "90": 9,
+    "99": 9,
+    "100": 9
+   },
+   "size": {
+    "50": 241,
+    "90": 241,
+    "99": 241,
+    "100": 241
+   },
+   "size_sum": 241
+  },
+  "BuildResult": {
+   "count": 1,
+   "out_edges": 18,
+   "in_edges": 0,
+   "outdeg": {
+    "50": 18,
+    "90": 18,
+    "99": 18,
+    "100": 18
+   },
+   "indeg": {
+    "50": 0,
+    "90": 0,
+    "99": 0,
+    "100": 0
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 346,
+    "90": 346,
+    "99": 346,
+    "100": 346
+   },
+   "size": {
+    "50": 42,
+    "90": 42,
+    "99": 42,
+    "100": 42
+   },
+   "size_sum": 42
+  },
+  "VisibleTarget": {
+   "count": 27993,
+   "out_edges": 83979,
+   "in_edges": 93152,
+   "outdeg": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "indeg": {
+    "50": 1,
+    "90": 5,
+    "99": 39,
+    "100": 2301
+   },
+   "one_parent_share": 0.6938877576536991,
+   "depth": {
+    "50": 34,
+    "90": 46,
+    "99": 50,
+    "100": 57
+   },
+   "size": {
+    "50": 138,
+    "90": 174,
+    "99": 194,
+    "100": 235
+   },
+   "size_sum": 3892657
+  },
+  "Target": {
+   "count": 13227,
+   "out_edges": 24712,
+   "in_edges": 60099,
+   "outdeg": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "indeg": {
+    "50": 3,
+    "90": 5,
+    "99": 28,
+    "100": 290
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 35,
+    "90": 37,
+    "99": 56,
+    "100": 56
+   },
+   "size": {
+    "50": 48,
+    "90": 571,
+    "99": 1549,
+    "100": 6902
+   },
+   "size_sum": 2687064
+  },
+  "Package": {
+   "count": 345,
+   "out_edges": 4154,
+   "in_edges": 11485,
+   "outdeg": {
+    "50": 11,
+    "90": 16,
+    "99": 21,
+    "100": 23
+   },
+   "indeg": {
+    "50": 5,
+    "90": 35,
+    "99": 1020,
+    "100": 2457
+   },
+   "one_parent_share": 0.14492753623188406,
+   "depth": {
+    "50": 34,
+    "90": 55,
+    "99": 55,
+    "100": 55
+   },
+   "size": {
+    "50": 1609,
+    "90": 4127,
+    "99": 6735,
+    "100": 8234
+   },
+   "size_sum": 677694
+  },
+  "SourceTree": {
+   "count": 8399,
+   "out_edges": 25949,
+   "in_edges": 97085,
+   "outdeg": {
+    "50": 3,
+    "90": 3,
+    "99": 10,
+    "100": 15
+   },
+   "indeg": {
+    "50": 1,
+    "90": 22,
+    "99": 338,
+    "100": 1683
+   },
+   "one_parent_share": 0.6819859507084177,
+   "depth": {
+    "50": 10,
+    "90": 29,
+    "99": 51,
+    "100": 53
+   },
+   "size": {
+    "50": 247,
+    "90": 456,
+    "99": 4831,
+    "100": 8477
+   },
+   "size_sum": 3508842
+  },
+  "ModuleExtensionRepo": {
+   "count": 104,
+   "out_edges": 208,
+   "in_edges": 104,
+   "outdeg": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 22,
+    "90": 49,
+    "99": 49,
+    "100": 49
+   },
+   "size": {
+    "50": 489,
+    "90": 1579,
+    "99": 5200,
+    "100": 6533
+   },
+   "size_sum": 73779
+  },
+  "ModuleExtensionRepos": {
+   "count": 46,
+   "out_edges": 280,
+   "in_edges": 129,
+   "outdeg": {
+    "50": 6,
+    "90": 6,
+    "99": 9,
+    "100": 9
+   },
+   "indeg": {
+    "50": 2,
+    "90": 3,
+    "99": 42,
+    "100": 42
+   },
+   "one_parent_share": 0.41304347826086957,
+   "depth": {
+    "50": 15,
+    "90": 22,
+    "99": 48,
+    "100": 48
+   },
+   "size": {
+    "50": 946,
+    "90": 2271,
+    "99": 5630,
+    "100": 5630
+   },
+   "size_sum": 59546
+  },
+  "UsedModuleExtension": {
+   "count": 46,
+   "out_edges": 46,
+   "in_edges": 46,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 9,
+    "90": 9,
+    "99": 9,
+    "100": 9
+   },
+   "size": {
+    "50": 137,
+    "90": 1175,
+    "99": 2578,
+    "100": 2578
+   },
+   "size_sum": 15800
+  },
+  "CompiledBzlFile": {
+   "count": 1282,
+   "out_edges": 9833,
+   "in_edges": 11456,
+   "outdeg": {
+    "50": 6,
+    "90": 13,
+    "99": 23,
+    "100": 43
+   },
+   "indeg": {
+    "50": 1,
+    "90": 5,
+    "99": 40,
+    "100": 7447
+   },
+   "one_parent_share": 0.5631825273010921,
+   "depth": {
+    "50": 13,
+    "90": 35,
+    "99": 54,
+    "100": 54
+   },
+   "size": {
+    "50": 1631,
+    "90": 5420,
+    "99": 7631,
+    "100": 8154
+   },
+   "size_sum": 2823101
+  },
+  "HttpArchiveContents": {
+   "count": 66,
+   "out_edges": 132,
+   "in_edges": 66,
+   "outdeg": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 5,
+    "90": 5,
+    "99": 5,
+    "100": 5
+   },
+   "size": {
+    "50": 117,
+    "90": 117,
+    "99": 117,
+    "100": 117
+   },
+   "size_sum": 7722
+  },
+  "ArchiveContents": {
+   "count": 66,
+   "out_edges": 198,
+   "in_edges": 66,
+   "outdeg": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 4,
+    "90": 4,
+    "99": 4,
+    "100": 4
+   },
+   "size": {
+    "50": 116,
+    "90": 116,
+    "99": 116,
+    "100": 116
+   },
+   "size_sum": 7656
+  },
+  "HttpFileContents": {
+   "count": 904,
+   "out_edges": 2712,
+   "in_edges": 1153,
+   "outdeg": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "indeg": {
+    "50": 1,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "one_parent_share": 0.7245575221238938,
+   "depth": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "size": {
+    "50": 156,
+    "90": 157,
+    "99": 157,
+    "100": 160
+   },
+   "size_sum": 135149
+  },
+  "ModuleDotBazelContents": {
+   "count": 185,
+   "out_edges": 734,
+   "in_edges": 675,
+   "outdeg": {
+    "50": 4,
+    "90": 4,
+    "99": 4,
+    "100": 4
+   },
+   "indeg": {
+    "50": 3,
+    "90": 5,
+    "99": 5,
+    "100": 5
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 7,
+    "90": 7,
+    "99": 7,
+    "100": 7
+   },
+   "size": {
+    "50": 120,
+    "90": 121,
+    "99": 122,
+    "100": 122
+   },
+   "size_sum": 22265
+  },
+  "CanonicalRepoName": {
+   "count": 240,
+   "out_edges": 480,
+   "in_edges": 812,
+   "outdeg": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "indeg": {
+    "50": 1,
+    "90": 7,
+    "99": 32,
+    "100": 56
+   },
+   "one_parent_share": 0.6,
+   "depth": {
+    "50": 10,
+    "90": 15,
+    "99": 25,
+    "100": 50
+   },
+   "size": {
+    "50": 97,
+    "90": 122,
+    "99": 136,
+    "100": 152
+   },
+   "size_sum": 22117
+  },
+  "ModuleRepoMapping": {
+   "count": 63,
+   "out_edges": 315,
+   "in_edges": 204,
+   "outdeg": {
+    "50": 5,
+    "90": 5,
+    "99": 5,
+    "100": 5
+   },
+   "indeg": {
+    "50": 3,
+    "90": 6,
+    "99": 9,
+    "100": 9
+   },
+   "one_parent_share": 0.2222222222222222,
+   "depth": {
+    "50": 9,
+    "90": 9,
+    "99": 9,
+    "100": 9
+   },
+   "size": {
+    "50": 423,
+    "90": 2563,
+    "99": 5343,
+    "100": 5343
+   },
+   "size_sum": 59730
+  },
+  "ModuleExtensionRepoOverrides": {
+   "count": 63,
+   "out_edges": 252,
+   "in_edges": 63,
+   "outdeg": {
+    "50": 4,
+    "90": 4,
+    "99": 4,
+    "100": 4
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 8,
+    "90": 8,
+    "99": 8,
+    "100": 8
+   },
+   "size": {
+    "50": 42,
+    "90": 42,
+    "99": 42,
+    "100": 42
+   },
+   "size_sum": 2646
+  },
+  "ModuleWithLocalOverrideRootDirectory": {
+   "count": 5,
+   "out_edges": 5,
+   "in_edges": 5,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "size": {
+    "50": 42,
+    "90": 42,
+    "99": 42,
+    "100": 42
+   },
+   "size_sum": 210
+  },
+  "ActionResult": {
+   "count": 3464,
+   "out_edges": 6928,
+   "in_edges": 3464,
+   "outdeg": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 4,
+    "90": 4,
+    "99": 4,
+    "100": 4
+   },
+   "size": {
+    "50": 112,
+    "90": 112,
+    "99": 112,
+    "100": 114
+   },
+   "size_sum": 388032
+  },
+  "RawActionResult": {
+   "count": 3464,
+   "out_edges": 3464,
+   "in_edges": 3464,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "size": {
+    "50": 112,
+    "90": 112,
+    "99": 112,
+    "100": 112
+   },
+   "size_sum": 387968
+  },
+  "RepoEnvironmentVariable": {
+   "count": 22,
+   "out_edges": 44,
+   "in_edges": 27,
+   "outdeg": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "indeg": {
+    "50": 1,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "one_parent_share": 0.7727272727272727,
+   "depth": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "size": {
+    "50": 42,
+    "90": 42,
+    "99": 42,
+    "100": 42
+   },
+   "size_sum": 924
+  },
+  "RepoDefaultAttrs": {
+   "count": 151,
+   "out_edges": 604,
+   "in_edges": 345,
+   "outdeg": {
+    "50": 4,
+    "90": 4,
+    "99": 4,
+    "100": 4
+   },
+   "indeg": {
+    "50": 1,
+    "90": 3,
+    "99": 43,
+    "100": 50
+   },
+   "one_parent_share": 0.8013245033112583,
+   "depth": {
+    "50": 18,
+    "90": 52,
+    "99": 52,
+    "100": 52
+   },
+   "size": {
+    "50": 46,
+    "90": 247,
+    "99": 325,
+    "100": 325
+   },
+   "size_sum": 19060
+  },
+  "TargetProvider": {
+   "count": 3859,
+   "out_edges": 3859,
+   "in_edges": 3859,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 40,
+    "90": 40,
+    "99": 63,
+    "100": 337
+   },
+   "size": {
+    "50": 450,
+    "90": 484,
+    "99": 533,
+    "100": 6743
+   },
+   "size_sum": 1510910
+  },
+  "ModuleExtensionRepoMapping": {
+   "count": 25,
+   "out_edges": 50,
+   "in_edges": 36,
+   "outdeg": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "indeg": {
+    "50": 1,
+    "90": 3,
+    "99": 4,
+    "100": 4
+   },
+   "one_parent_share": 0.72,
+   "depth": {
+    "50": 17,
+    "90": 23,
+    "99": 49,
+    "100": 49
+   },
+   "size": {
+    "50": 211,
+    "90": 4427,
+    "99": 4427,
+    "100": 4427
+   },
+   "size_sum": 29326
+  },
+  "Glob": {
+   "count": 146,
+   "out_edges": 292,
+   "in_edges": 146,
+   "outdeg": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 10,
+    "90": 12,
+    "99": 26,
+    "100": 52
+   },
+   "size": {
+    "50": 201,
+    "90": 841,
+    "99": 239355,
+    "100": 378454
+   },
+   "size_sum": 936297
+  },
+  "FilesInPackage": {
+   "count": 146,
+   "out_edges": 438,
+   "in_edges": 146,
+   "outdeg": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 9,
+    "90": 11,
+    "99": 25,
+    "100": 51
+   },
+   "size": {
+    "50": 368,
+    "90": 2095,
+    "99": 4458,
+    "100": 4458
+   },
+   "size_sum": 113928
+  },
+  "TargetProviders": {
+   "count": 14464,
+   "out_edges": 28928,
+   "in_edges": 93152,
+   "outdeg": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "indeg": {
+    "50": 1,
+    "90": 3,
+    "99": 80,
+    "100": 2301
+   },
+   "one_parent_share": 0.8402931415929203,
+   "depth": {
+    "50": 38,
+    "90": 70,
+    "99": 290,
+    "100": 336
+   },
+   "size": {
+    "50": 703,
+    "90": 926,
+    "99": 7835,
+    "100": 12158
+   },
+   "size_sum": 13083227
+  },
+  "TargetIncomingEdgeTransition": {
+   "count": 14464,
+   "out_edges": 14464,
+   "in_edges": 14464,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 36,
+    "90": 38,
+    "99": 57,
+    "100": 57
+   },
+   "size": {
+    "50": 42,
+    "90": 42,
+    "99": 112,
+    "100": 112
+   },
+   "size_sum": 661388
+  },
+  "ConfiguredTarget": {
+   "count": 13783,
+   "out_edges": 300709,
+   "in_edges": 23405,
+   "outdeg": {
+    "50": 14,
+    "90": 32,
+    "99": 150,
+    "100": 3322
+   },
+   "indeg": {
+    "50": 1,
+    "90": 3,
+    "99": 9,
+    "100": 118
+   },
+   "one_parent_share": 0.8369730827831386,
+   "depth": {
+    "50": 37,
+    "90": 74,
+    "99": 291,
+    "100": 335
+   },
+   "size": {
+    "50": 715,
+    "90": 944,
+    "99": 12074,
+    "100": 19111
+   },
+   "size_sum": 16064804
+  },
+  "CompiledBzlFileGlobal": {
+   "count": 2,
+   "out_edges": 5,
+   "in_edges": 7636,
+   "outdeg": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "indeg": {
+    "50": 7450,
+    "90": 7450,
+    "99": 7450,
+    "100": 7450
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 9,
+    "90": 9,
+    "99": 9,
+    "100": 9
+   },
+   "size": {
+    "50": 1004,
+    "90": 1004,
+    "99": 1004,
+    "100": 1004
+   },
+   "size_sum": 1106
+  },
+  "ConfiguredRule": {
+   "count": 9,
+   "out_edges": 48,
+   "in_edges": 7627,
+   "outdeg": {
+    "50": 3,
+    "90": 13,
+    "99": 13,
+    "100": 13
+   },
+   "indeg": {
+    "50": 45,
+    "90": 4901,
+    "99": 4901,
+    "100": 4901
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 4,
+    "90": 11,
+    "99": 11,
+    "100": 11
+   },
+   "size": {
+    "50": 476,
+    "90": 1194,
+    "99": 1194,
+    "100": 1194
+   },
+   "size_sum": 3816
+  },
+  "ResolvedToolchains": {
+   "count": 19,
+   "out_edges": 35,
+   "in_edges": 21,
+   "outdeg": {
+    "50": 2,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "indeg": {
+    "50": 1,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "one_parent_share": 0.8947368421052632,
+   "depth": {
+    "50": 10,
+    "90": 10,
+    "99": 10,
+    "100": 10
+   },
+   "size": {
+    "50": 310,
+    "90": 525,
+    "99": 525,
+    "100": 525
+   },
+   "size_sum": 5510
+  },
+  "CompatibleToolchainsForType": {
+   "count": 12,
+   "out_edges": 36,
+   "in_edges": 16,
+   "outdeg": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "indeg": {
+    "50": 1,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "one_parent_share": 0.6666666666666666,
+   "depth": {
+    "50": 4,
+    "90": 4,
+    "99": 4,
+    "100": 4
+   },
+   "size": {
+    "50": 2085,
+    "90": 22342,
+    "99": 22342,
+    "100": 22342
+   },
+   "size_sum": 55225
+  },
+  "RegisteredToolchainsForType": {
+   "count": 7,
+   "out_edges": 14,
+   "in_edges": 12,
+   "outdeg": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "indeg": {
+    "50": 1,
+    "90": 4,
+    "99": 4,
+    "100": 4
+   },
+   "one_parent_share": 0.5714285714285714,
+   "depth": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "size": {
+    "50": 1433,
+    "90": 2185,
+    "99": 2185,
+    "100": 2185
+   },
+   "size_sum": 9126
+  },
+  "TargetCompletion": {
+   "count": 1,
+   "out_edges": 2455,
+   "in_edges": 1,
+   "outdeg": {
+    "50": 2455,
+    "90": 2455,
+    "99": 2455,
+    "100": 2455
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 345,
+    "90": 345,
+    "99": 345,
+    "100": 345
+   },
+   "size": {
+    "50": 42,
+    "90": 42,
+    "99": 42,
+    "100": 42
+   },
+   "size_sum": 42
+  },
+  "FileRoot": {
+   "count": 5581,
+   "out_edges": 22319,
+   "in_edges": 32737,
+   "outdeg": {
+    "50": 4,
+    "90": 4,
+    "99": 4,
+    "100": 6
+   },
+   "indeg": {
+    "50": 1,
+    "90": 9,
+    "99": 104,
+    "100": 1220
+   },
+   "one_parent_share": 0.66439706145852,
+   "depth": {
+    "50": 149,
+    "90": 291,
+    "99": 327,
+    "100": 344
+   },
+   "size": {
+    "50": 386,
+    "90": 437,
+    "99": 1519,
+    "100": 5923
+   },
+   "size_sum": 2371913
+  },
+  "TargetOutput": {
+   "count": 5581,
+   "out_edges": 11162,
+   "in_edges": 5581,
+   "outdeg": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 146,
+    "90": 286,
+    "99": 320,
+    "100": 334
+   },
+   "size": {
+    "50": 55,
+    "90": 61,
+    "99": 225,
+    "100": 5396
+   },
+   "size_sum": 368151
+  },
+  "TargetAction": {
+   "count": 3360,
+   "out_edges": 6720,
+   "in_edges": 10080,
+   "outdeg": {
+    "50": 2,
+    "90": 2,
+    "99": 2,
+    "100": 2
+   },
+   "indeg": {
+    "50": 3,
+    "90": 3,
+    "99": 3,
+    "100": 3
+   },
+   "one_parent_share": 0.0,
+   "depth": {
+    "50": 146,
+    "90": 288,
+    "99": 322,
+    "100": 334
+   },
+   "size": {
+    "50": 4678,
+    "90": 6987,
+    "99": 8148,
+    "100": 8347
+   },
+   "size_sum": 13752651
+  },
+  "TargetActionCommand": {
+   "count": 3360,
+   "out_edges": 26880,
+   "in_edges": 3360,
+   "outdeg": {
+    "50": 8,
+    "90": 8,
+    "99": 8,
+    "100": 8
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 147,
+    "90": 289,
+    "99": 323,
+    "100": 335
+   },
+   "size": {
+    "50": 112,
+    "90": 112,
+    "99": 112,
+    "100": 112
+   },
+   "size_sum": 376320
+  },
+  "TargetActionInputRoot": {
+   "count": 3360,
+   "out_edges": 56666,
+   "in_edges": 3360,
+   "outdeg": {
+    "50": 6,
+    "90": 56,
+    "99": 122,
+    "100": 133
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 151,
+    "90": 291,
+    "99": 325,
+    "100": 342
+   },
+   "size": {
+    "50": 116,
+    "90": 116,
+    "99": 116,
+    "100": 116
+   },
+   "size_sum": 389760
+  },
+  "TargetActionResult": {
+   "count": 3360,
+   "out_edges": 20160,
+   "in_edges": 4948,
+   "outdeg": {
+    "50": 6,
+    "90": 6,
+    "99": 6,
+    "100": 6
+   },
+   "indeg": {
+    "50": 1,
+    "90": 2,
+    "99": 4,
+    "100": 38
+   },
+   "one_parent_share": 0.6127976190476191,
+   "depth": {
+    "50": 152,
+    "90": 292,
+    "99": 326,
+    "100": 343
+   },
+   "size": {
+    "50": 572,
+    "90": 650,
+    "99": 3044,
+    "100": 5923
+   },
+   "size_sum": 2149476
+  },
+  "SuccessfulActionResult": {
+   "count": 3360,
+   "out_edges": 3360,
+   "in_edges": 3360,
+   "outdeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "indeg": {
+    "50": 1,
+    "90": 1,
+    "99": 1,
+    "100": 1
+   },
+   "one_parent_share": 1.0,
+   "depth": {
+    "50": 5,
+    "90": 5,
+    "99": 5,
+    "100": 5
+   },
+   "size": {
+    "50": 112,
+    "90": 112,
+    "99": 112,
+    "100": 112
+   },
+   "size_sum": 376320
+  },
+  "FilesRoot": {
+   "count": 2346,
+   "out_edges": 92945,
+   "in_edges": 9175,
+   "outdeg": {
+    "50": 25,
+    "90": 101,
+    "99": 181,
+    "100": 1658
+   },
+   "indeg": {
+    "50": 1,
+    "90": 7,
+    "99": 57,
+    "100": 133
+   },
+   "one_parent_share": 0.592071611253197,
+   "depth": {
+    "50": 187,
+    "90": 294,
+    "99": 324,
+    "100": 338
+   },
+   "size": {
+    "50": 761,
+    "90": 7428,
+    "99": 8391,
+    "100": 8590
+   },
+   "size_sum": 7429851
+  }
+ },
+ "edge_types": {
+  "ConfiguredTarget>TargetProviders": 89293,
+  "ConfiguredTarget>VisibleTarget": 89293,
+  "FilesRoot>SourceTree": 54967,
+  "TargetActionInputRoot>SourceTree": 31381,
+  "VisibleTarget>StarlarkValueEncoders": 27993,
+  "VisibleTarget>AnalysisEncoders": 27993,
+  "VisibleTarget>Target": 27993,
+  "FilesRoot>FileRoot": 22997,
+  "TargetProviders>ConfiguredTarget": 14464,
+  "TargetProviders>TargetIncomingEdgeTransition": 14464,
+  "TargetIncomingEdgeTransition>Target": 14464,
+  "ConfiguredTarget>StarlarkValueEncoders": 13783,
+  "ConfiguredTarget>AnalysisEncoders": 13783,
+  "ConfiguredTarget>FileCreationParameters": 13783,
+  "ConfiguredTarget>Target": 13783,
+  "ConfiguredTarget>EmptyDefaultInfo": 13783,
+  "Target>AnalysisEncoders": 13227,
+  "Target>Package": 11485,
+  "SourceTree>DirectoryAccessParameters": 8399,
+  "SourceTree>DirectoryCreationParameters": 8399,
+  "SourceTree>SourceTree": 8224,
+  "FilesRoot>FilesRoot": 7943,
+  "ConfiguredTarget>ConfiguredRule": 7627,
+  "ConfiguredTarget>BuiltinsModuleNames": 7627,
+  "ConfiguredTarget>CompiledBzlFileGlobal": 7627,
+  "ConfiguredTarget>RuleImplementationWrappers": 7627,
+  "ConfiguredTarget>ActionEncoders": 7627,
+  "ConfiguredTarget>DirectoryCreationParameters": 7627,
+  "ConfiguredTarget>CompiledBzlFile": 7446,
+  "TargetActionInputRoot>FileRoot": 7254,
+  "FileRoot>TargetOutput": 5581,
+  "FileRoot>DirectoryAccessParameters": 5581,
+  "FileRoot>DirectoryCreationParameters": 5581,
+  "TargetOutput>AnalysisEncoders": 5581,
+  "TargetOutput>ConfiguredTarget": 5581,
+  "FileRoot>TargetActionResult": 4948,
+  "TargetProvider>TargetProviders": 3859,
+  "RegisteredToolchains>VisibleTarget": 3853,
+  "RegisteredToolchains>Target": 3853,
+  "RegisteredToolchains>TargetProvider": 3853,
+  "ActionResult>RawActionResult": 3464,
+  "ActionResult>ActionEncoders": 3464,
+  "RawActionResult>ActionEncoders": 3464,
+  "TargetAction>AnalysisEncoders": 3360,
+  "TargetAction>ConfiguredTarget": 3360,
+  "TargetActionCommand>StarlarkValueEncoders": 3360,
+  "TargetActionCommand>AnalysisEncoders": 3360,
+  "TargetActionCommand>BuiltinsModuleNames": 3360,
+  "TargetActionCommand>FileCreationParameters": 3360,
+  "TargetActionCommand>TargetAction": 3360,
+  "TargetActionCommand>DirectoryAccessParameters": 3360,
+  "TargetActionCommand>ActionEncoders": 3360,
+  "TargetActionCommand>DirectoryCreationParameters": 3360,
+  "TargetActionInputRoot>AnalysisEncoders": 3360,
+  "TargetActionInputRoot>FileCreationParameters": 3360,
+  "TargetActionInputRoot>TargetAction": 3360,
+  "TargetActionInputRoot>DirectoryAccessParameters": 3360,
+  "TargetActionInputRoot>DirectoryCreationParameters": 3360,
+  "TargetActionResult>TargetActionInputRoot": 3360,
+  "TargetActionResult>TargetActionCommand": 3360,
+  "TargetActionResult>SuccessfulActionResult": 3360,
+  "TargetActionResult>TargetAction": 3360,
+  "TargetActionResult>DirectoryAccessParameters": 3360,
+  "TargetActionResult>ActionEncoders": 3360,
+  "SuccessfulActionResult>ActionResult": 3360,
+  "CompiledBzlFile>CompiledBzlFile": 2848,
+  "TargetCompletion>FileRoot": 2447,
+  "FilesRoot>StarlarkValueEncoders": 2346,
+  "FilesRoot>DirectoryAccessParameters": 2346,
+  "FilesRoot>DirectoryCreationParameters": 2346,
+  "CompiledBzlFile>StarlarkValueEncoders": 1282,
+  "CompiledBzlFile>FileCreationParameters": 1282,
+  "CompiledBzlFile>DirectoryAccessParameters": 1282,
+  "CompiledBzlFile>SourceTree": 1282,
+  "CompiledBzlFile>FileAccessParameters": 1282,
+  "TargetActionInputRoot>FilesRoot": 1231,
+  "Package>CompiledBzlFile": 1011,
+  "HttpFileContents>FileCreationParameters": 904,
+  "HttpFileContents>ActionEncoders": 904,
+  "HttpFileContents>RegisteredFetchPlatform": 904,
+  "ModuleRoughBuildList>HttpFileContents": 721,
+  "FileRoot>SourceTree": 588,
+  "CompiledBzlFile>CanonicalRepoName": 575,
+  "ModuleDotBazelContents>HttpFileContents": 366,
+  "Package>StarlarkValueEncoders": 345,
+  "Package>AnalysisEncoders": 345,
+  "Package>RepoDefaultAttrs": 345,
+  "Package>BuiltinsModuleNames": 345,
+  "Package>FileCreationParameters": 345,
+  "Package>DirectoryAccessParameters": 345,
+  "Package>SourceTree": 345,
+  "Package>FileAccessParameters": 345,
+  "CanonicalRepoName>AnalysisEncoders": 240,
+  "Package>CanonicalRepoName": 237,
+  "CanonicalRepoName>ModuleRepoMapping": 204,
+  "ModuleDotBazelContents>ModulesWithOverrides": 185,
+  "UsedModuleExtensions>ModuleDotBazelContents": 183,
+  "RegisteredToolchains>ModuleDotBazelContents": 183,
+  "RegisteredExecutionPlatforms>ModuleDotBazelContents": 183,
+  "ModuleDotBazelContents>ModuleFinalBuildList": 183,
+  "RepoDefaultAttrs>StarlarkValueEncoders": 151,
+  "RepoDefaultAttrs>SourceTree": 151,
+  "RepoDefaultAttrs>DirectoryAccessParameters": 151,
+  "RepoDefaultAttrs>FileAccessParameters": 151,
+  "Package>Glob": 146,
+  "Glob>DirectoryAccessParameters": 146,
+  "Glob>FilesInPackage": 146,
+  "FilesInPackage>SourceTree": 146,
+  "FilesInPackage>DirectoryAccessParameters": 146,
+  "FilesInPackage>DirectoryCreationParameters": 146,
+  "SourceTree>StarlarkValueEncoders": 104,
+  "SourceTree>BuiltinsModuleNames": 104,
+  "SourceTree>FileCreationParameters": 104,
+  "SourceTree>ActionResult": 104,
+  "SourceTree>RootModule": 104,
+  "SourceTree>CompiledBzlFile": 104,
+  "SourceTree>StableInputRootPath": 104,
+  "SourceTree>ModuleExtensionRepo": 104,
+  "ModuleExtensionRepo>ModuleExtensionRepos": 104,
+  "ModuleExtensionRepo>AnalysisEncoders": 104,
+  "SourceTree>HttpArchiveContents": 66,
+  "HttpArchiveContents>HttpFileContents": 66,
+  "HttpArchiveContents>ArchiveContents": 66,
+  "ArchiveContents>FileCreationParameters": 66,
+  "ArchiveContents>DirectoryCreationParameters": 66,
+  "ArchiveContents>FileAccessParameters": 66,
+  "ModuleRepoMapping>RootModule": 63,
+  "ModuleRepoMapping>ModuleDotBazelContents": 63,
+  "ModuleRepoMapping>ModuleExtensionRepoOverrides": 63,
+  "ModuleRepoMapping>ModulesWithMultipleVersions": 63,
+  "ModuleRepoMapping>FileAccessParameters": 63,
+  "ModuleExtensionRepoOverrides>RootModule": 63,
+  "ModuleExtensionRepoOverrides>ModuleDotBazelContents": 63,
+  "ModuleExtensionRepoOverrides>ModulesWithMultipleVersions": 63,
+  "ModuleExtensionRepoOverrides>FileAccessParameters": 63,
+  "ModuleExtensionRepos>StarlarkValueEncoders": 46,
+  "ModuleExtensionRepos>AnalysisEncoders": 46,
+  "ModuleExtensionRepos>BuiltinsModuleNames": 46,
+  "ModuleExtensionRepos>UsedModuleExtension": 46,
+  "ModuleExtensionRepos>FileCreationParameters": 46,
+  "ModuleExtensionRepos>CompiledBzlFile": 46,
+  "UsedModuleExtension>UsedModuleExtensions": 46,
+  "FileRoot>FileRoot": 39,
+  "CanonicalRepoName>ModuleExtensionRepoMapping": 36,
+  "ModuleExtensionRepoMapping>AnalysisEncoders": 25,
+  "ModuleExtensionRepoMapping>ModuleExtensionRepos": 25,
+  "SourceTree>RepoEnvironmentVariable": 24,
+  "RepoEnvironmentVariable>RepoEnvironmentVariables": 22,
+  "RepoEnvironmentVariable>ActionEncoders": 22,
+  "ConfiguredRule>ResolvedToolchains": 21,
+  "ResolvedToolchains>CompatibleExecutionPlatforms": 19,
+  "ResolvedToolchains>CompatibleToolchainsForType": 16,
+  "CompatibleToolchainsForType>StarlarkValueEncoders": 12,
+  "CompatibleToolchainsForType>AnalysisEncoders": 12,
+  "CompatibleToolchainsForType>RegisteredToolchainsForType": 12,
+  "ConfiguredRule>StarlarkValueEncoders": 9,
+  "ConfiguredRule>AnalysisEncoders": 9,
+  "ConfiguredRule>CompiledBzlFileGlobal": 9,
+  "RegisteredToolchainsForType>AnalysisEncoders": 7,
+  "RegisteredToolchainsForType>RegisteredToolchains": 7,
+  "BuildResult>Target": 6,
+  "BuildResult>VisibleTarget": 6,
+  "TargetCompletion>TargetProvider": 6,
+  "SourceTree>ModuleWithLocalOverrideRootDirectory": 5,
+  "ModuleWithLocalOverrideRootDirectory>Override": 5,
+  "ModuleExtensionRepos>RepoEnvironmentVariable": 3,
+  "CompiledBzlFileGlobal>StarlarkValueEncoders": 2,
+  "CompiledBzlFileGlobal>BuiltinsModuleNames": 2,
+  "AnalysisEncoders>Override": 1,
+  "StarlarkValueEncoders>Override": 1,
+  "ActionEncoders>Override": 1,
+  "DirectoryAccessParameters>Override": 1,
+  "DirectoryCreationParameters>Override": 1,
+  "FileCreationParameters>Override": 1,
+  "BuiltinsModuleNames>Override": 1,
+  "RootModule>Override": 1,
+  "RepoEnvironmentVariables>Override": 1,
+  "RegisteredRepoPlatform>Override": 1,
+  "RegisteredFetchPlatform>Override": 1,
+  "ModuleRegistryUrls>Override": 1,
+  "ModulesWithLocalOverrides>Override": 1,
+  "RuleImplementationWrappersIdentifiers>Override": 1,
+  "FileAccessParameters>FileCreationParameters": 1,
+  "ModulesWithOverrides>ModulesWithRemoteOverrides": 1,
+  "ModulesWithOverrides>ModulesWithLocalOverrides": 1,
+  "ModulesWithMultipleVersions>ModulesWithOverrides": 1,
+  "ModulesWithRemoteOverrides>StarlarkValueEncoders": 1,
+  "ModulesWithRemoteOverrides>FileCreationParameters": 1,
+  "ModulesWithRemoteOverrides>RootModule": 1,
+  "StableInputRootPath>RepoEnvironmentVariables": 1,
+  "StableInputRootPath>FileCreationParameters": 1,
+  "StableInputRootPath>RegisteredRepoPlatform": 1,
+  "StableInputRootPath>DirectoryAccessParameters": 1,
+  "StableInputRootPath>ActionEncoders": 1,
+  "StableInputRootPath>DirectoryCreationParameters": 1,
+  "RuleImplementationWrappers>RuleImplementationWrappersIdentifiers": 1,
+  "EmptyDefaultInfo>StarlarkValueEncoders": 1,
+  "EmptyDefaultInfo>BuiltinsModuleNames": 1,
+  "EmptyDefaultInfo>FileCreationParameters": 1,
+  "ModuleRoughBuildList>ModulesWithRemoteOverrides": 1,
+  "ModuleRoughBuildList>RootModule": 1,
+  "ModuleRoughBuildList>ModuleRegistryUrls": 1,
+  "ModuleRoughBuildList>FileAccessParameters": 1,
+  "ModuleRoughBuildList>ModulesWithOverrides": 1,
+  "ModuleFinalBuildList>ModuleRoughBuildList": 1,
+  "UsedModuleExtensions>StarlarkValueEncoders": 1,
+  "UsedModuleExtensions>FileCreationParameters": 1,
+  "UsedModuleExtensions>RootModule": 1,
+  "UsedModuleExtensions>ModulesWithMultipleVersions": 1,
+  "UsedModuleExtensions>FileAccessParameters": 1,
+  "RegisteredToolchains>StarlarkValueEncoders": 1,
+  "RegisteredToolchains>AnalysisEncoders": 1,
+  "RegisteredToolchains>RootModule": 1,
+  "RegisteredToolchains>ModulesWithMultipleVersions": 1,
+  "RegisteredToolchains>FileAccessParameters": 1,
+  "RegisteredExecutionPlatforms>StarlarkValueEncoders": 1,
+  "RegisteredExecutionPlatforms>AnalysisEncoders": 1,
+  "RegisteredExecutionPlatforms>RootModule": 1,
+  "RegisteredExecutionPlatforms>ModulesWithMultipleVersions": 1,
+  "RegisteredExecutionPlatforms>FileAccessParameters": 1,
+  "CompatibleExecutionPlatforms>RegisteredExecutionPlatforms": 1,
+  "BuildResult>StarlarkValueEncoders": 1,
+  "BuildResult>AnalysisEncoders": 1,
+  "BuildResult>BuiltinsModuleNames": 1,
+  "BuildResult>TargetCompletion": 1,
+  "BuildResult>FileCreationParameters": 1,
+  "BuildResult>RootModule": 1,
+  "ModuleExtensionRepos>SourceTree": 1,
+  "CompiledBzlFileGlobal>CompiledBzlFile": 1,
+  "TargetCompletion>StarlarkValueEncoders": 1,
+  "TargetCompletion>DirectoryAccessParameters": 1,
+  "FileRoot>FilesRoot": 1
+ }
+}

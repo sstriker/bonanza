@@ -1,0 +1,222 @@
+{
+ "aquery_actions": 8025,
+ "executed_actions_matched": 3831,
+ "spawn_actions": 3210,
+ "keys_built": 137420,
+ "keys_reachable": 137409,
+ "classes": {
+  "Override": {
+   "C": 1
+  },
+  "AnalysisEncoders": {
+   "C": 1
+  },
+  "StarlarkValueEncoders": {
+   "C": 1
+  },
+  "ActionEncoders": {
+   "C": 1
+  },
+  "DirectoryAccessParameters": {
+   "C": 1
+  },
+  "DirectoryCreationParameters": {
+   "C": 1
+  },
+  "FileCreationParameters": {
+   "C": 1
+  },
+  "BuiltinsModuleNames": {
+   "C": 1
+  },
+  "RootModule": {
+   "C": 1
+  },
+  "RepoEnvironmentVariables": {
+   "C": 1
+  },
+  "RegisteredRepoPlatform": {
+   "C": 1
+  },
+  "RegisteredFetchPlatform": {
+   "C": 1
+  },
+  "ModuleRegistryUrls": {
+   "C": 1
+  },
+  "ModulesWithLocalOverrides": {
+   "C": 1
+  },
+  "RuleImplementationWrappersIdentifiers": {
+   "C": 1
+  },
+  "FileAccessParameters": {
+   "C": 1
+  },
+  "ModulesWithOverrides": {
+   "C": 1
+  },
+  "ModulesWithMultipleVersions": {
+   "C": 1
+  },
+  "ModulesWithRemoteOverrides": {
+   "C": 1
+  },
+  "StableInputRootPath": {
+   "C": 1
+  },
+  "RuleImplementationWrappers": {
+   "C": 1
+  },
+  "EmptyDefaultInfo": {
+   "C": 1
+  },
+  "ModuleRoughBuildList": {
+   "C": 1
+  },
+  "ModuleFinalBuildList": {
+   "C": 1
+  },
+  "UsedModuleExtensions": {
+   "C": 1
+  },
+  "RegisteredToolchains": {
+   "C": 1
+  },
+  "RegisteredExecutionPlatforms": {
+   "C": 1
+  },
+  "CompatibleExecutionPlatforms": {
+   "C": 1
+  },
+  "BuildResult": {
+   "C": 1
+  },
+  "VisibleTarget": {
+   "S": 27993
+  },
+  "Target": {
+   "S": 13227
+  },
+  "Package": {
+   "T": 345
+  },
+  "SourceTree": {
+   "T": 8399
+  },
+  "ModuleExtensionRepo": {
+   "T": 104
+  },
+  "ModuleExtensionRepos": {
+   "T": 46
+  },
+  "UsedModuleExtension": {
+   "T": 46
+  },
+  "CompiledBzlFile": {
+   "T": 1282
+  },
+  "HttpArchiveContents": {
+   "T": 66
+  },
+  "ArchiveContents": {
+   "T": 66
+  },
+  "HttpFileContents": {
+   "T": 904
+  },
+  "ModuleDotBazelContents": {
+   "T": 185
+  },
+  "CanonicalRepoName": {
+   "S": 240
+  },
+  "ModuleRepoMapping": {
+   "T": 63
+  },
+  "ModuleExtensionRepoOverrides": {
+   "S": 63
+  },
+  "ModuleWithLocalOverrideRootDirectory": {
+   "T": 5
+  },
+  "ActionResult": {
+   "S": 104,
+   "T": 3360
+  },
+  "RawActionResult": {
+   "S": 104,
+   "T": 3360
+  },
+  "RepoEnvironmentVariable": {
+   "T": 22
+  },
+  "RepoDefaultAttrs": {
+   "T": 151
+  },
+  "TargetProvider": {
+   "S": 3859
+  },
+  "ModuleExtensionRepoMapping": {
+   "T": 25
+  },
+  "Glob": {
+   "T": 146
+  },
+  "FilesInPackage": {
+   "T": 146
+  },
+  "TargetProviders": {
+   "S": 14464
+  },
+  "TargetIncomingEdgeTransition": {
+   "S": 14464
+  },
+  "ConfiguredTarget": {
+   "T": 13783
+  },
+  "CompiledBzlFileGlobal": {
+   "S": 2
+  },
+  "ConfiguredRule": {
+   "S": 9
+  },
+  "ResolvedToolchains": {
+   "T": 19
+  },
+  "CompatibleToolchainsForType": {
+   "T": 12
+  },
+  "RegisteredToolchainsForType": {
+   "S": 7
+  },
+  "TargetCompletion": {
+   "T": 1
+  },
+  "FileRoot": {
+   "T": 5581
+  },
+  "TargetOutput": {
+   "T": 5581
+  },
+  "TargetAction": {
+   "T": 3360
+  },
+  "TargetActionCommand": {
+   "T": 3360
+  },
+  "TargetActionInputRoot": {
+   "T": 3360
+  },
+  "TargetActionResult": {
+   "T": 3360
+  },
+  "SuccessfulActionResult": {
+   "T": 3360
+  },
+  "FilesRoot": {
+   "T": 2346
+  }
+ },
+ "value_info": "sha"
+}

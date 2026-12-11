@@ -1,0 +1,79 @@
+{
+ "files": 15546,
+ "source_files": 4579,
+ "generated_files": 10967,
+ "steps": 5702,
+ "input_edges": 8248415,
+ "input_edges_without_headers": 28590,
+ "output_edges": 10974,
+ "depth_steps_max": 14,
+ "inputs_per_step": {
+  "50": 1365,
+  "90": 2631,
+  "99": 3062,
+  "100": 3068
+ },
+ "inputs_per_step_without_headers": {
+  "50": 4,
+  "90": 5,
+  "99": 19,
+  "100": 470
+ },
+ "inputs_per_step_hist": {
+  "0-0": 12,
+  "1-1": 247,
+  "2-2": 6,
+  "3-4": 4,
+  "5-8": 92,
+  "9-16": 53,
+  "17-32": 58,
+  "33-64": 243,
+  "65-128": 231,
+  "129-512": 336,
+  "513+": 4420
+ },
+ "declared_headers_per_object_compile": {
+  "50": 2025,
+  "90": 2941,
+  "99": 3057,
+  "100": 3063
+ },
+ "declared_headers_per_object_compile_mean": 1840.157514450867,
+ "consumers_per_file": {
+  "50": 0,
+  "90": 2142,
+  "99": 4498,
+  "100": 5389
+ },
+ "consumers_hist": {
+  "0-0": 8170,
+  "1-1": 1568,
+  "2-2": 1734,
+  "3-4": 786,
+  "5-8": 3,
+  "9-16": 17,
+  "17-32": 9,
+  "33-64": 36,
+  "65-128": 98,
+  "129-512": 356,
+  "513+": 2769
+ },
+ "one_consumer_share": 0.10086195805995112,
+ "kinds": {
+  "CppCompile(header parse)": 3196,
+  "CppCompile(object)": 2076,
+  "Symlink": 175,
+  "CppArchive": 65,
+  "CppLink": 52,
+  "SolibSymlink": 50,
+  "TdGenerate": 46,
+  "TemplateExpand": 20,
+  "FileWrite": 8,
+  "TranslateBuildInfo": 4,
+  "CcStrip": 2,
+  "RepoMappingManifest": 2,
+  "SourceSymlinkManifest": 2,
+  "RunfilesTree": 2,
+  "CopyFile": 2
+ }
+}

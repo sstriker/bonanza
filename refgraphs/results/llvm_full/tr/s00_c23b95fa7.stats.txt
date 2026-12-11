@@ -1,0 +1,117 @@
+keys=92521 edges=382413 roots=1 leaves=1 overridden=1 lookup-flag=79 dangling=0
+depth(max chain)=153 one-parent share=0.755 mean out-degree=4.13 value bytes=56653132
+out-degree p50/p90/p99/max=[2, 8, 26, 5542] in-degree=[1, 3, 10, 41358] size=[155, 783, 7501, 239355]
+out-degree hist {'0-0': 1, '1-1': 17952, '2-2': 30093, '3-4': 23375, '5-8': 14738, '9-16': 4401, '17-32': 1521, '33-64': 213, '65-128': 176, '129-512': 40, '513+': 11}
+in-degree  hist {'0-0': 1, '1-1': 69817, '2-2': 10148, '3-4': 8070, '5-8': 3464, '9-16': 318, '17-32': 177, '33-64': 304, '65-128': 52, '129-512': 141, '513+': 29}
+type                                         count    out_e     in_e  1par  outdeg p50/p90/max   indeg p50/p90/max    depth p50/max  size p50/p90/max
+VisibleTarget                                10732    32196    20900  0.89      3/    3/     3      1/    2/   708    38/  57     139/    174/     215
+TargetProviders                               9965    19930    20900  0.91      2/    2/     2      1/    1/   708    39/ 147     703/    922/   12158
+TargetIncomingEdgeTransition                  9965     9965     9965  1.00      1/    1/     1      1/    1/     1    38/  57      42/     42/     112
+ConfiguredTarget                              7222    93766    19532  0.58      5/   26/  1224      1/    2/  3418    38/ 146     717/    942/   18477
+Target                                        6880    13760    29189  0.00      2/    2/     2      4/    5/    51    37/  56      48/    571/    6936
+FileRoot                                      6267    25064     7407  0.92      4/    4/     6      1/    1/    42    90/ 151     386/    436/    5923
+TargetOutput                                  6267    12534     6267  1.00      2/    2/     2      1/    1/     1    87/ 145      55/     61/    5396
+SourceTree                                    5860    18117    43699  0.42      3/    3/    56      2/    4/  3254    25/  53     249/    467/    8525
+ActionResult                                  3368     6736     3368  1.00      2/    2/     2      1/    1/     1     4/   4     112/    112/     114
+RawActionResult                               3368     3368     3368  1.00      1/    1/     1      1/    1/     1     3/   3     112/    112/     112
+TargetAction                                  3300     6600     9900  0.00      2/    2/     2      3/    3/     3    87/ 145    4608/   6923/    8347
+TargetActionCommand                           3300    26400     3300  1.00      8/    8/     8      1/    1/     1    88/ 146     112/    112/     112
+TargetActionInputRoot                         3300    34867     3300  1.00      6/    6/   124      1/    1/     1    88/ 149     116/    116/     116
+TargetActionResult                            3300    19800     6067  0.16      6/    6/     6      2/    2/     2    89/ 150     572/    650/    5923
+SuccessfulActionResult                        3300     3300     3300  1.00      1/    1/     1      1/    1/     1     5/   5     112/    112/     112
+FilesRoot                                     3093    35922     6288  0.98      9/    9/  1302      1/    1/  1141    56/ 137     815/   7660/    8590
+TargetProvider                                1270     1270     1270  1.00      1/    1/     1      1/    1/     1    40/ 148     450/    486/     941
+CompiledBzlFile                                624     4573     4213  0.58      6/   12/    32      1/    5/  2545    15/  54    1631/   5608/    8091
+HttpFileContents                               349     1047      426  0.78      3/    3/     3      1/    2/     2     3/   3     156/    157/     160
+Package                                        136     1544     6880  0.14     10/   15/    31      5/   39/  3111    33/  55    1718/   3600/    8234
+CanonicalRepoName                               98      196      289  0.59      2/    2/     2      1/    8/    24    10/  50      99/    120/     134
+RepoDefaultAttrs                                81      324      136  0.84      4/    4/     4      1/    2/    15    26/  52      46/    247/     325
+ModuleExtensionRepo                             68      136       68  1.00      2/    2/     2      1/    1/     1    49/  49     480/   1579/    1589
+RepoEnvironmentVariable                         60      120       64  0.93      2/    2/     2      1/    1/     2     3/   3      42/     42/      42
+ModuleDotBazelContents                          57      223      209  0.00      4/    4/     4      3/    5/     5     7/   7     120/    121/     121
+Glob                                            41       82       41  1.00      2/    2/     2      1/    1/     1    10/  52     210/    865/  239355
+FilesInPackage                                  41      123       41  1.00      3/    3/     3      1/    1/     1     9/  51     395/   1977/    4458
+HttpArchiveContents                             22       44       22  1.00      2/    2/     2      1/    1/     1     5/   5     117/    117/     117
+ArchiveContents                                 22       66       22  1.00      3/    3/     3      1/    1/     1     4/   4     116/    116/     116
+ModuleRepoMapping                               22      110       76  0.18      5/    5/     5      3/    7/     7     9/   9     490/   3985/    5343
+ModuleExtensionRepoOverrides                    22       88       22  1.00      4/    4/     4      1/    1/     1     8/   8      42/     42/      42
+ModuleExtensionRepos                            21      130       80  0.38      6/    6/     9      2/    3/    39    20/  48     946/   2271/    5630
+UsedModuleExtension                             21       21       21  1.00      1/    1/     1      1/    1/     1     9/   9     151/   1175/    2578
+ModuleExtensionRepoMapping                      12       24       22  0.58      2/    2/     2      1/    4/     4    23/  49     322/   4427/    4427
+ResolvedToolchains                              12       22       14  0.83      2/    3/     3      1/    2/     2    10/  10     326/    394/     525
+ConfiguredRule                                   8       38     2642  0.00      3/    9/     9     35/ 1762/  1762     4/  11     364/    534/     534
+CompatibleToolchainsForType                      8       24       10  0.75      3/    3/     3      1/    2/     2     4/   4    2175/  22342/   22342
+ModuleWithLocalOverrideRootDirectory             4        4        4  1.00      1/    1/     1      1/    1/     1     2/   2      42/     42/      42
+RegisteredToolchainsForType                      3        6        8  0.00      2/    2/     2      2/    4/     4     3/   3    2091/   2185/    2185
+CompiledBzlFileGlobal                            2        5     2650  0.00      3/    3/     3   2547/ 2547/  2547     9/   9    1004/   1004/    1004
+Override                                         1        0       18  0.00      0/    0/     0     18/   18/    18     1/   1    1188/   1188/    1188
+AnalysisEncoders                                 1        1    41358  0.00      1/    1/     1  41358/41358/ 41358     2/   2      79/     79/      79
+StarlarkValueEncoders                            1        1    25302  0.00      1/    1/     1  25302/25302/ 25302     2/   2     155/    155/     155
+ActionEncoders                                   1        1    16388  0.00      1/    1/     1  16388/16388/ 16388     2/   2      79/     79/      79
+DirectoryAccessParameters                        1        1    26045  0.00      1/    1/     1  26045/26045/ 26045     2/   2      80/     80/      80
+DirectoryCreationParameters                      1        1    24526  0.00      1/    1/     1  24526/24526/ 24526     2/   2      89/     89/      89
+FileCreationParameters                           1        1    15048  0.00      1/    1/     1  15048/15048/ 15048     2/   2     173/    173/     173
+BuiltinsModuleNames                              1        1     6171  0.00      1/    1/     1   6171/ 6171/  6171     2/   2      72/     72/      72
+RootModule                                       1        1      118  0.00      1/    1/     1    118/  118/   118     2/   2      76/     76/      76
+RepoEnvironmentVariables                         1        1       61  0.00      1/    1/     1     61/   61/    61     2/   2     199/    199/     199
+RegisteredRepoPlatform                           1        1        1  1.00      1/    1/     1      1/    1/     1     2/   2     103/    103/     103
+RegisteredFetchPlatform                          1        1      349  0.00      1/    1/     1    349/  349/   349     2/   2      89/     89/      89
+ModuleRegistryUrls                               1        1        1  1.00      1/    1/     1      1/    1/     1     2/   2      69/     69/      69
+ModulesWithLocalOverrides                        1        1        1  1.00      1/    1/     1      1/    1/     1     2/   2     116/    116/     116
+RuleImplementationWrappersIdentifiers            1        1        1  1.00      1/    1/     1      1/    1/     1     2/   2     183/    183/     183
+FileAccessParameters                             1        1      911  0.00      1/    1/     1    911/  911/   911     3/   3     119/    119/     119
+ModulesWithOverrides                             1        2       59  0.00      2/    2/     2     59/   59/    59     4/   4     139/    139/     139
+ModulesWithMultipleVersions                      1        1       47  0.00      1/    1/     1     47/   47/    47     5/   5      42/     42/      42
+ModulesWithRemoteOverrides                       1        3        2  0.00      3/    3/     3      2/    2/     2     3/   3    1200/   1200/    1200
+StableInputRootPath                              1        6       68  0.00      6/    6/     6     68/   68/    68     3/   3     126/    126/     126
+RuleImplementationWrappers                       1        1     2642  0.00      1/    1/     1   2642/ 2642/  2642     3/   3     194/    194/     194
+EmptyDefaultInfo                                 1        3     7222  0.00      3/    3/     3   7222/ 7222/  7222     3/   3     464/    464/     464
+ModuleRoughBuildList                             1      299        1  1.00    299/  299/   299      1/    1/     1     5/   5   23168/  23168/   23168
+ModuleFinalBuildList                             1        1       55  0.00      1/    1/     1     55/   55/    55     6/   6    4935/   4935/    4935
+UsedModuleExtensions                             1       60       21  0.00     60/   60/    60     21/   21/    21     8/   8   22231/  22231/   22231
+RegisteredToolchains                             1     3864        3  0.00   3864/ 3864/  3864      3/    3/     3    64/  64     288/    288/     288
+RegisteredExecutionPlatforms                     1       60        1  1.00     60/   60/    60      1/    1/     1     8/   8     241/    241/     241
+CompatibleExecutionPlatforms                     1        1       12  0.00      1/    1/     1     12/   12/    12     9/   9     241/    241/     241
+BuildResult                                      1       10        0  0.00     10/   10/    10      0/    0/     0   153/ 153      42/     42/      42
+TargetCompletion                                 1     5542        1  1.00   5542/ 5542/  5542      1/    1/     1   152/ 152      42/     42/      42
+top edge types (parent>child count):
+  FilesRoot>SourceTree                                                   22141
+  ConfiguredTarget>VisibleTarget                                         19630
+  ConfiguredTarget>TargetProviders                                       19630
+  TargetActionInputRoot>SourceTree                                       14731
+  VisibleTarget>StarlarkValueEncoders                                    10732
+  VisibleTarget>AnalysisEncoders                                         10732
+  VisibleTarget>Target                                                   10732
+  TargetProviders>ConfiguredTarget                                       9965
+  TargetProviders>TargetIncomingEdgeTransition                           9965
+  TargetIncomingEdgeTransition>Target                                    9965
+  ConfiguredTarget>StarlarkValueEncoders                                 7222
+  ConfiguredTarget>AnalysisEncoders                                      7222
+  ConfiguredTarget>Target                                                7222
+  ConfiguredTarget>FileCreationParameters                                7222
+  ConfiguredTarget>EmptyDefaultInfo                                      7222
+  Target>Package                                                         6880
+  Target>AnalysisEncoders                                                6880
+  FileRoot>DirectoryAccessParameters                                     6267
+  FileRoot>TargetOutput                                                  6267
+  FileRoot>DirectoryCreationParameters                                   6267
+  TargetOutput>AnalysisEncoders                                          6267
+  TargetOutput>ConfiguredTarget                                          6267
+  FileRoot>TargetActionResult                                            6067
+  SourceTree>DirectoryAccessParameters                                   5860
+  SourceTree>DirectoryCreationParameters                                 5860
+  SourceTree>SourceTree                                                  5766
+  TargetCompletion>FileRoot                                              5538
+  ActionResult>RawActionResult                                           3368
+  ActionResult>ActionEncoders                                            3368
+  RawActionResult>ActionEncoders                                         3368
+  TargetAction>AnalysisEncoders                                          3300
+  TargetAction>ConfiguredTarget                                          3300
+  TargetActionCommand>StarlarkValueEncoders                              3300
+  TargetActionCommand>AnalysisEncoders                                   3300
+  TargetActionCommand>BuiltinsModuleNames                                3300
+  TargetActionCommand>FileCreationParameters                             3300
+  TargetActionCommand>DirectoryAccessParameters                          3300
+  TargetActionCommand>TargetAction                                       3300
+  TargetActionCommand>ActionEncoders                                     3300
+  TargetActionCommand>DirectoryCreationParameters                        3300

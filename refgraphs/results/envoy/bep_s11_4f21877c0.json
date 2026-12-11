@@ -1,0 +1,233 @@
+[
+ {
+  "finished": {
+   "overallSuccess": true,
+   "finishTimeMillis": "1797008273746",
+   "exitCode": {
+    "name": "SUCCESS"
+   },
+   "finishTime": "2026-12-11T16:57:53.746Z"
+  }
+ },
+ {
+  "buildMetrics": {
+   "actionSummary": {
+    "actionsCreated": "92",
+    "actionsCreatedNotIncludingAspects": "92",
+    "actionData": [
+     {
+      "mnemonic": "CcStrip",
+      "actionsCreated": "95"
+     },
+     {
+      "mnemonic": "GenProto",
+      "actionsCreated": "4958"
+     },
+     {
+      "mnemonic": "ExtractCargoTomlEnvVars",
+      "actionsCreated": "973"
+     },
+     {
+      "mnemonic": "JavaToolchainCompileBootClasspath",
+      "actionsCreated": "7"
+     },
+     {
+      "mnemonic": "Ijar",
+      "actionsCreated": "7"
+     },
+     {
+      "mnemonic": "CppModuleMap",
+      "actionsCreated": "44408"
+     },
+     {
+      "mnemonic": "CopyHeaderVisitor",
+      "actionsCreated": "7"
+     },
+     {
+      "mnemonic": "CopySourceBaseVisitor",
+      "actionsCreated": "7"
+     },
+     {
+      "mnemonic": "GenAntlr",
+      "actionsCreated": "7"
+     },
+     {
+      "mnemonic": "UnresolvedSymlink",
+      "actionsCreated": "21"
+     },
+     {
+      "mnemonic": "CopyFile",
+      "actionsCreated": "35"
+     },
+     {
+      "mnemonic": "Javac",
+      "actionsCreated": "7"
+     },
+     {
+      "mnemonic": "ProtocAuthenticityCheck",
+      "actionsCreated": "14"
+     },
+     {
+      "mnemonic": "CopySourceVisitor",
+      "actionsCreated": "7"
+     },
+     {
+      "mnemonic": "FileWrite",
+      "actionsCreated": "429"
+     },
+     {
+      "mnemonic": "PythonZipper",
+      "actionsCreated": "21"
+     },
+     {
+      "mnemonic": "GenerateEmbedTextualHeader",
+      "actionsCreated": "7"
+     },
+     {
+      "mnemonic": "TemplateExpand",
+      "actionsCreated": "154"
+     },
+     {
+      "mnemonic": "SolibSymlink",
+      "actionsCreated": "16313"
+     },
+     {
+      "mnemonic": "CopyHeaderParser",
+      "actionsCreated": "7"
+     }
+    ],
+    "runnerCount": [
+     {
+      "name": "total"
+     }
+    ]
+   },
+   "memoryMetrics": {
+    "garbageMetrics": [
+     {
+      "type": "G1 Eden Space",
+      "garbageCollected": "933232640"
+     }
+    ]
+   },
+   "targetMetrics": {
+    "targetsConfigured": "52",
+    "targetsConfiguredNotIncludingAspects": "52"
+   },
+   "packageMetrics": {
+    "packagesLoaded": "1"
+   },
+   "timingMetrics": {
+    "cpuTimeInMs": "1080",
+    "wallTimeInMs": "1626",
+    "analysisPhaseTimeInMs": "421",
+    "criticalPathTime": "0s"
+   },
+   "cumulativeMetrics": {
+    "numAnalyses": 75,
+    "numBuilds": 17
+   },
+   "artifactMetrics": {},
+   "buildGraphMetrics": {
+    "actionLookupValueCount": 31416,
+    "actionCount": 27121,
+    "outputArtifactCount": 38504,
+    "postInvocationSkyframeNodeCount": 129426,
+    "actionLookupValueCountNotIncludingAspects": 30664,
+    "actionCountNotIncludingAspects": 22367,
+    "inputFileConfiguredTargetCount": 21526,
+    "outputFileConfiguredTargetCount": 18,
+    "otherConfiguredTargetCount": 334,
+    "dirtiedValues": [
+     {
+      "skyfunctionName": "PACKAGE",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "FILE",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "CONFIGURED_TARGET",
+      "count": "53"
+     },
+     {
+      "skyfunctionName": "PACKAGE_LOOKUP",
+      "count": "1"
+     }
+    ],
+    "changedValues": [
+     {
+      "skyfunctionName": "CLIENT_ENVIRONMENT_VARIABLE",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "FILE_STATE",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "REPOSITORY_ENVIRONMENT_VARIABLE",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "PRECOMPUTED",
+      "count": "1"
+     }
+    ],
+    "builtValues": [
+     {
+      "skyfunctionName": "PACKAGE",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "FILE",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "CONFIGURED_TARGET",
+      "count": "53"
+     }
+    ],
+    "cleanedValues": [
+     {
+      "skyfunctionName": "PACKAGE_LOOKUP",
+      "count": "1"
+     }
+    ],
+    "evaluatedValues": [
+     {
+      "skyfunctionName": "PACKAGE",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "PACKAGE_LOOKUP",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "FILE",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "CONFIGURED_TARGET",
+      "count": "60"
+     }
+    ]
+   },
+   "networkMetrics": {
+    "systemNetworkStats": {
+     "bytesSent": "9354401",
+     "bytesRecv": "38631285",
+     "packetsSent": "14612",
+     "packetsRecv": "15346",
+     "peakBytesSentPerSec": "1836427",
+     "peakBytesRecvPerSec": "80748974",
+     "peakPacketsSentPerSec": "1753",
+     "peakPacketsRecvPerSec": "5060"
+    }
+   },
+   "workerPoolMetrics": {},
+   "dynamicExecutionMetrics": {},
+   "remoteAnalysisCacheStatistics": {}
+  }
+ }
+]

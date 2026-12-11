@@ -1,0 +1,162 @@
+[
+ {
+  "finished": {
+   "overallSuccess": true,
+   "finishTimeMillis": "1797008426856",
+   "exitCode": {
+    "name": "SUCCESS"
+   },
+   "finishTime": "2026-12-11T17:00:26.856Z"
+  }
+ },
+ {
+  "buildMetrics": {
+   "actionSummary": {
+    "actionData": [
+     {
+      "mnemonic": "CcStrip",
+      "actionsCreated": "95"
+     },
+     {
+      "mnemonic": "GenProto",
+      "actionsCreated": "4958"
+     },
+     {
+      "mnemonic": "ExtractCargoTomlEnvVars",
+      "actionsCreated": "973"
+     },
+     {
+      "mnemonic": "JavaToolchainCompileBootClasspath",
+      "actionsCreated": "7"
+     },
+     {
+      "mnemonic": "Ijar",
+      "actionsCreated": "7"
+     },
+     {
+      "mnemonic": "CppModuleMap",
+      "actionsCreated": "44408"
+     },
+     {
+      "mnemonic": "CopyHeaderVisitor",
+      "actionsCreated": "7"
+     },
+     {
+      "mnemonic": "CopySourceBaseVisitor",
+      "actionsCreated": "7"
+     },
+     {
+      "mnemonic": "GenAntlr",
+      "actionsCreated": "7"
+     },
+     {
+      "mnemonic": "UnresolvedSymlink",
+      "actionsCreated": "21"
+     },
+     {
+      "mnemonic": "CopyFile",
+      "actionsCreated": "35"
+     },
+     {
+      "mnemonic": "Javac",
+      "actionsCreated": "7"
+     },
+     {
+      "mnemonic": "ProtocAuthenticityCheck",
+      "actionsCreated": "14"
+     },
+     {
+      "mnemonic": "CopySourceVisitor",
+      "actionsCreated": "7"
+     },
+     {
+      "mnemonic": "FileWrite",
+      "actionsCreated": "429"
+     },
+     {
+      "mnemonic": "PythonZipper",
+      "actionsCreated": "21"
+     },
+     {
+      "mnemonic": "GenerateEmbedTextualHeader",
+      "actionsCreated": "7"
+     },
+     {
+      "mnemonic": "TemplateExpand",
+      "actionsCreated": "154"
+     },
+     {
+      "mnemonic": "SolibSymlink",
+      "actionsCreated": "16313"
+     },
+     {
+      "mnemonic": "CopyHeaderParser",
+      "actionsCreated": "7"
+     }
+    ],
+    "runnerCount": [
+     {
+      "name": "total"
+     }
+    ]
+   },
+   "memoryMetrics": {
+    "garbageMetrics": [
+     {
+      "type": "G1 Eden Space",
+      "garbageCollected": "677380096"
+     },
+     {
+      "type": "G1 Old Gen",
+      "garbageCollected": "877336"
+     }
+    ]
+   },
+   "targetMetrics": {},
+   "packageMetrics": {},
+   "timingMetrics": {
+    "cpuTimeInMs": "550",
+    "wallTimeInMs": "1073",
+    "analysisPhaseTimeInMs": "21",
+    "criticalPathTime": "0s"
+   },
+   "cumulativeMetrics": {
+    "numAnalyses": 85,
+    "numBuilds": 17
+   },
+   "artifactMetrics": {},
+   "buildGraphMetrics": {
+    "postInvocationSkyframeNodeCount": 129425,
+    "changedValues": [
+     {
+      "skyfunctionName": "CLIENT_ENVIRONMENT_VARIABLE",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "REPOSITORY_ENVIRONMENT_VARIABLE",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "PRECOMPUTED",
+      "count": "1"
+     }
+    ]
+   },
+   "networkMetrics": {
+    "systemNetworkStats": {
+     "bytesSent": "9412385",
+     "bytesRecv": "38651714",
+     "packetsSent": "14718",
+     "packetsRecv": "15442",
+     "peakBytesSentPerSec": "1836427",
+     "peakBytesRecvPerSec": "80748974",
+     "peakPacketsSentPerSec": "1753",
+     "peakPacketsRecvPerSec": "5060"
+    }
+   },
+   "workerPoolMetrics": {},
+   "dynamicExecutionMetrics": {},
+   "remoteAnalysisCacheStatistics": {}
+  }
+ }
+]

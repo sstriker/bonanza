@@ -1,0 +1,113 @@
+{
+ "files": 12393,
+ "source_files": 4827,
+ "generated_files": 7566,
+ "steps": 7473,
+ "steps_non_phony": 5977,
+ "input_edges": 30224,
+ "order_only_edges": 62618,
+ "output_edges": 9531,
+ "depth_steps_max": 101,
+ "depth_steps_max_inputs_only_non_phony": 9,
+ "inputs_per_step": {
+  "50": 3,
+  "90": 3,
+  "99": 52,
+  "100": 350
+ },
+ "inputs_per_step_hist": {
+  "0-0": 702,
+  "1-1": 711,
+  "2-2": 1044,
+  "3-4": 4510,
+  "5-8": 139,
+  "9-16": 126,
+  "17-32": 134,
+  "33-64": 51,
+  "65-128": 46,
+  "129-512": 10,
+  "513+": 0
+ },
+ "inputs_per_step_mean": 4.0444266024354345,
+ "consumers_per_file": {
+  "50": 1,
+  "90": 3,
+  "99": 122,
+  "100": 2017
+ },
+ "consumers_hist": {
+  "0-0": 1,
+  "1-1": 8839,
+  "2-2": 2290,
+  "3-4": 194,
+  "5-8": 214,
+  "9-16": 221,
+  "17-32": 159,
+  "33-64": 264,
+  "65-128": 90,
+  "129-512": 98,
+  "513+": 23
+ },
+ "one_consumer_share": 0.7132252077785847,
+ "rule_kinds": {
+  "CXX_COMPILER": 4250,
+  "phony": 1496,
+  "CUSTOM_COMMAND": 1420,
+  "STATIC_LIBRARY_LINKER": 286,
+  "C_COMPILER": 9,
+  "EXECUTABLE_LINKER": 7,
+  "ASM_COMPILER__LLVMSupportBlake3_unscanned_Release": 4,
+  "CMAKE_SYMLINK_EXECUTABLE": 1
+ },
+ "rules_distinct": 594,
+ "depth_by_kind": {
+  "phony": {
+   "50": 21,
+   "90": 54,
+   "99": 85,
+   "100": 101
+  },
+  "CMAKE_SYMLINK_EXECUTABLE": {
+   "50": 100,
+   "90": 100,
+   "99": 100,
+   "100": 100
+  },
+  "EXECUTABLE_LINKER": {
+   "50": 13,
+   "90": 99,
+   "99": 99,
+   "100": 99
+  },
+  "CXX_COMPILER": {
+   "50": 27,
+   "90": 30,
+   "99": 54,
+   "100": 98
+  },
+  "CUSTOM_COMMAND": {
+   "50": 14,
+   "90": 17,
+   "99": 64,
+   "100": 79
+  },
+  "STATIC_LIBRARY_LINKER": {
+   "50": 29,
+   "90": 59,
+   "99": 96,
+   "100": 98
+  },
+  "C_COMPILER": {
+   "50": 3,
+   "90": 3,
+   "99": 3,
+   "100": 3
+  },
+  "ASM_COMPILER__LLVMSupportBlake3_unscanned_Release": {
+   "50": 2,
+   "90": 2,
+   "99": 2,
+   "100": 2
+  }
+ }
+}

@@ -1,0 +1,334 @@
+[
+ {
+  "finished": {
+   "overallSuccess": true,
+   "finishTimeMillis": "1797007219847",
+   "exitCode": {
+    "name": "SUCCESS"
+   },
+   "finishTime": "2026-12-11T16:40:19.847Z"
+  }
+ },
+ {
+  "buildMetrics": {
+   "actionSummary": {
+    "actionsExecuted": "153",
+    "actionData": [
+     {
+      "mnemonic": "CppCompile",
+      "actionsExecuted": "151",
+      "firstStartedMs": "1797006480393",
+      "lastEndedMs": "1797007219800",
+      "systemTime": "103.907s",
+      "userTime": "2015.139s",
+      "actionsCreated": "4208"
+     },
+     {
+      "mnemonic": "CppArchive",
+      "actionsExecuted": "1",
+      "firstStartedMs": "1797007072482",
+      "lastEndedMs": "1797007072547",
+      "systemTime": "0.007s",
+      "userTime": "0.004s",
+      "actionsCreated": "1806"
+     },
+     {
+      "mnemonic": "BazelWorkspaceStatusAction",
+      "actionsExecuted": "1",
+      "firstStartedMs": "1797006479867",
+      "lastEndedMs": "1797006479988",
+      "actionsCreated": "1"
+     },
+     {
+      "mnemonic": "CcStrip",
+      "actionsCreated": "4"
+     },
+     {
+      "mnemonic": "GenProto",
+      "actionsCreated": "78"
+     },
+     {
+      "mnemonic": "CppModuleMap",
+      "actionsCreated": "2728"
+     },
+     {
+      "mnemonic": "ProtoGenValidateCcGenerate",
+      "actionsCreated": "56"
+     },
+     {
+      "mnemonic": "UnresolvedSymlink",
+      "actionsCreated": "1"
+     },
+     {
+      "mnemonic": "CopyFile",
+      "actionsCreated": "1"
+     },
+     {
+      "mnemonic": "Genrule",
+      "actionsCreated": "11"
+     },
+     {
+      "mnemonic": "ExecutableSymlink",
+      "actionsCreated": "2"
+     },
+     {
+      "mnemonic": "GenProtoDescriptorSet",
+      "actionsCreated": "83"
+     },
+     {
+      "mnemonic": "TranslateBuildInfo",
+      "actionsCreated": "4"
+     },
+     {
+      "mnemonic": "ProtocAuthenticityCheck",
+      "actionsCreated": "1"
+     },
+     {
+      "mnemonic": "RepoMappingManifest",
+      "actionsCreated": "10"
+     },
+     {
+      "mnemonic": "FileWrite",
+      "actionsCreated": "12"
+     },
+     {
+      "mnemonic": "PythonZipper",
+      "actionsCreated": "1"
+     },
+     {
+      "mnemonic": "TemplateExpand",
+      "actionsCreated": "11"
+     },
+     {
+      "mnemonic": "SolibSymlink",
+      "actionsCreated": "916"
+     },
+     {
+      "mnemonic": "SymlinkTree",
+      "actionsCreated": "9"
+     }
+    ],
+    "runnerCount": [
+     {
+      "name": "total",
+      "count": 153
+     },
+     {
+      "name": "internal",
+      "count": 1
+     },
+     {
+      "name": "linux-sandbox",
+      "count": 152,
+      "execKind": "Local"
+     }
+    ],
+    "actionCacheStatistics": {
+     "sizeInBytes": "4739178",
+     "saveTimeInMs": "27",
+     "hits": 46,
+     "misses": 153,
+     "missDetails": [
+      {},
+      {
+       "reason": "DIFFERENT_DEPS"
+      },
+      {
+       "reason": "DIFFERENT_ENVIRONMENT"
+      },
+      {
+       "reason": "DIFFERENT_FILES"
+      },
+      {
+       "reason": "CORRUPTED_CACHE_ENTRY"
+      },
+      {
+       "reason": "NOT_CACHED"
+      },
+      {
+       "reason": "UNCONDITIONAL_EXECUTION",
+       "count": 1
+      },
+      {
+       "reason": "DIGEST_MISMATCH",
+       "count": 152
+      }
+     ],
+     "cacheCheckSemaphoreWaitTimeInMs": "9"
+    }
+   },
+   "memoryMetrics": {
+    "garbageMetrics": [
+     {
+      "type": "CodeHeap 'non-profiled nmethods'",
+      "garbageCollected": "16128"
+     },
+     {
+      "type": "CodeHeap 'profiled nmethods'",
+      "garbageCollected": "68480"
+     },
+     {
+      "type": "G1 Eden Space",
+      "garbageCollected": "3273654264"
+     },
+     {
+      "type": "G1 Old Gen",
+      "garbageCollected": "13380992"
+     },
+     {
+      "type": "G1 Survivor Space",
+      "garbageCollected": "22859232"
+     }
+    ]
+   },
+   "targetMetrics": {},
+   "packageMetrics": {},
+   "timingMetrics": {
+    "cpuTimeInMs": "19740",
+    "wallTimeInMs": "741205",
+    "analysisPhaseTimeInMs": "513",
+    "executionPhaseTimeInMs": "739445",
+    "actionsExecutionStartInMs": "1507",
+    "criticalPathTime": "32.315318872s"
+   },
+   "cumulativeMetrics": {
+    "numAnalyses": 29,
+    "numBuilds": 15
+   },
+   "artifactMetrics": {
+    "sourceArtifactsRead": {
+     "sizeInBytes": "288253",
+     "count": 5
+    },
+    "outputArtifactsSeen": {
+     "sizeInBytes": "494491562",
+     "count": 392
+    },
+    "outputArtifactsFromActionCache": {
+     "sizeInBytes": "107134588",
+     "count": 87
+    },
+    "topLevelArtifacts": {
+     "sizeInBytes": "3124424130",
+     "count": 4934
+    }
+   },
+   "buildGraphMetrics": {
+    "postInvocationSkyframeNodeCount": 90246,
+    "dirtiedValues": [
+     {
+      "skyfunctionName": "ACTION_EXECUTION",
+      "count": "198"
+     },
+     {
+      "skyfunctionName": "ARTIFACT",
+      "count": "5"
+     },
+     {
+      "skyfunctionName": "TARGET_COMPLETION",
+      "count": "6"
+     },
+     {
+      "skyfunctionName": "ARTIFACT_NESTED_SET",
+      "count": "281"
+     },
+     {
+      "skyfunctionName": "FILE",
+      "count": "5"
+     }
+    ],
+    "changedValues": [
+     {
+      "skyfunctionName": "CLIENT_ENVIRONMENT_VARIABLE",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "FILE_STATE",
+      "count": "5"
+     },
+     {
+      "skyfunctionName": "REPOSITORY_ENVIRONMENT_VARIABLE",
+      "count": "1"
+     },
+     {
+      "skyfunctionName": "PRECOMPUTED",
+      "count": "1"
+     }
+    ],
+    "builtValues": [
+     {
+      "skyfunctionName": "ARTIFACT_NESTED_SET",
+      "count": "426"
+     },
+     {
+      "skyfunctionName": "ARTIFACT",
+      "count": "5"
+     },
+     {
+      "skyfunctionName": "ACTION_EXECUTION",
+      "count": "153"
+     },
+     {
+      "skyfunctionName": "BUILD_DRIVER",
+      "count": "6"
+     },
+     {
+      "skyfunctionName": "FILE",
+      "count": "5"
+     },
+     {
+      "skyfunctionName": "TARGET_COMPLETION",
+      "count": "6"
+     }
+    ],
+    "cleanedValues": [
+     {
+      "skyfunctionName": "ACTION_EXECUTION",
+      "count": "46"
+     }
+    ],
+    "evaluatedValues": [
+     {
+      "skyfunctionName": "ARTIFACT_NESTED_SET",
+      "count": "426"
+     },
+     {
+      "skyfunctionName": "ARTIFACT",
+      "count": "5"
+     },
+     {
+      "skyfunctionName": "ACTION_EXECUTION",
+      "count": "391"
+     },
+     {
+      "skyfunctionName": "BUILD_DRIVER",
+      "count": "12"
+     },
+     {
+      "skyfunctionName": "FILE",
+      "count": "5"
+     },
+     {
+      "skyfunctionName": "TARGET_COMPLETION",
+      "count": "6"
+     }
+    ]
+   },
+   "networkMetrics": {
+    "systemNetworkStats": {
+     "bytesSent": "7029920",
+     "bytesRecv": "34175879",
+     "packetsSent": "8951",
+     "packetsRecv": "10123",
+     "peakBytesSentPerSec": "1836427",
+     "peakBytesRecvPerSec": "80748974",
+     "peakPacketsSentPerSec": "1352",
+     "peakPacketsRecvPerSec": "5060"
+    }
+   },
+   "workerPoolMetrics": {},
+   "dynamicExecutionMetrics": {},
+   "remoteAnalysisCacheStatistics": {}
+  }
+ }
+]

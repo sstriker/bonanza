@@ -1,0 +1,526 @@
+[
+ {
+  "step": "s00_c23b95fa7",
+  "commit": "c23b95fa7226d90844968c9fcfe71a14a947385d",
+  "date": "2026-12-11T08:53:52-05:00",
+  "class": "base",
+  "files": 0,
+  "skyframe_nodes": 42620,
+  "bazel_changed": {},
+  "bazel_built": {
+   "DIRECTORY_LISTING": 1070,
+   "IGNORED_SUBDIRECTORIES": 94,
+   "BUILD_CONFIGURATION": 4,
+   "STARLARK_BUILTINS": 1,
+   "REPO_FILE": 94,
+   "PLATFORM": 2,
+   "TARGET_PATTERN": 105,
+   "SINGLE_TOOLCHAIN_RESOLUTION": 8,
+   "SINGLE_EXTENSION": 22,
+   "PACKAGE": 139,
+   "TOOLCHAIN_RESOLUTION": 12,
+   "ARTIFACT_NESTED_SET": 326,
+   "REPOSITORY_DIRECTORY": 93,
+   "LOCAL_REPOSITORY_LOOKUP": 2,
+   "REGISTERED_TOOLCHAINS": 2,
+   "BAZEL_LOCK_FILE": 2,
+   "REPOSITORY_MAPPING": 95,
+   "PACKAGE_LOOKUP": 1056,
+   "BAZEL_DEP_GRAPH": 1,
+   "ARTIFACT": 4636,
+   "BASELINE_OPTIONS": 2,
+   "MODULE_FILE": 273,
+   "FILE_STATE": 9700,
+   "MODULE_EXTENSION_REPO_MAPPING_ENTRIES": 22,
+   "REGISTRY": 1,
+   "SINGLE_EXTENSION_USAGES": 22,
+   "SINGLE_EXTENSION_EVAL": 22,
+   "ACTION_EXECUTION": 3501,
+   "CONTAINING_PACKAGE_LOOKUP": 355,
+   "BUILD_OPTIONS_SCOPE": 2,
+   "BAZEL_MODULE_RESOLUTION": 1,
+   "BUILD_DRIVER": 2,
+   "REPO_SPEC": 55,
+   "REPO_PACKAGE_ARGS": 82,
+   "GLOBS": 42,
+   "BUILD_CONFIGURATION_KEY": 3,
+   "FILE": 9302,
+   "BZL_LOAD": 771,
+   "DIRECTORY_LISTING_STATE": 1070,
+   "CONFIGURED_TARGET": 9057,
+   "BUILD_INFO": 1,
+   "REPO_DEFINITION": 93,
+   "REGISTERED_EXECUTION_PLATFORMS": 2,
+   "CLIENT_ENVIRONMENT_VARIABLE": 1,
+   "PLATFORM_MAPPING": 1,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 56,
+   "TARGET_COMPLETION": 2,
+   "PROJECT_FILES_LOOKUP": 1,
+   "TARGET_PATTERN_PHASE": 3
+  }
+ },
+ {
+  "step": "s01_32e618763",
+  "commit": "32e618763c89b25f38a5393cc13eec6ccc70574c",
+  "date": "2026-12-11T14:58:02+01:00",
+  "class": "src",
+  "files": 2,
+  "skyframe_nodes": 42620,
+  "bazel_changed": {
+   "CLIENT_ENVIRONMENT_VARIABLE": 1,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "PRECOMPUTED": 1
+  },
+  "bazel_built": {
+   "ACTION_EXECUTION": 1,
+   "BUILD_DRIVER": 2
+  },
+  "keys": 92521,
+  "changed": 0,
+  "new": 0,
+  "removed": 0,
+  "changed_upper_only": 0,
+  "changed_by_type": {},
+  "upper_by_type": {},
+  "touched_in_graph": 0
+ },
+ {
+  "step": "s02_6e4fa1017",
+  "commit": "6e4fa1017cf5b2b0b5cdbcab1b15f85fef3ab713",
+  "date": "2026-12-11T13:59:20+00:00",
+  "class": "src",
+  "files": 1,
+  "skyframe_nodes": 42620,
+  "bazel_changed": {
+   "CLIENT_ENVIRONMENT_VARIABLE": 1,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "PRECOMPUTED": 1
+  },
+  "bazel_built": {
+   "ACTION_EXECUTION": 1,
+   "BUILD_DRIVER": 2
+  },
+  "keys": 92521,
+  "changed": 0,
+  "new": 0,
+  "removed": 0,
+  "changed_upper_only": 0,
+  "changed_by_type": {},
+  "upper_by_type": {},
+  "touched_in_graph": 0
+ },
+ {
+  "step": "s03_897a3bdbf",
+  "commit": "897a3bdbf34987b7458beede6a19f4249095e930",
+  "date": "2026-12-11T06:00:27-08:00",
+  "class": "src",
+  "files": 1,
+  "skyframe_nodes": 42620,
+  "bazel_changed": {
+   "CLIENT_ENVIRONMENT_VARIABLE": 1,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "PRECOMPUTED": 1
+  },
+  "bazel_built": {
+   "ACTION_EXECUTION": 1,
+   "BUILD_DRIVER": 2
+  },
+  "keys": 92521,
+  "changed": 0,
+  "new": 0,
+  "removed": 0,
+  "changed_upper_only": 0,
+  "changed_by_type": {},
+  "upper_by_type": {},
+  "touched_in_graph": 0
+ },
+ {
+  "step": "s04_c3423c6e1",
+  "commit": "c3423c6e1f7868cafbae6c0cb26280dcca939a5c",
+  "date": "2026-12-11T14:10:58+00:00",
+  "class": "src",
+  "files": 3,
+  "skyframe_nodes": 42620,
+  "bazel_changed": {
+   "CLIENT_ENVIRONMENT_VARIABLE": 1,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "PRECOMPUTED": 1
+  },
+  "bazel_built": {
+   "ACTION_EXECUTION": 1,
+   "BUILD_DRIVER": 2
+  },
+  "keys": 92521,
+  "changed": 0,
+  "new": 0,
+  "removed": 0,
+  "changed_upper_only": 0,
+  "changed_by_type": {},
+  "upper_by_type": {},
+  "touched_in_graph": 0
+ },
+ {
+  "step": "s05_5f40abfff",
+  "commit": "5f40abfff439f0ef63b36317536d62e1c5d619aa",
+  "date": "2026-12-11T06:11:21-08:00",
+  "class": "src",
+  "files": 3,
+  "skyframe_nodes": 42620,
+  "bazel_changed": {
+   "CLIENT_ENVIRONMENT_VARIABLE": 1,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "PRECOMPUTED": 1
+  },
+  "bazel_built": {
+   "ACTION_EXECUTION": 1,
+   "BUILD_DRIVER": 2
+  },
+  "keys": 92521,
+  "changed": 0,
+  "new": 0,
+  "removed": 0,
+  "changed_upper_only": 0,
+  "changed_by_type": {},
+  "upper_by_type": {},
+  "touched_in_graph": 0
+ },
+ {
+  "step": "s06_b1658765e",
+  "commit": "b1658765ed70cf11a5bff9f0d797c30499ab71f9",
+  "date": "2026-12-11T14:13:51+00:00",
+  "class": "src",
+  "files": 1,
+  "skyframe_nodes": 42620,
+  "bazel_changed": {
+   "CLIENT_ENVIRONMENT_VARIABLE": 1,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "PRECOMPUTED": 1
+  },
+  "bazel_built": {
+   "ACTION_EXECUTION": 1,
+   "BUILD_DRIVER": 2
+  },
+  "keys": 92521,
+  "changed": 0,
+  "new": 0,
+  "removed": 0,
+  "changed_upper_only": 0,
+  "changed_by_type": {},
+  "upper_by_type": {},
+  "touched_in_graph": 0
+ },
+ {
+  "step": "s07_094dc93da",
+  "commit": "094dc93da74efd8f65a25068029f0c4d25d110bb",
+  "date": "2026-12-11T08:19:06-06:00",
+  "class": "src",
+  "files": 5,
+  "skyframe_nodes": 42620,
+  "bazel_changed": {
+   "CLIENT_ENVIRONMENT_VARIABLE": 1,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "PRECOMPUTED": 1
+  },
+  "bazel_built": {
+   "ACTION_EXECUTION": 1,
+   "BUILD_DRIVER": 2
+  },
+  "keys": 92521,
+  "changed": 0,
+  "new": 0,
+  "removed": 0,
+  "changed_upper_only": 0,
+  "changed_by_type": {},
+  "upper_by_type": {},
+  "touched_in_graph": 0
+ },
+ {
+  "step": "s08_746f15b85",
+  "commit": "746f15b85750a8d75912dfd4c88d481cc9d5c6ad",
+  "date": "2026-12-11T14:19:17+00:00",
+  "class": "src",
+  "files": 4,
+  "skyframe_nodes": 42620,
+  "bazel_changed": {
+   "CLIENT_ENVIRONMENT_VARIABLE": 1,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "PRECOMPUTED": 1
+  },
+  "bazel_built": {
+   "ACTION_EXECUTION": 1,
+   "BUILD_DRIVER": 2
+  },
+  "keys": 92521,
+  "changed": 0,
+  "new": 0,
+  "removed": 0,
+  "changed_upper_only": 0,
+  "changed_by_type": {},
+  "upper_by_type": {},
+  "touched_in_graph": 0
+ },
+ {
+  "step": "s09_f0b8bcc46",
+  "commit": "f0b8bcc46109261fcdfc27a123fef51b25c486dc",
+  "date": "2026-12-11T15:29:17+01:00",
+  "class": "src",
+  "files": 9,
+  "skyframe_nodes": 42620,
+  "bazel_changed": {
+   "CLIENT_ENVIRONMENT_VARIABLE": 1,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "PRECOMPUTED": 1
+  },
+  "bazel_built": {
+   "ACTION_EXECUTION": 1,
+   "BUILD_DRIVER": 2
+  },
+  "keys": 92521,
+  "changed": 0,
+  "new": 0,
+  "removed": 0,
+  "changed_upper_only": 0,
+  "changed_by_type": {},
+  "upper_by_type": {},
+  "touched_in_graph": 0
+ },
+ {
+  "step": "s10_6b82a73bf",
+  "commit": "6b82a73bf944b08c4aeb57e4cd1cc132a1f2bc49",
+  "date": "2026-12-11T15:29:18+01:00",
+  "class": "src",
+  "files": 9,
+  "skyframe_nodes": 42620,
+  "bazel_changed": {
+   "CLIENT_ENVIRONMENT_VARIABLE": 1,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "PRECOMPUTED": 1
+  },
+  "bazel_built": {
+   "ACTION_EXECUTION": 1,
+   "BUILD_DRIVER": 2
+  },
+  "keys": 92521,
+  "changed": 0,
+  "new": 0,
+  "removed": 0,
+  "changed_upper_only": 0,
+  "changed_by_type": {},
+  "upper_by_type": {},
+  "touched_in_graph": 0
+ },
+ {
+  "step": "s11_f623a986d",
+  "commit": "f623a986d9ae0e4f9cfc2353b8dd337bf6083205",
+  "date": "2026-12-11T14:31:25+00:00",
+  "class": "src",
+  "files": 1,
+  "skyframe_nodes": 42622,
+  "bazel_changed": {
+   "CLIENT_ENVIRONMENT_VARIABLE": 1,
+   "FILE_STATE": 1,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "PRECOMPUTED": 1
+  },
+  "bazel_built": {
+   "ARTIFACT_NESTED_SET": 4,
+   "ARTIFACT": 1,
+   "ACTION_EXECUTION": 2,
+   "BUILD_DRIVER": 2,
+   "FILE": 1,
+   "TARGET_COMPLETION": 2
+  },
+  "keys": 92521,
+  "changed": 12,
+  "new": 0,
+  "removed": 0,
+  "changed_upper_only": 0,
+  "changed_by_type": {
+   "SourceTree": 5,
+   "Override": 1,
+   "FilesInPackage": 1,
+   "TargetActionInputRoot": 1,
+   "SuccessfulActionResult": 1,
+   "ActionResult": 1,
+   "RawActionResult": 1,
+   "FilesRoot": 1
+  },
+  "upper_by_type": {},
+  "touched_in_graph": 5,
+  "noop today lo": 117676,
+  "noop stage 2 lo": 127078,
+  "noop stage 4 lo": 11880,
+  "noop stage 5 lo": 348,
+  "edit today lo": 119761,
+  "edit stage 2 lo": 127194,
+  "edit stage 4 lo": 20268,
+  "edit stage 5 lo": 8578,
+  "noop today hi": 117674,
+  "noop stage 2 hi": 127076,
+  "noop stage 4 hi": 11880,
+  "noop stage 5 hi": 348,
+  "edit today hi": 119759,
+  "edit stage 2 hi": 127192,
+  "edit stage 4 hi": 20268,
+  "edit stage 5 hi": 8578
+ },
+ {
+  "step": "s12_b453801bb",
+  "commit": "b453801bbd7826bb9e85c696c9b63089be100b03",
+  "date": "2026-12-11T14:35:25+00:00",
+  "class": "src",
+  "files": 2,
+  "skyframe_nodes": 42622,
+  "bazel_changed": {
+   "CLIENT_ENVIRONMENT_VARIABLE": 1,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "PRECOMPUTED": 1
+  },
+  "bazel_built": {
+   "ACTION_EXECUTION": 1,
+   "BUILD_DRIVER": 2
+  },
+  "keys": 92521,
+  "changed": 0,
+  "new": 0,
+  "removed": 0,
+  "changed_upper_only": 0,
+  "changed_by_type": {},
+  "upper_by_type": {},
+  "touched_in_graph": 0
+ },
+ {
+  "step": "s13_56a32e901",
+  "commit": "56a32e90155300219ef25061b8f496244d76de49",
+  "date": "2026-12-11T14:43:36+00:00",
+  "class": "src",
+  "files": 1,
+  "skyframe_nodes": 42622,
+  "bazel_changed": {
+   "CLIENT_ENVIRONMENT_VARIABLE": 1,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "PRECOMPUTED": 1
+  },
+  "bazel_built": {
+   "ACTION_EXECUTION": 1,
+   "BUILD_DRIVER": 2
+  },
+  "keys": 92521,
+  "changed": 0,
+  "new": 0,
+  "removed": 0,
+  "changed_upper_only": 0,
+  "changed_by_type": {},
+  "upper_by_type": {},
+  "touched_in_graph": 0
+ },
+ {
+  "step": "s14_8d72ab8f0",
+  "commit": "8d72ab8f001f8c22b50fb1c6b4c03760d73313a6",
+  "date": "2026-12-11T09:49:24-05:00",
+  "class": "src",
+  "files": 3,
+  "skyframe_nodes": 42622,
+  "bazel_changed": {
+   "CLIENT_ENVIRONMENT_VARIABLE": 1,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "PRECOMPUTED": 1
+  },
+  "bazel_built": {
+   "ACTION_EXECUTION": 1,
+   "BUILD_DRIVER": 2
+  },
+  "keys": 92521,
+  "changed": 0,
+  "new": 0,
+  "removed": 0,
+  "changed_upper_only": 0,
+  "changed_by_type": {},
+  "upper_by_type": {},
+  "touched_in_graph": 0
+ },
+ {
+  "step": "s15_f7ca2c31d",
+  "commit": "f7ca2c31dbfc1ddd3a511aab1704e7efca92db00",
+  "date": "2026-12-11T09:56:16-05:00",
+  "class": "src",
+  "files": 5,
+  "skyframe_nodes": 42622,
+  "bazel_changed": {
+   "CLIENT_ENVIRONMENT_VARIABLE": 1,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "PRECOMPUTED": 1
+  },
+  "bazel_built": {
+   "ACTION_EXECUTION": 1,
+   "BUILD_DRIVER": 2
+  },
+  "keys": 92521,
+  "changed": 0,
+  "new": 0,
+  "removed": 0,
+  "changed_upper_only": 0,
+  "changed_by_type": {},
+  "upper_by_type": {},
+  "touched_in_graph": 0
+ },
+ {
+  "step": "s16_24efb17cb",
+  "commit": "24efb17cb1b897588b3d02bb2d2462ae663dc017",
+  "date": "2026-12-11T14:57:50+00:00",
+  "class": "src",
+  "files": 3,
+  "skyframe_nodes": 46085,
+  "bazel_changed": {
+   "CLIENT_ENVIRONMENT_VARIABLE": 1,
+   "FILE_STATE": 3,
+   "REPOSITORY_ENVIRONMENT_VARIABLE": 1,
+   "PRECOMPUTED": 1
+  },
+  "bazel_built": {
+   "ARTIFACT_NESTED_SET": 3514,
+   "ARTIFACT": 3,
+   "ACTION_EXECUTION": 266,
+   "BUILD_DRIVER": 2,
+   "FILE": 3,
+   "TARGET_COMPLETION": 2
+  },
+  "keys": 92521,
+  "changed": 9477,
+  "new": 0,
+  "removed": 0,
+  "changed_upper_only": 0,
+  "changed_by_type": {
+   "FilesRoot": 1803,
+   "TargetActionInputRoot": 1757,
+   "SuccessfulActionResult": 1757,
+   "ActionResult": 1757,
+   "RawActionResult": 1757,
+   "FileRoot": 177,
+   "TargetOutput": 177,
+   "TargetAction": 90,
+   "TargetActionCommand": 90,
+   "TargetActionResult": 90,
+   "SourceTree": 8,
+   "TargetProviders": 6
+  },
+  "upper_by_type": {},
+  "touched_in_graph": 8,
+  "noop today lo": 117672,
+  "noop stage 2 lo": 127076,
+  "noop stage 4 lo": 11880,
+  "noop stage 5 lo": 348,
+  "edit today lo": 143629,
+  "edit stage 2 lo": 149028,
+  "edit stage 4 lo": 75982,
+  "edit stage 5 lo": 64110,
+  "noop today hi": 117676,
+  "noop stage 2 hi": 127078,
+  "noop stage 4 hi": 11880,
+  "noop stage 5 hi": 348,
+  "edit today hi": 143632,
+  "edit stage 2 hi": 149031,
+  "edit stage 4 hi": 75985,
+  "edit stage 5 hi": 64113
+ }
+]

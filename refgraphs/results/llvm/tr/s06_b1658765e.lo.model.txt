@@ -1,0 +1,54 @@
+src-dirty Packages in recorded edit: 1
+p92 variants 1.3439631462097168
+  layout #92 as is: top-down lookups without deep entries=115513 nested entries=634443 copyMB=633 sum|H|=1208592
+  layout frontier Q1 never nested: top-down lookups without deep entries=121077 nested entries=54785 copyMB=84 sum|H|=581627
+  layout frontier Q2 never nested: top-down lookups without deep entries=128068 nested entries=42299 copyMB=64 sum|H|=578274
+--- NO-OP / unread file changed (no whole-build entry)
+today (#92 m=64)                             resolves= 231026 cached-keys-visited=115513 local=    0 recomputed=    0 new-deep-entries=    0 stages={'graphlet': 115513}
+stage 2: frontier never nested, no deep entries resolves= 256136 cached-keys-visited=128068 local=    0 recomputed=    0 new-deep-entries=    0 stages={'graphlet': 128068}
+stage 3: + requested key at source cut       resolves=  30946 cached-keys-visited= 15473 local=    0 recomputed=    0 new-deep-entries=    0 stages={'deep': 1, 'graphlet': 15472}
+(stage 4 entries but frontier still nested as in #92) resolves=    350 cached-keys-visited=   175 local=14574 recomputed=    0 new-deep-entries=    0 stages={'deep': 175}
+stage 4: + frontier deep entries (Q2c)       resolves=  29498 cached-keys-visited= 14749 local=    0 recomputed=    0 new-deep-entries=    0 stages={'deep': 14749}
+stage 5: + narrowing local (Q2c)             resolves=    350 cached-keys-visited=   175 local=14574 recomputed=    0 new-deep-entries=    0 stages={'deep': 175}
+      visited: [('SourceTree', 95), ('RepoEnvironmentVariable', 60), ('ModuleWithLocalOverrideRootDirectory', 4), ('BuildResult', 1), ('AnalysisEncoders', 1), ('StarlarkValueEncoders', 1), ('DirectoryCreationParameters', 1), ('DirectoryAccessParameters', 1), ('ActionEncoders', 1)]
+--- SOURCE EDIT (recorded)
+today (#92 m=64)                             resolves= 236077 cached-keys-visited=116058 local=    0 recomputed=  214 new-deep-entries= 7922 stages={'graphlet': 116058, 'value': 3961}
+stage 2: frontier never nested, no deep entries resolves= 256415 cached-keys-visited=128074 local=    0 recomputed=  267 new-deep-entries=  534 stages={'graphlet': 128074, 'value': 267}
+stage 3: + requested key at source cut       resolves= 258222 cached-keys-visited=128977 local=    0 recomputed=  267 new-deep-entries=  535 stages={'deep': 1, 'graphlet': 128977, 'value': 267}
+(stage 4 entries but frontier still nested as in #92) resolves=  18088 cached-keys-visited=  9017 local=14574 recomputed=   24 new-deep-entries=   85 stages={'deep': 6485, 'graphlet': 2555, 'value': 31}
+stage 4: + frontier deep entries (Q2c)       resolves=  43616 cached-keys-visited= 21542 local=    0 recomputed=  267 new-deep-entries=  799 stages={'deep': 21017, 'graphlet': 790, 'value': 267}
+stage 5: + narrowing local (Q2c)             resolves=  13984 cached-keys-visited=  6968 local=14574 recomputed=   25 new-deep-entries=   73 stages={'deep': 6443, 'graphlet': 548, 'value': 25}
+      visited: [('TargetActionResult', 4890), ('ConfiguredTarget', 1152), ('TargetOutput', 216), ('FileRoot', 213), ('Package', 144), ('SourceTree', 95), ('FilesRoot', 87), ('RepoEnvironmentVariable', 60), ('FilesInPackage', 49)]
+--- BUILD EDIT synthetic: 1 Package, 1 Target, 1 ConfiguredTarget values changed
+today (#92 m=64)                             resolves= 236077 cached-keys-visited=116058 local=    0 recomputed=  214 new-deep-entries= 7922 stages={'graphlet': 116058, 'value': 3961}
+stage 2: frontier never nested, no deep entries resolves= 256415 cached-keys-visited=128074 local=    0 recomputed=  267 new-deep-entries=  534 stages={'graphlet': 128074, 'value': 267}
+stage 3: + requested key at source cut       resolves= 258222 cached-keys-visited=128977 local=    0 recomputed=  267 new-deep-entries=  535 stages={'deep': 1, 'graphlet': 128977, 'value': 267}
+(stage 4 entries but frontier still nested as in #92) resolves=  18088 cached-keys-visited=  9017 local=14574 recomputed=   24 new-deep-entries=   85 stages={'deep': 6485, 'graphlet': 2555, 'value': 31}
+stage 4: + frontier deep entries (Q2c)       resolves=  43616 cached-keys-visited= 21542 local=    0 recomputed=  267 new-deep-entries=  799 stages={'deep': 21017, 'graphlet': 790, 'value': 267}
+stage 5: + narrowing local (Q2c)             resolves=  13984 cached-keys-visited=  6968 local=14574 recomputed=   25 new-deep-entries=   73 stages={'deep': 6443, 'graphlet': 548, 'value': 25}
+      visited: [('TargetActionResult', 4890), ('ConfiguredTarget', 1152), ('TargetOutput', 216), ('FileRoot', 213), ('Package', 144), ('SourceTree', 95), ('FilesRoot', 87), ('RepoEnvironmentVariable', 60), ('FilesInPackage', 49)]
+--- BUILD EDIT synthetic: 1 Package, 5 Target, 5 ConfiguredTarget values changed
+today (#92 m=64)                             resolves= 236077 cached-keys-visited=116058 local=    0 recomputed=  214 new-deep-entries= 7922 stages={'graphlet': 116058, 'value': 3961}
+stage 2: frontier never nested, no deep entries resolves= 256415 cached-keys-visited=128074 local=    0 recomputed=  267 new-deep-entries=  534 stages={'graphlet': 128074, 'value': 267}
+stage 3: + requested key at source cut       resolves= 258222 cached-keys-visited=128977 local=    0 recomputed=  267 new-deep-entries=  535 stages={'deep': 1, 'graphlet': 128977, 'value': 267}
+(stage 4 entries but frontier still nested as in #92) resolves=  18088 cached-keys-visited=  9017 local=14574 recomputed=   24 new-deep-entries=   85 stages={'deep': 6485, 'graphlet': 2555, 'value': 31}
+stage 4: + frontier deep entries (Q2c)       resolves=  43616 cached-keys-visited= 21542 local=    0 recomputed=  267 new-deep-entries=  799 stages={'deep': 21017, 'graphlet': 790, 'value': 267}
+stage 5: + narrowing local (Q2c)             resolves=  13984 cached-keys-visited=  6968 local=14574 recomputed=   25 new-deep-entries=   73 stages={'deep': 6443, 'graphlet': 548, 'value': 25}
+      visited: [('TargetActionResult', 4890), ('ConfiguredTarget', 1152), ('TargetOutput', 216), ('FileRoot', 213), ('Package', 144), ('SourceTree', 95), ('FilesRoot', 87), ('RepoEnvironmentVariable', 60), ('FilesInPackage', 49)]
+--- BUILD EDIT synthetic: 1 Package, 1 Target, 2 ConfiguredTarget values changed
+today (#92 m=64)                             resolves= 236086 cached-keys-visited=116060 local=    0 recomputed=  218 new-deep-entries= 7932 stages={'graphlet': 116060, 'value': 3966}
+stage 2: frontier never nested, no deep entries resolves= 256475 cached-keys-visited=128077 local=    0 recomputed=  314 new-deep-entries=  642 stages={'graphlet': 128077, 'value': 321}
+stage 3: + requested key at source cut       resolves= 258282 cached-keys-visited=128980 local=    0 recomputed=  314 new-deep-entries=  643 stages={'deep': 1, 'graphlet': 128980, 'value': 321}
+(stage 4 entries but frontier still nested as in #92) resolves= 136706 cached-keys-visited= 67119 local=14574 recomputed=   28 new-deep-entries= 3461 stages={'deep': 12225, 'graphlet': 56369, 'value': 993}
+stage 4: + frontier deep entries (Q2c)       resolves= 172711 cached-keys-visited= 85066 local=    0 recomputed=  314 new-deep-entries= 2900 stages={'deep': 32177, 'graphlet': 55147, 'value': 321}
+stage 5: + narrowing local (Q2c)             resolves= 143079 cached-keys-visited= 70492 local=14574 recomputed=   72 new-deep-entries= 2174 stages={'deep': 17603, 'graphlet': 54905, 'value': 79}
+      visited: [('VisibleTarget', 14584), ('TargetProviders', 13265), ('TargetIncomingEdgeTransition', 13035), ('ConfiguredTarget', 12312), ('Target', 11111), ('TargetActionResult', 4890), ('HttpFileContents', 296), ('TargetOutput', 216), ('FileRoot', 213)]
+--- BUILD EDIT synthetic: 1 Package, 39 Target, 78 ConfiguredTarget values changed
+today (#92 m=64)                             resolves= 236417 cached-keys-visited=116101 local=    0 recomputed=  467 new-deep-entries= 8430 stages={'graphlet': 116101, 'value': 4215}
+stage 2: frontier never nested, no deep entries resolves= 256775 cached-keys-visited=128078 local=    0 recomputed=  618 new-deep-entries= 1238 stages={'graphlet': 128078, 'value': 619}
+stage 3: + requested key at source cut       resolves= 258582 cached-keys-visited=128981 local=    0 recomputed=  618 new-deep-entries= 1239 stages={'deep': 1, 'graphlet': 128981, 'value': 619}
+(stage 4 entries but frontier still nested as in #92) resolves= 137077 cached-keys-visited= 67160 local=14574 recomputed=  277 new-deep-entries= 3999 stages={'deep': 12265, 'graphlet': 56410, 'value': 1242}
+stage 4: + frontier deep entries (Q2c)       resolves= 173011 cached-keys-visited= 85067 local=    0 recomputed=  618 new-deep-entries= 3496 stages={'deep': 32177, 'graphlet': 55148, 'value': 619}
+stage 5: + narrowing local (Q2c)             resolves= 143379 cached-keys-visited= 70493 local=14574 recomputed=  376 new-deep-entries= 2770 stages={'deep': 17603, 'graphlet': 54906, 'value': 377}
+      visited: [('VisibleTarget', 14584), ('TargetProviders', 13265), ('TargetIncomingEdgeTransition', 13036), ('ConfiguredTarget', 12312), ('Target', 11111), ('TargetActionResult', 4890), ('HttpFileContents', 296), ('TargetOutput', 216), ('FileRoot', 213)]
+graph: keys=165696 changed=13 by type={'SourceTree': 6, 'Override': 1, 'TargetActionInputRoot': 1, 'SuccessfulActionResult': 1, 'FilesInPackage': 1, 'ActionResult': 1, 'RawActionResult': 1, 'FilesRoot': 1}
