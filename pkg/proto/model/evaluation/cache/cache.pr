@@ -123,6 +123,38 @@ message LookupResult {
     // contains no indirection. This ensures that the amount of
     // indirection does not continue to grow over time.
     google.protobuf.Timestamp contains_indirection_since = 3;
+
+    message GraphletHit {
+      // The hash of the key of the tag under which the lookup result
+      // is stored. This is the hash that a client would use to
+      // resolve the tag if it performed the subsequent lookup, using
+      // the dependencies hash it computed from
+      // graphlet_variable_dependency_keys. The dependencies hash
+      // itself is intentionally not stored, as it would permit
+      // deriving the decoding parameters of the lookup result.
+      bytes tag_key_hash = 1;
+
+      // The object containing the LookupResult that was stored under
+      // the tag. Its decoding parameters are those belonging to the
+      // tag key hash. As this is an outgoing reference of the object
+      // containing the initial lookup result, the lease of the
+      // initial tag covers it.
+      bonanza.model.core.Reference lookup_result_reference = 2;
+    }
+
+    // Index of graphlet hits that are stored directly under this
+    // initial lookup result (i.e., without any missing_dependencies
+    // indirection), sorted by tag key hash. If the tag key hash that a
+    // client computes for the subsequent lookup is contained in this
+    // list, the client may read the referenced object directly, and
+    // skip resolving the tag.
+    //
+    // This list is a bounded set. It does not denote which hit was
+    // stored or used most recently. If the set is full, the entries
+    // having the smallest tag key hashes are dropped, regardless of
+    // the order in which they were added. Clients must fall back to
+    // resolving the tag if no matching entry exists.
+    repeated GraphletHit graphlet_hits = 4;
   }
 
   oneof result {
