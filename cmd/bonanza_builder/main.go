@@ -184,6 +184,7 @@ func main() {
 						cacheTagSignaturePrivateKey,
 						configuration.GetUploadConcurrency(),
 						cacheLookupResultIndirectionMaximumAge.AsDuration(),
+						configuration.GetMaximumHoistedDependenciesCount(),
 						binaryEncoderFactory,
 						clock.SystemClock,
 						keyRegistry,

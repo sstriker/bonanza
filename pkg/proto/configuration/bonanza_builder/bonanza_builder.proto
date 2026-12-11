@@ -147,4 +147,25 @@ message ApplicationConfiguration {
   // rejected, ensuring that this process only reads and writes
   // encrypted objects on behalf of clients.
   bool permit_unencrypted_binary_encoders = 24;
+
+  // Evaluation results are stored in the cache in the form of
+  // graphlets. A graphlet contains the evaluation of a key, together
+  // with those of some of its transitive dependencies. Cache lookups
+  // of graphlets are keyed by the values of the remaining dependencies,
+  // which are said to be hoisted.
+  //
+  // Storing more dependencies in a graphlet allows larger parts of the
+  // build graph to be obtained through a single cache lookup. However,
+  // this tends to increase the number of hoisted dependencies, and
+  // thus the amount of data that needs to be stored per graphlet.
+  //
+  // This option controls the number of hoisted dependencies up to
+  // which dependencies are stored in a graphlet. Keys may exceed this
+  // number if they have more direct dependencies.
+  //
+  // As this option affects the shape of graphlets, builders using
+  // different values do not share cache entries.
+  //
+  // Recommended value: 64
+  uint32 maximum_hoisted_dependencies_count = 25;
 }
