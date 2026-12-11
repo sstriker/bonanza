@@ -1,0 +1,35 @@
+diff --git a/pkg/model/analysis/glob.go b/pkg/model/analysis/glob.go
+index 0067eeae..b69dc7e1 100644
+--- a/pkg/model/analysis/glob.go
++++ b/pkg/model/analysis/glob.go
+@@ -28,6 +28,11 @@ type globDirectory[TReference any] struct {
+ 	path     *path.Trace
+ }
+ 
++// errGlobPathDoesNotExist is returned by globPathResolver if a path
++// does not exist. glob() ignores symbolic links whose targets do not
++// exist, just like Bazel does.
++var errGlobPathDoesNotExist = errors.New("path does not exist")
++
+ // globPathResolver is an implementation of path.ComponentWalker that
+ // resolves paths within the value of FilesInPackage, for the purpose
+ // of resolving the package directory and expanding symbolic links
+@@ -48,7 +53,7 @@ func (r *globPathResolver[TReference, TMetadata]) lookupNode(name path.Component
+ 		return model_filesystem_pb.DirectoryLeaf_NodeView{}, err
+ 	}
+ 	if !node.IsSet() {
+-		return model_filesystem_pb.DirectoryLeaf_NodeView{}, errors.New("path does not exist")
++		return model_filesystem_pb.DirectoryLeaf_NodeView{}, errGlobPathDoesNotExist
+ 	}
+ 	if node.Message.GetDirectory().IsSet() {
+ 		childDirectory, err := model_filesystem.DirectoryGetChild(w.context, w.directoryReaders.DirectoryEntries, d.contents, directoryIndex)
+@@ -232,6 +237,9 @@ MatchNodes:
+ 					path.UNIXFormat.NewParser(node.Message.GetSymlink().GetTarget()),
+ 					path.NewLoopDetectingScopeWalker(path.NewRelativeScopeWalker(&r)),
+ 				); err != nil {
++					if errors.Is(err, errGlobPathDoesNotExist) {
++						continue MatchNodes
++					}
+ 					return fmt.Errorf("failed to resolve target of symbolic link %#v: %w", childPath.GetUNIXString(), err)
+ 				}
+ 

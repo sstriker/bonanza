@@ -1,0 +1,28 @@
+diff --git a/pkg/model/evaluation/recursive_computer.go b/pkg/model/evaluation/recursive_computer.go
+index ce82c862..385f28c6 100644
+--- a/pkg/model/evaluation/recursive_computer.go
++++ b/pkg/model/evaluation/recursive_computer.go
+@@ -1,6 +1,7 @@
+ package evaluation
+ 
+ import (
++	"log"
+ 	"bytes"
+ 	"context"
+ 	"crypto/sha256"
+@@ -1223,6 +1224,15 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesCompu
+ 		panic("key does not have any hoisted variable dependencies")
+ 	}
+ 
++	if len(value.Message) > 1<<20 {
++		// Gate-local diagnostic: name keys whose values approach the
++		// maximum object size.
++		if key, err := ks.keyMessageFetcher.getAny(context.Background(), rc); err == nil {
++			log.Printf("LARGE VALUE: key type %s, value %d bytes, %d direct variable dependencies, key %s", key.Message.GetType().String(), len(value.Message), len(directVariableDependencies), key.Message.Raw())
++		} else {
++			log.Printf("LARGE VALUE: value %d bytes, key fetch failed: %s", len(value.Message), err)
++		}
++	}
+ 	return &variableDependenciesComputedValueState[TReference, TMetadata]{
+ 		variableDependencyValueState: variableDependencyValueState[TReference, TMetadata]{
+ 			dependenciesHashRecordReference: rc.computeDependenciesHashRecordReference(ks.keyReference, value),
