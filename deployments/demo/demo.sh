@@ -33,7 +33,7 @@ export HOSTNAME=$(hostname)
 
 # Launch processes that should be killed last.
 set -m
-for replica in a b; do
+for replica in a; do  # LOCAL SELF-BUILD SETUP: replica B disabled
   for shard in 0 1 2 3; do
     mkdir -p "${STATE_PATH}/bonanza_storage_shard_${replica}${shard}/persistent_state"
     REPLICA="${replica}" SHARD="${shard}" \
