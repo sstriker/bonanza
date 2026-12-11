@@ -16,7 +16,7 @@ import (
 )
 
 const rawCacheFileDescriptor = "" +
-	"\x1e\xe0\r\\\x0e\n\x00\x9e\x01R\x02^\x03&\x04D\x05" +
+	"\x1ex\x10D\x11\f\x00\x9e\x01R\x02^\x03H\x04\xd2\x05f\a" +
 	"\f\xbe\x00bonanza.model.evaluation.cache.ActionTagKeyData\b\x00.\x00t\x00\xa6\x00\xee\x00" +
 	"\\@DHcommonTagKeyData\x01\r\a" +
 	"\x1cx|keyReferencesWithOverridesHash\x02\v" +
@@ -31,10 +31,11 @@ const rawCacheFileDescriptor = "" +
 	"\\X\\`evaluationKeyReference\x02\r\x04" +
 	"\x9c\x01@DHsubsequentLookup\x03\r\x03" +
 	"\f\x02\x01bonanza.model.evaluation.cache.LookupTagKeyData.SubsequentLoo" +
-	"kup\x02\x14" +
+	"kup\x04\x14>" +
 	"\x1c\x14\x18scope\x01\f" +
 	"\x1c@DdependenciesHash\x02\v" +
-	"\f\xae\x00bonanza.model.evaluation.cache.LookupResult\x06\x1el\x96" +
+	"\x1c,0stopSetHash\x03\v" +
+	"\f\xae\x00bonanza.model.evaluation.cache.LookupResult\n\x00\x1e\x00l\x00\x96\x00\xba\x00\xf8\x00" +
 	"\x9c\x01\x1c $initial\x01\r\x05" +
 	"\xdc\bLPTXmissingDependencies\x02\r\x01" +
 	"$\x06\x03\x02\b" +
@@ -42,6 +43,11 @@ const rawCacheFileDescriptor = "" +
 	"\x04\b" +
 	"\xdc\x01,048hitGraphlet\x03\r\x06\x02" +
 	"\xdc\x01 $(,hitValue\x04\r\x04\x05" +
+	"\xdc\b,048deepCutKeys\x05\r\x01" +
+	"$\x06\x03\x02\b" +
+	"\f\x04\x04\x04" +
+	"\x04\b" +
+	"\x9c\x01\x1c $hitDeep\x06\r\x06" +
 	"\f\xce\x00bonanza.model.evaluation.cache.LookupResult.Initial\x04\x00r\x00\xde\x00" +
 	"\xdc\bx|\x80\x86graphletVariableDependencyKeys\x01\r\x05\x02\x04" +
 	"\b\x05" +
@@ -56,10 +62,14 @@ const rawCacheFileDescriptor = "" +
 	"\f\x04\x04\x04" +
 	"\x04\b" +
 	"\\`dhcontainsIndirectionSince\x03\r\t" +
-	"\x06\x04\x10&" +
+	"\f\xcc\x00bonanza.model.evaluation.cache.LookupResult.HitDeep" +
+	"\xdc\x01tx|\x80graphletLookupResultReference\x01\r\x04\x01" +
+	"\x06\b\x10&6D" +
 	"\x04INVALID" +
 	"\f GRAPHLET\x01" +
-	"\f\x14VALUE\x02bonanza.model.evaluation.cache"
+	"\f\x14VALUE\x02" +
+	"\f\x10DEEP\x03" +
+	"\f DEEP_CUT\x04bonanza.model.evaluation.cache"
 
 // CacheFileDescriptor contains the schema of bonanza.build/pkg/proto/model/evaluation/cache/cache.pr.
 var CacheFileDescriptor = reflection.NewFileDescriptor(rawCacheFileDescriptor, list.ListFileDescriptor, chunking.ChunkingFileDescriptor, btree.BtreeFileDescriptor, core.CoreFileDescriptor, spill.SpillFileDescriptor, evaluation.EvaluationFileDescriptor, tag.TagFileDescriptor, wellknown.EmptyFileDescriptor, wellknown.TimestampFileDescriptor)

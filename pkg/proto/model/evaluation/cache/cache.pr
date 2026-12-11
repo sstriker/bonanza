@@ -84,6 +84,21 @@ message LookupTagKeyData {
       // The 'dependencies_hash' field was computed respecting the
       // 'value_dependency_keys'.
       VALUE = 2;
+
+      // PROTOTYPE: a deep entry. The 'dependencies_hash' field was
+      // computed over the cut of the key for the stop set identified
+      // by 'stop_set_hash': the nearest keys below it whose types are
+      // part of the stop set, and the keys for which overrides are
+      // present. A hit validates everything between the key and the
+      // cut.
+      DEEP = 3;
+
+      // PROTOTYPE: the list of keys that were part of the cut of the
+      // key for the stop set identified by 'stop_set_hash' the last
+      // time a deep entry was written. Like the initial lookup result,
+      // this is advice that may cause a miss, but never a wrong hit.
+      // The 'dependencies_hash' field is empty.
+      DEEP_CUT = 4;
     }
 
     // Whether a cache lookup at the graphlet or key level is being
@@ -95,6 +110,12 @@ message LookupTagKeyData {
     // that have been gathered up to this point, sorted by key
     // reference.
     bytes dependencies_hash = 2;
+
+    // PROTOTYPE: if the scope is DEEP or DEEP_CUT, a SHA-256 hash of
+    // the key types that are part of the stop set. Stop sets are not
+    // part of ActionTagKeyData, so that they can be changed without
+    // invalidating any other cache entries.
+    bytes stop_set_hash = 3;
   }
 
   // If set, this is not the initial lookup that is being performed for
@@ -164,5 +185,23 @@ message LookupResult {
     // This may also be returned as part of the initial lookup if the
     // requested key does not have any dependencies.
     bonanza.model.core.Opaque hit_value = 4;
+
+    // PROTOTYPE: returned by lookups having scope DEEP_CUT. The keys
+    // in the cut, sorted by key reference.
+    bonanza.encoding.protorecord.list.List<bonanza.model.evaluation.Keys> deep_cut_keys = 5;
+
+    // PROTOTYPE: returned by lookups having scope DEEP. All keys in
+    // the cut match previously observed values, meaning that the
+    // graphlet of the key that was computed back then can be used.
+    HitDeep hit_deep = 6;
+  }
+
+  // PROTOTYPE: the result of a hit on a deep entry.
+  message HitDeep {
+    // Reference to the LookupResult containing the key's graphlet
+    // (hit_graphlet), as it was stored by the graphlet scope. As
+    // this is an outgoing reference, the lease of the deep entry's
+    // tag covers the graphlet.
+    bonanza.model.core.DecodableReference graphlet_lookup_result_reference = 1;
   }
 }
