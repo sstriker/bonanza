@@ -217,6 +217,8 @@ type cacheTestHarness struct {
 	// If set, called by build() after evaluation completes and
 	// before results are uploaded.
 	inspect func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
+	// If set, called by build() after results are uploaded.
+	afterUpload func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
 }
 
 const cacheTestIndirectionMaximumAge = time.Hour
@@ -415,6 +417,9 @@ func (h *cacheTestHarness) build(
 		if !shouldContinue {
 			break
 		}
+	}
+	if h.afterUpload != nil {
+		h.afterUpload(recursiveComputer)
 	}
 	return computer.rootValue, computer.evaluations
 }

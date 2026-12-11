@@ -425,6 +425,13 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 
 		// Perform the build.
 		errComputeAndUpload := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			// PROTOTYPE: sample the number of keys and the
+			// size of the heap while evaluating.
+			dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+				sampleStatisticsDuringAction(ctx, e.clock, time.Second, recursiveComputer)
+				return nil
+			})
+
 			// Launch a goroutine for reporting progress.
 			dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 				for {

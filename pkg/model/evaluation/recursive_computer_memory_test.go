@@ -1,0 +1,98 @@
+package evaluation_test
+
+import (
+	"context"
+	"runtime"
+	"testing"
+
+	model_core "bonanza.build/pkg/model/core"
+	model_evaluation "bonanza.build/pkg/model/evaluation"
+	"bonanza.build/pkg/storage/object"
+
+	"github.com/stretchr/testify/require"
+)
+
+// memoryTestKeysCount is the number of keys of the graph used by
+// TestRecursiveComputerKeyStateMemory, apart from its inputs.
+const memoryTestKeysCount = 20000
+
+// memoryTestGraph returns the functions of a graph of
+// memoryTestKeysCount frontier keys. Each key depends on the previous
+// one, one further down, and one of ten overridden keys.
+func memoryTestGraph() (map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool), map[uint32]uint32, uint32) {
+	const first = cacheTestFrontierKeyBase + 1000
+	functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){}
+	for i := uint32(0); i < memoryTestKeysCount; i++ {
+		key := first + i
+		functions[key] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			sum, ok := uint32(0), true
+			dependencies := []uint32{1 + key%10}
+			if i >= 1 {
+				dependencies = append(dependencies, key-1)
+			}
+			if i >= 7 {
+				dependencies = append(dependencies, key-7)
+			}
+			for _, dependency := range dependencies {
+				v, okDependency := get(dependency)
+				sum += v
+				ok = ok && okDependency
+			}
+			return sum % 1000003, ok
+		}
+	}
+	overrides := map[uint32]uint32{}
+	for i := uint32(1); i <= 10; i++ {
+		overrides[i] = i
+	}
+	return functions, overrides, first + memoryTestKeysCount - 1
+}
+
+// measureRetainedBytesPerKey performs a build and returns the number of
+// bytes of heap that the RecursiveComputer retains after all results
+// have been uploaded, divided by the number of keys it tracks.
+func measureRetainedBytesPerKey(ctx context.Context, t *testing.T, h *cacheTestHarness) (float64, model_evaluation.RecursiveComputerStatistics) {
+	functions, overrides, root := memoryTestGraph()
+	var recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]
+	h.afterUpload = func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+		recursiveComputer = rc
+	}
+	h.build(ctx, t, functions, overrides, root)
+	h.afterUpload = nil
+
+	var stats runtime.MemStats
+	runtime.GC()
+	runtime.GC()
+	runtime.ReadMemStats(&stats)
+	withComputer := stats.HeapAlloc
+	statistics := recursiveComputer.GetStatistics()
+	recursiveComputer = nil
+	runtime.GC()
+	runtime.GC()
+	runtime.ReadMemStats(&stats)
+	withoutComputer := stats.HeapAlloc
+	require.Greater(t, withComputer, withoutComputer)
+	return float64(withComputer-withoutComputer) / float64(statistics.Keys), statistics
+}
+
+// TestRecursiveComputerKeyStateMemory measures the heap retained per
+// key by a RecursiveComputer after evaluating a graph of frontier keys
+// and uploading the results (cold), and after a second build that
+// obtains every key from the cache (warm). The numbers are logged, so
+// that changes to the key state can be compared
+// (fanout-design.md §11, stages 0 and 1).
+func TestRecursiveComputerKeyStateMemory(t *testing.T) {
+	ctx := context.Background()
+	h := newCacheTestHarness(t)
+	h.frontier = cacheTestFrontier
+
+	coldBytesPerKey, coldStatistics := measureRetainedBytesPerKey(ctx, t, h)
+	require.Equal(t, uint64(memoryTestKeysCount+10+1), coldStatistics.Keys)
+	require.Zero(t, coldStatistics.BlockedKeys)
+	require.NotZero(t, coldStatistics.PeakBlockedKeys)
+	t.Logf("cold: %.0f bytes per key, %d keys, peak blocked keys %d", coldBytesPerKey, coldStatistics.Keys, coldStatistics.PeakBlockedKeys)
+
+	warmBytesPerKey, warmStatistics := measureRetainedBytesPerKey(ctx, t, h)
+	require.Equal(t, uint64(memoryTestKeysCount+10+1), warmStatistics.Keys)
+	t.Logf("warm: %.0f bytes per key, %d keys, peak blocked keys %d", warmBytesPerKey, warmStatistics.Keys, warmStatistics.PeakBlockedKeys)
+}
