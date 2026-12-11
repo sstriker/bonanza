@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "tag",
     srcs = [
+        "cache_control.go",
         "key.go",
         "prototype_verification.go",
         "resolver.go",

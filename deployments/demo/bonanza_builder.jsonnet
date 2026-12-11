@@ -81,6 +81,14 @@ local statePath = std.extVar('STATE_PATH');
   objectStoreConcurrency: std.extVar('NCPU'),
   cacheLookupResultIndirectionMaximumAge: '86400s',
   maximumHoistedDependenciesCount: 64,
+  // PoC F3: builder-local cache of resolved tags. Disabled unless the
+  // demo is started with BONANZA_PROTO_F3=1.
+  [if std.extVar('BONANZA_PROTO_F3') == '1' then 'tagResolutionCache']: {
+    refreshInterval: '60s',
+    refreshConcurrency: 16,
+    maximumAge: '1800s',
+    maximumEntries: 2000000,
+  },
   cacheTagSignaturePrivateKey: |||
     -----BEGIN PRIVATE KEY-----
     MC4CAQAwBQYDK2VwBCIEIB02dlibU4cQ7kQaoTg3f4VeXtrM0aM5q6VYslB+1UNE

@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
+	"log"
 	"time"
 
 	"bonanza.build/pkg/crypto"
@@ -128,6 +129,15 @@ func (e *executor) Execute(ctx context.Context, action *model_executewithstorage
 		e.bufferedObjectsLimit,
 		eviction.NewMetricsSet(evictionSet, "BufferedObjectPool"),
 	)
+	// If tags that were resolved by previous builds are cached,
+	// check that storage has not lost any data in the meantime.
+	// Failures are not fatal, as they cause the cache to be dropped.
+	if checker, ok := e.tagResolver.(tag.StorageStateChecker); ok {
+		if err := checker.CheckStorageState(ctx); err != nil {
+			log.Printf("Dropped cached tags: %s", err)
+		}
+	}
+
 	var resultReference *model_core.Decodable[object.LocalReference]
 	var resultCode remoteworker_pb.CurrentState_Completed_Result
 	if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {

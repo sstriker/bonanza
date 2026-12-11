@@ -30,6 +30,7 @@ import (
 	object_grpc "bonanza.build/pkg/storage/object/grpc"
 	object_local "bonanza.build/pkg/storage/object/local"
 	object_readcaching "bonanza.build/pkg/storage/object/readcaching"
+	tag_caching "bonanza.build/pkg/storage/tag/caching"
 	tag_grpc "bonanza.build/pkg/storage/tag/grpc"
 
 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/pool"
@@ -43,6 +44,7 @@ import (
 	"golang.org/x/sync/semaphore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 func main() {
@@ -141,6 +143,39 @@ func main() {
 		}
 		binaryEncoderFactory := model_encoding.NewBinaryEncoderFactory(configuration.GetPermitUnencryptedBinaryEncoders())
 
+		tagResolverClient := tag_pb.NewResolverClient(storageGRPCClient)
+		tagResolver := tag_grpc.NewResolver(
+			tagResolverClient,
+			/* leaseValidationContextSource = */ nil,
+			/* verifySignatures = */ true,
+		)
+		if tagResolutionCache := configuration.GetTagResolutionCache(); tagResolutionCache != nil {
+			refreshInterval := tagResolutionCache.GetRefreshInterval()
+			if err := refreshInterval.CheckValid(); err != nil {
+				return util.StatusWrapWithCode(err, codes.InvalidArgument, "Invalid tag resolution cache refresh interval")
+			}
+			maximumAge := tagResolutionCache.GetMaximumAge()
+			if err := maximumAge.CheckValid(); err != nil {
+				return util.StatusWrapWithCode(err, codes.InvalidArgument, "Invalid tag resolution cache maximum age")
+			}
+			cachingTagResolver := tag_caching.NewResolver(
+				tagResolver,
+				func(ctx context.Context) (*tag_pb.GetStorageStateResponse, error) {
+					return tagResolverClient.GetStorageState(ctx, &emptypb.Empty{})
+				},
+				clock.SystemClock,
+				refreshInterval.AsDuration(),
+				int(tagResolutionCache.GetRefreshConcurrency()),
+				maximumAge.AsDuration(),
+				int(tagResolutionCache.GetMaximumEntries()),
+			)
+			dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+				cachingTagResolver.Run(ctx)
+				return nil
+			})
+			tagResolver = cachingTagResolver
+		}
+
 		// Registry of the types of evaluation keys, so that keys
 		// can be displayed when leaks of metadata are detected.
 		keyRegistry := util.Must(reflection.NewRegistry(model_analysis_pb.AnalysisFileDescriptor))
@@ -177,11 +212,7 @@ func main() {
 						dag_pb.NewUploaderClient(storageGRPCClient),
 						object.NewLimit(bufferedObjectsLimit),
 						configuration.GetBufferedObjectsCacheReplacementPolicy(),
-						tag_grpc.NewResolver(
-							tag_pb.NewResolverClient(storageGRPCClient),
-							/* leaseValidationContextSource = */ nil,
-							/* verifySignatures = */ true,
-						),
+						tagResolver,
 						cacheTagSignaturePrivateKey,
 						configuration.GetUploadConcurrency(),
 						cacheLookupResultIndirectionMaximumAge.AsDuration(),

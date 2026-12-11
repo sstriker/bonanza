@@ -33,6 +33,17 @@ service Resolver {
   // Resolve the reference of an object that's associated with a given
   // tag.
   rpc ResolveTag(ResolveTagRequest) returns (ResolveTagResponse);
+
+  // Obtain the state of storage that determines whether leases that
+  // were observed to be valid in the past may still be valid.
+  //
+  // Clients that cache the results of ResolveTag() call this method to
+  // detect that storage has lost data (e.g., a storage server was
+  // restarted without access to its state), in which case all cached
+  // results need to be discarded.
+  //
+  // This method is only provided by storage frontends.
+  rpc GetStorageState(google.protobuf.Empty) returns (GetStorageStateResponse);
 }
 
 service Updater {
@@ -130,6 +141,24 @@ message ResolveTagResponse {
   // to the reference is valid. This implies that any transitively
   // referenced object is known to be present.
   bool complete = 2;
+}
+
+message GetStorageStateResponse {
+  message Replica {
+    // The watermark of the cluster of storage servers that make up
+    // the replica. Tags that were resolved before the watermark may
+    // refer to objects that are no longer present.
+    bonanza.storage.object.Watermark watermark = 1;
+
+    // Hash of the layout of the key space and the incarnations of the
+    // storage servers that make up the replica, as provided by storage
+    // frontends through LeaseValidationContext.incarnations_hash. If
+    // the value changes, storage servers invalidate all leases.
+    bytes incarnations_hash = 2;
+  }
+
+  // The state of each of the replicas of which storage consists.
+  repeated Replica replicas = 1;
 }
 
 message UpdateTagRequest {

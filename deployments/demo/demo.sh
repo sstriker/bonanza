@@ -31,6 +31,9 @@ export NCPU=$(sysctl -n hw.ncpu || nproc)
 # Used to create worker IDs.
 export HOSTNAME=$(hostname)
 
+# PoC F3: set to 1 to enable the builder's tag resolution cache.
+export BONANZA_PROTO_F3="${BONANZA_PROTO_F3:-0}"
+
 # Launch processes that should be killed last.
 set -m
 for replica in a; do  # LOCAL SELF-BUILD SETUP: replica B disabled
