@@ -42,6 +42,8 @@ type cacheTestStorage struct {
 	lock    sync.Mutex
 	objects map[object.LocalReference]*object.Contents
 	tags    map[[sha256.Size]byte]object.LocalReference
+
+	tagResolvesFound int
 }
 
 func newCacheTestStorage() *cacheTestStorage {
@@ -87,6 +89,7 @@ func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]
 	if !ok {
 		return object.LocalReference{}, status.Error(codes.NotFound, "Tag not found")
 	}
+	s.tagResolvesFound++
 	return reference, nil
 }
 
@@ -386,6 +389,101 @@ func TestRecursiveComputerCache(t *testing.T) {
 				require.NotZero(t, evaluations[keyRoot], "a=%d b=%d", step.a, step.b)
 			}
 		}
+	})
+
+	t.Run("GraphletHitIndex", func(t *testing.T) {
+		// The initial lookup result contains an index of the
+		// graphlet hits that are stored under it. A hit that
+		// is contained in the index only requires the initial
+		// tag to be resolved. As the index is a bounded set
+		// from which the entries having the smallest tag key
+		// hashes are dropped, its contents must not depend on
+		// the order in which the hits were stored.
+		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+			keyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				a, okA := get(keyA)
+				b, okB := get(keyB)
+				return a + b, okA && okB
+			},
+		}
+		const statesCount = 12
+		indexedStates := func(order []uint32) map[uint32]struct{} {
+			h := newCacheTestHarness(t)
+			for _, a := range order {
+				_, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyA: a, keyB: 2}, keyRoot)
+				require.NotZero(t, evaluations[keyRoot])
+			}
+			indexed := map[uint32]struct{}{}
+			for a := uint32(0); a < statesCount; a++ {
+				before := h.storage.tagResolvesFound
+				value, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyA: a, keyB: 2}, keyRoot)
+				require.Equal(t, a+2, value)
+				require.Zero(t, evaluations[keyRoot])
+				switch found := h.storage.tagResolvesFound - before; found {
+				case 1:
+					// Only the initial tag was resolved.
+					indexed[a] = struct{}{}
+				case 2:
+					// Fell back to resolving the tag
+					// of the hit.
+				default:
+					t.Fatalf("Unexpected number of tags resolved: %d", found)
+				}
+			}
+			return indexed
+		}
+
+		var ascending, descending []uint32
+		for a := uint32(0); a < statesCount; a++ {
+			ascending = append(ascending, a)
+			descending = append(descending, statesCount-1-a)
+		}
+		indexedAscending := indexedStates(ascending)
+		require.Len(t, indexedAscending, 8)
+		require.Equal(t, indexedAscending, indexedStates(descending))
+	})
+
+	t.Run("GraphletHitIndexObjectMissing", func(t *testing.T) {
+		// If the object referenced by the index is absent,
+		// the lookup must fall back to resolving the tag.
+		h := newCacheTestHarness(t)
+		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+			keyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				return get(keyA)
+			},
+		}
+		_, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyA: 1}, keyRoot)
+		require.NotZero(t, evaluations[keyRoot])
+
+		// The hit is served through the index.
+		before := h.storage.tagResolvesFound
+		value, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyA: 1}, keyRoot)
+		require.Equal(t, uint32(1), value)
+		require.Zero(t, evaluations[keyRoot])
+		require.Equal(t, 1, h.storage.tagResolvesFound-before)
+
+		// Drop all objects that are only reachable through
+		// the index, by removing every object that is not
+		// directly referenced by a tag. The initial lookup
+		// result remains, but the hit must now be obtained
+		// by resolving its tag, which fails to read as well,
+		// causing the key to be evaluated again.
+		h.storage.lock.Lock()
+		initialObjects := map[object.LocalReference]struct{}{}
+		for _, v := range h.storage.tags {
+			if v.GetDegree() > 0 {
+				initialObjects[v] = struct{}{}
+			}
+		}
+		for reference := range h.storage.objects {
+			if _, ok := initialObjects[reference]; !ok {
+				delete(h.storage.objects, reference)
+			}
+		}
+		h.storage.lock.Unlock()
+		value, evaluations = h.build(ctx, t, functions, map[uint32]uint32{keyA: 1}, keyRoot)
+		require.Equal(t, uint32(1), value)
+		require.NotZero(t, evaluations[keyRoot])
 	})
 
 	t.Run("ManyDependencies", func(t *testing.T) {

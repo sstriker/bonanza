@@ -8,6 +8,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -154,6 +155,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	cacheLookupResultIndirectionMaximumAge time.Duration,
 	maximumHoistedDependenciesCount int,
 ) *RecursiveComputer[TReference, TMetadata] {
+	registerGraphletHitIndexMetrics()
 	rc := &RecursiveComputer[TReference, TMetadata]{
 		base:                      base,
 		evaluationQueuePicker:     evaluationQueuePicker,
@@ -844,6 +846,96 @@ func (rc *RecursiveComputer[TReference, TMetadata]) readLookupResult(ctx context
 		return badLookupResult, badReference, false, err
 	}
 	return lookupResult, lookupResultReference, true, nil
+}
+
+// maximumGraphletHitsCount is the maximum number of entries of the
+// index of graphlet hits that is stored in an initial lookup result.
+//
+// TODO: This is a constant in the prototype. It bounds both the size
+// of the initial lookup result and the number of graphlets that are
+// kept alive through the lease of the initial tag.
+const maximumGraphletHitsCount = 8
+
+// graphletHit is an entry of the index of graphlet hits that is stored
+// in an initial lookup result. It associates the hash of the key of
+// the tag that would be resolved by the subsequent lookup with the
+// object that is stored under that tag.
+type graphletHit[TReference any] struct {
+	tagKeyHash            [sha256.Size]byte
+	lookupResultReference TReference
+}
+
+// getGraphletHits extracts the index of graphlet hits from an initial
+// lookup result. As the index is merely an optimization, nil is
+// returned if it is malformed, causing lookups to fall back to
+// resolving tags.
+func getGraphletHits[TReference any](initial model_core.Message[model_evaluation_cache_pb.LookupResult_InitialView, TReference]) []graphletHit[TReference] {
+	entries := initial.Message.GetGraphletHits()
+	if entries.Len() == 0 || entries.Len() > maximumGraphletHitsCount {
+		return nil
+	}
+	hits := make([]graphletHit[TReference], 0, entries.Len())
+	for entry := range entries.Values() {
+		tagKeyHash := entry.GetTagKeyHash()
+		if len(tagKeyHash) != sha256.Size {
+			return nil
+		}
+		index, err := model_core.GetIndexFromReference(entry.GetLookupResultReference())
+		if err != nil {
+			return nil
+		}
+		if len(hits) > 0 && bytes.Compare(hits[len(hits)-1].tagKeyHash[:], tagKeyHash) >= 0 {
+			return nil
+		}
+		hits = append(hits, graphletHit[TReference]{
+			tagKeyHash:            *(*[sha256.Size]byte)(tagKeyHash),
+			lookupResultReference: initial.OutgoingReferences.GetOutgoingReference(index),
+		})
+	}
+	return hits
+}
+
+// findGraphletHit looks up a tag key hash in an index of graphlet
+// hits, which is sorted by tag key hash.
+func findGraphletHit[TReference any](hits []graphletHit[TReference], tagKeyHash *[sha256.Size]byte) (TReference, bool) {
+	if i, ok := sort.Find(len(hits), func(i int) int {
+		return bytes.Compare(tagKeyHash[:], hits[i].tagKeyHash[:])
+	}); ok {
+		return hits[i].lookupResultReference, true
+	}
+	var badReference TReference
+	return badReference, false
+}
+
+// addGraphletHit adds an entry to an index of graphlet hits, replacing
+// any existing entry having the same tag key hash. The resulting index
+// is the set of at most maximumGraphletHitsCount entries having the
+// largest tag key hashes. This makes the contents of the index a
+// function of the set of hits that were added to it, not of the order
+// in which they were added. The returned boolean indicates whether the
+// resulting index differs from the existing one.
+func addGraphletHit[TReference object.BasicReference](existing []graphletHit[TReference], hit graphletHit[TReference]) ([]graphletHit[TReference], bool) {
+	i, found := sort.Find(len(existing), func(i int) int {
+		return bytes.Compare(hit.tagKeyHash[:], existing[i].tagKeyHash[:])
+	})
+	if found {
+		if existing[i].lookupResultReference.GetLocalReference() == hit.lookupResultReference.GetLocalReference() {
+			return existing, false
+		}
+		merged := slices.Clone(existing)
+		merged[i] = hit
+		return merged, true
+	}
+	if len(existing) >= maximumGraphletHitsCount && i == 0 {
+		// The index is full, and the new entry has the
+		// smallest tag key hash.
+		return existing, false
+	}
+	merged := slices.Insert(slices.Clone(existing), i, hit)
+	if excess := len(merged) - maximumGraphletHitsCount; excess > 0 {
+		merged = merged[excess:]
+	}
+	return merged, true
 }
 
 // forEachCachedKey iterates over a list of keys that is stored in a
@@ -2056,6 +2148,7 @@ func (initialValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc
 			scope:                       model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookup_GRAPHLET,
 			dependencies:                dependencies,
 			valueVariableDependencyKeys: valueVariableDependencyKeys,
+			graphletHits:                getGraphletHits(initial),
 		}).evaluate(ctx, rc, ks)
 	case model_evaluation_cache_pb.LookupResult_HitValue_case:
 		// It turns out the current key does not have any
@@ -2119,10 +2212,18 @@ type lookingUpValueState[TReference object.BasicReference, TMetadata model_core.
 	// dependencies of the key that should be used to perform a
 	// lookup of the value in case the graphlet cannot be found.
 	valueVariableDependencyKeys model_core.Message[protorecord.RepeatedMessage[model_evaluation_pb.KeysView], TReference]
+
+	// If the graphlet is being looked up and no lookup result
+	// returning missing dependencies has been processed yet, the
+	// index of graphlet hits that was stored in the initial lookup
+	// result. If the tag that needs to be resolved is contained in
+	// the index, the lookup result can be read directly.
+	graphletHits []graphletHit[TReference]
 }
 
 func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
 	dependencies := vs.dependencies
+	graphletHits := vs.graphletHits
 	for {
 		// Wait for all dependencies gathered up to this point
 		// to be evaluated, and compute the hash of their keys
@@ -2153,6 +2254,7 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 				scope:                       vs.scope,
 				dependencies:                dependencies,
 				valueVariableDependencyKeys: vs.valueVariableDependencyKeys,
+				graphletHits:                graphletHits,
 			}, unevaluatedDependencies
 		}
 
@@ -2162,14 +2264,41 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 				err: err,
 			}, nil
 		}
-		lookupResult, lookupResultReference, found, err := rc.readLookupResult(ctx, tagKeyHash)
-		if err != nil {
-			return &earlyFailedValueState[TReference, TMetadata]{
-				err: err,
-			}, nil
+
+		// If the initial lookup result's index of graphlet hits
+		// contains the tag, read the lookup result directly.
+		// The object is kept alive by the initial tag, and the
+		// tag key hash provides its decoding parameters. Fall
+		// back to resolving the tag if this fails for whatever
+		// reason, or if the object does not contain a graphlet.
+		var lookupResult model_core.Message[model_evaluation_cache_pb.LookupResultView, TReference]
+		var lookupResultReference model_core.Decodable[TReference]
+		found := false
+		if indexedReference, ok := findGraphletHit(graphletHits, &tagKeyHash.Value); ok {
+			indexedLookupResultReference := model_core.CopyDecodable(tagKeyHash, indexedReference)
+			if indexedLookupResult, err := rc.lookupResultReader.ReadObject(ctx, indexedLookupResultReference); err == nil && indexedLookupResult.Message.WhichResult() == model_evaluation_cache_pb.LookupResult_HitGraphlet_case {
+				lookupResult, lookupResultReference, found = indexedLookupResult, indexedLookupResultReference, true
+				graphletHitIndexLookupsHit.Inc()
+			} else if ctx.Err() != nil {
+				return &earlyFailedValueState[TReference, TMetadata]{
+					err: util.StatusFromContext(ctx),
+				}, nil
+			}
 		}
+		if !found && graphletHits != nil {
+			graphletHitIndexLookupsMiss.Inc()
+		}
+		graphletHits = nil
 		if !found {
-			return vs.fallBackToValueLookup(ctx, rc, ks)
+			lookupResult, lookupResultReference, found, err = rc.readLookupResult(ctx, tagKeyHash)
+			if err != nil {
+				return &earlyFailedValueState[TReference, TMetadata]{
+					err: err,
+				}, nil
+			}
+			if !found {
+				return vs.fallBackToValueLookup(ctx, rc, ks)
+			}
 		}
 
 		switch lookupResult.Message.WhichResult() {
@@ -2517,6 +2646,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 	graphletInitialDependencies, valueInitialDependencies := graphletVariableDependencies, valueVariableDependencies
 	containsIndirectionSince := model_core.NewSimplePatchedMessage[TMetadata](protorecord.Built[wellknown.TimestampView]{})
 	rootNeedsUpdate := true
+	var graphletHits []graphletHit[TReference]
 	if found {
 		if initial := model_core.Nested(rootLookupResult, rootLookupResult.Message.GetInitial()); initial.Message.IsSet() {
 			since := initial.Message.GetContainsIndirectionSince()
@@ -2548,6 +2678,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 				}
 				containsIndirectionSince = model_core.Patch(rc.objectManager, model_core.Nested(initial, since))
 				rootNeedsUpdate = graphletChanged || valueChanged
+				if !graphletChanged {
+					// Existing index entries were stored
+					// under the same set of dependencies,
+					// meaning they remain reachable.
+					graphletHits = getGraphletHits(initial)
+				}
 			}
 		}
 	}
@@ -2587,6 +2723,29 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 		return badReference, err
 	}
 
+	// If the graphlet hit is stored directly under the initial
+	// set of dependencies, add it to the initial lookup result's
+	// index of graphlet hits. This allows subsequent lookups
+	// yielding the same dependencies hash to skip resolving the
+	// tag of the hit.
+	if len(graphletInitialDependencies) == len(graphletVariableDependencies) {
+		rc.lock.RLock()
+		dependenciesHash := computeDependenciesHash(graphletVariableDependencies)
+		rc.lock.RUnlock()
+		hitTagKeyHash, err := rc.getCacheLookupTagKeyHash(ks, (&model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookupBuilder{}).SetScope(model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookup_GRAPHLET).SetDependenciesHash(dependenciesHash[:]))
+		if err != nil {
+			return badReference, err
+		}
+		var graphletHitsChanged bool
+		graphletHits, graphletHitsChanged = addGraphletHit(graphletHits, graphletHit[TReference]{
+			tagKeyHash:            hitTagKeyHash.Value,
+			lookupResultReference: hitGraphletLookupResultReference.Value,
+		})
+		if graphletHitsChanged {
+			rootNeedsUpdate = true
+		}
+	}
+
 	if (graphletContainsIndirection || valueContainsIndirection) && !containsIndirectionSince.Message.IsSet() {
 		containsIndirectionSince = model_core.NewSimplePatchedMessage[TMetadata](wellknown.NewTimestampBuilderFromTime(rc.clock.Now()).Build())
 		rootNeedsUpdate = true
@@ -2598,6 +2757,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 			graphletInitialDependencies,
 			valueInitialDependencies,
 			containsIndirectionSince,
+			graphletHits,
 		); err != nil {
 			return badReference, err
 		}
@@ -2752,6 +2912,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeInitialLookupResult(
 	graphletVariableDependencies []*KeyState[TReference, TMetadata],
 	valueVariableDependencies []*KeyState[TReference, TMetadata],
 	containsIndirectionSince model_core.PatchedMessage[protorecord.Built[wellknown.TimestampView], TMetadata],
+	graphletHits []graphletHit[TReference],
 ) error {
 	graphletVariableDependencyKeys, err := rc.getKeysForSortedList(ctx, graphletVariableDependencies)
 	if err != nil {
@@ -2762,12 +2923,28 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeInitialLookupResult(
 		graphletVariableDependencyKeys.Discard()
 		return err
 	}
+	// The index of graphlet hits refers to objects that already
+	// exist in storage. By adding these as outgoing references,
+	// the lease of the initial tag covers them.
+	graphletHitEntries := make([]protorecord.Built[model_evaluation_cache_pb.LookupResult_Initial_GraphletHitView], 0, len(graphletHits))
+	for _, hit := range graphletHits {
+		graphletHitEntries = append(
+			graphletHitEntries,
+			(&model_evaluation_cache_pb.LookupResult_Initial_GraphletHitBuilder{}).
+				SetTagKeyHash(hit.tagKeyHash[:]).
+				SetLookupResultReference(containsIndirectionSince.Patcher.AddReference(
+					model_core.CaptureExistingObject(rc.objectManager, hit.lookupResultReference),
+				)).
+				Build(),
+		)
+	}
 	lookupResultInitial, err := spill.Build(
 		ctx,
 		rc.spillOptions,
 		model_core.NewPatchedMessage(
 			(&model_evaluation_cache_pb.LookupResult_InitialBuilder{}).
-				SetContainsIndirectionSince(containsIndirectionSince.Message),
+				SetContainsIndirectionSince(containsIndirectionSince.Message).
+				SetGraphletHits(protorecord.BuildRepeatedMessage(graphletHitEntries...)),
 			containsIndirectionSince.Patcher,
 		),
 		spill.NewListField(
