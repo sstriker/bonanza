@@ -177,7 +177,7 @@ func main() {
 						dag_pb.NewUploaderClient(storageGRPCClient),
 						object.NewLimit(bufferedObjectsLimit),
 						configuration.GetBufferedObjectsCacheReplacementPolicy(),
-						tag_grpc.NewResolver(
+						tag_grpc.NewStreamingResolver(
 							tag_pb.NewResolverClient(storageGRPCClient),
 							/* leaseValidationContextSource = */ nil,
 						),

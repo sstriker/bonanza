@@ -4,6 +4,7 @@ go_library(
     name = "tag",
     srcs = [
         "key.go",
+        "operation_stream_server.go",
         "resolver.go",
         "resolver_server.go",
         "signed_value.go",
@@ -15,9 +16,11 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//pkg/crypto",
+        "//pkg/proto/storage/object",
         "//pkg/proto/storage/tag",
         "//pkg/storage/object",
         "@com_github_buildbarn_bb_storage//pkg/util",
+        "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
         "@org_golang_google_protobuf//proto",
