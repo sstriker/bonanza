@@ -94,6 +94,7 @@ go_test(
         "//pkg/proto/model/evaluation/description",
         "//pkg/proto/model/fetch",
         "//pkg/storage/object",
+        "//pkg/storage/tag",
         "@com_github_buildbarn_bb_storage//pkg/clock",
         "@com_github_buildbarn_bb_storage//pkg/program",
         "@com_github_buildbarn_bb_storage//pkg/testutil",

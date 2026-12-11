@@ -23,6 +23,7 @@ import (
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	model_evaluation_cache_pb "bonanza.build/pkg/proto/model/evaluation/cache"
 	"bonanza.build/pkg/storage/object"
+	"bonanza.build/pkg/storage/tag"
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/program"
@@ -42,6 +43,12 @@ type cacheTestStorage struct {
 	lock    sync.Mutex
 	objects map[object.LocalReference]*object.Contents
 	tags    map[[sha256.Size]byte]object.LocalReference
+
+	// If set, values of tags that are served as if they were held
+	// by a tag resolver that caches results. They may differ from
+	// the values in storage. Calls that request the cache to be
+	// bypassed are served from storage.
+	cachedTags map[[sha256.Size]byte]object.LocalReference
 }
 
 func newCacheTestStorage() *cacheTestStorage {
@@ -83,6 +90,14 @@ func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.Loca
 func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]byte) (object.LocalReference, error) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
+	if cacheControl := tag.CacheControlFromContext(ctx); cacheControl != nil && s.cachedTags != nil {
+		if cacheControl.Bypass {
+			delete(s.cachedTags, keyHash)
+		} else if reference, ok := s.cachedTags[keyHash]; ok {
+			cacheControl.ServedFromCache = true
+			return reference, nil
+		}
+	}
 	reference, ok := s.tags[keyHash]
 	if !ok {
 		return object.LocalReference{}, status.Error(codes.NotFound, "Tag not found")
@@ -470,6 +485,72 @@ func TestRecursiveComputerCache(t *testing.T) {
 				require.NotZero(t, evaluations[keyRoot], "step %d", i)
 			}
 		}
+	})
+
+	t.Run("OutdatedCachedTags", func(t *testing.T) {
+		// Tag resolvers may cache results, meaning that the
+		// values of tags that are returned may be outdated.
+		h := newCacheTestHarness(t)
+		build := func(a uint32, expectHit bool, expectedValue uint32) {
+			value, evaluations := h.build(ctx, t, varyingFunctions, map[uint32]uint32{keyA: a, keyB: 5, keyC: 7}, keyRoot)
+			require.Equal(t, expectedValue, value)
+			if expectHit {
+				require.Zero(t, evaluations[keyRoot])
+			} else {
+				require.NotZero(t, evaluations[keyRoot])
+			}
+		}
+		snapshotTags := func() map[[sha256.Size]byte]object.LocalReference {
+			h.storage.lock.Lock()
+			defer h.storage.lock.Unlock()
+			tags := map[[sha256.Size]byte]object.LocalReference{}
+			for keyHash, reference := range h.storage.tags {
+				tags[keyHash] = reference
+			}
+			return tags
+		}
+		setCachedTags := func(tags map[[sha256.Size]byte]object.LocalReference) {
+			h.storage.lock.Lock()
+			defer h.storage.lock.Unlock()
+			h.storage.cachedTags = map[[sha256.Size]byte]object.LocalReference{}
+			for keyHash, reference := range tags {
+				h.storage.cachedTags[keyHash] = reference
+			}
+		}
+
+		// Initial evaluation depends on {A, B}. Remember the
+		// tags as they are now.
+		build(0, false, 5)
+		outdatedTags := snapshotTags()
+
+		// Let a builder without a cache perform an evaluation
+		// depending on {A, C}, reducing the initial lookup
+		// result to {A}.
+		build(1, false, 7)
+
+		// A builder holding the outdated initial lookup result
+		// computes a dependencies hash over {A, B}. This still
+		// leads to the hit that was stored by the first
+		// evaluation, which is valid, as it is keyed by the
+		// values of all of its dependencies.
+		setCachedTags(outdatedTags)
+		build(0, true, 5)
+
+		// For the other variant the outdated initial lookup
+		// result leads to a miss. The lookup must be repeated
+		// against storage, yielding a hit.
+		setCachedTags(outdatedTags)
+		build(1, true, 7)
+
+		// Cached tags that refer to objects that are no longer
+		// present must be resolved against storage once more.
+		h.storage.lock.Lock()
+		h.storage.cachedTags = map[[sha256.Size]byte]object.LocalReference{}
+		for keyHash := range h.storage.tags {
+			h.storage.cachedTags[keyHash] = object.MustNewSHA256V1LocalReference("0000000000000000000000000000000000000000000000000000000000000001", 100, 0, 0, 0)
+		}
+		h.storage.lock.Unlock()
+		build(1, true, 7)
 	})
 
 	t.Run("NestedVaryingDependencies", func(t *testing.T) {

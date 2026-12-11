@@ -1,0 +1,232 @@
+package caching_test
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	object_pb "bonanza.build/pkg/proto/storage/object"
+	tag_pb "bonanza.build/pkg/proto/storage/tag"
+	"bonanza.build/pkg/storage/object"
+	"bonanza.build/pkg/storage/tag"
+	"bonanza.build/pkg/storage/tag/caching"
+
+	"github.com/buildbarn/bb-storage/pkg/clock"
+	"github.com/stretchr/testify/require"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+type fakeClock struct {
+	clock.Clock
+	now time.Time
+}
+
+func (c *fakeClock) Now() time.Time { return c.now }
+
+type fakeResult struct {
+	signedValue tag.SignedValue
+	complete    bool
+	err         error
+}
+
+type fakeResolver struct {
+	lock    sync.Mutex
+	results map[tag.Key]fakeResult
+	calls   int
+}
+
+func (r *fakeResolver) ResolveTag(ctx context.Context, namespace struct{}, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, bool, error) {
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	r.calls++
+	result, ok := r.results[key]
+	if !ok {
+		return tag.SignedValue{}, false, status.Error(codes.NotFound, "Tag not found")
+	}
+	return result.signedValue, result.complete, result.err
+}
+
+func newValue(hash string) tag.SignedValue {
+	return tag.SignedValue{
+		Value: tag.Value{
+			Reference: object.MustNewSHA256V1LocalReference(hash, 100, 0, 0, 0),
+			Timestamp: time.Unix(1000, 0),
+		},
+	}
+}
+
+func TestResolver(t *testing.T) {
+	ctx := context.Background()
+	key1 := tag.Key{Hash: [32]byte{1}}
+	key2 := tag.Key{Hash: [32]byte{2}}
+	value1 := newValue("185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969")
+	value2 := newValue("78ae647dc5544d227130a0682a51e30bc7777fbb6d8a8f17007463a3ecd1d524")
+
+	newResolver := func() (*fakeResolver, *fakeClock, *tag_pb.GetStorageStateResponse, *caching.Resolver[struct{}]) {
+		base := &fakeResolver{results: map[tag.Key]fakeResult{
+			key1: {signedValue: value1, complete: true},
+		}}
+		clock := &fakeClock{now: time.Unix(2000, 0)}
+		state := tag_pb.GetStorageStateResponse_builder{
+			Replicas: []*tag_pb.GetStorageStateResponse_Replica{
+				tag_pb.GetStorageStateResponse_Replica_builder{
+					IncarnationsHash: []byte{1},
+				}.Build(),
+			},
+		}.Build()
+		return base, clock, state, caching.NewResolver[struct{}](
+			base,
+			func(ctx context.Context) (*tag_pb.GetStorageStateResponse, error) { return state, nil },
+			clock,
+			/* refreshInterval = */ time.Minute,
+			/* refreshConcurrency = */ 4,
+			/* maximumAge = */ 10*time.Minute,
+			/* maximumEntries = */ 100,
+		)
+	}
+
+	t.Run("HitAndDeferredResolve", func(t *testing.T) {
+		base, _, _, resolver := newResolver()
+		for i := 0; i < 5; i++ {
+			cacheControl := tag.CacheControl{}
+			signedValue, complete, err := resolver.ResolveTag(tag.NewContextWithCacheControl(ctx, &cacheControl), struct{}{}, key1, nil)
+			require.NoError(t, err)
+			require.True(t, complete)
+			require.Equal(t, value1, signedValue)
+			require.Equal(t, i > 0, cacheControl.ServedFromCache)
+		}
+		require.Equal(t, 1, base.calls)
+
+		// The tag was served from the cache, so it must be
+		// resolved against storage exactly once by the next
+		// refresh, and not by the one after that.
+		resolver.RefreshDirtyTags(ctx)
+		require.Equal(t, 2, base.calls)
+		resolver.RefreshDirtyTags(ctx)
+		require.Equal(t, 2, base.calls)
+	})
+
+	t.Run("NotFoundAndIncompleteAreNotCached", func(t *testing.T) {
+		base, _, _, resolver := newResolver()
+		base.results[key2] = fakeResult{signedValue: value2, complete: false}
+		for i := 0; i < 2; i++ {
+			_, complete, err := resolver.ResolveTag(ctx, struct{}{}, key2, nil)
+			require.NoError(t, err)
+			require.False(t, complete)
+			_, _, err = resolver.ResolveTag(ctx, struct{}{}, tag.Key{Hash: [32]byte{3}}, nil)
+			require.Equal(t, codes.NotFound, status.Code(err))
+		}
+		require.Equal(t, 4, base.calls)
+	})
+
+	t.Run("MaximumAge", func(t *testing.T) {
+		base, clock, _, resolver := newResolver()
+		_, _, err := resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+		require.NoError(t, err)
+		clock.now = clock.now.Add(10*time.Minute - time.Second)
+		_, _, err = resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+		require.NoError(t, err)
+		require.Equal(t, 1, base.calls)
+		clock.now = clock.now.Add(time.Second)
+		_, _, err = resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+		require.NoError(t, err)
+		require.Equal(t, 2, base.calls)
+	})
+
+	t.Run("RefreshReplacesAndEvicts", func(t *testing.T) {
+		base, _, _, resolver := newResolver()
+		base.results[key2] = fakeResult{signedValue: value2, complete: true}
+		for i := 0; i < 2; i++ {
+			_, _, err := resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+			require.NoError(t, err)
+			_, _, err = resolver.ResolveTag(ctx, struct{}{}, key2, nil)
+			require.NoError(t, err)
+		}
+		require.Equal(t, 2, base.calls)
+
+		// Key 1 now refers to another object, and key 2 is no
+		// longer complete.
+		base.results[key1] = fakeResult{signedValue: value2, complete: true}
+		base.results[key2] = fakeResult{signedValue: value2, complete: false}
+		resolver.RefreshDirtyTags(ctx)
+		require.Equal(t, 4, base.calls)
+
+		signedValue, complete, err := resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+		require.NoError(t, err)
+		require.True(t, complete)
+		require.Equal(t, value2, signedValue)
+		require.Equal(t, 4, base.calls)
+
+		_, complete, err = resolver.ResolveTag(ctx, struct{}{}, key2, nil)
+		require.NoError(t, err)
+		require.False(t, complete)
+		require.Equal(t, 5, base.calls)
+	})
+
+	t.Run("Bypass", func(t *testing.T) {
+		base, _, _, resolver := newResolver()
+		_, _, err := resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+		require.NoError(t, err)
+		base.results[key1] = fakeResult{signedValue: value2, complete: true}
+		signedValue, _, err := resolver.ResolveTag(tag.NewContextWithCacheControl(ctx, &tag.CacheControl{Bypass: true}), struct{}{}, key1, nil)
+		require.NoError(t, err)
+		require.Equal(t, value2, signedValue)
+		require.Equal(t, 2, base.calls)
+
+		// The bypassing call updated the cache.
+		signedValue, _, err = resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+		require.NoError(t, err)
+		require.Equal(t, value2, signedValue)
+		require.Equal(t, 2, base.calls)
+	})
+
+	t.Run("StorageState", func(t *testing.T) {
+		base, clock, state, resolver := newResolver()
+		require.NoError(t, resolver.CheckStorageState(ctx))
+		_, _, err := resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+		require.NoError(t, err)
+
+		// Unchanged state: the entry remains.
+		clock.now = clock.now.Add(time.Second)
+		require.NoError(t, resolver.CheckStorageState(ctx))
+		_, _, err = resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+		require.NoError(t, err)
+		require.Equal(t, 1, base.calls)
+
+		// A watermark that lies before the time at which the
+		// tag was resolved: the entry remains. The clock of
+		// storage runs an hour ahead.
+		storageNow := clock.now.Add(time.Hour)
+		state.GetReplicas()[0].SetWatermark(object_pb.Watermark_builder{
+			Watermark:  timestamppb.New(storageNow.Add(-10 * time.Second)),
+			ObtainedAt: timestamppb.New(storageNow),
+		}.Build())
+		require.NoError(t, resolver.CheckStorageState(ctx))
+		_, _, err = resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+		require.NoError(t, err)
+		require.Equal(t, 1, base.calls)
+
+		// A watermark at or after the time at which the tag was
+		// resolved: the entry is dropped.
+		state.GetReplicas()[0].SetWatermark(object_pb.Watermark_builder{
+			Watermark:  timestamppb.New(storageNow),
+			ObtainedAt: timestamppb.New(storageNow),
+		}.Build())
+		require.NoError(t, resolver.CheckStorageState(ctx))
+		_, _, err = resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+		require.NoError(t, err)
+		require.Equal(t, 2, base.calls)
+
+		// Changed incarnations: all entries are dropped.
+		clock.now = clock.now.Add(time.Second)
+		state.GetReplicas()[0].SetIncarnationsHash([]byte{2})
+		require.NoError(t, resolver.CheckStorageState(ctx))
+		_, _, err = resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+		require.NoError(t, err)
+		require.Equal(t, 3, base.calls)
+	})
+}

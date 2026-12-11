@@ -114,7 +114,7 @@ func main() {
 				)
 				tag_pb.RegisterResolverServer(
 					s,
-					tag.NewResolverServer(tagResolver, nil),
+					tag.NewResolverServerWithStorageState(tagResolver, nil, getStorageState),
 				)
 
 				// Services for uploading DAGs.
@@ -138,6 +138,32 @@ func main() {
 		lifecycleState.MarkReadyAndWait(siblingsGroup)
 		return nil
 	})
+}
+
+// replicaWatermarkPollers contains the watermark pollers of all
+// replicas, so that the state of storage can be reported to clients
+// that cache resolved tags.
+//
+// TODO: This is a global in the prototype, to keep the change small.
+var replicaWatermarkPollers []*object_grpc.WatermarkPoller
+
+// getStorageState returns the watermark and the incarnations hash of
+// each replica.
+func getStorageState(ctx context.Context) (*tag_pb.GetStorageStateResponse, error) {
+	replicas := make([]*tag_pb.GetStorageStateResponse_Replica, 0, len(replicaWatermarkPollers))
+	for _, poller := range replicaWatermarkPollers {
+		watermark, incarnationsHash, err := poller.GetClusterState(ctx)
+		if err != nil {
+			return nil, err
+		}
+		replicas = append(replicas, tag_pb.GetStorageStateResponse_Replica_builder{
+			Watermark:        watermark,
+			IncarnationsHash: incarnationsHash,
+		}.Build())
+	}
+	return tag_pb.GetStorageStateResponse_builder{
+		Replicas: replicas,
+	}.Build(), nil
 }
 
 func createShardsForReplica(grpcClientFactory bb_grpc.ClientFactory, shards map[string]*bonanza_storage_frontend.ApplicationConfiguration_Shard, watermarkPollInterval time.Duration, dependenciesGroup program.Group) (object.Store[object.GlobalReference, []byte], tag.Store[object.Namespace, []byte], error) {
@@ -178,6 +204,7 @@ func createShardsForReplica(grpcClientFactory bb_grpc.ClientFactory, shards map[
 		watermarkPollInterval,
 		util.DefaultErrorLogger,
 	)
+	replicaWatermarkPollers = append(replicaWatermarkPollers, replicaWatermark)
 	dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 		replicaWatermark.Run(ctx)
 		return nil
