@@ -2627,7 +2627,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 	if err != nil {
 		return badReference, err
 	}
-	rootLookupResult, _, found, err := rc.readLookupResult(ctx, rootTagKeyHash)
+	rootLookupResult, rootLookupResultReference, found, err := rc.readLookupResult(ctx, rootTagKeyHash)
 	if err != nil {
 		return badReference, err
 	}
@@ -2723,6 +2723,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 	// index of graphlet hits. This allows subsequent lookups
 	// yielding the same dependencies hash to skip resolving the
 	// tag of the hit.
+	graphletHitsChanged := false
 	if len(graphletInitialDependencies) == len(graphletVariableDependencies) {
 		rc.lock.RLock()
 		dependenciesHash := computeDependenciesHash(graphletVariableDependencies)
@@ -2731,19 +2732,33 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 		if err != nil {
 			return badReference, err
 		}
-		var graphletHitsChanged bool
 		graphletHits, graphletHitsChanged = addGraphletHit(graphletHits, graphletHit[TReference]{
 			tagKeyHash:            hitTagKeyHash.Value,
 			lookupResultReference: hitGraphletLookupResultReference.Value,
 		})
-		if graphletHitsChanged {
-			rootNeedsUpdate = true
-		}
 	}
 
 	if (graphletContainsIndirection || valueContainsIndirection) && !containsIndirectionSince.Message.IsSet() {
 		containsIndirectionSince = model_core.NewSimplePatchedMessage[TMetadata](wellknown.NewTimestampBuilderFromTime(rc.clock.Now()).Build())
 		rootNeedsUpdate = true
+	}
+
+	if !rootNeedsUpdate && graphletHitsChanged {
+		// The initial lookup result only needs to be updated
+		// to add an entry to the index of graphlet hits. As
+		// tags cannot be updated atomically, another builder
+		// may have stored an initial lookup result having a
+		// different set of dependencies or indirection
+		// timestamp while the hit was being stored. Don't
+		// overwrite it with the one that was read at the
+		// start, as that would discard its changes for the
+		// sake of an optimization. Losing the entry merely
+		// causes lookups of the hit to resolve its tag.
+		currentRootLookupResultReference, err := model_tag.ResolveDecodableTag(ctx, rc.tagStore, rootTagKeyHash)
+		if err != nil && status.Code(err) != codes.NotFound {
+			return badReference, err
+		}
+		rootNeedsUpdate = err == nil && currentRootLookupResultReference.Value.GetLocalReference() == rootLookupResultReference.Value.GetLocalReference()
 	}
 	if rootNeedsUpdate {
 		if err := rc.storeInitialLookupResult(

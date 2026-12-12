@@ -52,6 +52,10 @@ type cacheTestStorage struct {
 	// Number of upcoming reads of an object that should fail
 	// with NotFound, even though the object is present.
 	readFailures map[object.LocalReference]int
+
+	// If set, called without the lock held after a tag has been
+	// resolved successfully.
+	afterResolveTag func(keyHash [sha256.Size]byte)
 }
 
 func newCacheTestStorage() *cacheTestStorage {
@@ -99,14 +103,35 @@ func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.Loca
 
 func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]byte) (object.LocalReference, error) {
 	s.lock.Lock()
-	defer s.lock.Unlock()
 	reference, ok := s.tags[keyHash]
 	if !ok {
+		s.lock.Unlock()
 		return object.LocalReference{}, status.Error(codes.NotFound, "Tag not found")
 	}
 	s.tagResolvesFound++
 	s.tagResolvesFoundByKey[keyHash]++
+	afterResolveTag := s.afterResolveTag
+	s.lock.Unlock()
+	if afterResolveTag != nil {
+		afterResolveTag(keyHash)
+	}
 	return reference, nil
+}
+
+// copyFrom copies all objects and tags from another instance of
+// cacheTestStorage, overwriting existing tags. This can be used to
+// simulate the effects of a build running concurrently.
+func (s *cacheTestStorage) copyFrom(other *cacheTestStorage) {
+	other.lock.Lock()
+	defer other.lock.Unlock()
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	for reference, contents := range other.objects {
+		s.objects[reference] = contents
+	}
+	for keyHash, reference := range other.tags {
+		s.tags[keyHash] = reference
+	}
 }
 
 func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) error {
@@ -603,6 +628,71 @@ func TestRecursiveComputerCache(t *testing.T) {
 		require.Zero(t, evaluations[keyRoot])
 		require.Equal(t, hitTagResolvesBefore, countTagResolves(h, hits))
 		require.Equal(t, hitsBefore+1, getGraphletHitIndexLookups(t, "Hit"))
+	})
+
+	t.Run("GraphletHitIndexConcurrentUpdate", func(t *testing.T) {
+		// Storing a hit that only causes an entry to be added
+		// to the index of graphlet hits must not overwrite an
+		// initial lookup result that another builder stored
+		// after it was read, as that would discard changes
+		// made by the other builder (e.g., a reduced set of
+		// dependencies, or an indirection timestamp).
+		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+			keyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				return get(keyA)
+			},
+		}
+		h := newCacheTestHarness(t)
+		_, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyA: 1}, keyRoot)
+		require.NotZero(t, evaluations[keyRoot])
+
+		// The other builder stores a hit for another value,
+		// starting from an empty cache. This yields an
+		// initial lookup result whose index differs.
+		hOther := newCacheTestHarness(t)
+		_, evaluations = hOther.build(ctx, t, functions, map[uint32]uint32{keyA: 3}, keyRoot)
+		require.NotZero(t, evaluations[keyRoot])
+		var rootTagKeys [][sha256.Size]byte
+		for keyHash, reference := range hOther.storage.tags {
+			if existingReference, ok := h.storage.tags[keyHash]; ok && existingReference != reference {
+				rootTagKeys = append(rootTagKeys, keyHash)
+			}
+		}
+		// Both the root key and the key used to probe its
+		// value during the first build have initial lookup
+		// results that differ. Only the former is resolved
+		// during subsequent builds.
+		require.Len(t, rootTagKeys, 2)
+
+		// Let the other builder's results become visible after
+		// the initial lookup result is resolved for the
+		// second time during the next build. The first time
+		// is to perform the lookup, while the second time is
+		// to store the hit.
+		var resolvesLock sync.Mutex
+		resolves := 0
+		h.storage.afterResolveTag = func(keyHash [sha256.Size]byte) {
+			if slices.Contains(rootTagKeys, keyHash) {
+				resolvesLock.Lock()
+				resolves++
+				copyNow := resolves == 2
+				resolvesLock.Unlock()
+				if copyNow {
+					h.storage.copyFrom(hOther.storage)
+				}
+			}
+		}
+		_, evaluations = h.build(ctx, t, functions, map[uint32]uint32{keyA: 2}, keyRoot)
+		require.NotZero(t, evaluations[keyRoot])
+		require.GreaterOrEqual(t, resolves, 2)
+
+		// The initial lookup result stored by the other builder
+		// must have been left intact.
+		h.storage.lock.Lock()
+		for _, keyHash := range rootTagKeys {
+			require.Equal(t, hOther.storage.tags[keyHash], h.storage.tags[keyHash])
+		}
+		h.storage.lock.Unlock()
 	})
 
 	t.Run("ManyDependencies", func(t *testing.T) {
