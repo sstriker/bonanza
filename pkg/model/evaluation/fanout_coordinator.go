@@ -472,22 +472,22 @@ func compareKeyReferences(a, b object.LocalReference) int {
 	return bytes.Compare(a.GetRawReference(), b.GetRawReference())
 }
 
-// waitsOn returns whether a task waits on another task, directly or
-// transitively.
-func (t *fanOutTask[TReference, TMetadata]) waitsOn(other *fanOutTask[TReference, TMetadata], visited map[*fanOutTask[TReference, TMetadata]]struct{}) bool {
-	if t == other {
-		return true
-	}
-	if _, ok := visited[t]; ok {
-		return false
-	}
-	visited[t] = struct{}{}
-	for tWaitingOn := range t.waitingOn {
-		if tWaitingOn.waitsOn(other, visited) {
-			return true
+// getWaiters returns the tasks that wait on a task, directly or
+// transitively, including the task itself.
+func (t *fanOutTask[TReference, TMetadata]) getWaiters() map[*fanOutTask[TReference, TMetadata]]struct{} {
+	waiters := map[*fanOutTask[TReference, TMetadata]]struct{}{t: {}}
+	pending := []*fanOutTask[TReference, TMetadata]{t}
+	for len(pending) > 0 {
+		tWaited := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		for _, tWaiter := range tWaited.dependents {
+			if _, ok := waiters[tWaiter]; !ok {
+				waiters[tWaiter] = struct{}{}
+				pending = append(pending, tWaiter)
+			}
 		}
 	}
-	return false
+	return waiters
 }
 
 // handleResult processes the result of a run of a batch.
@@ -527,13 +527,30 @@ func (c *FanOutCoordinator[TReference, TMetadata]) handleResult(ctx context.Cont
 		for _, t := range r.tasks {
 			t.state = fanOutTaskWaiting
 		}
+		type neededTask struct {
+			keyReference object.LocalReference
+			key          model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]
+			task         *fanOutTask[TReference, TMetadata]
+		}
+		neededTasks := make([]neededTask, 0, len(r.result.NeededKeys))
 		for _, key := range r.result.NeededKeys {
 			keyReference, err := model_core.ComputeTopLevelMessageReference(key, c.rc.referenceFormat)
 			if err != nil {
 				return err
 			}
-			tNeeded := c.getOrCreateTask(ctx, keyReference, key)
-			for _, t := range r.tasks {
+			neededTasks = append(neededTasks, neededTask{
+				keyReference: keyReference,
+				key:          key,
+				task:         c.getOrCreateTask(ctx, keyReference, key),
+			})
+		}
+		for _, t := range r.tasks {
+			// The tasks that wait on this unit. Edges added
+			// below start at this unit, so they don't
+			// change this set.
+			var waiters map[*fanOutTask[TReference, TMetadata]]struct{}
+			for _, needed := range neededTasks {
+				tNeeded := needed.task
 				switch tNeeded.state {
 				case fanOutTaskDone:
 					// Completed after the batch
@@ -541,18 +558,21 @@ func (c *FanOutCoordinator[TReference, TMetadata]) handleResult(ctx context.Cont
 					// evaluate it itself if a lookup
 					// still yields a miss, so that it
 					// does not need it again.
-					t.localKeys[keyReference] = key
+					t.localKeys[needed.keyReference] = needed.key
 				case fanOutTaskFailed:
-					t.failedKeys[keyReference] = FanOutFailedKey[TReference]{Key: key, Err: tNeeded.err}
+					t.failedKeys[needed.keyReference] = FanOutFailedKey[TReference]{Key: needed.key, Err: tNeeded.err}
 				default:
-					if tNeeded.waitsOn(t, map[*fanOutTask[TReference, TMetadata]]struct{}{}) {
+					if waiters == nil {
+						waiters = t.getWaiters()
+					}
+					if _, ok := waiters[tNeeded]; ok {
 						// The units need each
 						// other. Evaluate the unit
 						// as part of this one, so
 						// that the cycle detector
 						// can report the cycle, if
 						// any.
-						t.localKeys[keyReference] = key
+						t.localKeys[needed.keyReference] = needed.key
 					} else if _, ok := t.waitingOn[tNeeded]; !ok {
 						t.waitingOn[tNeeded] = struct{}{}
 						tNeeded.dependents = append(tNeeded.dependents, t)
