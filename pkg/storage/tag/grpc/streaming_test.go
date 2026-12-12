@@ -8,16 +8,24 @@ import (
 	"testing"
 	"time"
 
+	object_pb "bonanza.build/pkg/proto/storage/object"
 	tag_pb "bonanza.build/pkg/proto/storage/tag"
 	"bonanza.build/pkg/storage/object"
+	object_flatbacked "bonanza.build/pkg/storage/object/flatbacked"
 	"bonanza.build/pkg/storage/tag"
 	tag_grpc "bonanza.build/pkg/storage/tag/grpc"
+	tag_leasemarshaling "bonanza.build/pkg/storage/tag/leasemarshaling"
+	tag_local "bonanza.build/pkg/storage/tag/local"
 
+	"github.com/buildbarn/bb-storage/pkg/clock"
+	"github.com/buildbarn/bb-storage/pkg/lossymap"
+	"github.com/buildbarn/bb-storage/pkg/testutil"
 	"github.com/stretchr/testify/require"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.uber.org/mock/gomock"
 )
@@ -168,20 +176,30 @@ func TestStreamingResolver(t *testing.T) {
 	// Operations that are issued afterwards must complete, even
 	// though the first one is still in progress. Failures of
 	// individual operations must not affect the stream.
+	// Assertions are made on the test's goroutine, as
+	// require.*() may only be called from there.
+	type resolveResult struct {
+		signedValue tag.SignedValue
+		complete    bool
+		err         error
+	}
 	var wg sync.WaitGroup
+	results := make([]resolveResult, keysCount)
 	for i := 1; i < keysCount; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			key := newKey(i)
-			signedValue, complete, err := resolver.ResolveTag(ctx, namespace, key, nil)
-			require.NoError(t, err)
-			require.True(t, complete)
-			expectedValue := base.values[key]
-			require.True(t, expectedValue.Equal(signedValue))
+			signedValue, complete, err := resolver.ResolveTag(ctx, namespace, newKey(i), nil)
+			results[i] = resolveResult{signedValue: signedValue, complete: complete, err: err}
 		}()
 	}
 	wg.Wait()
+	for i := 1; i < keysCount; i++ {
+		require.NoError(t, results[i].err, "Key %d", i)
+		require.True(t, results[i].complete, "Key %d", i)
+		expectedValue := base.values[newKey(i)]
+		require.True(t, expectedValue.Equal(results[i].signedValue), "Key %d", i)
+	}
 	_, _, err = resolver.ResolveTag(ctx, namespace, missingKey, nil)
 	require.Equal(t, codes.NotFound, status.Code(err))
 	select {
@@ -192,4 +210,290 @@ func TestStreamingResolver(t *testing.T) {
 
 	close(releaseSlowKey)
 	require.NoError(t, <-slowDone)
+}
+
+func newTestKeyAndValue(t *testing.T, i int) (tag.Key, tag.SignedValue) {
+	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	key := tag.Key{
+		SignaturePublicKey: *(*[ed25519.PublicKeySize]byte)(publicKey),
+		Hash:               [...]byte{byte(i), byte(i >> 8), 31: 0},
+	}
+	value := tag.Value{
+		Reference: object.MustNewSHA256V1LocalReference("185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969", uint32(100+i), 0, 0, 0),
+		Timestamp: time.Unix(1000, 0),
+	}
+	signedValue, err := value.Sign(privateKey, key.Hash)
+	require.NoError(t, err)
+	return key, signedValue
+}
+
+func TestStreamingResolverStreamFailure(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	namespace := object.Namespace{ReferenceFormat: object.SHA256V1ReferenceFormat}
+	key, signedValue := newTestKeyAndValue(t, 1)
+	release := make(chan struct{})
+	base := &blockingResolver{
+		values:  map[tag.Key]tag.SignedValue{key: signedValue},
+		release: map[tag.Key]chan struct{}{key: release},
+	}
+	server := tag.NewResolverServer(base, nil)
+	client := NewMockResolverClient(ctrl)
+	resolver := tag_grpc.NewStreamingResolver(client, nil)
+
+	// The first stream breaks while an operation is in progress.
+	// The operation must fail, as opposed to hanging.
+	firstStreamCtx, breakFirstStream := context.WithCancel(ctx)
+	client.EXPECT().ResolveTags(gomock.Any()).DoAndReturn(
+		func(streamCtx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[tag_pb.ResolveTagsRequest, tag_pb.ResolveTagsResponse], error) {
+			clientStream, serverStream := newPipe[tag_pb.ResolveTagsRequest, tag_pb.ResolveTagsResponse](firstStreamCtx)
+			go server.ResolveTags(serverStream)
+			return clientStream, nil
+		},
+	)
+	firstDone := make(chan error, 1)
+	go func() {
+		_, _, err := resolver.ResolveTag(ctx, namespace, key, nil)
+		firstDone <- err
+	}()
+	select {
+	case err := <-firstDone:
+		t.Fatalf("Operation completed before the stream broke: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	breakFirstStream()
+	err := <-firstDone
+	require.Equal(t, codes.Canceled, status.Code(err))
+	require.ErrorContains(t, err, "Stream of operations failed")
+
+	// Subsequent operations must cause a new stream to be created.
+	close(release)
+	client.EXPECT().ResolveTags(gomock.Any()).DoAndReturn(
+		func(streamCtx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[tag_pb.ResolveTagsRequest, tag_pb.ResolveTagsResponse], error) {
+			clientStream, serverStream := newPipe[tag_pb.ResolveTagsRequest, tag_pb.ResolveTagsResponse](ctx)
+			go server.ResolveTags(serverStream)
+			return clientStream, nil
+		},
+	)
+	resolvedValue, complete, err := resolver.ResolveTag(ctx, namespace, key, nil)
+	require.NoError(t, err)
+	require.True(t, complete)
+	require.True(t, signedValue.Equal(resolvedValue))
+}
+
+// recordingUpdater is a tag updater that records the tags that are
+// stored, and fails for tags for which an error is registered. For
+// tags for which an existing value is registered, it keeps that value
+// instead, and reports that its lease is invalid.
+type recordingUpdater struct {
+	lock     sync.Mutex
+	updated  map[tag.Key][]byte
+	existing map[tag.Key]tag.SignedValue
+	errors   map[tag.Key]error
+}
+
+func (u *recordingUpdater) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease []byte) (tag.SignedValue, bool, error) {
+	u.lock.Lock()
+	defer u.lock.Unlock()
+	if err := u.errors[key]; err != nil {
+		return tag.SignedValue{}, false, err
+	}
+	if existing, ok := u.existing[key]; ok {
+		return existing, false, nil
+	}
+	u.updated[key] = lease
+	return value, true, nil
+}
+
+// switchingLeaseValidationContextSource initially returns a lease
+// validation context for the wrong incarnation of a storage server,
+// and switches to the right one after a mismatch is reported.
+type switchingLeaseValidationContextSource struct {
+	lock       sync.Mutex
+	mismatches int
+}
+
+func (s *switchingLeaseValidationContextSource) GetLeaseValidationContext(ctx context.Context) (*object_pb.LeaseValidationContext, error) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	incarnation := []byte("old-incarnation")
+	if s.mismatches > 0 {
+		incarnation = []byte("incarnation")
+	}
+	return object_pb.LeaseValidationContext_builder{
+		Watermark: object_pb.Watermark_builder{
+			ObtainedAt: timestamppb.Now(),
+		}.Build(),
+		IncarnationsHash:    []byte("hash"),
+		ExpectedIncarnation: incarnation,
+	}.Build(), nil
+}
+
+func (s *switchingLeaseValidationContextSource) ReportIncarnationMismatch(leaseValidationContext *object_pb.LeaseValidationContext) {
+	s.lock.Lock()
+	s.mismatches++
+	s.lock.Unlock()
+}
+
+func TestStreamingUpdater(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	namespace := object.Namespace{ReferenceFormat: object.SHA256V1ReferenceFormat}
+	goodKey, goodValue := newTestKeyAndValue(t, 1)
+	badKey, badValue := newTestKeyAndValue(t, 2)
+
+	// A tag that already has a value that the server prefers over
+	// the one that is provided, because both have the same epoch and
+	// the existing value has a lower timestamp.
+	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	existingKey := tag.Key{
+		SignaturePublicKey: *(*[ed25519.PublicKeySize]byte)(publicKey),
+		Hash:               [...]byte{3, 31: 0},
+	}
+	epoch := time.Unix(0, 0)
+	existingValue, err := (&tag.Value{
+		Reference: object.MustNewSHA256V1LocalReference("185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969", 103, 0, 0, 0),
+		Timestamp: time.Unix(1000, 0),
+		Epoch:     &epoch,
+	}).Sign(privateKey, existingKey.Hash)
+	require.NoError(t, err)
+	providedValue, err := (&tag.Value{
+		Reference: object.MustNewSHA256V1LocalReference("185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969", 104, 0, 0, 0),
+		Timestamp: time.Unix(2000, 0),
+		Epoch:     &epoch,
+	}).Sign(privateKey, existingKey.Hash)
+	require.NoError(t, err)
+
+	base := &recordingUpdater{
+		updated:  map[tag.Key][]byte{},
+		existing: map[tag.Key]tag.SignedValue{existingKey: existingValue},
+		errors:   map[tag.Key]error{badKey: status.Error(codes.ResourceExhausted, "Disk full")},
+	}
+	server := tag.NewUpdaterServer(
+		base,
+		object.NewWatermark(clock.SystemClock, time.Minute, []byte("incarnation"), []byte("hash"), func() {}),
+	)
+	client := NewMockUpdaterClient(ctrl)
+	client.EXPECT().UpdateTags(gomock.Any()).DoAndReturn(
+		func(streamCtx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[tag_pb.UpdateTagsRequest, tag_pb.UpdateTagsResponse], error) {
+			clientStream, serverStream := newPipe[tag_pb.UpdateTagsRequest, tag_pb.UpdateTagsResponse](ctx)
+			go server.UpdateTags(serverStream)
+			return clientStream, nil
+		},
+	).Times(1)
+	source := &switchingLeaseValidationContextSource{}
+	updater := tag_grpc.NewStreamingUpdater(client, source)
+
+	// The first attempt is rejected per operation, because the lease
+	// validation context is for the wrong incarnation. This must not
+	// terminate the stream, so that the retry can use it.
+	kept, complete, err := updater.UpdateTag(ctx, namespace, goodKey, goodValue, []byte("lease"))
+	require.NoError(t, err)
+	require.True(t, goodValue.Equal(kept))
+	require.True(t, complete)
+	require.Equal(t, 1, source.mismatches)
+	require.Equal(t, map[tag.Key][]byte{goodKey: []byte("lease")}, base.updated)
+
+	// If the server keeps the value it already has, that value must
+	// be returned, together with whether it is complete.
+	kept, complete, err = updater.UpdateTag(ctx, namespace, existingKey, providedValue, []byte("lease"))
+	require.NoError(t, err)
+	require.True(t, existingValue.Equal(kept))
+	require.False(t, providedValue.Equal(kept))
+	require.False(t, complete)
+
+	// Failures of individual operations are returned to the caller,
+	// and don't affect the stream either.
+	_, _, err = updater.UpdateTag(ctx, namespace, badKey, badValue, []byte("lease"))
+	testutil.RequireEqualStatus(t, status.Error(codes.ResourceExhausted, "Disk full"), err)
+	kept, complete, err = updater.UpdateTag(ctx, namespace, goodKey, goodValue, []byte("lease2"))
+	require.NoError(t, err)
+	require.True(t, goodValue.Equal(kept))
+	require.True(t, complete)
+	require.Equal(t, map[tag.Key][]byte{goodKey: []byte("lease2")}, base.updated)
+}
+
+func TestStreamingUpdaterLocalStore(t *testing.T) {
+	// Let the streaming updater talk to the server of a storage
+	// shard that is backed by an actual tag store. Of values having
+	// epoch zero, the store keeps the one with the lowest
+	// timestamp. Every operation must return the value that the
+	// store kept, regardless of the value that was provided.
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	now := time.Now()
+	getWatermark := func() time.Time { return now.Add(-time.Hour) }
+	tagsMap := lossymap.NewHashMap(
+		tag_local.TagRecordArrayFactory.NewInMemoryRecordArray(16),
+		func(k *lossymap.RecordKey[tag.Key]) uint64 { return uint64(k.Key.Hash[0]) + uint64(k.Attempt) },
+		16,
+		tag_local.CompareValuesForEviction,
+		4,
+		4,
+		"test",
+		lossymap.WithSameKeyReplacer(tag_local.ReplaceExistingValue),
+	)
+	server := tag.NewUpdaterServer(
+		tag_leasemarshaling.NewUpdater(
+			tag_local.NewStore(tagsMap, clock.SystemClock, getWatermark, getWatermark, time.Minute),
+			object_flatbacked.LeaseMarshaler,
+		),
+		object.NewWatermark(clock.SystemClock, time.Minute, []byte("incarnation"), []byte("hash"), func() {}),
+	)
+	client := NewMockUpdaterClient(ctrl)
+	client.EXPECT().UpdateTags(gomock.Any()).DoAndReturn(
+		func(streamCtx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[tag_pb.UpdateTagsRequest, tag_pb.UpdateTagsResponse], error) {
+			clientStream, serverStream := newPipe[tag_pb.UpdateTagsRequest, tag_pb.UpdateTagsResponse](ctx)
+			go server.UpdateTags(serverStream)
+			return clientStream, nil
+		},
+	).Times(1)
+	updater := tag_grpc.NewStreamingUpdater(client, &switchingLeaseValidationContextSource{mismatches: 1})
+
+	namespace := object.Namespace{ReferenceFormat: object.SHA256V1ReferenceFormat}
+	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	key := tag.Key{
+		SignaturePublicKey: *(*[ed25519.PublicKeySize]byte)(publicKey),
+		Hash:               [...]byte{1, 31: 0},
+	}
+	epoch := time.Unix(0, 0)
+	sign := func(i int, timestamp time.Time) tag.SignedValue {
+		signedValue, err := (&tag.Value{
+			Reference: object.MustNewSHA256V1LocalReference("185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969", uint32(100+i), 0, 0, 0),
+			Timestamp: timestamp,
+			Epoch:     &epoch,
+		}).Sign(privateKey, key.Hash)
+		require.NoError(t, err)
+		return signedValue
+	}
+	first := sign(1, now.Add(-2*time.Minute))
+	second := sign(2, now.Add(-time.Minute))
+	lease := object_flatbacked.LeaseMarshaler.MarshalLease(object_flatbacked.NewLeaseFromTime(now.Add(-time.Minute)), nil)
+
+	// The second value is written first, and is kept until the
+	// first value is written.
+	kept, complete, err := updater.UpdateTag(ctx, namespace, key, second, lease)
+	require.NoError(t, err)
+	require.True(t, second.Equal(kept))
+	require.True(t, complete)
+
+	kept, complete, err = updater.UpdateTag(ctx, namespace, key, first, lease)
+	require.NoError(t, err)
+	require.True(t, first.Equal(kept))
+	require.True(t, complete)
+
+	// Writing the second value again does not replace the first.
+	kept, complete, err = updater.UpdateTag(ctx, namespace, key, second, lease)
+	require.NoError(t, err)
+	require.True(t, first.Equal(kept))
+	require.True(t, complete)
 }
