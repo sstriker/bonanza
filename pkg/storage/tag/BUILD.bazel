@@ -31,12 +31,17 @@ go_library(
 
 go_test(
     name = "tag_test",
-    srcs = ["resolver_server_test.go"],
+    srcs = [
+        "operation_stream_server_internal_test.go",
+        "resolver_server_test.go",
+    ],
+    embed = [":tag"],
     deps = [
-        ":tag",
         "//pkg/proto/storage/object",
         "//pkg/proto/storage/tag",
         "@com_github_buildbarn_bb_storage//pkg/testutil",
+        "@com_github_buildbarn_bb_storage//pkg/util",
+        "@com_github_stretchr_testify//require",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
     ],
