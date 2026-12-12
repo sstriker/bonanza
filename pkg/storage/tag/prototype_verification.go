@@ -25,6 +25,9 @@ const (
 	// when a tag enters a storage shard through UpdateTag. Records
 	// read from disk are only checked against a checksum, and
 	// storage frontends trust the responses of storage shards.
+	// Records that were written without verification, by a storage
+	// shard running in PrototypeVerificationModeClientOnly, are
+	// still verified upon reading.
 	PrototypeVerificationModeBoundary
 	// PrototypeVerificationModeClientOnly performs no verification
 	// inside storage shards, nor of responses of storage shards in
@@ -37,7 +40,14 @@ const (
 // GetPrototypeVerificationMode returns the verification mode that was
 // selected through the BONANZA_PROTO_C3 environment variable.
 func GetPrototypeVerificationMode() PrototypeVerificationMode {
-	switch os.Getenv("BONANZA_PROTO_C3") {
+	return ParsePrototypeVerificationMode(os.Getenv("BONANZA_PROTO_C3"))
+}
+
+// ParsePrototypeVerificationMode converts the value of the
+// BONANZA_PROTO_C3 environment variable to a verification mode. Any
+// value that is not recognized selects PrototypeVerificationModeAll.
+func ParsePrototypeVerificationMode(s string) PrototypeVerificationMode {
+	switch s {
 	case "boundary":
 		return PrototypeVerificationModeBoundary
 	case "client-only":
@@ -45,4 +55,23 @@ func GetPrototypeVerificationMode() PrototypeVerificationMode {
 	default:
 		return PrototypeVerificationModeAll
 	}
+}
+
+// VerifySignaturesOnShardRead returns whether storage shards verify the
+// signatures of records each time they are read from disk.
+func (m PrototypeVerificationMode) VerifySignaturesOnShardRead() bool {
+	return m == PrototypeVerificationModeAll
+}
+
+// VerifySignaturesOnShardUpdate returns whether storage shards verify
+// the signatures of values received through UpdateTag before storing
+// them.
+func (m PrototypeVerificationMode) VerifySignaturesOnShardUpdate() bool {
+	return m != PrototypeVerificationModeClientOnly
+}
+
+// VerifySignaturesInFrontend returns whether storage frontends verify
+// the signatures of values returned by storage shards.
+func (m PrototypeVerificationMode) VerifySignaturesInFrontend() bool {
+	return m == PrototypeVerificationModeAll
 }
