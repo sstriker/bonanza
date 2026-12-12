@@ -156,7 +156,15 @@ message LookupResult {
     // resolving the tag if no matching entry exists. As tags cannot
     // be updated atomically, entries may be lost if clients store
     // hits concurrently.
-
+    //
+    // As the referenced objects are outgoing references of the object
+    // containing this message, the initial tag only resolves as
+    // complete if all of the graphlets in this list are, and renewing
+    // its lease also renews the leases of these graphlets. Furthermore,
+    // outgoing references are stored without encryption, meaning that
+    // the storage backend can observe which objects stored under
+    // subsequent lookup tags belong to the same key, and how many
+    // variants of the key have been stored.
     repeated GraphletHit graphlet_hits = 4;
   }
 
