@@ -1578,43 +1578,63 @@ func (e AbortedError) Unwrap() error {
 // list of keys that are currently being evaluated. This message can be
 // returned to clients to display progress.
 func (rc *RecursiveComputer[TReference, TMetadata]) GetProgress(ctx context.Context) (model_core.PatchedMessage[*model_evaluation_pb.ProgressBuilder, TMetadata], error) {
-	rc.lock.Lock()
-	evaluatingKeys := make([]*KeyState[TReference, TMetadata], 0, rc.evaluatingKeys.count)
-	evaluatingKeysProgress := make([][]byte, 0, rc.evaluatingKeys.count)
-	for ks := rc.evaluatingKeys.head.nextKey; ks != &rc.evaluatingKeys.head; ks = ks.nextKey {
-		evaluatingKeys = append(evaluatingKeys, ks)
-		evaluatingKeysProgress = append(evaluatingKeysProgress, ks.progress)
+	// Copy the fields of the keys being evaluated and the counters
+	// while holding the lock, as they are updated by other
+	// goroutines.
+	type evaluatingKey struct {
+		keyState               *KeyState[TReference, TMetadata]
+		firstEvaluationStart   time.Time
+		currentEvaluationStart time.Time
+		restarts               uint32
+		progress               []byte
 	}
-	rc.lock.Unlock()
+	rc.lock.RLock()
+	evaluatingKeys := make([]evaluatingKey, 0, rc.evaluatingKeys.count)
+	for ks := rc.evaluatingKeys.head.nextKey; ks != &rc.evaluatingKeys.head; ks = ks.nextKey {
+		evaluatingKeys = append(evaluatingKeys, evaluatingKey{
+			keyState:               ks,
+			firstEvaluationStart:   ks.firstEvaluationStart,
+			currentEvaluationStart: ks.currentEvaluationStart,
+			restarts:               ks.restarts,
+			progress:               ks.progress,
+		})
+	}
+	blockedKeysCount := rc.blockedKeys.count
+	evaluatableKeysCount := rc.evaluatableKeysCount
+	evaluatedKeysCount := rc.evaluatedKeys.count
+	uploadingKeysCount := rc.uploadingKeys.count + uint64(rc.heldKeysCount.Load())
+	restartedKeysCount := rc.restartedKeysCount
+	completedKeysCount := rc.completedKeys.count
+	rc.lock.RUnlock()
 
 	return model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (*model_evaluation_pb.ProgressBuilder, error) {
 		// TODO: Set additional_evaluating_keys_count if we have
 		// too many keys to fit in a message.
 		oldestEvaluatingKeys := make([]protorecord.Built[model_evaluation_pb.Progress_EvaluatingKeyView], 0, len(evaluatingKeys))
-		for i, ks := range evaluatingKeys {
-			key, err := ks.keyMessageFetcher.getAny(ctx, rc)
+		for _, ek := range evaluatingKeys {
+			key, err := ek.keyState.keyMessageFetcher.getAny(ctx, rc)
 			if err != nil {
 				return nil, err
 			}
 
 			evaluatingKey := (&model_evaluation_pb.Progress_EvaluatingKeyBuilder{}).
 				SetKey(model_core.EmbedTopLevelAny(patcher, rc.objectManager, key).Build()).
-				SetFirstEvaluationStart(wellknown.NewTimestampBuilderFromTime(ks.firstEvaluationStart).Build()).
-				SetCurrentEvaluationStart(wellknown.NewTimestampBuilderFromTime(ks.currentEvaluationStart).Build()).
-				SetRestarts(ks.restarts)
-			if progress := evaluatingKeysProgress[i]; progress != nil {
-				evaluatingKey.SetProgress(progress)
+				SetFirstEvaluationStart(wellknown.NewTimestampBuilderFromTime(ek.firstEvaluationStart).Build()).
+				SetCurrentEvaluationStart(wellknown.NewTimestampBuilderFromTime(ek.currentEvaluationStart).Build()).
+				SetRestarts(ek.restarts)
+			if ek.progress != nil {
+				evaluatingKey.SetProgress(ek.progress)
 			}
 			oldestEvaluatingKeys = append(oldestEvaluatingKeys, evaluatingKey.Build())
 		}
 		return (&model_evaluation_pb.ProgressBuilder{}).
 			SetOldestEvaluatingKeys(protorecord.BuildRepeatedMessage(oldestEvaluatingKeys...)).
-			SetBlockedKeysCount(rc.blockedKeys.count).
-			SetEvaluatableKeysCount(rc.evaluatableKeysCount).
-			SetEvaluatedKeysCount(rc.evaluatedKeys.count).
-			SetUploadingKeysCount(rc.uploadingKeys.count + uint64(rc.heldKeysCount.Load())).
-			SetRestartedKeysCount(rc.restartedKeysCount).
-			SetCompletedKeysCount(rc.completedKeys.count), nil
+			SetBlockedKeysCount(blockedKeysCount).
+			SetEvaluatableKeysCount(evaluatableKeysCount).
+			SetEvaluatedKeysCount(evaluatedKeysCount).
+			SetUploadingKeysCount(uploadingKeysCount).
+			SetRestartedKeysCount(restartedKeysCount).
+			SetCompletedKeysCount(completedKeysCount), nil
 	})
 }
 
