@@ -6,11 +6,12 @@ What was read:
 
 - `docs/proto-fanout.md` at `7815fc5` (this branch's base), in full.
 - `fanout-design.md`, `f6-design.md`, `frontier-set-recommendation.md`, `perf-int.md` on `claude/refgraph-tools` (`68265ea`).
+- `docs/storage-exposure-review.md` on `sstriker/20261212-storage-exposure-review`, used as an additional criterion (§2.5).
 - The code of `sstriker/20261211-proto-fanout` (`7815fc5`) and of the reviewed frontier branch `sstriker/20261211-frontier` (`74dda188`, commits `0165fe8` and `74dda18`): `pkg/model/evaluation/frontier.go`, `frontier_deep.go`, `fanout.go`, the upload path of `recursive_computer.go`, `pkg/model/analysis/frontier.go`, `cache.pr`, and the lease code under `pkg/storage/tag` and `pkg/storage/object/local`.
 
 Nothing was built or run. Each claim is marked **C** (confirmed by reading the code or a measurement in the documents above) or **E** (my estimate or argument). Every E that the plan depends on has a check in §5 or §6.
 
-The pushed copy of `perf-int.md` ends at §6. I could not read §7(d). §6 states what I assume it is.
+The pushed copy of `perf-int.md` ends at §6. The coordinating session supplied the configuration and the numbers of §7(d); they are in §6.
 
 ## 1. Decisions
 
@@ -26,6 +27,8 @@ The pushed copy of `perf-int.md` ends at §6. I could not read §7(d). §6 state
 | D8 | **A builder-local memo of units per build** makes repeated lookups of the same units by task runs on one builder cheap. It is soft state, never stored, and has no effect on stored entries. It is required if the measurement in step 8 of the plan exceeds its bound. |
 | D9 | **Stage 4 stays as planned** (F3 and route affinity for keys that are not units), with D8 added to it. |
 | D10 | **The benchmark gate of §6** must pass before the change is merged into the integration tree. |
+| D11 | **Storage exposure is a criterion.** D1, D2 and D6 are the storage review's FO-1, FO-2 and FO-3. Its FO-4 to FO-7 are binding on this plan and on stage 4: the route hash never leaves a builder in plaintext, tasks carry no `stable_fingerprint`, a random nonce for tasks is optional and off by default, and the dump directory stays a test aid. |
+| D12 | **Cut lists stay under the `DEEP_CUT` tag in this plan.** Moving them into `Initial` (the storage review's FR-1, F6 §4.7) is not included; §2.5 says why. |
 
 ## 2. Rationale
 
@@ -128,6 +131,26 @@ The 3.17 million key states against 201,584 remain stage 4's job. A changes the 
 
 If D8 is not enough, the next step is to let the task runs of one builder share one RecursiveComputer (fanout-design §4.4, "soft state"). That also removes the repeated key states of keys that are not units.
 
+### 2.5 Storage exposure, and cut lists in `Initial`
+
+**Exposure.** The storage review rates two fan-out items as real exposure at rest. This plan handles both:
+
+| storage review | here | effect |
+|---|---|---|
+| Item 6, whole-input entries per unit: one tag per visited unit per input state | D1 | Removed. |
+| Item 7, cut summaries | D2 | Removed. |
+| Item 5, lease-coverage lists: the dependency structure between frontier keys and subgraph sizes | D6 | Reduced to what FO-2 asks for: the header of a deep entry holds its graphlet entry, its cut list, its next finer entry, entries of frontier keys, and B-tree children. The length of the list no longer shows how many keys lie between a key and its cut, only how many units are nearest below it. What remains (which unit entries lie below which) is the part the storage review calls inherent to leases. |
+| FO-3, nesting bounded by height alone | D6 | The guard compares object heights and nothing else. |
+| FO-4, FO-5, FO-6, FO-7 | D11 | No code in this plan sends a route hash or a fingerprint to the scheduler. Test P12 pins that for the remote runner, so that stage 4's route affinity cannot add it unnoticed. |
+
+FO-2 is conditional on a lease argument: that entries of keys that are not units stay alive through the graphlets that nest them. That argument holds only for keys that are nested. Hoisted keys that are not units have their own entries, and D6 does not keep them alive. §2.2 states the price, and open question 2 asks whether it is accepted. D6 is therefore FO-2 with its condition answered "partly", not a proof that nothing is lost.
+
+**Cut lists in `Initial` (FR-1).** Not in this plan, for three reasons:
+
+- **It conflicts with D6.** D6 stops the cascade after expiry at the first unit whose deep entry hits. That works because a unit's deep lookup needs only content objects: the cut list under `DEEP_CUT` and the entry. A cut list inside `Initial` lives in an object that is merged and rewritten, so a deep entry above cannot refer to it under the content-only rule, and a reference to one version would not protect the next. A skipped unit whose initial entry expired would then have no cut list, and would miss and be recomputed, with everything above it. FR-1 needs either a way for storage to renew tags (open question 2) or acceptance of that cascade.
+- **The gain is smaller than "one resolve per deep lookup"** for every tier but the top (E, from reading `deepLookingUpValueState.evaluate`). A deep hit resolves the cut list and the entry today. With FR-1 it resolves the initial entry and the entry: two resolves either way. What FR-1 saves is the 28,838 `NotFound` resolves of a cold build (C: perf-int §5.1), one resolve on each deep miss that falls through to the initial lookup (seven in the recorded edit), and three resolves for a top-tier key, which has several stop sets.
+- **It changes the merge logic of `Initial`,** which F1 and F3 also changed on the integration tree. It belongs on the frontier branch with its own measurement, after open question 2 is decided.
+
 ## 3. What stays as it is
 
 - Stages 0 and 1 (statistics, depth-first admission, stubs, compact key messages, interned type names).
@@ -193,6 +216,8 @@ All in `pkg/model/evaluation`, on the harness of `recursive_computer_fanout_iden
 | P9 | `TestDeepEntryCoverage`, replacing the lease check of proto-fanout §1: after a no-op build, delete every object that is not reachable from a tag the build resolved or wrote. Then (a) an edit that changes one low unit recomputes exactly the changed keys, and the units whose deep entries all miss together with the keys between them and the nearest units below; no unit whose deep entry hits is recomputed. (b) Negative control, committed this time: with the references of D6 item 4 left out, more units are recomputed. | D6 keeps alive what it claims to, and the test states what it does not. |
 | P10 | `TestFanOutDelegatedLookup`: (a) a delegated unit with a stale list of cut keys that names a key it no longer depends on; (b) a delegated unit without variable dependencies; (c) a delegated unit whose cut cannot be computed; (d) a source-tier unit under `force`. Each build completes with the tags of the single builder, and (d) creates no task for the source unit. | A and D5 do not depend on any entry existing. |
 | P11 | The frontier branch's `TestRecursiveComputerCacheDeepEntriesStoredTags` passes unchanged. | The merge kept the review's fix. |
+| P12 | `TestFanOutSchedulerVisibleData` (storage review FO-4, FO-5): the parts of a task action that the scheduler can read (platform public key, client certificate chain, nonce, additional data) are equal for two batches that differ only in their keys, and `stable_fingerprint` is empty. | No value derived from a key reaches the scheduler. |
+| P13 | `TestDeepEntryHeaderShape` (storage review "FO-2 (shape)"): for every stored deep entry, the outgoing references are its graphlet entry, its cut list, its next finer entry, deep entries and cut lists of frontier keys, and B-tree children. No initial entry and no entry of a key that is not a unit. | The header exposes no more than D6 says. |
 
 Also: `bazel test //...` passes; `//pkg/model/evaluation:evaluation_test` passes 10 runs in a row and 3 runs under the race detector; `reformat` leaves no diff.
 
@@ -204,7 +229,7 @@ Also: `bazel test //...` passes; `//pkg/model/evaluation:evaluation_test` passes
 
 | variant | what |
 |---|---|
-| **control** | The integration tree as benchmarked in perf-int §7(d). I assume this is `sstriker/20261211_perf_int` with `BONANZA_PROTO_FRONTIER=nowholeinput`, fan-out off, and `BONANZA_PROTO_C3=boundary BONANZA_PROTO_F3=1`. If §7(d) is a different configuration, use that one. |
+| **control** | The configuration of perf-int §7(d): the integration tree with `BONANZA_PROTO_FRONTIER=nowholeinput`, fan-out off, and `BONANZA_PROTO_C3=boundary BONANZA_PROTO_F3=1`. Build it from the integration tree's head on the day of the run (`7cc5752e` at the time of writing; §7(d) was measured at `48854ed7`). |
 | **off** | The candidate (step 10's branch), fan-out unset, same C3 and F3 settings. |
 | **collapsed** | The candidate with `BONANZA_PROTO_FANOUT=collapsed` and neither escalation variable set. |
 
@@ -224,7 +249,17 @@ Three runs per variant. Use the median for times and CPU. Counts must hold in ev
 **Additional thresholds:**
 
 - *Collapsed against off:* resolves and tag writes equal on every step. Builder CPU within 3% + 1 CPU-s.
-- *Against perf-int §5.1, "integration, all enabled"* (cold 401 s and 231 / 203 / 229 CPU-s; edit 1 at 5 s and 23,995 resolves; edit 2 at 2 s with 582 resolves on the critical path; no-op at 1 resolve): the candidate's counts are within 1% of these plus the two resolves and two writes that D4 adds per `TargetCompletion` on a cold build. Times and CPU are within 10% + 1 s, if the machine is the one of perf-int. This check exists because the control still writes the covered lists that D6 removes: it guards against a control that is itself slower than the tree before fan-out.
+- *Against the recorded numbers of perf-int §7(d)* (one run each, on a machine about 23% slower than that of §5):
+
+  | step | wall | CPU-s builder / frontend / shards | resolves | tag writes | actions |
+  |---|---|---|---|---|---|
+  | cold | 548 s | 355 / 310 / 353 | 432,879 | 471,112 | 2,016 |
+  | edit 1 | 9 s | 11 / 8 / 9 | 23,994 | 412 | 2 |
+  | edit 2 | 4 s | 8 / 4 / 5 | 23,991 | 411 | 2 |
+  | no-op | 1 s | – | 1 | 0 | 0 |
+
+  The candidate's counts are within 1% of these, plus the two resolves and two writes that D4 adds per `TargetCompletion` on a cold build. On the same machine, its times and CPU are at most these values × 1.05 + 1.
+- *Against perf-int §5.1, "integration, all enabled"*, which predates fan-out (cold 401 s and 231 / 203 / 229 CPU-s): on the machine of §7(d), cold wall time and CPU of each process are at most the §5.1 value × 1.23 × 1.10. This check exists because the control still writes the covered lists that D6 removes. It guards against a control that is itself slower than the tree before fan-out.
 - *Against the fan-out branch's default* (whole-input entries on), recorded, not gated: each edit shows 18,258 fewer resolves and 18,258 fewer tag writes, and a cold build 43,504 fewer of each.
 - *Cold builder profile:* `uploadDeepEntries` in total is at most 5% of builder CPU (44% at the head, C: §8.2).
 - *Deep entries on bb-storage:* the uncovered counter is 0, and the largest height of a written deep entry is at most 192.
@@ -242,7 +277,7 @@ A failed threshold blocks the merge. It is not a reason to change a threshold.
 
 ## 7. Open questions
 
-1. **perf-int §7(d)** is not in the pushed copy of `perf-int.md`. Is the control of §6 the configuration it describes?
+1. *(Answered by the coordinating session: the control of §6 is the configuration of perf-int §7(d).)* Remaining: should `Initial` hold the cut lists (FR-1)? It conflicts with D6 unless question 2 is answered with a way to renew tags (§2.5).
 2. **Lease coverage is narrower than F6 §4.4** (D6): initial entries and lookup chains of skipped keys are not kept alive, because they are not functions of content and a reference to one version does not protect the next. The cost is recomputing a unit and the keys down to the nearest units below it, after expiry, when all of its deep entries miss. Is that acceptable, or should storage get a way to renew a set of tags (F6's question 2 to the maintainer)?
 3. **Graphs with chains of same-tier units beyond the guard** get partial coverage. A design with log height and exact coverage costs as much as flat lists. Is partial coverage acceptable for such graphs, or should entries flatten a bounded window of levels, which divides the height by the window at a cost that grows with it?
 4. **Memory of high tasks and of the coordinator.** They hold a stub per unit that an edit walk visits below them. At 10^7 keys and above this needs stage 1's stubs at the designed size, and narrowing evaluated locally (F6 §4.6), which removes most source keys. Should the root be delegated to an evaluator, so that the coordinator holds only the table?
