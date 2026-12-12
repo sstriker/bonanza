@@ -108,6 +108,15 @@ func (s *resolverServer) ResolveTags(stream grpc.BidiStreamingServer[tag_pb.Reso
 			}
 			return operations, nil
 		},
+		func(operation *tag_pb.ResolveTagsRequest_Operation) (time.Duration, bool) {
+			if timeout := operation.GetTimeout(); timeout != nil {
+				// An invalid timeout is clamped by
+				// AsDuration(). A negative one causes
+				// the operation to fail immediately.
+				return timeout.AsDuration(), true
+			}
+			return 0, false
+		},
 		func(ctx context.Context, operation *tag_pb.ResolveTagsRequest_Operation) *tag_pb.ResolveTagsResponse_Result {
 			response, err := s.resolveTag(ctx, operation.GetNamespace(), operation.GetKey(), operation.GetMinimumTimestamp())
 			if err != nil {

@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 type updateTagsTransport struct {
@@ -55,6 +56,9 @@ func NewStreamingUpdater(client tag_pb.UpdaterClient, leaseValidationContextSour
 				return updateTagsTransport{stream: stream}, nil
 			},
 			func(operation *tag_pb.UpdateTagsRequest_Operation, id uint64) { operation.SetId(id) },
+			func(operation *tag_pb.UpdateTagsRequest_Operation, timeout *durationpb.Duration) {
+				operation.SetTimeout(timeout)
+			},
 			func(result *tag_pb.UpdateTagsResponse_Result) uint64 { return result.GetId() },
 		),
 		leaseValidationContextSource: leaseValidationContextSource,

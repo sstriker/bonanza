@@ -3,6 +3,7 @@ edition = "2024";
 package bonanza.storage.tag;
 
 import "bonanza.build/pkg/proto/storage/object/object.proto";
+import "google/protobuf/duration.proto";
 import "google/protobuf/empty.proto";
 import "google/protobuf/timestamp.proto";
 import "google/rpc/status.proto";
@@ -226,6 +227,13 @@ message ResolveTagsRequest {
 
     // See ResolveTagRequest.minimum_timestamp.
     google.protobuf.Timestamp minimum_timestamp = 4;
+
+    // If set, the amount of time the client is willing to wait for
+    // the result of this operation. As the stream outlives individual
+    // operations, the deadline of the stream can't be used for this
+    // purpose. The server stops processing the operation once this
+    // amount of time has passed, freeing the worker it occupies.
+    google.protobuf.Duration timeout = 5;
   }
 
   // Information needed by storage shards to check the leases of the
@@ -279,6 +287,9 @@ message UpdateTagsRequest {
 
     // The lease of the object referenced by the tag.
     bytes lease = 5;
+
+    // See ResolveTagsRequest.Operation.timeout.
+    google.protobuf.Duration timeout = 6;
   }
 
   // Information needed by storage shards to detect that leases are

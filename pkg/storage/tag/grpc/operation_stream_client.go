@@ -5,6 +5,7 @@ import (
 	"io"
 	"runtime"
 	"sync"
+	"time"
 
 	object_pb "bonanza.build/pkg/proto/storage/object"
 
@@ -13,6 +14,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 var (
@@ -60,25 +62,40 @@ type operationStreamTransport[TOperation, TResult any] interface {
 //     single message.
 //
 //   - Every caller waits for the result of its own operation only.
+//     As the stream is shared, the deadline of the caller is sent
+//     along with the operation as a timeout, allowing the server to
+//     stop processing it once the caller is no longer waiting.
 //
 //   - If the stream fails, all pending operations fail, and a new
 //     stream is created for subsequent operations.
 type operationStreamClient[TOperation, TResult any] struct {
 	open        func(ctx context.Context) (operationStreamTransport[TOperation, TResult], error)
 	setID       func(TOperation, uint64)
+	setTimeout  func(TOperation, *durationpb.Duration)
 	getResultID func(TResult) uint64
 
 	operationsSent prometheus.Counter
 	messagesSent   prometheus.Counter
 
-	lock   sync.Mutex
-	stream *operationStream[TOperation, TResult]
+	lock    sync.Mutex
+	stream  *operationStream[TOperation, TResult]
+	opening *operationStreamOpening
+}
+
+// operationStreamOpening is the state of a stream that is being
+// created. Streams are created in the background, so that callers can
+// stop waiting for it when their context is done, and so that the
+// client's lock is not held while doing so.
+type operationStreamOpening struct {
+	done chan struct{}
+	err  error
 }
 
 func newOperationStreamClient[TOperation, TResult any](
 	method string,
 	open func(ctx context.Context) (operationStreamTransport[TOperation, TResult], error),
 	setID func(TOperation, uint64),
+	setTimeout func(TOperation, *durationpb.Duration),
 	getResultID func(TResult) uint64,
 ) *operationStreamClient[TOperation, TResult] {
 	operationStreamClientPrometheusMetrics.Do(func() {
@@ -88,6 +105,7 @@ func newOperationStreamClient[TOperation, TResult any](
 	return &operationStreamClient[TOperation, TResult]{
 		open:        open,
 		setID:       setID,
+		setTimeout:  setTimeout,
 		getResultID: getResultID,
 
 		operationsSent: operationStreamClientOperationsSent.WithLabelValues(method),
@@ -133,28 +151,36 @@ func (c *operationStreamClient[TOperation, TResult]) perform(ctx context.Context
 		leaseValidationContext: leaseValidationContext,
 		done:                   make(chan struct{}),
 	}
+	if deadline, ok := ctx.Deadline(); ok {
+		// The timeout is computed before the operation is
+		// queued, so the server may give up slightly later than
+		// the caller. That is harmless, as the caller stops
+		// waiting at its own deadline.
+		c.setTimeout(operation, durationpb.New(time.Until(deadline)))
+	}
 
 	c.lock.Lock()
-	s := c.stream
-	if s == nil {
-		// Use a context that is independent of the caller, as
-		// the stream is shared by all operations.
-		streamCtx, cancel := context.WithCancel(context.Background())
-		transport, err := c.open(streamCtx)
-		if err != nil {
-			c.lock.Unlock()
-			cancel()
-			return badResult, err
+	for c.stream == nil {
+		opening := c.opening
+		if opening == nil {
+			opening = &operationStreamOpening{done: make(chan struct{})}
+			c.opening = opening
+			go c.openStream(opening)
 		}
-		s = &operationStream[TOperation, TResult]{
-			client:    c,
-			transport: transport,
-			cancel:    cancel,
-			pending:   map[uint64]*pendingOperation[TOperation, TResult]{},
+		c.lock.Unlock()
+		select {
+		case <-opening.done:
+		case <-ctx.Done():
+			return badResult, util.StatusFromContext(ctx)
 		}
-		c.stream = s
-		go s.receiveResults()
+		if opening.err != nil {
+			return badResult, opening.err
+		}
+		// The stream may already have failed in the meantime,
+		// in which case another one is created.
+		c.lock.Lock()
 	}
+	s := c.stream
 
 	// Results are matched with operations by identifier.
 	p.id = s.nextID
@@ -176,6 +202,33 @@ func (c *operationStreamClient[TOperation, TResult]) perform(ctx context.Context
 		// as operations are idempotent.
 		return badResult, util.StatusFromContext(ctx)
 	}
+}
+
+// openStream creates a new stream in the background. Upon success, the
+// stream is used by subsequent operations.
+func (c *operationStreamClient[TOperation, TResult]) openStream(opening *operationStreamOpening) {
+	// Use a context that is independent of the caller, as the
+	// stream is shared by all operations.
+	streamCtx, cancel := context.WithCancel(context.Background())
+	transport, err := c.open(streamCtx)
+
+	c.lock.Lock()
+	c.opening = nil
+	if err == nil {
+		s := &operationStream[TOperation, TResult]{
+			client:    c,
+			transport: transport,
+			cancel:    cancel,
+			pending:   map[uint64]*pendingOperation[TOperation, TResult]{},
+		}
+		c.stream = s
+		go s.receiveResults()
+	} else {
+		cancel()
+		opening.err = err
+	}
+	c.lock.Unlock()
+	close(opening.done)
 }
 
 // sendQueued sends messages containing queued operations, until the
