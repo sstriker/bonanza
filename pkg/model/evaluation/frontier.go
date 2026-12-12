@@ -33,12 +33,23 @@ type Frontier struct {
 	keyTypes map[string]int
 	hash     [sha256.Size]byte
 
-	// For every tier, the stop set of the deep entries of keys in
-	// that tier, or nil if keys in that tier have no deep entries.
+	// For every tier, the stop sets of the deep entries of keys in
+	// that tier, ordered from coarse to fine, or nil if keys in
+	// that tier have no deep entries.
 	tierStopSets [][]*StopSet
 	// Stop sets of the deep entries of requested keys, ordered
 	// from coarse to fine.
 	requestedKeyStopSets []*StopSet
+
+	// PROTOTYPE: the empty stop set, whose cut consists of the
+	// overridden keys. A deep entry for it is a whole-input entry
+	// (fanout-design.md §3.2).
+	wholeInputStopSet *StopSet
+	// PROTOTYPE: whether every key in the frontier has a
+	// whole-input entry, and outcomes stop at keys in the
+	// frontier. Keys in the frontier are then the units of
+	// fan-out.
+	wholeInputEntries bool
 }
 
 // FrontierTier describes a tier of a Frontier: a group of key types
@@ -72,7 +83,7 @@ func (s *StopSet) isEmpty() bool {
 
 // containsTier returns whether keys of a given tier are part of the
 // stop set.
-func (s *StopSet) containsTier(tier int) bool {
+func (s *StopSet) containsTier(tier int8) bool {
 	return tier >= 0 && s.tiers&(1<<tier) != 0
 }
 
@@ -117,6 +128,7 @@ func NewFrontier(tiers []FrontierTier, requestedKeyStopSets [][]string) *Frontie
 	}
 	copy(f.hash[:], hasher.Sum(nil))
 
+	f.wholeInputStopSet = f.newStopSet(nil)
 	f.tierStopSets = make([][]*StopSet, len(tiers))
 	for i, tier := range tiers {
 		if tier.DeepStopSet != nil {
@@ -124,9 +136,37 @@ func NewFrontier(tiers []FrontierTier, requestedKeyStopSets [][]string) *Frontie
 		}
 	}
 	for _, stopSet := range requestedKeyStopSets {
-		f.requestedKeyStopSets = append(f.requestedKeyStopSets, f.newStopSet(stopSet))
+		if len(stopSet) == 0 {
+			f.requestedKeyStopSets = append(f.requestedKeyStopSets, f.wholeInputStopSet)
+		} else {
+			f.requestedKeyStopSets = append(f.requestedKeyStopSets, f.newStopSet(stopSet))
+		}
 	}
 	return f
+}
+
+// WithWholeInputEntries gives every key in the frontier a whole-input
+// entry: a deep entry whose cut consists of the overridden keys, so
+// that a key that was evaluated with the same inputs before can be
+// obtained with a single lookup. It also causes outcomes of builds to
+// stop at keys in the frontier. This makes keys in the frontier the
+// units of fan-out (fanout-design.md §3.2, items 2 and 4).
+//
+// Whole-input entries are written for every key in the frontier,
+// regardless of whether the key was evaluated by another builder, so
+// that what is stored does not depend on scheduling.
+func (f *Frontier) WithWholeInputEntries() *Frontier {
+	f.wholeInputEntries = true
+	for i := range f.tierStopSets {
+		f.tierStopSets[i] = append([]*StopSet{f.wholeInputStopSet}, f.tierStopSets[i]...)
+	}
+	return f
+}
+
+// hasWholeInputEntries returns whether keys in the frontier have
+// whole-input entries, making them units of fan-out.
+func (f *Frontier) hasWholeInputEntries() bool {
+	return f != nil && f.wholeInputEntries
 }
 
 func (f *Frontier) newStopSet(tierNames []string) *StopSet {
@@ -180,12 +220,12 @@ func (f *Frontier) GetNeverNestedKeyTypesHash() []byte {
 
 // getTier returns the tier of a key type, or -1 if keys of the type
 // are not part of the frontier.
-func (f *Frontier) getTier(keyTypeName string) int {
+func (f *Frontier) getTier(keyTypeName string) int8 {
 	if f == nil {
 		return -1
 	}
 	if tier, ok := f.keyTypes[keyTypeName]; ok {
-		return tier
+		return int8(tier)
 	}
 	return -1
 }
@@ -207,26 +247,20 @@ func (rc *RecursiveComputer[TReference, TMetadata]) SetFrontier(frontier *Fronti
 // frontierKeyState contains the properties of a key that pertain to
 // the frontier.
 type frontierKeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	// Deep entries of the key, per stop set, that have been
+	// written or obtained through a hit. These are used to compute
+	// cuts of parents more efficiently, and to let deep entries of
+	// parents refer to them. Protected by the RecursiveComputer's
+	// lock.
+	deepEntries map[*StopSet]deepEntry[TReference, TMetadata]
+
 	// The tier of the key's type, or -1 if the key's type is not
 	// part of the frontier.
-	tier int
+	tier int8
 
 	// Whether the key is requested, meaning that it has the deep
 	// entries of requested keys.
 	isRequested bool
-
-	// Cuts of the key, per stop set, that have been computed while
-	// writing deep entries. These are used to compute cuts of
-	// parents more efficiently. Protected by the
-	// RecursiveComputer's lock.
-	cuts map[*StopSet][]*KeyState[TReference, TMetadata]
-
-	// Lists of keys in the cut of the key, per stop set, that were
-	// read from storage while looking up deep entries. If the cut
-	// computed while writing deep entries is identical, the list
-	// does not need to be written. Protected by the
-	// RecursiveComputer's lock.
-	cutsRead map[*StopSet][]*KeyState[TReference, TMetadata]
 }
 
 // isNeverNested returns whether the key's type is part of the

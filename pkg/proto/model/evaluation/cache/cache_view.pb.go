@@ -1016,6 +1016,10 @@ func (LookupResult_HitDeepView) validate(r protorecord.Region, maximumDepth, lin
 			if err := protorecord.ValidateMessageField[core.DecodableReferenceView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.evaluation.cache.LookupResult.HitDeep", "graphlet_lookup_result_reference", err)
 			}
+		case 2:
+			if err := protorecord.ValidateMessageField[list.ListView[btree.NodeView[core.DecodableReferenceView, wellknown.EmptyView]]](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.cache.LookupResult.HitDeep", "covered_lookup_results", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -1030,6 +1034,11 @@ func (LookupResult_HitDeepView) validate(r protorecord.Region, maximumDepth, lin
 // GetGraphletLookupResultReference returns the value of field graphlet_lookup_result_reference.
 func (v LookupResult_HitDeepView) GetGraphletLookupResultReference() core.DecodableReferenceView {
 	return core.DecodableReferenceView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// GetCoveredLookupResults returns the value of field covered_lookup_results.
+func (v LookupResult_HitDeepView) GetCoveredLookupResults() list.ListView[btree.NodeView[core.DecodableReferenceView, wellknown.EmptyView]] {
+	return list.ListView[btree.NodeView[core.DecodableReferenceView, wellknown.EmptyView]]{Message: protorecord.GetRecordMessage(v.Message, 2)}
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -1048,11 +1057,19 @@ func (v LookupResult_HitDeepView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v LookupResult_HitDeepView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0xc, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
+		case 2:
+			return list.ListView[btree.NodeView[core.DecodableReferenceView, wellknown.EmptyView]]{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
 }
+
+// LookupResultReferencesView is an alias of bonanza.model.core.btree.Node<bonanza.model.core.DecodableReference,google.protobuf.Empty>.
+type LookupResultReferencesView = btree.NodeView[core.DecodableReferenceView, wellknown.EmptyView]
+
+// LookupResultReferences_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.core.DecodableReference,google.protobuf.Empty>.Parent.
+type LookupResultReferences_ParentView = btree.Node_ParentView[core.DecodableReferenceView, wellknown.EmptyView]

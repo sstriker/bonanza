@@ -45,8 +45,18 @@ type cacheTestStorage struct {
 	objects map[object.LocalReference]*object.Contents
 	tags    map[[sha256.Size]byte]object.LocalReference
 
-	// The number of tags that were resolved successfully.
+	// The number of tags that were resolved, and the number of
+	// those that were resolved successfully.
+	tagResolves      int
 	tagResolvesFound int
+	// The number of tags that were updated.
+	tagUpdates int
+	// Tags that were resolved successfully since the last call to
+	// collectGarbage().
+	resolvedTags map[[sha256.Size]byte]struct{}
+	// Tags that were updated since the last call to
+	// collectGarbage().
+	updatedTags map[[sha256.Size]byte]struct{}
 
 	// If set, values of tags that are served as if they were held
 	// by a tag resolver that caches results. They may differ from
@@ -94,6 +104,7 @@ func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.Loca
 func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]byte) (object.LocalReference, error) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
+	s.tagResolves++
 	if cacheControl := tag.CacheControlFromContext(ctx); cacheControl != nil && s.cachedTags != nil {
 		if cacheControl.Bypass {
 			delete(s.cachedTags, keyHash)
@@ -107,12 +118,62 @@ func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]
 		return object.LocalReference{}, status.Error(codes.NotFound, "Tag not found")
 	}
 	s.tagResolvesFound++
+	if s.resolvedTags == nil {
+		s.resolvedTags = map[[sha256.Size]byte]struct{}{}
+	}
+	s.resolvedTags[keyHash] = struct{}{}
 	return reference, nil
+}
+
+// collectGarbage simulates the expiration of leases. Objects are
+// removed, unless they can be reached from a tag that was resolved or
+// updated since the previous call. Tags are kept, but may refer to
+// objects that no longer exist. The number of objects removed is
+// returned.
+func (s *cacheTestStorage) collectGarbage() int {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	reachable := map[object.LocalReference]struct{}{}
+	var pending []object.LocalReference
+	for keyHash := range s.resolvedTags {
+		pending = append(pending, s.tags[keyHash])
+	}
+	for keyHash := range s.updatedTags {
+		pending = append(pending, s.tags[keyHash])
+	}
+	for len(pending) > 0 {
+		reference := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if _, ok := reachable[reference]; ok {
+			continue
+		}
+		reachable[reference] = struct{}{}
+		if contents, ok := s.objects[reference]; ok {
+			for i := 0; i < reference.GetDegree(); i++ {
+				pending = append(pending, contents.GetOutgoingReference(i))
+			}
+		}
+	}
+	removed := 0
+	for reference := range s.objects {
+		if _, ok := reachable[reference]; !ok {
+			delete(s.objects, reference)
+			removed++
+		}
+	}
+	s.resolvedTags = nil
+	s.updatedTags = nil
+	return removed
 }
 
 func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) error {
 	s.lock.Lock()
 	s.tags[keyHash] = reference
+	s.tagUpdates++
+	if s.updatedTags == nil {
+		s.updatedTags = map[[sha256.Size]byte]struct{}{}
+	}
+	s.updatedTags[keyHash] = struct{}{}
 	s.lock.Unlock()
 	return nil
 }
@@ -143,6 +204,8 @@ type cacheTestComputer struct {
 
 	lock        sync.Mutex
 	evaluations map[uint32]int
+	// The number of evaluations of each key that yielded a value.
+	completions map[uint32]int
 	rootValue   uint32
 }
 
@@ -191,6 +254,14 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 	v, ok := c.functions[n](func(dependency uint32) (uint32, bool) {
 		return c.getValue(e, dependency)
 	})
+	if ok {
+		c.lock.Lock()
+		if c.completions == nil {
+			c.completions = map[uint32]int{}
+		}
+		c.completions[n]++
+		c.lock.Unlock()
+	}
 	if !ok {
 		return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, model_evaluation.ErrMissingDependency
 	}
@@ -241,6 +312,14 @@ type cacheTestHarness struct {
 	// If set, called by build() after evaluation completes and
 	// before results are uploaded.
 	inspect func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
+	// If set, whether keys are queued last in, first out.
+	depthFirstAdmission *bool
+
+	// If set, the router of units of fan-out.
+	fanOutRouter model_evaluation.FanOutRouter
+
+	// If set, called by build() after results are uploaded.
+	afterUpload func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
 }
 
 const cacheTestIndirectionMaximumAge = time.Hour
@@ -373,11 +452,68 @@ func (h *cacheTestHarness) build(
 	overrides map[uint32]uint32,
 	root uint32,
 ) (uint32, map[uint32]int) {
+	b := h.startBuild(t, functions, overrides, root)
+	require.NoError(t, b.evaluate(ctx))
+	return b.finish(ctx, t)
+}
+
+// cacheTestBuild is a build that is in progress.
+type cacheTestBuild struct {
+	harness           *cacheTestHarness
+	computer          *cacheTestComputer
+	queues            model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata]
+	recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]
+	probeKeyState     *model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]
+}
+
+// startBuild creates the RecursiveComputer of a build, without
+// evaluating any keys.
+func (h *cacheTestHarness) startBuild(
+	t *testing.T,
+	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
+	overrides map[uint32]uint32,
+	root uint32,
+) *cacheTestBuild {
 	computer := &cacheTestComputer{
 		functions:   functions,
 		root:        root,
 		evaluations: map[uint32]int{},
 	}
+	recursiveComputer, queues := h.newRecursiveComputer(t, computer, overrides)
+
+	if h.markRootRequested {
+		rootKeyState, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(root))
+		require.NoError(t, err)
+		recursiveComputer.MarkRequestedKey(rootKeyState)
+	}
+
+	h.builds++
+	probeKeyState, err := recursiveComputer.GetOrCreateKeyState(
+		util.Must(
+			marshalTestTopLevelAny(
+				model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
+					&wrapperspb.StringValue{Value: fmt.Sprintf("probe-%d", h.builds)},
+				),
+			),
+		),
+	)
+	require.NoError(t, err)
+	return &cacheTestBuild{
+		harness:           h,
+		computer:          computer,
+		queues:            queues,
+		recursiveComputer: recursiveComputer,
+		probeKeyState:     probeKeyState,
+	}
+}
+
+// newRecursiveComputer creates a RecursiveComputer that uses the
+// harness' storage and settings, and has overrides installed.
+func (h *cacheTestHarness) newRecursiveComputer(
+	t *testing.T,
+	computer model_evaluation.Computer[object.LocalReference, model_core.ReferenceMetadata],
+	overrides map[uint32]uint32,
+) (*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata]) {
 	queues := h.queues
 	if queues == nil {
 		queues = model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](4).NewQueues()
@@ -401,34 +537,33 @@ func (h *cacheTestHarness) build(
 		h.maximumHoistedDependenciesCount,
 	)
 	recursiveComputer.SetFrontier(h.frontier)
+	if h.depthFirstAdmission != nil {
+		recursiveComputer.SetDepthFirstAdmission(*h.depthFirstAdmission)
+	}
+	if h.fanOutRouter != nil {
+		recursiveComputer.SetFanOutRouter(h.fanOutRouter)
+	}
 
 	for key, value := range overrides {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))
 	}
+	return recursiveComputer, queues
+}
 
-	if h.markRootRequested {
-		rootKeyState, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(root))
-		require.NoError(t, err)
-		recursiveComputer.MarkRequestedKey(rootKeyState)
-	}
+// evaluate evaluates keys until the probe key has been evaluated, or
+// evaluation is stalled.
+func (b *cacheTestBuild) evaluate(ctx context.Context) error {
+	return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+		b.queues.ProcessAllEvaluatableKeys(dependenciesGroup, b.recursiveComputer)
+		return b.recursiveComputer.WaitForEvaluation(ctx, b.probeKeyState)
+	})
+}
 
-	h.builds++
-	probeKeyState, err := recursiveComputer.GetOrCreateKeyState(
-		util.Must(
-			marshalTestTopLevelAny(
-				model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
-					&wrapperspb.StringValue{Value: fmt.Sprintf("probe-%d", h.builds)},
-				),
-			),
-		),
-	)
-	require.NoError(t, err)
-
-	require.NoError(t, program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-		queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
-		return recursiveComputer.WaitForEvaluation(ctx, probeKeyState)
-	}))
-
+// finish uploads the results of a build into the cache. It returns the
+// value of the root key, and the number of times each key was
+// evaluated.
+func (b *cacheTestBuild) finish(ctx context.Context, t *testing.T) (uint32, map[uint32]int) {
+	h, recursiveComputer := b.harness, b.recursiveComputer
 	if h.inspect != nil {
 		h.inspect(recursiveComputer)
 	}
@@ -442,7 +577,10 @@ func (h *cacheTestHarness) build(
 			break
 		}
 	}
-	return computer.rootValue, computer.evaluations
+	if h.afterUpload != nil {
+		h.afterUpload(recursiveComputer)
+	}
+	return b.computer.rootValue, b.computer.evaluations
 }
 
 func TestRecursiveComputerCache(t *testing.T) {
