@@ -273,6 +273,13 @@ type frontierKeyState[TReference object.BasicReference, TMetadata model_core.Ref
 	// lock.
 	deepEntries map[*StopSet]deepEntry[TReference, TMetadata]
 
+	// Cuts of the key that have been computed, per stop set. Only
+	// kept for keys in the frontier, so that walks of parents that
+	// pass through the key for a stop set that does not contain its
+	// tier do not need to visit the keys below it again. Protected
+	// by the RecursiveComputer's lock.
+	computedCuts map[*StopSet]computedCut[TReference, TMetadata]
+
 	// The tier of the key's type, or -1 if the key's type is not
 	// part of the frontier.
 	tier int8

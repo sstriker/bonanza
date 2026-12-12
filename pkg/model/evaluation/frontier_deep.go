@@ -515,6 +515,14 @@ func (rc *RecursiveComputer[TReference, TMetadata]) keepsLeaseReferences() bool 
 	return false
 }
 
+// computedCut is the cut of a key in the frontier for a given stop set,
+// as computed by computeCutLocked(), together with the lookup results
+// it covers.
+type computedCut[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	cut     []cutKey[TReference, TMetadata]
+	covered []model_core.Decodable[TReference]
+}
+
 // cutOutcome is the outcome of computeCutLocked().
 type cutOutcome int
 
@@ -708,15 +716,44 @@ func (rc *RecursiveComputer[TReference, TMetadata]) computeCutLocked(ks *KeyStat
 			}
 			continue
 		}
+		if computed, ok := ksDep.computedCuts[stopSet]; ok {
+			// The cut of this key has been computed
+			// before. Walking through the key yields the
+			// same keys and lookup results, plus the
+			// lookup result of the key's own graphlet.
+			for _, ck := range computed.cut {
+				addCutKey(ck)
+			}
+			if uvs, ok := ksDep.valueState.(*variableDependenciesUploadedValueState[TReference, TMetadata]); ok {
+				covered = append(covered, uvs.hitGraphletLookupResultReference)
+			}
+			covered = append(covered, computed.covered...)
+			continue
+		}
 		hoisted, outcome := expand(ksDep, ksDep.valueState)
 		if outcome != cutComputed {
 			return nil, nil, outcome, nil
 		}
 		pending = append(pending, hoisted...)
 	}
-	return slices.SortedFunc(maps.Values(cut), func(a, b cutKey[TReference, TMetadata]) int {
+	sortedCut := slices.SortedFunc(maps.Values(cut), func(a, b cutKey[TReference, TMetadata]) int {
 		return bytes.Compare(a.keyReference.GetRawReference(), b.keyReference.GetRawReference())
-	}), covered, cutComputed, nil
+	})
+	if ks.isNeverNested() && ks.valueState == vs {
+		// Remember the cut, so that walks of parents of the
+		// key don't need to visit the keys below it again.
+		// Without this, computing the cut summaries of all
+		// keys in the frontier is quadratic in the size of
+		// the graph.
+		if ks.computedCuts == nil {
+			ks.computedCuts = map[*StopSet]computedCut[TReference, TMetadata]{}
+		}
+		ks.computedCuts[stopSet] = computedCut[TReference, TMetadata]{
+			cut:     sortedCut,
+			covered: slices.Clone(covered),
+		}
+	}
+	return sortedCut, covered, cutComputed, nil
 }
 
 // computeCut calls computeCutLocked(), waiting for keys between the
