@@ -417,3 +417,59 @@ func TestStreamingResolverDeadline(t *testing.T) {
 		t.Fatal("Deadline of the operation was not propagated to the server")
 	}
 }
+
+func TestStreamingResolverSlowStreamCreation(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	namespace := object.Namespace{ReferenceFormat: object.SHA256V1ReferenceFormat}
+	key, signedValue := newTestKeyAndValue(t, 1)
+	server := tag.NewResolverServer(&blockingResolver{
+		values:  map[tag.Key]tag.SignedValue{key: signedValue},
+		release: map[tag.Key]chan struct{}{},
+	}, nil)
+
+	// Creating the stream blocks, e.g. because the connection to the
+	// server is still being established. Callers must still respect
+	// their own deadlines, as opposed to waiting for the stream
+	// indefinitely.
+	allowStreamCreation := make(chan struct{})
+	client := NewMockResolverClient(ctrl)
+	client.EXPECT().ResolveTags(gomock.Any()).DoAndReturn(
+		func(streamCtx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[tag_pb.ResolveTagsRequest, tag_pb.ResolveTagsResponse], error) {
+			<-allowStreamCreation
+			clientStream, serverStream := newPipe[tag_pb.ResolveTagsRequest, tag_pb.ResolveTagsResponse](ctx)
+			go server.ResolveTags(serverStream)
+			return clientStream, nil
+		},
+	).Times(1)
+	resolver := tag_grpc.NewStreamingResolver(client, nil)
+
+	const callersCount = 3
+	errs := make(chan error, callersCount)
+	for range callersCount {
+		go func() {
+			operationCtx, cancelOperation := context.WithTimeout(ctx, 50*time.Millisecond)
+			defer cancelOperation()
+			_, _, err := resolver.ResolveTag(operationCtx, namespace, key, nil)
+			errs <- err
+		}()
+	}
+	for range callersCount {
+		select {
+		case err := <-errs:
+			require.Equal(t, codes.DeadlineExceeded, status.Code(err))
+		case <-time.After(10 * time.Second):
+			t.Fatal("Caller did not respect its deadline while the stream was being created")
+		}
+	}
+
+	// Once the stream has been created, it is used by subsequent
+	// operations.
+	close(allowStreamCreation)
+	resolvedValue, complete, err := resolver.ResolveTag(ctx, namespace, key, nil)
+	require.NoError(t, err)
+	require.True(t, complete)
+	require.True(t, signedValue.Equal(resolvedValue))
+}
