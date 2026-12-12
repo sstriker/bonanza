@@ -110,6 +110,10 @@ func (c *cachingClientTestBaseClient) RunAction(
 	c.executions++
 	return func(yield func(remoteexecution.ExecutionUpdate[*model_core.Decodable[object.LocalReference]]) bool) {
 		if !yield(remoteexecution.ExecutionUpdate[*model_core.Decodable[object.LocalReference]]{Stage: remoteexecution.ExecutionStageExecuting}) {
+			// Behave like remoteexecution.NewRemoteClient(),
+			// which reports cancelation once the caller
+			// stops iterating.
+			*errOut = status.Error(codes.Canceled, "Caller canceled iteration of execution updates")
 			return
 		}
 		if c.err != nil {
@@ -262,6 +266,39 @@ func TestCachingClient(t *testing.T) {
 		resultReference, _, err := run(r)
 		require.NoError(t, err)
 		require.Equal(t, &cachingClientTestResultReference, resultReference)
+		require.Equal(t, executionsBefore+1, baseClient.executions)
+	})
+
+	t.Run("EarlyBreak", func(t *testing.T) {
+		// If the caller stops iterating, the error reported by
+		// the base client should be propagated, and no result
+		// should be stored.
+		r := baseRequest
+		r.timeoutSeconds = 180
+		var resultReference *model_core.Decodable[object.LocalReference]
+		var errRun error
+		for range client.RunAction(
+			ctx,
+			r.platformPrivateKey.PublicKey(),
+			&executewithstorage.Action[object.LocalReference]{
+				Reference: r.actionReference,
+				Encoders:  newEncoders(r.compress),
+				Type:      r.actionType,
+			},
+			encryptedaction_pb.Action_AdditionalData_builder{
+				ExecutionTimeout: &durationpb.Duration{Seconds: r.timeoutSeconds},
+			}.Build(),
+			&resultReference,
+			&errRun,
+		) {
+			break
+		}
+		require.Equal(t, status.Error(codes.Canceled, "Caller canceled iteration of execution updates"), errRun)
+		executionsBefore := baseClient.executions
+
+		_, updates, err := run(r)
+		require.NoError(t, err)
+		require.Equal(t, 1, updates)
 		require.Equal(t, executionsBefore+1, baseClient.executions)
 	})
 
