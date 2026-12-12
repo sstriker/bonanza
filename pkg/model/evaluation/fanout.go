@@ -1,8 +1,11 @@
 package evaluation
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
+	"os"
 
 	model_core "bonanza.build/pkg/model/core"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
@@ -173,6 +176,10 @@ type StoredResult struct {
 	// The LookupResult containing the key's graphlet, or for keys
 	// whose values are constant, its value.
 	LookupResultReference object.LocalReference
+	// Whether the value was computed by the RecursiveComputer, as
+	// opposed to obtained from the cache. This is not part of what
+	// is stored.
+	Computed bool
 }
 
 // GetStoredResults returns what was stored for every key that has
@@ -189,12 +196,44 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetStoredResults() map[objec
 			results[keyReference] = StoredResult{
 				ValueFingerprint:      vs.dependenciesHashRecordReference,
 				LookupResultReference: vs.hitGraphletLookupResultReference.Value.GetLocalReference(),
+				Computed:              vs.computed,
 			}
 		case *noDependenciesUploadedValueState[TReference, TMetadata]:
 			results[keyReference] = StoredResult{
 				LookupResultReference: vs.hitValueLookupResultReference.Value.GetLocalReference(),
+				Computed:              vs.computed,
 			}
 		}
 	}
 	return results
+}
+
+// WriteStoredResults writes what was stored for every key to a file,
+// one key per line: the key reference, the value fingerprint (or "-"
+// for keys whose values are constant), the reference of the
+// LookupResult, and "computed" or "cached". PROTOTYPE: this is used to
+// compare builds whose evaluation was fanned out across builders
+// against builds evaluated by a single builder.
+func (rc *RecursiveComputer[TReference, TMetadata]) WriteStoredResults(path string) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	w := bufio.NewWriter(f)
+	for keyReference, result := range rc.GetStoredResults() {
+		fingerprint := "-"
+		if result.ValueFingerprint != (object.LocalReference{}) {
+			fingerprint = result.ValueFingerprint.String()
+		}
+		origin := "cached"
+		if result.Computed {
+			origin = "computed"
+		}
+		fmt.Fprintf(w, "%s %s %s %s\n", keyReference, fingerprint, result.LookupResultReference, origin)
+	}
+	if err := w.Flush(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }

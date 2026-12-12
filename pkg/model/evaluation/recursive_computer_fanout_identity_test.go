@@ -172,7 +172,7 @@ func countStoredResultMismatches(expected map[object.LocalReference]model_evalua
 		for _, results := range actual {
 			if result, ok := results[keyReference]; ok {
 				found = true
-				if result != expectedResult {
+				if result.ValueFingerprint != expectedResult.ValueFingerprint || result.LookupResultReference != expectedResult.LookupResultReference {
 					mismatch = true
 				}
 			}

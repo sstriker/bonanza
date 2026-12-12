@@ -687,12 +687,26 @@ func (rc *RecursiveComputer[TReference, TMetadata]) WaitForEvaluation(ctx contex
 // list of keys that are currently being evaluated. This message can be
 // returned to clients to display progress.
 func (rc *RecursiveComputer[TReference, TMetadata]) GetProgress(ctx context.Context) (model_core.PatchedMessage[*model_evaluation_pb.ProgressBuilder, TMetadata], error) {
+	// Copy the fields of the keys being evaluated while holding
+	// the lock, as their evaluation state is dropped once they
+	// have been uploaded.
+	type evaluatingKey struct {
+		keyState               *KeyState[TReference, TMetadata]
+		firstEvaluationStart   time.Time
+		currentEvaluationStart time.Time
+		restarts               uint32
+		progress               []byte
+	}
 	rc.lock.Lock()
-	evaluatingKeys := make([]*KeyState[TReference, TMetadata], 0, rc.evaluatingKeys.count)
-	evaluatingKeysProgress := make([][]byte, 0, rc.evaluatingKeys.count)
+	evaluatingKeys := make([]evaluatingKey, 0, rc.evaluatingKeys.count)
 	for ks := rc.evaluatingKeys.head.nextKey; ks != &rc.evaluatingKeys.head; ks = ks.nextKey {
-		evaluatingKeys = append(evaluatingKeys, ks)
-		evaluatingKeysProgress = append(evaluatingKeysProgress, ks.progress)
+		evaluatingKeys = append(evaluatingKeys, evaluatingKey{
+			keyState:               ks,
+			firstEvaluationStart:   ks.firstEvaluationStart,
+			currentEvaluationStart: ks.currentEvaluationStart,
+			restarts:               ks.restarts,
+			progress:               ks.progress,
+		})
 	}
 	rc.lock.Unlock()
 
@@ -700,19 +714,19 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetProgress(ctx context.Cont
 		// TODO: Set additional_evaluating_keys_count if we have
 		// too many keys to fit in a message.
 		oldestEvaluatingKeys := make([]protorecord.Built[model_evaluation_pb.Progress_EvaluatingKeyView], 0, len(evaluatingKeys))
-		for i, ks := range evaluatingKeys {
-			key, err := ks.keyMessage.get()
+		for _, ek := range evaluatingKeys {
+			key, err := ek.keyState.keyMessage.get()
 			if err != nil {
 				return nil, err
 			}
 
 			evaluatingKey := (&model_evaluation_pb.Progress_EvaluatingKeyBuilder{}).
 				SetKey(model_core.EmbedTopLevelAny(patcher, rc.objectManager, key).Build()).
-				SetFirstEvaluationStart(wellknown.NewTimestampBuilderFromTime(ks.firstEvaluationStart).Build()).
-				SetCurrentEvaluationStart(wellknown.NewTimestampBuilderFromTime(ks.currentEvaluationStart).Build()).
-				SetRestarts(ks.restarts)
-			if progress := evaluatingKeysProgress[i]; progress != nil {
-				evaluatingKey.SetProgress(progress)
+				SetFirstEvaluationStart(wellknown.NewTimestampBuilderFromTime(ek.firstEvaluationStart).Build()).
+				SetCurrentEvaluationStart(wellknown.NewTimestampBuilderFromTime(ek.currentEvaluationStart).Build()).
+				SetRestarts(ek.restarts)
+			if ek.progress != nil {
+				evaluatingKey.SetProgress(ek.progress)
 			}
 			oldestEvaluatingKeys = append(oldestEvaluatingKeys, evaluatingKey.Build())
 		}
@@ -2636,6 +2650,7 @@ func (vs *noDependenciesComputedValueState[TReference, TMetadata]) upload(ctx co
 	// value in memory.
 	return &noDependenciesUploadedValueState[TReference, TMetadata]{
 		hitValueLookupResultReference: model_core.CopyDecodable(rootTagKeyHash, rootLookupResultReference),
+		computed:                      true,
 	}, nil
 }
 
@@ -2719,6 +2734,7 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload
 		hoistedVariableDependencies:      vs.hoistedVariableDependencies,
 		settledVariableDependencies:      vs.settledVariableDependencies,
 		leaseReferences:                  leaseReferences,
+		computed:                         !vs.valueIsCached,
 	}, nil
 }
 
@@ -3121,6 +3137,10 @@ type noDependenciesUploadedValueState[TReference object.BasicReference, TMetadat
 	noDependenciesValueState[TReference, TMetadata]
 
 	hitValueLookupResultReference model_core.Decodable[TReference]
+
+	// PROTOTYPE: whether the value was computed by this
+	// RecursiveComputer, as opposed to obtained from the cache.
+	computed bool
 }
 
 func (vs *noDependenciesUploadedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], error) {
@@ -3169,6 +3189,10 @@ type variableDependenciesUploadedValueState[TReference object.BasicReference, TM
 	// (f6-design.md §4.4). Only gathered if deep entries are
 	// written.
 	leaseReferences []model_core.Decodable[TReference]
+
+	// PROTOTYPE: whether the value was computed by this
+	// RecursiveComputer, as opposed to obtained from the cache.
+	computed bool
 }
 
 func (vs *variableDependenciesUploadedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], error) {

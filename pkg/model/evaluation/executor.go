@@ -6,6 +6,11 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"bonanza.build/pkg/crypto"
@@ -533,6 +538,9 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 						NewRecursiveComputer: newRecursiveComputer,
 						UploadConcurrency:    int(e.uploadConcurrency),
 						AfterUpload:          objectPool.FlushTags,
+						OnCompletion: func(rc *RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata]) {
+							writeStoredResults(rc, "task")
+						},
 					}
 				}
 				coordinator = NewFanOutCoordinator(
@@ -680,6 +688,18 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			})
 		})
 
+		// PROTOTYPE: record what was stored, and what the
+		// coordinator did, so that builds can be compared.
+		if isFanOutTask {
+			writeStoredResults(recursiveComputer, "task")
+		} else {
+			writeStoredResults(recursiveComputer, "action")
+		}
+		if coordinator != nil {
+			statistics := coordinator.GetStatistics()
+			log.Printf("Fan-out coordinator: %d units, %d task runs, %d unit runs, escalated: %t", statistics.Tasks, statistics.TaskRuns, statistics.UnitRuns, escalatingRouter.IsEscalated())
+		}
+
 		// PROTOTYPE: report the units that a task needs.
 		if len(neededKeys) > 0 {
 			neededKeyBuilders := make([]protorecord.Built[model_evaluation_pb.Result_NeededKeyView], 0, len(neededKeys))
@@ -807,3 +827,18 @@ func getAnyReference(key model_core.Message[model_core_pb.AnyView, buffered.Refe
 	}
 	return model_core.ComputeTopLevelMessageReference(flattenedKey, referenceFormat)
 }
+
+// writeStoredResults writes what a RecursiveComputer stored to a new
+// file in the directory named by BONANZA_PROTO_FANOUT_DUMP_DIR, if set.
+func writeStoredResults(rc *RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata], kind string) {
+	directory := os.Getenv("BONANZA_PROTO_FANOUT_DUMP_DIR")
+	if directory == "" {
+		return
+	}
+	path := filepath.Join(directory, fmt.Sprintf("%s-%d-%d.txt", kind, os.Getpid(), storedResultsDumps.Add(1)))
+	if err := rc.WriteStoredResults(path); err != nil {
+		log.Printf("Failed to write stored results to %#v: %s", path, err)
+	}
+}
+
+var storedResultsDumps atomic.Uint64

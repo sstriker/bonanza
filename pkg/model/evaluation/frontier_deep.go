@@ -731,6 +731,9 @@ func (rc *RecursiveComputer[TReference, TMetadata]) computeCut(ctx context.Conte
 		switch outcome {
 		case cutPending:
 			if err := rc.completedKeysWait.Wait(ctx, &rc.lock); err != nil {
+				// Wait() returns without the lock held
+				// if the context is done.
+				rc.lock.Lock()
 				return nil, nil, cutUnavailable, err
 			}
 		case cutNeedsSummary:
