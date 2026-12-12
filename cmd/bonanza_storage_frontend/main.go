@@ -199,7 +199,7 @@ func createShardsForReplica(grpcClientFactory bb_grpc.ClientFactory, shards map[
 		tagResolvers = append(tagResolvers, tag_grpc.NewResolver(
 			tag_pb.NewResolverClient(grpcClient),
 			replicaWatermark.GetLeaseValidationContextSource(i),
-			/* verifySignatures = */ tag.GetPrototypeVerificationMode() == tag.PrototypeVerificationModeAll,
+			/* verifySignatures = */ tag.GetPrototypeVerificationMode().VerifySignaturesInFrontend(),
 		))
 		tagUpdaters = append(tagUpdaters, tag_grpc.NewUpdater(
 			tag_pb.NewUpdaterClient(grpcClient),

@@ -31,12 +31,13 @@ func TestBlockDeviceBackedTagRecordArray(t *testing.T) {
 	unsignedValue := tag.SignedValue{Value: value}
 
 	recordSize := tag_local.TagRecordArrayFactory.GetBlockDeviceBackedRecordSize()
+	require.Equal(t, 193, recordSize)
 	for _, verifySignaturesOnRead := range []bool{true, false} {
 		file, err := os.Create(filepath.Join(t.TempDir(), "tags"))
 		require.NoError(t, err)
-		defer file.Close()
+		t.Cleanup(func() { file.Close() })
 		require.NoError(t, file.Truncate(int64(4*recordSize)))
-		recordArray := tag_local.NewBlockDeviceBackedReferenceTagRecordArray(file, verifySignaturesOnRead)
+		recordArray := tag_local.NewTagRecordArrayFactory(verifySignaturesOnRead).NewBlockDeviceBackedRecordArray(file)
 
 		// Records that were never written must be invalid.
 		_, err = recordArray.Get(0, struct{}{})
@@ -52,12 +53,24 @@ func TestBlockDeviceBackedTagRecordArray(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, record, readRecord)
 
-		// Corruption is detected by the checksum, even if
+		// Corruption of any byte, including the lease and the
+		// hash table probing attempt that are not covered by
+		// the signature, is detected by the checksum, even if
 		// signatures are not verified.
-		_, err = file.WriteAt([]byte{0xff}, int64(recordSize)+70)
+		for offset := 0; offset < recordSize; offset++ {
+			var b [1]byte
+			_, err = file.ReadAt(b[:], int64(recordSize+offset))
+			require.NoError(t, err)
+			_, err = file.WriteAt([]byte{b[0] ^ 0x01}, int64(recordSize+offset))
+			require.NoError(t, err)
+			_, err = recordArray.Get(1, struct{}{})
+			require.Equal(t, lossymap.ErrRecordInvalidOrExpired, err, "offset %d", offset)
+			_, err = file.WriteAt(b[:], int64(recordSize+offset))
+			require.NoError(t, err)
+		}
+		readRecord, err = recordArray.Get(1, struct{}{})
 		require.NoError(t, err)
-		_, err = recordArray.Get(1, struct{}{})
-		require.Equal(t, lossymap.ErrRecordInvalidOrExpired, err)
+		require.Equal(t, record, readRecord)
 
 		// A record holding an invalid signature is only
 		// rejected if signatures are verified upon reading.
@@ -65,11 +78,12 @@ func TestBlockDeviceBackedTagRecordArray(t *testing.T) {
 		// writing.
 		record.Value.SignedValue = unsignedValue
 		require.NoError(t, recordArray.Put(2, record, struct{}{}))
-		_, err = recordArray.Get(2, struct{}{})
+		readRecord, err = recordArray.Get(2, struct{}{})
 		if verifySignaturesOnRead {
 			require.Equal(t, lossymap.ErrRecordInvalidOrExpired, err)
 		} else {
 			require.NoError(t, err)
+			require.Equal(t, record, readRecord)
 		}
 	}
 }
