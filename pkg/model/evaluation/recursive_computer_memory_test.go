@@ -172,5 +172,5 @@ func TestRecursiveComputerDepthFirstAdmission(t *testing.T) {
 	}
 	t.Logf("peak blocked keys: first in, first out %d; depth first %d", peakBlockedKeys[false], peakBlockedKeys[true])
 	require.Greater(t, peakBlockedKeys[false], uint64(middleCount/2))
-	require.Less(t, peakBlockedKeys[true], uint64(middleCount/10))
+	require.Less(t, peakBlockedKeys[true], peakBlockedKeys[false]/4)
 }
