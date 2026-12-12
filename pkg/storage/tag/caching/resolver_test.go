@@ -344,4 +344,38 @@ func TestResolver(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 2, base.getCalls())
 	})
+
+	t.Run("ZeroRefreshConcurrency", func(t *testing.T) {
+		// errgroup.Group.SetLimit(0) causes Go() to block
+		// indefinitely. Refreshing must still make progress.
+		base := &fakeResolver{results: map[tag.Key]fakeResult{
+			key1: {signedValue: value1, complete: true},
+		}}
+		resolver := caching.NewResolver[struct{}](
+			base,
+			func(ctx context.Context) (*tag_pb.GetStorageStateResponse, error) {
+				return nil, status.Error(codes.Unimplemented, "Not implemented")
+			},
+			&fakeClock{now: time.Unix(2000, 0)},
+			/* refreshInterval = */ time.Minute,
+			/* refreshConcurrency = */ 0,
+			/* maximumAge = */ 10*time.Minute,
+			/* maximumEntries = */ 100,
+		)
+		for i := 0; i < 2; i++ {
+			_, _, err := resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+			require.NoError(t, err)
+		}
+		done := make(chan struct{})
+		go func() {
+			resolver.RefreshDirtyTags(ctx)
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("RefreshDirtyTags() did not return")
+		}
+		require.Equal(t, 2, base.getCalls())
+	})
 }

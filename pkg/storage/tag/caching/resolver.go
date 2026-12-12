@@ -168,6 +168,11 @@ func NewResolver[TNamespace comparable](
 		prometheus.MustRegister(resolverBackgroundResolves)
 		prometheus.MustRegister(resolverEntriesDropped)
 	})
+	if refreshConcurrency < 1 {
+		// errgroup.Group.SetLimit(0) would cause refreshing
+		// to block indefinitely.
+		refreshConcurrency = 1
+	}
 	return &Resolver[TNamespace]{
 		base:               base,
 		getStorageState:    getStorageState,
