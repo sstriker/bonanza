@@ -40,6 +40,7 @@ func TestServeOperationStreamBoundsUnsentResults(t *testing.T) {
 				return util.StatusFromContext(ctx)
 			},
 			func(request int) ([]int, []int) { return []int{request}, nil },
+			func(operation int) (time.Duration, bool) { return 0, false },
 			func(ctx context.Context, operation int) int { return operation },
 		)
 	}()

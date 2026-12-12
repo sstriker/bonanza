@@ -5,6 +5,7 @@ import (
 	"io"
 	"runtime"
 	"sync"
+	"time"
 
 	object_pb "bonanza.build/pkg/proto/storage/object"
 
@@ -13,6 +14,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 var (
@@ -60,12 +62,16 @@ type operationStreamTransport[TOperation, TResult any] interface {
 //     single message.
 //
 //   - Every caller waits for the result of its own operation only.
+//     As the stream is shared, the deadline of the caller is sent
+//     along with the operation as a timeout, allowing the server to
+//     stop processing it once the caller is no longer waiting.
 //
 //   - If the stream fails, all pending operations fail, and a new
 //     stream is created for subsequent operations.
 type operationStreamClient[TOperation, TResult any] struct {
 	open        func(ctx context.Context) (operationStreamTransport[TOperation, TResult], error)
 	setID       func(TOperation, uint64)
+	setTimeout  func(TOperation, *durationpb.Duration)
 	getResultID func(TResult) uint64
 
 	operationsSent prometheus.Counter
@@ -79,6 +85,7 @@ func newOperationStreamClient[TOperation, TResult any](
 	method string,
 	open func(ctx context.Context) (operationStreamTransport[TOperation, TResult], error),
 	setID func(TOperation, uint64),
+	setTimeout func(TOperation, *durationpb.Duration),
 	getResultID func(TResult) uint64,
 ) *operationStreamClient[TOperation, TResult] {
 	operationStreamClientPrometheusMetrics.Do(func() {
@@ -88,6 +95,7 @@ func newOperationStreamClient[TOperation, TResult any](
 	return &operationStreamClient[TOperation, TResult]{
 		open:        open,
 		setID:       setID,
+		setTimeout:  setTimeout,
 		getResultID: getResultID,
 
 		operationsSent: operationStreamClientOperationsSent.WithLabelValues(method),
@@ -132,6 +140,13 @@ func (c *operationStreamClient[TOperation, TResult]) perform(ctx context.Context
 		operation:              operation,
 		leaseValidationContext: leaseValidationContext,
 		done:                   make(chan struct{}),
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		// The timeout is computed before the operation is
+		// queued, so the server may give up slightly later than
+		// the caller. That is harmless, as the caller stops
+		// waiting at its own deadline.
+		c.setTimeout(operation, durationpb.New(time.Until(deadline)))
 	}
 
 	c.lock.Lock()

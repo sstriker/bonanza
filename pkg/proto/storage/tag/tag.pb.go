@@ -11,6 +11,7 @@ import (
 	status "google.golang.org/genproto/googleapis/rpc/status"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	durationpb "google.golang.org/protobuf/types/known/durationpb"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	unsafe "unsafe"
@@ -1153,6 +1154,7 @@ type ResolveTagsRequest_Operation struct {
 	xxx_hidden_Namespace        *object.Namespace      `protobuf:"bytes,2,opt,name=namespace"`
 	xxx_hidden_Key              *Key                   `protobuf:"bytes,3,opt,name=key"`
 	xxx_hidden_MinimumTimestamp *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=minimum_timestamp,json=minimumTimestamp"`
+	xxx_hidden_Timeout          *durationpb.Duration   `protobuf:"bytes,5,opt,name=timeout"`
 	unknownFields               protoimpl.UnknownFields
 	sizeCache                   protoimpl.SizeCache
 }
@@ -1210,6 +1212,13 @@ func (x *ResolveTagsRequest_Operation) GetMinimumTimestamp() *timestamppb.Timest
 	return nil
 }
 
+func (x *ResolveTagsRequest_Operation) GetTimeout() *durationpb.Duration {
+	if x != nil {
+		return x.xxx_hidden_Timeout
+	}
+	return nil
+}
+
 func (x *ResolveTagsRequest_Operation) SetId(v uint64) {
 	x.xxx_hidden_Id = v
 }
@@ -1224,6 +1233,10 @@ func (x *ResolveTagsRequest_Operation) SetKey(v *Key) {
 
 func (x *ResolveTagsRequest_Operation) SetMinimumTimestamp(v *timestamppb.Timestamp) {
 	x.xxx_hidden_MinimumTimestamp = v
+}
+
+func (x *ResolveTagsRequest_Operation) SetTimeout(v *durationpb.Duration) {
+	x.xxx_hidden_Timeout = v
 }
 
 func (x *ResolveTagsRequest_Operation) HasNamespace() bool {
@@ -1247,6 +1260,13 @@ func (x *ResolveTagsRequest_Operation) HasMinimumTimestamp() bool {
 	return x.xxx_hidden_MinimumTimestamp != nil
 }
 
+func (x *ResolveTagsRequest_Operation) HasTimeout() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Timeout != nil
+}
+
 func (x *ResolveTagsRequest_Operation) ClearNamespace() {
 	x.xxx_hidden_Namespace = nil
 }
@@ -1259,6 +1279,10 @@ func (x *ResolveTagsRequest_Operation) ClearMinimumTimestamp() {
 	x.xxx_hidden_MinimumTimestamp = nil
 }
 
+func (x *ResolveTagsRequest_Operation) ClearTimeout() {
+	x.xxx_hidden_Timeout = nil
+}
+
 type ResolveTagsRequest_Operation_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -1266,6 +1290,7 @@ type ResolveTagsRequest_Operation_builder struct {
 	Namespace        *object.Namespace
 	Key              *Key
 	MinimumTimestamp *timestamppb.Timestamp
+	Timeout          *durationpb.Duration
 }
 
 func (b0 ResolveTagsRequest_Operation_builder) Build() *ResolveTagsRequest_Operation {
@@ -1276,6 +1301,7 @@ func (b0 ResolveTagsRequest_Operation_builder) Build() *ResolveTagsRequest_Opera
 	x.xxx_hidden_Namespace = b.Namespace
 	x.xxx_hidden_Key = b.Key
 	x.xxx_hidden_MinimumTimestamp = b.MinimumTimestamp
+	x.xxx_hidden_Timeout = b.Timeout
 	return m0
 }
 
@@ -1471,6 +1497,7 @@ type UpdateTagsRequest_Operation struct {
 	xxx_hidden_Key         *Key                   `protobuf:"bytes,3,opt,name=key"`
 	xxx_hidden_SignedValue *SignedValue           `protobuf:"bytes,4,opt,name=signed_value,json=signedValue"`
 	xxx_hidden_Lease       []byte                 `protobuf:"bytes,5,opt,name=lease"`
+	xxx_hidden_Timeout     *durationpb.Duration   `protobuf:"bytes,6,opt,name=timeout"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -1535,6 +1562,13 @@ func (x *UpdateTagsRequest_Operation) GetLease() []byte {
 	return nil
 }
 
+func (x *UpdateTagsRequest_Operation) GetTimeout() *durationpb.Duration {
+	if x != nil {
+		return x.xxx_hidden_Timeout
+	}
+	return nil
+}
+
 func (x *UpdateTagsRequest_Operation) SetId(v uint64) {
 	x.xxx_hidden_Id = v
 }
@@ -1558,6 +1592,10 @@ func (x *UpdateTagsRequest_Operation) SetLease(v []byte) {
 	x.xxx_hidden_Lease = v
 }
 
+func (x *UpdateTagsRequest_Operation) SetTimeout(v *durationpb.Duration) {
+	x.xxx_hidden_Timeout = v
+}
+
 func (x *UpdateTagsRequest_Operation) HasNamespace() bool {
 	if x == nil {
 		return false
@@ -1579,6 +1617,13 @@ func (x *UpdateTagsRequest_Operation) HasSignedValue() bool {
 	return x.xxx_hidden_SignedValue != nil
 }
 
+func (x *UpdateTagsRequest_Operation) HasTimeout() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Timeout != nil
+}
+
 func (x *UpdateTagsRequest_Operation) ClearNamespace() {
 	x.xxx_hidden_Namespace = nil
 }
@@ -1591,6 +1636,10 @@ func (x *UpdateTagsRequest_Operation) ClearSignedValue() {
 	x.xxx_hidden_SignedValue = nil
 }
 
+func (x *UpdateTagsRequest_Operation) ClearTimeout() {
+	x.xxx_hidden_Timeout = nil
+}
+
 type UpdateTagsRequest_Operation_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -1599,6 +1648,7 @@ type UpdateTagsRequest_Operation_builder struct {
 	Key         *Key
 	SignedValue *SignedValue
 	Lease       []byte
+	Timeout     *durationpb.Duration
 }
 
 func (b0 UpdateTagsRequest_Operation_builder) Build() *UpdateTagsRequest_Operation {
@@ -1610,6 +1660,7 @@ func (b0 UpdateTagsRequest_Operation_builder) Build() *UpdateTagsRequest_Operati
 	x.xxx_hidden_Key = b.Key
 	x.xxx_hidden_SignedValue = b.SignedValue
 	x.xxx_hidden_Lease = b.Lease
+	x.xxx_hidden_Timeout = b.Timeout
 	return m0
 }
 
@@ -1802,7 +1853,7 @@ var File_bonanza_build_pkg_proto_storage_tag_tag_proto protoreflect.FileDescript
 
 const file_bonanza_build_pkg_proto_storage_tag_tag_proto_rawDesc = "" +
 	"\n" +
-	"-bonanza.build/pkg/proto/storage/tag/tag.proto\x12\x13bonanza.storage.tag\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x17google/rpc/status.proto\"K\n" +
+	"-bonanza.build/pkg/proto/storage/tag/tag.proto\x12\x13bonanza.storage.tag\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x17google/rpc/status.proto\"K\n" +
 	"\x03Key\x120\n" +
 	"\x14signature_public_key\x18\x01 \x01(\fR\x12signaturePublicKey\x12\x12\n" +
 	"\x04hash\x18\x02 \x01(\fR\x04hash\"\x91\x01\n" +
@@ -1833,35 +1884,37 @@ const file_bonanza_build_pkg_proto_storage_tag_tag_proto_rawDesc = "" +
 	"\x18lease_validation_context\x18\x05 \x01(\v2..bonanza.storage.object.LeaseValidationContextR\x16leaseValidationContext\"t\n" +
 	"\x11UpdateTagResponse\x12C\n" +
 	"\fsigned_value\x18\x01 \x01(\v2 .bonanza.storage.tag.SignedValueR\vsignedValue\x12\x1a\n" +
-	"\bcomplete\x18\x02 \x01(\bR\bcomplete\"\xa5\x03\n" +
+	"\bcomplete\x18\x02 \x01(\bR\bcomplete\"\xda\x03\n" +
 	"\x12ResolveTagsRequest\x12h\n" +
 	"\x18lease_validation_context\x18\x01 \x01(\v2..bonanza.storage.object.LeaseValidationContextR\x16leaseValidationContext\x12Q\n" +
 	"\n" +
 	"operations\x18\x02 \x03(\v21.bonanza.storage.tag.ResolveTagsRequest.OperationR\n" +
-	"operations\x1a\xd1\x01\n" +
+	"operations\x1a\x86\x02\n" +
 	"\tOperation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12?\n" +
 	"\tnamespace\x18\x02 \x01(\v2!.bonanza.storage.object.NamespaceR\tnamespace\x12*\n" +
 	"\x03key\x18\x03 \x01(\v2\x18.bonanza.storage.tag.KeyR\x03key\x12G\n" +
-	"\x11minimum_timestamp\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x10minimumTimestamp\"\xf6\x01\n" +
+	"\x11minimum_timestamp\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x10minimumTimestamp\x123\n" +
+	"\atimeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"\xf6\x01\n" +
 	"\x13ResolveTagsResponse\x12I\n" +
 	"\aresults\x18\x01 \x03(\v2/.bonanza.storage.tag.ResolveTagsResponse.ResultR\aresults\x1a\x93\x01\n" +
 	"\x06Result\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12E\n" +
 	"\bresolved\x18\x02 \x01(\v2'.bonanza.storage.tag.ResolveTagResponseH\x00R\bresolved\x12*\n" +
 	"\x05error\x18\x03 \x01(\v2\x12.google.rpc.StatusH\x00R\x05errorB\x06\n" +
-	"\x04type\"\xb5\x03\n" +
+	"\x04type\"\xea\x03\n" +
 	"\x11UpdateTagsRequest\x12h\n" +
 	"\x18lease_validation_context\x18\x01 \x01(\v2..bonanza.storage.object.LeaseValidationContextR\x16leaseValidationContext\x12P\n" +
 	"\n" +
 	"operations\x18\x02 \x03(\v20.bonanza.storage.tag.UpdateTagsRequest.OperationR\n" +
-	"operations\x1a\xe3\x01\n" +
+	"operations\x1a\x98\x02\n" +
 	"\tOperation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12?\n" +
 	"\tnamespace\x18\x02 \x01(\v2!.bonanza.storage.object.NamespaceR\tnamespace\x12*\n" +
 	"\x03key\x18\x03 \x01(\v2\x18.bonanza.storage.tag.KeyR\x03key\x12C\n" +
 	"\fsigned_value\x18\x04 \x01(\v2 .bonanza.storage.tag.SignedValueR\vsignedValue\x12\x14\n" +
-	"\x05lease\x18\x05 \x01(\fR\x05lease\"\xf1\x01\n" +
+	"\x05lease\x18\x05 \x01(\fR\x05lease\x123\n" +
+	"\atimeout\x18\x06 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"\xf1\x01\n" +
 	"\x12UpdateTagsResponse\x12H\n" +
 	"\aresults\x18\x01 \x03(\v2..bonanza.storage.tag.UpdateTagsResponse.ResultR\aresults\x1a\x90\x01\n" +
 	"\x06Result\x12\x0e\n" +
@@ -1900,7 +1953,8 @@ var file_bonanza_build_pkg_proto_storage_tag_tag_proto_goTypes = []any{
 	(object.ReferenceFormat_Value)(0),     // 17: bonanza.storage.object.ReferenceFormat.Value
 	(*object.Namespace)(nil),              // 18: bonanza.storage.object.Namespace
 	(*object.LeaseValidationContext)(nil), // 19: bonanza.storage.object.LeaseValidationContext
-	(*status.Status)(nil),                 // 20: google.rpc.Status
+	(*durationpb.Duration)(nil),           // 20: google.protobuf.Duration
+	(*status.Status)(nil),                 // 21: google.rpc.Status
 }
 var file_bonanza_build_pkg_proto_storage_tag_tag_proto_depIdxs = []int32{
 	16, // 0: bonanza.storage.tag.Value.timestamp:type_name -> google.protobuf.Timestamp
@@ -1927,26 +1981,28 @@ var file_bonanza_build_pkg_proto_storage_tag_tag_proto_depIdxs = []int32{
 	18, // 21: bonanza.storage.tag.ResolveTagsRequest.Operation.namespace:type_name -> bonanza.storage.object.Namespace
 	0,  // 22: bonanza.storage.tag.ResolveTagsRequest.Operation.key:type_name -> bonanza.storage.tag.Key
 	16, // 23: bonanza.storage.tag.ResolveTagsRequest.Operation.minimum_timestamp:type_name -> google.protobuf.Timestamp
-	5,  // 24: bonanza.storage.tag.ResolveTagsResponse.Result.resolved:type_name -> bonanza.storage.tag.ResolveTagResponse
-	20, // 25: bonanza.storage.tag.ResolveTagsResponse.Result.error:type_name -> google.rpc.Status
-	18, // 26: bonanza.storage.tag.UpdateTagsRequest.Operation.namespace:type_name -> bonanza.storage.object.Namespace
-	0,  // 27: bonanza.storage.tag.UpdateTagsRequest.Operation.key:type_name -> bonanza.storage.tag.Key
-	2,  // 28: bonanza.storage.tag.UpdateTagsRequest.Operation.signed_value:type_name -> bonanza.storage.tag.SignedValue
-	7,  // 29: bonanza.storage.tag.UpdateTagsResponse.Result.updated:type_name -> bonanza.storage.tag.UpdateTagResponse
-	20, // 30: bonanza.storage.tag.UpdateTagsResponse.Result.error:type_name -> google.rpc.Status
-	4,  // 31: bonanza.storage.tag.Resolver.ResolveTag:input_type -> bonanza.storage.tag.ResolveTagRequest
-	8,  // 32: bonanza.storage.tag.Resolver.ResolveTags:input_type -> bonanza.storage.tag.ResolveTagsRequest
-	6,  // 33: bonanza.storage.tag.Updater.UpdateTag:input_type -> bonanza.storage.tag.UpdateTagRequest
-	10, // 34: bonanza.storage.tag.Updater.UpdateTags:input_type -> bonanza.storage.tag.UpdateTagsRequest
-	5,  // 35: bonanza.storage.tag.Resolver.ResolveTag:output_type -> bonanza.storage.tag.ResolveTagResponse
-	9,  // 36: bonanza.storage.tag.Resolver.ResolveTags:output_type -> bonanza.storage.tag.ResolveTagsResponse
-	7,  // 37: bonanza.storage.tag.Updater.UpdateTag:output_type -> bonanza.storage.tag.UpdateTagResponse
-	11, // 38: bonanza.storage.tag.Updater.UpdateTags:output_type -> bonanza.storage.tag.UpdateTagsResponse
-	35, // [35:39] is the sub-list for method output_type
-	31, // [31:35] is the sub-list for method input_type
-	31, // [31:31] is the sub-list for extension type_name
-	31, // [31:31] is the sub-list for extension extendee
-	0,  // [0:31] is the sub-list for field type_name
+	20, // 24: bonanza.storage.tag.ResolveTagsRequest.Operation.timeout:type_name -> google.protobuf.Duration
+	5,  // 25: bonanza.storage.tag.ResolveTagsResponse.Result.resolved:type_name -> bonanza.storage.tag.ResolveTagResponse
+	21, // 26: bonanza.storage.tag.ResolveTagsResponse.Result.error:type_name -> google.rpc.Status
+	18, // 27: bonanza.storage.tag.UpdateTagsRequest.Operation.namespace:type_name -> bonanza.storage.object.Namespace
+	0,  // 28: bonanza.storage.tag.UpdateTagsRequest.Operation.key:type_name -> bonanza.storage.tag.Key
+	2,  // 29: bonanza.storage.tag.UpdateTagsRequest.Operation.signed_value:type_name -> bonanza.storage.tag.SignedValue
+	20, // 30: bonanza.storage.tag.UpdateTagsRequest.Operation.timeout:type_name -> google.protobuf.Duration
+	7,  // 31: bonanza.storage.tag.UpdateTagsResponse.Result.updated:type_name -> bonanza.storage.tag.UpdateTagResponse
+	21, // 32: bonanza.storage.tag.UpdateTagsResponse.Result.error:type_name -> google.rpc.Status
+	4,  // 33: bonanza.storage.tag.Resolver.ResolveTag:input_type -> bonanza.storage.tag.ResolveTagRequest
+	8,  // 34: bonanza.storage.tag.Resolver.ResolveTags:input_type -> bonanza.storage.tag.ResolveTagsRequest
+	6,  // 35: bonanza.storage.tag.Updater.UpdateTag:input_type -> bonanza.storage.tag.UpdateTagRequest
+	10, // 36: bonanza.storage.tag.Updater.UpdateTags:input_type -> bonanza.storage.tag.UpdateTagsRequest
+	5,  // 37: bonanza.storage.tag.Resolver.ResolveTag:output_type -> bonanza.storage.tag.ResolveTagResponse
+	9,  // 38: bonanza.storage.tag.Resolver.ResolveTags:output_type -> bonanza.storage.tag.ResolveTagsResponse
+	7,  // 39: bonanza.storage.tag.Updater.UpdateTag:output_type -> bonanza.storage.tag.UpdateTagResponse
+	11, // 40: bonanza.storage.tag.Updater.UpdateTags:output_type -> bonanza.storage.tag.UpdateTagsResponse
+	37, // [37:41] is the sub-list for method output_type
+	33, // [33:37] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_bonanza_build_pkg_proto_storage_tag_tag_proto_init() }
