@@ -154,9 +154,23 @@ func main() {
 			if err := refreshInterval.CheckValid(); err != nil {
 				return util.StatusWrapWithCode(err, codes.InvalidArgument, "Invalid tag resolution cache refresh interval")
 			}
+			if refreshInterval.AsDuration() <= 0 {
+				return status.Error(codes.InvalidArgument, "Tag resolution cache refresh interval must be positive")
+			}
+			if tagResolutionCache.GetRefreshConcurrency() == 0 {
+				// errgroup.Group.SetLimit(0) would cause
+				// refreshing to block indefinitely.
+				return status.Error(codes.InvalidArgument, "Tag resolution cache refresh concurrency must be positive")
+			}
 			maximumAge := tagResolutionCache.GetMaximumAge()
 			if err := maximumAge.CheckValid(); err != nil {
 				return util.StatusWrapWithCode(err, codes.InvalidArgument, "Invalid tag resolution cache maximum age")
+			}
+			if maximumAge.AsDuration() <= 0 {
+				return status.Error(codes.InvalidArgument, "Tag resolution cache maximum age must be positive")
+			}
+			if tagResolutionCache.GetMaximumEntries() == 0 {
+				return status.Error(codes.InvalidArgument, "Tag resolution cache maximum entries must be positive")
 			}
 			cachingTagResolver := tag_caching.NewResolver(
 				tagResolver,
