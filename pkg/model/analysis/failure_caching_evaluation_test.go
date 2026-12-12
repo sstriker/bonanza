@@ -657,7 +657,7 @@ func TestFailureCachingStorageOperations(t *testing.T) {
 		h.worker.setOutcome(action, failureCachingTestOutcome{})
 	}
 	for i, counts := range []failureCachingTestStorageCounts{
-		{CapturedObjects: 30, ReadObjects: 13, ResolvedTags: 22, UpdatedTags: 27},
+		{CapturedObjects: 33, ReadObjects: 16, ResolvedTags: 22, UpdatedTags: 27},
 		{CapturedObjects: 2, ReadObjects: 13, ResolvedTags: 12, UpdatedTags: 2},
 	} {
 		r := h.build(standInExitCodeIsData+0, standInMustSucceed+1, standInTest+2)
