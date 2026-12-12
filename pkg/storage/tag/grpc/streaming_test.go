@@ -3,6 +3,7 @@ package grpc_test
 import (
 	"context"
 	"crypto/ed25519"
+	"fmt"
 	"io"
 	"sync"
 	"testing"
@@ -473,4 +474,54 @@ func TestStreamingResolverSlowStreamCreation(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, complete)
 	require.True(t, signedValue.Equal(resolvedValue))
+}
+
+func TestStreamingResolverVerification(t *testing.T) {
+	// Storage frontends use the streaming resolver to talk to
+	// storage shards. Depending on BONANZA_PROTO_C3, they may be
+	// configured not to verify the signatures of values returned
+	// by storage shards. Values must then be returned as is.
+	namespace := object.Namespace{ReferenceFormat: object.SHA256V1ReferenceFormat}
+	validKey, validValue := newTestKeyAndValue(t, 1)
+	forgedKey, forgedValue := newTestKeyAndValue(t, 2)
+	forgedValue.Signature[0] ^= 1
+	base := &blockingResolver{
+		values: map[tag.Key]tag.SignedValue{
+			validKey:  validValue,
+			forgedKey: forgedValue,
+		},
+	}
+	server := tag.NewResolverServer(base, nil)
+
+	for _, verifySignatures := range []bool{true, false} {
+		t.Run(fmt.Sprintf("VerifySignatures=%t", verifySignatures), func(t *testing.T) {
+			ctrl, ctx := gomock.WithContext(context.Background(), t)
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+
+			client := NewMockResolverClient(ctrl)
+			client.EXPECT().ResolveTags(gomock.Any()).DoAndReturn(
+				func(streamCtx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[tag_pb.ResolveTagsRequest, tag_pb.ResolveTagsResponse], error) {
+					clientStream, serverStream := newPipe[tag_pb.ResolveTagsRequest, tag_pb.ResolveTagsResponse](ctx)
+					go server.ResolveTags(serverStream)
+					return clientStream, nil
+				},
+			).Times(1)
+			resolver := tag_grpc.NewStreamingResolver(client, nil, verifySignatures)
+
+			resolvedValue, complete, err := resolver.ResolveTag(ctx, namespace, validKey, nil)
+			require.NoError(t, err)
+			require.True(t, complete)
+			require.True(t, validValue.Equal(resolvedValue))
+
+			resolvedValue, complete, err = resolver.ResolveTag(ctx, namespace, forgedKey, nil)
+			if verifySignatures {
+				require.Equal(t, codes.Internal, status.Code(err), "%v", err)
+			} else {
+				require.NoError(t, err)
+				require.True(t, complete)
+				require.True(t, forgedValue.Equal(resolvedValue))
+			}
+		})
+	}
 }
