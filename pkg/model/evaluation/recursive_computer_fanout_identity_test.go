@@ -101,6 +101,7 @@ func (h *cacheTestHarness) fanOutBuild(
 	root uint32,
 	router model_evaluation.FanOutRouter,
 	concurrency int,
+	maximumBatchSize int,
 ) fanOutBuildOutcome {
 	var outcome fanOutBuildOutcome
 	var lock sync.Mutex
@@ -128,7 +129,7 @@ func (h *cacheTestHarness) fanOutBuild(
 	h.fanOutRouter = router
 	b := h.startBuild(t, functions, overrides, root)
 	h.fanOutRouter = nil
-	coordinator := model_evaluation.NewFanOutCoordinator(b.recursiveComputer, runner, concurrency)
+	coordinator := model_evaluation.NewFanOutCoordinator(b.recursiveComputer, runner, concurrency, maximumBatchSize)
 	require.NoError(t, program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 		b.queues.ProcessAllEvaluatableKeys(dependenciesGroup, b.recursiveComputer)
 		return coordinator.WaitForEvaluation(ctx, []*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{b.probeKeyState})
@@ -226,13 +227,15 @@ func TestFanOutIdentity(t *testing.T) {
 	require.Equal(t, int(single.keys)-len(overrides), len(expected))
 
 	t.Run("Force", func(t *testing.T) {
-		// Every unit is delegated, with one task per unit.
-		for _, concurrency := range []int{2, 4} {
+		// Every unit is delegated, in batches of one unit, or
+		// of up to 64 units that are ready at the same time.
+		for _, configuration := range []struct{ concurrency, maximumBatchSize int }{{2, 1}, {4, 1}, {2, 64}, {4, 64}} {
+			concurrency := configuration.concurrency
 			h := newCacheTestHarness(t)
 			h.frontier = newFanOutTestFrontier(true)
 			router := model_evaluation.NewEscalatingFanOutRouter(1)
 			router.Escalate("test")
-			outcome := h.fanOutBuild(ctx, t, functions, overrides, root, router, concurrency)
+			outcome := h.fanOutBuild(ctx, t, functions, overrides, root, router, concurrency, configuration.maximumBatchSize)
 			require.Equal(t, single.value, outcome.value)
 
 			mismatches, missing := countStoredResultMismatches(expected, outcome.storedResults)
@@ -240,8 +243,9 @@ func TestFanOutIdentity(t *testing.T) {
 			require.Zero(t, missing)
 			require.Equal(t, uint64(50), outcome.statistics.Tasks)
 			t.Logf(
-				"force, %d evaluators: %d mismatches, duplication factor %.2f (%d/%d evaluations yielding a value; %.2f counting calls that returned missing dependencies, %d/%d), %d task runs for %d units, %.0f task runs per 1,000 keys, %d tags stored against %d",
+				"force, %d evaluators, batches of up to %d units: %d mismatches, duplication factor %.2f (%d/%d evaluations yielding a value; %.2f counting calls that returned missing dependencies, %d/%d), %d task runs (%d unit runs) for %d units, %.0f task runs per 1,000 keys, %d tags stored against %d",
 				concurrency,
+				configuration.maximumBatchSize,
 				mismatches,
 				float64(outcome.computeCompletions)/float64(single.computeCompletions),
 				outcome.computeCompletions,
@@ -250,6 +254,7 @@ func TestFanOutIdentity(t *testing.T) {
 				outcome.computeCalls,
 				single.computeCalls,
 				outcome.statistics.TaskRuns,
+				outcome.statistics.UnitRuns,
 				outcome.statistics.Tasks,
 				float64(outcome.statistics.TaskRuns)*1000/float64(single.keys),
 				len(h.storage.tags),
@@ -265,7 +270,7 @@ func TestFanOutIdentity(t *testing.T) {
 		h.frontier = newFanOutTestFrontier(true)
 		router := model_evaluation.NewEscalatingFanOutRouter(2)
 		router.Escalate("test")
-		outcome := h.fanOutBuild(ctx, t, functions, overrides, root, router, 2)
+		outcome := h.fanOutBuild(ctx, t, functions, overrides, root, router, 2, 1)
 		require.Equal(t, single.value, outcome.value)
 		mismatches, missing := countStoredResultMismatches(expected, outcome.storedResults)
 		require.Zero(t, mismatches)
@@ -280,7 +285,7 @@ func TestFanOutIdentity(t *testing.T) {
 		// RecursiveComputer.
 		h := newCacheTestHarness(t)
 		h.frontier = newFanOutTestFrontier(true)
-		outcome := h.fanOutBuild(ctx, t, functions, overrides, root, model_evaluation.NewEscalatingFanOutRouter(2), 2)
+		outcome := h.fanOutBuild(ctx, t, functions, overrides, root, model_evaluation.NewEscalatingFanOutRouter(2), 2, 1)
 		require.Equal(t, single.value, outcome.value)
 		mismatches, missing := countStoredResultMismatches(expected, outcome.storedResults)
 		require.Zero(t, mismatches)
@@ -403,15 +408,15 @@ func TestFanOutStoredTags(t *testing.T) {
 	})
 
 	t.Run("Force", func(t *testing.T) {
-		for _, concurrency := range []int{2, 4} {
+		for _, configuration := range []struct{ concurrency, maximumBatchSize int }{{2, 1}, {4, 1}, {2, 64}, {4, 64}} {
 			h := newHarness()
 			router := model_evaluation.NewEscalatingFanOutRouter(1)
 			router.Escalate("test")
-			outcome := h.fanOutBuild(ctx, t, functions, overrides, root, router, concurrency)
+			outcome := h.fanOutBuild(ctx, t, functions, overrides, root, router, configuration.concurrency, configuration.maximumBatchSize)
 			require.Equal(t, coldValue, outcome.value)
 
 			onlyCold, onlyForce := countTagDifferences(coldTags, h.storedTags())
-			t.Logf("force, %d evaluators: %d tags, %d missing, %d extra", concurrency, len(coldTags), onlyCold, onlyForce)
+			t.Logf("force, %d evaluators, batches of up to %d units: %d tags, %d missing, %d extra", configuration.concurrency, configuration.maximumBatchSize, len(coldTags), onlyCold, onlyForce)
 			require.Zero(t, onlyCold)
 			require.Zero(t, onlyForce)
 		}
