@@ -2,6 +2,7 @@ package evaluation
 
 import (
 	"crypto/sha256"
+	"math/bits"
 	"slices"
 
 	model_core "bonanza.build/pkg/model/core"
@@ -45,6 +46,11 @@ type Frontier struct {
 	// overridden keys. A deep entry for it is a whole-input entry
 	// (fanout-design.md §3.2).
 	wholeInputStopSet *StopSet
+	// PROTOTYPE: the distinct non-empty stop sets of all deep
+	// entries, ordered from coarse to fine. Whole-input entries of
+	// keys in the frontier carry the key's cut for each of them
+	// that does not contain the key's tier.
+	summaryStopSets []*StopSet
 	// PROTOTYPE: whether every key in the frontier has a
 	// whole-input entry, and outcomes stop at keys in the
 	// frontier. Keys in the frontier are then the units of
@@ -142,6 +148,19 @@ func NewFrontier(tiers []FrontierTier, requestedKeyStopSets [][]string) *Frontie
 			f.requestedKeyStopSets = append(f.requestedKeyStopSets, f.newStopSet(stopSet))
 		}
 	}
+
+	seenStopSets := map[uint64]struct{}{}
+	for _, stopSets := range append(slices.Clone(f.tierStopSets), f.requestedKeyStopSets) {
+		for _, stopSet := range stopSets {
+			if _, ok := seenStopSets[stopSet.tiers]; !ok && !stopSet.isEmpty() {
+				seenStopSets[stopSet.tiers] = struct{}{}
+				f.summaryStopSets = append(f.summaryStopSets, stopSet)
+			}
+		}
+	}
+	slices.SortFunc(f.summaryStopSets, func(a, b *StopSet) int {
+		return bits.OnesCount64(a.tiers) - bits.OnesCount64(b.tiers)
+	})
 	return f
 }
 

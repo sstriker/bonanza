@@ -220,6 +220,29 @@ message LookupResult {
     // are not covered, so that everything referenced is a function
     // of the values of the keys in the cut.
     bonanza.encoding.protorecord.list.List<LookupResultReferences> covered_lookup_results = 2;
+
+    // PROTOTYPE: only set for whole-input entries of keys in the
+    // frontier. For every stop set that does not contain the key's
+    // tier, the key's cut for that stop set. A parent whose cut for
+    // such a stop set passes through this key, and that obtained this
+    // key through this entry, has not visited the keys below it. It
+    // uses this summary instead, so that the deep entries it stores
+    // do not depend on how this key was obtained.
+    repeated CutSummary cut_summaries = 3;
+  }
+
+  // PROTOTYPE: the cut of a key for a stop set.
+  message CutSummary {
+    // SHA-256 hash of the key types of the stop set, as used in
+    // LookupTagKeyData.SubsequentLookup.stop_set_hash.
+    bytes stop_set_hash = 1;
+
+    // The keys in the cut, sorted by key reference.
+    bonanza.encoding.protorecord.list.List<bonanza.model.evaluation.Keys> keys = 2;
+
+    // The references of the DependenciesHashRecord messages of the
+    // keys in the cut, concatenated in the same order as the keys.
+    bytes dependencies_hash_record_references = 3;
   }
 }
 

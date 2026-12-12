@@ -289,7 +289,11 @@ func (c *FanOutCoordinator[TReference, TMetadata]) WaitForEvaluation(ctx context
 				if err != nil {
 					return err
 				}
-				if !resumed {
+				// A task that completed after the
+				// RecursiveComputer stalled may already
+				// have resumed a unit, in which case the
+				// stall reported above is stale.
+				if !resumed && c.rc.IsStalled() {
 					if c.running == 0 {
 						return errors.New("evaluation stalled, while no tasks are running")
 					}

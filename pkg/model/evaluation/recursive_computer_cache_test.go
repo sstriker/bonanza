@@ -294,6 +294,10 @@ type cacheTestHarness struct {
 	// If set, the router of units of fan-out.
 	fanOutRouter model_evaluation.FanOutRouter
 
+	// If set, the name of the probe key of the next build.
+	// Otherwise, every build uses a different one.
+	probeName string
+
 	// If set, called by build() after results are uploaded.
 	afterUpload func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
 }
@@ -466,7 +470,7 @@ func (h *cacheTestHarness) startBuild(
 		util.Must(
 			marshalTestTopLevelAny(
 				model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
-					&wrapperspb.StringValue{Value: fmt.Sprintf("probe-%d", h.builds)},
+					&wrapperspb.StringValue{Value: h.getProbeName()},
 				),
 			),
 		),
@@ -1545,4 +1549,11 @@ func TestRecursiveComputerCacheDeepEntries(t *testing.T) {
 	value, evaluations, _ = build(7, 1, 1000)
 	require.Equal(t, uint32(1000+10*(7+1)), value)
 	require.Equal(t, []uint32{keyR, keyX, keyL1, keyH}, evaluations)
+}
+
+func (h *cacheTestHarness) getProbeName() string {
+	if h.probeName != "" {
+		return h.probeName
+	}
+	return fmt.Sprintf("probe-%d", h.builds)
 }

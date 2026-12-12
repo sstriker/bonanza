@@ -837,6 +837,7 @@ func (b *LookupResult_InitialBuilder) Build() protorecord.Built[LookupResult_Ini
 type LookupResult_HitDeepBuilder struct {
 	f1    protorecord.Built[core.DecodableReferenceView]
 	f2    protorecord.Built[list.ListView[btree.NodeView[core.DecodableReferenceView, wellknown.EmptyView]]]
+	f3    protorecord.Built[protorecord.RepeatedMessage[LookupResult_CutSummaryView]]
 	state uint8
 }
 
@@ -853,6 +854,14 @@ func (b *LookupResult_HitDeepBuilder) SetGraphletLookupResultReference(value pro
 func (b *LookupResult_HitDeepBuilder) SetCoveredLookupResults(value protorecord.Built[list.ListView[btree.NodeView[core.DecodableReferenceView, wellknown.EmptyView]]]) *LookupResult_HitDeepBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f2 = value
+	return b
+}
+
+// SetCutSummaries sets repeated field cut_summaries. Providing an
+// unset value clears the field.
+func (b *LookupResult_HitDeepBuilder) SetCutSummaries(value protorecord.Built[protorecord.RepeatedMessage[LookupResult_CutSummaryView]]) *LookupResult_HitDeepBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
 	return b
 }
 
@@ -882,14 +891,20 @@ func (b *LookupResult_HitDeepBuilder) ComputeSize() (uint32, protorecord.Payload
 		payloadsSize += uint64(b.f2.SizeBytes())
 		flags |= b.f2.Flags()
 	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		elementsSize, _ := b.f3.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f3.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *LookupResult_HitDeepBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [2]int
-	var layouts [2]protorecord.FieldLayout
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -907,6 +922,12 @@ func (b *LookupResult_HitDeepBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		size, layout := b.f3.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -916,6 +937,9 @@ func (b *LookupResult_HitDeepBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x8 != 0 {
 		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = b.f3.AppendTo(dst)
 	}
 	return dst
 }
@@ -931,6 +955,127 @@ func (b *LookupResult_HitDeepBuilder) Build() protorecord.Built[LookupResult_Hit
 	}
 	b.state |= 0x1
 	return protorecord.BuildPayload[LookupResult_HitDeepView](b)
+}
+
+// LookupResult_CutSummaryBuilder constructs message bonanza.model.evaluation.cache.LookupResult.CutSummary.
+type LookupResult_CutSummaryBuilder struct {
+	f1    []byte
+	f2    protorecord.Built[list.ListView[btree.NodeView[core.AnyView, wellknown.EmptyView]]]
+	f3    []byte
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*LookupResult_CutSummaryBuilder)(nil)
+
+// SetStopSetHash sets field stop_set_hash.
+func (b *LookupResult_CutSummaryBuilder) SetStopSetHash(value []byte) *LookupResult_CutSummaryBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetKeys sets field keys. Providing an unset value clears the field.
+func (b *LookupResult_CutSummaryBuilder) SetKeys(value protorecord.Built[list.ListView[btree.NodeView[core.AnyView, wellknown.EmptyView]]]) *LookupResult_CutSummaryBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// SetDependenciesHashRecordReferences sets field dependencies_hash_record_references.
+func (b *LookupResult_CutSummaryBuilder) SetDependenciesHashRecordReferences(value []byte) *LookupResult_CutSummaryBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	return b
+}
+
+// GetStopSetHash returns the value of field stop_set_hash.
+func (b *LookupResult_CutSummaryBuilder) GetStopSetHash() []byte {
+	return b.f1
+}
+
+// HasKeys returns whether field keys is set.
+func (b *LookupResult_CutSummaryBuilder) HasKeys() bool {
+	return b.f2.IsSet()
+}
+
+// GetDependenciesHashRecordReferences returns the value of field dependencies_hash_record_references.
+func (b *LookupResult_CutSummaryBuilder) GetDependenciesHashRecordReferences() []byte {
+	return b.f3
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *LookupResult_CutSummaryBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		payloadsSize += uint64(b.f2.SizeBytes())
+		flags |= b.f2.Flags()
+	}
+	if !(len(b.f3) == 0) {
+		mask |= 0x10
+		payloadsSize += uint64(len(b.f3))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *LookupResult_CutSummaryBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		sizes[n] = int(b.f2.SizeBytes())
+		if b.f2.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if !(len(b.f3) == 0) {
+		mask |= 0x10
+		sizes[n] = len(b.f3)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = append(dst, b.f3...)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *LookupResult_CutSummaryBuilder) Build() protorecord.Built[LookupResult_CutSummaryView] {
+	if b == nil {
+		return protorecord.Built[LookupResult_CutSummaryView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[LookupResult_CutSummaryView](b)
 }
 
 // LookupResultReferencesBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.core.DecodableReference,google.protobuf.Empty>.

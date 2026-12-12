@@ -3,9 +3,12 @@ package evaluation
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"maps"
 	"slices"
 	"sync"
 
+	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
@@ -301,7 +304,7 @@ func (vs *deepLookingUpValueState[TReference, TMetadata]) evaluate(ctx context.C
 		// can refer to it to keep the keys between this key and
 		// the cut alive, and can continue from the cut.
 		rc.lock.Lock()
-		ks.setDeepEntry(stopSet, cut, deepEntryReference, cutListReference)
+		ks.setDeepEntry(stopSet, newCutKeysLocked(cut), deepEntryReference, cutListReference)
 		rc.lock.Unlock()
 
 		// The keys between this key and the cut are not
@@ -367,16 +370,67 @@ func (deepLookingUpValueState[TReference, TMetadata]) getSettledDependencies() [
 	return nil
 }
 
+// cutKey is a key in the cut of a key for a stop set.
+type cutKey[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	keyReference                    object.LocalReference
+	dependenciesHashRecordReference object.LocalReference
+	// The key's state, if the key has been evaluated by this
+	// RecursiveComputer.
+	keyState *KeyState[TReference, TMetadata]
+	// The key's message, if keyState is nil. This is the case for
+	// keys obtained from a cut summary (see readCutSummary()).
+	keyMessage compactMessage[TReference]
+}
+
+// getKeyMessage returns the message of a key in a cut.
+func (ck *cutKey[TReference, TMetadata]) getKeyMessage() (model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], error) {
+	if ck.keyState != nil {
+		return ck.keyState.keyMessage.get()
+	}
+	return ck.keyMessage.get()
+}
+
+// newCutKeysLocked converts a list of evaluated keys to keys in a cut.
+// This function must be called with the RecursiveComputer's lock held.
+func newCutKeysLocked[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](keyStates []*KeyState[TReference, TMetadata]) []cutKey[TReference, TMetadata] {
+	cut := make([]cutKey[TReference, TMetadata], 0, len(keyStates))
+	for _, ks := range keyStates {
+		cut = append(cut, cutKey[TReference, TMetadata]{
+			keyReference:                    ks.keyReference,
+			dependenciesHashRecordReference: ks.valueState.getDependenciesHashRecordReference(),
+			keyState:                        ks,
+		})
+	}
+	return cut
+}
+
+// computeCutDependenciesHash computes the hash of the keys and values of
+// the keys in a cut, which must be sorted by key reference. It is
+// identical to computeDependenciesHash() for the corresponding
+// KeyStates.
+func computeCutDependenciesHash[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](cut []cutKey[TReference, TMetadata]) [sha256.Size]byte {
+	hasher := sha256.New()
+	for _, ck := range cut {
+		hasher.Write(ck.dependenciesHashRecordReference.GetRawReference())
+	}
+	return [sha256.Size]byte(hasher.Sum(nil))
+}
+
 // deepEntry describes a deep entry of a key that was either written or
 // obtained through a hit during this build.
 type deepEntry[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	// The keys in the cut, sorted by key reference.
-	cut []*KeyState[TReference, TMetadata]
+	cut []cutKey[TReference, TMetadata]
 	// The LookupResult of the deep entry.
 	reference model_core.Decodable[TReference]
 	// The LookupResult containing the list of keys in the cut, if
 	// any. Whole-input entries don't have one.
 	cutListReference *model_core.Decodable[TReference]
+	// For entries obtained through a hit, cut summaries that have
+	// been read from the entry, indexed by the tiers of their stop
+	// set. A nil value indicates that the entry does not contain a
+	// summary for the stop set.
+	cutSummaries map[uint64][]cutKey[TReference, TMetadata]
 }
 
 // references returns the references of the LookupResults of the deep
@@ -396,10 +450,24 @@ type cutRead[TReference object.BasicReference, TMetadata model_core.ReferenceMet
 	reference *model_core.Decodable[TReference]
 }
 
+// equals returns whether a list of keys that was read from storage is
+// identical to a cut that was computed.
+func (cr *cutRead[TReference, TMetadata]) equals(cut []cutKey[TReference, TMetadata]) bool {
+	if len(cr.cut) != len(cut) {
+		return false
+	}
+	for i, ks := range cr.cut {
+		if ks.keyReference != cut[i].keyReference {
+			return false
+		}
+	}
+	return true
+}
+
 // setDeepEntry records that a key has a deep entry for a given stop
 // set. This method must be called with the RecursiveComputer's lock
 // held.
-func (fks *frontierKeyState[TReference, TMetadata]) setDeepEntry(stopSet *StopSet, cut []*KeyState[TReference, TMetadata], reference model_core.Decodable[TReference], cutListReference *model_core.Decodable[TReference]) {
+func (fks *frontierKeyState[TReference, TMetadata]) setDeepEntry(stopSet *StopSet, cut []cutKey[TReference, TMetadata], reference model_core.Decodable[TReference], cutListReference *model_core.Decodable[TReference]) {
 	if fks.deepEntries == nil {
 		fks.deepEntries = map[*StopSet]deepEntry[TReference, TMetadata]{}
 	}
@@ -459,6 +527,11 @@ const (
 	// as some of the keys between the key and its cut have not
 	// been uploaded.
 	cutPending
+	// cutNeedsSummary indicates that the cut cannot be computed
+	// yet, as the walk passes through a key that was obtained
+	// through a deep entry, whose cut summary for the stop set has
+	// not been read yet.
+	cutNeedsSummary
 )
 
 // computeCutLocked computes the cut of an evaluated key for a given
@@ -474,16 +547,35 @@ const (
 // results of the keys it covers. For the empty stop set, the walk
 // stops at the whole-input entries of keys in the frontier.
 //
+// Where the walk passes through a key that was obtained through a deep
+// entry whose stop set does not contain the requested one (typically a
+// whole-input entry), the keys below it have not been visited. The cut
+// summary stored in that entry is used instead. If it has not been
+// read yet, cutNeedsSummary is returned, together with the key.
+//
 // The cut cannot be computed if some of the keys below the key failed,
-// or were obtained through a deep entry having a stop set that the
-// requested one is not a subset of, and no such deep entry is known.
+// or if no cut summary is available where one is needed.
 //
 // This method must be called with the RecursiveComputer's lock held.
-func (rc *RecursiveComputer[TReference, TMetadata]) computeCutLocked(ks *KeyState[TReference, TMetadata], vs valueState[TReference, TMetadata], stopSet *StopSet) ([]*KeyState[TReference, TMetadata], []model_core.Decodable[TReference], cutOutcome) {
+func (rc *RecursiveComputer[TReference, TMetadata]) computeCutLocked(ks *KeyState[TReference, TMetadata], vs valueState[TReference, TMetadata], stopSet *StopSet) ([]cutKey[TReference, TMetadata], []model_core.Decodable[TReference], cutOutcome, *KeyState[TReference, TMetadata]) {
 	keepsLeaseReferences := rc.keepsLeaseReferences()
-	cut := map[*KeyState[TReference, TMetadata]]struct{}{}
+	cut := map[object.LocalReference]cutKey[TReference, TMetadata]{}
 	visited := map[*KeyState[TReference, TMetadata]]struct{}{ks: {}}
 	var covered []model_core.Decodable[TReference]
+
+	// addToCut adds an evaluated key to the cut.
+	addToCut := func(ksCut *KeyState[TReference, TMetadata]) bool {
+		vsCut := ksCut.valueState
+		if !vsCut.isEvaluated() || vsCut.getError() != nil || !vsCut.isVariableDependency() || (!stopSet.isEmpty() && !ksCut.keyMessage.isSet()) {
+			return false
+		}
+		cut[ksCut.keyReference] = cutKey[TReference, TMetadata]{
+			keyReference:                    ksCut.keyReference,
+			dependenciesHashRecordReference: vsCut.getDependenciesHashRecordReference(),
+			keyState:                        ksCut,
+		}
+		return true
+	}
 
 	// expand returns the keys through which the walk continues
 	// below a key between the key and its cut.
@@ -521,7 +613,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) computeCutLocked(ks *KeyStat
 
 	pending, outcome := expand(ks, vs)
 	if outcome != cutComputed {
-		return nil, nil, outcome
+		return nil, nil, outcome, nil
 	}
 	// The key's own graphlet is referenced by the entry itself.
 	// Refer to the lookup results needed to look up the key
@@ -546,75 +638,212 @@ func (rc *RecursiveComputer[TReference, TMetadata]) computeCutLocked(ks *KeyStat
 		}
 		visited[ksDep] = struct{}{}
 		if ksDep.valueState.isOverridden() || stopSet.containsTier(ksDep.tier) {
-			cut[ksDep] = struct{}{}
+			if !addToCut(ksDep) {
+				return nil, nil, cutUnavailable, nil
+			}
 			continue
 		}
 		if entry, ok := ksDep.findDeepEntry(stopSet); ok {
 			if keepsLeaseReferences {
 				covered = append(covered, entry.references()...)
 			}
-			pending = append(pending, entry.cut...)
+			for _, ck := range entry.cut {
+				if ck.keyState == nil {
+					// Keys obtained from a cut summary
+					// are part of the entry's cut, but
+					// may need to be expanded for a
+					// coarser stop set.
+					ksCut, ok := rc.keys[ck.keyReference]
+					if !ok || !ksCut.valueState.isEvaluated() {
+						return nil, nil, cutUnavailable, nil
+					}
+					pending = append(pending, ksCut)
+				} else {
+					pending = append(pending, ck.keyState)
+				}
+			}
+			continue
+		}
+		if uvs, ok := ksDep.valueState.(*variableDependenciesUploadedValueState[TReference, TMetadata]); ok && uvs.deepStopSet != nil && !stopSet.isSubsetOf(uvs.deepStopSet) {
+			// The keys below this key have not been
+			// visited. Use the cut summary of the entry
+			// that yielded the hit.
+			entry, ok := ksDep.deepEntries[uvs.deepStopSet]
+			if !ok {
+				return nil, nil, cutUnavailable, nil
+			}
+			summary, ok := entry.cutSummaries[stopSet.tiers]
+			if !ok {
+				return nil, nil, cutNeedsSummary, ksDep
+			}
+			if summary == nil {
+				return nil, nil, cutUnavailable, nil
+			}
+			if keepsLeaseReferences {
+				covered = append(covered, entry.references()...)
+			}
+			for _, ck := range summary {
+				if existing, ok := cut[ck.keyReference]; !ok || existing.keyState == nil {
+					if ksCut, ok := rc.keys[ck.keyReference]; ok && ksCut.valueState.isEvaluated() && ksCut.valueState.getError() == nil && ksCut.valueState.isVariableDependency() {
+						ck.keyState = ksCut
+					}
+					cut[ck.keyReference] = ck
+				}
+			}
 			continue
 		}
 		hoisted, outcome := expand(ksDep, ksDep.valueState)
 		if outcome != cutComputed {
-			return nil, nil, outcome
+			return nil, nil, outcome, nil
 		}
 		pending = append(pending, hoisted...)
 	}
-	return sortedKeyStates(cut), covered, cutComputed
+	return slices.SortedFunc(maps.Values(cut), func(a, b cutKey[TReference, TMetadata]) int {
+		return bytes.Compare(a.keyReference.GetRawReference(), b.keyReference.GetRawReference())
+	}), covered, cutComputed, nil
 }
 
 // computeCut calls computeCutLocked(), waiting for keys between the
-// key and its cut to be uploaded if needed. Keys are uploaded in the
-// order in which they were evaluated, and keys below a key are
-// evaluated before it, so this does not deadlock.
-func (rc *RecursiveComputer[TReference, TMetadata]) computeCut(ctx context.Context, ks *KeyState[TReference, TMetadata], vs valueState[TReference, TMetadata], stopSet *StopSet) ([]*KeyState[TReference, TMetadata], []model_core.Decodable[TReference], cutOutcome, error) {
+// key and its cut to be uploaded, and reading cut summaries if needed.
+// Keys are uploaded in the order in which they were evaluated, and keys
+// below a key are evaluated before it, so this does not deadlock.
+func (rc *RecursiveComputer[TReference, TMetadata]) computeCut(ctx context.Context, ks *KeyState[TReference, TMetadata], vs valueState[TReference, TMetadata], stopSet *StopSet) ([]cutKey[TReference, TMetadata], []model_core.Decodable[TReference], cutOutcome, error) {
 	rc.lock.Lock()
 	defer rc.lock.Unlock()
 	for {
-		cut, covered, outcome := rc.computeCutLocked(ks, vs, stopSet)
-		if outcome != cutPending {
+		cut, covered, outcome, ksSummary := rc.computeCutLocked(ks, vs, stopSet)
+		switch outcome {
+		case cutPending:
+			if err := rc.completedKeysWait.Wait(ctx, &rc.lock); err != nil {
+				return nil, nil, cutUnavailable, err
+			}
+		case cutNeedsSummary:
+			entryStopSet := ksSummary.valueState.(*variableDependenciesUploadedValueState[TReference, TMetadata]).deepStopSet
+			entryReference := ksSummary.deepEntries[entryStopSet].reference
+			rc.lock.Unlock()
+			summary, err := rc.readCutSummary(ctx, entryReference, stopSet)
+			rc.lock.Lock()
+			if err != nil {
+				return nil, nil, cutUnavailable, err
+			}
+			entry := ksSummary.deepEntries[entryStopSet]
+			if entry.cutSummaries == nil {
+				entry.cutSummaries = map[uint64][]cutKey[TReference, TMetadata]{}
+			}
+			entry.cutSummaries[stopSet.tiers] = summary
+			ksSummary.deepEntries[entryStopSet] = entry
+		default:
 			return cut, covered, outcome, nil
-		}
-		if err := rc.completedKeysWait.Wait(ctx, &rc.lock); err != nil {
-			return nil, nil, cutUnavailable, err
 		}
 	}
 }
 
-// buildLookupResultReferences builds a B-tree containing a sorted list
-// of references to LookupResult messages, without duplicates.
-func (rc *RecursiveComputer[TReference, TMetadata]) buildLookupResultReferences(ctx context.Context, references []model_core.Decodable[TReference]) (model_core.PatchedMessage[[]btree.Node[model_core_pb.DecodableReferenceView, wellknown.EmptyView, struct{}], TMetadata], error) {
-	slices.SortFunc(references, func(a, b model_core.Decodable[TReference]) int {
-		return bytes.Compare(a.Value.GetLocalReference().GetRawReference(), b.Value.GetLocalReference().GetRawReference())
-	})
-	references = slices.CompactFunc(references, func(a, b model_core.Decodable[TReference]) bool {
-		return a.Value.GetLocalReference() == b.Value.GetLocalReference()
-	})
+// readCutSummary reads the cut summary for a given stop set from the
+// LookupResult of a deep entry. Nil is returned if the entry does not
+// contain a valid summary for the stop set.
+func (rc *RecursiveComputer[TReference, TMetadata]) readCutSummary(ctx context.Context, entryReference model_core.Decodable[TReference], stopSet *StopSet) ([]cutKey[TReference, TMetadata], error) {
+	lookupResult, err := rc.lookupResultReader.ReadObject(ctx, entryReference)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
+	for _, summary := range lookupResult.Message.GetHitDeep().GetCutSummaries().All() {
+		if !bytes.Equal(summary.GetStopSetHash(), stopSet.hash[:]) {
+			continue
+		}
+		var cut []cutKey[TReference, TMetadata]
+		ok, err := rc.forEachCachedKey(ctx, model_core.Nested(lookupResult, summary.GetKeys().GetElements()), func(keyReference object.LocalReference, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) {
+			cut = append(cut, cutKey[TReference, TMetadata]{
+				keyReference: keyReference,
+				keyMessage:   newCompactMessage(key),
+			})
+		})
+		if err != nil {
+			return nil, err
+		}
+		references := summary.GetDependenciesHashRecordReferences()
+		const referenceSizeBytes = object.SHA256V1ReferenceSizeBytes
+		if !ok || len(references) != len(cut)*referenceSizeBytes {
+			return nil, nil
+		}
+		for i := range cut {
+			reference, err := rc.referenceFormat.NewLocalReference(references[i*referenceSizeBytes : (i+1)*referenceSizeBytes])
+			if err != nil {
+				return nil, nil
+			}
+			cut[i].dependenciesHashRecordReference = reference
+		}
+		return cut, nil
+	}
+	return nil, nil
+}
 
-	builder := btree.NewBuilder(
+// getKeysForCut creates a B-tree of the keys in a cut.
+func (rc *RecursiveComputer[TReference, TMetadata]) getKeysForCut(ctx context.Context, cut []cutKey[TReference, TMetadata]) (model_core.PatchedMessage[[]keysNode, TMetadata], error) {
+	keysBuilder := btree.NewBuilder(
 		ctx,
 		rc.btreeOptions,
-		btree.Summarizer[model_core_pb.DecodableReferenceView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_core_pb.DecodableReferenceView]{}),
+		btree.Summarizer[model_core_pb.AnyView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_core_pb.AnyView]{}),
 	)
-	defer builder.Discard()
-	for _, reference := range references {
-		if err := builder.PushChild(model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) btree.Node[model_core_pb.DecodableReferenceView, wellknown.EmptyView, struct{}] {
-			return btree.NewLeaf[model_core_pb.DecodableReferenceView, wellknown.EmptyView](
-				patcher.AddDecodableReference(
-					model_core.CopyDecodable(
-						reference,
-						model_core.CaptureExistingObject(rc.objectManager, reference.Value),
-					),
-				).Build(),
+	defer keysBuilder.Discard()
+	for _, ck := range cut {
+		key, err := ck.getKeyMessage()
+		if err != nil {
+			return model_core.PatchedMessage[[]keysNode, TMetadata]{}, err
+		}
+		if err := keysBuilder.PushChild(model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) keysNode {
+			return btree.NewLeaf[model_core_pb.AnyView, wellknown.EmptyView](
+				model_core.EmbedTopLevelAny(patcher, rc.objectManager, key).Build(),
 				struct{}{},
 			)
 		})); err != nil {
-			return model_core.PatchedMessage[[]btree.Node[model_core_pb.DecodableReferenceView, wellknown.EmptyView, struct{}], TMetadata]{}, err
+			return model_core.PatchedMessage[[]keysNode, TMetadata]{}, err
 		}
 	}
-	return builder.FinalizeList()
+	return keysBuilder.FinalizeList()
+}
+
+// buildCutSummaries computes the cuts of a key in the frontier for all
+// stop sets that do not contain the key's tier, and builds the
+// CutSummary messages that are stored in the key's whole-input entry.
+func (rc *RecursiveComputer[TReference, TMetadata]) buildCutSummaries(ctx context.Context, ks *KeyState[TReference, TMetadata], vs valueState[TReference, TMetadata]) (model_core.PatchedMessage[[]protorecord.Built[model_evaluation_cache_pb.LookupResult_CutSummaryView], TMetadata], error) {
+	patcher := model_core.NewReferencePatcher[TMetadata]()
+	var summaries []protorecord.Built[model_evaluation_cache_pb.LookupResult_CutSummaryView]
+	for _, stopSet := range rc.frontier.summaryStopSets {
+		if stopSet.containsTier(ks.tier) {
+			continue
+		}
+		cut, _, outcome, err := rc.computeCut(ctx, ks, vs, stopSet)
+		if err != nil {
+			patcher.Discard()
+			return model_core.PatchedMessage[[]protorecord.Built[model_evaluation_cache_pb.LookupResult_CutSummaryView], TMetadata]{}, err
+		}
+		if outcome != cutComputed || len(cut) == 0 {
+			continue
+		}
+		keys, err := rc.getKeysForCut(ctx, cut)
+		if err != nil {
+			patcher.Discard()
+			return model_core.PatchedMessage[[]protorecord.Built[model_evaluation_cache_pb.LookupResult_CutSummaryView], TMetadata]{}, err
+		}
+		references := make([]byte, 0, len(cut)*object.SHA256V1ReferenceSizeBytes)
+		for _, ck := range cut {
+			references = append(references, ck.dependenciesHashRecordReference.GetRawReference()...)
+		}
+		summaries = append(summaries, (&model_evaluation_cache_pb.LookupResult_CutSummaryBuilder{}).
+			SetStopSetHash(stopSet.hash[:]).
+			SetKeys(
+				(&list_pb.ListBuilder[model_evaluation_pb.KeysView]{}).
+					SetElements(btree.BuildAll(keys.Message)).
+					Build(),
+			).
+			SetDependenciesHashRecordReferences(references).
+			Build())
+		patcher.Merge(keys.Patcher)
+	}
+	return model_core.NewPatchedMessage(summaries, patcher), nil
 }
 
 // uploadDeepEntries stores deep entries of a key that has been
@@ -657,20 +886,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadDeepEntries(ctx contex
 			// all overridden keys, so that it can be looked
 			// up without a list of keys. The walk above
 			// only gathers the lookup results to cover.
-			cut = rc.getSortedOverriddenKeysLocked()
+			cut = newCutKeysLocked(rc.getSortedOverriddenKeysLocked())
 		}
-		var dependenciesHash [32]byte
+		ok = ok && len(cut) > 0
+		var dependenciesHash [sha256.Size]byte
 		if ok {
-			for _, ksDep := range cut {
-				if vsDep := ksDep.valueState; !vsDep.isEvaluated() || vsDep.getError() != nil || !vsDep.isVariableDependency() || (!stopSet.isEmpty() && !ksDep.keyMessage.isSet()) {
-					ok = false
-					break
-				}
-			}
-			ok = ok && len(cut) > 0
-		}
-		if ok {
-			dependenciesHash = computeDependenciesHash(cut)
+			dependenciesHash = computeCutDependenciesHash(cut)
 		}
 		var existingCut cutRead[TReference, TMetadata]
 		hasCutRead := false
@@ -688,12 +909,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadDeepEntries(ctx contex
 			// Store the list of keys in the cut, unless
 			// the list that was read is identical.
 			cutListReference = existingCut.reference
-			if !hasCutRead || !slices.Equal(cut, existingCut.cut) {
+			if !hasCutRead || !existingCut.equals(cut) {
 				cutTagKeyHash, err := rc.getDeepTagKeyHash(ks, model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookup_DEEP_CUT, stopSet, nil)
 				if err != nil {
 					return err
 				}
-				keys, err := rc.getKeysForSortedList(ctx, cut)
+				keys, err := rc.getKeysForCut(ctx, cut)
 				if err != nil {
 					return err
 				}
@@ -716,6 +937,18 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadDeepEntries(ctx contex
 				decodableCutListReference := model_core.CopyDecodable(cutTagKeyHash, storedCutListReference)
 				cutListReference = &decodableCutListReference
 				frontierDeepEntriesWrittenTotal.WithLabelValues(keyLabel, stopSet.name, "Cut").Inc()
+			}
+		}
+
+		// Whole-input entries of keys in the frontier carry the
+		// key's cuts for coarser stop sets, so that parents
+		// that obtain the key through this entry can still
+		// compute their own cuts.
+		var cutSummaries model_core.PatchedMessage[[]protorecord.Built[model_evaluation_cache_pb.LookupResult_CutSummaryView], TMetadata]
+		if stopSet.isEmpty() && ks.isNeverNested() && rc.frontier.hasWholeInputEntries() {
+			cutSummaries, err = rc.buildCutSummaries(ctx, ks, vs)
+			if err != nil {
+				return err
 			}
 		}
 
@@ -754,6 +987,10 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadDeepEntries(ctx contex
 					)
 					patcher.Merge(coveredLookupResults.Patcher)
 				}
+				if len(cutSummaries.Message) > 0 {
+					hitDeep.SetCutSummaries(protorecord.BuildRepeatedMessage(cutSummaries.Message...))
+					patcher.Merge(cutSummaries.Patcher)
+				}
 				return (&model_evaluation_cache_pb.LookupResultBuilder{}).SetHitDeep(hitDeep.Build())
 			}),
 		)
@@ -776,4 +1013,38 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadDeepEntries(ctx contex
 		rc.lock.Unlock()
 	}
 	return nil
+}
+
+// buildLookupResultReferences builds a B-tree containing a sorted list
+// of references to LookupResult messages, without duplicates.
+func (rc *RecursiveComputer[TReference, TMetadata]) buildLookupResultReferences(ctx context.Context, references []model_core.Decodable[TReference]) (model_core.PatchedMessage[[]btree.Node[model_core_pb.DecodableReferenceView, wellknown.EmptyView, struct{}], TMetadata], error) {
+	slices.SortFunc(references, func(a, b model_core.Decodable[TReference]) int {
+		return bytes.Compare(a.Value.GetLocalReference().GetRawReference(), b.Value.GetLocalReference().GetRawReference())
+	})
+	references = slices.CompactFunc(references, func(a, b model_core.Decodable[TReference]) bool {
+		return a.Value.GetLocalReference() == b.Value.GetLocalReference()
+	})
+
+	builder := btree.NewBuilder(
+		ctx,
+		rc.btreeOptions,
+		btree.Summarizer[model_core_pb.DecodableReferenceView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_core_pb.DecodableReferenceView]{}),
+	)
+	defer builder.Discard()
+	for _, reference := range references {
+		if err := builder.PushChild(model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) btree.Node[model_core_pb.DecodableReferenceView, wellknown.EmptyView, struct{}] {
+			return btree.NewLeaf[model_core_pb.DecodableReferenceView, wellknown.EmptyView](
+				patcher.AddDecodableReference(
+					model_core.CopyDecodable(
+						reference,
+						model_core.CaptureExistingObject(rc.objectManager, reference.Value),
+					),
+				).Build(),
+				struct{}{},
+			)
+		})); err != nil {
+			return model_core.PatchedMessage[[]btree.Node[model_core_pb.DecodableReferenceView, wellknown.EmptyView, struct{}], TMetadata]{}, err
+		}
+	}
+	return builder.FinalizeList()
 }

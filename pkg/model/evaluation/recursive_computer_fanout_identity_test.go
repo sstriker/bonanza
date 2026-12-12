@@ -2,6 +2,7 @@ package evaluation_test
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -314,4 +315,105 @@ func TestFanOutNotInTagKey(t *testing.T) {
 		util.Must(protorecord.Marshal(model_evaluation.NewActionTagKeyData(commonTagKeyData, withoutFanOut, []byte("overrides"), 64, frontier).Build())),
 		util.Must(protorecord.Marshal(model_evaluation.NewActionTagKeyData(commonTagKeyData, withFanOut, []byte("overrides"), 64, frontier).Build())),
 	)
+}
+
+// storedTags returns the keys of the tags in a harness' storage.
+func (h *cacheTestHarness) storedTags() map[[32]byte]struct{} {
+	h.storage.lock.Lock()
+	defer h.storage.lock.Unlock()
+	tags := make(map[[32]byte]struct{}, len(h.storage.tags))
+	for keyHash := range h.storage.tags {
+		tags[keyHash] = struct{}{}
+	}
+	return tags
+}
+
+// countTagDifferences returns the number of tags that are in only one
+// of two sets.
+func countTagDifferences(a, b map[[32]byte]struct{}) (int, int) {
+	onlyA, onlyB := 0, 0
+	for keyHash := range a {
+		if _, ok := b[keyHash]; !ok {
+			onlyA++
+		}
+	}
+	for keyHash := range b {
+		if _, ok := a[keyHash]; !ok {
+			onlyB++
+		}
+	}
+	return onlyA, onlyB
+}
+
+// TestFanOutStoredTags checks that the set of tags that a build stores
+// does not depend on scheduling, or on which entries yielded hits: a
+// cold build by a single RecursiveComputer, a build by a single
+// RecursiveComputer that obtains some units through their whole-input
+// entries, and builds whose units are all delegated store the same
+// tags. Deep entries of keys whose cuts pass through units obtained
+// through whole-input entries are computed from the cut summaries in
+// those entries.
+func TestFanOutStoredTags(t *testing.T) {
+	ctx := context.Background()
+	functions, overrides, root := fanOutIdentityGraph()
+	newHarness := func() *cacheTestHarness {
+		h := newCacheTestHarness(t)
+		h.frontier = newFanOutTestFrontier(true)
+		h.markRootRequested = true
+		h.probeName = "probe"
+		return h
+	}
+
+	hCold := newHarness()
+	coldValue, _ := hCold.build(ctx, t, functions, overrides, root)
+	coldTags := hCold.storedTags()
+
+	t.Run("UnitsHitBefore", func(t *testing.T) {
+		// Evaluate two units of the "high" tier first, so that
+		// the build obtains them, and the units below them,
+		// through whole-input entries.
+		prebuilds := []uint32{cacheTestDeepFrontierKeyBase + 100 + 13, cacheTestDeepFrontierKeyBase + 100 + 7}
+		prebuild := func(h *cacheTestHarness) {
+			for i, prebuildRoot := range prebuilds {
+				h.probeName = fmt.Sprintf("prebuild-%d", i)
+				h.build(ctx, t, functions, overrides, prebuildRoot)
+			}
+			h.probeName = "probe"
+		}
+
+		hPrebuildsOnly := newHarness()
+		prebuild(hPrebuildsOnly)
+		expectedTags := hPrebuildsOnly.storedTags()
+		for keyHash := range coldTags {
+			expectedTags[keyHash] = struct{}{}
+		}
+
+		h := newHarness()
+		prebuild(h)
+		tagResolvesFound := h.storage.tagResolvesFound
+		value, evaluations := h.build(ctx, t, functions, overrides, root)
+		require.Equal(t, coldValue, value)
+		require.NotZero(t, h.storage.tagResolvesFound-tagResolvesFound)
+		require.Zero(t, evaluations[cacheTestDeepFrontierKeyBase+100+13])
+
+		onlyExpected, onlyActual := countTagDifferences(expectedTags, h.storedTags())
+		t.Logf("units hit before: %d tags, %d missing, %d extra", len(expectedTags), onlyExpected, onlyActual)
+		require.Zero(t, onlyExpected)
+		require.Zero(t, onlyActual)
+	})
+
+	t.Run("Force", func(t *testing.T) {
+		for _, concurrency := range []int{2, 4} {
+			h := newHarness()
+			router := model_evaluation.NewEscalatingFanOutRouter(1)
+			router.Escalate("test")
+			outcome := h.fanOutBuild(ctx, t, functions, overrides, root, router, concurrency)
+			require.Equal(t, coldValue, outcome.value)
+
+			onlyCold, onlyForce := countTagDifferences(coldTags, h.storedTags())
+			t.Logf("force, %d evaluators: %d tags, %d missing, %d extra", concurrency, len(coldTags), onlyCold, onlyForce)
+			require.Zero(t, onlyCold)
+			require.Zero(t, onlyForce)
+		}
+	})
 }
