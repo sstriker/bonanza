@@ -180,6 +180,9 @@ type StoredResult struct {
 	// opposed to obtained from the cache. This is not part of what
 	// is stored.
 	Computed bool
+	// The name of the key's type, if known. This is not part of
+	// what is stored.
+	KeyType string
 }
 
 // GetStoredResults returns what was stored for every key that has
@@ -191,19 +194,28 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetStoredResults() map[objec
 	defer rc.lock.RUnlock()
 	results := map[object.LocalReference]StoredResult{}
 	for keyReference, ks := range rc.keys {
+		var result StoredResult
 		switch vs := ks.valueState.(type) {
 		case *variableDependenciesUploadedValueState[TReference, TMetadata]:
-			results[keyReference] = StoredResult{
+			result = StoredResult{
 				ValueFingerprint:      vs.dependenciesHashRecordReference,
 				LookupResultReference: vs.hitGraphletLookupResultReference.Value.GetLocalReference(),
 				Computed:              vs.computed,
 			}
 		case *noDependenciesUploadedValueState[TReference, TMetadata]:
-			results[keyReference] = StoredResult{
+			result = StoredResult{
 				LookupResultReference: vs.hitValueLookupResultReference.Value.GetLocalReference(),
 				Computed:              vs.computed,
 			}
+		default:
+			continue
 		}
+		if ks.keyMessage.isSet() {
+			if key, err := ks.keyMessage.get(); err == nil {
+				result.KeyType = internKeyTypeName(key.Message.GetType())
+			}
+		}
+		results[keyReference] = result
 	}
 	return results
 }
@@ -229,7 +241,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) WriteStoredResults(path stri
 		if result.Computed {
 			origin = "computed"
 		}
-		fmt.Fprintf(w, "%s %s %s %s\n", keyReference, fingerprint, result.LookupResultReference, origin)
+		keyType := result.KeyType
+		if keyType == "" {
+			keyType = "-"
+		}
+		fmt.Fprintf(w, "%s %s %s %s %s\n", keyReference, fingerprint, result.LookupResultReference, origin, keyType)
 	}
 	if err := w.Flush(); err != nil {
 		f.Close()
