@@ -130,3 +130,27 @@ func TestConfiguredTargetWithAspects(t *testing.T) {
 		requireEqualBuilders(t, setTestMessages(&model_analysis_pb.ConfiguredTarget_ValueBuilder{}, ownerProviderInstances, (*model_analysis_pb.ConfiguredTarget_ValueBuilder).SetProviderInstances), value.Message)
 	})
 }
+
+func TestConfiguredTargetStarlarkValueEncodersMissing(t *testing.T) {
+	// When the evaluation of a build is fanned out across builders,
+	// a builder may evaluate a configured target while the file
+	// creation parameters are available, but the Starlark value
+	// encoders are not. This must be reported as a missing
+	// dependency, as opposed to dereferencing the encoders.
+	ctrl, ctx := gomock.WithContext(t.Context(), t)
+	bct := newBaseComputerTester(ctrl)
+
+	e := NewMockConfiguredTargetEnvironmentForTesting(ctrl)
+	e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(nil, false).AnyTimes()
+	e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(nil, false).AnyTimes()
+	e.EXPECT().GetFileCreationParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+
+	_, err := bct.computer.ComputeConfiguredTargetValue(
+		ctx,
+		testMessageBuilderView[model_analysis_pb.ConfiguredTarget_KeyView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.ConfiguredTarget_KeyBuilder{}).
+			SetLabel("@@main+//:foo").
+			SetVariant(newTestTargetVariant(nil).Build()))),
+		e,
+	)
+	require.Equal(t, evaluation.ErrMissingDependency, err)
+}
