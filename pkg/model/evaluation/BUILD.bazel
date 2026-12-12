@@ -72,6 +72,7 @@ go_test(
     name = "evaluation_test",
     srcs = [
         "action_cache_test.go",
+        "graphlet_hit_index_internal_test.go",
         "graphlet_test.go",
         "key_message_types_test.go",
         "message_description_test.go",
@@ -118,6 +119,7 @@ go_test(
         "@com_github_buildbarn_bb_storage//pkg/program",
         "@com_github_buildbarn_bb_storage//pkg/testutil",
         "@com_github_buildbarn_bb_storage//pkg/util",
+        "@com_github_prometheus_client_golang//prometheus",
         "@com_github_stretchr_testify//require",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",

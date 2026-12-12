@@ -1052,6 +1052,14 @@ func findGraphletHit[TReference any](hits []graphletHit[TReference], tagKeyHash 
 // function of the set of hits that were added to it, not of the order
 // in which they were added. The returned boolean indicates whether the
 // resulting index differs from the existing one.
+//
+// This only holds if hits are added one at a time. Builders that store
+// hits concurrently each add their hit to the index they read, and the
+// last one to store the initial lookup result wins. As hits obtained
+// from the cache are not stored again, a hit that is lost this way is
+// not added later on. The index then contains a subset of the entries
+// it would have contained otherwise, which only causes lookups of the
+// missing hits to resolve their tags.
 func addGraphletHit[TReference object.BasicReference](existing []graphletHit[TReference], hit graphletHit[TReference]) ([]graphletHit[TReference], bool) {
 	i, found := sort.Find(len(existing), func(i int) int {
 		return bytes.Compare(hit.tagKeyHash[:], existing[i].tagKeyHash[:])
@@ -3036,6 +3044,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 	// index of graphlet hits. This allows subsequent lookups
 	// yielding the same dependencies hash to skip resolving the
 	// tag of the hit.
+	graphletHitsChanged := false
 	if len(graphletInitialDependencies) == len(graphletVariableDependencies) {
 		rc.lock.RLock()
 		dependenciesHash := computeDependenciesHash(graphletVariableDependencies)
@@ -3044,19 +3053,41 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 		if err != nil {
 			return badReference, nil, err
 		}
-		var graphletHitsChanged bool
 		graphletHits, graphletHitsChanged = addGraphletHit(graphletHits, graphletHit[TReference]{
 			tagKeyHash:            hitTagKeyHash.Value,
 			lookupResultReference: hitGraphletLookupResultReference.Value,
 		})
-		if graphletHitsChanged {
-			rootNeedsUpdate = true
-		}
 	}
 
 	if (graphletContainsIndirection || valueContainsIndirection) && !containsIndirectionSince.Message.IsSet() {
 		containsIndirectionSince = model_core.NewSimplePatchedMessage[TMetadata](wellknown.NewTimestampBuilderFromTime(rc.clock.Now()).Build())
 		rootNeedsUpdate = true
+	}
+
+	if !rootNeedsUpdate && graphletHitsChanged {
+		// The initial lookup result only needs to be updated
+		// to add an entry to the index of graphlet hits. As
+		// tags cannot be updated atomically, another builder
+		// may have stored an initial lookup result having a
+		// different set of dependencies or indirection
+		// timestamp while the hit was being stored. Don't
+		// overwrite it with the one that was read at the
+		// start, as that would discard its changes for the
+		// sake of an optimization. Losing the entry merely
+		// causes lookups of the hit to resolve its tag.
+		//
+		// The tag is resolved against storage, as a tag
+		// resolver that caches results may still return the
+		// value that was read at the start.
+		currentRootLookupResultReference, err := model_tag.ResolveDecodableTag(
+			tag.NewContextWithCacheControl(ctx, &tag.CacheControl{Bypass: true, NoStore: true}),
+			rc.tagStore,
+			rootTagKeyHash,
+		)
+		if err != nil && status.Code(err) != codes.NotFound {
+			return badReference, nil, err
+		}
+		rootNeedsUpdate = err == nil && currentRootLookupResultReference.Value.GetLocalReference() == rootLookupResultReference.Value.GetLocalReference()
 	}
 	if rootNeedsUpdate {
 		rootLookupResultReference, err = rc.storeInitialLookupResult(
