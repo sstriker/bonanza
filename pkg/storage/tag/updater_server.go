@@ -2,6 +2,7 @@ package tag
 
 import (
 	"context"
+	"time"
 
 	object_pb "bonanza.build/pkg/proto/storage/object"
 	"bonanza.build/pkg/proto/storage/tag"
@@ -68,6 +69,15 @@ func (s *updaterServer) UpdateTags(stream grpc.BidiStreamingServer[tag.UpdateTag
 				return nil, results
 			}
 			return operations, nil
+		},
+		func(operation *tag.UpdateTagsRequest_Operation) (time.Duration, bool) {
+			if timeout := operation.GetTimeout(); timeout != nil {
+				// An invalid timeout is clamped by
+				// AsDuration(). A negative one causes
+				// the operation to fail immediately.
+				return timeout.AsDuration(), true
+			}
+			return 0, false
 		},
 		func(ctx context.Context, operation *tag.UpdateTagsRequest_Operation) *tag.UpdateTagsResponse_Result {
 			result := tag.UpdateTagsResponse_Result_builder{

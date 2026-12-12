@@ -16,6 +16,7 @@ import (
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/testutil"
+	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
 
 	"google.golang.org/grpc"
@@ -368,4 +369,51 @@ func TestStreamingUpdater(t *testing.T) {
 	testutil.RequireEqualStatus(t, status.Error(codes.ResourceExhausted, "Disk full"), err)
 	require.NoError(t, updater.UpdateTag(ctx, namespace, goodKey, goodValue, []byte("lease2")))
 	require.Equal(t, map[tag.Key][]byte{goodKey: []byte("lease2")}, base.updated)
+}
+
+// deadlineObservingResolver is a tag resolver whose calls block until
+// their context is done, reporting why.
+type deadlineObservingResolver struct {
+	contextErrors chan error
+}
+
+func (r *deadlineObservingResolver) ResolveTag(ctx context.Context, namespace object.Namespace, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, bool, error) {
+	<-ctx.Done()
+	r.contextErrors <- ctx.Err()
+	return tag.SignedValue{}, false, util.StatusFromContext(ctx)
+}
+
+func TestStreamingResolverDeadline(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	// The stream outlives individual operations, so the deadline of
+	// the caller must be propagated as part of the operation. If it
+	// isn't, the server keeps processing operations that nobody is
+	// waiting for, each occupying a worker.
+	base := &deadlineObservingResolver{contextErrors: make(chan error, 1)}
+	server := tag.NewResolverServer(base, nil)
+	client := NewMockResolverClient(ctrl)
+	client.EXPECT().ResolveTags(gomock.Any()).DoAndReturn(
+		func(streamCtx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[tag_pb.ResolveTagsRequest, tag_pb.ResolveTagsResponse], error) {
+			clientStream, serverStream := newPipe[tag_pb.ResolveTagsRequest, tag_pb.ResolveTagsResponse](ctx)
+			go server.ResolveTags(serverStream)
+			return clientStream, nil
+		},
+	)
+	resolver := tag_grpc.NewStreamingResolver(client, nil)
+
+	key, _ := newTestKeyAndValue(t, 1)
+	operationCtx, cancelOperation := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancelOperation()
+	_, _, err := resolver.ResolveTag(operationCtx, object.Namespace{ReferenceFormat: object.SHA256V1ReferenceFormat}, key, nil)
+	require.Equal(t, codes.DeadlineExceeded, status.Code(err))
+
+	select {
+	case err := <-base.contextErrors:
+		require.Equal(t, context.DeadlineExceeded, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Deadline of the operation was not propagated to the server")
+	}
 }

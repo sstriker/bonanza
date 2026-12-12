@@ -5,6 +5,7 @@ import (
 	"io"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
 )
@@ -49,11 +50,18 @@ const maximumOperationStreamResultsPerMessage = 1024
 // getOperations extracts the operations from a request. If the request
 // as a whole is invalid (e.g., its lease validation context), it
 // returns the results with which all of its operations fail.
+//
+// The stream outlives individual operations, so clients can't use its
+// deadline to bound the time spent on an operation. Instead, getTimeout
+// returns the timeout the client provided as part of an operation, if
+// any. The operation is canceled once it has passed, so that operations
+// whose callers have given up don't occupy workers indefinitely.
 func serveOperationStream[TRequest, TOperation, TResult any](
 	streamCtx context.Context,
 	recv func() (TRequest, error),
 	send func([]TResult) error,
 	getOperations func(TRequest) ([]TOperation, []TResult),
+	getTimeout func(TOperation) (time.Duration, bool),
 	perform func(context.Context, TOperation) TResult,
 ) error {
 	ctx, cancel := context.WithCancel(streamCtx)
@@ -71,6 +79,15 @@ func serveOperationStream[TRequest, TOperation, TResult any](
 		}
 		sendErr <- err
 	}()
+
+	performWithTimeout := func(operation TOperation) TResult {
+		if timeout, ok := getTimeout(operation); ok {
+			operationCtx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			return perform(operationCtx, operation)
+		}
+		return perform(ctx, operation)
+	}
 
 	var workersWait sync.WaitGroup
 	receiveErr := func() error {
@@ -110,9 +127,9 @@ func serveOperationStream[TRequest, TOperation, TResult any](
 					workersCount++
 					workersWait.Add(1)
 					go func() {
-						results.add(perform(ctx, operation))
+						results.add(performWithTimeout(operation))
 						for operation := range operations {
-							results.add(perform(ctx, operation))
+							results.add(performWithTimeout(operation))
 						}
 						workersWait.Done()
 					}()
