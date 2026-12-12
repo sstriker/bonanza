@@ -37,17 +37,46 @@ type fakeResolver struct {
 	lock    sync.Mutex
 	results map[tag.Key]fakeResult
 	calls   int
+
+	// If set, the call with this number obtains its result,
+	// closes started and waits for release before returning it.
+	// This simulates a response that is in flight.
+	blockCall int
+	started   chan struct{}
+	release   chan struct{}
 }
 
 func (r *fakeResolver) ResolveTag(ctx context.Context, namespace struct{}, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, bool, error) {
 	r.lock.Lock()
-	defer r.lock.Unlock()
 	r.calls++
+	block := r.blockCall != 0 && r.calls == r.blockCall
 	result, ok := r.results[key]
+	r.lock.Unlock()
+	if block {
+		close(r.started)
+		<-r.release
+	}
 	if !ok {
 		return tag.SignedValue{}, false, status.Error(codes.NotFound, "Tag not found")
 	}
 	return result.signedValue, result.complete, result.err
+}
+
+// blockNextCall causes the next call against the fake resolver to
+// block until the returned function is called.
+func (r *fakeResolver) blockNextCall() (started <-chan struct{}, release func()) {
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	r.blockCall = r.calls + 1
+	r.started = make(chan struct{})
+	r.release = make(chan struct{})
+	return r.started, func() { close(r.release) }
+}
+
+func (r *fakeResolver) getCalls() int {
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	return r.calls
 }
 
 func newValue(hash string) tag.SignedValue {
@@ -228,5 +257,91 @@ func TestResolver(t *testing.T) {
 		_, _, err = resolver.ResolveTag(ctx, struct{}{}, key1, nil)
 		require.NoError(t, err)
 		require.Equal(t, 3, base.calls)
+	})
+
+	t.Run("InFlightResultsDoNotSurviveStateChange", func(t *testing.T) {
+		// Results of resolutions that were in flight while all
+		// entries were dropped because storage lost data may
+		// predate the loss. They must not be inserted.
+		for _, background := range []bool{false, true} {
+			base, clock, state, resolver := newResolver()
+			require.NoError(t, resolver.CheckStorageState(ctx))
+			if background {
+				for i := 0; i < 2; i++ {
+					_, _, err := resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+					require.NoError(t, err)
+				}
+			}
+
+			started, release := base.blockNextCall()
+			done := make(chan struct{})
+			go func() {
+				if background {
+					resolver.RefreshDirtyTags(ctx)
+				} else {
+					resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+				}
+				close(done)
+			}()
+			<-started
+			clock.now = clock.now.Add(time.Second)
+			state.GetReplicas()[0].SetIncarnationsHash([]byte{2})
+			require.NoError(t, resolver.CheckStorageState(ctx))
+			release()
+			<-done
+
+			calls := base.getCalls()
+			_, _, err := resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+			require.NoError(t, err)
+			require.Equal(t, calls+1, base.getCalls())
+		}
+	})
+
+	t.Run("InFlightResultsDoNotSurviveNoStore", func(t *testing.T) {
+		// A background resolution that was in flight while the
+		// tag was read in order to be updated must not insert
+		// the value that is about to be replaced.
+		base, _, _, resolver := newResolver()
+		for i := 0; i < 2; i++ {
+			_, _, err := resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+			require.NoError(t, err)
+		}
+
+		started, release := base.blockNextCall()
+		done := make(chan struct{})
+		go func() {
+			resolver.RefreshDirtyTags(ctx)
+			close(done)
+		}()
+		<-started
+		_, _, err := resolver.ResolveTag(tag.NewContextWithCacheControl(ctx, &tag.CacheControl{Bypass: true, NoStore: true}), struct{}{}, key1, nil)
+		require.NoError(t, err)
+		release()
+		<-done
+
+		calls := base.getCalls()
+		_, _, err = resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+		require.NoError(t, err)
+		require.Equal(t, calls+1, base.getCalls())
+	})
+
+	t.Run("DroppedEntriesAreNotRefreshed", func(t *testing.T) {
+		// Tags whose entries were dropped after being served
+		// from the cache must not be inserted by the refresh.
+		base, clock, state, resolver := newResolver()
+		require.NoError(t, resolver.CheckStorageState(ctx))
+		for i := 0; i < 2; i++ {
+			_, _, err := resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+			require.NoError(t, err)
+		}
+		clock.now = clock.now.Add(time.Second)
+		state.GetReplicas()[0].SetIncarnationsHash([]byte{2})
+		require.NoError(t, resolver.CheckStorageState(ctx))
+		resolver.RefreshDirtyTags(ctx)
+		require.Equal(t, 1, base.getCalls())
+
+		_, _, err := resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+		require.NoError(t, err)
+		require.Equal(t, 2, base.getCalls())
 	})
 }

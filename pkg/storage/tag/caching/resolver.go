@@ -76,8 +76,8 @@ type cacheKey[TNamespace comparable] struct {
 
 type entry struct {
 	signedValue tag.SignedValue
-	// The time at which the tag was last resolved against storage,
-	// and reported as being complete.
+	// The time at which the last resolution of the tag against
+	// storage that reported it as being complete was started.
 	resolvedAt time.Time
 	// Whether the entry was served from the cache since it was
 	// last resolved against storage, meaning that it is part of
@@ -120,6 +120,30 @@ type Resolver[TNamespace comparable] struct {
 	// observed by the last call to CheckStorageState().
 	haveStateHash bool
 	stateHash     [sha256.Size]byte
+	// Incremented every time all entries are dropped. Results of
+	// resolutions that were started before that may predate the
+	// loss of data, and are discarded.
+	epoch uint64
+	// The highest watermark observed by CheckStorageState().
+	// Results of resolutions that were started at or before it are
+	// discarded.
+	cutoff time.Time
+}
+
+// resolution contains the state of the cache at the time a
+// resolution of a tag against storage was started.
+type resolution struct {
+	epoch     uint64
+	startedAt time.Time
+}
+
+// startResolution captures the state of the cache before a tag is
+// resolved against storage. r.lock must be held.
+func (r *Resolver[TNamespace]) startResolution() resolution {
+	return resolution{
+		epoch:     r.epoch,
+		startedAt: r.clock.Now(),
+	}
 }
 
 var (
@@ -167,11 +191,12 @@ func (r *Resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamesp
 
 	k := cacheKey[TNamespace]{namespace: namespace, key: key}
 	cacheControl := tag.CacheControlFromContext(ctx)
+	r.lock.Lock()
+	res := r.startResolution()
 	if cacheControl != nil && cacheControl.Bypass {
 		resolverResolvesBypassed.Inc()
 	} else {
-		now := r.clock.Now()
-		r.lock.Lock()
+		now := res.startedAt
 		if e, ok := r.entries[k]; ok {
 			if now.Sub(e.resolvedAt) < r.maximumAge {
 				if !e.dirty {
@@ -191,8 +216,8 @@ func (r *Resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamesp
 		} else {
 			resolverResolvesMiss.Inc()
 		}
-		r.lock.Unlock()
 	}
+	r.lock.Unlock()
 
 	signedValue, complete, err := r.base.ResolveTag(ctx, namespace, key, nil)
 	if cacheControl != nil && cacheControl.Bypass && cacheControl.NoStore {
@@ -200,7 +225,7 @@ func (r *Resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamesp
 		delete(r.entries, k)
 		r.lock.Unlock()
 	} else {
-		r.processResult(k, signedValue, complete, err)
+		r.processResult(k, res, signedValue, complete, err /* mayInsert = */, true)
 	}
 	return signedValue, complete, err
 }
@@ -208,17 +233,35 @@ func (r *Resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamesp
 // processResult updates the cache with the result of resolving a tag
 // against storage. It returns whether an existing entry was left
 // unchanged, replaced by a different value, or removed.
-func (r *Resolver[TNamespace]) processResult(k cacheKey[TNamespace], signedValue tag.SignedValue, complete bool, err error) (changed, evicted bool) {
+//
+// Results of resolutions that were started before entries were
+// dropped, or before the entry was last refreshed, are not stored. New
+// entries are only inserted if mayInsert is set, so that entries
+// that were dropped while a background resolution was in flight are
+// not reinstated by it.
+func (r *Resolver[TNamespace]) processResult(k cacheKey[TNamespace], res resolution, signedValue tag.SignedValue, complete bool, err error, mayInsert bool) (changed, evicted bool) {
 	r.lock.Lock()
 	defer r.lock.Unlock()
 	e, hasEntry := r.entries[k]
 	if err == nil && complete {
-		now := r.clock.Now()
+		if res.epoch != r.epoch || !res.startedAt.After(r.cutoff) {
+			// Storage may have lost data after the
+			// resolution was performed.
+			return false, false
+		}
 		if hasEntry {
+			if res.startedAt.Before(e.resolvedAt) {
+				// The entry is based on a more recent
+				// resolution.
+				return false, false
+			}
 			changed = !e.signedValue.Equal(signedValue)
 			e.signedValue = signedValue
-			e.resolvedAt = now
+			e.resolvedAt = res.startedAt
 			return changed, false
+		}
+		if !mayInsert {
+			return false, false
 		}
 		if len(r.entries) >= r.maximumEntries {
 			// The cache is full. Drop an arbitrary entry.
@@ -233,7 +276,7 @@ func (r *Resolver[TNamespace]) processResult(k cacheKey[TNamespace], signedValue
 		}
 		r.entries[k] = &entry{
 			signedValue: signedValue,
-			resolvedAt:  now,
+			resolvedAt:  res.startedAt,
 		}
 		return false, false
 	}
@@ -259,6 +302,7 @@ func (r *Resolver[TNamespace]) CheckStorageState(ctx context.Context) error {
 		r.lock.Lock()
 		resolverEntriesDroppedStateUnavailable.Add(float64(len(r.entries)))
 		clear(r.entries)
+		r.epoch++
 		r.haveStateHash = false
 		r.lock.Unlock()
 		return util.StatusWrap(err, "Failed to obtain the state of storage")
@@ -285,14 +329,21 @@ func (r *Resolver[TNamespace]) CheckStorageState(ctx context.Context) error {
 
 	r.lock.Lock()
 	defer r.lock.Unlock()
+	cutoffRaised := cutoff.After(r.cutoff)
+	if cutoffRaised {
+		r.cutoff = cutoff
+	}
 	if !r.haveStateHash || !bytes.Equal(r.stateHash[:], stateHash) {
 		resolverEntriesDroppedStateChanged.Add(float64(len(r.entries)))
 		clear(r.entries)
+		r.epoch++
 		r.haveStateHash = true
 		copy(r.stateHash[:], stateHash)
 		return nil
 	}
-	if !cutoff.IsZero() {
+	if cutoffRaised {
+		// Entries can only have been resolved at or before
+		// the cutoff if it was raised.
 		for k, e := range r.entries {
 			if !e.resolvedAt.After(cutoff) {
 				delete(r.entries, k)
@@ -307,13 +358,17 @@ func (r *Resolver[TNamespace]) CheckStorageState(ctx context.Context) error {
 // and empties the set. It is called periodically by Run().
 func (r *Resolver[TNamespace]) RefreshDirtyTags(ctx context.Context) {
 	r.lock.Lock()
-	dirty := r.dirty
-	r.dirty = nil
-	for _, k := range dirty {
-		if e, ok := r.entries[k]; ok {
+	res := r.startResolution()
+	dirty := r.dirty[:0:0]
+	for _, k := range r.dirty {
+		// Skip tags whose entries were dropped in the
+		// meantime.
+		if e, ok := r.entries[k]; ok && e.dirty {
 			e.dirty = false
+			dirty = append(dirty, k)
 		}
 	}
+	r.dirty = nil
 	r.lock.Unlock()
 
 	var group errgroup.Group
@@ -321,7 +376,7 @@ func (r *Resolver[TNamespace]) RefreshDirtyTags(ctx context.Context) {
 	for _, k := range dirty {
 		group.Go(func() error {
 			signedValue, complete, err := r.base.ResolveTag(ctx, k.namespace, k.key, nil)
-			changed, evicted := r.processResult(k, signedValue, complete, err)
+			changed, evicted := r.processResult(k, res, signedValue, complete, err /* mayInsert = */, false)
 			switch {
 			case evicted || (err == nil && !complete) || status.Code(err) == codes.NotFound:
 				resolverBackgroundResolvesEvicted.Inc()
