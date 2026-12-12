@@ -94,18 +94,26 @@ func (c *cachingClient[TReference]) RunAction(
 		&baseErr,
 	)
 	return func(yield func(remoteexecution.ExecutionUpdate[*model_core.Decodable[TReference]]) bool) {
+		stopped := false
 		for update := range updates {
 			if !yield(update) {
-				// The caller is no longer interested in
-				// the outcome. Don't store a result that
-				// may not have been reported in full.
-				*resultReferenceOut = baseResultReference
-				*errOut = baseErr
-				return
+				// The caller is no longer interested
+				// in the outcome. Let the base client
+				// finish, so that it reports the
+				// cancelation.
+				stopped = true
+				break
 			}
 		}
 		if baseErr != nil {
 			*errOut = baseErr
+			return
+		}
+		if stopped {
+			// Don't store a result that may not have
+			// been reported in full.
+			*resultReferenceOut = baseResultReference
+			*errOut = nil
 			return
 		}
 		if err := c.cache.UpdateActionResult(ctx, platformECDHPublicKey, action, actionAdditionalData, baseResultReference); err != nil {

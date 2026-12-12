@@ -95,8 +95,13 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 	// Fetches only yield a deterministic result if an integrity is
 	// provided, as the fetcher rejects files whose contents don't
 	// match. Only such fetches may be answered from the action
-	// cache. Unlike commands, fetches report failures as part of
-	// the result. These are not cached, as they may be transient.
+	// cache. Failures are reported as part of the result, and are
+	// not cached, as they may be transient.
+	//
+	// Commands also report failures as part of the result, but
+	// these are cached by NewCachingClient(). This is consistent
+	// with the evaluation cache, which already stores
+	// RawActionResult values regardless of their outcome.
 	var resultReference *model_core.Decodable[TReference]
 	useActionCache := c.actionCache != nil && target.GetIntegrity().IsSet()
 	if useActionCache {
