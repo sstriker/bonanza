@@ -27,6 +27,7 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/program"
 	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
 	"google.golang.org/grpc/codes"
@@ -44,12 +45,22 @@ type cacheTestStorage struct {
 	tags    map[[sha256.Size]byte]object.LocalReference
 
 	tagResolvesFound int
+
+	// Number of times each tag was resolved successfully.
+	tagResolvesFoundByKey map[[sha256.Size]byte]int
+
+	// Number of upcoming reads of an object that should fail
+	// with NotFound, even though the object is present.
+	readFailures map[object.LocalReference]int
 }
 
 func newCacheTestStorage() *cacheTestStorage {
 	return &cacheTestStorage{
 		objects: map[object.LocalReference]*object.Contents{},
 		tags:    map[[sha256.Size]byte]object.LocalReference{},
+
+		tagResolvesFoundByKey: map[[sha256.Size]byte]int{},
+		readFailures:          map[object.LocalReference]int{},
 	}
 }
 
@@ -75,6 +86,10 @@ func (*cacheTestStorage) ReferenceObject(capturedObject model_core.MetadataEntry
 func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.LocalReference) (model_core.Message[[]byte, object.LocalReference], error) {
 	s.lock.Lock()
 	contents, ok := s.objects[reference]
+	if s.readFailures[reference] > 0 {
+		s.readFailures[reference]--
+		ok = false
+	}
 	s.lock.Unlock()
 	if !ok {
 		return model_core.Message[[]byte, object.LocalReference]{}, status.Error(codes.NotFound, "Object not found")
@@ -90,6 +105,7 @@ func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]
 		return object.LocalReference{}, status.Error(codes.NotFound, "Tag not found")
 	}
 	s.tagResolvesFound++
+	s.tagResolvesFoundByKey[keyHash]++
 	return reference, nil
 }
 
@@ -98,6 +114,26 @@ func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]b
 	s.tags[keyHash] = reference
 	s.lock.Unlock()
 	return nil
+}
+
+// getGraphletHitIndexLookups returns the current value of the
+// counter of lookups against the index of graphlet hits having a
+// given outcome.
+func getGraphletHitIndexLookups(t *testing.T, outcome string) float64 {
+	metricFamilies, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	for _, metricFamily := range metricFamilies {
+		if metricFamily.GetName() == "bonanza_evaluation_graphlet_hit_index_lookups_total" {
+			for _, metric := range metricFamily.GetMetric() {
+				for _, label := range metric.GetLabel() {
+					if label.GetName() == "outcome" && label.GetValue() == outcome {
+						return metric.GetCounter().GetValue()
+					}
+				}
+			}
+		}
+	}
+	return 0
 }
 
 // cacheTestClock is a clock whose time can be adjusted by tests.
@@ -443,6 +479,47 @@ func TestRecursiveComputerCache(t *testing.T) {
 		require.Equal(t, indexedAscending, indexedStates(descending))
 	})
 
+	// getIndexedGraphletHits returns the references of the objects
+	// containing graphlet hits that are stored in indices of
+	// initial lookup results, and the keys of the tags under which
+	// the same objects are stored. Such objects are identified by
+	// being the target of a tag, while also being an outgoing
+	// reference of the target of another tag.
+	//
+	// Apart from the keys that are part of the test, this also
+	// includes hits of the keys that build() uses to obtain the
+	// value of the root key. As these keys differ between builds,
+	// these hits are never looked up.
+	getIndexedGraphletHits := func(h *cacheTestHarness) map[object.LocalReference][sha256.Size]byte {
+		h.storage.lock.Lock()
+		defer h.storage.lock.Unlock()
+		tagKeysByReference := map[object.LocalReference][sha256.Size]byte{}
+		for keyHash, reference := range h.storage.tags {
+			tagKeysByReference[reference] = keyHash
+		}
+		hits := map[object.LocalReference][sha256.Size]byte{}
+		for reference := range tagKeysByReference {
+			contents := h.storage.objects[reference]
+			for i := 0; i < reference.GetDegree(); i++ {
+				if childReference := contents.GetOutgoingReference(i); childReference != reference {
+					if keyHash, ok := tagKeysByReference[childReference]; ok {
+						hits[childReference] = keyHash
+					}
+				}
+			}
+		}
+		return hits
+	}
+	countTagResolves := func(h *cacheTestHarness, hits map[object.LocalReference][sha256.Size]byte) int {
+		h.storage.lock.Lock()
+		defer h.storage.lock.Unlock()
+		count := 0
+		for _, keyHash := range hits {
+			count += h.storage.tagResolvesFoundByKey[keyHash]
+		}
+		return count
+	}
+
 	t.Run("GraphletHitIndexObjectMissing", func(t *testing.T) {
 		// If the object referenced by the index is absent,
 		// the lookup must fall back to resolving the tag.
@@ -455,35 +532,77 @@ func TestRecursiveComputerCache(t *testing.T) {
 		_, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyA: 1}, keyRoot)
 		require.NotZero(t, evaluations[keyRoot])
 
-		// The hit is served through the index.
+		// The hit is served through the index, meaning that
+		// the tag of the hit is not resolved.
+		hits := getIndexedGraphletHits(h)
+		require.NotEmpty(t, hits)
 		before := h.storage.tagResolvesFound
+		hitTagResolvesBefore := countTagResolves(h, hits)
 		value, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyA: 1}, keyRoot)
 		require.Equal(t, uint32(1), value)
 		require.Zero(t, evaluations[keyRoot])
 		require.Equal(t, 1, h.storage.tagResolvesFound-before)
+		require.Equal(t, hitTagResolvesBefore, countTagResolves(h, hits))
 
-		// Drop all objects that are only reachable through
-		// the index, by removing every object that is not
-		// directly referenced by a tag. The initial lookup
-		// result remains, but the hit must now be obtained
-		// by resolving its tag, which fails to read as well,
-		// causing the key to be evaluated again.
+		// Drop the objects containing the graphlet hits, which
+		// are referenced both by the index and by the tags of
+		// the hits. The lookup must resolve the tag of the
+		// hit, which fails to read as well, causing the key to
+		// be evaluated again.
+		hits = getIndexedGraphletHits(h)
 		h.storage.lock.Lock()
-		initialObjects := map[object.LocalReference]struct{}{}
-		for _, v := range h.storage.tags {
-			if v.GetDegree() > 0 {
-				initialObjects[v] = struct{}{}
-			}
-		}
-		for reference := range h.storage.objects {
-			if _, ok := initialObjects[reference]; !ok {
-				delete(h.storage.objects, reference)
-			}
+		for hitReference := range hits {
+			delete(h.storage.objects, hitReference)
 		}
 		h.storage.lock.Unlock()
+		hitTagResolvesBefore = countTagResolves(h, hits)
 		value, evaluations = h.build(ctx, t, functions, map[uint32]uint32{keyA: 1}, keyRoot)
 		require.Equal(t, uint32(1), value)
 		require.NotZero(t, evaluations[keyRoot])
+		require.Equal(t, hitTagResolvesBefore+1, countTagResolves(h, hits))
+	})
+
+	t.Run("GraphletHitIndexReadFailure", func(t *testing.T) {
+		// If reading the object referenced by the index
+		// fails, the lookup must fall back to resolving the
+		// tag of the hit. If reading the object through the
+		// tag succeeds, the key must not be evaluated.
+		h := newCacheTestHarness(t)
+		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+			keyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				return get(keyA)
+			},
+		}
+		_, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyA: 1}, keyRoot)
+		require.NotZero(t, evaluations[keyRoot])
+
+		hits := getIndexedGraphletHits(h)
+		require.NotEmpty(t, hits)
+		h.storage.lock.Lock()
+		for hitReference := range hits {
+			h.storage.readFailures[hitReference] = 1
+		}
+		h.storage.lock.Unlock()
+		hitTagResolvesBefore := countTagResolves(h, hits)
+		missesBefore := getGraphletHitIndexLookups(t, "Miss")
+		value, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyA: 1}, keyRoot)
+		require.Equal(t, uint32(1), value)
+		require.Zero(t, evaluations[keyRoot])
+		require.Equal(t, hitTagResolvesBefore+1, countTagResolves(h, hits))
+		require.Equal(t, missesBefore+1, getGraphletHitIndexLookups(t, "Miss"))
+
+		// Without the read failure, the hit is served through
+		// the index again.
+		h.storage.lock.Lock()
+		clear(h.storage.readFailures)
+		h.storage.lock.Unlock()
+		hitTagResolvesBefore = countTagResolves(h, hits)
+		hitsBefore := getGraphletHitIndexLookups(t, "Hit")
+		value, evaluations = h.build(ctx, t, functions, map[uint32]uint32{keyA: 1}, keyRoot)
+		require.Equal(t, uint32(1), value)
+		require.Zero(t, evaluations[keyRoot])
+		require.Equal(t, hitTagResolvesBefore, countTagResolves(h, hits))
+		require.Equal(t, hitsBefore+1, getGraphletHitIndexLookups(t, "Hit"))
 	})
 
 	t.Run("ManyDependencies", func(t *testing.T) {
