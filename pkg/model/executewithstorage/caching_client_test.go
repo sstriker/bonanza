@@ -116,13 +116,12 @@ func (c *cachingClientTestBaseClient) RunAction(
 			*errOut = status.Error(codes.Canceled, "Caller canceled iteration of execution updates")
 			return
 		}
-		if c.err != nil {
-			*errOut = c.err
-			return
-		}
 		resultReference := cachingClientTestResultReference
 		*resultReferenceOut = &resultReference
-		*errOut = nil
+		// Return a result even if an error is reported, so
+		// that tests can validate that results of failed
+		// executions are not stored.
+		*errOut = c.err
 	}
 }
 
@@ -141,15 +140,13 @@ func TestCachingClient(t *testing.T) {
 			(&model_encoding_pb.BinaryEncoderBuilder{}).SetZstdCompressing((&wellknown.EmptyBuilder{}).Build()),
 		)
 	}
-	baseClient := &cachingClientTestBaseClient{}
-	client := executewithstorage.NewCachingClient(
-		baseClient,
-		executewithstorage.NewTagBackedActionCache[object.LocalReference, model_core.ReferenceMetadata](
+	newCache := func(signaturePublicKey []byte, entryEncoders protorecord.RepeatedMessage[model_encoding_pb.BinaryEncoderView]) executewithstorage.ActionCache[object.LocalReference] {
+		return executewithstorage.NewTagBackedActionCache[object.LocalReference, model_core.ReferenceMetadata](
 			storage,
 			storage,
 			object.SHA256V1ReferenceFormat,
-			[]byte("signature public key"),
-			newEncoders(false),
+			signaturePublicKey,
+			entryEncoders,
 			keyedEncoder,
 			model_parser.NewParsedObjectReader(
 				storage,
@@ -158,7 +155,12 @@ func TestCachingClient(t *testing.T) {
 					model_parser.NewProtoObjectParser[object.LocalReference, model_executewithstorage_pb.ActionResultCacheEntryView](),
 				),
 			),
-		),
+		)
+	}
+	baseClient := &cachingClientTestBaseClient{}
+	client := executewithstorage.NewCachingClient(
+		baseClient,
+		newCache([]byte("signature public key"), newEncoders(false)),
 	)
 
 	platformPrivateKey1, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -300,6 +302,39 @@ func TestCachingClient(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 1, updates)
 		require.Equal(t, executionsBefore+1, baseClient.executions)
+	})
+
+	t.Run("DifferentCaches", func(t *testing.T) {
+		// Entries should only be shared between caches that
+		// use the same signature key and entry encoders, as
+		// these determine who may write entries and how they
+		// are encoded.
+		for _, cache := range []executewithstorage.ActionCache[object.LocalReference]{
+			newCache([]byte("other signature public key"), newEncoders(false)),
+			newCache([]byte("signature public key"), newEncoders(true)),
+		} {
+			otherClient := executewithstorage.NewCachingClient(baseClient, cache)
+			executionsBefore := baseClient.executions
+			var resultReference *model_core.Decodable[object.LocalReference]
+			var errRun error
+			for range otherClient.RunAction(
+				ctx,
+				baseRequest.platformPrivateKey.PublicKey(),
+				&executewithstorage.Action[object.LocalReference]{
+					Reference: baseRequest.actionReference,
+					Encoders:  newEncoders(baseRequest.compress),
+					Type:      baseRequest.actionType,
+				},
+				encryptedaction_pb.Action_AdditionalData_builder{
+					ExecutionTimeout: &durationpb.Duration{Seconds: baseRequest.timeoutSeconds},
+				}.Build(),
+				&resultReference,
+				&errRun,
+			) {
+			}
+			require.NoError(t, errRun)
+			require.Equal(t, executionsBefore+1, baseClient.executions)
+		}
 	})
 
 	t.Run("CacheErrorsArePropagated", func(t *testing.T) {
