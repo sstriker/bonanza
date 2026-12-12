@@ -67,20 +67,8 @@ func registerFrontierMetrics() {
 	})
 }
 
-func (fks *frontierKeyState[TReference, TMetadata]) getMetricsKeyLabel() string {
-	if fks.isRequested {
-		return "Requested"
-	}
-	return "Frontier"
-}
-
-// MarkRequestedKey marks a key as being requested, meaning that it
-// gets the deep entries of requested keys. This must be called before
-// evaluation starts.
-func (rc *RecursiveComputer[TReference, TMetadata]) MarkRequestedKey(ks *KeyState[TReference, TMetadata]) {
-	rc.lock.Lock()
-	ks.isRequested = true
-	rc.lock.Unlock()
+func (rc *RecursiveComputer[TReference, TMetadata]) getMetricsKeyLabel(ks *KeyState[TReference, TMetadata]) string {
+	return rc.frontier.tiers[ks.tier].Name
 }
 
 // getDeepStopSets returns the stop sets for which a key has deep
@@ -89,9 +77,6 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getDeepStopSets(ks *KeyState
 	f := rc.frontier
 	if f == nil {
 		return nil
-	}
-	if ks.isRequested {
-		return f.requestedKeyStopSets
 	}
 	if ks.tier >= 0 {
 		return f.tierStopSets[ks.tier]
@@ -131,7 +116,7 @@ type deepLookingUpValueState[TReference object.BasicReference, TMetadata model_c
 func (vs *deepLookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
 	stopSets := rc.getDeepStopSets(ks)
 	stopSetIndex, cut := vs.stopSetIndex, vs.cut
-	keyLabel := ks.getMetricsKeyLabel()
+	keyLabel := rc.getMetricsKeyLabel(ks)
 	for ; stopSetIndex < len(stopSets); stopSetIndex, cut = stopSetIndex+1, nil {
 		stopSet := stopSets[stopSetIndex]
 		if cut == nil {
@@ -306,14 +291,15 @@ func (deepLookingUpValueState[TReference, TMetadata]) getSettledDependencies() [
 }
 
 // computeCutLocked computes the cut of an evaluated key for a given
-// stop set: the nearest keys below it that are overridden or whose
-// tier is part of the stop set. False is returned if the cut cannot be
-// computed, because some of the keys below the key have not been
-// evaluated, or were obtained through a deep entry having a stop set
-// that the requested one is not a subset of.
+// stop set: the nearest keys below it that are overridden or at which
+// the walk stops (see Frontier.stopsAt()). False is returned if the cut
+// cannot be computed, because some of the keys below the key have not
+// been evaluated, or were obtained through a deep entry having a stop
+// set that the given one is not a subset of. The latter cannot occur,
+// as the walk stops at such keys, but is checked nonetheless.
 //
 // This method must be called with the RecursiveComputer's lock held.
-func (*RecursiveComputer[TReference, TMetadata]) computeCutLocked(ks *KeyState[TReference, TMetadata], stopSet *StopSet) ([]*KeyState[TReference, TMetadata], bool) {
+func (rc *RecursiveComputer[TReference, TMetadata]) computeCutLocked(ks *KeyState[TReference, TMetadata], stopSet *StopSet) ([]*KeyState[TReference, TMetadata], bool) {
 	cut := map[*KeyState[TReference, TMetadata]]struct{}{}
 	visited := map[*KeyState[TReference, TMetadata]]struct{}{ks: {}}
 	expand := func(ksExpand *KeyState[TReference, TMetadata]) ([]*KeyState[TReference, TMetadata], bool) {
@@ -338,7 +324,7 @@ func (*RecursiveComputer[TReference, TMetadata]) computeCutLocked(ks *KeyState[T
 			continue
 		}
 		visited[ksDep] = struct{}{}
-		if ksDep.valueState.isOverridden() || stopSet.containsTier(ksDep.tier) {
+		if ksDep.valueState.isOverridden() || rc.frontier.stopsAt(stopSet, ksDep.tier) {
 			cut[ksDep] = struct{}{}
 			continue
 		}
@@ -375,7 +361,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadDeepEntries(ctx contex
 		stopSets = stopSets[:slices.Index(stopSets, uvs.deepStopSet)]
 	}
 
-	keyLabel := ks.getMetricsKeyLabel()
+	keyLabel := rc.getMetricsKeyLabel(ks)
 	for _, stopSet := range stopSets {
 		rc.lock.RLock()
 		var cut []*KeyState[TReference, TMetadata]

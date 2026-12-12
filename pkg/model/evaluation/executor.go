@@ -423,7 +423,6 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				return result
 			}
 			requestedKeyStates = append(requestedKeyStates, keyState)
-			recursiveComputer.MarkRequestedKey(keyState)
 		}
 
 		// Perform the build.
