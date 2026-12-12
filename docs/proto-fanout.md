@@ -241,3 +241,77 @@ All processes share 4 CPUs, so the wall times show overhead, not speed-up. Build
 4. **Nondeterministic keys without fan-out.** Two single-builder runs disagree on 4,348 keys of bb-storage, mostly action results. Any identity check needs a control run until this is understood.
 5. `TestRecursiveComputerDepthFirstAdmission` failed once in 10 runs (first in, first out peak 485, bound 500). It has not failed in the other 15 runs or in `bazel test //...`. The test compares timing-dependent peaks; this change does not touch its code.
 6. Not done: route affinity, the F3 cache, retries of lost tasks, merged progress. The coordinator does not run tasks itself, so with n builders, n − 1 run tasks.
+
+## 8. Cost of whole-input entries in edits, and how to cut it
+
+Asked after the perf-int benchmark: each bb-storage edit adds 18,258 resolves and 18,258 tag writes, and edit 2 goes from 582 lookups on the critical path to 18,840. Edits take 22 s and 16 s against 9 s and 4 s with `BONANZA_PROTO_FRONTIER=nowholeinput`, and cold builder CPU is up 25-30%. This section is analysis only: no behaviour was changed.
+
+### 8.1 Why nearly every evaluated unit writes a new whole-input entry
+
+- A whole-input entry is keyed by the unit's key and the hash of the values of **all overridden keys** (its cut is the overridden keys).
+- A build has exactly one overridden key: `BuildSpecification` (`pkg/bazelclient/commands/build/do_build.go`), whose value contains the workspace tree. Any edit therefore changes the tag key of the whole-input entry of **every** unit.
+- `WithWholeInputEntries()` puts the empty stop set first in every tier's list, so every unit that an edit visits:
+  - resolves its whole-input entry first, which is always a miss;
+  - after evaluation, or after a hit on a tiered entry, writes a new one. `uploadDeepEntries` writes every stop set coarser than the one that hit, and the empty stop set is the coarsest.
+- Only units obtained through a whole-input hit write nothing, and in an edit there are none.
+
+The 18,258 resolves and writes are the units that edit 2 visits. Cold, there are 43,504: `frontier_deep_lookups_total{stop_set="overrides",outcome="Miss"}` = `frontier_deep_entries_written_total{stop_set="overrides"}` = 43,504.
+
+Keying the entry by only the overridden keys a unit depends on does not help: every unit depends on `BuildSpecification`. Whole-input entries therefore pay off only:
+
+1. when exactly the same input state recurs. For the build as a whole, the requested key's whole-build entry of proto-frontier already covers this;
+2. **within one fan-out build**, where they are how a task or the coordinator finds a unit that another task completed. This is their only use that the edit benchmark does not already cover.
+
+### 8.2 Where cold builder CPU goes (head, single builder, bb-storage, 541 CPU-s profiled)
+
+| | CPU-s | share |
+|---|---|---|
+| `uploadDeepEntries` in total | 238 | 44% |
+| of which cut summaries in whole-input entries (key B-trees 87, cut walks 51) | 140 | 26% |
+| of which covered-lookup-result B-trees (lease coverage, all deep entries) | 81 | 15% |
+| of which tiered cuts, cut lists and storing entries | 16 | 3% |
+| computing values (`ComputeValue` and friends) | 90 | 17% |
+
+The perf-int tree (`0f1c30a`) predates the cut summaries. Its +25-30% matches the coverage lists plus the whole-input writes. The cut summaries would add more on top of that.
+
+### 8.3 Options
+
+Rule kept throughout: what is stored depends on content only, not on mode, scheduling or which entries hit. That rules out writing whole-input entries only in fan-out mode. It also rules out skipping them for units that were "merely re-evaluated", e.g. obtained through a tiered hit: the stored set would then depend on which entries hit, which `TestFanOutStoredTags` forbids.
+
+**A. Drop per-unit whole-input entries; fan-out finds units through their tiered entries (recommended).**
+- Keep only the requested key's whole-build entry, as on proto-frontier.
+- A delegated unit is looked up through its tiered deep entry: read the cut list, evaluate the cut keys (lower units, which the task usually needs anyway), resolve the entry. Tiers without deep entries use the ordinary initial lookup; source keys have few dependencies. The completion tier gets a stop set of all tiers instead of a whole-input entry.
+
+Effects:
+- Edits: the 18,258 resolves and writes go. This is `nowholeinput` (9 s and 4 s) plus the fan-out lookup change.
+- Cold: 43,504 fewer resolves and writes, and the cut summaries go, which is 26% of cold builder CPU at the head.
+- Cut summaries (§7.4 item 2) disappear altogether. They exist only because a parent's walk can cross a unit obtained through the empty stop set. The tier stop sets of `pkg/model/analysis/frontier.go` are nested: source ⊂ source+repo ⊂ … ⊂ all. A walk for stop set S therefore only crosses units, hit or not, whose stop set contains S, and can continue from their cut. This is what `computeCutLocked` requires, so no summary is needed.
+- Object height (§7.4 item 1): the whole-input links in coverage chains go. Those links are what put `force` above 255 on bb-storage. Height then grows with unit depth only through tiered entries covering child entries, as in the single build that completed. Option C bounds it for deeper graphs.
+
+Cost: resuming a delegated unit takes a few lookups (cut list, cut keys, entry) instead of one resolve. This happens only in fan-out builds, and mostly for keys the task needs anyway.
+
+**B. Keep the writes, read whole-input entries only when fan-out is active (interim).**
+- What is stored is unchanged: reads may depend on mode.
+- This takes the 18,258 resolves off the edit critical path in off and collapsed modes, but leaves the 18,258 writes and all cold costs, cut summaries included.
+- It is a small change in `deepLookingUpValueState.evaluate` (skip stop-set index 0 unless a router is set), if a quick win is wanted before A.
+
+**C. Bound coverage height: flatten when nesting gets deep.**
+- A deep entry covers a child's deep entry while that entry's height is below a threshold (e.g. 64). Above the threshold, it covers the child's own lookup chain (initial, missing-dependency entries, graphlet) and the keys between, as when they were evaluated.
+- Height stays bounded on any graph depth, and lists grow only where chains are deep. It depends on heights, which derive from content, so the rule holds.
+- With A, this is only needed for graphs deeper than bb-storage. Without A, it is required for `force`.
+- Alternative: F6 §4.7, cut lists in `Initial` and coverage of frontier entries only.
+
+**D. Fold into the existing deep entry, or a build manifest in the whole-build entry.** This does not help fan-out: the manifest would be written at the end of the build, too late for in-build sharing.
+
+**Lease coverage** (15% cold): A and C don't remove it. Whether its cost is worth what it protects (F6 §4.4) is a separate question. The covered lists are rebuilt for every entry from fine to coarse, and a cache of the covered list per unit and stop set, like the kept cuts of `3a98067`, would likely halve it. That was not measured.
+
+### 8.4 How the three issues relate
+
+| | whole-input entries (edits) | object height (§7.4.1) | cut summary size (§7.4.2) |
+|---|---|---|---|
+| cause | entries keyed by the whole workspace | deep entries covering whole-input entries, which cover more whole-input entries | parents crossing units obtained through the empty stop set |
+| A removes it | yes | the whole-input part; the tiered chain remains, as in single builds | yes, summaries are not needed |
+| B | resolves only | no | no |
+| C | no | yes | no |
+
+Recommendation: A, plus C as a guard. B is the interim step if A has to wait. None of these is implemented. The defaults are as before: whole-input entries on with the frontier, and `nowholeinput` to turn them off.
