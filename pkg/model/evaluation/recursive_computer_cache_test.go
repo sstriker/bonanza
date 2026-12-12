@@ -929,6 +929,70 @@ func TestRecursiveComputerCache(t *testing.T) {
 		h.storage.lock.Unlock()
 	})
 
+	t.Run("GraphletHitIndexConcurrentUpdateCachedTag", func(t *testing.T) {
+		// Identical to GraphletHitIndexConcurrentUpdate, except
+		// that a tag resolver that caches results (F3) still
+		// holds the initial lookup result that was read at the
+		// start, e.g. because a concurrent lookup put it back
+		// into the cache before the other builder stored its
+		// own. The tag must be resolved against storage before
+		// the index-only update, as the cache would claim that
+		// the initial lookup result is unchanged.
+		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+			keyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				return get(keyA)
+			},
+		}
+		h := newCacheTestHarness(t)
+		_, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyA: 1}, keyRoot)
+		require.NotZero(t, evaluations[keyRoot])
+
+		hOther := newCacheTestHarness(t)
+		_, evaluations = hOther.build(ctx, t, functions, map[uint32]uint32{keyA: 3}, keyRoot)
+		require.NotZero(t, evaluations[keyRoot])
+		var rootTagKeys [][sha256.Size]byte
+		for keyHash, reference := range hOther.storage.tags {
+			if existingReference, ok := h.storage.tags[keyHash]; ok && existingReference != reference {
+				rootTagKeys = append(rootTagKeys, keyHash)
+			}
+		}
+		require.Len(t, rootTagKeys, 2)
+
+		// After the initial lookup result is resolved for the
+		// second time, make the other builder's results
+		// visible in storage, while the cache continues to
+		// hold the values that were read.
+		var resolvesLock sync.Mutex
+		resolves := 0
+		h.storage.afterResolveTag = func(keyHash [sha256.Size]byte) {
+			if slices.Contains(rootTagKeys, keyHash) {
+				resolvesLock.Lock()
+				resolves++
+				copyNow := resolves == 2
+				resolvesLock.Unlock()
+				if copyNow {
+					h.storage.lock.Lock()
+					cachedTags := map[[sha256.Size]byte]object.LocalReference{}
+					for _, rootTagKey := range rootTagKeys {
+						cachedTags[rootTagKey] = h.storage.tags[rootTagKey]
+					}
+					h.storage.cachedTags = cachedTags
+					h.storage.lock.Unlock()
+					h.storage.copyFrom(hOther.storage)
+				}
+			}
+		}
+		_, evaluations = h.build(ctx, t, functions, map[uint32]uint32{keyA: 2}, keyRoot)
+		require.NotZero(t, evaluations[keyRoot])
+		require.GreaterOrEqual(t, resolves, 2)
+
+		h.storage.lock.Lock()
+		for _, keyHash := range rootTagKeys {
+			require.Equal(t, hOther.storage.tags[keyHash], h.storage.tags[keyHash])
+		}
+		h.storage.lock.Unlock()
+	})
+
 	t.Run("ManyDependencies", func(t *testing.T) {
 		// The root key depends on so many keys that the lists
 		// of keys stored in the initial lookup result don't fit
