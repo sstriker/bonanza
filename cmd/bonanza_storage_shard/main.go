@@ -124,7 +124,7 @@ func main() {
 			configuration.GetTagsMap(),
 			"TagsMap",
 			tag_local.NewTagRecordArrayFactory(
-				/* verifySignaturesOnRead = */ tag.GetPrototypeVerificationMode() == tag.PrototypeVerificationModeAll,
+				/* verifySignaturesOnRead = */ tag.GetPrototypeVerificationMode().VerifySignaturesOnShardRead(),
 			),
 			/* recordKeyHasher = */ func(k *lossymap.RecordKey[tag.Key]) uint64 {
 				h := uint64(14695981039346656037)
@@ -255,7 +255,7 @@ func main() {
 							leaseMarshaler,
 						),
 						clusterWatermark,
-						/* verifySignatures = */ tag.GetPrototypeVerificationMode() != tag.PrototypeVerificationModeClientOnly,
+						/* verifySignatures = */ tag.GetPrototypeVerificationMode().VerifySignaturesOnShardUpdate(),
 					),
 				)
 			},
