@@ -161,3 +161,40 @@ func (rc *RecursiveComputer[TReference, TMetadata]) FailWaitingKey(ks *KeyState[
 	rc.stalled = false
 	rc.evaluatedKeyState(ks)
 }
+
+// StoredResult describes what was stored for a key: a fingerprint of
+// its key and value, and the LookupResult containing its graphlet or
+// value.
+type StoredResult struct {
+	// The reference of the key's DependenciesHashRecord, which is
+	// derived from its key and value. Unset for keys whose values
+	// are constant.
+	ValueFingerprint object.LocalReference
+	// The LookupResult containing the key's graphlet, or for keys
+	// whose values are constant, its value.
+	LookupResultReference object.LocalReference
+}
+
+// GetStoredResults returns what was stored for every key that has
+// been evaluated and uploaded successfully. PROTOTYPE: this is used to
+// check that builds whose evaluation is fanned out store the same
+// results as builds evaluated by a single RecursiveComputer.
+func (rc *RecursiveComputer[TReference, TMetadata]) GetStoredResults() map[object.LocalReference]StoredResult {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	results := map[object.LocalReference]StoredResult{}
+	for keyReference, ks := range rc.keys {
+		switch vs := ks.valueState.(type) {
+		case *variableDependenciesUploadedValueState[TReference, TMetadata]:
+			results[keyReference] = StoredResult{
+				ValueFingerprint:      vs.dependenciesHashRecordReference,
+				LookupResultReference: vs.hitGraphletLookupResultReference.Value.GetLocalReference(),
+			}
+		case *noDependenciesUploadedValueState[TReference, TMetadata]:
+			results[keyReference] = StoredResult{
+				LookupResultReference: vs.hitValueLookupResultReference.Value.GetLocalReference(),
+			}
+		}
+	}
+	return results
+}

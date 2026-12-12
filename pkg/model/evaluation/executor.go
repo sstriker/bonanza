@@ -70,6 +70,7 @@ type executor struct {
 	binaryEncoderFactory                   model_encoding.BinaryEncoderFactory
 	clock                                  clock.Clock
 	registry                               *reflection.Registry
+	fanOutConfiguration                    FanOutConfiguration
 }
 
 // NewExecutor creates a remote worker that is capable of executing
@@ -107,6 +108,7 @@ func NewExecutor(
 		binaryEncoderFactory:                   binaryEncoderFactory,
 		clock:                                  clock,
 		registry:                               registry,
+		fanOutConfiguration:                    GetFanOutConfigurationFromEnvironment(),
 	}
 }
 
@@ -270,19 +272,19 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			SetSignaturePublicKey(crypto.MarshalPKIXEd25519PublicKey(cacheTagSignaturePublicKey)).
 			SetReferenceFormat(referenceFormat.ToProto()).
 			SetObjectEncoders(protorecord.NewEmbedded(action.Encoders, func(int) *int { panic("binary encoder configurations cannot contain links") }))
-		actionTagKeyData := (&model_evaluation_cache_pb.ActionTagKeyDataBuilder{}).
-			SetCommonTagKeyData(commonTagKeyData.Build()).
-			SetKeyReferencesWithOverridesHash(keyReferencesWithOverridesHasher.Sum(nil)).
-			SetChunkingParameters(protorecord.NewEmbedded(actionMessage.Message.GetChunkingParameters(), func(int) *int { panic("action tag key data cannot contain references") })).
-			SetMaximumHoistedDependenciesCount(e.maximumHoistedDependenciesCount).
-			SetNeverNestedKeyTypesHash(frontier.GetNeverNestedKeyTypesHash())
+		actionTagKeyData := NewActionTagKeyData(
+			commonTagKeyData.Build(),
+			actionMessage.Message,
+			keyReferencesWithOverridesHasher.Sum(nil),
+			e.maximumHoistedDependenciesCount,
+			frontier,
+		)
 		actionTagKeyReference, err := object.NewLocalReferenceFromData(referenceFormat, object.OutgoingReferencesList[object.LocalReference]{}, util.Must(protorecord.Marshal(actionTagKeyData.Build())))
 		if err != nil {
 			setFailure(status.Convert(err))
 			return result
 		}
 
-		queues := e.evaluationQueuesFactory.NewQueues()
 		keysReader := model_parser.LookupParsedObjectReader(
 			parsedObjectPoolIngester,
 			model_parser.NewChainedObjectParser(
@@ -297,68 +299,13 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_pb.GraphletView](),
 			),
 		)
-		recursiveComputer := NewRecursiveComputer(
-			NewLeakCheckingComputer(
-				e.computerFactory.NewComputer(
-					action.Namespace,
-					parsedObjectPoolIngester,
-					objectExporter,
-					chunkingParameters,
-				),
-				e.registry,
-				referenceFormat,
-			),
-			queues,
-			referenceFormat,
-			chunkingParameters,
-			objectManager,
-			model_tag.NewBoundStore(
-				model_tag.NewObjectImportingBoundResolver(
-					model_tag.NewStorageBackedBoundResolver(
-						tag_namespacemapping.NewNamespaceAddingResolver(
-							e.tagResolver,
-							object.Namespace{
-								InstanceName:    instanceName,
-								ReferenceFormat: referenceFormat,
-							},
-						),
-						*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
-					),
-					objectExporter,
-				),
-				buffered.NewTagBoundUpdater(
-					objectPool,
-					e.cacheTagSignaturePrivateKey,
-					e.clock,
-				),
-			),
-			actionTagKeyReference,
-			graphletReader,
-			model_parser.LookupParsedObjectReader(
-				parsedObjectPoolIngester,
-				model_parser.NewChainedObjectParser(
-					model_parser.NewEncodedObjectParser[buffered.Reference](keyedActionEncoder),
-					model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResultView](),
-				),
-			),
-			model_parser.LookupParsedObjectReader(
-				parsedObjectPoolIngester,
-				model_parser.NewChainedObjectParser(
-					model_parser.NewEncodedObjectParser[buffered.Reference](deterministicActionEncoder),
-					model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResult_InitialView](),
-				),
-			),
-			keysReader,
-			deterministicActionEncoder,
-			keyedActionEncoder,
-			e.clock,
-			e.cacheLookupResultIndirectionMaximumAge,
-			int(e.maximumHoistedDependenciesCount),
-		)
-
-		recursiveComputer.SetFrontier(frontier)
-
-		// Create KeyState for keys for which overrides are present.
+		// Obtain the values of the keys for which overrides are
+		// present.
+		type overrideValue struct {
+			keyReference object.LocalReference
+			value        model_core.TopLevelMessage[[]byte, buffered.Reference]
+		}
+		var overrideValues []overrideValue
 		var errIterRegisterOverrides error
 		for override := range btree.AllLeaves(ctx, evaluationsReader, overrides, &errIterRegisterOverrides) {
 			keyReference, err := referenceFormat.NewLocalReference(override.Message.GetKeyReference())
@@ -376,13 +323,94 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				setFailure(status.Convert(err))
 				return result
 			}
-			if err := recursiveComputer.OverrideKeyState(keyReference, value); err != nil {
-				setFailure(status.Convert(err))
-				return result
-			}
+			overrideValues = append(overrideValues, overrideValue{
+				keyReference: keyReference,
+				value:        value,
+			})
 		}
 		if errIterRegisterOverrides != nil {
 			setFailure(status.Convert(errIterRegisterOverrides))
+			return result
+		}
+
+		// PROTOTYPE: RecursiveComputers are created through a
+		// function, so that tasks of a build whose evaluation
+		// is fanned out can be evaluated in this process.
+		newRecursiveComputer := func() (*RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata], RecursiveComputerEvaluationQueues[buffered.Reference, buffered.ReferenceMetadata], error) {
+			queues := e.evaluationQueuesFactory.NewQueues()
+			recursiveComputer := NewRecursiveComputer(
+				NewLeakCheckingComputer(
+					e.computerFactory.NewComputer(
+						action.Namespace,
+						parsedObjectPoolIngester,
+						objectExporter,
+						chunkingParameters,
+					),
+					e.registry,
+					referenceFormat,
+				),
+				queues,
+				referenceFormat,
+				chunkingParameters,
+				objectManager,
+				model_tag.NewBoundStore(
+					model_tag.NewObjectImportingBoundResolver(
+						model_tag.NewStorageBackedBoundResolver(
+							tag_namespacemapping.NewNamespaceAddingResolver(
+								e.tagResolver,
+								object.Namespace{
+									InstanceName:    instanceName,
+									ReferenceFormat: referenceFormat,
+								},
+							),
+							*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
+						),
+						objectExporter,
+					),
+					buffered.NewTagBoundUpdater(
+						objectPool,
+						e.cacheTagSignaturePrivateKey,
+						e.clock,
+					),
+				),
+				actionTagKeyReference,
+				graphletReader,
+				model_parser.LookupParsedObjectReader(
+					parsedObjectPoolIngester,
+					model_parser.NewChainedObjectParser(
+						model_parser.NewEncodedObjectParser[buffered.Reference](keyedActionEncoder),
+						model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResultView](),
+					),
+				),
+				model_parser.LookupParsedObjectReader(
+					parsedObjectPoolIngester,
+					model_parser.NewChainedObjectParser(
+						model_parser.NewEncodedObjectParser[buffered.Reference](deterministicActionEncoder),
+						model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResult_InitialView](),
+					),
+				),
+				keysReader,
+				deterministicActionEncoder,
+				keyedActionEncoder,
+				e.clock,
+				e.cacheLookupResultIndirectionMaximumAge,
+				int(e.maximumHoistedDependenciesCount),
+			)
+
+			recursiveComputer.SetFrontier(frontier)
+
+			// Create KeyState for keys for which overrides
+			// are present.
+			for _, override := range overrideValues {
+				if err := recursiveComputer.OverrideKeyState(override.keyReference, override.value); err != nil {
+					return nil, nil, err
+				}
+			}
+			return recursiveComputer, queues, nil
+		}
+		recursiveComputer, queues, err := newRecursiveComputer()
+		if err != nil {
+			setFailure(status.Convert(err))
 			return result
 		}
 
@@ -421,6 +449,62 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			}
 			requestedKeyStates = append(requestedKeyStates, keyState)
 			recursiveComputer.MarkRequestedKey(keyState)
+		}
+
+		// PROTOTYPE: fan-out (fanout-design.md §4). The builder
+		// that receives the client's action is the coordinator.
+		// A builder that receives an action containing fan_out
+		// evaluates a task, which never waits for other tasks.
+		var coordinator *FanOutCoordinator[buffered.Reference, buffered.ReferenceMetadata]
+		var escalatingRouter *EscalatingFanOutRouter
+		isFanOutTask := false
+		var fanOutTaskFailedKeys map[object.LocalReference]error
+		var neededKeys []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, buffered.Reference]
+		if fanOutConfiguration := e.fanOutConfiguration; fanOutConfiguration.Mode != FanOutOff {
+			if fanOut := actionMessage.Message.GetFanOut(); fanOut.IsSet() {
+				isFanOutTask = true
+				localKeys := map[object.LocalReference]struct{}{}
+				for _, requestedKeyReference := range requestedKeyReferences {
+					localKeys[requestedKeyReference] = struct{}{}
+				}
+				for _, localKey := range fanOut.GetLocalKeys().All() {
+					keyReference, err := getAnyReference(model_core.Nested(actionMessage, localKey), referenceFormat)
+					if err != nil {
+						setFailure(status.Convert(err))
+						return result
+					}
+					localKeys[keyReference] = struct{}{}
+				}
+				fanOutTaskFailedKeys = map[object.LocalReference]error{}
+				for _, failedKey := range fanOut.GetFailedKeys().All() {
+					keyReference, err := getAnyReference(model_core.Nested(actionMessage, failedKey.GetKey()), referenceFormat)
+					if err != nil {
+						setFailure(status.Convert(err))
+						return result
+					}
+					fanOutTaskFailedKeys[keyReference] = status.FromProto(failedKey.GetFailure().GetStatus().ToProto()).Err()
+				}
+				recursiveComputer.SetFanOutRouter(NewLocalKeysFanOutRouter(localKeys))
+			} else {
+				escalatingRouter = NewEscalatingFanOutRouter(uint64(fanOutConfiguration.Evaluators))
+				if fanOutConfiguration.Mode == FanOutForce {
+					escalatingRouter.Escalate("Force")
+				}
+				recursiveComputer.SetFanOutRouter(escalatingRouter)
+				// Tasks are evaluated in this process.
+				// Their tags are flushed after each task,
+				// so that the coordinator and other tasks
+				// can resolve them.
+				coordinator = NewFanOutCoordinator(
+					recursiveComputer,
+					&InProcessFanOutBatchRunner[buffered.Reference, buffered.ReferenceMetadata]{
+						NewRecursiveComputer: newRecursiveComputer,
+						UploadConcurrency:    int(e.uploadConcurrency),
+						AfterUpload:          objectPool.FlushTags,
+					},
+					fanOutConfiguration.Evaluators,
+				)
+			}
 		}
 
 		// Perform the build.
@@ -507,16 +591,47 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
 
 				// Launch goroutines for waiting for build completion.
-				for i, requestedKeyState := range requestedKeyStates {
+				switch {
+				case coordinator != nil:
+					// PROTOTYPE: the coordinator
+					// submits tasks for the units on
+					// which evaluation waits.
 					siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-						if err := recursiveComputer.WaitForEvaluation(ctx, requestedKeyState); err != nil {
-							return NestedError[buffered.Reference, buffered.ReferenceMetadata]{
-								KeyState: requestedKeyStates[i],
-								Err:      err,
-							}
+						return coordinator.WaitForEvaluation(ctx, requestedKeyStates)
+					})
+					if escalatingRouter != nil && !escalatingRouter.IsEscalated() {
+						dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+							monitorEscalation(ctx, e.clock, e.fanOutConfiguration, recursiveComputer, escalatingRouter)
+							return nil
+						})
+					}
+				case isFanOutTask:
+					// PROTOTYPE: a task ends once its
+					// keys have been evaluated, or
+					// evaluation waits on units.
+					siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+						taskResult, err := runFanOutBatch(ctx, recursiveComputer, requestedKeyStates, fanOutTaskFailedKeys)
+						if err != nil {
+							return err
 						}
+						if taskResult.Failure != nil {
+							return taskResult.Failure
+						}
+						neededKeys = taskResult.NeededKeys
 						return nil
 					})
+				default:
+					for i, requestedKeyState := range requestedKeyStates {
+						siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+							if err := recursiveComputer.WaitForEvaluation(ctx, requestedKeyState); err != nil {
+								return NestedError[buffered.Reference, buffered.ReferenceMetadata]{
+									KeyState: requestedKeyStates[i],
+									Err:      err,
+								}
+							}
+							return nil
+						})
+					}
 				}
 
 				// Once we've gathered all of the values we
@@ -535,6 +650,23 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				return nil
 			})
 		})
+
+		// PROTOTYPE: report the units that a task needs.
+		if len(neededKeys) > 0 {
+			neededKeyBuilders := make([]protorecord.Built[model_evaluation_pb.Result_NeededKeyView], 0, len(neededKeys))
+			for _, key := range neededKeys {
+				keyReference, err := model_core.ComputeTopLevelMessageReference(key, referenceFormat)
+				if err != nil {
+					setFailure(status.Convert(err))
+					return result
+				}
+				neededKeyBuilders = append(neededKeyBuilders, (&model_evaluation_pb.Result_NeededKeyBuilder{}).
+					SetKey(model_core.EmbedTopLevelAny(resultPatcher, objectManager, key).Build()).
+					SetRouteHash(GetRouteHash(keyReference)).
+					Build())
+			}
+			result.SetNeededKeys(protorecord.BuildRepeatedMessage(neededKeyBuilders...))
+		}
 
 		outcomes, err := recursiveComputer.GetEvaluations(ctx, requestedKeyStates)
 		if err != nil {
@@ -627,4 +759,34 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 		resultCode = remoteworker_pb.CurrentState_Completed_FAILED
 	}
 	return resultReference, resultCode, nil
+}
+
+// NewActionTagKeyData creates the ActionTagKeyData message, whose
+// reference is part of the key of every tag that an evaluation reads
+// or writes. Of the action, only the chunking parameters are included.
+// In particular, Action.fan_out is not, as it only contains scheduling
+// data (fanout-design.md §3.1).
+func NewActionTagKeyData(
+	commonTagKeyData protorecord.Built[model_tag_pb.CommonKeyDataView],
+	action model_evaluation_pb.ActionView,
+	keyReferencesWithOverridesHash []byte,
+	maximumHoistedDependenciesCount uint32,
+	frontier *Frontier,
+) *model_evaluation_cache_pb.ActionTagKeyDataBuilder {
+	return (&model_evaluation_cache_pb.ActionTagKeyDataBuilder{}).
+		SetCommonTagKeyData(commonTagKeyData).
+		SetKeyReferencesWithOverridesHash(keyReferencesWithOverridesHash).
+		SetChunkingParameters(protorecord.NewEmbedded(action.GetChunkingParameters(), func(int) *int { panic("action tag key data cannot contain references") })).
+		SetMaximumHoistedDependenciesCount(maximumHoistedDependenciesCount).
+		SetNeverNestedKeyTypesHash(frontier.GetNeverNestedKeyTypesHash())
+}
+
+// getAnyReference computes the reference of a key contained in an
+// Any message.
+func getAnyReference(key model_core.Message[model_core_pb.AnyView, buffered.Reference], referenceFormat object.ReferenceFormat) (object.LocalReference, error) {
+	flattenedKey, err := model_core.FlattenAny(key)
+	if err != nil {
+		return object.LocalReference{}, err
+	}
+	return model_core.ComputeTopLevelMessageReference(flattenedKey, referenceFormat)
 }

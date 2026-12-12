@@ -43,7 +43,9 @@ type cacheTestStorage struct {
 	objects map[object.LocalReference]*object.Contents
 	tags    map[[sha256.Size]byte]object.LocalReference
 
-	// The number of tags that were resolved successfully.
+	// The number of tags that were resolved, and the number of
+	// those that were resolved successfully.
+	tagResolves      int
 	tagResolvesFound int
 	// The number of tags that were updated.
 	tagUpdates int
@@ -94,6 +96,7 @@ func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.Loca
 func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]byte) (object.LocalReference, error) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
+	s.tagResolves++
 	reference, ok := s.tags[keyHash]
 	if !ok {
 		return object.LocalReference{}, status.Error(codes.NotFound, "Tag not found")
@@ -185,6 +188,8 @@ type cacheTestComputer struct {
 
 	lock        sync.Mutex
 	evaluations map[uint32]int
+	// The number of evaluations of each key that yielded a value.
+	completions map[uint32]int
 	rootValue   uint32
 }
 
@@ -233,6 +238,14 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 	v, ok := c.functions[n](func(dependency uint32) (uint32, bool) {
 		return c.getValue(e, dependency)
 	})
+	if ok {
+		c.lock.Lock()
+		if c.completions == nil {
+			c.completions = map[uint32]int{}
+		}
+		c.completions[n]++
+		c.lock.Unlock()
+	}
 	if !ok {
 		return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, model_evaluation.ErrMissingDependency
 	}
@@ -440,6 +453,41 @@ func (h *cacheTestHarness) startBuild(
 		root:        root,
 		evaluations: map[uint32]int{},
 	}
+	recursiveComputer, queues := h.newRecursiveComputer(t, computer, overrides)
+
+	if h.markRootRequested {
+		rootKeyState, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(root))
+		require.NoError(t, err)
+		recursiveComputer.MarkRequestedKey(rootKeyState)
+	}
+
+	h.builds++
+	probeKeyState, err := recursiveComputer.GetOrCreateKeyState(
+		util.Must(
+			marshalTestTopLevelAny(
+				model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
+					&wrapperspb.StringValue{Value: fmt.Sprintf("probe-%d", h.builds)},
+				),
+			),
+		),
+	)
+	require.NoError(t, err)
+	return &cacheTestBuild{
+		harness:           h,
+		computer:          computer,
+		queues:            queues,
+		recursiveComputer: recursiveComputer,
+		probeKeyState:     probeKeyState,
+	}
+}
+
+// newRecursiveComputer creates a RecursiveComputer that uses the
+// harness' storage and settings, and has overrides installed.
+func (h *cacheTestHarness) newRecursiveComputer(
+	t *testing.T,
+	computer model_evaluation.Computer[object.LocalReference, model_core.ReferenceMetadata],
+	overrides map[uint32]uint32,
+) (*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata]) {
 	queues := h.queues
 	if queues == nil {
 		queues = model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](4).NewQueues()
@@ -473,31 +521,7 @@ func (h *cacheTestHarness) startBuild(
 	for key, value := range overrides {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))
 	}
-
-	if h.markRootRequested {
-		rootKeyState, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(root))
-		require.NoError(t, err)
-		recursiveComputer.MarkRequestedKey(rootKeyState)
-	}
-
-	h.builds++
-	probeKeyState, err := recursiveComputer.GetOrCreateKeyState(
-		util.Must(
-			marshalTestTopLevelAny(
-				model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
-					&wrapperspb.StringValue{Value: fmt.Sprintf("probe-%d", h.builds)},
-				),
-			),
-		),
-	)
-	require.NoError(t, err)
-	return &cacheTestBuild{
-		harness:           h,
-		computer:          computer,
-		queues:            queues,
-		recursiveComputer: recursiveComputer,
-		probeKeyState:     probeKeyState,
-	}
+	return recursiveComputer, queues
 }
 
 // evaluate evaluates keys until the probe key has been evaluated, or
