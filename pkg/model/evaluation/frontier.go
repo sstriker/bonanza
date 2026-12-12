@@ -118,11 +118,20 @@ func NewFrontier(tiers []FrontierTier) *Frontier {
 	}
 	copy(f.hash[:], hasher.Sum(nil))
 
+	// Stop sets having the same tiers are represented by the same
+	// StopSet. Cuts are cached per StopSet, so that the cuts of
+	// keys in one tier can be reused by keys in other tiers.
+	stopSets := map[uint64]*StopSet{}
 	f.tierStopSets = make([][]*StopSet, len(tiers))
 	for i, tier := range tiers {
 		for _, tierNames := range tier.DeepStopSets {
 			s := f.newStopSet(tierNames)
-			if n := len(f.tierStopSets[i]); n > 0 && (s.tiers == f.tierStopSets[i][n-1].tiers || !f.tierStopSets[i][n-1].isSubsetOf(s)) {
+			if existing, ok := stopSets[s.tiers]; ok {
+				s = existing
+			} else {
+				stopSets[s.tiers] = s
+			}
+			if n := len(f.tierStopSets[i]); n > 0 && (s == f.tierStopSets[i][n-1] || !f.tierStopSets[i][n-1].isSubsetOf(s)) {
 				panic("stop sets of tier " + tier.Name + " are not ordered from coarse to fine")
 			}
 			f.tierStopSets[i] = append(f.tierStopSets[i], s)
