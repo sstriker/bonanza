@@ -8,21 +8,28 @@ import (
 )
 
 type tagRecordArrayFactory struct {
-	verifySignaturesOnRead bool
+	verifySignaturesOnRead        bool
+	signaturesVerifiedBeforeWrite bool
 }
 
 // TagRecordArrayFactory is capable of creating backing stores for Tag
 // Store. These backing stores can either reside in memory or on
 // disk. Signatures of values are verified every time a record is read
 // from disk.
-var TagRecordArrayFactory = NewTagRecordArrayFactory( /* verifySignaturesOnRead = */ true)
+var TagRecordArrayFactory = NewTagRecordArrayFactory(
+	/* verifySignaturesOnRead = */ true,
+	/* signaturesVerifiedBeforeWrite = */ true,
+)
 
 // NewTagRecordArrayFactory creates a factory for backing stores for Tag
 // Store, for which it can be configured whether signatures of values
-// are verified every time a record is read from disk.
-func NewTagRecordArrayFactory(verifySignaturesOnRead bool) lossymap.RecordArrayFactory[tag.Key, ValueWithLease, struct{}] {
+// are verified every time a record is read from disk, and whether
+// signatures of values are verified before they are written. See
+// NewBlockDeviceBackedReferenceTagRecordArray for details.
+func NewTagRecordArrayFactory(verifySignaturesOnRead, signaturesVerifiedBeforeWrite bool) lossymap.RecordArrayFactory[tag.Key, ValueWithLease, struct{}] {
 	return tagRecordArrayFactory{
-		verifySignaturesOnRead: verifySignaturesOnRead,
+		verifySignaturesOnRead:        verifySignaturesOnRead,
+		signaturesVerifiedBeforeWrite: signaturesVerifiedBeforeWrite,
 	}
 }
 
@@ -35,5 +42,5 @@ func (tagRecordArrayFactory) NewInMemoryRecordArray(entries int) lossymap.Record
 }
 
 func (f tagRecordArrayFactory) NewBlockDeviceBackedRecordArray(blockDevice blockdevice.BlockDevice) lossymap.RecordArray[tag.Key, ValueWithLease, struct{}] {
-	return NewBlockDeviceBackedReferenceTagRecordArray(blockDevice, f.verifySignaturesOnRead)
+	return NewBlockDeviceBackedReferenceTagRecordArray(blockDevice, f.verifySignaturesOnRead, f.signaturesVerifiedBeforeWrite)
 }

@@ -125,6 +125,7 @@ func main() {
 			"TagsMap",
 			tag_local.NewTagRecordArrayFactory(
 				/* verifySignaturesOnRead = */ tag.GetPrototypeVerificationMode().VerifySignaturesOnShardRead(),
+				/* signaturesVerifiedBeforeWrite = */ tag.GetPrototypeVerificationMode().VerifySignaturesOnShardUpdate(),
 			),
 			/* recordKeyHasher = */ func(k *lossymap.RecordKey[tag.Key]) uint64 {
 				h := uint64(14695981039346656037)

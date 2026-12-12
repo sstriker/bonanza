@@ -25,6 +25,9 @@ const (
 	// when a tag enters a storage shard through UpdateTag. Records
 	// read from disk are only checked against a checksum, and
 	// storage frontends trust the responses of storage shards.
+	// Records that were written without verification, by a storage
+	// shard running in PrototypeVerificationModeClientOnly, are
+	// still verified upon reading.
 	PrototypeVerificationModeBoundary
 	// PrototypeVerificationModeClientOnly performs no verification
 	// inside storage shards, nor of responses of storage shards in
