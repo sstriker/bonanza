@@ -194,6 +194,9 @@ type cacheTestHarness struct {
 	// are nested into graphlets during the next build.
 	maximumHoistedDependenciesCount int
 
+	// If set, called by build() after the RecursiveComputer is
+	// created, before keys are evaluated.
+	started func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
 	// If set, called by build() after evaluation completes and
 	// before results are uploaded.
 	inspect func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
@@ -312,6 +315,9 @@ func (h *cacheTestHarness) build(
 
 	for key, value := range overrides {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))
+	}
+	if h.started != nil {
+		h.started(recursiveComputer)
 	}
 
 	h.builds++
