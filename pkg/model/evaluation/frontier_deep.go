@@ -485,7 +485,7 @@ func (fks *frontierKeyState[TReference, TMetadata]) setDeepEntry(stopSet *StopSe
 // returned, so that the choice does not depend on the order in which
 // entries were recorded. This method must be called with the
 // RecursiveComputer's lock held.
-func (fks *frontierKeyState[TReference, TMetadata]) findDeepEntry(stopSet *StopSet) (deepEntry[TReference, TMetadata], bool) {
+func (fks *frontierKeyState[TReference, TMetadata]) findDeepEntry(stopSet *StopSet) (deepEntry[TReference, TMetadata], *StopSet, bool) {
 	var best deepEntry[TReference, TMetadata]
 	var bestStopSet *StopSet
 	for entryStopSet, entry := range fks.deepEntries {
@@ -493,7 +493,7 @@ func (fks *frontierKeyState[TReference, TMetadata]) findDeepEntry(stopSet *StopS
 			best, bestStopSet = entry, entryStopSet
 		}
 	}
-	return best, bestStopSet != nil
+	return best, bestStopSet, bestStopSet != nil
 }
 
 // keepsLeaseReferences returns whether the references of the lookup
@@ -562,6 +562,19 @@ func (rc *RecursiveComputer[TReference, TMetadata]) computeCutLocked(ks *KeyStat
 	cut := map[object.LocalReference]cutKey[TReference, TMetadata]{}
 	visited := map[*KeyState[TReference, TMetadata]]struct{}{ks: {}}
 	var covered []model_core.Decodable[TReference]
+
+	// addCutKey adds a key in the cut of another key to the cut.
+	// The version for which a KeyState is known is preferred.
+	addCutKey := func(ck cutKey[TReference, TMetadata]) {
+		if existing, ok := cut[ck.keyReference]; !ok || existing.keyState == nil {
+			if ck.keyState == nil {
+				if ksCut, ok := rc.keys[ck.keyReference]; ok && ksCut.valueState.isEvaluated() && ksCut.valueState.getError() == nil && ksCut.valueState.isVariableDependency() {
+					ck.keyState = ksCut
+				}
+			}
+			cut[ck.keyReference] = ck
+		}
+	}
 
 	// addToCut adds an evaluated key to the cut.
 	addToCut := func(ksCut *KeyState[TReference, TMetadata]) bool {
@@ -643,24 +656,32 @@ func (rc *RecursiveComputer[TReference, TMetadata]) computeCutLocked(ks *KeyStat
 			}
 			continue
 		}
-		if entry, ok := ksDep.findDeepEntry(stopSet); ok {
+		if entry, entryStopSet, ok := ksDep.findDeepEntry(stopSet); ok {
 			if keepsLeaseReferences {
 				covered = append(covered, entry.references()...)
 			}
+			if entryStopSet.tiers == stopSet.tiers {
+				// The entry's cut is part of the cut.
+				for _, ck := range entry.cut {
+					addCutKey(ck)
+				}
+				continue
+			}
+			// The entry's cut is above the cut. Continue
+			// the walk from it.
 			for _, ck := range entry.cut {
-				if ck.keyState == nil {
+				ksCut := ck.keyState
+				if ksCut == nil {
 					// Keys obtained from a cut summary
-					// are part of the entry's cut, but
-					// may need to be expanded for a
-					// coarser stop set.
-					ksCut, ok := rc.keys[ck.keyReference]
+					// may not have been evaluated by
+					// this RecursiveComputer.
+					var ok bool
+					ksCut, ok = rc.keys[ck.keyReference]
 					if !ok || !ksCut.valueState.isEvaluated() {
 						return nil, nil, cutUnavailable, nil
 					}
-					pending = append(pending, ksCut)
-				} else {
-					pending = append(pending, ck.keyState)
 				}
+				pending = append(pending, ksCut)
 			}
 			continue
 		}
@@ -683,12 +704,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) computeCutLocked(ks *KeyStat
 				covered = append(covered, entry.references()...)
 			}
 			for _, ck := range summary {
-				if existing, ok := cut[ck.keyReference]; !ok || existing.keyState == nil {
-					if ksCut, ok := rc.keys[ck.keyReference]; ok && ksCut.valueState.isEvaluated() && ksCut.valueState.getError() == nil && ksCut.valueState.isVariableDependency() {
-						ck.keyState = ksCut
-					}
-					cut[ck.keyReference] = ck
-				}
+				addCutKey(ck)
 			}
 			continue
 		}
