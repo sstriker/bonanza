@@ -153,7 +153,10 @@ message LookupResult {
     // stored or used most recently. If the set is full, the entries
     // having the smallest tag key hashes are dropped, regardless of
     // the order in which they were added. Clients must fall back to
-    // resolving the tag if no matching entry exists.
+    // resolving the tag if no matching entry exists. As tags cannot
+    // be updated atomically, entries may be lost if clients store
+    // hits concurrently.
+
     repeated GraphletHit graphlet_hits = 4;
   }
 

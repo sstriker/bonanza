@@ -909,6 +909,14 @@ func findGraphletHit[TReference any](hits []graphletHit[TReference], tagKeyHash 
 // function of the set of hits that were added to it, not of the order
 // in which they were added. The returned boolean indicates whether the
 // resulting index differs from the existing one.
+//
+// This only holds if hits are added one at a time. Builders that store
+// hits concurrently each add their hit to the index they read, and the
+// last one to store the initial lookup result wins. As hits obtained
+// from the cache are not stored again, a hit that is lost this way is
+// not added later on. The index then contains a subset of the entries
+// it would have contained otherwise, which only causes lookups of the
+// missing hits to resolve their tags.
 func addGraphletHit[TReference object.BasicReference](existing []graphletHit[TReference], hit graphletHit[TReference]) ([]graphletHit[TReference], bool) {
 	i, found := sort.Find(len(existing), func(i int) int {
 		return bytes.Compare(hit.tagKeyHash[:], existing[i].tagKeyHash[:])
