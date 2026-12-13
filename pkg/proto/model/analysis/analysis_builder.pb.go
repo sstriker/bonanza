@@ -23022,6 +23022,17 @@ func (b *VisibleTarget_KeyBuilder) SetStopAtLabelSetting(value bool) *VisibleTar
 	return b
 }
 
+// SetStopAtAliasWithTargetCompatibleWith sets field stop_at_alias_with_target_compatible_with.
+func (b *VisibleTarget_KeyBuilder) SetStopAtAliasWithTargetCompatibleWith(value bool) *VisibleTarget_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x80
+	} else {
+		b.state &^= 0x80
+	}
+	return b
+}
+
 // GetFromPackage returns the value of field from_package.
 func (b *VisibleTarget_KeyBuilder) GetFromPackage() string {
 	return b.f1
@@ -23045,6 +23056,11 @@ func (b *VisibleTarget_KeyBuilder) HasConfigurationReference() bool {
 // GetStopAtLabelSetting returns the value of field stop_at_label_setting.
 func (b *VisibleTarget_KeyBuilder) GetStopAtLabelSetting() bool {
 	return (b.state&0x40 != 0)
+}
+
+// GetStopAtAliasWithTargetCompatibleWith returns the value of field stop_at_alias_with_target_compatible_with.
+func (b *VisibleTarget_KeyBuilder) GetStopAtAliasWithTargetCompatibleWith() bool {
+	return (b.state&0x80 != 0)
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -23074,14 +23090,18 @@ func (b *VisibleTarget_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFla
 		mask |= 0x40
 		payloadsSize += uint64(protorecord.SizeBool((b.state&0x40 != 0)))
 	}
+	if b.state&0x80 != 0 {
+		mask |= 0x80
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x80 != 0)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *VisibleTarget_KeyBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [5]int
-	var layouts [5]protorecord.FieldLayout
+	var sizes [6]int
+	var layouts [6]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
@@ -23111,6 +23131,11 @@ func (b *VisibleTarget_KeyBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = protorecord.SizeBool((b.state&0x40 != 0))
 		n++
 	}
+	if b.state&0x80 != 0 {
+		mask |= 0x80
+		sizes[n] = protorecord.SizeBool((b.state&0x80 != 0))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -23129,6 +23154,9 @@ func (b *VisibleTarget_KeyBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x40 != 0 {
 		dst = protorecord.AppendBool(dst, (b.state&0x40 != 0))
+	}
+	if mask&0x80 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x80 != 0))
 	}
 	return dst
 }

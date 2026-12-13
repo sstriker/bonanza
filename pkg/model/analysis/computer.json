@@ -634,7 +634,9 @@
             "CompatibleExecutionPlatforms",
             "CompatibleToolchainsForType",
             "FileAccessParameters",
+            "Select",
             "StarlarkValueEncoders",
+            "Target",
             "TargetProvider",
             "VisibleTarget"
          ],
@@ -916,6 +918,7 @@
             "Select",
             "StarlarkValueEncoders",
             "Target",
+            "TargetProvider",
             "VisibleTarget"
          ],
          "keyContainsReferences": true

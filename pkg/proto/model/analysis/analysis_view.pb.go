@@ -31491,6 +31491,11 @@ func (VisibleTarget_KeyView) validate(r protorecord.Region, maximumDepth, linkTa
 			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.VisibleTarget.Key", "stop_at_label_setting", err)
 			}
+		case 6:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.VisibleTarget.Key", "stop_at_alias_with_target_compatible_with", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -31531,6 +31536,12 @@ func (v VisibleTarget_KeyView) GetStopAtLabelSetting() bool {
 	return protorecord.DecodeLastBool(payload)
 }
 
+// GetStopAtAliasWithTargetCompatibleWith returns the value of field stop_at_alias_with_target_compatible_with.
+func (v VisibleTarget_KeyView) GetStopAtAliasWithTargetCompatibleWith() bool {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 6)
+	return protorecord.DecodeLastBool(payload)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v VisibleTarget_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -31547,7 +31558,7 @@ func (v VisibleTarget_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v VisibleTarget_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x7c, 0x20, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xfc, 0x20, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 4:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()

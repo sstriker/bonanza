@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -164,6 +165,34 @@ func getTargetVisibility[TReference any](e TargetValueGetter[TReference], target
 	}
 }
 
+// checkAliasTargetCompatibleWith checks whether the target platform
+// of a configuration satisfies the target_compatible_with of an alias,
+// using the same rules as toolchain resolution. If no configuration is
+// provided, the empty configuration is used. Its target platform is
+// the default value of //command_line_option:platforms, which has no
+// constraints.
+func checkAliasTargetCompatibleWith[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	e VisibleTargetEnvironment[TReference, TMetadata],
+	valueReaders *model_starlark.ValueReaders[TReference],
+	configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference],
+	aliasLabel label.CanonicalLabel,
+	targetCompatibleWith model_core.Message[protorecord.RepeatedMessage[model_starlark_pb.Select_GroupView], TReference],
+) (bool, error) {
+	constraints, err := getTargetCompatibleWithConstraints(ctx, e, valueReaders, configurationReference, aliasLabel, targetCompatibleWith)
+	if err != nil {
+		return false, err
+	}
+	if len(constraints) == 0 {
+		return true, nil
+	}
+	platformConstraints, err := getTargetPlatformConstraints(ctx, e, valueReaders, configurationReference)
+	if err != nil {
+		return false, err
+	}
+	return constraintsAreCompatible(slices.Values(platformConstraints), slices.Values(constraints)), nil
+}
+
 // getAliasActualLabel evaluates the actual target of an alias in a
 // given configuration. False is returned if the actual target is None,
 // or if it is a select() expression that does not match any of the
@@ -219,6 +248,106 @@ func getAliasActualLabel[TReference object.BasicReference, TMetadata model_core.
 	}
 }
 
+type getVisibleTargetWithAliasConstraintsEnvironment[TReference any, TMetadata model_core.ReferenceMetadata] interface {
+	getTargetCompatibleWithConstraintsEnvironment[TReference, TMetadata]
+	TargetValueGetter[TReference]
+}
+
+// getVisibleTargetWithAliasConstraints resolves a label in the empty
+// configuration, like VisibleTarget does. Instead of checking the
+// target_compatible_with of aliases against the target platform of
+// the empty configuration, it returns the constraints of all aliases
+// that were expanded. This permits toolchain registration and
+// resolution to check them against the actual target platform.
+// Constraints are sorted by setting, and there is at most one
+// constraint per setting.
+//
+// If permitAliasNoMatch is set, an empty label is returned if a
+// select() expression in an alias does not match any of the
+// conditions, or if no platform can satisfy the target_compatible_with
+// of all aliases.
+func getVisibleTargetWithAliasConstraints[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	e getVisibleTargetWithAliasConstraintsEnvironment[TReference, TMetadata],
+	valueReaders *model_starlark.ValueReaders[TReference],
+	fromPackage string,
+	toLabel string,
+	permitAliasNoMatch bool,
+) (string, []*model_analysis_pb.ConstraintBuilder, error) {
+	emptyConfigurationReference := model_core.NewSimpleMessage[TReference](model_core_pb.DecodableReferenceView{})
+	var constraints []*model_analysis_pb.ConstraintBuilder
+	for {
+		visibleTargetValue := e.GetVisibleTargetValue(
+			model_core.NewSimplePatchedMessage[TMetadata](
+				(&model_analysis_pb.VisibleTarget_KeyBuilder{}).
+					SetFromPackage(fromPackage).
+					SetToLabel(toLabel).
+					SetPermitAliasNoMatch(permitAliasNoMatch).
+					SetStopAtAliasWithTargetCompatibleWith(true),
+			),
+		)
+		if !visibleTargetValue.IsSet() {
+			return "", nil, evaluation.ErrMissingDependency
+		}
+		visibleLabelStr := visibleTargetValue.Message.GetLabel()
+		if visibleLabelStr == "" {
+			return "", nil, nil
+		}
+
+		// If resolution stopped at an alias, it has
+		// target_compatible_with set.
+		targetValue := e.GetTargetValue((&model_analysis_pb.Target_KeyBuilder{}).
+			SetLabel(visibleLabelStr))
+		if !targetValue.IsSet() {
+			return "", nil, evaluation.ErrMissingDependency
+		}
+		definition := targetValue.Message.GetDefinition()
+		if definition.WhichKind() != model_starlark_pb.Target_Definition_Alias_case {
+			return visibleLabelStr, constraints, nil
+		}
+		alias := model_core.Nested(targetValue, definition.GetAlias())
+		aliasTargetCompatibleWith := alias.Message.GetTargetCompatibleWith()
+		if aliasTargetCompatibleWith.IsEmpty() {
+			return "", nil, fmt.Errorf("resolution of %#v stopped at alias %#v, which does not have target_compatible_with set", toLabel, visibleLabelStr)
+		}
+		aliasLabel, err := label.NewCanonicalLabel(visibleLabelStr)
+		if err != nil {
+			return "", nil, fmt.Errorf("invalid alias label %#v: %w", visibleLabelStr, err)
+		}
+
+		aliasConstraints, err := getTargetCompatibleWithConstraints(
+			ctx,
+			e,
+			valueReaders,
+			emptyConfigurationReference,
+			aliasLabel,
+			model_core.Nested(alias, aliasTargetCompatibleWith),
+		)
+		if err != nil {
+			return "", nil, err
+		}
+		var ok bool
+		constraints, ok = mergeConstraints(slices.Values(constraints), slices.Values(aliasConstraints))
+		if !ok {
+			if permitAliasNoMatch {
+				return "", nil, nil
+			}
+			return "", nil, fmt.Errorf("alias %#v is incompatible with all platforms, as the target_compatible_with of the aliases through which it is referenced conflict", visibleLabelStr)
+		}
+
+		// Continue with the actual target of the alias.
+		actualLabel, ok, err := getAliasActualLabel(e, emptyConfigurationReference, aliasLabel, alias, permitAliasNoMatch)
+		if err != nil {
+			return "", nil, err
+		}
+		if !ok {
+			return "", nil, nil
+		}
+		fromPackage = aliasLabel.GetCanonicalPackage().String()
+		toLabel = actualLabel.String()
+	}
+}
+
 func (c *baseComputer[TReference, TMetadata]) ComputeVisibleTargetValue(ctx context.Context, key model_core.Message[model_analysis_pb.VisibleTarget_KeyView, TReference], e VisibleTargetEnvironment[TReference, TMetadata]) (PatchedVisibleTargetValue[TMetadata], error) {
 	analysisReaders, gotAnalysisReaders := getAnalysisReaders(e)
 	valueReaders, gotValueReaders := getStarlarkValueReaders(e)
@@ -258,13 +387,48 @@ func (c *baseComputer[TReference, TMetadata]) ComputeVisibleTargetValue(ctx cont
 			return PatchedVisibleTargetValue[TMetadata]{}, err
 		}
 
-		actualLabel, ok, err := getAliasActualLabel(
-			e,
-			configurationReference,
-			toLabel,
-			model_core.Nested(targetValue, targetValueDefinition.GetAlias()),
-			key.Message.GetPermitAliasNoMatch(),
-		)
+		alias := model_core.Nested(targetValue, targetValueDefinition.GetAlias())
+		if aliasTargetCompatibleWith := alias.Message.GetTargetCompatibleWith(); !aliasTargetCompatibleWith.IsEmpty() {
+			if key.Message.GetStopAtAliasWithTargetCompatibleWith() {
+				// The caller applies the
+				// target_compatible_with of the alias
+				// itself.
+				return model_core.NewSimplePatchedMessage[TMetadata](
+					(&model_analysis_pb.VisibleTarget_ValueBuilder{}).
+						SetLabel(toLabel.String()),
+				), nil
+			}
+
+			// Like Bazel, check target_compatible_with
+			// before expanding the actual target, as
+			// select() expressions in the latter may not
+			// match incompatible platforms.
+			compatible, err := checkAliasTargetCompatibleWith(
+				ctx,
+				e,
+				valueReaders,
+				configurationReference,
+				toLabel,
+				model_core.Nested(alias, aliasTargetCompatibleWith),
+			)
+			if err != nil {
+				return PatchedVisibleTargetValue[TMetadata]{}, err
+			}
+			if !compatible {
+				if key.Message.GetPermitAliasNoMatch() {
+					return model_core.NewSimplePatchedMessage[TMetadata](&model_analysis_pb.VisibleTarget_ValueBuilder{}), nil
+				}
+				// TODO: Bazel marks incompatible targets
+				// and targets depending on them as
+				// incompatible, and skips them if they
+				// are matched by a wildcard. Bonanza
+				// lacks the notion of incompatible
+				// targets, so fail instead.
+				return PatchedVisibleTargetValue[TMetadata]{}, fmt.Errorf("alias %#v is incompatible with the target platform, as the target platform does not satisfy its target_compatible_with", toLabel.String())
+			}
+		}
+
+		actualLabel, ok, err := getAliasActualLabel(e, configurationReference, toLabel, alias, key.Message.GetPermitAliasNoMatch())
 		if err != nil {
 			return PatchedVisibleTargetValue[TMetadata]{}, err
 		}
@@ -281,6 +445,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeVisibleTargetValue(ctx cont
 					SetToLabel(actualLabel.String()).
 					SetPermitAliasNoMatch(key.Message.GetPermitAliasNoMatch()).
 					SetStopAtLabelSetting(key.Message.GetStopAtLabelSetting()).
+					SetStopAtAliasWithTargetCompatibleWith(key.Message.GetStopAtAliasWithTargetCompatibleWith()).
 					SetConfigurationReference(patchedConfigurationReference.Message),
 				patchedConfigurationReference.Patcher,
 			),
@@ -388,6 +553,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeVisibleTargetValue(ctx cont
 					SetFromPackage(nextFromPackage).
 					SetToLabel(nextToLabel).
 					SetPermitAliasNoMatch(key.Message.GetPermitAliasNoMatch()).
+					SetStopAtAliasWithTargetCompatibleWith(key.Message.GetStopAtAliasWithTargetCompatibleWith()).
 					SetConfigurationReference(patchedConfigurationReference.Message),
 				patchedConfigurationReference.Patcher,
 			),
@@ -413,3 +579,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeVisibleTargetValue(ctx cont
 		), nil
 	}
 }
+
+// VisibleTargetEnvironmentForTesting is used to generate mocks for
+// testing ComputeVisibleTargetValue().
+type VisibleTargetEnvironmentForTesting VisibleTargetEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

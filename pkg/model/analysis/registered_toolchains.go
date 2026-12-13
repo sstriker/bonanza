@@ -80,20 +80,24 @@ func (h *registeredToolchainExtractingModuleDotBazelHandler[TReference, TMetadat
 				canonicalToolchainTargetPattern.ToQueryOfRule(toolchainRuleIdentifier),
 				&iterErr,
 			) {
-				visibleTargetValue := h.environment.GetVisibleTargetValue(
-					model_core.NewSimplePatchedMessage[TMetadata](
-						(&model_analysis_pb.VisibleTarget_KeyBuilder{}).
-							SetFromPackage(canonicalToolchainLabel.GetCanonicalPackage().String()).
-							SetToLabel(canonicalToolchainLabel.String()).
-							SetPermitAliasNoMatch(true),
-					),
+				// Aliases are expanded without a target
+				// platform. Their target_compatible_with is
+				// applied to the toolchain below.
+				toolchainLabelStr, aliasTargetCompatibleWith, err := getVisibleTargetWithAliasConstraints(
+					h.context,
+					h.environment,
+					h.valueReaders,
+					canonicalToolchainLabel.GetCanonicalPackage().String(),
+					canonicalToolchainLabel.String(),
+					/* permitAliasNoMatch = */ true,
 				)
-				if !visibleTargetValue.IsSet() {
-					*h.missingDependencies = true
-					continue
+				if err != nil {
+					if errors.Is(err, evaluation.ErrMissingDependency) {
+						*h.missingDependencies = true
+						continue
+					}
+					return err
 				}
-
-				toolchainLabelStr := visibleTargetValue.Message.GetLabel()
 				if toolchainLabelStr == "" {
 					// Target is an alias() that does not
 					// have a default condition. Ignore.
@@ -224,6 +228,30 @@ func (h *registeredToolchainExtractingModuleDotBazelHandler[TReference, TMetadat
 						return err
 					}
 					*h.missingDependencies = true
+				}
+
+				// If the toolchain was referenced through
+				// aliases, the target platform also needs to
+				// satisfy their target_compatible_with.
+				//
+				// Unlike Bazel, which fails toolchain
+				// resolution for target platforms that are
+				// incompatible with such an alias, ignore the
+				// toolchain for those platforms, as registered
+				// toolchains are computed without a target
+				// platform.
+				if len(aliasTargetCompatibleWith) > 0 {
+					if useTargetPlatformConstraints {
+						return fmt.Errorf("toolchain %#v is referenced through aliases that have target_compatible_with set, while use_target_platform_constraints is set to True", toolchainLabelStr)
+					}
+					var ok bool
+					targetCompatibleWith, ok = mergeConstraints(slices.Values(targetCompatibleWith), slices.Values(aliasTargetCompatibleWith))
+					if !ok {
+						// No target platform can satisfy
+						// both. Ignore the toolchain, like
+						// any other incompatible alias.
+						continue
+					}
 				}
 
 				var compatibleWith *model_analysis_pb.RegisteredToolchain_CompatibleWithBuilder
