@@ -247,6 +247,7 @@ go_test(
         "target_output_registrar_internal_test.go",
         "target_providers_test.go",
         "target_test.go",
+        "test_result_internal_test.go",
         "test_suite_tests_test.go",
         "user_defined_transition_internal_test.go",
         "visible_target_test.go",
