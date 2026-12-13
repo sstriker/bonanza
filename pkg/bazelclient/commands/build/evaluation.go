@@ -12,6 +12,7 @@ import (
 	"bonanza.build/pkg/model/core/btree"
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_evaluation "bonanza.build/pkg/model/evaluation"
+	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_parser "bonanza.build/pkg/model/parser"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
@@ -27,6 +28,9 @@ type Evaluation struct {
 	referenceFormat          object.ReferenceFormat
 	parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[object.LocalReference]
 	evaluationEncoder        model_encoding.DeterministicBinaryEncoder
+	actionEncoder            model_encoding.DeterministicBinaryEncoder
+	directoryEncoder         model_encoding.DeterministicBinaryEncoder
+	fileReader               *model_filesystem.FileReader[object.LocalReference]
 	analysisEncoder          model_encoding.DeterministicBinaryEncoder
 	starlarkValueEncoder     model_encoding.DeterministicBinaryEncoder
 	requestedKeys            []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]
@@ -55,6 +59,25 @@ func (e *Evaluation) GetOutcomesLink(index int) (formatted.Node, bool) {
 		node = formatted.Link(evaluationURL, node)
 	}
 	return node, true
+}
+
+// GetActionEncoder returns the encoder that was used to create objects
+// belonging to actions, such as the results of commands.
+func (e *Evaluation) GetActionEncoder() model_encoding.DeterministicBinaryEncoder {
+	return e.actionEncoder
+}
+
+// GetDirectoryEncoder returns the encoder that was used to create
+// objects containing directories, such as the outputs of commands.
+func (e *Evaluation) GetDirectoryEncoder() model_encoding.DeterministicBinaryEncoder {
+	return e.directoryEncoder
+}
+
+// GetFileReader returns a FileReader that can be used to read the
+// contents of files created as part of the evaluation, such as the
+// logs of commands.
+func (e *Evaluation) GetFileReader() *model_filesystem.FileReader[object.LocalReference] {
+	return e.fileReader
 }
 
 // GetAnalysisEncoder returns the encoder that was used by analysis
