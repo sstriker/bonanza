@@ -14,6 +14,7 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/util"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -58,6 +59,14 @@ type WatermarkPollerShard struct {
 // If a storage server reports that a request was intended for another
 // incarnation, the watermarks are polled again immediately. Requests
 // sent to that storage server wait for this to complete.
+//
+// Requests also contain the time at which the view of the cluster
+// underlying the incarnations hash was obtained, so that storage
+// servers can reject requests based on outdated views. This time is
+// only advanced after a poll obtains the incarnations of all storage
+// servers. Polls wait for connections to storage servers to become
+// ready (e.g., after they restarted), for at most half the polling
+// interval.
 type WatermarkPoller struct {
 	shards             []WatermarkPollerShard
 	shardIndicesByName []int
@@ -100,6 +109,12 @@ type shardState struct {
 	obtainedAt *timestamppb.Timestamp
 	// The incarnation of the storage server.
 	incarnation []byte
+	// The time at which the watermark was obtained, according to
+	// the clock of the storage server, during the last poll that
+	// obtained the incarnations of all storage servers. Nil if no
+	// such poll has completed yet, in which case no lease
+	// validation contexts are provided.
+	viewObtainedAt *timestamppb.Timestamp
 	// If non-zero, the storage server reported that its incarnation
 	// differs from the one above. Requests sent to the storage
 	// server need to wait for the poll with this number to
@@ -174,7 +189,11 @@ func (p *WatermarkPoller) getLeaseValidationContextLocked(shardIndex int, now ti
 	var oldestRequestedAt time.Time
 	var highestWatermark, oldestObtainedAt *timestamppb.Timestamp
 	for _, state := range p.states {
-		if state.requestedAt.IsZero() {
+		// Don't provide a lease validation context until a poll
+		// has obtained the incarnations of all storage servers.
+		// Otherwise, a view of the cluster that is incomplete
+		// would be presented as being obtained recently.
+		if state.viewObtainedAt == nil {
 			return nil, false
 		}
 		if oldestRequestedAt.IsZero() || state.requestedAt.Before(oldestRequestedAt) {
@@ -192,8 +211,9 @@ func (p *WatermarkPoller) getLeaseValidationContextLocked(shardIndex int, now ti
 				Watermark:  highestWatermark,
 				ObtainedAt: oldestObtainedAt,
 			}.Build(),
-			IncarnationsHash:    p.getIncarnationsHashLocked(),
-			ExpectedIncarnation: p.states[shardIndex].incarnation,
+			IncarnationsHash:              p.getIncarnationsHashLocked(),
+			ExpectedIncarnation:           p.states[shardIndex].incarnation,
+			ExpectedIncarnationObtainedAt: p.states[shardIndex].viewObtainedAt,
 		}.Build(),
 		!now.After(oldestRequestedAt.Add(2*p.interval)) && p.states[shardIndex].refreshByPoll == 0
 }
@@ -266,18 +286,28 @@ func (p *WatermarkPoller) GetLeaseValidationContextSource(shardIndex int) object
 
 // pollOnce obtains the watermarks and incarnations of all storage
 // servers in parallel.
+//
+// Calls wait for connections to storage servers to become ready, so
+// that storage servers that restarted recently are not omitted from
+// the view of the cluster while the connection to them is
+// re-established. This is bounded by a deadline, so that storage
+// servers that remain unavailable don't delay requests by more than
+// half the polling interval.
 func (p *WatermarkPoller) pollOnce(ctx context.Context) {
 	p.lock.Lock()
 	p.pollsStarted++
 	p.lock.Unlock()
 
+	viewObtainedAts := make([]*timestamppb.Timestamp, len(p.shards))
 	var wg sync.WaitGroup
 	for i, shard := range p.shards {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			requestedAt := p.clock.Now()
-			response, err := shard.Client.GetWatermark(ctx, &emptypb.Empty{})
+			callCtx, cancel := p.clock.NewContextWithTimeout(ctx, p.interval/2)
+			response, err := shard.Client.GetWatermark(callCtx, &emptypb.Empty{}, grpc.WaitForReady(true))
+			cancel()
 			var watermark *object_pb.Watermark
 			var watermarkTime *timestamppb.Timestamp
 			if err == nil {
@@ -304,14 +334,35 @@ func (p *WatermarkPoller) pollOnce(ctx context.Context) {
 			state.obtainedAt = watermark.GetObtainedAt()
 			state.incarnation = response.GetIncarnation()
 			p.lock.Unlock()
+			viewObtainedAts[i] = watermark.GetObtainedAt()
 		}()
 	}
 	wg.Wait()
+
+	// Only advance the time at which the view of the cluster was
+	// obtained if the incarnations of all storage servers were
+	// obtained. If one of the storage servers could not be polled,
+	// its incarnation may have changed without this storage
+	// frontend observing it. Storage servers should then not
+	// consider this view newer than those of storage frontends
+	// that did observe the change.
+	complete := true
+	for _, viewObtainedAt := range viewObtainedAts {
+		if viewObtainedAt == nil {
+			complete = false
+			break
+		}
+	}
 
 	// Unblock requests that are waiting for the watermarks to be
 	// polled. This is also done if polling failed, as requests are
 	// likely to fail in that case as well.
 	p.lock.Lock()
+	if complete {
+		for i, viewObtainedAt := range viewObtainedAts {
+			p.states[i].viewObtainedAt = viewObtainedAt
+		}
+	}
 	p.pollsCompleted++
 	for i := range p.states {
 		if state := &p.states[i]; state.refreshByPoll != 0 && state.refreshByPoll <= p.pollsCompleted {
