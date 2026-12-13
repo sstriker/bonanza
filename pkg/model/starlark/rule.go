@@ -14,6 +14,7 @@ import (
 	model_core "bonanza.build/pkg/model/core"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/starlark/eval"
+	"bonanza.build/pkg/starlark/syntax"
 	"bonanza.build/pkg/starlark/unpack"
 	"bonanza.build/pkg/storage/object"
 
@@ -149,35 +150,36 @@ func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eva
 		}
 	}
 
-	defaultInheritableAttrs := targetRegistrar.defaultInheritableAttrs.Message
-
 	var name string
 	mandatoryUnpackers = append(
 		mandatoryUnpackers,
 		"name", unpack.Bind(&name, unpack.Stringer(unpack.TargetName)),
 	)
 
-	var applicableLicenses []string
+	// Attributes that are inherited from the package's defaults
+	// if not provided explicitly.
+	var applicableLicenses optionalArgument[[]string]
+	var deprecation optionalArgument[string]
+	var packageMetadata optionalArgument[[]string]
+	var testOnly optionalArgument[bool]
+
 	var compatibleWith []string
-	deprecation := defaultInheritableAttrs.GetDeprecation()
 	var execCompatibleWith []string
-	packageMetadata := defaultInheritableAttrs.GetPackageMetadata().ToSlice()
 	var tags []string
 	var targetCompatibleWith *Select[TReference, TMetadata]
-	testOnly := defaultInheritableAttrs.GetTestonly()
 	visibility := targetRegistrar.getOmittedVisibility()
 	labelUnpackerInto := NewLabelOrStringUnpackerInto[TReference, TMetadata](currentPackage)
 	labelStringListUnpackerInto := unpack.List(unpack.Stringer(labelUnpackerInto))
 	optionalUnpackers = append(
 		optionalUnpackers,
-		"applicable_licenses?", unpack.Bind(&applicableLicenses, unpack.IfNotNone(labelStringListUnpackerInto)),
+		"applicable_licenses?", unpack.Bind(&applicableLicenses, newOptionalArgumentUnpackerInto(labelStringListUnpackerInto)),
 		"compatible_with?", unpack.Bind(&compatibleWith, unpack.IfNotNone(labelStringListUnpackerInto)),
-		"deprecation?", unpack.Bind(&deprecation, unpack.IfNotNone(unpack.String)),
+		"deprecation?", unpack.Bind(&deprecation, newOptionalArgumentUnpackerInto(unpack.String)),
 		"exec_compatible_with?", unpack.Bind(&execCompatibleWith, unpack.IfNotNone(labelStringListUnpackerInto)),
-		"package_metadata?", unpack.Bind(&packageMetadata, unpack.IfNotNone(labelStringListUnpackerInto)),
+		"package_metadata?", unpack.Bind(&packageMetadata, newOptionalArgumentUnpackerInto(labelStringListUnpackerInto)),
 		"tags?", unpack.Bind(&tags, unpack.IfNotNone(unpack.List(unpack.String))),
 		"target_compatible_with?", unpack.Bind(&targetCompatibleWith, unpack.IfNotNone(NewSelectUnpackerInto[TReference, TMetadata](unpack.Canonicalize(unpack.List(labelUnpackerInto))))),
-		"testonly?", unpack.Bind(&testOnly, unpack.IfNotNone(sloppyBoolUnpackerInto{})),
+		"testonly?", unpack.Bind(&testOnly, newOptionalArgumentUnpackerInto[bool](sloppyBoolUnpackerInto{})),
 		"visibility?", unpack.Bind(&visibility, targetRegistrar.newVisibilityUnpackerInto(currentPackage)),
 	)
 
@@ -282,8 +284,10 @@ func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eva
 	}
 
 	var ruleTest *registeredTest
+	ruleTarget := &model_starlark_pb.RuleTargetBuilder{}
+	inheritableAttrs := &model_starlark_pb.InheritableAttrsBuilder{}
+	var inherited inheritedAttrs
 	definition, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (*model_starlark_pb.Target_DefinitionBuilder, error) {
-		ruleTarget := &model_starlark_pb.RuleTargetBuilder{}
 		publicAttrValues := make([]protorecord.Built[model_starlark_pb.RuleTarget_PublicAttrValueView], 0, len(attrNames))
 		valueEncodingOptions := thread.Local(ValueEncodingOptionsKey).(*ValueEncodingOptions[TReference, TMetadata])
 		for i, attrName := range attrNames {
@@ -340,7 +344,6 @@ func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eva
 									(&model_starlark_pb.Target_DefinitionBuilder{}).
 										SetPredeclaredOutputFileTarget((&model_starlark_pb.PredeclaredOutputFileTargetBuilder{}).SetOwnerTargetName(name).Build()),
 								),
-								nil,
 							); err != nil {
 								return err
 							}
@@ -397,11 +400,13 @@ func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eva
 			ruleTarget.SetBuildSetting(buildSettingMessage.Build())
 		}
 
-		if len(applicableLicenses) > 0 {
-			if len(packageMetadata) > 0 {
+		if applicableLicenses.provided {
+			if len(applicableLicenses.value) > 0 && len(packageMetadata.value) > 0 {
 				return nil, fmt.Errorf("\"applicable_licenses\" and \"package_metadata\" cannot be specified at the same time")
 			}
-			packageMetadata = applicableLicenses
+			if len(applicableLicenses.value) > 0 || !packageMetadata.provided {
+				packageMetadata = applicableLicenses
+			}
 		}
 
 		if targetCompatibleWith == nil {
@@ -486,20 +491,85 @@ func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eva
 			// it different from ExecCompatibleWith
 			// and TargetWith?
 			SetExecCompatibleWith(protorecord.BuildRepeatedString(execCompatibleWith...)).
-			SetTags(protorecord.BuildRepeatedString(tags...)).
-			SetInheritableAttrs((&model_starlark_pb.InheritableAttrsBuilder{}).
-				SetDeprecation(deprecation).
-				SetDisabledFeatures(protorecord.NewEmbedded(defaultInheritableAttrs.GetDisabledFeatures(), noReferences)).
-				SetEnabledFeatures(protorecord.NewEmbedded(defaultInheritableAttrs.GetEnabledFeatures(), noReferences)).
-				SetPackageMetadata(protorecord.BuildRepeatedString(packageMetadata...)).
-				SetTestonly(testOnly).
-				SetVisibility(visibilityPackageGroup.Message).Build())
-		return (&model_starlark_pb.Target_DefinitionBuilder{}).SetRuleTarget(ruleTarget.Build()), nil
+			SetTags(protorecord.BuildRepeatedString(tags...))
+
+		// Attributes that are not provided explicitly are
+		// inherited from the package's defaults when the
+		// target is taken out of the TargetRegistrar, as
+		// package() may still be called.
+		if deprecation.provided {
+			inheritableAttrs.SetDeprecation(deprecation.value)
+		} else {
+			inherited |= inheritDeprecation
+		}
+		if packageMetadata.provided {
+			inheritableAttrs.SetPackageMetadata(protorecord.BuildRepeatedString(packageMetadata.value...))
+		} else {
+			inherited |= inheritPackageMetadata
+		}
+		if testOnly.provided {
+			inheritableAttrs.SetTestonly(testOnly.value)
+		} else {
+			inherited |= inheritTestonly
+		}
+		if visibilityPackageGroup.Message.IsSet() {
+			inheritableAttrs.SetVisibility(visibilityPackageGroup.Message)
+		} else {
+			inherited |= inheritVisibility
+		}
+		return &model_starlark_pb.Target_DefinitionBuilder{}, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return eval.None, targetRegistrar.registerExplicitTarget(name, definition, ruleTest)
+	return eval.None, targetRegistrar.registerTarget(name, registeredTarget[TMetadata]{
+		builder:          definition,
+		kind:             ruleTarget,
+		inheritableAttrs: inheritableAttrs,
+		inherited:        inherited,
+		test:             ruleTest,
+	})
+}
+
+// optionalArgument holds the value of an optional argument of a
+// function, and whether it was provided and not None.
+type optionalArgument[T any] struct {
+	value    T
+	provided bool
+}
+
+type optionalArgumentUnpackerInto[T any] struct {
+	base unpack.UnpackerInto[T]
+}
+
+// newOptionalArgumentUnpackerInto is a decorator for UnpackerInto that
+// records whether a value other than None is provided. It can be used
+// for arguments that default to a value that is only known later on.
+func newOptionalArgumentUnpackerInto[T any](base unpack.UnpackerInto[T]) unpack.UnpackerInto[optionalArgument[T]] {
+	return &optionalArgumentUnpackerInto[T]{base: base}
+}
+
+func (ui *optionalArgumentUnpackerInto[T]) UnpackInto(thread *eval.Thread, v eval.Value, dst *optionalArgument[T]) error {
+	if v == eval.None {
+		*dst = optionalArgument[T]{}
+		return nil
+	}
+	if err := ui.base.UnpackInto(thread, v, &dst.value); err != nil {
+		return err
+	}
+	dst.provided = true
+	return nil
+}
+
+func (ui *optionalArgumentUnpackerInto[T]) Canonicalize(thread *eval.Thread, v eval.Value) (eval.Value, error) {
+	if v == eval.None {
+		return v, nil
+	}
+	return ui.base.Canonicalize(thread, v)
+}
+
+func (ui *optionalArgumentUnpackerInto[T]) GetConcatenationOperator() syntax.Token {
+	return ui.base.GetConcatenationOperator()
 }
 
 // EncodeValue encodes the value to a Value message.

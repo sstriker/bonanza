@@ -200,21 +200,28 @@ func (m *macro[TReference, TMetadata]) CallInternal(thread *eval.Thread, args ev
 		patcher.Discard()
 		return nil, err
 	}
-	defaultInheritableAttrs := targetRegistrar.defaultInheritableAttrs.Message
+	// Attributes other than visibility cannot be provided
+	// explicitly. These are inherited from the package's defaults
+	// by TargetRegistrar.Finalize(), as package() may still be
+	// called.
+	inheritableAttrs := &model_starlark_pb.InheritableAttrsBuilder{}
+	inherited := inheritDeprecation | inheritPackageMetadata | inheritTestonly
+	if visibilityPackageGroup.Message.IsSet() {
+		inheritableAttrs.SetVisibility(visibilityPackageGroup.Merge(patcher))
+	} else {
+		visibilityPackageGroup.Discard()
+		inherited |= inheritVisibility
+	}
 	definition := (&model_starlark_pb.MacroInstance_DefinitionBuilder{}).
 		SetMacroIdentifier(m.Identifier.String()).
 		SetFinalizer(finalizerKind).
-		SetInheritableAttrs((&model_starlark_pb.InheritableAttrsBuilder{}).
-			SetDeprecation(defaultInheritableAttrs.GetDeprecation()).
-			SetDisabledFeatures(protorecord.NewEmbedded(defaultInheritableAttrs.GetDisabledFeatures(), noReferences)).
-			SetEnabledFeatures(protorecord.NewEmbedded(defaultInheritableAttrs.GetEnabledFeatures(), noReferences)).
-			SetPackageMetadata(protorecord.NewEmbedded(defaultInheritableAttrs.GetPackageMetadata(), noReferences)).
-			SetTestonly(defaultInheritableAttrs.GetTestonly()).
-			SetVisibility(visibilityPackageGroup.Merge(patcher)).Build())
-	definition.SetPublicAttrValues(protorecord.BuildAll(publicAttrValues))
+		SetPublicAttrValues(protorecord.BuildAll(publicAttrValues))
 	return eval.None, targetRegistrar.registerMacroInstance(name, registeredMacroInstance[TMetadata]{
-		definition: model_core.NewPatchedMessage(definition.Build(), patcher),
-		finalizer:  finalizerKind,
+		definition:        model_core.NewPatchedMessage(protorecord.Built[model_starlark_pb.MacroInstance_DefinitionView]{}, patcher),
+		finalizer:         finalizerKind,
+		unbuiltDefinition: definition,
+		inheritableAttrs:  inheritableAttrs,
+		inherited:         inherited,
 	})
 }
 

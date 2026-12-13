@@ -21,7 +21,32 @@ import (
 type registeredMacroInstance[TMetadata model_core.ReferenceMetadata] struct {
 	definition model_core.PatchedMessage[protorecord.Built[model_starlark_pb.MacroInstance_DefinitionView], TMetadata]
 	finalizer  model_starlark_pb.MacroInstance_Finalizer
+
+	// For macro instances declared against this TargetRegistrar,
+	// the definition is only built by Finalize(), as it inherits
+	// attributes from the defaults of the package, which may still
+	// be changed by package(). Until then, definition only holds
+	// the reference patcher.
+	unbuiltDefinition *model_starlark_pb.MacroInstance_DefinitionBuilder
+	inheritableAttrs  *model_starlark_pb.InheritableAttrsBuilder
+	inherited         inheritedAttrs
 }
+
+// inheritedAttrs is a set of attributes of a target or macro instance
+// that were not provided explicitly. These attributes inherit their
+// value from the defaults of the package (or the macro instance) when
+// the TargetRegistrar is finalized, so that calls to package() also
+// affect targets and macro instances declared before it. Enabled and
+// disabled features cannot be provided per target, and are thus always
+// inherited.
+type inheritedAttrs uint8
+
+const (
+	inheritDeprecation inheritedAttrs = 1 << iota
+	inheritPackageMetadata
+	inheritTestonly
+	inheritVisibility
+)
 
 type registeredMacroExpansionContext[TMetadata model_core.ReferenceMetadata] struct {
 	context    model_core.PatchedMessage[*model_starlark_pb.MacroExpansionContextBuilder, TMetadata]
@@ -46,7 +71,10 @@ type TargetRegistrar[TReference object.BasicReference, TMetadata model_core.Refe
 	// is equivalent to setting them to None.
 	omittedVisibility visibilityArgument[TReference, TMetadata]
 
-	// Mutable fields.
+	// Mutable fields. The defaults are only applied to targets and
+	// macro instances when they are taken out of the
+	// TargetRegistrar, so that package() may be called after
+	// targets have been declared.
 	defaultInheritableAttrs    model_core.Message[model_starlark_pb.InheritableAttrsView, TReference]
 	setDefaultInheritableAttrs bool
 	targets                    map[string]registeredTarget[TMetadata]
@@ -153,11 +181,14 @@ func (tr *TargetRegistrar[TReference, TMetadata]) GetTargetNames() []string {
 
 // GetAndRemoveTarget gets the definition of the target from the
 // TargetRegistrar and subsequently removes it. The caller then owns the
-// message and its associated resources.
+// message and its associated resources. Attributes of the target that
+// were not provided explicitly are set to the defaults of the package
+// (or the macro instance).
 func (tr *TargetRegistrar[TReference, TMetadata]) GetAndRemoveTarget(name string) model_core.PatchedMessage[*model_starlark_pb.Target_DefinitionBuilder, TMetadata] {
 	target := tr.targets[name]
 	delete(tr.targets, name)
 	if target.builder.IsSet() {
+		tr.attachTargetKind(&target)
 		return target.builder
 	}
 	// Referenced targets without a declaration are private source files.
@@ -169,17 +200,94 @@ func (tr *TargetRegistrar[TReference, TMetadata]) GetAndRemoveTarget(name string
 	)
 }
 
+// attachTargetKind attaches the message that is specific to the kind
+// of a target (e.g., RuleTarget or Alias) to the target's definition,
+// after setting the attributes that the target inherits from the
+// package's defaults.
+func (tr *TargetRegistrar[TReference, TMetadata]) attachTargetKind(target *registeredTarget[TMetadata]) {
+	definition, patcher := target.builder.Message, target.builder.Patcher
+	switch kind := target.kind.(type) {
+	case nil:
+		// Target definition is already complete.
+	case *model_starlark_pb.RuleTargetBuilder:
+		tr.setInheritedAttrs(target.inheritableAttrs, target.inherited, patcher)
+		kind.SetInheritableAttrs(target.inheritableAttrs.Build())
+		definition.SetRuleTarget(kind.Build())
+	case *model_starlark_pb.AliasBuilder:
+		if target.inherited&inheritVisibility != 0 {
+			kind.SetVisibility(tr.getDefaultVisibility(patcher))
+		}
+		definition.SetAlias(kind.Build())
+	case *model_starlark_pb.LabelSettingBuilder:
+		if target.inherited&inheritVisibility != 0 {
+			kind.SetVisibility(tr.getDefaultVisibility(patcher))
+		}
+		definition.SetLabelSetting(kind.Build())
+	case *model_starlark_pb.TestSuiteBuilder:
+		if target.inherited&inheritVisibility != 0 {
+			kind.SetVisibility(tr.getDefaultVisibility(patcher))
+		}
+		definition.SetTestSuite(kind.Build())
+	default:
+		panic("unknown target kind")
+	}
+}
+
+// getDefaultVisibility returns the visibility of targets declared at
+// the top level of a BUILD file for which no visibility is provided
+// explicitly, as provided to repo() or package(). Its references are
+// added to the patcher of the target.
+func (tr *TargetRegistrar[TReference, TMetadata]) getDefaultVisibility(patcher *model_core.ReferencePatcher[TMetadata]) protorecord.Built[model_starlark_pb.PackageGroupView] {
+	visibility := model_core.Nested(tr.defaultInheritableAttrs, tr.defaultInheritableAttrs.Message.GetVisibility())
+	return model_core.EmbedView(patcher, visibility, model_core.NewExistingObjectMetadataCreator(visibility.OutgoingReferences, tr.objectManager))
+}
+
+// setInheritedAttrs sets the attributes of a target that were not
+// provided explicitly to the defaults of the package (or the macro
+// instance).
+func (tr *TargetRegistrar[TReference, TMetadata]) setInheritedAttrs(inheritableAttrs *model_starlark_pb.InheritableAttrsBuilder, inherited inheritedAttrs, patcher *model_core.ReferencePatcher[TMetadata]) {
+	defaults := tr.defaultInheritableAttrs.Message
+	inheritableAttrs.
+		SetDisabledFeatures(protorecord.NewEmbedded(defaults.GetDisabledFeatures(), noReferences)).
+		SetEnabledFeatures(protorecord.NewEmbedded(defaults.GetEnabledFeatures(), noReferences))
+	if inherited&inheritDeprecation != 0 {
+		inheritableAttrs.SetDeprecation(defaults.GetDeprecation())
+	}
+	if inherited&inheritPackageMetadata != 0 {
+		inheritableAttrs.SetPackageMetadata(protorecord.NewEmbedded(defaults.GetPackageMetadata(), noReferences))
+	}
+	if inherited&inheritTestonly != 0 {
+		inheritableAttrs.SetTestonly(defaults.GetTestonly())
+	}
+	if inherited&inheritVisibility != 0 {
+		inheritableAttrs.SetVisibility(tr.getDefaultVisibility(patcher))
+	}
+}
+
 // registeredTarget is a target that has been registered against a
 // TargetRegistrar.
 type registeredTarget[TMetadata model_core.ReferenceMetadata] struct {
 	builder model_core.PatchedMessage[*model_starlark_pb.Target_DefinitionBuilder, TMetadata]
+
+	// For targets that inherit attributes from the package's
+	// defaults, the builder of the message that is specific to the
+	// kind of target (e.g., *model_starlark_pb.RuleTargetBuilder).
+	// It is attached to the definition by attachTargetKind() once
+	// the target is taken out of the TargetRegistrar, as the
+	// package's defaults are only known at that point.
+	kind any
+	// For rule targets, the builder of the inheritable attributes
+	// that is attached to the rule target by attachTargetKind().
+	inheritableAttrs *model_starlark_pb.InheritableAttrsBuilder
+	inherited        inheritedAttrs
 
 	// For rule targets that are tests, properties of the test that
 	// are needed to fill in test suites. These cannot be obtained
 	// from the builder.
 	test *registeredTest
 
-	// If set, Finalize fills in this test suite from the package's tests.
+	// If set, Finalize fills in the tests of this test suite from
+	// the package's tests.
 	implicitTestSuite *model_starlark_pb.TestSuiteBuilder
 	testSuiteFilter   testSuiteFilter
 }
@@ -279,8 +387,11 @@ func (tr *TargetRegistrar[TReference, TMetadata]) checkDeclarationName(name stri
 	return nil
 }
 
-func (tr *TargetRegistrar[TReference, TMetadata]) registerExplicitTarget(name string, target model_core.PatchedMessage[*model_starlark_pb.Target_DefinitionBuilder, TMetadata], test *registeredTest) error {
-	return tr.registerTarget(name, registeredTarget[TMetadata]{builder: target, test: test})
+// registerExplicitTarget registers a target whose definition is
+// complete, as it does not inherit any attributes from the package's
+// defaults.
+func (tr *TargetRegistrar[TReference, TMetadata]) registerExplicitTarget(name string, target model_core.PatchedMessage[*model_starlark_pb.Target_DefinitionBuilder, TMetadata]) error {
+	return tr.registerTarget(name, registeredTarget[TMetadata]{builder: target})
 }
 
 func (tr *TargetRegistrar[TReference, TMetadata]) registerTarget(name string, target registeredTarget[TMetadata]) error {
@@ -390,6 +501,12 @@ func (tr *TargetRegistrar[TReference, TMetadata]) getForbiddenTargetNameSuffixes
 // package have been declared, and before the targets are extracted
 // using GetAndRemoveTarget().
 //
+// Macro instances declared against this TargetRegistrar inherit any
+// attributes that were not provided explicitly from the defaults of
+// the package, as provided to repo() or package(). As package() may be
+// called after macro instances have been declared, this is only done
+// at this point. Targets do the same when they are extracted.
+//
 // Targets that are referenced, but not declared explicitly, are
 // assumed to refer to source files. However, if their names are in the
 // namespace of a macro instance, the macro instance may declare them.
@@ -411,7 +528,11 @@ func (tr *TargetRegistrar[TReference, TMetadata]) getForbiddenTargetNameSuffixes
 // the tests in the package that are not tagged "manual" and pass the
 // test suite's filters. This makes such test suites equivalent to ones
 // listing these tests explicitly.
-func (tr *TargetRegistrar[TReference, TMetadata]) Finalize(canonicalPackage pg_label.CanonicalPackage, valueEncodingOptions *ValueEncodingOptions[TReference, TMetadata]) error {
+func (tr *TargetRegistrar[TReference, TMetadata]) Finalize(thread *eval.Thread, canonicalPackage pg_label.CanonicalPackage, valueEncodingOptions *ValueEncodingOptions[TReference, TMetadata]) error {
+	if err := tr.buildMacroInstanceDefinitions(thread, canonicalPackage); err != nil {
+		return err
+	}
+
 	// As the namespace of a macro instance is a contiguous range
 	// of names that starts at the name of the macro instance,
 	// macro instances whose namespace is contained within the
@@ -520,7 +641,43 @@ func (tr *TargetRegistrar[TReference, TMetadata]) Finalize(canonicalPackage pg_l
 			return fmt.Errorf("failed to build list of tests of test suite %#v: %w", name, err)
 		}
 		target.implicitTestSuite.SetTests(btree.BuildAll(testsList.Merge(target.builder.Patcher)))
-		target.builder.Message.SetTestSuite(target.implicitTestSuite.Build())
+	}
+	return nil
+}
+
+// buildMacroInstanceDefinitions builds the definitions of the macro
+// instances declared against this TargetRegistrar, setting the
+// attributes that the macro instances inherit from the package's
+// defaults.
+func (tr *TargetRegistrar[TReference, TMetadata]) buildMacroInstanceDefinitions(thread *eval.Thread, canonicalPackage pg_label.CanonicalPackage) error {
+	for name, instance := range tr.macroInstances {
+		if instance.unbuiltDefinition == nil {
+			continue
+		}
+		patcher := instance.definition.Patcher
+		if instance.inherited&inheritVisibility != 0 {
+			// Just like rule targets, macro instances
+			// inherit the visibility from repo() or
+			// package(). This ensures that rules can be
+			// replaced by macros without affecting
+			// visibility. Macro instances are always
+			// visible to the package itself.
+			visibility, err := tr.addPackageToVisibility(
+				thread,
+				model_core.Nested(tr.defaultInheritableAttrs, tr.defaultInheritableAttrs.Message.GetVisibility()),
+				canonicalPackage,
+			)
+			if err != nil {
+				return fmt.Errorf("macro instance %#v: %w", name, err)
+			}
+			instance.inheritableAttrs.SetVisibility(visibility.Merge(patcher))
+		}
+		tr.setInheritedAttrs(instance.inheritableAttrs, instance.inherited&^inheritVisibility, patcher)
+		instance.unbuiltDefinition.SetInheritableAttrs(instance.inheritableAttrs.Build())
+		tr.macroInstances[name] = registeredMacroInstance[TMetadata]{
+			definition: model_core.NewPatchedMessage(instance.unbuiltDefinition.Build(), patcher),
+			finalizer:  instance.finalizer,
+		}
 	}
 	return nil
 }

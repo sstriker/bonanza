@@ -66,6 +66,7 @@ func TestTestSuite(t *testing.T) {
 	// any tests explicitly.
 	finalize := func(thread *eval.Thread, targetRegistrar *model_starlark.TargetRegistrar[object.LocalReference, model_core.CreatedObjectTree]) error {
 		return targetRegistrar.Finalize(
+			thread,
 			thread.Local(model_starlark.CanonicalPackageKey).(label.CanonicalPackage),
 			thread.Local(model_starlark.ValueEncodingOptionsKey).(*model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]),
 		)
