@@ -18,6 +18,7 @@ import (
 	model_core "bonanza.build/pkg/model/core"
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_executewithstorage "bonanza.build/pkg/model/executewithstorage"
+	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_parser "bonanza.build/pkg/model/parser"
 	"bonanza.build/pkg/model/render"
 	browser_pb "bonanza.build/pkg/proto/browser"
@@ -94,9 +95,12 @@ type evaluationRequest struct {
 	// are evaluated, which are used to display keys.
 	keyFileDescriptors []*reflection.FileDescriptor
 
-	// Encoders that are made available through the resulting
-	// Evaluation. These may be left unset if the evaluation does
-	// not use them.
+	// Encoders and parameters for accessing objects created as part
+	// of the evaluation, which are made available through the
+	// resulting Evaluation. These may be left unset if the
+	// evaluation does not use them.
+	directoryEncoder     model_encoding.DeterministicBinaryEncoder
+	fileAccessParameters *model_filesystem.FileAccessParameters
 	analysisEncoder      model_encoding.DeterministicBinaryEncoder
 	starlarkValueEncoder model_encoding.DeterministicBinaryEncoder
 }
@@ -465,7 +469,10 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 		browser:                  browser,
 		referenceFormat:          referenceFormat,
 		parsedObjectPoolIngester: parsedObjectPoolIngester,
+		fileChunkReaderSemaphore: semaphore.NewWeighted(fileChunkReaderConcurrency),
 		evaluationEncoder:        evaluationEncoder,
+		directoryEncoder:         request.directoryEncoder,
+		fileAccessParameters:     request.fileAccessParameters,
 		analysisEncoder:          request.analysisEncoder,
 		starlarkValueEncoder:     request.starlarkValueEncoder,
 		requestedKeys:            requestedKeys,

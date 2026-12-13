@@ -1005,6 +1005,8 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 			newLinkedEncoder("BuildSpecification", "starlark_value_encoders", starlarkValueEncoders),
 		},
 		keyFileDescriptors:   []*reflection.FileDescriptor{model_analysis_pb.AnalysisFileDescriptor},
+		directoryEncoder:     directoryParameters.GetEncoder(),
+		fileAccessParameters: fileParameters.FileAccessParameters,
 		analysisEncoder:      analysisEncoder,
 		starlarkValueEncoder: starlarkValueEncoder,
 	})
