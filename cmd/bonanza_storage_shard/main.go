@@ -149,6 +149,16 @@ func main() {
 				GetLastIncarnationsHash: func() []byte {
 					return clusterWatermark.GetLastIncarnationsHash()
 				},
+				// Ensure that data written after the
+				// watermark of the cluster is raised gets
+				// leases at or above it. clusterWatermark
+				// is assigned below, before the gRPC
+				// servers that cause data to be written
+				// are started. Until then, Get() returns
+				// the zero time.
+				GetClusterWatermark: func() time.Time {
+					return clusterWatermark.Get()
+				},
 				// The leases map and tags map contain
 				// leases, which are trusted after a
 				// clean restart. Ensure they are

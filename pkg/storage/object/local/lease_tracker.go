@@ -48,6 +48,16 @@ type LeaseTrackingConfiguration struct {
 	// present. This function can be used to ensure that such data
 	// structures are written to persistent storage first.
 	SyncOnCleanShutdown func() error
+
+	// If set, this function returns the highest watermark of the
+	// cluster that has been observed. It is used by storage shards
+	// to ensure that data written after a raise of the watermark
+	// of the cluster gets a lease at or above it, as opposed to
+	// one derived from the timeline entry that was recorded before
+	// the raise. It is called once for every write that raises the
+	// maximum location of the store, while holding the store's
+	// lock, so it must be cheap and must not acquire that lock.
+	GetClusterWatermark func() time.Time
 }
 
 // incarnationSizeBytes is the size of incarnations that are generated
@@ -65,6 +75,7 @@ type leaseTracker struct {
 	clock                   clock.Clock
 	watermarkLookahead      time.Duration
 	getLastIncarnationsHash func() []byte
+	getClusterWatermark     func() time.Time
 
 	// Data is overwritten once the maximum location exceeds it by
 	// this amount.
@@ -100,6 +111,7 @@ func newLeaseTracker(configuration *LeaseTrackingConfiguration, state *pb.LeaseT
 		clock:                   configuration.Clock,
 		watermarkLookahead:      configuration.WatermarkLookahead,
 		getLastIncarnationsHash: configuration.GetLastIncarnationsHash,
+		getClusterWatermark:     configuration.GetClusterWatermark,
 		maximumLocationSpan:     maximumLocationSpan,
 		leaseRenewalBytes:       uint64(configuration.LeaseRenewalFraction * float64(maximumLocationSpan)),
 		incarnation:             state.GetIncarnation(),
@@ -119,7 +131,7 @@ func newLeaseTracker(configuration *LeaseTrackingConfiguration, state *pb.LeaseT
 		rand.Read(lt.incarnation)
 		lt.lastIncarnationsHash = nil
 	}
-	lt.locationTimeline.record(maximumLocation, now)
+	lt.locationTimeline.record(maximumLocation, now, time.Time{})
 	return lt
 }
 
@@ -132,9 +144,22 @@ func (lt *leaseTracker) reset() {
 }
 
 // record that writing data at a given location starts now.
+//
+// Leases derived from timeline entries older than the watermark are
+// no longer valid. Provide the effective watermark (the highest of the
+// store's own watermark and that of the cluster), so that the timeline
+// can start a new entry if the latest one has dropped below it.
+// Otherwise, data written up to a second after a raise of the
+// watermark would get a lease that is already invalid.
 func (lt *leaseTracker) record(location uint64) {
 	if lt != nil {
-		lt.locationTimeline.record(location, lt.clock.Now())
+		watermark := lt.watermark
+		if lt.getClusterWatermark != nil {
+			if clusterWatermark := lt.getClusterWatermark(); watermark.Before(clusterWatermark) {
+				watermark = clusterWatermark
+			}
+		}
+		lt.locationTimeline.record(location, lt.clock.Now(), watermark)
 	}
 }
 
@@ -173,7 +198,7 @@ func (lt *leaseTracker) update(minimumLocation, maximumLocation uint64) {
 // invalidating the leases of all objects.
 func (lt *leaseTracker) invalidate() {
 	if lt != nil {
-		lt.locationTimeline.raiseFloor(lt.clock.Now())
+		lt.locationTimeline.invalidate(lt.clock.Now())
 	}
 }
 

@@ -229,8 +229,12 @@ func (w *Watermark) ProcessLeaseValidationContext(m *object_pb.LeaseValidationCo
 }
 
 // Get the current value of the watermark. The zero time is returned if
-// no watermark has been observed.
+// no watermark has been observed. It is permitted to call this method on
+// a nil Watermark, in which case the zero time is returned as well.
 func (w *Watermark) Get() time.Time {
+	if w == nil {
+		return time.Time{}
+	}
 	if n := w.unixNanos.Load(); n != 0 {
 		return time.Unix(0, n)
 	}

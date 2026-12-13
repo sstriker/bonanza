@@ -218,3 +218,171 @@ func TestPersistentEpochListDiscardAllEpochs(t *testing.T) {
 	require.Equal(t, uint64(500), epochState.MinimumLocation)
 	require.Equal(t, uint64(500), epochState.MaximumLocation)
 }
+
+func TestPersistentEpochListLeasesAfterWatermarkRaise(t *testing.T) {
+	// Storage shards invalidate their leases at slightly different
+	// points in time when the incarnations hash changes. The
+	// latest of these becomes the watermark of the cluster, which
+	// storage frontends forward to all shards. Data written by a
+	// shard after it learns of a watermark must get a lease at or
+	// above it, even if the shard recorded a timeline entry right
+	// before it learned of it. Otherwise, such data is considered
+	// stale immediately, causing it (and every tag or parent
+	// object referring to it) to be renewed on next use.
+	ctrl := gomock.NewController(t)
+	t0 := time.Unix(1700000000, 0).UTC()
+	now := t0.Add(100 * time.Second)
+	clock := NewMockClock(ctrl)
+	clock.EXPECT().Now().DoAndReturn(func() time.Time { return now }).AnyTimes()
+	var clusterWatermark time.Time
+	el := local.NewPersistentEpochList(
+		10000,
+		random.NewFastSingleThreadedGenerator(),
+		&local.LeaseTrackingConfiguration{
+			Clock: clock,
+			GetClusterWatermark: func() time.Time {
+				return clusterWatermark
+			},
+		},
+		pb.PersistentState_builder{
+			MinimumEpochId:  1,
+			MinimumLocation: 0,
+			Epochs: []*pb.EpochState{
+				pb.EpochState_builder{HashSeed: 123, LocationIncrease: 1000}.Build(),
+			},
+			LeaseTracking: pb.LeaseTrackingState_builder{
+				LocationTimeline: []*pb.LocationTimelineEntry{
+					pb.LocationTimelineEntry_builder{Location: 0, Time: timestamppb.New(t0)}.Build(),
+					pb.LocationTimelineEntry_builder{Location: 500, Time: timestamppb.New(t0.Add(10 * time.Second))}.Build(),
+				},
+				Incarnation: []byte("incarnation"),
+			}.Build(),
+		}.Build(),
+	)
+	getLeaseValidity := func(location uint64) time.Duration {
+		watermark := el.GetWatermark()
+		if watermark.Before(clusterWatermark) {
+			watermark = clusterWatermark
+		}
+		return el.GetSafeSince(location).Sub(watermark)
+	}
+
+	// The shard observes a new incarnations hash some time after
+	// starting up, causing it to invalidate all leases. The first
+	// object written afterwards must get a valid lease, even though
+	// the timeline entry recorded at startup has the same location.
+	now = now.Add(10 * time.Second)
+	tA := now
+	el.InvalidateLeases()
+	require.Equal(t, tA, el.GetWatermark())
+	require.NoError(t, el.FinalizeWriteUpToLocation(1100))
+	require.GreaterOrEqual(t, getLeaseValidity(1000), time.Duration(0))
+
+	// The shard writes another object shortly after.
+	now = tA.Add(3 * time.Millisecond)
+	require.NoError(t, el.FinalizeWriteUpToLocation(1200))
+	require.GreaterOrEqual(t, getLeaseValidity(1100), time.Duration(0))
+
+	// Another shard invalidated its leases slightly later, which
+	// is forwarded to this shard as the watermark of the cluster.
+	// Objects written before this shard learned of it can't have
+	// valid leases, as it would require predicting the future.
+	clusterWatermark = tA.Add(5 * time.Millisecond)
+	now = tA.Add(6 * time.Millisecond)
+	require.Less(t, getLeaseValidity(1100), time.Duration(0))
+
+	// Objects written from now on must have valid leases, even
+	// though less than a second has passed since the last entry of
+	// the timeline was recorded.
+	require.NoError(t, el.FinalizeWriteUpToLocation(1300))
+	require.GreaterOrEqual(t, getLeaseValidity(1200), time.Duration(0))
+	now = tA.Add(7 * time.Millisecond)
+	require.NoError(t, el.FinalizeWriteUpToLocation(1400))
+	require.GreaterOrEqual(t, getLeaseValidity(1300), time.Duration(0))
+
+	// The same should hold if the watermark of the cluster is
+	// raised again, as different shards may be polled by storage
+	// frontends at different points in time.
+	clusterWatermark = tA.Add(8 * time.Millisecond)
+	now = tA.Add(9 * time.Millisecond)
+	require.NoError(t, el.FinalizeWriteUpToLocation(1500))
+	require.GreaterOrEqual(t, getLeaseValidity(1400), time.Duration(0))
+	now = tA.Add(10 * time.Millisecond)
+	require.NoError(t, el.FinalizeWriteUpToLocation(1600))
+	require.GreaterOrEqual(t, getLeaseValidity(1500), time.Duration(0))
+
+	// This should not cause entries to be added to the timeline for
+	// every write. The entry that was added in response to the
+	// first raise of the watermark of the cluster should have been
+	// replaced by the one added in response to the second raise.
+	el.NotifySyncStarting(true)
+	el.NotifySyncCompleted()
+	require.Equal(t, []*pb.LocationTimelineEntry{
+		pb.LocationTimelineEntry_builder{Location: 0, Time: timestamppb.New(t0)}.Build(),
+		pb.LocationTimelineEntry_builder{Location: 500, Time: timestamppb.New(t0.Add(10 * time.Second))}.Build(),
+		pb.LocationTimelineEntry_builder{Location: 1000, Time: timestamppb.New(tA)}.Build(),
+		pb.LocationTimelineEntry_builder{Location: 1400, Time: timestamppb.New(tA.Add(9 * time.Millisecond))}.Build(),
+	}, el.GetPersistentState().GetLeaseTracking().GetLocationTimeline())
+}
+
+func TestPersistentEpochListLeasesAfterDelayedClusterWatermark(t *testing.T) {
+	// Shard A invalidates its leases, and continuously writes data
+	// afterwards. Shard B invalidates its leases 5 ms later, which
+	// raises the watermark of the cluster. Storage frontends only
+	// forward this watermark to shard A two seconds later. Only the
+	// data that shard A wrote before shard B invalidated its leases
+	// (plus a small margin) may have a lease below the watermark of
+	// the cluster.
+	ctrl := gomock.NewController(t)
+	now := time.Unix(1700000000, 0).UTC()
+	clock := NewMockClock(ctrl)
+	clock.EXPECT().Now().DoAndReturn(func() time.Time { return now }).AnyTimes()
+	var clusterWatermark time.Time
+	el := local.NewPersistentEpochList(
+		1<<30,
+		random.NewFastSingleThreadedGenerator(),
+		&local.LeaseTrackingConfiguration{
+			Clock: clock,
+			GetClusterWatermark: func() time.Time {
+				return clusterWatermark
+			},
+		},
+		nil,
+	)
+
+	now = now.Add(30 * time.Second)
+	tA := now
+	el.InvalidateLeases()
+
+	type writtenObject struct {
+		location  uint64
+		writtenAt time.Time
+	}
+	var objects []writtenObject
+	location := uint64(0)
+	write := func() {
+		objects = append(objects, writtenObject{location: location, writtenAt: now})
+		location += 100
+		require.NoError(t, el.FinalizeWriteUpToLocation(location))
+	}
+	for ; now.Before(tA.Add(2 * time.Second)); now = now.Add(time.Millisecond) {
+		write()
+	}
+	w := tA.Add(5 * time.Millisecond)
+	clusterWatermark = w
+	for ; now.Before(tA.Add(3 * time.Second)); now = now.Add(time.Millisecond) {
+		write()
+	}
+
+	stale := 0
+	for _, object := range objects {
+		// Leases may never exceed the time at which the data
+		// was written.
+		require.False(t, el.GetSafeSince(object.location).After(object.writtenAt), "Object written at %s has lease %s, which is later", object.writtenAt, el.GetSafeSince(object.location))
+		if el.GetSafeSince(object.location).Before(w) {
+			require.True(t, object.writtenAt.Before(w.Add(10*time.Millisecond)), "Object written at %s has lease %s, which is below watermark %s", object.writtenAt, el.GetSafeSince(object.location), w)
+			stale++
+		}
+	}
+	require.LessOrEqual(t, stale, 15)
+}

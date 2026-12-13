@@ -14,6 +14,30 @@ const (
 	// between successive entries in a locationTimeline.
 	locationTimelineGranularity = time.Second
 
+	// locationTimelineFineGranularity is the minimum amount of time
+	// between successive entries during the period of
+	// locationTimelineGranularity after leases are invalidated.
+	// Other storage servers in the cluster tend to invalidate their
+	// leases shortly afterwards, raising the watermark of the
+	// cluster. Recording entries at a finer granularity ensures
+	// that only data written before such a raise ends up with a
+	// lease below it, even if this storage server only learns about
+	// the raise much later.
+	//
+	// This does not cover all cases. The period starts when this
+	// storage server invalidates its leases. If another storage
+	// server only does so more than locationTimelineGranularity
+	// later (e.g., because it receives its first request carrying
+	// the new incarnations hash late), up to
+	// locationTimelineGranularity worth of data written after the
+	// resulting watermark may still get a lease below it. Similarly,
+	// the watermark is computed using the clock of the storage
+	// server that raised it, meaning that clock skew between
+	// storage servers extends the period during which data may get
+	// a lease below it by the amount of skew. In both cases, the
+	// leases of such objects are merely renewed sooner than needed.
+	locationTimelineFineGranularity = 10 * time.Millisecond
+
 	// locationTimelineMaximumEntries is the maximum number of
 	// entries a locationTimeline retains. When exceeded, the
 	// resolution of the oldest half of the timeline is halved.
@@ -48,6 +72,10 @@ type locationTimeline struct {
 
 	// lastWatermark ensures that the watermark never decreases.
 	lastWatermark time.Time
+
+	// Until this point in time, entries are recorded at
+	// locationTimelineFineGranularity. This is not persisted.
+	fineGranularityUntil time.Time
 }
 
 func newLocationTimelineFromPersistentState(entries []*pb.LocationTimelineEntry, watermark *timestamppb.Timestamp, maximumLocation uint64) locationTimeline {
@@ -91,12 +119,66 @@ func (lt *locationTimeline) raiseFloor(t time.Time) {
 	}
 }
 
+// invalidate the leases of all objects, by raising the lower bound of
+// the watermark to the current time. Record entries at a finer
+// granularity for a while, as the watermark may be raised further by
+// other storage servers that invalidate their leases shortly after.
+func (lt *locationTimeline) invalidate(now time.Time) {
+	lt.raiseFloor(now)
+	lt.fineGranularityUntil = now.Add(locationTimelineGranularity)
+}
+
 // record that writing data at a given location starts at a given point
 // in time.
-func (lt *locationTimeline) record(location uint64, now time.Time) {
-	if len(lt.entries) > 0 {
-		last := &lt.entries[len(lt.entries)-1]
-		if location <= last.location || now.Before(last.time.Add(locationTimelineGranularity)) {
+//
+// Entries are normally at least locationTimelineGranularity apart
+// (locationTimelineFineGranularity shortly after invalidating leases).
+// However, if the watermark has been raised above the time of the last
+// entry, any lease derived from that entry is already invalid. Data
+// written from now on would then be considered stale immediately,
+// until the next entry is recorded. Prevent this by recording an entry
+// right away.
+//
+// To ensure that a watermark that keeps on rising (e.g., because the
+// store is nearly full) doesn't cause an entry to be recorded for
+// every write, such an entry replaces the last entry if that entry was
+// itself recorded early. Apart from the fine-grained entries recorded
+// shortly after invalidating leases, entries thus remain at least
+// locationTimelineGranularity apart, except for the last one, meaning
+// the number of entries recorded per unit of time does not increase.
+// Removing the last entry only lowers the leases of data written since,
+// which were already below the watermark.
+//
+// Entries are never recorded with a time later than the current time,
+// as that could cause data to get leases that aren't invalidated by a
+// subsequent raise of the watermark to a value below them. If the
+// watermark is ahead of the current time (e.g., because the clock was
+// stepped back), only the regular granularity is respected.
+func (lt *locationTimeline) record(location uint64, now, watermark time.Time) {
+	if n := len(lt.entries); n > 0 {
+		last := &lt.entries[n-1]
+		if location < last.location {
+			return
+		}
+		if !last.time.Before(watermark) || now.Before(watermark) {
+			// Leases derived from the last entry are still
+			// valid, or no entry at or above the watermark
+			// can be recorded. Respect the granularity.
+			granularity := locationTimelineGranularity
+			if now.Before(lt.fineGranularityUntil) {
+				granularity = locationTimelineFineGranularity
+			}
+			if location == last.location || now.Before(last.time.Add(granularity)) {
+				return
+			}
+		} else if location == last.location || (n > 1 && last.time.Before(lt.entries[n-2].time.Add(locationTimelineGranularity))) {
+			// No data is stored at or after the location of
+			// the last entry, or the last entry was recorded
+			// early. Replace it. Data at or after its
+			// location gets the lease of the entry before
+			// it, which is lower.
+			last.location = location
+			last.time = now
 			return
 		}
 	}
