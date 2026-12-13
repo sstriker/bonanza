@@ -187,6 +187,20 @@ func addFilesToRunToMergedDirectory[TReference object.BasicReference, TMetadata 
 		runfilesDirectory = runfilesDirectory.GetOrCreateDirectory(component)
 	}
 
+	// Like Bazel, include the executable in its own runfiles.
+	if err := addFileToMergedDirectory(
+		ctx,
+		e,
+		directoryEntriesReader,
+		executable,
+		runfilesDirectory,
+		model_analysis_pb.DirectoryLayout_RUNFILES,
+	); err != nil {
+		if !errors.Is(err, evaluation.ErrMissingDependency) {
+			return nil, fmt.Errorf("failed to add executable to runfiles directory: %w", err)
+		}
+		missingDependencies = true
+	}
 	runfilesFiles, err := spill.GetList(ctx, analysisReaders.FilesToRunProvider, filesToRun, model_analysis_pb.FilesToRunProviderView.GetRunfilesFiles)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get runfiles files of executable with path %#v: %w", executablePath.GetUNIXString(), err)
