@@ -892,6 +892,23 @@
             "TestSuiteTests"
          ]
       },
+      "TestSummary": {
+         "dependsOn": [
+            "AnalysisEncoders",
+            "BuiltinsModuleNames",
+            "CanonicalRepoName",
+            "CompiledBzlFile",
+            "CompiledBzlFileGlobal",
+            "FileAccessParameters",
+            "FileCreationParameters",
+            "QueryExpansion",
+            "RootModule",
+            "StarlarkValueEncoders",
+            "Target",
+            "TestResult",
+            "VisibleTarget"
+         ]
+      },
       "UsedModuleExtension": {
          "dependsOn": [
             "UsedModuleExtensions"

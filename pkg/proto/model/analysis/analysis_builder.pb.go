@@ -22241,6 +22241,291 @@ func (b *TestSuiteTests_ValueBuilder) Build() protorecord.Built[TestSuiteTests_V
 	return protorecord.BuildPayload[TestSuiteTests_ValueView](b)
 }
 
+// TestSummaryBuilder constructs message bonanza.model.analysis.TestSummary.
+type TestSummaryBuilder struct {
+}
+
+var _ protorecord.PayloadBuilder = (*TestSummaryBuilder)(nil)
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *TestSummaryBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *TestSummaryBuilder) AppendTo(dst []byte) []byte {
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *TestSummaryBuilder) Build() protorecord.Built[TestSummaryView] {
+	if b == nil {
+		return protorecord.Built[TestSummaryView]{}
+	}
+	return protorecord.BuildPayload[TestSummaryView](b)
+}
+
+// TestSummary_KeyBuilder constructs message bonanza.model.analysis.TestSummary.Key.
+type TestSummary_KeyBuilder struct {
+	f1    protorecord.Built[protorecord.RepeatedMessage[BuildResult_Key_ConfigurationView]]
+	f2    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*TestSummary_KeyBuilder)(nil)
+
+// SetConfigurations sets repeated field configurations. Providing an
+// unset value clears the field.
+func (b *TestSummary_KeyBuilder) SetConfigurations(value protorecord.Built[protorecord.RepeatedMessage[BuildResult_Key_ConfigurationView]]) *TestSummary_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetQuery sets field query.
+func (b *TestSummary_KeyBuilder) SetQuery(value string) *TestSummary_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// GetQuery returns the value of field query.
+func (b *TestSummary_KeyBuilder) GetQuery() string {
+	return b.f2
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *TestSummary_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		elementsSize, _ := b.f1.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f1.Flags()
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(len(b.f2))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *TestSummary_KeyBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		size, layout := b.f1.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		sizes[n] = len(b.f2)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = append(dst, b.f2...)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *TestSummary_KeyBuilder) Build() protorecord.Built[TestSummary_KeyView] {
+	if b == nil {
+		return protorecord.Built[TestSummary_KeyView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[TestSummary_KeyView](b)
+}
+
+// TestSummary_ValueBuilder constructs message bonanza.model.analysis.TestSummary.Value.
+type TestSummary_ValueBuilder struct {
+	f1    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[TestSummary_Value_TestView, wellknown.EmptyView]]]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*TestSummary_ValueBuilder)(nil)
+
+// SetTests sets repeated field tests. Providing an
+// unset value clears the field.
+func (b *TestSummary_ValueBuilder) SetTests(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[TestSummary_Value_TestView, wellknown.EmptyView]]]) *TestSummary_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *TestSummary_ValueBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		elementsSize, _ := b.f1.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f1.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *TestSummary_ValueBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		size, layout := b.f1.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *TestSummary_ValueBuilder) Build() protorecord.Built[TestSummary_ValueView] {
+	if b == nil {
+		return protorecord.Built[TestSummary_ValueView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[TestSummary_ValueView](b)
+}
+
+// TestSummary_Value_TestBuilder constructs message bonanza.model.analysis.TestSummary.Value.Test.
+type TestSummary_Value_TestBuilder struct {
+	f1    string
+	f2    protorecord.Built[TestResult_ValueView]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*TestSummary_Value_TestBuilder)(nil)
+
+// SetLabel sets field label.
+func (b *TestSummary_Value_TestBuilder) SetLabel(value string) *TestSummary_Value_TestBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetResult sets field result. Providing an unset value clears the field.
+func (b *TestSummary_Value_TestBuilder) SetResult(value protorecord.Built[TestResult_ValueView]) *TestSummary_Value_TestBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// GetLabel returns the value of field label.
+func (b *TestSummary_Value_TestBuilder) GetLabel() string {
+	return b.f1
+}
+
+// HasResult returns whether field result is set.
+func (b *TestSummary_Value_TestBuilder) HasResult() bool {
+	return b.f2.IsSet()
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *TestSummary_Value_TestBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		payloadsSize += uint64(b.f2.SizeBytes())
+		flags |= b.f2.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *TestSummary_Value_TestBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		sizes[n] = int(b.f2.SizeBytes())
+		if b.f2.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *TestSummary_Value_TestBuilder) Build() protorecord.Built[TestSummary_Value_TestView] {
+	if b == nil {
+		return protorecord.Built[TestSummary_Value_TestView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[TestSummary_Value_TestView](b)
+}
+
 // ModuleExtensionBuilder constructs message bonanza.model.analysis.ModuleExtension.
 type ModuleExtensionBuilder struct {
 	f1    string
@@ -23707,3 +23992,9 @@ type RegisteredToolchains_Value_ToolchainTypeNodeBuilder = btree.NodeBuilder[Reg
 
 // RegisteredToolchains_Value_ToolchainTypeNode_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.RegisteredToolchains.Value.RegisteredToolchainType,bonanza.model.analysis.RegisteredToolchainTypeListSummary>.Parent.
 type RegisteredToolchains_Value_ToolchainTypeNode_ParentBuilder = btree.Node_ParentBuilder[RegisteredToolchains_Value_RegisteredToolchainTypeView, RegisteredToolchainTypeListSummaryView]
+
+// TestSummary_Value_TestNodeBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.TestSummary.Value.Test,google.protobuf.Empty>.
+type TestSummary_Value_TestNodeBuilder = btree.NodeBuilder[TestSummary_Value_TestView, wellknown.EmptyView]
+
+// TestSummary_Value_TestNode_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.TestSummary.Value.Test,google.protobuf.Empty>.Parent.
+type TestSummary_Value_TestNode_ParentBuilder = btree.Node_ParentBuilder[TestSummary_Value_TestView, wellknown.EmptyView]
