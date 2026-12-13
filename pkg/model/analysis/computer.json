@@ -1046,6 +1046,25 @@
          ],
          "isLookup": false
       },
+      "TestSummary": {
+         "dependsOn": [
+            "AnalysisEncoders",
+            "BuiltinsModuleNames",
+            "CanonicalRepoName",
+            "CompiledBzlFile",
+            "CompiledBzlFileGlobal",
+            "FileAccessParameters",
+            "FileCreationParameters",
+            "QueryExpansion",
+            "RootModule",
+            "StarlarkValueEncoders",
+            "Target",
+            "TargetIncomingEdgeTransition",
+            "TestResult",
+            "VisibleTarget"
+         ],
+         "isLookup": false
+      },
       "UsedModuleExtension": {
          "dependsOn": [
             "UsedModuleExtensions"
