@@ -275,26 +275,28 @@ func (l *outcomesLoader) loadFromStorage(ctx context.Context, argument string, c
 		evaluationEncoders:             l.evaluationEncoders,
 		evaluationEncoder:              l.evaluationEncoder,
 		chunkingParameters:             l.chunkingParameters,
-		requestedKey: model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) protorecord.Built[model_core_pb.TopLevelAnyView] {
-			return model_core.NewTopLevelAny(
-				(model_graphanalysis_pb.RecordingFromEvaluations_KeyView{}).Type(),
-				(&model_graphanalysis_pb.RecordingFromEvaluations_KeyBuilder{}).
-					SetEvaluationEncoders(protorecord.NewEmbedded(l.evaluationEncoders, noLinks)).
-					SetRequestedKeys(model_core.EmbedView(
-						patcher,
-						model_core.Nested(action, action.Message.GetRequestedKeys()),
-						func(index int) dag.ObjectContentsWalker { return dag.ExistingObjectContentsWalker },
-					)).
-					SetOutcomesReference(patcher.AddDecodableReference(model_core.CopyDecodable(build.outcomesReference, model_core.MetadataEntry[dag.ObjectContentsWalker]{
-						LocalReference: build.outcomesReference.Value,
-						Metadata:       dag.ExistingObjectContentsWalker,
-					})).Build()),
-			)
-		}),
+		requestedKeys: []model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], dag.ObjectContentsWalker]{
+			model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) protorecord.Built[model_core_pb.TopLevelAnyView] {
+				return model_core.NewTopLevelAny(
+					(model_graphanalysis_pb.RecordingFromEvaluations_KeyView{}).Type(),
+					(&model_graphanalysis_pb.RecordingFromEvaluations_KeyBuilder{}).
+						SetEvaluationEncoders(protorecord.NewEmbedded(l.evaluationEncoders, noLinks)).
+						SetRequestedKeys(model_core.EmbedView(
+							patcher,
+							model_core.Nested(action, action.Message.GetRequestedKeys()),
+							func(index int) dag.ObjectContentsWalker { return dag.ExistingObjectContentsWalker },
+						)).
+						SetOutcomesReference(patcher.AddDecodableReference(model_core.CopyDecodable(build.outcomesReference, model_core.MetadataEntry[dag.ObjectContentsWalker]{
+							LocalReference: build.outcomesReference.Value,
+							Metadata:       dag.ExistingObjectContentsWalker,
+						})).Build()),
+				)
+			}),
+		},
 		keyFileDescriptors: []*reflection.FileDescriptor{model_graphanalysis_pb.GraphanalysisFileDescriptor},
 	})
 
-	opaqueValue, err := evaluation.GetRequestedValue(ctx)
+	opaqueValue, err := evaluation.GetRequestedValue(ctx, 0)
 	if err != nil {
 		return util.StatusWrap(err, "Failed to obtain recording")
 	}
