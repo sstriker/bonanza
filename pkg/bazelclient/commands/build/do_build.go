@@ -293,7 +293,7 @@ func DoBuild(args *arguments.BuildCommand, workspacePath path.Parser) {
 	logger := logging.NewLoggerFromFlags(&args.CommonFlags)
 	commands.ValidateInsideWorkspace(logger, "build", workspacePath)
 
-	evaluation := Evaluate(logger, &args.CommonFlags, workspacePath, "build", func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView {
+	evaluation := Evaluate(logger, &args.CommonFlags, workspacePath, "build", func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView {
 		// Convert the target patterns and tag filters to a
 		// query. This allows target patterns prefixed with "-"
 		// to exclude targets (e.g., "bazel build -- //...
@@ -385,9 +385,11 @@ func DoBuild(args *arguments.BuildCommand, workspacePath path.Parser) {
 			SetAspectParameters(protorecord.BuildRepeatedMessage(aspectParameters...)).
 			SetOutputs(outputSelection.Build()).
 			SetRequiredOutputGroups(protorecord.BuildRepeatedString(requiredOutputGroups...))
-		return model_core.PackAny((model_analysis_pb.BuildResult_KeyView{}).Type(), key)
+		return []model_core_pb.TopLevelAnyView{
+			model_core.PackAny((model_analysis_pb.BuildResult_KeyView{}).Type(), key),
+		}
 	})
-	if outcomesLink, ok := evaluation.GetOutcomesLink(); ok {
+	if outcomesLink, ok := evaluation.GetOutcomesLink(0); ok {
 		logger.Info(formatted.Join(formatted.Text("Got build results "), outcomesLink))
 	}
 }
@@ -418,11 +420,13 @@ const (
 // shared by commands like "bazel build" and "bazel query". If
 // evaluation fails, the program is terminated.
 //
-// The key to evaluate is obtained by calling getRequestedKey, which is
-// provided the canonical package corresponding to the current working
-// directory. It can be used to resolve relative labels and target
-// patterns.
-func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspacePath path.Parser, commandName string, getRequestedKey func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView) *Evaluation {
+// The keys to evaluate are obtained by calling getRequestedKeys, which
+// is provided the canonical package corresponding to the current
+// working directory. It can be used to resolve relative labels and
+// target patterns. All keys are evaluated as part of the same
+// evaluation, meaning that work they have in common is only performed
+// once.
+func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspacePath path.Parser, commandName string, getRequestedKeys func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView) *Evaluation {
 	remoteCacheClient, err := newGRPCClient(commonFlags.RemoteCache, commonFlags)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create gRPC client for --remote_cache=%#v: %s", commonFlags.RemoteCache, err))
@@ -893,11 +897,20 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		logger.Fatal(formatted.Textf("Failed to create overrides list object: %s", err))
 	}
 
-	// The evaluation key that is requested. Also create a marshaled
-	// copy of it, as we need to embed that into the bonanza_browser
-	// URL to link to the results.
-	requestedKeyAny := model_core.NewSimpleTopLevelMessage[object.LocalReference](getRequestedKey(currentPackage))
-	marshaledRequestedKey := model_core.MarshalTopLevelMessage(requestedKeyAny)
+	// The evaluation keys that are requested. Also create marshaled
+	// copies of them, as we need to embed those into bonanza_browser
+	// URLs to link to the results.
+	var requestedKeys []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]
+	var marshaledRequestedKeys [][]byte
+	var requestedKeyNodes []protorecord.Built[model_evaluation_pb.KeysView]
+	for _, requestedKey := range getRequestedKeys(currentPackage) {
+		requestedKeyAny := model_core.NewSimpleTopLevelMessage[object.LocalReference](requestedKey)
+		requestedKeys = append(requestedKeys, requestedKeyAny)
+		marshaledRequestedKeys = append(marshaledRequestedKeys, model_core.MarshalTopLevelMessage(requestedKeyAny))
+		requestedKeyNodes = append(requestedKeyNodes, (&model_evaluation_pb.KeysBuilder{}).
+			SetLeaf((&model_core_pb.AnyBuilder{}).
+				SetValue(protorecord.NewEmbedded(requestedKeyAny.Message, noLinks)).Build()).Build())
+	}
 
 	// How failures recorded in the action cache are handled. This
 	// is not part of any cache key, meaning that it can be changed
@@ -921,9 +934,7 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		// across evaluations.
 		return (&model_evaluation_pb.ActionBuilder{}).
 			SetOverridesReference(patcher.AddDecodableReference(model_core.CopyDecodable(createdOverrides, capturedOverrides)).Build()).
-			SetRequestedKeys(protorecord.BuildRepeatedMessage((&model_evaluation_pb.KeysBuilder{}).
-				SetLeaf((&model_core_pb.AnyBuilder{}).
-					SetValue(protorecord.NewEmbedded(requestedKeyAny.Message, noLinks)).Build()).Build())).
+			SetRequestedKeys(protorecord.BuildRepeatedMessage(requestedKeyNodes...)).
 			SetChunkingParameters(chunkingParameters.ToProto()).
 			SetCachedFailures(cachedFailures.Build()), nil
 	})
@@ -1242,8 +1253,8 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		evaluationEncoder:        evaluationEncoder,
 		analysisEncoder:          analysisEncoder,
 		starlarkValueEncoder:     starlarkValueEncoder,
-		requestedKey:             requestedKeyAny,
-		marshaledRequestedKey:    marshaledRequestedKey,
+		requestedKeys:            requestedKeys,
+		marshaledRequestedKeys:   marshaledRequestedKeys,
 		outcomesReference:        outcomesReference,
 	}
 }
