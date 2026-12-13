@@ -19,8 +19,8 @@ import (
 	"bonanza.build/pkg/storage/object"
 )
 
-// Evaluation contains the results of the successful evaluation of a
-// key, as performed by Evaluate().
+// Evaluation contains the results of the successful evaluation of one
+// or more keys, as performed by Evaluate().
 type Evaluation struct {
 	namespace                object.Namespace
 	browser                  *browserLinker
@@ -29,16 +29,17 @@ type Evaluation struct {
 	evaluationEncoder        model_encoding.DeterministicBinaryEncoder
 	analysisEncoder          model_encoding.DeterministicBinaryEncoder
 	starlarkValueEncoder     model_encoding.DeterministicBinaryEncoder
-	requestedKey             model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]
-	marshaledRequestedKey    []byte
+	requestedKeys            []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]
+	marshaledRequestedKeys   [][]byte
 	outcomesReference        *model_core.Decodable[object.LocalReference]
 }
 
 // GetOutcomesLink returns a reference to the outcomes of the
 // evaluation. If the URL of the Bonanza Browser is known, the
 // reference links to the page displaying the value of the requested
-// key.
-func (e *Evaluation) GetOutcomesLink() (formatted.Node, bool) {
+// key at a given index, in the order in which keys were returned by
+// the getRequestedKeys function provided to Evaluate().
+func (e *Evaluation) GetOutcomesLink(index int) (formatted.Node, bool) {
 	if e.outcomesReference == nil {
 		return nil, false
 	}
@@ -49,7 +50,7 @@ func (e *Evaluation) GetOutcomesLink() (formatted.Node, bool) {
 		e.namespace.InstanceName.AsURLSafeComponent(),
 		e.namespace.ReferenceFormat.ToProto().String(),
 		outcomesReferenceStr,
-		base64.RawURLEncoding.EncodeToString(e.marshaledRequestedKey),
+		base64.RawURLEncoding.EncodeToString(e.marshaledRequestedKeys[index]),
 	); ok {
 		node = formatted.Link(evaluationURL, node)
 	}
@@ -77,14 +78,16 @@ func (e *Evaluation) GetParsedObjectPoolIngester() *model_parser.ParsedObjectPoo
 	return e.parsedObjectPoolIngester
 }
 
-// GetRequestedValue returns the value of the requested key. As values
-// are stored without type information, the caller is responsible for
+// GetRequestedValue returns the value of the requested key at a given
+// index, in the order in which keys were returned by the
+// getRequestedKeys function provided to Evaluate(). As values are
+// stored without type information, the caller is responsible for
 // unmarshaling it into a message of the right type.
-func (e *Evaluation) GetRequestedValue(ctx context.Context) (model_core.Message[model_core_pb.OpaqueView, object.LocalReference], error) {
+func (e *Evaluation) GetRequestedValue(ctx context.Context, index int) (model_core.Message[model_core_pb.OpaqueView, object.LocalReference], error) {
 	if e.outcomesReference == nil {
 		return model_core.Message[model_core_pb.OpaqueView, object.LocalReference]{}, errors.New("evaluation did not yield any outcomes")
 	}
-	keyReference, err := model_core.ComputeTopLevelMessageReference(e.requestedKey, e.referenceFormat)
+	keyReference, err := model_core.ComputeTopLevelMessageReference(e.requestedKeys[index], e.referenceFormat)
 	if err != nil {
 		return model_core.Message[model_core_pb.OpaqueView, object.LocalReference]{}, fmt.Errorf("failed to compute reference of requested key: %w", err)
 	}
