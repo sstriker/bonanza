@@ -36,6 +36,27 @@ func TestParseCommandAndArguments(t *testing.T) {
 		require.EqualError(t, err, "command \"bquery\" not recognized")
 	})
 
+	t.Run("Test", func(t *testing.T) {
+		t.Run("TagFilters", func(t *testing.T) {
+			// "bazel test" accepts both --build_tag_filters
+			// and --test_tag_filters.
+			command, err := arguments.ParseCommandAndArguments(
+				arguments.ConfigurationDirectives{},
+				"linux",
+				[]string{
+					"test",
+					"--build_tag_filters=a",
+					"--test_tag_filters=b,-c",
+					"//...",
+				},
+			)
+			require.NoError(t, err)
+			testCommand := command.(*arguments.TestCommand)
+			require.Equal(t, "a", testCommand.BuildFlags.BuildTagFilters)
+			require.Equal(t, "b,-c", testCommand.TestFlags.TestTagFilters)
+		})
+	})
+
 	t.Run("Build", func(t *testing.T) {
 		t.Run("BuildTagFilters", func(t *testing.T) {
 			command, err := arguments.ParseCommandAndArguments(
