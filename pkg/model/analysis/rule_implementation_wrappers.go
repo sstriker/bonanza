@@ -16,9 +16,10 @@ import (
 
 // getImplementationWrapper looks up the Starlark function that needs
 // to be invoked prior to running rules or subrules in order to wrap
-// ctx and subrule_ctx objects. This can be used to add support for
-// legacy features and improve compatibility with Bazel. If no wrapper
-// is configured, an unset message is returned.
+// ctx and subrule_ctx objects, or to expand the "args" attribute of
+// tests. This can be used to add support for legacy features and
+// improve compatibility with Bazel. If no function is configured, an
+// unset message is returned.
 func getImplementationWrapper[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
 	e RuleImplementationWrappersEnvironment[TReference, TMetadata],
 	identifier string,
@@ -53,6 +54,7 @@ func (baseComputer[TReference, TMetadata]) ComputeRuleImplementationWrappersValu
 	ruleImplementationWrapper, ruleErr := getImplementationWrapper(e, identifiers.GetRuleIdentifier())
 	subruleImplementationWrapper, subruleErr := getImplementationWrapper(e, identifiers.GetSubruleIdentifier())
 	aspectImplementationWrapper, aspectErr := getImplementationWrapper(e, identifiers.GetAspectIdentifier())
+	testArgsExpander, testArgsExpanderErr := getImplementationWrapper(e, identifiers.GetTestArgsExpanderIdentifier())
 	if ruleErr != nil {
 		return PatchedRuleImplementationWrappersValue[TMetadata]{}, fmt.Errorf("failed to get rule implementation wrapper: %w", ruleErr)
 	}
@@ -61,6 +63,9 @@ func (baseComputer[TReference, TMetadata]) ComputeRuleImplementationWrappersValu
 	}
 	if aspectErr != nil {
 		return PatchedRuleImplementationWrappersValue[TMetadata]{}, fmt.Errorf("failed to get aspect implementation wrapper: %w", aspectErr)
+	}
+	if testArgsExpanderErr != nil {
+		return PatchedRuleImplementationWrappersValue[TMetadata]{}, fmt.Errorf("failed to get test args expander: %w", testArgsExpanderErr)
 	}
 
 	return model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_analysis_pb.RuleImplementationWrappers_ValueBuilder {
@@ -74,6 +79,9 @@ func (baseComputer[TReference, TMetadata]) ComputeRuleImplementationWrappersValu
 		if aspectImplementationWrapper.IsSet() {
 			value.SetAspect(model_core.Patch(e, aspectImplementationWrapper).Merge(patcher))
 		}
+		if testArgsExpander.IsSet() {
+			value.SetTestArgsExpander(model_core.Patch(e, testArgsExpander).Merge(patcher))
+		}
 		return value
 	}), nil
 }
@@ -86,7 +94,8 @@ func (baseComputer[TReference, TMetadata]) ComputeRuleImplementationWrappersIden
 	return model_core.NewSimplePatchedMessage[TMetadata]((&model_analysis_pb.RuleImplementationWrappersIdentifiers_ValueBuilder{}).
 		SetRuleIdentifier(buildSpecification.Message.GetRuleImplementationWrapperIdentifier()).
 		SetSubruleIdentifier(buildSpecification.Message.GetSubruleImplementationWrapperIdentifier()).
-		SetAspectIdentifier(buildSpecification.Message.GetAspectImplementationWrapperIdentifier())), nil
+		SetAspectIdentifier(buildSpecification.Message.GetAspectImplementationWrapperIdentifier()).
+		SetTestArgsExpanderIdentifier(buildSpecification.Message.GetTestArgsExpanderIdentifier())), nil
 }
 
 // defaultImplementationWrapper is used if no implementation wrapper is

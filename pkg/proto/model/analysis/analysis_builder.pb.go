@@ -1419,6 +1419,7 @@ type BuildSpecification_ValueBuilder struct {
 	f13   string
 	f14   string
 	f18   string
+	f21   string
 	f15   []byte
 	state uint16
 }
@@ -1556,6 +1557,13 @@ func (b *BuildSpecification_ValueBuilder) SetAspectImplementationWrapperIdentifi
 	return b
 }
 
+// SetTestArgsExpanderIdentifier sets field test_args_expander_identifier.
+func (b *BuildSpecification_ValueBuilder) SetTestArgsExpanderIdentifier(value string) *BuildSpecification_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f21 = value
+	return b
+}
+
 // SetFetchPlatformPkixPublicKey sets field fetch_platform_pkix_public_key.
 func (b *BuildSpecification_ValueBuilder) SetFetchPlatformPkixPublicKey(value []byte) *BuildSpecification_ValueBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
@@ -1606,6 +1614,11 @@ func (b *BuildSpecification_ValueBuilder) GetSubruleImplementationWrapperIdentif
 // GetAspectImplementationWrapperIdentifier returns the value of field aspect_implementation_wrapper_identifier.
 func (b *BuildSpecification_ValueBuilder) GetAspectImplementationWrapperIdentifier() string {
 	return b.f18
+}
+
+// GetTestArgsExpanderIdentifier returns the value of field test_args_expander_identifier.
+func (b *BuildSpecification_ValueBuilder) GetTestArgsExpanderIdentifier() string {
+	return b.f21
 }
 
 // GetFetchPlatformPkixPublicKey returns the value of field fetch_platform_pkix_public_key.
@@ -1710,14 +1723,18 @@ func (b *BuildSpecification_ValueBuilder) ComputeSize() (uint32, protorecord.Pay
 		payloadsSize += uint64(elementsSize)
 		flags |= b.f20.Flags()
 	}
+	if !(len(b.f21) == 0) {
+		mask |= 0x400000
+		payloadsSize += uint64(len(b.f21))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [18]int
-	var layouts [18]protorecord.FieldLayout
+	var sizes [19]int
+	var layouts [19]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -1826,6 +1843,11 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 		sizes[n], layouts[n] = int(size), layout
 		n++
 	}
+	if !(len(b.f21) == 0) {
+		mask |= 0x400000
+		sizes[n] = len(b.f21)
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -1883,6 +1905,9 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x200000 != 0 {
 		dst = b.f20.AppendTo(dst)
+	}
+	if mask&0x400000 != 0 {
+		dst = append(dst, b.f21...)
 	}
 	return dst
 }
@@ -6666,6 +6691,7 @@ type ConfiguredTarget_ValueBuilder struct {
 	f1    protorecord.Built[AnalyzedTargetView]
 	f2    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[ConfiguredTarget_Value_OutputView, ConfiguredTargetOutputListSummaryView]]]
 	f3    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[ConfiguredTarget_Value_ActionView, ConfiguredTargetActionListSummaryView]]]
+	f5    protorecord.Built[ConfiguredTarget_Value_TestView]
 	state uint8
 }
 
@@ -6694,9 +6720,21 @@ func (b *ConfiguredTarget_ValueBuilder) SetActions(value protorecord.Built[proto
 	return b
 }
 
+// SetTest sets field test. Providing an unset value clears the field.
+func (b *ConfiguredTarget_ValueBuilder) SetTest(value protorecord.Built[ConfiguredTarget_Value_TestView]) *ConfiguredTarget_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f5 = value
+	return b
+}
+
 // HasAnalyzedTarget returns whether field analyzed_target is set.
 func (b *ConfiguredTarget_ValueBuilder) HasAnalyzedTarget() bool {
 	return b.f1.IsSet()
+}
+
+// HasTest returns whether field test is set.
+func (b *ConfiguredTarget_ValueBuilder) HasTest() bool {
+	return b.f5.IsSet()
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -6722,14 +6760,19 @@ func (b *ConfiguredTarget_ValueBuilder) ComputeSize() (uint32, protorecord.Paylo
 		payloadsSize += uint64(elementsSize)
 		flags |= b.f3.Flags()
 	}
+	if b.f5.IsSet() {
+		mask |= 0x40
+		payloadsSize += uint64(b.f5.SizeBytes())
+		flags |= b.f5.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ConfiguredTarget_ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [3]int
-	var layouts [3]protorecord.FieldLayout
+	var sizes [4]int
+	var layouts [4]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -6751,6 +6794,14 @@ func (b *ConfiguredTarget_ValueBuilder) AppendTo(dst []byte) []byte {
 		sizes[n], layouts[n] = int(size), layout
 		n++
 	}
+	if b.f5.IsSet() {
+		mask |= 0x40
+		sizes[n] = int(b.f5.SizeBytes())
+		if b.f5.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -6763,6 +6814,9 @@ func (b *ConfiguredTarget_ValueBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x10 != 0 {
 		dst = b.f3.AppendTo(dst)
+	}
+	if mask&0x40 != 0 {
+		dst = b.f5.AppendTo(dst)
 	}
 	return dst
 }
@@ -6970,6 +7024,200 @@ func (b *ConfiguredTarget_Value_ActionBuilder) Build() protorecord.Built[Configu
 	}
 	b.state |= 0x1
 	return protorecord.BuildPayload[ConfiguredTarget_Value_ActionView](b)
+}
+
+// ConfiguredTarget_Value_TestBuilder constructs message bonanza.model.analysis.ConfiguredTarget.Value.Test.
+type ConfiguredTarget_Value_TestBuilder struct {
+	f1    protorecord.Built[starlark.FileView]
+	f2    []byte
+	f3    protorecord.Built[protorecord.RepeatedMessage[command.EnvironmentVariableView]]
+	f6    protorecord.Built[protorecord.RepeatedString]
+	f4    starlark.TestSize
+	f5    starlark.TestTimeout
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*ConfiguredTarget_Value_TestBuilder)(nil)
+
+// SetExecutable sets field executable. Providing an unset value clears the field.
+func (b *ConfiguredTarget_Value_TestBuilder) SetExecutable(value protorecord.Built[starlark.FileView]) *ConfiguredTarget_Value_TestBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetPlatformPkixPublicKey sets field platform_pkix_public_key.
+func (b *ConfiguredTarget_Value_TestBuilder) SetPlatformPkixPublicKey(value []byte) *ConfiguredTarget_Value_TestBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// SetEnvironment sets repeated field environment. Providing an
+// unset value clears the field.
+func (b *ConfiguredTarget_Value_TestBuilder) SetEnvironment(value protorecord.Built[protorecord.RepeatedMessage[command.EnvironmentVariableView]]) *ConfiguredTarget_Value_TestBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	return b
+}
+
+// SetSize sets field size.
+func (b *ConfiguredTarget_Value_TestBuilder) SetSize(value starlark.TestSize) *ConfiguredTarget_Value_TestBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
+	return b
+}
+
+// SetTimeout sets field timeout.
+func (b *ConfiguredTarget_Value_TestBuilder) SetTimeout(value starlark.TestTimeout) *ConfiguredTarget_Value_TestBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f5 = value
+	return b
+}
+
+// SetArgs sets repeated field args. Providing an
+// unset value clears the field.
+func (b *ConfiguredTarget_Value_TestBuilder) SetArgs(value protorecord.Built[protorecord.RepeatedString]) *ConfiguredTarget_Value_TestBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f6 = value
+	return b
+}
+
+// HasExecutable returns whether field executable is set.
+func (b *ConfiguredTarget_Value_TestBuilder) HasExecutable() bool {
+	return b.f1.IsSet()
+}
+
+// GetPlatformPkixPublicKey returns the value of field platform_pkix_public_key.
+func (b *ConfiguredTarget_Value_TestBuilder) GetPlatformPkixPublicKey() []byte {
+	return b.f2
+}
+
+// GetSize returns the value of field size.
+func (b *ConfiguredTarget_Value_TestBuilder) GetSize() starlark.TestSize {
+	return b.f4
+}
+
+// GetTimeout returns the value of field timeout.
+func (b *ConfiguredTarget_Value_TestBuilder) GetTimeout() starlark.TestTimeout {
+	return b.f5
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *ConfiguredTarget_Value_TestBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(len(b.f2))
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		elementsSize, _ := b.f3.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f3.Flags()
+	}
+	if !(b.f4 == 0) {
+		mask |= 0x20
+		payloadsSize += uint64(protorecord.SizeInt(int64(b.f4)))
+	}
+	if !(b.f5 == 0) {
+		mask |= 0x40
+		payloadsSize += uint64(protorecord.SizeInt(int64(b.f5)))
+	}
+	if b.f6.IsSet() {
+		mask |= 0x80
+		elementsSize, _ := b.f6.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f6.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *ConfiguredTarget_Value_TestBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [6]int
+	var layouts [6]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		sizes[n] = len(b.f2)
+		n++
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		size, layout := b.f3.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if !(b.f4 == 0) {
+		mask |= 0x20
+		sizes[n] = protorecord.SizeInt(int64(b.f4))
+		n++
+	}
+	if !(b.f5 == 0) {
+		mask |= 0x40
+		sizes[n] = protorecord.SizeInt(int64(b.f5))
+		n++
+	}
+	if b.f6.IsSet() {
+		mask |= 0x80
+		size, layout := b.f6.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = append(dst, b.f2...)
+	}
+	if mask&0x10 != 0 {
+		dst = b.f3.AppendTo(dst)
+	}
+	if mask&0x20 != 0 {
+		dst = protorecord.AppendInt(dst, int64(b.f4))
+	}
+	if mask&0x40 != 0 {
+		dst = protorecord.AppendInt(dst, int64(b.f5))
+	}
+	if mask&0x80 != 0 {
+		dst = b.f6.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *ConfiguredTarget_Value_TestBuilder) Build() protorecord.Built[ConfiguredTarget_Value_TestView] {
+	if b == nil {
+		return protorecord.Built[ConfiguredTarget_Value_TestView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[ConfiguredTarget_Value_TestView](b)
 }
 
 // ConfiguredLabelAttrBuilder constructs message bonanza.model.analysis.ConfiguredLabelAttr.
@@ -20778,6 +21026,7 @@ type RuleImplementationWrappers_ValueBuilder struct {
 	f1    protorecord.Built[starlark.FunctionView]
 	f2    protorecord.Built[starlark.FunctionView]
 	f3    protorecord.Built[starlark.FunctionView]
+	f4    protorecord.Built[starlark.FunctionView]
 	state uint8
 }
 
@@ -20804,6 +21053,13 @@ func (b *RuleImplementationWrappers_ValueBuilder) SetAspect(value protorecord.Bu
 	return b
 }
 
+// SetTestArgsExpander sets field test_args_expander. Providing an unset value clears the field.
+func (b *RuleImplementationWrappers_ValueBuilder) SetTestArgsExpander(value protorecord.Built[starlark.FunctionView]) *RuleImplementationWrappers_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
+	return b
+}
+
 // HasRule returns whether field rule is set.
 func (b *RuleImplementationWrappers_ValueBuilder) HasRule() bool {
 	return b.f1.IsSet()
@@ -20817,6 +21073,11 @@ func (b *RuleImplementationWrappers_ValueBuilder) HasSubrule() bool {
 // HasAspect returns whether field aspect is set.
 func (b *RuleImplementationWrappers_ValueBuilder) HasAspect() bool {
 	return b.f3.IsSet()
+}
+
+// HasTestArgsExpander returns whether field test_args_expander is set.
+func (b *RuleImplementationWrappers_ValueBuilder) HasTestArgsExpander() bool {
+	return b.f4.IsSet()
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -20840,14 +21101,19 @@ func (b *RuleImplementationWrappers_ValueBuilder) ComputeSize() (uint32, protore
 		payloadsSize += uint64(b.f3.SizeBytes())
 		flags |= b.f3.Flags()
 	}
+	if b.f4.IsSet() {
+		mask |= 0x20
+		payloadsSize += uint64(b.f4.SizeBytes())
+		flags |= b.f4.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *RuleImplementationWrappers_ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [3]int
-	var layouts [3]protorecord.FieldLayout
+	var sizes [4]int
+	var layouts [4]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -20873,6 +21139,14 @@ func (b *RuleImplementationWrappers_ValueBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if b.f4.IsSet() {
+		mask |= 0x20
+		sizes[n] = int(b.f4.SizeBytes())
+		if b.f4.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -20885,6 +21159,9 @@ func (b *RuleImplementationWrappers_ValueBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x10 != 0 {
 		dst = b.f3.AppendTo(dst)
+	}
+	if mask&0x20 != 0 {
+		dst = b.f4.AppendTo(dst)
 	}
 	return dst
 }
@@ -20971,6 +21248,7 @@ type RuleImplementationWrappersIdentifiers_ValueBuilder struct {
 	f1    string
 	f2    string
 	f3    string
+	f4    string
 	state uint8
 }
 
@@ -20997,6 +21275,13 @@ func (b *RuleImplementationWrappersIdentifiers_ValueBuilder) SetAspectIdentifier
 	return b
 }
 
+// SetTestArgsExpanderIdentifier sets field test_args_expander_identifier.
+func (b *RuleImplementationWrappersIdentifiers_ValueBuilder) SetTestArgsExpanderIdentifier(value string) *RuleImplementationWrappersIdentifiers_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
+	return b
+}
+
 // GetRuleIdentifier returns the value of field rule_identifier.
 func (b *RuleImplementationWrappersIdentifiers_ValueBuilder) GetRuleIdentifier() string {
 	return b.f1
@@ -21010,6 +21295,11 @@ func (b *RuleImplementationWrappersIdentifiers_ValueBuilder) GetSubruleIdentifie
 // GetAspectIdentifier returns the value of field aspect_identifier.
 func (b *RuleImplementationWrappersIdentifiers_ValueBuilder) GetAspectIdentifier() string {
 	return b.f3
+}
+
+// GetTestArgsExpanderIdentifier returns the value of field test_args_expander_identifier.
+func (b *RuleImplementationWrappersIdentifiers_ValueBuilder) GetTestArgsExpanderIdentifier() string {
+	return b.f4
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -21030,14 +21320,18 @@ func (b *RuleImplementationWrappersIdentifiers_ValueBuilder) ComputeSize() (uint
 		mask |= 0x10
 		payloadsSize += uint64(len(b.f3))
 	}
+	if !(len(b.f4) == 0) {
+		mask |= 0x20
+		payloadsSize += uint64(len(b.f4))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *RuleImplementationWrappersIdentifiers_ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [3]int
-	var layouts [3]protorecord.FieldLayout
+	var sizes [4]int
+	var layouts [4]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
@@ -21054,6 +21348,11 @@ func (b *RuleImplementationWrappersIdentifiers_ValueBuilder) AppendTo(dst []byte
 		sizes[n] = len(b.f3)
 		n++
 	}
+	if !(len(b.f4) == 0) {
+		mask |= 0x20
+		sizes[n] = len(b.f4)
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -21066,6 +21365,9 @@ func (b *RuleImplementationWrappersIdentifiers_ValueBuilder) AppendTo(dst []byte
 	}
 	if mask&0x10 != 0 {
 		dst = append(dst, b.f3...)
+	}
+	if mask&0x20 != 0 {
+		dst = append(dst, b.f4...)
 	}
 	return dst
 }

@@ -23,6 +23,7 @@ import (
 	model_starlark "bonanza.build/pkg/model/starlark"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
+	model_command_pb "bonanza.build/pkg/proto/model/command"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
@@ -860,6 +861,63 @@ func (a *ruleTargetAnalysis[TReference, TMetadata]) invokeImplementation(
 	return providerInstances, nil
 }
 
+// getUnexpandedTestArgs computes the value of the "args" attr of a
+// test, without expanding any location functions and make variables
+// contained in it. For targets that are not tests, nil is returned.
+func (a *ruleTargetAnalysis[TReference, TMetadata]) getUnexpandedTestArgs() (eval.Value, error) {
+	test := a.ruleTarget.Message.GetTest()
+	if !test.IsSet() {
+		return nil, nil
+	}
+	valueParts, err := getSelectGroupsValueParts(
+		a.environment,
+		a.configurationReference,
+		a.targetLabel.GetCanonicalPackage(),
+		model_core.Nested(a.ruleTarget, test.GetArgs()),
+	)
+	if err != nil {
+		if errors.Is(err, evaluation.ErrMissingDependency) {
+			a.missingDependencies = true
+			return nil, nil
+		}
+		return nil, fmt.Errorf("attr \"args\": %w", err)
+	}
+	args, err := decodeEdgeTransitionAttrValue(a.thread, a.starlarkValueEncoders, valueParts)
+	if err != nil {
+		return nil, fmt.Errorf("attr \"args\": %w", err)
+	}
+	return args, nil
+}
+
+// expandTestArgs expands the "args" attr of a test to the arguments
+// that need to be passed to its executable, by invoking the test args
+// expander.
+func (a *ruleTargetAnalysis[TReference, TMetadata]) expandTestArgs(
+	rc *ruleContext[TReference, TMetadata],
+	ruleImplementationWrappers model_core.Message[model_analysis_pb.RuleImplementationWrappers_ValueView, TReference],
+	args eval.Value,
+) ([]string, error) {
+	if args == nil {
+		return nil, nil
+	}
+	if expander := model_core.Nested(ruleImplementationWrappers, ruleImplementationWrappers.Message.GetTestArgsExpander()); expander.Message.IsSet() {
+		expandedArgs, err := eval.Call(
+			a.thread,
+			model_starlark.DecodeFunction[TReference, TMetadata](expander),
+			eval.Args{Positional: []eval.Value{rc, args}},
+		)
+		if err != nil {
+			return nil, fmt.Errorf("attr \"args\": %w", formatStarlarkError(err))
+		}
+		args = expandedArgs
+	}
+	var argsStrings []string
+	if err := unpack.List(unpack.String).UnpackInto(a.thread, args, &argsStrings); err != nil {
+		return nil, fmt.Errorf("attr \"args\": %w", err)
+	}
+	return argsStrings, nil
+}
+
 // configureRuleTargetAttrs computes the values of the attrs of a rule
 // target, and the state of its exec groups. This is used both when
 // analyzing the rule target itself, and when applying aspects to it, as
@@ -1103,6 +1161,10 @@ func (c *baseComputer[TReference, TMetadata]) computeRuleTargetValue(
 	if err != nil {
 		return PatchedConfiguredTargetValue[TMetadata]{}, err
 	}
+	unexpandedTestArgs, err := a.getUnexpandedTestArgs()
+	if err != nil {
+		return PatchedConfiguredTargetValue[TMetadata]{}, err
+	}
 	if a.missingDependencies {
 		return PatchedConfiguredTargetValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
@@ -1151,12 +1213,16 @@ func (c *baseComputer[TReference, TMetadata]) computeRuleTargetValue(
 	if err != nil {
 		return PatchedConfiguredTargetValue[TMetadata]{}, err
 	}
+	testArgs, err := a.expandTestArgs(rc, ruleImplementationWrappers, unexpandedTestArgs)
+	if err != nil {
+		return PatchedConfiguredTargetValue[TMetadata]{}, err
+	}
 
 	// Rules that are part of the same repo as DefaultInfo, such as
 	// filegroup(), may forward the DefaultInfo of other targets in
 	// unmodified form.
 	mayForwardDefaultInfo := ruleIdentifier.GetCanonicalLabel().GetCanonicalRepo() == defaultInfoProviderIdentifier.GetCanonicalLabel().GetCanonicalRepo()
-	return c.encodeRuleTargetValue(ctx, e, thread, analysisEncoders, valueEncodingOptionsFactory, emptyDefaultInfo, providerInstances, mayForwardDefaultInfo, ruleDefinition.Message.GetProvides().ToSlice(), &a.transitiveRepos, outputRegistrar, rc.targetContext)
+	return c.encodeRuleTargetValue(ctx, e, thread, analysisEncoders, valueEncodingOptionsFactory, emptyDefaultInfo, providerInstances, mayForwardDefaultInfo, ruleDefinition.Message.GetProvides().ToSlice(), ruleTarget.Message.GetTest(), testArgs, &a.transitiveRepos, outputRegistrar, rc.targetContext)
 }
 
 // checkProvides checks whether the implementation function of a rule
@@ -1296,6 +1362,8 @@ func (c *baseComputer[TReference, TMetadata]) encodeRuleTargetValue(
 	providerInstances []*model_starlark.Struct[TReference, TMetadata],
 	mayForwardDefaultInfo bool,
 	provides []string,
+	test model_starlark_pb.RuleTarget_TestView,
+	testArgs []string,
 	transitiveRepos *transitiveRepoLists[TReference],
 	outputRegistrar *targetOutputRegistrar[TReference, TMetadata],
 	tc *targetContext[TReference, TMetadata],
@@ -1360,6 +1428,17 @@ func (c *baseComputer[TReference, TMetadata]) encodeRuleTargetValue(
 		}
 
 		value := model_core.NewPatchedMessage(&model_analysis_pb.ConfiguredTarget_ValueBuilder{}, patcher)
+
+		// For test rules, capture the properties that are
+		// needed to execute the test.
+		if test.IsSet() {
+			encodedTest, err := tc.encodeTest(thread, providerInstances, test, testArgs, patcher)
+			if err != nil {
+				return nil, err
+			}
+			value.Message.SetTest(encodedTest)
+		}
+
 		providerInstances := make([]protorecord.Built[model_starlark_pb.StructView], 0, len(encodedProviderInstances))
 		for _, providerInstance := range encodedProviderInstances {
 			providerInstances = append(providerInstances, providerInstance.value)
@@ -3258,4 +3337,98 @@ var subruleContextAttrNames = []string{
 
 func (subruleContext[TReference, TMetadata]) AttrNames(*eval.Thread) ([]string, error) {
 	return subruleContextAttrNames, nil
+}
+
+// encodeTest extracts the properties that are needed to execute a
+// test from the provider instances returned by a test rule.
+func (rc *targetContext[TReference, TMetadata]) encodeTest(
+	thread *eval.Thread,
+	providerInstances []*model_starlark.Struct[TReference, TMetadata],
+	test model_starlark_pb.RuleTarget_TestView,
+	args []string,
+	patcher *model_core.ReferencePatcher[TMetadata],
+) (protorecord.Built[model_analysis_pb.ConfiguredTarget_Value_TestView], error) {
+	encodedTest := (&model_analysis_pb.ConfiguredTarget_Value_TestBuilder{}).
+		SetSize(test.GetSize()).
+		SetTimeout(test.GetTimeout()).
+		SetArgs(protorecord.BuildRepeatedString(args...))
+	for _, providerInstance := range providerInstances {
+		providerIdentifier, err := providerInstance.GetProviderIdentifier()
+		if err != nil {
+			return protorecord.Built[model_analysis_pb.ConfiguredTarget_Value_TestView]{}, err
+		}
+		switch providerIdentifier {
+		case defaultInfoProviderIdentifier:
+			filesToRun, err := providerInstance.Attr(thread, "files_to_run")
+			if err != nil {
+				return protorecord.Built[model_analysis_pb.ConfiguredTarget_Value_TestView]{}, fmt.Errorf("failed to obtain files to run of test: %w", err)
+			}
+			filesToRunStruct, ok := filesToRun.(*model_starlark.Struct[TReference, TMetadata])
+			if !ok {
+				return protorecord.Built[model_analysis_pb.ConfiguredTarget_Value_TestView]{}, errors.New("files_to_run of DefaultInfo is not a struct")
+			}
+
+			// Leave the executable unset if the test has
+			// none. Unlike Bazel, which rejects such rules
+			// during analysis, the test can then still be
+			// built. The absence of an executable only
+			// becomes an error once something attempts to
+			// execute the test.
+			executable, err := filesToRunStruct.Attr(thread, "executable")
+			if err != nil {
+				return protorecord.Built[model_analysis_pb.ConfiguredTarget_Value_TestView]{}, fmt.Errorf("failed to obtain executable of test: %w", err)
+			}
+			if executable == eval.None {
+				continue
+			}
+			executableFile, ok := executable.(*model_starlark.File[TReference, TMetadata])
+			if !ok {
+				return protorecord.Built[model_analysis_pb.ConfiguredTarget_Value_TestView]{}, errors.New("executable of test is not a File")
+			}
+			encodedTest.SetExecutable(model_core.Patch(rc.environment, executableFile.GetDefinition()).Merge(patcher))
+		case runEnvironmentInfoProviderIdentifier:
+			// TODO: Capture inherited_environment, so that
+			// the values of these variables can be taken
+			// from the client's environment.
+			environment, err := providerInstance.Attr(thread, "environment")
+			if err != nil {
+				return protorecord.Built[model_analysis_pb.ConfiguredTarget_Value_TestView]{}, fmt.Errorf("failed to obtain environment of RunEnvironmentInfo: %w", err)
+			}
+			environmentDict, ok := environment.(eval.Dict)
+			if !ok {
+				return protorecord.Built[model_analysis_pb.ConfiguredTarget_Value_TestView]{}, errors.New("environment of RunEnvironmentInfo is not a dict")
+			}
+			variables := map[string]string{}
+			var errIter error
+			for name, value := range environmentDict.Items(thread, &errIter) {
+				nameStr, ok1, err1 := eval.AsString(thread, name)
+				valueStr, ok2, err2 := eval.AsString(thread, value)
+				if err := errors.Join(err1, err2); err != nil {
+					return protorecord.Built[model_analysis_pb.ConfiguredTarget_Value_TestView]{}, err
+				}
+				if !ok1 || !ok2 {
+					return protorecord.Built[model_analysis_pb.ConfiguredTarget_Value_TestView]{}, errors.New("environment of RunEnvironmentInfo must map strings to strings")
+				}
+				variables[nameStr] = valueStr
+			}
+			if errIter != nil {
+				return protorecord.Built[model_analysis_pb.ConfiguredTarget_Value_TestView]{}, errIter
+			}
+			encodedVariables := make([]protorecord.Built[model_command_pb.EnvironmentVariableView], 0, len(variables))
+			for _, name := range slices.Sorted(maps.Keys(variables)) {
+				encodedVariables = append(encodedVariables, (&model_command_pb.EnvironmentVariableBuilder{}).
+					SetName(name).
+					SetValue(model_command.NewPlainStringTemplate(variables[name])).
+					Build())
+			}
+			encodedTest.SetEnvironment(protorecord.BuildRepeatedMessage(encodedVariables...))
+		}
+	}
+
+	execGroupIndex, ok := findNamedExecGroup(rc.namedExecGroups.Message, "test")
+	if !ok {
+		return protorecord.Built[model_analysis_pb.ConfiguredTarget_Value_TestView]{}, errors.New("test rule does not have a \"test\" execution group")
+	}
+	encodedTest.SetPlatformPkixPublicKey(rc.execGroups[execGroupIndex].platformPkixPublicKey)
+	return encodedTest.Build(), nil
 }

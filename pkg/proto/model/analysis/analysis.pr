@@ -388,6 +388,13 @@ message BuildSpecification {
     // trivially implementable in pure Starlark.
     string aspect_implementation_wrapper_identifier = 18;
 
+    // If set, name of the Starlark function to invoke to expand the
+    // "args" attribute of tests, given ctx and the value of the
+    // attribute. This can be used to expand location functions and make
+    // variables, and to tokenize the results. If not set, the value of
+    // the attribute is used as is.
+    string test_args_expander_identifier = 21;
+
     // The elliptic-curve public key that identifies the platform that
     // should be used to fetch files from module registries, module
     // sources, and through repository_ctx.download() in PKIX, ASN.1 DER
@@ -1176,6 +1183,37 @@ message ConfiguredTarget {
     }
 
     repeated ActionNode actions = 3;
+
+    message Test {
+      // The executable of the test, as provided by the rule through
+      // DefaultInfo. Unset if the rule did not provide an executable.
+      // As executables are always created by the target that provides
+      // them, ToolRoot can be used to obtain a directory hierarchy
+      // containing the executable and its runfiles.
+      bonanza.model.starlark.File executable = 1;
+
+      // The public key of the platform on which the test needs to be
+      // executed, being the execution platform of the "test"
+      // execution group.
+      bytes platform_pkix_public_key = 2;
+
+      // Environment variables that need to be set when executing the
+      // test, as provided by the rule through RunEnvironmentInfo,
+      // sorted by name.
+      repeated bonanza.model.command.EnvironmentVariable environment = 3;
+
+      // The size and timeout of the test.
+      bonanza.model.starlark.TestSize size = 4;
+      bonanza.model.starlark.TestTimeout timeout = 5;
+
+      // Arguments that need to be passed to the executable of the
+      // test, obtained by expanding the "args" attribute of the test.
+      repeated string args = 6;
+    }
+
+    // If the target is a test rule, the properties that are needed to
+    // execute the test.
+    Test test = 5;
   }
 }
 
@@ -3161,6 +3199,10 @@ message RuleImplementationWrappers {
     // function of aspects. If not set, the implementation function is
     // invoked directly.
     bonanza.model.starlark.Function aspect = 3;
+
+    // Function that needs to be invoked to expand the "args" attribute
+    // of tests. If not set, the value of the attribute is used as is.
+    bonanza.model.starlark.Function test_args_expander = 4;
   }
 }
 
@@ -3186,6 +3228,11 @@ message RuleImplementationWrappersIdentifiers {
     // instead of the implementation function of aspects. If not set,
     // the implementation function is invoked directly.
     string aspect_identifier = 3;
+
+    // Identifier of the Starlark function that needs to be invoked to
+    // expand the "args" attribute of tests. If not set, the value of
+    // the attribute is used as is.
+    string test_args_expander_identifier = 4;
   }
 }
 

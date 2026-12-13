@@ -431,6 +431,9 @@ const (
 	subruleImplementationWrapperIdentifier = "@@builtins_core+//:wrappers.bzl%invoke_subrule"
 )
 
+// Starlark function to invoke to expand the "args" attribute of tests.
+const testArgsExpanderIdentifier = "@@builtins_core+//:wrappers.bzl%expand_test_args"
+
 // Evaluate the value of a key remotely, using the modules contained in
 // the current workspace. This function provides the logic that is
 // shared by commands like "bazel build" and "bazel query". If
@@ -695,6 +698,7 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		SetAspectImplementationWrapperIdentifier(aspectImplementationWrapperIdentifier).
 		SetRuleImplementationWrapperIdentifier(ruleImplementationWrapperIdentifier).
 		SetSubruleImplementationWrapperIdentifier(subruleImplementationWrapperIdentifier).
+		SetTestArgsExpanderIdentifier(testArgsExpanderIdentifier).
 		SetActionEncoders(protorecord.NewEmbedded(actionEncoders, noLinks)).
 		SetAnalysisEncoders(protorecord.NewEmbedded(analysisEncoders, noLinks)).
 		SetStarlarkValueEncoders(protorecord.NewEmbedded(starlarkValueEncoders, noLinks))

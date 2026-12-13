@@ -23,7 +23,8 @@ func TestRuleImplementationWrappers(t *testing.T) {
 			Return(testMessageBuilderView[model_analysis_pb.RuleImplementationWrappersIdentifiers_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.RuleImplementationWrappersIdentifiers_ValueBuilder{}).
 				SetRuleIdentifier("@@rules+//:wrappers.bzl%rule_wrapper").
 				SetSubruleIdentifier("@@rules+//:wrappers.bzl%subrule_wrapper").
-				SetAspectIdentifier("@@rules+//:wrappers.bzl%aspect_wrapper"))))
+				SetAspectIdentifier("@@rules+//:wrappers.bzl%aspect_wrapper").
+				SetTestArgsExpanderIdentifier("@@rules+//:wrappers.bzl%test_args_expander"))))
 	}
 
 	newFunction := func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree], name string) *model_starlark_pb.FunctionBuilder {
@@ -55,6 +56,7 @@ func TestRuleImplementationWrappers(t *testing.T) {
 		expectGlobal(e, "@@rules+//:wrappers.bzl%rule_wrapper", "rule_wrapper")
 		expectGlobal(e, "@@rules+//:wrappers.bzl%subrule_wrapper", "")
 		expectGlobal(e, "@@rules+//:wrappers.bzl%aspect_wrapper", "aspect_wrapper")
+		expectGlobal(e, "@@rules+//:wrappers.bzl%test_args_expander", "test_args_expander")
 
 		_, err := bct.computer.ComputeRuleImplementationWrappersValue(ctx, testBuilderView[model_analysis_pb.RuleImplementationWrappers_KeyView](&model_analysis_pb.RuleImplementationWrappers_KeyBuilder{}), e)
 		require.ErrorIs(t, err, evaluation.ErrMissingDependency)
@@ -66,6 +68,7 @@ func TestRuleImplementationWrappers(t *testing.T) {
 		expectGlobal(e, "@@rules+//:wrappers.bzl%rule_wrapper", "rule_wrapper")
 		expectGlobal(e, "@@rules+//:wrappers.bzl%subrule_wrapper", "subrule_wrapper")
 		expectGlobal(e, "@@rules+//:wrappers.bzl%aspect_wrapper", "aspect_wrapper")
+		expectGlobal(e, "@@rules+//:wrappers.bzl%test_args_expander", "test_args_expander")
 
 		value, err := bct.computer.ComputeRuleImplementationWrappersValue(ctx, testBuilderView[model_analysis_pb.RuleImplementationWrappers_KeyView](&model_analysis_pb.RuleImplementationWrappers_KeyBuilder{}), e)
 		require.NoError(t, err)
@@ -73,7 +76,8 @@ func TestRuleImplementationWrappers(t *testing.T) {
 			return (&model_analysis_pb.RuleImplementationWrappers_ValueBuilder{}).
 				SetRule(newFunction(patcher, "rule_wrapper").Build()).
 				SetSubrule(newFunction(patcher, "subrule_wrapper").Build()).
-				SetAspect(newFunction(patcher, "aspect_wrapper").Build())
+				SetAspect(newFunction(patcher, "aspect_wrapper").Build()).
+				SetTestArgsExpander(newFunction(patcher, "test_args_expander").Build())
 		}, value)
 	})
 }
