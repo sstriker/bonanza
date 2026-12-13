@@ -36,7 +36,7 @@ type LeaseValidationContextSource interface {
 	ReportIncarnationMismatch(leaseValidationContext *object_pb.LeaseValidationContext)
 }
 
-// maximumIncarnationMismatchRetries is the number of times requests
+// MaximumIncarnationMismatchRetries is the number of times requests
 // are retried after storage servers report that their incarnation does
 // not match the one that was expected, or that the view of the cluster
 // of the storage frontend is outdated. In the latter case, retrying
@@ -44,7 +44,7 @@ type LeaseValidationContextSource interface {
 // rejected repeatedly if storage frontends observe views of the cluster
 // that genuinely differ, in which case leases are invalidated
 // repeatedly as well.
-const maximumIncarnationMismatchRetries = 3
+const MaximumIncarnationMismatchRetries = 3
 
 // CallWithLeaseValidationContext calls a function that sends a request
 // to a storage server, providing it a lease validation context obtained
@@ -75,7 +75,7 @@ func CallWithLeaseValidationContext[T any](ctx context.Context, source LeaseVali
 		if status.Code(err) != codes.FailedPrecondition {
 			return result, err
 		}
-		if attempt >= maximumIncarnationMismatchRetries {
+		if attempt >= MaximumIncarnationMismatchRetries {
 			return result, util.StatusWrapWithCode(err, codes.Unavailable, "Storage server kept rejecting the lease validation context")
 		}
 		source.ReportIncarnationMismatch(leaseValidationContext)
