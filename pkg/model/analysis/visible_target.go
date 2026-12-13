@@ -164,6 +164,61 @@ func getTargetVisibility[TReference any](e TargetValueGetter[TReference], target
 	}
 }
 
+// getAliasActualLabel evaluates the actual target of an alias in a
+// given configuration. False is returned if the actual target is None,
+// or if it is a select() expression that does not match any of the
+// conditions while permitNoMatch is set.
+func getAliasActualLabel[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	e getValueFromSelectGroupEnvironment[TReference, TMetadata],
+	configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference],
+	aliasLabel label.CanonicalLabel,
+	alias model_core.Message[model_starlark_pb.AliasView, TReference],
+	permitNoMatch bool,
+) (label.CanonicalLabel, bool, error) {
+	// If the actual target is a select(), evaluate it.
+	actualSelectGroup := alias.Message.GetActual()
+	if !actualSelectGroup.IsSet() {
+		return label.CanonicalLabel{}, false, errors.New("alias has no actual target")
+	}
+	actualValue, err := getValueFromSelectGroup(
+		e,
+		configurationReference,
+		aliasLabel.GetCanonicalPackage(),
+		model_core.Nested(alias, actualSelectGroup),
+		permitNoMatch,
+	)
+	if err != nil {
+		return label.CanonicalLabel{}, false, err
+	}
+	if !actualValue.IsSet() {
+		// None of the conditions match, and the caller is
+		// fine with that.
+		return label.CanonicalLabel{}, false, nil
+	}
+	switch actualValue.Message.WhichKind() {
+	case model_starlark_pb.Value_Label_case:
+		actualLabelStr := actualValue.Message.GetLabel()
+		actualLabel, err := label.NewResolvedLabel(actualLabelStr)
+		if err != nil {
+			return label.CanonicalLabel{}, false, fmt.Errorf("invalid label %#v: %w", actualLabelStr, err)
+		}
+		actualCanonicalLabel, err := actualLabel.AsCanonical()
+		if err != nil {
+			return label.CanonicalLabel{}, false, err
+		}
+		return actualCanonicalLabel, true, nil
+	case model_starlark_pb.Value_None_case:
+		// This implementation allows alias(actual = None).
+		// This extension is necessary to support
+		// configuration_field("coverage", "output_generator")
+		// which may return None if --collect_code_coverage
+		// is not enabled.
+		return label.CanonicalLabel{}, false, nil
+	default:
+		return label.CanonicalLabel{}, false, errors.New("actual target of alias is not a label")
+	}
+}
+
 func (c *baseComputer[TReference, TMetadata]) ComputeVisibleTargetValue(ctx context.Context, key model_core.Message[model_analysis_pb.VisibleTarget_KeyView, TReference], e VisibleTargetEnvironment[TReference, TMetadata]) (PatchedVisibleTargetValue[TMetadata], error) {
 	analysisReaders, gotAnalysisReaders := getAnalysisReaders(e)
 	valueReaders, gotValueReaders := getStarlarkValueReaders(e)
@@ -203,65 +258,37 @@ func (c *baseComputer[TReference, TMetadata]) ComputeVisibleTargetValue(ctx cont
 			return PatchedVisibleTargetValue[TMetadata]{}, err
 		}
 
-		// If the actual target is a select(), evaluate it.
-		actualSelectGroup := targetValueDefinition.GetAlias().GetActual()
-		if !actualSelectGroup.IsSet() {
-			return PatchedVisibleTargetValue[TMetadata]{}, errors.New("alias has no actual target")
-		}
-		actualValue, err := getValueFromSelectGroup(
+		actualLabel, ok, err := getAliasActualLabel(
 			e,
 			configurationReference,
-			toLabel.GetCanonicalPackage(),
-			model_core.Nested(targetValue, actualSelectGroup),
+			toLabel,
+			model_core.Nested(targetValue, targetValueDefinition.GetAlias()),
 			key.Message.GetPermitAliasNoMatch(),
 		)
 		if err != nil {
 			return PatchedVisibleTargetValue[TMetadata]{}, err
 		}
-		if !actualValue.IsSet() {
-			// None of the conditions match, and the caller
-			// is fine with that.
+		if !ok {
 			return model_core.NewSimplePatchedMessage[TMetadata](&model_analysis_pb.VisibleTarget_ValueBuilder{}), nil
 		}
-		switch actualValue.Message.WhichKind() {
-		case model_starlark_pb.Value_Label_case:
-			actualLabelStr := actualValue.Message.GetLabel()
-			actualLabel, err := label.NewResolvedLabel(actualLabelStr)
-			if err != nil {
-				return PatchedVisibleTargetValue[TMetadata]{}, fmt.Errorf("invalid label %#v: %w", actualLabelStr, err)
-			}
-			actualCanonicalLabel, err := actualLabel.AsCanonical()
-			if err != nil {
-				return PatchedVisibleTargetValue[TMetadata]{}, err
-			}
 
-			// The actual target may also be an alias.
-			patchedConfigurationReference := model_core.Patch(e, configurationReference)
-			actualVisibleTargetValue := e.GetVisibleTargetValue(
-				model_core.NewPatchedMessage(
-					(&model_analysis_pb.VisibleTarget_KeyBuilder{}).
-						SetFromPackage(toLabel.GetCanonicalPackage().String()).
-						SetToLabel(actualCanonicalLabel.String()).
-						SetPermitAliasNoMatch(key.Message.GetPermitAliasNoMatch()).
-						SetStopAtLabelSetting(key.Message.GetStopAtLabelSetting()).
-						SetConfigurationReference(patchedConfigurationReference.Message),
-					patchedConfigurationReference.Patcher,
-				),
-			)
-			if !actualVisibleTargetValue.IsSet() {
-				return PatchedVisibleTargetValue[TMetadata]{}, evaluation.ErrMissingDependency
-			}
-			return model_core.NewSimplePatchedMessage[TMetadata]((&model_analysis_pb.VisibleTarget_ValueBuilder{}).SetLabel(actualVisibleTargetValue.Message.GetLabel())), nil
-		case model_starlark_pb.Value_None_case:
-			// This implementation allows alias(actual = None).
-			// This extension is necessary to support
-			// configuration_field("coverage", "output_generator")
-			// which may return None if --collect_code_coverage
-			// is not enabled.
-			return model_core.NewSimplePatchedMessage[TMetadata](&model_analysis_pb.VisibleTarget_ValueBuilder{}), nil
-		default:
-			return PatchedVisibleTargetValue[TMetadata]{}, errors.New("actual target of alias is not a label")
+		// The actual target may also be an alias.
+		patchedConfigurationReference := model_core.Patch(e, configurationReference)
+		actualVisibleTargetValue := e.GetVisibleTargetValue(
+			model_core.NewPatchedMessage(
+				(&model_analysis_pb.VisibleTarget_KeyBuilder{}).
+					SetFromPackage(toLabel.GetCanonicalPackage().String()).
+					SetToLabel(actualLabel.String()).
+					SetPermitAliasNoMatch(key.Message.GetPermitAliasNoMatch()).
+					SetStopAtLabelSetting(key.Message.GetStopAtLabelSetting()).
+					SetConfigurationReference(patchedConfigurationReference.Message),
+				patchedConfigurationReference.Patcher,
+			),
+		)
+		if !actualVisibleTargetValue.IsSet() {
+			return PatchedVisibleTargetValue[TMetadata]{}, evaluation.ErrMissingDependency
 		}
+		return model_core.NewSimplePatchedMessage[TMetadata]((&model_analysis_pb.VisibleTarget_ValueBuilder{}).SetLabel(actualVisibleTargetValue.Message.GetLabel())), nil
 	case model_starlark_pb.Target_Definition_LabelSetting_case:
 		// The label setting itself needs to be visible.
 		if err := c.checkVisibility(
