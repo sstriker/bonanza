@@ -128,6 +128,7 @@ go_library(
         "target_providers.go",
         "target_variant.go",
         "template_dict.go",
+        "test_result.go",
         "test_suite_tests.go",
         "unmodified_directory.go",
         "used_module_extension.go",
