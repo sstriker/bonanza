@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"slices"
 
@@ -27,6 +28,29 @@ import (
 var declaredToolchainInfoProviderIdentifier = util.Must(label.NewCanonicalStarlarkIdentifier("@@builtins_core+//:exports.bzl%DeclaredToolchainInfo"))
 
 var toolchainRuleIdentifier = util.Must(label.NewCanonicalStarlarkIdentifier("@@builtins_core+//:exports.bzl%toolchain"))
+
+// mergeConstraints merges two lists of constraints that are sorted by
+// setting, so that a platform satisfies the resulting list if and only
+// if it satisfies both. False is returned if both lists require a
+// different value for the same setting, meaning that no platform
+// satisfies both.
+func mergeConstraints[TA, TB constraint](a iter.Seq[TA], b iter.Seq[TB]) ([]*model_analysis_pb.ConstraintBuilder, bool) {
+	values := map[string]string{}
+	for c := range a {
+		values[c.GetSetting()] = c.GetValue()
+	}
+	for c := range b {
+		if value, ok := values[c.GetSetting()]; ok && value != c.GetValue() {
+			return nil, false
+		}
+		values[c.GetSetting()] = c.GetValue()
+	}
+	merged := make([]*model_analysis_pb.ConstraintBuilder, 0, len(values))
+	for _, setting := range slices.Sorted(maps.Keys(values)) {
+		merged = append(merged, (&model_analysis_pb.ConstraintBuilder{}).SetSetting(setting).SetValue(values[setting]))
+	}
+	return merged, true
+}
 
 type registeredToolchainExtractingModuleDotBazelHandler[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	context                    context.Context
@@ -80,13 +104,14 @@ func (h *registeredToolchainExtractingModuleDotBazelHandler[TReference, TMetadat
 				canonicalToolchainTargetPattern.ToQueryOfRule(toolchainRuleIdentifier),
 				&iterErr,
 			) {
-				visibleTargetValue := h.environment.GetVisibleTargetValue(
-					model_core.NewSimplePatchedMessage[TMetadata](
-						(&model_analysis_pb.VisibleTarget_KeyBuilder{}).
-							SetFromPackage(canonicalToolchainLabel.GetCanonicalPackage().String()).
-							SetToLabel(canonicalToolchainLabel.String()).
-							SetPermitAliasNoMatch(true),
-					),
+				// Aliases are expanded without a target
+				// platform. Their target_compatible_with is
+				// applied to the toolchain below.
+				visibleTargetValue := h.environment.GetVisibleTargetWithAliasConstraintsValue(
+					(&model_analysis_pb.VisibleTargetWithAliasConstraints_KeyBuilder{}).
+						SetFromPackage(canonicalToolchainLabel.GetCanonicalPackage().String()).
+						SetToLabel(canonicalToolchainLabel.String()).
+						SetPermitAliasNoMatch(true),
 				)
 				if !visibleTargetValue.IsSet() {
 					*h.missingDependencies = true
@@ -94,6 +119,7 @@ func (h *registeredToolchainExtractingModuleDotBazelHandler[TReference, TMetadat
 				}
 
 				toolchainLabelStr := visibleTargetValue.Message.GetLabel()
+				aliasTargetCompatibleWith := visibleTargetValue.Message.GetTargetCompatibleWith()
 				if toolchainLabelStr == "" {
 					// Target is an alias() that does not
 					// have a default condition. Ignore.
@@ -224,6 +250,30 @@ func (h *registeredToolchainExtractingModuleDotBazelHandler[TReference, TMetadat
 						return err
 					}
 					*h.missingDependencies = true
+				}
+
+				// If the toolchain was referenced through
+				// aliases, the target platform also needs to
+				// satisfy their target_compatible_with.
+				//
+				// Unlike Bazel, which fails toolchain
+				// resolution for target platforms that are
+				// incompatible with such an alias, ignore the
+				// toolchain for those platforms, as registered
+				// toolchains are computed without a target
+				// platform.
+				if !aliasTargetCompatibleWith.IsEmpty() {
+					if useTargetPlatformConstraints {
+						return fmt.Errorf("toolchain %#v is referenced through aliases that have target_compatible_with set, while use_target_platform_constraints is set to True", toolchainLabelStr)
+					}
+					var ok bool
+					targetCompatibleWith, ok = mergeConstraints(slices.Values(targetCompatibleWith), aliasTargetCompatibleWith.Values())
+					if !ok {
+						// No target platform can satisfy
+						// both. Ignore the toolchain, like
+						// any other incompatible alias.
+						continue
+					}
 				}
 
 				var compatibleWith *model_analysis_pb.RegisteredToolchain_CompatibleWithBuilder

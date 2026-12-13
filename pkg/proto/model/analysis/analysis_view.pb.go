@@ -31491,6 +31491,11 @@ func (VisibleTarget_KeyView) validate(r protorecord.Region, maximumDepth, linkTa
 			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.VisibleTarget.Key", "stop_at_label_setting", err)
 			}
+		case 6:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.VisibleTarget.Key", "stop_at_alias_with_target_compatible_with", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -31531,6 +31536,12 @@ func (v VisibleTarget_KeyView) GetStopAtLabelSetting() bool {
 	return protorecord.DecodeLastBool(payload)
 }
 
+// GetStopAtAliasWithTargetCompatibleWith returns the value of field stop_at_alias_with_target_compatible_with.
+func (v VisibleTarget_KeyView) GetStopAtAliasWithTargetCompatibleWith() bool {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 6)
+	return protorecord.DecodeLastBool(payload)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v VisibleTarget_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -31547,7 +31558,7 @@ func (v VisibleTarget_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v VisibleTarget_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x7c, 0x20, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xfc, 0x20, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 4:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
@@ -31646,6 +31657,308 @@ func (v VisibleTarget_ValueView) ContainsLinks() bool {
 // it.
 func (v VisibleTarget_ValueView) HasUnknownFields() bool {
 	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
+}
+
+// VisibleTargetWithAliasConstraintsView is a read-only view of message bonanza.model.analysis.VisibleTargetWithAliasConstraints.
+type VisibleTargetWithAliasConstraintsView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (VisibleTargetWithAliasConstraintsView) FromValidatedRegion(r protorecord.Region) VisibleTargetWithAliasConstraintsView {
+	return VisibleTargetWithAliasConstraintsView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.VisibleTargetWithAliasConstraints. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (VisibleTargetWithAliasConstraintsView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("VisibleTargetWithAliasConstraints").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.VisibleTargetWithAliasConstraints
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v VisibleTargetWithAliasConstraintsView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (VisibleTargetWithAliasConstraintsView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return VisibleTargetWithAliasConstraintsView{}, err
+	}
+	return VisibleTargetWithAliasConstraintsView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.VisibleTargetWithAliasConstraints.
+func (VisibleTargetWithAliasConstraintsView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v VisibleTargetWithAliasConstraintsView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v VisibleTargetWithAliasConstraintsView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v VisibleTargetWithAliasConstraintsView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+}
+
+// VisibleTargetWithAliasConstraints_KeyView is a read-only view of message bonanza.model.analysis.VisibleTargetWithAliasConstraints.Key.
+type VisibleTargetWithAliasConstraints_KeyView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (VisibleTargetWithAliasConstraints_KeyView) FromValidatedRegion(r protorecord.Region) VisibleTargetWithAliasConstraints_KeyView {
+	return VisibleTargetWithAliasConstraints_KeyView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.VisibleTargetWithAliasConstraints.Key. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (VisibleTargetWithAliasConstraints_KeyView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("VisibleTargetWithAliasConstraints").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Key").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.VisibleTargetWithAliasConstraints.Key
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v VisibleTargetWithAliasConstraints_KeyView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (VisibleTargetWithAliasConstraints_KeyView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return VisibleTargetWithAliasConstraints_KeyView{}, err
+	}
+	return VisibleTargetWithAliasConstraints_KeyView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.VisibleTargetWithAliasConstraints.Key.
+func (VisibleTargetWithAliasConstraints_KeyView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.VisibleTargetWithAliasConstraints.Key", "from_package", err)
+			}
+		case 2:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.VisibleTargetWithAliasConstraints.Key", "to_label", err)
+			}
+		case 3:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.VisibleTargetWithAliasConstraints.Key", "permit_alias_no_match", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetFromPackage returns the value of field from_package.
+func (v VisibleTargetWithAliasConstraints_KeyView) GetFromPackage() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// GetToLabel returns the value of field to_label.
+func (v VisibleTargetWithAliasConstraints_KeyView) GetToLabel() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 2)
+	return protorecord.StringFromBytes(payload)
+}
+
+// GetPermitAliasNoMatch returns the value of field permit_alias_no_match.
+func (v VisibleTargetWithAliasConstraints_KeyView) GetPermitAliasNoMatch() bool {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 3)
+	return protorecord.DecodeLastBool(payload)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v VisibleTargetWithAliasConstraints_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v VisibleTargetWithAliasConstraints_KeyView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v VisibleTargetWithAliasConstraints_KeyView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0, nil)
+}
+
+// VisibleTargetWithAliasConstraints_ValueView is a read-only view of message bonanza.model.analysis.VisibleTargetWithAliasConstraints.Value.
+type VisibleTargetWithAliasConstraints_ValueView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (VisibleTargetWithAliasConstraints_ValueView) FromValidatedRegion(r protorecord.Region) VisibleTargetWithAliasConstraints_ValueView {
+	return VisibleTargetWithAliasConstraints_ValueView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.VisibleTargetWithAliasConstraints.Value. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (VisibleTargetWithAliasConstraints_ValueView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("VisibleTargetWithAliasConstraints").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.VisibleTargetWithAliasConstraints.Value
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v VisibleTargetWithAliasConstraints_ValueView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (VisibleTargetWithAliasConstraints_ValueView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return VisibleTargetWithAliasConstraints_ValueView{}, err
+	}
+	return VisibleTargetWithAliasConstraints_ValueView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.VisibleTargetWithAliasConstraints.Value.
+func (VisibleTargetWithAliasConstraints_ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.VisibleTargetWithAliasConstraints.Value", "label", err)
+			}
+		case 2:
+			if err := protorecord.ValidateMessageField[ConstraintView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.VisibleTargetWithAliasConstraints.Value", "target_compatible_with", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetLabel returns the value of field label.
+func (v VisibleTargetWithAliasConstraints_ValueView) GetLabel() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// GetTargetCompatibleWith returns the value of field target_compatible_with.
+func (v VisibleTargetWithAliasConstraints_ValueView) GetTargetCompatibleWith() protorecord.RepeatedMessage[ConstraintView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[ConstraintView](v.Message, 2)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v VisibleTargetWithAliasConstraints_ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v VisibleTargetWithAliasConstraints_ValueView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v VisibleTargetWithAliasConstraints_ValueView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 2:
+			return ConstraintView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
 }
 
 // TargetListView is an alias of bonanza.model.core.btree.Node<bonanza.model.starlark.Target,bonanza.model.analysis.TargetListSummary>.

@@ -23022,6 +23022,17 @@ func (b *VisibleTarget_KeyBuilder) SetStopAtLabelSetting(value bool) *VisibleTar
 	return b
 }
 
+// SetStopAtAliasWithTargetCompatibleWith sets field stop_at_alias_with_target_compatible_with.
+func (b *VisibleTarget_KeyBuilder) SetStopAtAliasWithTargetCompatibleWith(value bool) *VisibleTarget_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x80
+	} else {
+		b.state &^= 0x80
+	}
+	return b
+}
+
 // GetFromPackage returns the value of field from_package.
 func (b *VisibleTarget_KeyBuilder) GetFromPackage() string {
 	return b.f1
@@ -23045,6 +23056,11 @@ func (b *VisibleTarget_KeyBuilder) HasConfigurationReference() bool {
 // GetStopAtLabelSetting returns the value of field stop_at_label_setting.
 func (b *VisibleTarget_KeyBuilder) GetStopAtLabelSetting() bool {
 	return (b.state&0x40 != 0)
+}
+
+// GetStopAtAliasWithTargetCompatibleWith returns the value of field stop_at_alias_with_target_compatible_with.
+func (b *VisibleTarget_KeyBuilder) GetStopAtAliasWithTargetCompatibleWith() bool {
+	return (b.state&0x80 != 0)
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -23074,14 +23090,18 @@ func (b *VisibleTarget_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFla
 		mask |= 0x40
 		payloadsSize += uint64(protorecord.SizeBool((b.state&0x40 != 0)))
 	}
+	if b.state&0x80 != 0 {
+		mask |= 0x80
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x80 != 0)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *VisibleTarget_KeyBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [5]int
-	var layouts [5]protorecord.FieldLayout
+	var sizes [6]int
+	var layouts [6]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
@@ -23111,6 +23131,11 @@ func (b *VisibleTarget_KeyBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = protorecord.SizeBool((b.state&0x40 != 0))
 		n++
 	}
+	if b.state&0x80 != 0 {
+		mask |= 0x80
+		sizes[n] = protorecord.SizeBool((b.state&0x80 != 0))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -23129,6 +23154,9 @@ func (b *VisibleTarget_KeyBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x40 != 0 {
 		dst = protorecord.AppendBool(dst, (b.state&0x40 != 0))
+	}
+	if mask&0x80 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x80 != 0))
 	}
 	return dst
 }
@@ -23211,6 +23239,249 @@ func (b *VisibleTarget_ValueBuilder) Build() protorecord.Built[VisibleTarget_Val
 	}
 	b.state |= 0x1
 	return protorecord.BuildPayload[VisibleTarget_ValueView](b)
+}
+
+// VisibleTargetWithAliasConstraintsBuilder constructs message bonanza.model.analysis.VisibleTargetWithAliasConstraints.
+type VisibleTargetWithAliasConstraintsBuilder struct {
+}
+
+var _ protorecord.PayloadBuilder = (*VisibleTargetWithAliasConstraintsBuilder)(nil)
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *VisibleTargetWithAliasConstraintsBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *VisibleTargetWithAliasConstraintsBuilder) AppendTo(dst []byte) []byte {
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *VisibleTargetWithAliasConstraintsBuilder) Build() protorecord.Built[VisibleTargetWithAliasConstraintsView] {
+	if b == nil {
+		return protorecord.Built[VisibleTargetWithAliasConstraintsView]{}
+	}
+	return protorecord.BuildPayload[VisibleTargetWithAliasConstraintsView](b)
+}
+
+// VisibleTargetWithAliasConstraints_KeyBuilder constructs message bonanza.model.analysis.VisibleTargetWithAliasConstraints.Key.
+type VisibleTargetWithAliasConstraints_KeyBuilder struct {
+	f1    string
+	f2    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*VisibleTargetWithAliasConstraints_KeyBuilder)(nil)
+
+// SetFromPackage sets field from_package.
+func (b *VisibleTargetWithAliasConstraints_KeyBuilder) SetFromPackage(value string) *VisibleTargetWithAliasConstraints_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetToLabel sets field to_label.
+func (b *VisibleTargetWithAliasConstraints_KeyBuilder) SetToLabel(value string) *VisibleTargetWithAliasConstraints_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// SetPermitAliasNoMatch sets field permit_alias_no_match.
+func (b *VisibleTargetWithAliasConstraints_KeyBuilder) SetPermitAliasNoMatch(value bool) *VisibleTargetWithAliasConstraints_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x10
+	} else {
+		b.state &^= 0x10
+	}
+	return b
+}
+
+// GetFromPackage returns the value of field from_package.
+func (b *VisibleTargetWithAliasConstraints_KeyBuilder) GetFromPackage() string {
+	return b.f1
+}
+
+// GetToLabel returns the value of field to_label.
+func (b *VisibleTargetWithAliasConstraints_KeyBuilder) GetToLabel() string {
+	return b.f2
+}
+
+// GetPermitAliasNoMatch returns the value of field permit_alias_no_match.
+func (b *VisibleTargetWithAliasConstraints_KeyBuilder) GetPermitAliasNoMatch() bool {
+	return (b.state&0x10 != 0)
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *VisibleTargetWithAliasConstraints_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(len(b.f2))
+	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x10 != 0)))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *VisibleTargetWithAliasConstraints_KeyBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		sizes[n] = len(b.f2)
+		n++
+	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		sizes[n] = protorecord.SizeBool((b.state&0x10 != 0))
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = append(dst, b.f2...)
+	}
+	if mask&0x10 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x10 != 0))
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *VisibleTargetWithAliasConstraints_KeyBuilder) Build() protorecord.Built[VisibleTargetWithAliasConstraints_KeyView] {
+	if b == nil {
+		return protorecord.Built[VisibleTargetWithAliasConstraints_KeyView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[VisibleTargetWithAliasConstraints_KeyView](b)
+}
+
+// VisibleTargetWithAliasConstraints_ValueBuilder constructs message bonanza.model.analysis.VisibleTargetWithAliasConstraints.Value.
+type VisibleTargetWithAliasConstraints_ValueBuilder struct {
+	f1    string
+	f2    protorecord.Built[protorecord.RepeatedMessage[ConstraintView]]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*VisibleTargetWithAliasConstraints_ValueBuilder)(nil)
+
+// SetLabel sets field label.
+func (b *VisibleTargetWithAliasConstraints_ValueBuilder) SetLabel(value string) *VisibleTargetWithAliasConstraints_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetTargetCompatibleWith sets repeated field target_compatible_with. Providing an
+// unset value clears the field.
+func (b *VisibleTargetWithAliasConstraints_ValueBuilder) SetTargetCompatibleWith(value protorecord.Built[protorecord.RepeatedMessage[ConstraintView]]) *VisibleTargetWithAliasConstraints_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// GetLabel returns the value of field label.
+func (b *VisibleTargetWithAliasConstraints_ValueBuilder) GetLabel() string {
+	return b.f1
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *VisibleTargetWithAliasConstraints_ValueBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		elementsSize, _ := b.f2.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f2.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *VisibleTargetWithAliasConstraints_ValueBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		size, layout := b.f2.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *VisibleTargetWithAliasConstraints_ValueBuilder) Build() protorecord.Built[VisibleTargetWithAliasConstraints_ValueView] {
+	if b == nil {
+		return protorecord.Built[VisibleTargetWithAliasConstraints_ValueView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[VisibleTargetWithAliasConstraints_ValueView](b)
 }
 
 // TargetListBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.starlark.Target,bonanza.model.analysis.TargetListSummary>.

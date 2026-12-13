@@ -3276,8 +3276,9 @@ message VisibleTarget {
     string to_label = 2;
 
     // Don't fail if the target is an alias() that contains a select()
-    // expression that does not many any of the conditions. In that case the
-    // resulting label will be set to the empty string.
+    // expression that does not match any of the conditions, or whose
+    // target_compatible_with is not satisfied by the target platform.
+    // In that case the resulting label will be set to the empty string.
     //
     // This may be used to suppress errors in case the provided label
     // was obtained by expanding a target pattern, and any incompatible
@@ -3287,8 +3288,10 @@ message VisibleTarget {
 
     // Platform constraints and build settings that are currently active.
     //
-    // If this reference is not set, the alias is resolved without any
-    // platform constraints and build settings into account.
+    // If this reference is not set, the empty configuration is used.
+    // In that case all build settings have their default values, and
+    // the target platform is the default value of
+    // //command_line_option:platforms, which has no constraints.
     bonanza.model.core.DecodableReference configuration_reference = 4
         [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.starlark.BuildSettingOverrideList>];
 
@@ -3296,6 +3299,17 @@ message VisibleTarget {
     // configuration into account, return the label identifier of the
     // label_setting() itself.
     bool stop_at_label_setting = 5;
+
+    // Instead of checking the target_compatible_with of targets of type
+    // alias() against the target platform of the configuration, return
+    // the label of the first alias() that has a non-empty
+    // target_compatible_with. Aliases leading up to it are expanded
+    // as usual.
+    //
+    // This is used by VisibleTargetWithAliasConstraints, which collects
+    // the target_compatible_with of aliases on behalf of
+    // register_toolchains().
+    bool stop_at_alias_with_target_compatible_with = 6;
   }
 
   message Value {
@@ -3306,5 +3320,47 @@ message VisibleTarget {
     // empty if the target is a label setting for which no explicit
     // default value is set.
     string label = 1;
+  }
+}
+
+message VisibleTargetWithAliasConstraints {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Resolving {toLabel} as seen from {fromPackage}, collecting the target_compatible_with of aliases"
+    };
+    // The package that references the label.
+    string from_package = 1;
+
+    // The label being referenced.
+    string to_label = 2;
+
+    // Don't fail if the target is an alias() that contains a select()
+    // expression that does not match any of the conditions, or if no
+    // platform can satisfy the target_compatible_with of all aliases
+    // that are expanded. In that case the resulting label will be set
+    // to the empty string.
+    bool permit_alias_no_match = 3;
+  }
+
+  message Value {
+    // The label of the target after aliases are expanded in the empty
+    // configuration and visibility is checked, like VisibleTarget does.
+    //
+    // This value may be left empty under the same conditions as
+    // VisibleTarget.Value.label.
+    string label = 1;
+
+    // Instead of checking the target_compatible_with of aliases against
+    // the target platform of the empty configuration, the constraints
+    // of all aliases that were expanded are returned. This permits
+    // register_toolchains() to add them to the target constraints of
+    // the toolchain, so that toolchain resolution checks them against
+    // the actual target platform.
+    //
+    // Constraints are sorted by setting, and there is at most one
+    // constraint per setting. Constraints for which the value is equal
+    // to the default value of the setting have their value set to the
+    // empty string.
+    repeated Constraint target_compatible_with = 2;
   }
 }

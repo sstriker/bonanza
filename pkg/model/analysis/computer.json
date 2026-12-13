@@ -600,7 +600,8 @@
             "StarlarkValueEncoders",
             "Target",
             "TargetProvider",
-            "VisibleTarget"
+            "VisibleTarget",
+            "VisibleTargetWithAliasConstraints"
          ]
       },
       "RegisteredToolchainsForType": {
@@ -916,9 +917,21 @@
             "Select",
             "StarlarkValueEncoders",
             "Target",
+            "TargetProvider",
             "VisibleTarget"
          ],
          "keyContainsReferences": true
+      },
+      "VisibleTargetWithAliasConstraints": {
+         "dependsOn": [
+            "AnalysisEncoders",
+            "Select",
+            "StarlarkValueEncoders",
+            "Target",
+            "TargetProvider",
+            "VisibleTarget",
+            "VisibleTargetWithAliasConstraints"
+         ]
       }
    },
    "goPackage": "analysis",
