@@ -11,12 +11,13 @@ compared with upstream `main` at 38c468bf. Nothing was deleted or rewritten.
 |---|---:|---:|
 | 1. Open PR head | 5 | 0 |
 | 2. Merged upstream | 33 | 62 |
-| 3. Superseded | 64 | 109 |
-| 4. Unmerged work, no PR | 5 | 20 |
+| 3. Superseded | 63 | 105 |
+| 4. Unmerged work, no PR | 6 | 24 |
 | 5. Archive or snapshot of fork main | 10 | 357 |
 | 6. Session or scratch | 4 | 18 |
 | 7. Other: current work and tooling | 11 | 0 |
 | **Total** | **132** | **566** |
+
 All five open PR heads and all eleven branches of current work already have
 no commits authored "Claude". Every "Claude"-authored commit is on a
 branch in category 2, 3, 4, 5 or 6.
@@ -25,10 +26,11 @@ branch in category 2, 3, 4, 5 or 6.
 
 1. **`--repo_forbid_host_access`**: commit 55e75cdc on
    `sstriker/host-dependencies` (rebased as d465a136 on
-   `sstriker/host-dependencies-69`). It lets a build declare that a
-   repository rule may not run commands, read paths outside the input root
-   or leave symlinks into the host. The other three commits of that branch
-   became #87, but this one did not, and #87's `--repo_strategy` decides
+   `sstriker/host-dependencies-69`, which is otherwise superseded). It
+   lets a build declare that a repository rule may not run commands, read
+   paths outside the input root or leave symlinks into the host. The other
+   three commits of that branch became #87, but this one did not, and
+   #87's `--repo_strategy` decides
    *where* a rule runs, not *whether* it may touch the host. Worth a
    follow-up PR on top of #87.
 2. **Bloom filters for absent tags**: commit 3b40a820 on
@@ -80,8 +82,8 @@ been fixed differently upstream, or become obsolete.
 |---|---|
 | 1. Open PR head | Keep as is. Authorship is already yours. |
 | 2. Merged upstream | Delete. Main has the change; rewriting authorship would only touch dead history. |
-| 3. Superseded | Delete. Rescue only commit 55e75cdc first (item 1), by cherry-picking it under your authorship onto the #87 branch. |
-| 4. Unmerged work, no PR | Rewrite authorship only for what you will pursue (items 2 to 5 and 7), and do it while rebasing onto main or #77, which is needed anyway. Then open PRs or keep them as branches. Delete the rest. |
+| 3. Superseded | Delete. |
+| 4. Unmerged work, no PR | Rewrite authorship only for what you will pursue (items 1 to 5 and 7; for item 1, cherry-pick 55e75cdc under your authorship onto the #87 branch), and do it while rebasing onto main or #77, which is needed anyway. Then open PRs or keep them as branches. Delete the rest. |
 | 5. Archive or snapshot | Keep at most one archive: `claude/gifted-heisenberg-oerwft` (a superset of `archive/fork-main-2026-07`), renamed under `archive/` and with authorship rewritten if it must be yours, or saved outside the fork as a bundle. Delete the other eight archive branches. For `main` and `claude/fork-main-on-upstream`, see below. |
 | 6. Session or scratch | Delete. |
 | 7. Other: current work | Keep as is. These branches are yours and active. |
@@ -175,7 +177,7 @@ old commits.
 | `sstriker/worker-removal-race` | 2026-12-09 | 3 / 34 | 3 | #76 merged | yes | 0/3 | Invalidate worker build directory names before they are reused. |
 | `upstream:sstriker/20261210-contributing` | 2026-12-10 | 1 / 13 | 1 | #88 merged | yes | 1/1 | Add CONTRIBUTING.md. |
 
-### 3. Superseded (64)
+### 3. Superseded (63)
 
 | Branch | Last commit | Ahead / behind | "Claude" | PR | In main | Patch-eq. | Description and notes |
 |---|---|---|---:|---|---|---|---|
@@ -241,16 +243,16 @@ old commits.
 | `claude/upstream-settings-bzl-format` | 2026-11-22 | 1 / 268 | 1 | #32 merged | yes | 0/1 | Fix the error message of string command line option settings. Draft of 22 Nov, replaced by claude/pr/ and claude/pr2/settings-bzl-format. The change went to #32 (merged). |
 | `claude/upstream-single-version-override` | 2026-11-22 | 1 / 268 | 1 | #46 merged | no, conflicts | 0/1 | Support single_version_override(version = ..., registry = ...). Draft of 22 Nov, replaced by claude/pr/ and claude/pr2/single-version-override. The change went to #46 (merged). |
 | `claude/upstream-test-command` | 2026-11-22 | 2 / 268 | 2 | #53 open | no, conflicts | 1/2 | Add support for "bazel test". Draft of 22 Nov, replaced by claude/pr/ and claude/pr2/test-command. The change went to #53 (open). |
-| `sstriker/host-dependencies` | 2026-12-09 | 4 / 34 | 4 | - | no, conflicts | 0/4 | Let getenv() only depend on the environment variable it reads. Three of its four commits became #87 (open). The fourth, 55e75cdc (--repo_forbid_host_access), is not in #87: see the list of what is worth keeping. |
-| `sstriker/host-dependencies-69` | 2026-12-09 | 19 / 32 | 6 | - | no, conflicts | 3/19 | Update bb-storage. Same as sstriker/host-dependencies, rebased onto #69 before #69 merged. Its extra commits are #69 (merged) and 66ee61d0, the GotSymlink fix that is in #87. |
+| `sstriker/host-dependencies-69` | 2026-12-09 | 19 / 32 | 6 | - | no, conflicts | 3/19 | Update bb-storage. Same as sstriker/host-dependencies, rebased onto #69 before #69 merged. Its extra commits are #69 (merged) and 66ee61d0, the GotSymlink fix that is in #87. Its copy of the --repo_forbid_host_access commit (d465a136) is redundant with sstriker/host-dependencies. |
 
-### 4. Unmerged work, no PR (5)
+### 4. Unmerged work, no PR (6)
 
 | Branch | Last commit | Ahead / behind | "Claude" | PR | In main | Patch-eq. | Description and notes |
 |---|---|---|---:|---|---|---|---|
 | `claude/composed-files` | 2026-12-07 | 5 / 36 | 5 | - | no, conflicts | 0/5 |  ctx.actions.compose(): an output file whose contents are a segment list of byte ranges of other files (for relink). Not in main. |
 | `claude/pr2/scheduler-sync-timeout` | 2026-12-03 | 1 / 112 | 1 | - | no | 0/1 |  Makes the worker synchronization timeout configurable. Main still hard-codes WorkerWithNoSynchronizationsTimeout to one minute. |
 | `claude/upstream-same-named-extensions` | 2026-11-22 | 1 / 268 | 1 | - | no, conflicts | 0/1 |  Allows a module to use two module extensions with the same name (rules_rust 0.69). Main still rejects these with "colliding names". |
+| `sstriker/host-dependencies` | 2026-12-09 | 4 / 34 | 4 | - | no, conflicts | 0/4 | Three of its four commits became #87 (open). The fourth, 55e75cdc (--repo_forbid_host_access), is not in #87 or anywhere else: see the list of what is worth keeping. |
 | `sstriker/resolve-with-contents` | 2026-12-09 | 7 / 34 | 7 | - | no, conflicts | 0/7 |  Five base commits went to #77. Its two own commits, 1704f954 (return object contents when resolving tags) and c6379487 (bound pushed objects by size and cache them locally), are not in #77 or the PoC branches. |
 | `upstream:sstriker/tag-bloom-filter` | 2026-12-09 | 6 / 34 | 6 | - | no, conflicts | 0/6 |  Five base commits went to #77. Its own commit, 3b40a820 (answer lookups of absent tags using Bloom filters of shard keys), is not in #77 or the PoC branches. |
 
