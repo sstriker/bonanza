@@ -138,6 +138,19 @@ type referenceState struct {
 type tagRequest struct {
 	reference object.LocalReference
 	tag       *dag_pb.UploadDagsRequest_InitiateDag_Tag
+
+	// If set, the tag is written on a best-effort basis. Failures
+	// to write it are reported through this error logger, as
+	// opposed to causing uploading to terminate.
+	errorLogger util.ErrorLogger
+}
+
+// failedBestEffortTag holds a failure to write a best-effort tag
+// that was reported by the server. The failure is logged after the
+// pool's lock has been released.
+type failedBestEffortTag struct {
+	request *tagRequest
+	err     error
 }
 
 // pendingProvide is a RequestObjectContents or RequestObjectChildren
@@ -236,6 +249,14 @@ var (
 		},
 		[]string{"kind", "height"},
 	)
+	objectPoolBestEffortTagsFailed = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "buffered_object_pool",
+			Name:      "best_effort_tags_failed_total",
+			Help:      "Number of tags written on a best-effort basis that storage failed to write, and which were discarded.",
+		},
+	)
 )
 
 // objectHeightLabels are the labels used to report the height of
@@ -291,6 +312,7 @@ func NewObjectPool(limit object.Limit, evictionSet eviction.Set[object.LocalRefe
 		prometheus.MustRegister(objectPoolObjectsCaptured)
 		prometheus.MustRegister(objectPoolObjectsProvided)
 		prometheus.MustRegister(objectPoolObjectsProvidedBytes)
+		prometheus.MustRegister(objectPoolBestEffortTagsFailed)
 	})
 	return &ObjectPool{
 		maximumLimit:   limit,
@@ -530,7 +552,11 @@ func (op *ObjectPool) processOutgoingMessages(ctx context.Context, stream dag_pb
 	}
 }
 
-func (op *ObjectPool) processResponseLocked(response *dag_pb.UploadDagsResponse) error {
+// processResponseLocked processes a single message received from the
+// server. If the server reports that writing a best-effort tag failed,
+// the failure is stored in failedTag, so that the caller can log it
+// after releasing the lock.
+func (op *ObjectPool) processResponseLocked(response *dag_pb.UploadDagsResponse, failedTag *failedBestEffortTag) error {
 	switch response.WhichType() {
 	case dag_pb.UploadDagsResponse_RequestObjectContents_case:
 		lowestReferenceIndex := response.GetRequestObjectContents().GetLowestReferenceIndex()
@@ -608,7 +634,16 @@ func (op *ObjectPool) processResponseLocked(response *dag_pb.UploadDagsResponse)
 			return status.Errorf(codes.Internal, "Server finalized tag with root reference index %d, which was not expected", finalizeTag.GetRootReferenceIndex())
 		}
 		if err := status.ErrorProto(finalizeTag.GetStatus()); err != nil {
-			return util.StatusWrapf(err, "Server failed to write tag for object with reference %s", tr.reference)
+			if tr.errorLogger == nil {
+				return util.StatusWrapf(err, "Server failed to write tag for object with reference %s", tr.reference)
+			}
+			// The tag is written on a best-effort basis.
+			// Discard it, but continue uploading.
+			objectPoolBestEffortTagsFailed.Inc()
+			*failedTag = failedBestEffortTag{
+				request: tr,
+				err:     err,
+			}
 		}
 		delete(op.unfinalizedRootsByIndex, finalizeTag.GetRootReferenceIndex())
 		op.unfinalizedDAGs--
@@ -630,11 +665,15 @@ func (op *ObjectPool) processIncomingMessages(stream dag_pb.Uploader_UploadDagsC
 		if err != nil {
 			return util.StatusWrap(err, "Failed to receive message from server")
 		}
+		var failedTag failedBestEffortTag
 		op.lock.Lock()
-		err = op.processResponseLocked(response)
+		err = op.processResponseLocked(response, &failedTag)
 		op.lock.Unlock()
 		if err != nil {
 			return err
+		}
+		if tr := failedTag.request; tr != nil {
+			tr.errorLogger.Log(util.StatusWrapf(failedTag.err, "Server failed to write best-effort tag for object with reference %s", tr.reference))
 		}
 	}
 }
@@ -729,16 +768,19 @@ func (op *ObjectPool) SendQueuedObjects(ctx context.Context, client dag_pb.Uploa
 // updateTag schedules the upload of a DAG with a tag that refers to
 // its root object. This method does not wait for the tag to be
 // created. FlushTags() can be used to wait for all tags to be created.
-// Failures to create tags are reported by SendQueuedObjects().
-func (op *ObjectPool) updateTag(reference object.LocalReference, rootTag *dag_pb.UploadDagsRequest_InitiateDag_Tag) error {
+// Failures to create tags are reported by SendQueuedObjects(), unless
+// errorLogger is set. In that case they are reported through
+// errorLogger, and uploading continues.
+func (op *ObjectPool) updateTag(reference object.LocalReference, rootTag *dag_pb.UploadDagsRequest_InitiateDag_Tag, errorLogger util.ErrorLogger) error {
 	op.lock.Lock()
 	defer op.lock.Unlock()
 	if op.err != nil {
 		return util.StatusWrap(op.err, "Object pool is no longer accepting tags")
 	}
 	op.pendingTags = append(op.pendingTags, &tagRequest{
-		reference: reference,
-		tag:       rootTag,
+		reference:   reference,
+		tag:         rootTag,
+		errorLogger: errorLogger,
 	})
 	op.unfinalizedTags++
 	op.senderWakeup.Broadcast()
@@ -747,7 +789,9 @@ func (op *ObjectPool) updateTag(reference object.LocalReference, rootTag *dag_pb
 
 // FlushTags waits for all tags that were created through
 // NewTagBoundUpdater() to be written to storage, including the objects
-// they reference. This should be called before cancelling the context
+// they reference. Tags created through NewBestEffortTagBoundUpdater()
+// are waited for as well, but failures to write them do not cause this
+// method to fail. This should be called before cancelling the context
 // passed to SendQueuedObjects(), as tags that have not been written by
 // then are lost.
 func (op *ObjectPool) FlushTags(ctx context.Context) error {
@@ -980,10 +1024,11 @@ func (r *objectReader) ReadObject(ctx context.Context, reference Reference) (mod
 }
 
 type tagBoundUpdater struct {
-	pool       *ObjectPool
-	privateKey ed25519.PrivateKey
-	publicKey  [ed25519.PublicKeySize]byte
-	clock      clock.Clock
+	pool        *ObjectPool
+	privateKey  ed25519.PrivateKey
+	publicKey   [ed25519.PublicKeySize]byte
+	clock       clock.Clock
+	errorLogger util.ErrorLogger
 }
 
 // NewTagBoundUpdater creates an updater for tags in storage that
@@ -998,6 +1043,22 @@ func NewTagBoundUpdater(pool *ObjectPool, privateKey ed25519.PrivateKey, clock c
 		privateKey: privateKey,
 		publicKey:  *(*[ed25519.PublicKeySize]byte)(privateKey.Public().(ed25519.PublicKey)),
 		clock:      clock,
+	}
+}
+
+// NewBestEffortTagBoundUpdater creates an updater for tags in storage
+// that is identical to the one returned by NewTagBoundUpdater(), except
+// that tags are written on a best-effort basis. If the server fails to
+// write a tag, the failure is reported through errorLogger, and
+// uploading continues. This can be used for tags of caches that are
+// purely an optimization, such as the action cache.
+func NewBestEffortTagBoundUpdater(pool *ObjectPool, privateKey ed25519.PrivateKey, clock clock.Clock, errorLogger util.ErrorLogger) model_tag.BoundUpdater[Reference] {
+	return &tagBoundUpdater{
+		pool:        pool,
+		privateKey:  privateKey,
+		publicKey:   *(*[ed25519.PublicKeySize]byte)(privateKey.Public().(ed25519.PublicKey)),
+		clock:       clock,
+		errorLogger: errorLogger,
 	}
 }
 
@@ -1024,6 +1085,7 @@ func (u *tagBoundUpdater) UpdateTag(ctx context.Context, keyHash [sha256.Size]by
 			Timestamp: timestamppb.New(signedValue.Value.Timestamp),
 			Signature: signedValue.Signature[:],
 		}.Build(),
+		u.errorLogger,
 	)
 }
 
