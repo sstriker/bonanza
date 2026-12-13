@@ -262,7 +262,7 @@ func DoBuild(args *arguments.BuildCommand, workspacePath path.Parser) {
 		logger.Fatal(formatted.Textf("Failed to obtain workspace status: %s", err))
 	}
 
-	evaluation := Evaluate(logger, &args.CommonFlags, workspacePath, "build", workspaceStatus, func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView {
+	evaluation := Evaluate(logger, &args.CommonFlags, workspacePath, "build", workspaceStatus, func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView {
 		// Convert the target patterns and tag filters to a
 		// query. This allows target patterns prefixed with "-"
 		// to exclude targets (e.g., "bazel build -- //...
@@ -354,9 +354,11 @@ func DoBuild(args *arguments.BuildCommand, workspacePath path.Parser) {
 			SetAspectParameters(protorecord.BuildRepeatedMessage(aspectParameters...)).
 			SetOutputs(outputSelection.Build()).
 			SetRequiredOutputGroups(protorecord.BuildRepeatedString(requiredOutputGroups...))
-		return model_core.PackAny((model_analysis_pb.BuildResult_KeyView{}).Type(), key)
+		return []model_core_pb.TopLevelAnyView{
+			model_core.PackAny((model_analysis_pb.BuildResult_KeyView{}).Type(), key),
+		}
 	})
-	if outcomesLink, ok := evaluation.GetOutcomesLink(); ok {
+	if outcomesLink, ok := evaluation.GetOutcomesLink(0); ok {
 		logger.Info(formatted.Join(formatted.Text("Got build results "), outcomesLink))
 	}
 }
@@ -405,14 +407,16 @@ const (
 // shared by commands like "bazel build" and "bazel query". If
 // evaluation fails, the program is terminated.
 //
-// The key to evaluate is obtained by calling getRequestedKey, which is
-// provided the canonical package corresponding to the current working
-// directory. It can be used to resolve relative labels and target
-// patterns.
+// The keys to evaluate are obtained by calling getRequestedKeys, which
+// is provided the canonical package corresponding to the current
+// working directory. It can be used to resolve relative labels and
+// target patterns. All keys are evaluated as part of the same
+// evaluation, meaning that work they have in common is only performed
+// once.
 //
 // Commands that don't build any targets can provide
 // DefaultWorkspaceStatus.
-func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspacePath path.Parser, commandName string, workspaceStatus WorkspaceStatus, getRequestedKey func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView) *Evaluation {
+func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspacePath path.Parser, commandName string, workspaceStatus WorkspaceStatus, getRequestedKeys func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView) *Evaluation {
 	hoistedKeys, err := readHoistedKeysFile(commonFlags.RemoteHoistedKeysFile)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to read --remote_hoisted_keys_file=%#v: %s", commonFlags.RemoteHoistedKeysFile, err))
@@ -938,6 +942,11 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		createdHoistedKeys = &created
 	}
 
+	var requestedKeys []model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], dag.ObjectContentsWalker]
+	for _, requestedKey := range getRequestedKeys(currentPackage) {
+		requestedKeys = append(requestedKeys, model_core.NewSimplePatchedMessage[dag.ObjectContentsWalker](protorecord.NewEmbedded(requestedKey, noLinks)))
+	}
+
 	return performEvaluation(ctx, logger, commonFlags, &evaluationRequest{
 		commandName:                 commandName,
 		uploadDescription:           "Uploading module sources",
@@ -957,7 +966,7 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		chunkingParameters: chunkingParameters,
 		createdOverrides:   &createdOverrides,
 		createdHoistedKeys: createdHoistedKeys,
-		requestedKey:       model_core.NewSimplePatchedMessage[dag.ObjectContentsWalker](protorecord.NewEmbedded(getRequestedKey(currentPackage), noLinks)),
+		requestedKeys:      requestedKeys,
 		linkedEncoders: []protorecord.Built[browser_pb.RecentlyObservedEncoderView]{
 			newLinkedEncoder("DirectoryAccessParameters", "encoders", directoryEncoders),
 			newLinkedEncoder("FileAccessParameters", "chunk_encoders", chunkEncoders),
