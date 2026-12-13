@@ -20,7 +20,7 @@ import (
 )
 
 const rawAnalysisFileDescriptor = "" +
-	"\x1e\xfa\xa2\x02X\xa7\x02\xda\x02\x00L\x00\x00F\x01\x00\xd6\x01\x00N\x03\x00\x9e\x03\x00\xa0\x04\x008\x05\x00\x80\x05\x00\xc6\x06\x00\x16\b\x00\xb0\b\x00<\t\x00\x8a\t\x00\xe0\n\x00\xf8\v\x00z\f\x00\xcc\f\x00Z\x10\x00" +
+	"\x1e*\xac\x024\xb1\x02\xe0\x02\x00L\x00\x00F\x01\x00\xd6\x01\x00N\x03\x00\x9e\x03\x00\xa0\x04\x008\x05\x00\x80\x05\x00\xc6\x06\x00\x16\b\x00\xb0\b\x00<\t\x00\x8a\t\x00\xe0\n\x00\xf8\v\x00z\f\x00\xcc\f\x00Z\x10\x00" +
 	"\xd8\x10\x00,\x11\x006\x12\x00\x06\x17\x00\xe0\x17\x00\xa8\x18\x00r\x19\x00\xc8\x19\x00\xd8\x1a\x00r\x1b\x00\x18\x1c\x00^\x1c\x008\x1e\x00\xe0\x1e\x00\x8c\x1f\x00( \x00z \x00\xcc \x00z\"\x00\x04#\x00l#\x00\xd0" +
 	"$\x00\x82%\x00\xe8%\x00^)\x00\xfe)\x00L*\x00\x88+\x00\x18,\x00r,\x00\xa4-\x00..\x00\xc2/\x00l0\x00\f1\x00\x9e1\x00T2\x00\xf43\x00\x866\x00\xc67\x00\xbe8\x00\x8c9\x00B:" +
 	"\x00\xf2:\x00B;\x00\xb2<\x004=\x00\xf2=\x008>\x00\x94?\x00\xa8@\x00tA\x008B\x00\x92B\x00,D\x00\xbeD\x00nE\x00\xfcE\x00LF\x00xG\x00\xb6H\x00|I\x00 J\x00RK\x00" +
@@ -36,8 +36,8 @@ const rawAnalysisFileDescriptor = "" +
 	"\xe2\xf7\x00\xe2\xf8\x00v\xf9\x00\f\xfa\x00v\xfa\x00\x04\xfc\x00\xaa\xfc\x00\x02\xfd\x00\xb6\xfe\x00b\xff\x00\xc8\xff\x00T\x01\x01\xfa\x01\x01B\x02\x01\xbc\x03\x01>\x04\x01\x92\x04\x01\xf6\a\x01\xee\b\x012\t\x01\x1c\n\x01\xe2" +
 	"\n\x01F\v\x01r\f\x01J\r\x01\xc4\r\x01$\x0f\x010\x10\x01l\x10\x01\xda\x13\x01R\x14\x01\xa8\x14\x010\x16\x01\xba\x16\x01\xfe\x16\x01\f\x18\x01\xa4\x18\x01\xfe\x18\x01\x16\x1a\x01\x02\x1b\x01^\x1b\x01\x86\x1c\x01\x06\x1e" +
 	"\x01B\x1e\x01>\x1f\x01\xb0\x1f\x01V \x01\x9e \x01\xda!\x01T\"\x01\xaa\"\x01\xf4#\x01\x18%\x01r%\x01\xc6&\x01h'\x01\xbc'\x01\xe4(\x01\x86)\x01\xd6)\x01 +\x01\xb6+\x01t-\x01\n.\x01" +
-	"\xa8.\x01\xf4.\x01\x8e0\x01\b1\x01V1\x01\x9a2\x01X3\x01\xa43\x01\xce4\x01j5\x01D6\x01\f7\x01\xa47\x01H8\x01\x9e8\x01\x06:\x01\x9c:\x01\xf4:\x01\x04<\x01\xa2<\x01\xfc<\x01d" +
-	"@\x010A\x01\xceA\x01nD\x01\xb8D\x01|H\x01" +
+	"\xa8.\x01\xf4.\x01\x8e0\x01\b1\x01V1\x01\x9a2\x01X3\x01\x9c3\x01\x906\x01\xde7\x01*8\x01T9\x01\xf09\x01\xca:\x01\x92;\x01*<\x01\xce<\x01$=\x01\x8c>\x01\"?\x01z?\x01\x8a" +
+	"@\x01(A\x01\x82A\x01\xeaD\x01\xb6E\x01TF\x01\xf4H\x01>I\x01\x02M\x01" +
 	"\x04bonanza.model.analysis.ActionEncoders" +
 	"$\xa4\x00bonanza.model.analysis.ActionEncoders.Key" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Obtainin" +
@@ -1177,6 +1177,21 @@ const rawAnalysisFileDescriptor = "" +
 	"\f\xb2\x00bonanza.model.analysis.TargetProviders.Value\x02:" +
 	"\xfc\x01DHLPTproviderInstances\x01\r\x01\v@" +
 	"\x1c04isFileTarget\x02\x01" +
+	"\x04bonanza.model.analysis.TestResult" +
+	",\x96\x00\xb8\x04bonanza.model.analysis.TestResult.Key\x02\x00\x14\x00" +
+	"\x1c\x14\x18label\x01\n" +
+	"\xdc\x03X\x00\\\x00`\x00d\x00h\x00configurationReference\x02\r\x04\x01" +
+	"\fx\x00bonanza.model.core.object_type\f\x84\x00bonanza.encoding.protorecord" +
+	".list\f\x10\x00List\f`\x00bonanza.model.core.btree\f\x12\x00Node\x02Z\fXbonanza.model." +
+	"starlark\x04BuildSettingOverride\fXbonanza.model.starlark\x04BuildSetti" +
+	"ngOverrideListSummary" +
+	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Testing " +
+	"{label}" +
+	"\f\x9e\x00bonanza.model.analysis.TestResult.Value\x04\x1c6" +
+	"\x9c\x01\x18\x1c status\x01\f\x06" +
+	"\x1c $exitCode\x02\x04" +
+	"\xdc\x03@\x00D\x00H\x00L\x00P\x00outputsReference\x03\r\x04\x01" +
+	"\fxbonanza.model.core.object_type\fTbonanza.model.command\x04Outputs" +
 	"\x04bonanza.model.analysis.TestSuiteTests" +
 	",\xa4\x00\xcc\x00bonanza.model.analysis.TestSuiteTests.Key" +
 	"\x1c\x14\x18label\x01\n" +
@@ -1188,15 +1203,15 @@ const rawAnalysisFileDescriptor = "" +
 	"\bR\x01" +
 	"\f\x9a\x00bonanza.model.analysis.ModuleExtension\x04\x1e>" +
 	"\x1c(,identifier\x01\n" +
-	"\xbc\x01\x14\x18\x1c users\x02\r\x01]\x01" +
+	"\xbc\x01\x14\x18\x1c users\x02\r\x01`\x01" +
 	"\x1ctxrootModuleHasNonDevDependency\x03\x01" +
 	"\f\xae\x00bonanza.model.analysis.ModuleExtension.User\x04&<" +
 	"\x1c8<moduleInstance\x01\n" +
 	"\x1c\x18\x1cisRoot\x02\x01" +
-	"\xbc\x01(,04tagClasses\x03\r\x01^\x01" +
+	"\xbc\x01(,04tagClasses\x03\r\x01a\x01" +
 	"\f\xbe\x00bonanza.model.analysis.ModuleExtension.TagClass\x02\x12" +
 	"\x1c\x10\x14name\x01\n" +
-	"\xbc\x01\x10\x14\x18\x1ctags\x02\r\x01_\x01" +
+	"\xbc\x01\x10\x14\x18\x1ctags\x02\r\x01b\x01" +
 	"\f\xaa\x00bonanza.model.analysis.ModuleExtension.Tag\x02\x1e" +
 	"\xdc\x01\x14\x18\x1c attrs\x01\r\vA" +
 	"\x1c<@isDevDependency\x02\x01" +
@@ -1206,13 +1221,13 @@ const rawAnalysisFileDescriptor = "" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Obtainin" +
 	"g usage of module extension {moduleExtension}" +
 	"\f\xc0\x00bonanza.model.analysis.UsedModuleExtension.Value" +
-	"\x9c\x01<@DmoduleExtension\x01\r\\\x01" +
+	"\x9c\x01<@DmoduleExtension\x01\r_\x01" +
 	"\x04bonanza.model.analysis.UsedModuleExtensions" +
 	"$\xbc\x00bonanza.model.analysis.UsedModuleExtensions.Key" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Listing " +
 	"used module extensions" +
 	"\f\xc4\x00bonanza.model.analysis.UsedModuleExtensions.Value" +
-	"\xbc\x01@DHLmoduleExtensions\x01\r\x01\\\x01" +
+	"\xbc\x01@DHLmoduleExtensions\x01\r\x01_\x01" +
 	"\x04bonanza.model.analysis.UserDefinedTransition" +
 	",\xc2\x004\x05bonanza.model.analysis.UserDefinedTransition.Key\x02\x002\x00" +
 	"\x1cPTtransitionIdentifier\x01\n" +
@@ -1225,9 +1240,9 @@ const rawAnalysisFileDescriptor = "" +
 	" transition {transitionIdentifier}" +
 	"\f\xca\x00bonanza.model.analysis.UserDefinedTransition.Value\x02>" +
 	"\\`dhtransitionDependsOnAttrs\x01\r\r" +
-	"\x9c\x01\x1c $success\x02\ri\x01" +
+	"\x9c\x01\x1c $success\x02\rl\x01" +
 	"\f\xe8\x00bonanza.model.analysis.UserDefinedTransition.Value.Success" +
-	"\xbc\x01\x1c $(entries\x01\r\x01j\x01" +
+	"\xbc\x01\x1c $(entries\x01\r\x01m\x01" +
 	"\f\x02\x01bonanza.model.analysis.UserDefinedTransition.Value.Success.En" +
 	"try\x02\x00\x10\x00" +
 	"\x1c\f\x10key\x01\n" +
@@ -1250,7 +1265,7 @@ const rawAnalysisFileDescriptor = "" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Resolvin" +
 	"g {toLabel} as seen from {fromPackage}" +
 	"\f\xa8bonanza.model.analysis.VisibleTarget.Value" +
-	"\x1c\x14\x18label\x01\n\n\x00\xa6\x00\xee\x00r\x01\xbe\x01\xec\x01" +
+	"\x1c\x14\x18label\x01\n\f\x00\xa6\x00\xee\x00r\x01\xbe\x01\xec\x01\x18\x02" +
 	"\x06\x06@f\x8e" +
 	"\x04FAILURE_DECLARATION_UNSPECIFIED" +
 	"\f@FAILURE_IS_ERROR\x01" +
@@ -1278,7 +1293,12 @@ const rawAnalysisFileDescriptor = "" +
 	"\f\x10FULL\x02" +
 	"\x06\x02\x0e" +
 	"\x04QUEUED" +
-	"\f$EXECUTING\x01bonanza.model.analysis"
+	"\f$EXECUTING\x01" +
+	"\x06\x06\x10\"4" +
+	"\x04UNKNOWN" +
+	"\f\x18PASSED\x01" +
+	"\f\x18FAILED\x02" +
+	"\f\x1cTIMEOUT\x03bonanza.model.analysis"
 
 // AnalysisFileDescriptor contains the schema of bonanza.build/pkg/proto/model/analysis/analysis.pr.
 var AnalysisFileDescriptor = reflection.NewFileDescriptor(rawAnalysisFileDescriptor, list.ListFileDescriptor, command.CommandFileDescriptor, btree.BtreeFileDescriptor, core.CoreFileDescriptor, spill.SpillFileDescriptor, encoding.EncodingFileDescriptor, description.DescriptionFileDescriptor, evaluation.EvaluationFileDescriptor, fetch.FetchFileDescriptor, filesystem.FilesystemFileDescriptor, starlark.StarlarkFileDescriptor, wellknown.DurationFileDescriptor, wellknown.EmptyFileDescriptor, wellknown.WrappersFileDescriptor)
