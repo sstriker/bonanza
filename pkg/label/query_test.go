@@ -420,6 +420,41 @@ func TestNewPackagesQuery(t *testing.T) {
 	require.Equal(t, "let v0 = @@a+//x in packages($v0 + deps($v0))", newPackagesQuery("@@a+//x + deps(@@a+//x)"))
 }
 
+func TestNewTestsQuery(t *testing.T) {
+	newTestsQuery := func(query string) string {
+		q := label.NewTestsQuery(util.Must(label.NewQuery(query, label.NewCanonicalTargetPattern)))
+
+		// The resulting query should be in normal form.
+		s := label.QueryToString(q)
+		require.Equal(t, util.Must(label.NewQuery(s, label.NewCanonicalTargetPattern)), q)
+		return s
+	}
+
+	require.Equal(t, "tests(@@a+//x/...)", newTestsQuery("@@a+//x/..."))
+	require.Equal(t, "tests(@@a+//x/... - @@a+//x/y/...)", newTestsQuery("@@a+//x/... - @@a+//x/y/..."))
+}
+
+func TestNewTagFilteredQuery(t *testing.T) {
+	newTagFilteredQuery := func(query string, tagFilters ...string) string {
+		q := label.NewTagFilteredQuery(util.Must(label.NewQuery(query, label.NewCanonicalTargetPattern)), tagFilters)
+
+		// The resulting query should be in normal form.
+		s := label.QueryToString(q)
+		require.Equal(t, util.Must(label.NewQuery(s, label.NewCanonicalTargetPattern)), q)
+		return s
+	}
+
+	// Without tag filters, the query is left unmodified.
+	require.Equal(t, "tests(@@a+//x:suite)", newTagFilteredQuery("tests(@@a+//x:suite)"))
+	require.Equal(t, "tests(@@a+//x:suite)", newTagFilteredQuery("tests(@@a+//x:suite)", "", "-"))
+
+	// Tag filters apply to the results of the query as a whole,
+	// meaning they apply to the tests contained in test suites.
+	// Unlike target patterns, tag "manual" is not excluded.
+	require.Equal(t, "let v0 = tests(@@a+//x:suite) in $v0 - tag(flaky, $v0)", newTagFilteredQuery("tests(@@a+//x:suite)", "-flaky"))
+	require.Equal(t, "let v0 = tests(@@a+//x/...) in tag(a, $v0) + tag(b, $v0) - tag(c, $v0)", newTagFilteredQuery("tests(@@a+//x/...)", "b", "-c", "a"))
+}
+
 func TestReplaceQuerySets(t *testing.T) {
 	replace := func(query string, replacements map[string]string) string {
 		q, err := label.ReplaceQuerySets(
