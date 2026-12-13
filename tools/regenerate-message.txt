@@ -1,0 +1,8 @@
+Regenerate code after merging
+
+Generated files (*.pb.go) are never merged by hand. Where components
+conflicted in them, one side was taken during the merge; regenerate
+them, and update BUILD files and formatting, using the reformat tool.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: @SESSION@

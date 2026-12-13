@@ -1,0 +1,29 @@
+# name | remote (origin=fork, upstream) | branch | expected sha prefix or "head" | source label
+pr-78-object-kind-metrics|upstream|refs/pull/78/head|728d0ae8|#78
+pr-77-storage-batching|upstream|refs/pull/77/head|ac7386b0|#77
+pr-53-test-command|upstream|refs/pull/53/head|bf7f3c3e|#53
+pr-59-config-feature-flag|upstream|refs/pull/59/head|d1fcd379|#59
+pr-86-bazel-lib-to-label|upstream|refs/pull/86/head|752cdafe|#86
+pr-87-host-dependencies|upstream|sstriker/20261210-host-dependencies|4566d146|#87
+pr-89-credentials-prototype|upstream|sstriker/20261210-credentials-prototype|98152916|#89
+pr-91-credential-identity|upstream|sstriker/20261210-credential-identity|84caf704|#91
+pr-93-credential-endpoint|upstream|sstriker/20261210-credential-endpoint|056ab1af|#93
+pr-99-query-attr-visibility|origin|sstriker/20261213-query-attr-visibility|08bc762d|#99
+pr-100-alias-target-compatible-with|origin|sstriker/20261213-alias-target-compatible-with|4e19cf0f|#100
+pr-102-package-after-rule|origin|sstriker/20261213-package-after-rule|343115fc|#102
+git-repository-repro|origin|sstriker/20261212-git-repository-repro|cb02a953|sstriker/20261212-git-repository-repro
+lease-startup-race|origin|sstriker/20261213-lease-startup-race|6ac21ee2|sstriker/20261213-lease-startup-race
+deterministic-action-results|origin|sstriker/20261212-deterministic-action-results|48ed9ff3|sstriker/20261212-deterministic-action-results
+tag-bloom-filter|upstream|sstriker/tag-bloom-filter|3b40a820|upstream sstriker/tag-bloom-filter|tip:1
+perf-int|origin|sstriker/20261211_perf_int|32bd73e7|sstriker/20261211_perf_int
+cryptography-overview-exposure|origin|sstriker/20261213-cryptography-overview-exposure|fe650795|sstriker/20261213-cryptography-overview-exposure
+query-design|origin|sstriker/20261212-query-design|c75cdbd0|sstriker/20261212-query-design
+query-measurements|origin|sstriker/20261212-query-measurements|ace49725|sstriker/20261212-query-measurements|pick:ace49725
+fanout-design-review|origin|sstriker/20261212-fanout-design-review|d49bf0a4|sstriker/20261212-fanout-design-review
+storage-exposure-review|origin|sstriker/20261212-storage-exposure-review|d55f1518|sstriker/20261212-storage-exposure-review
+reproducibility|origin|sstriker/20261212-reproducibility|876acbc4|sstriker/20261212-reproducibility
+proto-f1|origin|sstriker/20261211-proto-f1|46ec9059|sstriker/20261211-proto-f1
+proto-c3|origin|sstriker/20261211-proto-c3|c96c955e|sstriker/20261211-proto-c3
+proto-c4|origin|sstriker/20261211-proto-c4|89fa57df|sstriker/20261211-proto-c4
+proto-f3|origin|sstriker/20261211-proto-f3|072ee13a|sstriker/20261211-proto-f3
+actioncache|origin|sstriker/20261211-actioncache|39b4fb33|sstriker/20261211-actioncache

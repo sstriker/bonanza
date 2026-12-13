@@ -1,0 +1,42 @@
+load("@protobuf//bazel:proto_library.bzl", "proto_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//proto:def.bzl", "go_proto_library")
+
+# gazelle:go_grpc_compilers @rules_go//proto:go_proto,@rules_go//proto:go_grpc_v2,//cmd/protoc-gen-go-view:go_view,//cmd/protoc-gen-go-builder:go_builder
+
+proto_library(
+    name = "object_proto",
+    srcs = ["object.proto"],
+    import_prefix = "bonanza.build",
+    visibility = ["//visibility:public"],
+<<<<<<<
+    deps = [
+        "@googleapis//google/rpc:status_proto",
+        "@protobuf//:empty_proto",
+        "@protobuf//:timestamp_proto",
+    ],
+=======
+    deps = ["@protobuf//:timestamp_proto"],
+>>>>>>>
+)
+
+go_proto_library(
+    name = "object_go_proto",
+    compilers = [
+        "@rules_go//proto:go_proto",
+        "@rules_go//proto:go_grpc_v2",
+        "//cmd/protoc-gen-go-view:go_view",
+        "//cmd/protoc-gen-go-builder:go_builder",
+    ],
+    importpath = "bonanza.build/pkg/proto/storage/object",
+    proto = ":object_proto",
+    visibility = ["//visibility:public"],
+    deps = ["@org_golang_google_genproto_googleapis_rpc//status"],
+)
+
+go_library(
+    name = "object",
+    embed = [":object_go_proto"],
+    importpath = "bonanza.build/pkg/proto/storage/object",
+    visibility = ["//visibility:public"],
+)

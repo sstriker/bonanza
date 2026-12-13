@@ -1,0 +1,20 @@
+diff --git a/pkg/model/evaluation/executor_action_cache_test.go b/pkg/model/evaluation/executor_action_cache_test.go
+index 7e4abd6c..5e4a7ab1 100644
+--- a/pkg/model/evaluation/executor_action_cache_test.go
++++ b/pkg/model/evaluation/executor_action_cache_test.go
+@@ -118,6 +118,7 @@ func (f *executorTestComputerFactory) NewComputer(
+ 	parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[buffered.Reference],
+ 	objectExporter model_core.ObjectExporter[buffered.Reference, object.LocalReference],
+ 	chunkingParameters chunking.Parameters,
++	credentialGrant []byte,
+ 	actionCache model_executewithstorage.ActionCache[buffered.Reference],
+ ) evaluation.Computer[buffered.Reference, *model_core.LeakCheckingReferenceMetadata[buffered.ReferenceMetadata]] {
+ 	if actionCache == nil {
+@@ -214,6 +215,7 @@ func TestExecutorActionCache(t *testing.T) {
+ 			binaryEncoderFactory,
+ 			clock.SystemClock,
+ 			analysisRegistry,
++			/* fanOutClient = */ nil,
+ 		)
+ 		_, _, resultCode, err := executor.Execute(ctx, action, time.Minute, make(chan *model_core.Decodable[object.LocalReference], 10))
+ 		require.NoError(t, err)

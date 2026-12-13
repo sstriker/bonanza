@@ -1,0 +1,12 @@
+diff --git a/pkg/storage/tag/grpc/streaming_test.go b/pkg/storage/tag/grpc/streaming_test.go
+index 2ad9afb6..e079ed33 100644
+--- a/pkg/storage/tag/grpc/streaming_test.go
++++ b/pkg/storage/tag/grpc/streaming_test.go
+@@ -345,7 +345,6 @@ func TestStreamingUpdater(t *testing.T) {
+ 	server := tag.NewUpdaterServer(
+ 		base,
+ 		object.NewWatermark(clock.SystemClock, time.Minute, []byte("incarnation"), []byte("hash"), func() {}),
+-		/* verifySignatures = */ true,
+ 	)
+ 	client := NewMockUpdaterClient(ctrl)
+ 	client.EXPECT().UpdateTags(gomock.Any()).DoAndReturn(

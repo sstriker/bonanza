@@ -1,0 +1,52 @@
+From 2672f567fc0fd7df7db195977bba3d4319e63133 Mon Sep 17 00:00:00 2001
+From: Sander Striker <s.striker@striker.nl>
+Date: Sun, 13 Dec 2026 15:26:35 +0000
+Subject: [PATCH] Restore the demo deployment's second storage replica
+
+sstriker/20261211_perf_int contains fbe98218 "Run the demo deployment
+with a single storage replica", which is only meant for benchmarking
+self-builds on the demo cluster. Revert its configuration changes on
+wip, so that the demo runs with mirrored storage replicas, as on main.
+No code changes are involved.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01D5DyJRQwgfjg72Hk9KR6dd
+---
+ deployments/demo/bonanza_storage_frontend.jsonnet | 9 +++++++--
+ deployments/demo/demo.sh                          | 2 +-
+ 2 files changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/deployments/demo/bonanza_storage_frontend.jsonnet b/deployments/demo/bonanza_storage_frontend.jsonnet
+index d880d244..28511ec4 100644
+--- a/deployments/demo/bonanza_storage_frontend.jsonnet
++++ b/deployments/demo/bonanza_storage_frontend.jsonnet
+@@ -34,6 +34,11 @@ local statePath = std.extVar('STATE_PATH');
+     }
+     for shard in std.range(0, shardsCount - 1)
+   },
+-  // LOCAL SELF-BUILD SETUP: a single replica, without mirroring.
+-  shardsReplicaB: {},
++  shardsReplicaB: {
++    [std.toString(shard)]: {
++      client: { address: 'unix://%s/bonanza_storage_shard_b%s.sock' % [statePath, shard] },
++      weight: 1,
++    }
++    for shard in std.range(0, shardsCount - 1)
++  },
+ }
+diff --git a/deployments/demo/demo.sh b/deployments/demo/demo.sh
+index 15046781..ac5764ee 100755
+--- a/deployments/demo/demo.sh
++++ b/deployments/demo/demo.sh
+@@ -38,7 +38,7 @@ export BONANZA_PROTO_F3="${BONANZA_PROTO_F3:-0}"
+ 
+ # Launch processes that should be killed last.
+ set -m
+-for replica in a; do  # LOCAL SELF-BUILD SETUP: replica B disabled
++for replica in a b; do
+   for shard in 0 1 2 3; do
+     mkdir -p "${STATE_PATH}/bonanza_storage_shard_${replica}${shard}/persistent_state"
+     REPLICA="${replica}" SHARD="${shard}" \
+-- 
+2.43.0
+

@@ -1,0 +1,4 @@
+Add WIP.md, the manifest of this integration branch
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: @SESSION@

@@ -1,0 +1,64 @@
+diff --git a/pkg/proto/storage/object/object.proto b/pkg/proto/storage/object/object.proto
+index 02923cea..0eabf994 100644
+--- a/pkg/proto/storage/object/object.proto
++++ b/pkg/proto/storage/object/object.proto
+@@ -2,6 +2,7 @@ edition = "2024";
+ 
+ package bonanza.storage.object;
+ 
++import "google/protobuf/empty.proto";
+ import "google/protobuf/timestamp.proto";
+ import "google/rpc/status.proto";
+ 
+diff --git a/pkg/storage/object/BUILD.bazel b/pkg/storage/object/BUILD.bazel
+index 73d9a0de..322550c9 100644
+--- a/pkg/storage/object/BUILD.bazel
++++ b/pkg/storage/object/BUILD.bazel
+@@ -32,6 +32,7 @@ go_library(
+         "@org_golang_google_grpc//codes",
+         "@org_golang_google_grpc//status",
+         "@org_golang_google_protobuf//proto",
++        "@org_golang_google_protobuf//types/known/emptypb",
+         "@org_golang_google_protobuf//types/known/timestamppb",
+     ],
+ )
+@@ -56,6 +57,7 @@ go_test(
+         "@org_golang_google_grpc//:grpc",
+         "@org_golang_google_grpc//codes",
+         "@org_golang_google_grpc//status",
++        "@org_golang_google_protobuf//types/known/emptypb",
+         "@org_golang_google_protobuf//types/known/timestamppb",
+         "@org_uber_go_mock//gomock",
+     ],
+diff --git a/pkg/storage/object/uploader_server.go b/pkg/storage/object/uploader_server.go
+index 4819702f..839d067b 100644
+--- a/pkg/storage/object/uploader_server.go
++++ b/pkg/storage/object/uploader_server.go
+@@ -15,6 +15,7 @@ import (
+ 	"google.golang.org/grpc/codes"
+ 	"google.golang.org/grpc/status"
+ 	"google.golang.org/protobuf/proto"
++	"google.golang.org/protobuf/types/known/emptypb"
+ 	"google.golang.org/protobuf/types/known/timestamppb"
+ )
+ 
+diff --git a/pkg/storage/object/uploader_server_test.go b/pkg/storage/object/uploader_server_test.go
+index 56e776cd..74e39fb7 100644
+--- a/pkg/storage/object/uploader_server_test.go
++++ b/pkg/storage/object/uploader_server_test.go
+@@ -18,6 +18,7 @@ import (
+ 	"google.golang.org/grpc"
+ 	"google.golang.org/grpc/codes"
+ 	"google.golang.org/grpc/status"
++	"google.golang.org/protobuf/types/known/emptypb"
+ 	"google.golang.org/protobuf/types/known/timestamppb"
+ 
+ 	"go.uber.org/mock/gomock"
+@@ -592,6 +593,7 @@ func TestUploaderServerWatermark(t *testing.T) {
+ 				NewMockUploaderForTestingBytes(ctrl),
+ 				clusterWatermark,
+ 				func() (time.Time, time.Time) { return ownWatermark, time.Unix(1700001000, 0) },
++				/* maximumConcurrentUploadsPerStream = */ 10,
+ 			),
+ 			clusterWatermark: clusterWatermark,
+ 			invalidations:    &invalidations,
