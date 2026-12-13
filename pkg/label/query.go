@@ -139,6 +139,20 @@ func NewPackagesQuery[
 	})
 }
 
+// NewTestsQuery returns a query in normal form that yields the test
+// rules among the targets yielded by another query, written as
+// "tests(x)".
+func NewTestsQuery[
+	TTargetPattern interface {
+		comparable
+		fmt.Stringer
+	},
+](query Query[TTargetPattern]) Query[TTargetPattern] {
+	return wrapQuery(query, func(addExpression func(QueryExpression[TTargetPattern]) int, operand int) int {
+		return addExpression(&QueryTests[TTargetPattern]{Expression: operand})
+	})
+}
+
 // wrapQuery returns a query in normal form whose top-level expression
 // is added by a callback, which takes the top-level expression of
 // another query as its operand. The callback returns the index of the
@@ -163,6 +177,31 @@ func wrapQuery[
 		panic(err)
 	}
 	return wrappedQuery
+}
+
+// NewTagFilteredQuery returns a query in normal form that yields the
+// targets yielded by another query, filtered using a list of tag
+// filters. Tag filters use the same syntax as accepted by
+// NewQueryFromTargetPatternArguments(). Unlike
+// NewQueryFromTargetPatternArguments(), targets having tag "manual"
+// are not excluded implicitly.
+//
+// This can be used to filter the results of tests(x), so that tag
+// filters apply to the tests contained in test suites, as opposed to
+// the test suites themselves.
+func NewTagFilteredQuery[
+	TTargetPattern interface {
+		comparable
+		fmt.Stringer
+	},
+](query Query[TTargetPattern], tagFilters []string) Query[TTargetPattern] {
+	includedTags, excludedTags := parseTagFilters(tagFilters)
+	if len(includedTags) == 0 && len(excludedTags) == 0 {
+		return query
+	}
+	return wrapQuery(query, func(addExpression func(QueryExpression[TTargetPattern]) int, operand int) int {
+		return addTagFilterExpressions(addExpression, operand, includedTags, excludedTags)
+	})
 }
 
 // parseTagFilters splits a list of tag filters into the tags that

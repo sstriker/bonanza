@@ -12,12 +12,20 @@ import (
 	"bonanza.build/pkg/model/core/btree"
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_evaluation "bonanza.build/pkg/model/evaluation"
+	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_parser "bonanza.build/pkg/model/parser"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	"bonanza.build/pkg/storage/object"
+
+	"golang.org/x/sync/semaphore"
 )
+
+// fileChunkReaderConcurrency is the maximum number of chunks of files
+// that FileReaders returned by Evaluation.GetFileReader() read from
+// storage concurrently.
+const fileChunkReaderConcurrency = 10
 
 // Evaluation contains the results of the successful evaluation of one
 // or more keys, as performed by Evaluate().
@@ -26,7 +34,10 @@ type Evaluation struct {
 	browser                  *browserLinker
 	referenceFormat          object.ReferenceFormat
 	parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[object.LocalReference]
+	fileChunkReaderSemaphore *semaphore.Weighted
 	evaluationEncoder        model_encoding.DeterministicBinaryEncoder
+	directoryEncoder         model_encoding.DeterministicBinaryEncoder
+	fileAccessParameters     *model_filesystem.FileAccessParameters
 	analysisEncoder          model_encoding.DeterministicBinaryEncoder
 	starlarkValueEncoder     model_encoding.DeterministicBinaryEncoder
 	requestedKeys            []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]
@@ -55,6 +66,19 @@ func (e *Evaluation) GetOutcomesLink(index int) (formatted.Node, bool) {
 		node = formatted.Link(evaluationURL, node)
 	}
 	return node, true
+}
+
+// GetDirectoryEncoder returns the encoder that was used to create
+// objects containing directories, such as the outputs of commands.
+func (e *Evaluation) GetDirectoryEncoder() model_encoding.DeterministicBinaryEncoder {
+	return e.directoryEncoder
+}
+
+// GetFileReader returns a FileReader that can be used to read the
+// contents of files created as part of the evaluation, such as the
+// logs of commands.
+func (e *Evaluation) GetFileReader() *model_filesystem.FileReader[object.LocalReference] {
+	return model_filesystem.NewFileReaderFromAccessParameters(e.fileAccessParameters, e.parsedObjectPoolIngester, e.fileChunkReaderSemaphore)
 }
 
 // GetAnalysisEncoder returns the encoder that was used by analysis
