@@ -61,7 +61,7 @@ func DoQuery(args *arguments.QueryCommand, workspacePath path.Parser) {
 		panic("unknown query output format")
 	}
 
-	evaluation := build.Evaluate(logger, &args.CommonFlags, workspacePath, "query", build.DefaultWorkspaceStatus, func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView {
+	evaluation := build.Evaluate(logger, &args.CommonFlags, workspacePath, "query", build.DefaultWorkspaceStatus, func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView {
 		// Resolve target patterns relative to the current
 		// package.
 		query, err := label.NewQuery(queryString, currentPackage.AppendTargetPattern)
@@ -74,13 +74,15 @@ func DoQuery(args *arguments.QueryCommand, workspacePath path.Parser) {
 				logger.Fatal(formatted.Textf("Failed to construct query expression for printing packages: %s", err))
 			}
 		}
-		return model_core.PackAny(
-			(model_analysis_pb.QueryResult_KeyView{}).Type(),
-			(&model_analysis_pb.QueryResult_KeyBuilder{}).
-				SetQuery(label.QueryToString(query)).
-				SetIncludeImplicitDeps(args.QueryFlags.ImplicitDeps).
-				SetDefinitionDetail(definitionDetail),
-		)
+		return []model_core_pb.TopLevelAnyView{
+			model_core.PackAny(
+				(model_analysis_pb.QueryResult_KeyView{}).Type(),
+				(&model_analysis_pb.QueryResult_KeyBuilder{}).
+					SetQuery(label.QueryToString(query)).
+					SetIncludeImplicitDeps(args.QueryFlags.ImplicitDeps).
+					SetDefinitionDetail(definitionDetail),
+			),
+		}
 	})
 
 	// Apply syntax highlighting to targets printed using
@@ -129,7 +131,7 @@ const defaultBuildOutputWidth = 80
 // order defined by label.CanonicalLabel.Compare(). It returns the
 // number of targets written.
 func printQueryResult(ctx context.Context, evaluation *build.Evaluation, output arguments.QueryOutput, w *bufio.Writer, writeFormatted func(formatted.Node, io.StringWriter) (int, error), width int) (int, error) {
-	opaqueValue, err := evaluation.GetRequestedValue(ctx)
+	opaqueValue, err := evaluation.GetRequestedValue(ctx, 0)
 	if err != nil {
 		return 0, err
 	}
