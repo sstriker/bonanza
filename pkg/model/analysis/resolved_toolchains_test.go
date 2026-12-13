@@ -87,6 +87,58 @@ func TestResolvedToolchains(t *testing.T) {
 			SetPlatformLabel("@@platforms//host"), []string{""}, (*model_analysis_pb.ResolvedToolchains_ValueBuilder).SetToolchainIdentifiers), value)
 	})
 
+	t.Run("ToolchainAliasTargetCompatibleWith", func(t *testing.T) {
+		// Like Bazel, aliases through which the selected
+		// toolchain is referenced are not considered during
+		// toolchain selection. If they are incompatible with
+		// the target platform, the target using the toolchain
+		// is incompatible.
+		for _, tc := range []struct {
+			name     string
+			targetOS string
+			err      string
+		}{
+			{"Compatible", "@@platforms+//os:linux", ""},
+			{"Incompatible", "@@platforms+//os:windows", "toolchain \"@@rules+//toolchains:alias\" is incompatible with the target platform, as the target platform does not satisfy the target_compatible_with of the aliases through which it is referenced"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				e := newEnvironment([]*model_analysis_pb.RegisteredToolchainBuilder{
+					(&model_analysis_pb.RegisteredToolchainBuilder{}).
+						SetCompatibleWith(setTestMessages(&model_analysis_pb.RegisteredToolchain_CompatibleWithBuilder{}, toolchainConstraint, (*model_analysis_pb.RegisteredToolchain_CompatibleWithBuilder).SetTarget).Build()).
+						SetToolchain("@@rules+//toolchains:alias"),
+				})
+				e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+				r := targetPlatformRecorder{
+					getVisibleTargetValue:  e.EXPECT().GetVisibleTargetValue,
+					getTargetProviderValue: e.EXPECT().GetTargetProviderValue,
+				}
+				// Aliases should be expanded through
+				// VisibleTargetWithAliasConstraints, whose
+				// constraints are checked against the target
+				// platform.
+				e.EXPECT().GetVisibleTargetWithAliasConstraintsValue(
+					eqKey((&model_analysis_pb.VisibleTargetWithAliasConstraints_KeyBuilder{}).
+						SetFromPackage("@@rules+//toolchains").
+						SetToLabel("@@rules+//toolchains:alias")),
+				).Return(testMessageBuilderView[model_analysis_pb.VisibleTargetWithAliasConstraints_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.VisibleTargetWithAliasConstraints_ValueBuilder{}).
+					SetLabel("@@rules+//toolchains:linux").
+					SetTargetCompatibleWith(protorecord.BuildRepeatedMessage((&model_analysis_pb.ConstraintBuilder{}).
+						SetSetting("@@platforms+//os:os").
+						SetValue("@@platforms+//os:linux").Build())))))
+				r.expectTargetPlatform(false, tc.targetOS)
+
+				value, err := compute(e, true)
+				if tc.err != "" {
+					require.EqualError(t, err, tc.err)
+					return
+				}
+				require.NoError(t, err)
+				requireEqualBuilders(t, setTestStrings((&model_analysis_pb.ResolvedToolchains_ValueBuilder{}).
+					SetPlatformLabel("@@platforms//host"), []string{"@@rules+//toolchains:linux"}, (*model_analysis_pb.ResolvedToolchains_ValueBuilder).SetToolchainIdentifiers), value)
+			})
+		}
+	})
+
 	t.Run("MandatoryWithoutToolchains", func(t *testing.T) {
 		e := newEnvironment(nil)
 		expectToolchainTypeInfo(e, "")
