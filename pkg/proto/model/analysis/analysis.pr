@@ -3224,6 +3224,54 @@ message TargetProviders {
   }
 }
 
+// TestResult executes a test rule target, and returns its result.
+message TestResult {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Testing {label}"
+    };
+    // The canonical label of the test rule target.
+    string label = 1;
+
+    // The configuration in which the test is executed, being the
+    // configuration yielded by the target's incoming edge transition.
+    // Callers are responsible for applying the incoming edge
+    // transition, so that a test reached through different
+    // configurations that transition to the same configuration is
+    // only executed once.
+    bonanza.model.core.DecodableReference configuration_reference = 2
+        [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.starlark.BuildSettingOverrideList>];
+  }
+
+  message Value {
+    enum Status {
+      // The status of the test is unknown.
+      UNKNOWN = 0;
+
+      // The test exited with exit code zero.
+      PASSED = 1;
+
+      // The test exited with a non-zero exit code.
+      FAILED = 2;
+
+      // The test did not complete within its timeout.
+      TIMEOUT = 3;
+    }
+
+    // The outcome of executing the test.
+    Status status = 1;
+
+    // The exit code of the test, as returned by ActionResult.
+    int64 exit_code = 2;
+
+    // The outputs of the action that executed the test, as returned
+    // by ActionResult. These contain the full standard output and
+    // standard error of the test.
+    bonanza.model.core.DecodableReference outputs_reference = 3
+        [(bonanza.model.core.object_type) = .bonanza.model.command.Outputs];
+  }
+}
+
 // TestSuiteTests returns the labels of the tests that are part of a
 // test suite, after recursively expanding any test suites contained
 // within, and applying the test suite's filters on tags and sizes.
