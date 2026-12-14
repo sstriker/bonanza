@@ -96,6 +96,7 @@ type baseComputer[TReference object.BasicReference, TMetadata model_core.Referen
 	discardingObjectCapturer model_core.ObjectCapturer[TReference, model_core.NoopReferenceMetadata]
 	objectStoreSemaphore     *semaphore.Weighted
 	binaryEncoderFactory     model_encoding.BinaryEncoderFactory
+	actionAffinityKeys       *actionAffinityKeys
 }
 
 // NewBaseComputer constructs a computer that is capable of performing
@@ -122,6 +123,7 @@ func NewBaseComputer[TReference object.BasicReference, TMetadata model_core.Refe
 		discardingObjectCapturer: model_core.NewDiscardingObjectCapturer[TReference](),
 		objectStoreSemaphore:     objectStoreSemaphore,
 		binaryEncoderFactory:     binaryEncoderFactory,
+		actionAffinityKeys:       newActionAffinityKeys(),
 	}
 }
 

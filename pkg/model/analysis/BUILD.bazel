@@ -12,6 +12,7 @@ genrule(
 go_library(
     name = "analysis",
     srcs = [
+        "action_affinity_keys.go",
         "action_encoders.go",
         "action_result.go",
         "analysis_encoders.go",
@@ -187,6 +188,7 @@ go_library(
 go_test(
     name = "analysis_test",
     srcs = [
+        "action_affinity_keys_internal_test.go",
         "archive_contents_test.go",
         "archive_format_internal_test.go",
         "archive_renamed_files_internal_test.go",

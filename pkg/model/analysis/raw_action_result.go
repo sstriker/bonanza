@@ -70,10 +70,15 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 	}
 	commandReferenceSHA256 := sha256.Sum256(commandReference.Value.GetRawReference())
 
+	// Attach the affinity key that was registered by the function
+	// that requested execution of this action, if any. It is not
+	// part of the key, as it is a scheduling hint only.
+	executionCtx := remoteexecution.ContextWithAffinityKey(ctx, c.actionAffinityKeys.get(actionReference.Value.GetLocalReference()))
+
 	var resultReference *model_core.Decodable[TReference]
 	var errExecution error
 	for update := range c.executionClient.RunAction(
-		ctx,
+		executionCtx,
 		platformECDHPublicKey,
 		&model_executewithstorage.Action[TReference]{
 			Reference: &actionReference,

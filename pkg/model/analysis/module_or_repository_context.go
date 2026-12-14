@@ -95,6 +95,12 @@ type moduleOrRepositoryContext[TReference object.BasicReference, TMetadata model
 	context                context.Context
 	environment            moduleOrRepositoryContextEnvironment[TReference, TMetadata]
 	subdirectoryComponents []path.Component
+	// Affinity key that is attached to all commands executed by
+	// this module extension or repository rule, so that the
+	// scheduler may run them on the same worker. This is a
+	// scheduling hint only, which is not part of any evaluation key
+	// or value.
+	affinityKey []byte
 
 	actionEncoder                      model_encoding.DeterministicBinaryEncoder
 	actionReaders                      *ActionReaders[TReference]
@@ -136,6 +142,7 @@ func (c *baseComputer[TReference, TMetadata]) newModuleOrRepositoryContext(ctx c
 		context:                ctx,
 		environment:            e,
 		subdirectoryComponents: subdirectoryComponents,
+		affinityKey:            c.actionAffinityKeys.newForWorkingDirectory(subdirectoryComponents),
 
 		inputRootDirectory:    &changeTrackingDirectory[TReference, TMetadata]{},
 		addedExternalRepos:    map[path.Component]struct{}{},
@@ -1119,7 +1126,12 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 		return nil, fmt.Errorf("failed to encode action: %w", err)
 	}
 
-	// Execute the command.
+	// Execute the command. Let commands executed by the same module
+	// extension or repository rule preferably run on the same
+	// worker. The affinity key is passed on to
+	// ComputeRawActionResultValue() out of band, as it must not be
+	// part of the key.
+	actionLocalReference := createdAction.Value.GetLocalReference()
 	actionResultKey, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (*model_analysis_pb.ActionResult_KeyBuilder, error) {
 		actionReference, err := patcher.CaptureAndAddDecodableReference(mrc.context, createdAction, mrc.environment)
 		if err != nil {
@@ -1131,10 +1143,12 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 				SetActionReference(actionReference.Build()).
 				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(timeout).Build()).Build()), nil
 	})
+	mrc.computer.actionAffinityKeys.register(actionLocalReference, mrc.affinityKey)
 	actionResult := mrc.environment.GetActionResultValue(actionResultKey)
 	if !actionResult.IsSet() {
 		return nil, evaluation.ErrMissingDependency
 	}
+	mrc.computer.actionAffinityKeys.unregister(actionLocalReference)
 
 	// Extract standard output and standard error from the results.
 	outputs, err := model_parser.MaybeDereference(mrc.context, mrc.directoryReaders.CommandOutputs, model_core.Nested(actionResult, actionResult.Message.GetOutputsReference()))
