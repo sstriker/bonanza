@@ -309,20 +309,21 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			return result
 		}
 
-		tagStore := model_tag.NewBoundStore(
-			model_tag.NewObjectImportingBoundResolver(
-				model_tag.NewStorageBackedBoundResolver(
-					tag_namespacemapping.NewNamespaceAddingResolver(
-						e.tagResolver,
-						object.Namespace{
-							InstanceName:    instanceName,
-							ReferenceFormat: referenceFormat,
-						},
-					),
-					*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
+		tagResolver := model_tag.NewObjectImportingBoundResolver(
+			model_tag.NewStorageBackedBoundResolver(
+				tag_namespacemapping.NewNamespaceAddingResolver(
+					e.tagResolver,
+					object.Namespace{
+						InstanceName:    instanceName,
+						ReferenceFormat: referenceFormat,
+					},
 				),
-				objectExporter,
+				*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
 			),
+			objectExporter,
+		)
+		tagStore := model_tag.NewBoundStore(
+			tagResolver,
 			buffered.NewTagBoundUpdater(
 				objectPool,
 				e.cacheTagSignaturePrivateKey,
@@ -336,8 +337,20 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 		// format and encoders, and the action itself. Unlike
 		// actionTagKeyData, they do not contain parameters that
 		// only affect the shape of the evaluation graph.
+		//
+		// As the action cache is used on a best-effort basis,
+		// failures to write its tags are logged, as opposed to
+		// causing evaluation to fail.
 		actionCache := model_executewithstorage.NewTagBackedActionCache[buffered.Reference, buffered.ReferenceMetadata](
-			tagStore,
+			model_tag.NewBoundStore(
+				tagResolver,
+				buffered.NewBestEffortTagBoundUpdater(
+					objectPool,
+					e.cacheTagSignaturePrivateKey,
+					e.clock,
+					util.DefaultErrorLogger,
+				),
+			),
 			objectManager,
 			referenceFormat,
 			crypto.MarshalPKIXEd25519PublicKey(cacheTagSignaturePublicKey),
