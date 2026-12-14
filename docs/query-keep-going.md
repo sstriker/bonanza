@@ -4,15 +4,15 @@ Design document, companion to `docs/query-design.md` (its QD24). Docs only: noth
 
 What was read: the evaluator's handling of failed dependencies (`pkg/model/evaluation/recursive_computer.go`, `environment.go`, `fanout.go`), `evaluation.pr`, the query functions and the client (`pkg/bazelclient/commands/query`, `logging/console_logger.go`, the flag definitions); `docs/query-measurements.md` (`ace4972`); and Bazel 9.0.0's sources: `site/en/run/scripts.md`, `site/en/query/guide.md`, `KeepGoingOption.java`, `AbstractBlazeQueryEnvironment.java`, `BlazeQueryEnvironment.java`, `QueryEnvironmentBasedCommand.java`, and for packages in error `PackageFactory.java`, `Packageoid.java`, `PackageErrorFunction.java`, `LabelVisitor.java` and `TargetEdgeErrorObserver.java` of the query package.
 
-**Revision 5** takes in two results of the measuring session. Bazel 9.3.3 itself fails on `deps(//...)` of bb-storage, at a label in an unknown repository, and with `--keep_going` gives exit code 3 and 9,295 targets; that is now the reference of the K3 gate (§6). And Bonanza meets that error not as a failed package but as a label in an attribute that cannot be made canonical, which revision 4 did not cover: the table would have failed and taken its whole package with it. It is now an error per edge, recorded in the table (§4.4). Following from that, an error that a function derives from values it read no longer taints (§4.1, §4.3, KD21): only a request that failed does.
+**Revision 5** takes in two results of the measurements. Bazel 9.3.3 itself fails on `deps(//...)` of bb-storage, at a label in an unknown repository, and with `--keep_going` gives exit code 3 and 9,295 targets; that is now the reference of the K3 gate (§6). And Bonanza meets that error not as a failed package but as a label in an attribute that cannot be made canonical, which revision 4 did not cover: the table would have failed and taken its whole package with it. It is now an error per edge, recorded in the table (§4.4). Following from that, an error that a function derives from values it read no longer taints (§4.1, §4.3, KD21): only a request that failed does.
 
-**Revision 4** records two decisions of the user. `PackageLoadError` (§4.12) is built, as the step right after the gate of `--keep_going`; it is now step K4, with its own gate. The rule for when stored failures are designed is confirmed, and the measurement behind it, now step K5, says what it can measure while there are no users (§6.1). Step numbers in this document follow this revision.
+**Revision 4** records two decisions. `PackageLoadError` (§4.12) is built, as the step right after the gate of `--keep_going`; it is now step K4, with its own gate. The rule for when stored failures are designed is confirmed, and the measurement behind it, now step K5, says what it can measure while there are no users (§6.1). Step numbers in this document follow this revision.
 
-**Revision 3** checks the design against six findings of the session that fixed query bugs on bb-storage (§4.11). Three change the design: the errors of a partial result are carried in the values of `QueryExpansion` and `QueryResult`, and no longer in the action's result (§4.6, KD7); a restart or an error of the evaluator itself can never be tolerated (§4.2, KD16); and there is a way to store partial results that depends on content only, for errors raised while a `BUILD` file is evaluated (§4.12).
+**Revision 3** checks the design against six findings of the work that fixed query bugs on bb-storage (§4.11). Three change the design: the errors of a partial result are carried in the values of `QueryExpansion` and `QueryResult`, and no longer in the action's result (§4.6, KD7); a restart or an error of the evaluator itself can never be tolerated (§4.2, KD16); and there is a way to store partial results that depends on content only, for errors raised while a `BUILD` file is evaluated (§4.12).
 
-**Revision 2** records the user's answers to the open questions (§7), the check of Bazel's behaviour for a package that fails part of the way (§3.1, §4.10), and a measurement step before any design for storing failures (§6, now K5).
+**Revision 2** records the answers to the open questions (§7), the check of Bazel's behaviour for a package that fails part of the way (§3.1, §4.10), and a measurement step before any design for storing failures (§6, now K5).
 
-Nothing was built or run. Each claim is marked **C** (confirmed by reading the code, a document or a measurement) or **E** (my estimate or argument).
+Nothing was built or run. Each claim is marked **C** (confirmed by reading the code, a document or a measurement) or **E** (our estimate or argument).
 
 ## 1. Summary
 
@@ -35,7 +35,7 @@ Nothing was built or run. Each claim is marked **C** (confirmed by reading the c
 |---|---|---|
 | `deps(//...)`, `rdeps(//..., x)`, `deps(//cmd/...) except deps(//pkg/...)` | `native.alias() got unexpected keyword argument 'target_compatible_with'` in the distroless repository's `BUILD.bazel` | The container targets reach a package that Bonanza's `alias()` cannot load. |
 | `deps(U)` with implicit dependencies | `fail()` from a removed rule in `@@bazel_tools+//src/tools/launcher` | The implicit dependencies of `go_test` reach the Windows launcher. |
-| `deps(//... except filter("_container", //cmd/...))` | `package()` called after a rule, in a `BUILD` file that gazelle generated for `com_github_google_safeopen`; and, once the other failures are fixed, `invalid label @@[unknown repo 'go_sys' requested from ...]//unix` in an attribute of a target of that package | The measuring session reports that the second one is genuine: the upstream `BUILD` file of safeopen refers to a repository `go_sys` that does not exist, and Bazel 9.3.3 fails on it as well, reporting a missing package of the unknown repository. |
+| `deps(//... except filter("_container", //cmd/...))` | `package()` called after a rule, in a `BUILD` file that gazelle generated for `com_github_google_safeopen`; and, once the other failures are fixed, `invalid label @@[unknown repo 'go_sys' requested from ...]//unix` in an attribute of a target of that package | The measurements show that the second one is genuine: the upstream `BUILD` file of safeopen refers to a repository `go_sys` that does not exist, and Bazel 9.3.3 fails on it as well, reporting a missing package of the unknown repository. |
 
 Each is one package out of about 1,200. `--keep_going` does not repair these packages. It makes the rest of the answer available.
 
@@ -157,7 +157,7 @@ It needs three things this step avoids: a new kind of stored outcome; an explici
 
 ### 4.10 Known limitation: a package that fails part of the way
 
-Bazel keeps the targets defined before the error (§3.1). Here `Package(p)` fails as a whole, so with `--keep_going` the package contributes no targets, and what is reachable only through them is missing too. The user accepted this for now, and ruled out changing the `Package` value that builds read for it.
+Bazel keeps the targets defined before the error (§3.1). Here `Package(p)` fails as a whole, so with `--keep_going` the package contributes no targets, and what is reachable only through them is missing too. This was accepted for now; changing the `Package` value that builds read, for this purpose, was ruled out.
 
 | | Bazel 9.0.0 | this design |
 |---|---|---|
@@ -172,16 +172,16 @@ Step K4 removes this difference (§4.12, KD18). Until it is built, the differenc
 
 ### 4.11 Check against findings from fixing query bugs on bb-storage
 
-Six findings of the session that fixed the failures of `docs/query-measurements.md`, each checked against this design.
+Six findings of the work that fixed the failures of `docs/query-measurements.md`, each checked against this design.
 
 | # | finding | result |
 |---|---|---|
 | 1 | Every failure seen was a package that fails to load deep in the closure, often in a branch that a build never takes: the Windows launcher, the distroless alias, packages generated by gazelle's `go_deps`. Partial results must work at the grain of a target and its dependencies. | **Covered, no change.** The search tolerates the failure of the table of a package it reaches (§4.4), at any depth, and goes on with every other label of that level. On today's path, before the tables, the same site is the request for `TargetDirectDependencies` of each label. The grain is the package, because that is what fails: all three failures are raised while a `BUILD` file is evaluated. |
 | 2 | `rdeps(//..., x)` and the `except` queries failed completely, although the failing part cannot affect the result. | **They complete, with exit code 3, not 0** (KD17). That the failure cannot matter is not provable in general: the targets of a package that did not load are unknown, and one of them could depend on x, or be in one operand of a difference and not in the other. Bazel sets its error state for any error met and returns the partial exit code (§3). T12 covers it. |
-| 3 | A partial result with its errors should be cacheable like a success: the first failure took 334 s, repeats 1.6 to 5.6 s, a success 0.3 s. | **A content-only way exists for the failures seen** (§4.12). The taint rule stays for everything else. The user decided to build it, right after the gate of `--keep_going` (KD18, step K4). |
+| 3 | A partial result with its errors should be cacheable like a success: the first failure took 334 s, repeats 1.6 to 5.6 s, a success 0.3 s. | **A content-only way exists for the failures seen** (§4.12). The taint rule stays for everything else. Decided: it is built right after the gate of `--keep_going` (KD18, step K4). |
 | 4 | `deps` is one key, so errors show at its end. The value must carry the set of errors deterministically, or set operations over partial operands are ill defined. | **Amended** (§4.6, KD7). Revision 2 kept the failures beside the values, in the action's result. That was deterministic only because tainted keys are computed again each time. The errors are now a sorted set in the value, united by every operator. |
 | 5 | A leak in `rule()` turned a restart into a hard error through the leak check. `--keep_going` would have swallowed it. | **Amended** (§4.2, KD16, T10, T11). A restart can never be reported as tolerated, and errors of the evaluator itself are never tolerated. |
-| 6 | With all fixes, `deps(//...)` on bb-storage still fails in the package gazelle generated for `com_github_google_safeopen`. | **Resolved by the measuring session, and it changed the design.** The remaining failure is genuine: a label into an unknown repository `go_sys`. Bazel 9.3.3 fails there too, and with `--keep_going` exits with 3 and 9,295 targets. Bonanza meets it as a label in an attribute that cannot be made canonical. Revision 4 had no site for that; §4.4 now has one, per edge. |
+| 6 | With all fixes, `deps(//...)` on bb-storage still fails in the package gazelle generated for `com_github_google_safeopen`. | **Resolved by the measurements, and it changed the design.** The remaining failure is genuine: a label into an unknown repository `go_sys`. Bazel 9.3.3 fails there too, and with `--keep_going` exits with 3 and 9,295 targets. Bonanza meets it as a label in an attribute that cannot be made canonical. Revision 4 had no site for that; §4.4 now has one, per edge. |
 
 ### 4.12 Storing partial results without storing failures: `PackageLoadError`
 
@@ -204,7 +204,7 @@ Six findings of the session that fixed the failures of `docs/query-measurements.
 
 **What it costs.** A second evaluation of each failing package, once per state of its inputs. A new key type, used by queries only. Stored values of `QueryExpansion` and `QueryResult` with a non-empty error set.
 
-**How it relates to the decision not to store failures.** That decision was about storing the failure of any key as its outcome, which needs a mark for errors that are functions of content and affects builds. This stores no failure. It stores the value of a key that succeeded and whose value describes an error. It needs no mark, because only an error raised inside that key's own function is ever in its value. The user decided to build it: step K4, right after the gate of K3.
+**How it relates to the decision not to store failures.** That decision was about storing the failure of any key as its outcome, which needs a mark for errors that are functions of content and affects builds. This stores no failure. It stores the value of a key that succeeded and whose value describes an error. It needs no mark, because only an error raised inside that key's own function is ever in its value. Decided: it is built as step K4, right after the gate of K3.
 
 ## 5. Decisions
 
@@ -217,19 +217,19 @@ Six findings of the session that fixed the failures of `docs/query-measurements.
 | KD5 | **The flag is a field of the action, outside every key.** Queries without failures share all entries between modes. |
 | KD6 | **Tolerance is in the query functions only**, at the sites of §4.4. Tables, packages and other shared keys fail as today. |
 | KD7 | **The errors of a partial result are carried in the values** of `QueryExpansion` and `QueryResult`, as a sorted set that every operator unites. A value with errors is stored unless its key is tainted. (Revision 3; it replaces the list in the action's result.) |
-| KD8 | **Bazel's reporting:** its warning line, exit code 3 for a partial result, 7 for a failed query. Failures of the machinery keep today's exit code 1. Other commands are unchanged. (Confirmed by the user.) |
-| KD9 | **Early parts are printed only with `--keep_going`.** A failed query prints no results, as in Bazel. (Confirmed by the user.) |
+| KD8 | **Bazel's reporting:** its warning line, exit code 3 for a partial result, 7 for a failed query. Failures of the machinery keep today's exit code 1. Other commands are unchanged. (Confirmed.) |
+| KD9 | **Early parts are printed only with `--keep_going`.** A failed query prints no results, as in Bazel. (Confirmed.) |
 | KD10 | **Failures are not stored.** Whether to design that is decided by the measurement of step K5 and the rule of KD19. |
-| KD11 | **Every error that is not on the list of machinery codes is tolerated** (confirmed by the user). Tainted results are never stored, so a tolerated transient failure affects only that run's output, which carries the warning. |
+| KD11 | **Every error that is not on the list of machinery codes is tolerated** (confirmed). Tainted results are never stored, so a tolerated transient failure affects only that run's output, which carries the warning. |
 | KD12 | **Until step K4, a package that fails part of the way contributes no targets** (§4.10). The `Package` value that builds read is not changed for this, then or later. Bazel keeps the targets defined before the error; step K4 does the same. |
-| KD13 | **At most 100 failures are reported, with the total count** (confirmed by the user). The client applies the limit when it prints. |
+| KD13 | **At most 100 failures are reported, with the total count** (confirmed). The client applies the limit when it prints. |
 | KD14 | **This comes after the tables** of `docs/query-design.md` (QD21). |
 | KD16 | **A restart is never a failure, and an error the evaluator raises about itself is never tolerated.** Both are checked by tests that fail if a restart is reported as tolerated (T10, T11). |
 | KD17 | **A query with a tolerated failure exits with 3, wherever in the expression the failure lies.** The design does not try to prove that a failure cannot affect the result. Bazel does not either. |
-| KD18 | **`PackageLoadError(p)` is built, as step K4, right after the gate of K3** (user's decision). A query function that reads an error from it is not tainted, so partial results that rest on errors of `BUILD` evaluation are stored, and the targets defined before the error are in the result. |
-| KD19 | **Stored failures are designed if repeats of failing queries take more than 10% of query CPU, or if any repeated failing query takes more than 60 s** (confirmed by the user). Step K5 supplies the numbers. |
-| KD20 | **A modelled crossing of the CI line may start the design of stored failures. Building them waits for numbers:** counters of a cluster past the threshold of §6.1 (1,000 query actions from at least three clients), or the result of the replay (user's decision). |
-| KD21 | **Only a failed request taints.** An error that a function derives from values it read is part of its value and is stored with it. A run without `--keep_going` that finds such a value prints its errors and no results, and exits with 7. (Revision 5; revision 4 tainted these as well. Confirmed by the user.) |
+| KD18 | **`PackageLoadError(p)` is built, as step K4, right after the gate of K3** (decided). A query function that reads an error from it is not tainted, so partial results that rest on errors of `BUILD` evaluation are stored, and the targets defined before the error are in the result. |
+| KD19 | **Stored failures are designed if repeats of failing queries take more than 10% of query CPU, or if any repeated failing query takes more than 60 s** (confirmed). Step K5 supplies the numbers. |
+| KD20 | **A modelled crossing of the CI line may start the design of stored failures. Building them waits for numbers:** counters of a cluster past the threshold of §6.1 (1,000 query actions from at least three clients), or the result of the replay (decided). |
+| KD21 | **Only a failed request taints.** An error that a function derives from values it read is part of its value and is stored with it. A run without `--keep_going` that finds such a value prints its errors and no results, and exits with 7. (Revision 5; revision 4 tainted these as well. Confirmed.) |
 | KD22 | **A label in an attribute that cannot be made canonical is an error of that edge.** The table records it; the target and its other edges stay. |
 | KD23 | **The reference for the gate of K3 on bb-storage is Bazel 9.3.3 with `--keep_going`:** the same labels and the same exit code. |
 | KD15 | **`--keep_going` for builds is a follow-up**, on the same two calls, to be designed only after the query version has passed its gate. It is not started here. |
@@ -266,7 +266,7 @@ After step 1 of `docs/query-design.md` §9 (the tables), because the sites of §
 | T14 | A query whose only errors are derived from values, run with the flag and then without it: the second run resolves one tag, prints the errors and no results, and exits with 7. | KD21, §4.3 |
 | T9 | Client: exit codes 0, 3 and 7 and the lines on stderr, for a query without failures, with a tolerated failure, and with a failure without the flag. | KD8 |
 
-**Benchmark gate (K3).** Machine, cluster, tree and scripts of `docs/query-measurements.md`. Candidate against the tree before K1, in the same session. Three runs; medians for times; counts in every run.
+**Benchmark gate (K3).** Machine, cluster, tree and scripts of `docs/query-measurements.md`. Candidate against the tree before K1, measured back to back. Three runs; medians for times; counts in every run.
 
 *Queries that do not fail* (`deps(//cmd/bb_storage)`, `deps(U)`, `rdeps(U, //pkg/blobstore:blobstore)`, `kind(go_library, deps(//cmd/bb_storage))`, `deps(//cmd/bb_storage, 2)`, `//...`), each without the flag and with it:
 
@@ -285,8 +285,8 @@ After step 1 of `docs/query-design.md` §9 (the tables), because the sites of §
 | `deps(//...)` (cold failure after 334 s; warm 2.6 s) | The same error text and key trace. Exit code 7. Wall at most 334 s × 1.10 cold and 3.6 s warm. | Completes with exit code 3. The output contains all 7,998 labels of `deps(U)`. The errors include the one of the distroless package. Cold wall at most 334 s × 1.10. |
 | `deps(U)` with implicit dependencies | The same error. Exit code 7. | Completes with exit code 3. The output contains all 7,998 labels of `deps(U)` without implicit dependencies. The errors include the one of `@@bazel_tools+//src/tools/launcher`. |
 | `deps(//cmd/...) except deps(//pkg/...)` (warm 4.3 to 5.6 s) | The same error. Exit code 7. | Completes with exit code 3 and the warning. |
-| `deps(//...)` with the flag, on the tree with the fixes of the measuring session applied, against Bazel 9.3.3 `query --keep_going 'deps(//...)'` on the same tree (measured there: exit code 3, 9,295 targets, one error reported four times, once per label) | | Exit code 3. The labels equal Bazel's 9,295 after the names of repositories are brought to one form; every label in one output and not in the other is listed with its cause, and the gate fails on any that has none. The only errors are the unresolved labels into `go_sys`, one per label, four in all. The value is stored, and a repeat resolves one tag. |
-| Each of the three, repeated with the flag on a warm tree | | Wall at most that of `deps(U)` as a new query in the same session × 1.5 + 1 (6.5 s today; about 3.5 s expected after the tables). Tag writes at most 50. No tag is written for a tainted key (counter). A query whose errors are all derived from values is stored, and its repeat is one resolve. |
+| `deps(//...)` with the flag, on the tree with the fixes of `docs/query-measurements.md` applied, against Bazel 9.3.3 `query --keep_going 'deps(//...)'` on the same tree (measured there: exit code 3, 9,295 targets, one error reported four times, once per label) | | Exit code 3. The labels equal Bazel's 9,295 after the names of repositories are brought to one form; every label in one output and not in the other is listed with its cause, and the gate fails on any that has none. The only errors are the unresolved labels into `go_sys`, one per label, four in all. The value is stored, and a repeat resolves one tag. |
+| Each of the three, repeated with the flag on a warm tree | | Wall at most that of `deps(U)` as a new query in the same measurement run × 1.5 + 1 (6.5 s today; about 3.5 s expected after the tables). Tag writes at most 50. No tag is written for a tainted key (counter). A query whose errors are all derived from values is stored, and its repeat is one resolve. |
 
 A failed threshold blocks the step. It is not a reason to change the threshold.
 
@@ -334,7 +334,7 @@ Same machine, cluster, tree, scripts and rules as the gate of K3. Candidate agai
 
 ## 7. Questions and answers
 
-All questions of the first version are answered by the user.
+All questions of the first version are answered.
 
 | # | question | answer | recorded as |
 |---|---|---|---|
