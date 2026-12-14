@@ -11,6 +11,7 @@ go_library(
         "//pkg/storage/object",
         "//pkg/storage/tag",
         "//pkg/sync",
+        "@com_github_buildbarn_bb_storage//pkg/clock",
         "@com_github_buildbarn_bb_storage//pkg/util",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
@@ -21,6 +22,7 @@ go_library(
 go_test(
     name = "leaserenewing_test",
     srcs = [
+        "mocks_clock_test.go",
         "mocks_object_test.go",
         "mocks_tag_test.go",
         "resolver_test.go",
@@ -38,6 +40,19 @@ go_test(
         "@org_golang_x_sync//semaphore",
         "@org_uber_go_mock//gomock",
     ],
+)
+
+gomock(
+    name = "mocks_clock",
+    out = "mocks_clock_test.go",
+    interfaces = [
+        "Clock",
+        "Timer",
+    ],
+    library = "@com_github_buildbarn_bb_storage//pkg/clock",
+    mockgen_model_library = "@org_uber_go_mock//mockgen/model",
+    mockgen_tool = "@org_uber_go_mock//mockgen",
+    package = "leaserenewing_test",
 )
 
 gomock(
