@@ -626,6 +626,7 @@ type ProgressBuilder struct {
 	f5    uint64
 	f6    uint64
 	f7    uint64
+	f8    uint64
 	state uint8
 }
 
@@ -681,6 +682,13 @@ func (b *ProgressBuilder) SetCompletedKeysCount(value uint64) *ProgressBuilder {
 	return b
 }
 
+// SetRestartedKeysCount sets field restarted_keys_count.
+func (b *ProgressBuilder) SetRestartedKeysCount(value uint64) *ProgressBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f8 = value
+	return b
+}
+
 // GetBlockedKeysCount returns the value of field blocked_keys_count.
 func (b *ProgressBuilder) GetBlockedKeysCount() uint64 {
 	return b.f1
@@ -709,6 +717,11 @@ func (b *ProgressBuilder) GetUploadingKeysCount() uint64 {
 // GetCompletedKeysCount returns the value of field completed_keys_count.
 func (b *ProgressBuilder) GetCompletedKeysCount() uint64 {
 	return b.f7
+}
+
+// GetRestartedKeysCount returns the value of field restarted_keys_count.
+func (b *ProgressBuilder) GetRestartedKeysCount() uint64 {
+	return b.f8
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -747,14 +760,18 @@ func (b *ProgressBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		mask |= 0x100
 		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f7)))
 	}
+	if !(b.f8 == 0) {
+		mask |= 0x200
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f8)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ProgressBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [7]int
-	var layouts [7]protorecord.FieldLayout
+	var sizes [8]int
+	var layouts [8]protorecord.FieldLayout
 	n := 0
 	if !(b.f1 == 0) {
 		mask |= 0x4
@@ -792,6 +809,11 @@ func (b *ProgressBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = protorecord.SizeUint(uint64(b.f7))
 		n++
 	}
+	if !(b.f8 == 0) {
+		mask |= 0x200
+		sizes[n] = protorecord.SizeUint(uint64(b.f8))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -816,6 +838,9 @@ func (b *ProgressBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x100 != 0 {
 		dst = protorecord.AppendUint(dst, uint64(b.f7))
+	}
+	if mask&0x200 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f8))
 	}
 	return dst
 }
