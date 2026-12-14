@@ -12,11 +12,15 @@ import (
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/lossymap"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type store struct {
 	clock                 clock.Clock
 	getLeaseRenewalCutoff func() time.Time
+	maximumTimestampSkew  time.Duration
 
 	lock    sync.RWMutex
 	tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}]
@@ -49,10 +53,16 @@ func CompareValuesWithLease(a, b *ValueWithLease) int {
 // getLeaseRenewalCutoff. This cutoff must not be below the watermark
 // of the cluster. Tags with leases below it are reported as being
 // incomplete, so that the caller renews them before they expire.
-func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clock.Clock, getLeaseRenewalCutoff func() time.Time) tag.Store[object.Namespace, object_flatbacked.Lease] {
+//
+// Values whose timestamp lies further in the future than
+// maximumTimestampSkew are rejected. As tags prefer values with higher
+// timestamps, such values would otherwise prevent the tag from being
+// updated until the current time catches up with them.
+func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clock.Clock, getLeaseRenewalCutoff func() time.Time, maximumTimestampSkew time.Duration) tag.Store[object.Namespace, object_flatbacked.Lease] {
 	return &store{
 		clock:                 clock,
 		getLeaseRenewalCutoff: getLeaseRenewalCutoff,
+		maximumTimestampSkew:  maximumTimestampSkew,
 		tagsMap:               tagsMap,
 	}
 }
@@ -70,17 +80,35 @@ func (s *store) ResolveTag(ctx context.Context, namespace object.Namespace, key 
 }
 
 func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease object_flatbacked.Lease) error {
+	now := s.clock.Now()
+	timestampInFuture := value.Value.Timestamp.After(now.Add(s.maximumTimestampSkew))
+
 	// Leases are computed by the storage shard holding the object
 	// the tag references, based on its own clock. Prevent clock
 	// skew from causing leases to remain valid for longer than
 	// intended by capping them to the current time. Watermarks
 	// received from other shards are capped in the same way.
-	if leaseNow := object_flatbacked.NewLeaseFromTime(s.clock.Now()); lease > leaseNow {
+	if leaseNow := object_flatbacked.NewLeaseFromTime(now); lease > leaseNow {
 		lease = leaseNow
 	}
 
 	s.lock.Lock()
 	defer s.lock.Unlock()
+
+	if timestampInFuture {
+		// Reject values whose timestamp lies too far in the
+		// future. Only permit them if the value is already
+		// stored, so that values stored before this check was
+		// introduced can still have their leases renewed.
+		//
+		// OUT_OF_RANGE is used, as opposed to
+		// INVALID_ARGUMENT, as the same value is accepted once
+		// the current time has caught up with it. Clients can
+		// use it to distinguish this from malformed requests.
+		if existing, err := s.tagsMap.Get(key, struct{}{}); err != nil || !existing.SignedValue.Equal(value) {
+			return status.Errorf(codes.OutOfRange, "Timestamp of value lies %s in the future, which exceeds the maximum permitted clock skew of %s", value.Value.Timestamp.Sub(now), s.maximumTimestampSkew)
+		}
+	}
 
 	return s.tagsMap.Put(
 		key,

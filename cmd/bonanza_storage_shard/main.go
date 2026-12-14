@@ -66,6 +66,14 @@ func main() {
 		if err := watermarkLookahead.CheckValid(); err != nil {
 			return util.StatusWrap(err, "Invalid watermark lookahead")
 		}
+		maximumTagTimestampSkew := time.Minute
+		if d := configuration.GetMaximumTagTimestampSkew(); d != nil {
+			if err := d.CheckValid(); err != nil {
+				return util.StatusWrap(err, "Invalid maximum tag timestamp skew")
+			}
+			maximumTagTimestampSkew = d.AsDuration()
+		}
+
 		var localObjectStore object_local.Store
 		var clusterWatermark *object.Watermark
 		getWatermark := func() time.Time {
@@ -201,6 +209,7 @@ func main() {
 			tagsMap,
 			clock.SystemClock,
 			getLeaseRenewalCutoff,
+			maximumTagTimestampSkew,
 		)
 
 		// Expose all storage backends via gRPC.
