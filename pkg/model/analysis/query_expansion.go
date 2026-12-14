@@ -1035,7 +1035,7 @@ func (c *baseComputer[TReference, TMetadata]) applyQueryVisible(ctx context.Cont
 	missingDependencies := false
 	for i, definition := range definitions {
 		l := labels[i]
-		visibility, restricted, err := getTargetVisibility(e, l, definition)
+		visibility, restricted, err := getTargetVisibility(l, definition, getTargetDefinitionFromTargetValue(e))
 		if err != nil {
 			if !errors.Is(err, evaluation.ErrMissingDependency) {
 				return nil, fmt.Errorf("failed to obtain visibility of target %#v: %w", l.String(), err)
@@ -1459,7 +1459,7 @@ func (c *baseComputer[TReference, TMetadata]) forEachQueryRuleTargetAttr(ctx con
 // it. For targets that don't have a visibility (i.e., package groups),
 // nil is returned.
 func (*baseComputer[TReference, TMetadata]) getQueryVisibilityAttr(ctx context.Context, e TargetValueGetter[TReference], valueReaders *model_starlark.ValueReaders[TReference], targetLabel label.CanonicalLabel, definition model_core.Message[model_starlark_pb.Target_DefinitionView, TReference]) (*queryAttr[TReference], error) {
-	visibility, hasVisibility, err := getTargetVisibility(e, targetLabel, definition)
+	visibility, hasVisibility, err := getTargetVisibility(targetLabel, definition, getTargetDefinitionFromTargetValue(e))
 	if err != nil || !hasVisibility {
 		return nil, err
 	}
