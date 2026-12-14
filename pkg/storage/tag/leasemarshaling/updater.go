@@ -25,13 +25,14 @@ func NewUpdater[TNamespace, TLease any](base tag.Updater[TNamespace, TLease], ma
 	}
 }
 
-func (u *updater[TNamespace, TLease]) UpdateTag(ctx context.Context, namespace TNamespace, key tag.Key, value tag.SignedValue, lease []byte) error {
+func (u *updater[TNamespace, TLease]) UpdateTag(ctx context.Context, namespace TNamespace, key tag.Key, value tag.SignedValue, lease []byte) (tag.SignedValue, bool, error) {
 	var unmarshaledLease TLease
 	if len(lease) > 0 {
 		var err error
 		unmarshaledLease, err = u.marshaler.UnmarshalLease(lease)
 		if err != nil {
-			return util.StatusWrap(err, "Invalid lease")
+			var badSignedValue tag.SignedValue
+			return badSignedValue, false, util.StatusWrap(err, "Invalid lease")
 		}
 	}
 	return u.base.UpdateTag(ctx, namespace, key, value, unmarshaledLease)

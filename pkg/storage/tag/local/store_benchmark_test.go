@@ -102,7 +102,7 @@ func BenchmarkStoreUpdateTag(b *testing.B) {
 					b.StartTimer()
 					for j := 0; j < benchmarkTagsCount && i < b.N; j, i = j+1, i+1 {
 						t := &tags[j]
-						if err := store.UpdateTag(ctx, namespace, t.key, t.signedValue, lease); err != nil {
+						if _, _, err := store.UpdateTag(ctx, namespace, t.key, t.signedValue, lease); err != nil {
 							b.Fatal(err)
 						}
 					}
@@ -115,14 +115,14 @@ func BenchmarkStoreUpdateTag(b *testing.B) {
 				leaseTime := now.Add(-time.Minute)
 				for i := range tags {
 					t := &tags[i]
-					require.NoError(b, store.UpdateTag(ctx, namespace, t.key, t.signedValue, object_flatbacked.NewLeaseFromTime(leaseTime)))
+					require.NoError(b, updateTagError(store.UpdateTag(ctx, namespace, t.key, t.signedValue, object_flatbacked.NewLeaseFromTime(leaseTime))))
 				}
 				b.ReportAllocs()
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
 					t := &tags[i%benchmarkTagsCount]
 					lease := object_flatbacked.NewLeaseFromTime(leaseTime.Add(time.Duration(i/benchmarkTagsCount+1) * time.Microsecond))
-					if err := store.UpdateTag(ctx, namespace, t.key, t.signedValue, lease); err != nil {
+					if _, _, err := store.UpdateTag(ctx, namespace, t.key, t.signedValue, lease); err != nil {
 						b.Fatal(err)
 					}
 				}
@@ -134,7 +134,7 @@ func BenchmarkStoreUpdateTag(b *testing.B) {
 				lease := object_flatbacked.NewLeaseFromTime(now.Add(-time.Minute))
 				for i := range newerTags {
 					t := &newerTags[i]
-					require.NoError(b, store.UpdateTag(ctx, namespace, t.key, t.signedValue, lease))
+					require.NoError(b, updateTagError(store.UpdateTag(ctx, namespace, t.key, t.signedValue, lease)))
 				}
 				// Values with an older timestamp for the same
 				// keys, signed by the same key.
@@ -147,7 +147,7 @@ func BenchmarkStoreUpdateTag(b *testing.B) {
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
 					t := &olderTags[i%benchmarkTagsCount]
-					if err := store.UpdateTag(ctx, namespace, t.key, t.signedValue, lease); err != nil {
+					if _, _, err := store.UpdateTag(ctx, namespace, t.key, t.signedValue, lease); err != nil {
 						b.Fatal(err)
 					}
 				}

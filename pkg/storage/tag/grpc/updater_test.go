@@ -2,6 +2,7 @@ package grpc_test
 
 import (
 	"context"
+	"crypto/ed25519"
 	"testing"
 	"time"
 
@@ -15,9 +16,9 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
 
+	grpc_go "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.uber.org/mock/gomock"
@@ -90,7 +91,7 @@ func TestUpdater(t *testing.T) {
 		testutil.RequireEqualStatus(
 			t,
 			status.Error(codes.Unavailable, "Server offline"),
-			updater.UpdateTag(
+			updateTagError(updater.UpdateTag(
 				ctx,
 				object.Namespace{
 					InstanceName:    util.Must(object.NewInstanceName("hello/world")),
@@ -127,7 +128,7 @@ func TestUpdater(t *testing.T) {
 					},
 				},
 				[]byte{1, 2, 3},
-			),
+			)),
 		)
 	})
 
@@ -186,9 +187,14 @@ func TestUpdater(t *testing.T) {
 				},
 			}.Build(),
 			Lease: []byte{1, 2, 3},
-		}.Build())).Return(&emptypb.Empty{}, nil)
+		}.Build())).DoAndReturn(func(ctx context.Context, request *tag_pb.UpdateTagRequest, opts ...grpc_go.CallOption) (*tag_pb.UpdateTagResponse, error) {
+			return tag_pb.UpdateTagResponse_builder{
+				SignedValue: request.GetSignedValue(),
+				Complete:    true,
+			}.Build(), nil
+		})
 
-		require.NoError(t, updater.UpdateTag(
+		kept, complete, err := updater.UpdateTag(
 			ctx,
 			object.Namespace{
 				InstanceName:    util.Must(object.NewInstanceName("hello/world")),
@@ -225,6 +231,90 @@ func TestUpdater(t *testing.T) {
 				},
 			},
 			[]byte{1, 2, 3},
-		))
+		)
+		require.NoError(t, err)
+		require.Equal(t, object.MustNewSHA256V1LocalReference("915932ae3e36a2f395f6b033db694d1d31c128f94d08f2022d7c4b4f336bc541", 99543, 7, 40, 375665), kept.Value.Reference)
+		require.True(t, complete)
 	})
+
+	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	namespace := object.Namespace{
+		InstanceName:    util.Must(object.NewInstanceName("hello/world")),
+		ReferenceFormat: object.SHA256V1ReferenceFormat,
+	}
+	key := tag.Key{
+		SignaturePublicKey: *(*[ed25519.PublicKeySize]byte)(publicKey),
+		Hash:               [...]byte{31: 1},
+	}
+	newSignedValue := func(reference object.LocalReference) tag.SignedValue {
+		return util.Must((&tag.Value{
+			Reference: reference,
+			Timestamp: time.Unix(1762286373, 0).UTC(),
+		}).Sign(privateKey, key.Hash))
+	}
+	providedValue := newSignedValue(object.MustNewSHA256V1LocalReference("915932ae3e36a2f395f6b033db694d1d31c128f94d08f2022d7c4b4f336bc541", 99543, 7, 40, 375665))
+	otherValue := newSignedValue(object.MustNewSHA256V1LocalReference("751a1112a7b03c95426671e68dc78338244bd2bd911abe8bcd60f863b1fbe2c0", 99543, 7, 40, 375665))
+	updateTag := func(value tag.SignedValue, response *tag_pb.UpdateTagResponse) (tag.SignedValue, bool, error) {
+		client.EXPECT().UpdateTag(ctx, gomock.Any()).Return(response, nil)
+		return updater.UpdateTag(ctx, namespace, key, value, []byte{1, 2, 3})
+	}
+
+	t.Run("KeptProvidedValue", func(t *testing.T) {
+		// The signature of the provided value has already been
+		// verified by the caller. There is no need to do this
+		// again if the server kept it. Use an invalid signature
+		// to detect this.
+		value := providedValue
+		value.Signature[0] ^= 1
+		kept, complete, err := updateTag(value, tag_pb.UpdateTagResponse_builder{
+			SignedValue: value.ToProto(),
+			Complete:    true,
+		}.Build())
+		require.NoError(t, err)
+		require.Equal(t, value, kept)
+		require.True(t, complete)
+	})
+
+	t.Run("KeptOtherValue", func(t *testing.T) {
+		kept, complete, err := updateTag(providedValue, tag_pb.UpdateTagResponse_builder{
+			SignedValue: otherValue.ToProto(),
+		}.Build())
+		require.NoError(t, err)
+		require.Equal(t, otherValue, kept)
+		require.False(t, complete)
+	})
+
+	t.Run("InvalidSignature", func(t *testing.T) {
+		// If either the value or the signature differs from the
+		// one that was provided, the signature should be
+		// verified.
+		for _, signedValue := range []tag.SignedValue{
+			{Value: otherValue.Value, Signature: providedValue.Signature},
+			{Value: providedValue.Value, Signature: otherValue.Signature},
+		} {
+			testutil.RequireEqualStatus(
+				t,
+				status.Error(codes.Internal, "Received invalid signed value from server: Invalid signature"),
+				updateTagError(updateTag(providedValue, tag_pb.UpdateTagResponse_builder{
+					SignedValue: signedValue.ToProto(),
+				}.Build())),
+			)
+		}
+	})
+
+	t.Run("NoSignedValue", func(t *testing.T) {
+		// Servers must report which value they kept.
+		testutil.RequireEqualStatus(
+			t,
+			status.Error(codes.Internal, "Received invalid signed value from server: No signed value provided"),
+			updateTagError(updateTag(providedValue, &tag_pb.UpdateTagResponse{})),
+		)
+	})
+}
+
+// updateTagError discards the value that is returned by
+// tag.Updater.UpdateTag(), only returning the error.
+func updateTagError(kept tag.SignedValue, complete bool, err error) error {
+	return err
 }

@@ -26,20 +26,40 @@ func NewUpdater[TNamespace, TLeaseA, TLeaseB any](replicaA tag.Updater[TNamespac
 	}
 }
 
-func (u *updater[TNamespace, TLeaseA, TLeaseB]) UpdateTag(ctx context.Context, namespace TNamespace, key tag.Key, value tag.SignedValue, lease mirrored.Lease[TLeaseA, TLeaseB]) error {
+func (u *updater[TNamespace, TLeaseA, TLeaseB]) UpdateTag(ctx context.Context, namespace TNamespace, key tag.Key, value tag.SignedValue, lease mirrored.Lease[TLeaseA, TLeaseB]) (tag.SignedValue, bool, error) {
 	// Forward the request to both replicas in parallel.
+	var keptA, keptB tag.SignedValue
+	var completeA, completeB bool
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.Go(func() error {
-		if err := u.replicaA.UpdateTag(groupCtx, namespace, key, value, lease.LeaseA); err != nil {
+		var err error
+		keptA, completeA, err = u.replicaA.UpdateTag(groupCtx, namespace, key, value, lease.LeaseA)
+		if err != nil {
 			return util.StatusWrap(err, "Replica A")
 		}
 		return nil
 	})
 	group.Go(func() error {
-		if err := u.replicaB.UpdateTag(groupCtx, namespace, key, value, lease.LeaseB); err != nil {
+		var err error
+		keptB, completeB, err = u.replicaB.UpdateTag(groupCtx, namespace, key, value, lease.LeaseB)
+		if err != nil {
 			return util.StatusWrap(err, "Replica B")
 		}
 		return nil
 	})
-	return group.Wait()
+	if err := group.Wait(); err != nil {
+		var badSignedValue tag.SignedValue
+		return badSignedValue, false, err
+	}
+
+	// Combine the results of both replicas. If the replicas kept
+	// different values, return the preferred one. The replicas are
+	// not repaired here. That is done when resolving the tag.
+	if keptA.Equal(keptB) {
+		return keptA, completeA && completeB, nil
+	}
+	if isPreferred(&keptA, &keptB) {
+		return keptA, completeA, nil
+	}
+	return keptB, completeB, nil
 }
