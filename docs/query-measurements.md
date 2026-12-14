@@ -1,6 +1,6 @@
 # The cost of `bazel query` in Bonanza, measured on bb-storage
 
-Input for the design of parallel query evaluation (Fable). All numbers
+Input for the design of parallel query evaluation. All numbers
 were taken on 2026-12-12 on the demo cluster, querying and building
 bb-storage.
 
