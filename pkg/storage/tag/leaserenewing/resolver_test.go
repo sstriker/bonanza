@@ -138,13 +138,58 @@ func TestResolver(t *testing.T) {
 				expectLeaf2(object.UploadObjectComplete[any]{Lease: "Leaf 2 lease"}),
 				expectUpdateLeases(middleContents, []any{nil, "Leaf 2 lease"}, "Middle lease"),
 				expectUpdateLeases(root1Contents, []any{"Middle lease"}, "Root 1 lease"),
-				tagStore.EXPECT().UpdateTag(gomock.Any(), namespace, key1, signedValue1, "Root 1 lease"),
+				tagStore.EXPECT().UpdateTag(gomock.Any(), namespace, key1, signedValue1, "Root 1 lease").
+					Return(signedValue1, true, nil),
 			)
 
 			actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key1, nil)
 			require.NoError(t, err)
 			require.True(t, complete)
 			require.Equal(t, signedValue1, actualSignedValue)
+		})
+
+		t.Run("RenewedCloseToCutoff", func(t *testing.T) {
+			// The lease that is obtained may be valid, but be
+			// low enough that the store wants it to be renewed
+			// once more. As all objects are present, the tag
+			// should be reported as being complete.
+			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, false, nil)
+			gomock.InOrder(
+				expectRootIncomplete(root1Contents),
+				expectMiddleIncomplete(),
+				expectLeaf2(object.UploadObjectComplete[any]{Lease: "Leaf 2 lease"}),
+				expectUpdateLeases(middleContents, []any{nil, "Leaf 2 lease"}, "Middle lease"),
+				expectUpdateLeases(root1Contents, []any{"Middle lease"}, "Root 1 lease"),
+				tagStore.EXPECT().UpdateTag(gomock.Any(), namespace, key1, signedValue1, "Root 1 lease").
+					Return(signedValue1, false, nil),
+			)
+
+			actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key1, nil)
+			require.NoError(t, err)
+			require.True(t, complete)
+			require.Equal(t, signedValue1, actualSignedValue)
+		})
+
+		t.Run("ConcurrentUpdate", func(t *testing.T) {
+			// If the tag is updated while its leases are
+			// being renewed, the store may keep the other
+			// value. The value that the store kept should
+			// be returned.
+			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, false, nil)
+			gomock.InOrder(
+				expectRootIncomplete(root1Contents),
+				expectMiddleIncomplete(),
+				expectLeaf2(object.UploadObjectComplete[any]{Lease: "Leaf 2 lease"}),
+				expectUpdateLeases(middleContents, []any{nil, "Leaf 2 lease"}, "Middle lease"),
+				expectUpdateLeases(root1Contents, []any{"Middle lease"}, "Root 1 lease"),
+				tagStore.EXPECT().UpdateTag(gomock.Any(), namespace, key1, signedValue1, "Root 1 lease").
+					Return(signedValue2, false, nil),
+			)
+
+			actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key1, nil)
+			require.NoError(t, err)
+			require.False(t, complete)
+			require.Equal(t, signedValue2, actualSignedValue)
 		})
 
 		t.Run("ObjectMissing", func(t *testing.T) {
@@ -211,7 +256,8 @@ func TestResolver(t *testing.T) {
 			updateMiddle := expectUpdateLeases(middleContents, []any{nil, "Leaf 2 lease"}, "Middle lease").After(checkLeaf2)
 			gomock.InOrder(
 				expectUpdateLeases(root1Contents, []any{"Middle lease"}, "Root 1 lease").After(updateMiddle),
-				tagStore.EXPECT().UpdateTag(gomock.Any(), namespace, key1, signedValue1, "Root 1 lease"),
+				tagStore.EXPECT().UpdateTag(gomock.Any(), namespace, key1, signedValue1, "Root 1 lease").
+					Return(signedValue1, true, nil),
 			)
 
 			checkRoot2 := objectUploader.EXPECT().
@@ -230,7 +276,8 @@ func TestResolver(t *testing.T) {
 			root2Leases[leaf3Index] = "Leaf 3 lease"
 			gomock.InOrder(
 				expectUpdateLeases(root2Contents, root2Leases, "Root 2 lease").After(updateMiddle).After(checkLeaf3),
-				tagStore.EXPECT().UpdateTag(gomock.Any(), namespace, key2, signedValue2, "Root 2 lease"),
+				tagStore.EXPECT().UpdateTag(gomock.Any(), namespace, key2, signedValue2, "Root 2 lease").
+					Return(signedValue2, true, nil),
 			)
 
 			var wg sync.WaitGroup

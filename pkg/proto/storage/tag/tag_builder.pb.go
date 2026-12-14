@@ -967,3 +967,116 @@ func NewUpdateTagRequestBuilderFromProto(m *UpdateTagRequest) *UpdateTagRequestB
 	}
 	return b
 }
+
+// UpdateTagResponseBuilder constructs message bonanza.storage.tag.UpdateTagResponse.
+type UpdateTagResponseBuilder struct {
+	f1    protorecord.Built[SignedValueView]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*UpdateTagResponseBuilder)(nil)
+
+// SetSignedValue sets field signed_value. Providing an unset value clears the field.
+func (b *UpdateTagResponseBuilder) SetSignedValue(value protorecord.Built[SignedValueView]) *UpdateTagResponseBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetComplete sets field complete.
+func (b *UpdateTagResponseBuilder) SetComplete(value bool) *UpdateTagResponseBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x8
+	} else {
+		b.state &^= 0x8
+	}
+	return b
+}
+
+// HasSignedValue returns whether field signed_value is set.
+func (b *UpdateTagResponseBuilder) HasSignedValue() bool {
+	return b.f1.IsSet()
+}
+
+// GetComplete returns the value of field complete.
+func (b *UpdateTagResponseBuilder) GetComplete() bool {
+	return (b.state&0x8 != 0)
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *UpdateTagResponseBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	if b.state&0x8 != 0 {
+		mask |= 0x8
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x8 != 0)))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *UpdateTagResponseBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if b.state&0x8 != 0 {
+		mask |= 0x8
+		sizes[n] = protorecord.SizeBool((b.state&0x8 != 0))
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x8 != 0))
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *UpdateTagResponseBuilder) Build() protorecord.Built[UpdateTagResponseView] {
+	if b == nil {
+		return protorecord.Built[UpdateTagResponseView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[UpdateTagResponseView](b)
+}
+
+// NewUpdateTagResponseBuilderFromProto converts a regular message to a builder. If
+// the message is nil, nil is returned.
+func NewUpdateTagResponseBuilderFromProto(m *UpdateTagResponse) *UpdateTagResponseBuilder {
+	if m == nil {
+		return nil
+	}
+	b := &UpdateTagResponseBuilder{}
+	if value := m.GetSignedValue(); value != nil {
+		b.SetSignedValue(NewSignedValueBuilderFromProto(value).Build())
+	}
+	b.SetComplete(m.GetComplete())
+	return b
+}
