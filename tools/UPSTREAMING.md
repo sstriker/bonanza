@@ -244,7 +244,6 @@ No re-description, just the links:
 - [#86](https://github.com/bonanzabuild/bonanza/pull/86): patch to bazel_lib's `write_source_file()`.
 - [#87](https://github.com/bonanzabuild/bonanza/pull/87): narrow what repository rules depend on from the repo platform.
 - [#89](https://github.com/bonanzabuild/bonanza/pull/89), [#91](https://github.com/bonanzabuild/bonanza/pull/91), [#93](https://github.com/bonanzabuild/bonanza/pull/93): credentials stack (drafts).
-- [#100](https://github.com/bonanzabuild/bonanza/pull/100): `target_compatible_with` on `alias()`. It now only enforces it inside `VisibleTarget`.
 - [#102](https://github.com/bonanzabuild/bonanza/pull/102): `package()` after targets.
 
 ## 3. Features not yet in review
@@ -287,8 +286,8 @@ No re-description, just the links:
 - **Design:** [`sstriker/20261212-query-design`](https://github.com/sstriker/bonanza/tree/sstriker/20261212-query-design)
   (`docs/query-design.md`, `docs/query-keep-going.md`), based on
   [measurements](https://github.com/sstriker/bonanza/blob/sstriker/20261212-query-measurements/docs/query-measurements.md)
-  on bb-storage. The fixes that measuring turned up are already upstream or
-  in review (#99, #100, #102).
+  on bb-storage. The fixes that measuring turned up are already upstream
+  (#99, #100) or in review (#102).
 - **Problem.**
   - Repeating a query costs one resolve, but a new or edited query costs two
     keys per target reached (`Target` and `TargetDirectDependencies`):
@@ -343,6 +342,29 @@ meant to be largely independent of how nesting is chosen: deep entries don't
 depend on the nesting rule, and the never-nest list would be a global rule that
 a weights file shapes nesting between, not across. We'll follow Ed's direction
 there and not propose Perf 4–6 until that settles.
+
+**Beyond bb-storage.** The cluster numbers below are from one Go project. To
+check that the directions hold for larger C++ builds, we translated real Bazel
+Skyframe graphs into Bonanza's key graph and replayed 16 consecutive upstream
+commits of each project
+([Envoy and LLVM results](https://github.com/sstriker/bonanza/blob/claude/refgraph-envoy-llvm/docs/refgraph-envoy-llvm.md);
+the translation was first validated against a recording of a real bb-storage
+build, [gate](https://github.com/sstriker/bonanza/blob/claude/refgraph-tools/docs/refgraph-gate.md)):
+
+| | bb-storage (recorded) | Envoy `envoy-static` | LLVM `clang` |
+|---|---|---|---|
+| keys / edges | 201k / 810k | 436k / 2.48M | 166k / 689k |
+| longest chain | 252 | 382 | 213 |
+
+The never-nest set of Perf 5 was chosen on seven such graphs (two recorded Go
+builds, five translated). On the real edit mix it leaves 4.9% of today's
+lookups
+([recommendation](https://github.com/sstriker/bonanza/blob/claude/refgraph-tools/docs/frontier-set-recommendation.md)).
+On Envoy, the model predicts a no-op visits 904 keys and a one-commit source
+edit 25–32k, and that edit cost grows with the number of actions in the build
+rather than with the size of the edit. These are model results on translated
+graphs, not cluster runs; the translation undercounts the no-op floor by about
+20–25%.
 
 **Setup for all numbers:** bb-storage `//cmd/bb_storage` on a fresh demo
 cluster (4 cores, one storage replica, four shards), with a cold build, then
