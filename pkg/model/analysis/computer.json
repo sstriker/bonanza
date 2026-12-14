@@ -4,7 +4,6 @@
          "dependsOn": [
             "BuildSpecification"
          ],
-         "isLookup": true,
          "objectType": {
             "type": "*ActionEncoders[TReference, TMetadata]"
          }
@@ -20,7 +19,6 @@
          "dependsOn": [
             "BuildSpecification"
          ],
-         "isLookup": true,
          "objectType": {
             "type": "*Encoders[TReference, TMetadata]"
          }
@@ -32,7 +30,6 @@
             "FileCreationParameters"
          ],
          "hasProgress": true,
-         "isLookup": false,
          "keyContainsReferences": true
       },
       "AspectChain": {
@@ -62,8 +59,7 @@
       "BuiltinsModuleNames": {
          "dependsOn": [
             "BuildSpecification"
-         ],
-         "isLookup": true
+         ]
       },
       "CanonicalRepoName": {
          "dependsOn": [
@@ -203,7 +199,6 @@
          "dependsOn": [
             "BuildSpecification"
          ],
-         "isLookup": true,
          "objectType": {
             "type": "*DirectoryReaders[TReference]"
          }
@@ -212,7 +207,6 @@
          "dependsOn": [
             "BuildSpecification"
          ],
-         "isLookup": true,
          "objectType": {
             "imports": {
                "model_filesystem": "bonanza.build/pkg/model/filesystem"
@@ -253,7 +247,6 @@
          "dependsOn": [
             "FileCreationParameters"
          ],
-         "isLookup": true,
          "objectType": {
             "imports": {
                "model_filesystem": "bonanza.build/pkg/model/filesystem"
@@ -266,7 +259,6 @@
          "dependsOn": [
             "BuildSpecification"
          ],
-         "isLookup": true,
          "objectType": {
             "imports": {
                "model_filesystem": "bonanza.build/pkg/model/filesystem"
@@ -335,8 +327,7 @@
             "FileCreationParameters",
             "RegisteredFetchPlatform"
          ],
-         "hasProgress": true,
-         "isLookup": false
+         "hasProgress": true
       },
       "LabelAttrAspects": {
          "dependsOn": [
@@ -422,8 +413,7 @@
       "ModuleRegistryUrls": {
          "dependsOn": [
             "BuildSpecification"
-         ],
-         "isLookup": true
+         ]
       },
       "ModuleRepoMapping": {
          "dependsOn": [
@@ -448,14 +438,12 @@
       "ModuleWithLocalOverrideRootDirectory": {
          "dependsOn": [
             "BuildSpecification"
-         ],
-         "isLookup": true
+         ]
       },
       "ModulesWithLocalOverrides": {
          "dependsOn": [
             "BuildSpecification"
-         ],
-         "isLookup": true
+         ]
       },
       "ModulesWithMultipleVersions": {
          "dependsOn": [
@@ -571,7 +559,6 @@
             "ActionEncoders"
          ],
          "hasProgress": true,
-         "isLookup": false,
          "keyContainsReferences": true
       },
       "RegisteredExecutionPlatforms": {
@@ -590,20 +577,17 @@
       "RegisteredFetchPlatform": {
          "dependsOn": [
             "BuildSpecification"
-         ],
-         "isLookup": true
+         ]
       },
       "RegisteredRepoPlatform": {
          "dependsOn": [
             "BuildSpecification"
-         ],
-         "isLookup": true
+         ]
       },
       "RegisteredRepoPlatformOperatingSystem": {
          "dependsOn": [
             "RegisteredRepoPlatform"
-         ],
-         "isLookup": true
+         ]
       },
       "RegisteredToolchains": {
          "dependsOn": [
@@ -641,16 +625,14 @@
          "dependsOn": [
             "ActionEncoders",
             "RepoEnvironmentVariables"
-         ],
-         "isLookup": true
+         ]
       },
       "RepoEnvironmentVariables": {
          "dependsOn": [
             "ActionEncoders",
             "BuildSpecification",
             "RegisteredRepoPlatform"
-         ],
-         "isLookup": true
+         ]
       },
       "RepoPlatformHostPath": {
          "dependsOn": [
@@ -666,8 +648,7 @@
       "RepoStrategy": {
          "dependsOn": [
             "BuildSpecification"
-         ],
-         "isLookup": true
+         ]
       },
       "ResolvedToolchains": {
          "dependsOn": [
@@ -683,8 +664,7 @@
       "RootModule": {
          "dependsOn": [
             "BuildSpecification"
-         ],
-         "isLookup": true
+         ]
       },
       "RuleImplementationWrappers": {
          "dependsOn": [
@@ -695,8 +675,7 @@
       "RuleImplementationWrappersIdentifiers": {
          "dependsOn": [
             "BuildSpecification"
-         ],
-         "isLookup": true
+         ]
       },
       "RuleUsageIncomingEdgeTransition": {
          "dependsOn": [
@@ -783,7 +762,6 @@
          "dependsOn": [
             "BuildSpecification"
          ],
-         "isLookup": true,
          "objectType": {
             "referenceConstraint": "object.BasicReference",
             "type": "*StarlarkValueEncoders[TReference]"
