@@ -246,7 +246,6 @@ No re-description, just the links:
 - [#89](https://github.com/bonanzabuild/bonanza/pull/89), [#91](https://github.com/bonanzabuild/bonanza/pull/91), [#93](https://github.com/bonanzabuild/bonanza/pull/93): credentials stack (drafts).
 - [#100](https://github.com/bonanzabuild/bonanza/pull/100): `target_compatible_with` on `alias()`. It now only enforces it inside `VisibleTarget`.
 - [#102](https://github.com/bonanzabuild/bonanza/pull/102): `package()` after targets.
-- [#104](https://github.com/bonanzabuild/bonanza/pull/104): render `visibility` in `query --output=build` (follow-up to #99).
 
 ## 3. Features not yet in review
 
