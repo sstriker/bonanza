@@ -1,10 +1,10 @@
 # Fan-out: evaluating one build on several builders
 
-2026-12-11. Design and analysis only. No cluster, build or Bazel was run. What was run: code reading, `go tool pprof` on existing profiles, and four single-core Python models on the recorded bb-storage graph (`/home/user/bench92/fanout/`, outputs next to the scripts).
+2026-12-11. Design and analysis only. No cluster, build or Bazel was run. What was run: code reading, `go tool pprof` on existing profiles, and four single-core Python models on the recorded bb-storage graph (local scripts, not on this branch).
 
-- Code references are to `/home/user/bench92/p92` at 001bb7c0 (#92 plus the local lease fix). `rc.go` is short for `pkg/model/evaluation/recursive_computer.go`.
+- Code references are to a local tree at 001bb7c0 (#92 plus the local lease fix). `rc.go` is short for `pkg/model/evaluation/recursive_computer.go`.
 - Graph: `graphs/bbs2/edit2.full.txt`, bb-storage `//cmd/bb_storage`, 201,214 keys, 810,245 edges. Profiles: `readcost/prof-p92fix`.
-- Each claim is marked **C** (confirmed: code reference or measurement with file), **P** (plausible: follows from what I read, not measured) or **E** (estimated, including every model result).
+- Each claim is marked **C** (confirmed: code reference or measurement with file), **P** (plausible: follows from what we read, not measured) or **E** (estimated, including every model result).
 - The models use unit cost per key, single-threaded tasks, instant storage and no scheduling latency. They give direction, not predictions.
 - Target scale: 10^7 to 10^8 keys per build, against 2 × 10^5 today.
 
@@ -111,7 +111,7 @@ Identity holds today, but the hit path gives the parent no memory relief, becaus
 
 1. **Unit types are never nested and never settled through.** The parent's entries then depend on a unit only through key and value, like an overridden key.
    - The prototype switch covers one of three places. `hoistDependency` checks it (`rc.go:1352-1355`). `computeSettledDependencies` still replaces a unit that orders after the key by its settled dependencies (`:1228-1241`), and `nestDependency` nests a hoisted dependency of a nested key without the check (`:1372-1374`). (C.)
-   - This is F6 §4.5 with a larger type set. It changes the layout of stored graphlets, so the set is global and belongs in `ActionTagKeyData` (`design-session-notes.md` §2).
+   - This is F6 §4.5 with a larger type set. It changes the layout of stored graphlets, so the set is global and belongs in `ActionTagKeyData`: builders or workspaces that used different sets would not find each other's entries.
 2. **Whole-input entry for unit keys.** An F6 deep entry (scope `DEEP`) whose stop set is the overridden keys: tag key = action tag key, evaluation key, hash of the overridden keys' `DependenciesHashRecord` references. Value: a reference to the key's graphlet lookup result, plus F6's coverage references (§8).
    - Sound for any key: every path from a key to an input crosses the overridden keys (F6 §4.9 with the coarsest cut). (P.)
    - No initial entry is needed, so it is one resolve with no dependencies to evaluate first.
@@ -164,7 +164,7 @@ Cost of a re-run: one resolve per unit dependency that is now done, and lookups 
 
 ### 4.5 Collapsed mode: no fan-out penalty for small builds (added after review)
 
-Question from the user: does the design collapse coordinator and evaluator when the graph is small? As written above, it does not: the client's action goes to a coordinator on its own queue, and the routing rule spreads unit keys over evaluators by hash, whatever the size. Two kinds of cost need separating.
+Question: does the design collapse coordinator and evaluator when the graph is small? As written above, it does not: the client's action goes to a coordinator on its own queue, and the routing rule spreads unit keys over evaluators by hash, whatever the size. Two kinds of cost need separating.
 
 **Scheduling costs can be collapsed.** These are the coordinator hop, yield and re-run (2.0 runs per task in the model), batching, and duplication between evaluators (1.03–1.13 times at 4 slots). Scheduling never changes a stored entry or a tag key (§5.3), so the builder may decide per build, at run time:
 
@@ -209,7 +209,7 @@ Consequences:
 - Start from the F6 frontier: `ConfiguredTarget`, `TargetActionResult`, `Package`, `CompiledBzlFile`, the repo tier and the source tier.
 - Add `TargetCompletion`. `BuildResult` depends on one per requested target; for `//...` with 10^6 targets the root task would otherwise hold all of their private keys.
 - Candidates that the model says matter: `Target`, `TargetProvider`, `HttpFileContents`, `ModuleDotBazelContents`, `QueryExpansion`, `PackageTargets`, `CompiledBzlFileGlobal`, `CanonicalRepoName`. With them duplicate work at 64 slots falls from 4.65 to 1.94 times (E).
-- A unit type costs one tag per key and input state, and it changes graphlet layout. F6 found that `Target` as a frontier helps `BUILD` edits and hurts source edits (f6-design §4.6). **The set must be chosen once, for the read path and fan-out together**, on the corpus (`design-session-notes.md` §2).
+- A unit type costs one tag per key and input state, and it changes graphlet layout. F6 found that `Target` as a frontier helps `BUILD` edits and hurts source edits (f6-design §4.6). **The set must be chosen once, for the read path and fan-out together**, on the corpus: one global set that minimises the cost summed over the corpus, because workspaces that used different sets would share no entry, not even for common dependencies.
 - Fetches and build actions already go through the scheduler and are deduplicated in flight (`pkg/remoteexecution/remote_client.go:58-74`, C). What duplicates is analysis CPU in builders, not actions.
 
 ### 5.3 What is dynamic, and on which signal
@@ -224,7 +224,7 @@ None of this changes a stored entry or a tag key.
 | number of buckets, splitting a bucket | keys in flight and age of the oldest queued batch per bucket; number of evaluators | coordinator |
 | batch size | a cap in keys, lowered when an evaluator reports that it stopped admitting | coordinator |
 
-**No estimate of subgraph size is used.** A size is not known before evaluation, and the policy that needs one ("evaluate inline while it fits, delegate when it does not") is the worst one in the model: every task computes the shared lower part of the graph itself, and work grows from 2.5 to 50 times as slots are added (E). A size hint stored in the initial entry would be possible, as advice. I do not recommend it.
+**No estimate of subgraph size is used.** A size is not known before evaluation, and the policy that needs one ("evaluate inline while it fits, delegate when it does not") is the worst one in the model: every task computes the shared lower part of the graph itself, and work grows from 2.5 to 50 times as slots are added (E). A size hint stored in the initial entry would be possible, as advice. We do not recommend it.
 
 ## 6. Duplicate work, routing and loss (question 5)
 
@@ -234,7 +234,7 @@ None of this changes a stored entry or a tag key.
 2. **Across evaluators, within a build:** the coordinator's table. A unit key is in flight at most once (P).
 3. **Across coordinators with the same builder client key:** the scheduler's in-flight deduplication, for batches with identical content, in practice single-key actions (C for the mechanism).
 
-Not covered: keys that are not units and are reached from several batches at the same time. That is the remaining 1.03–2.0 times in the model. If the corpus shows it stays high with an acceptable unit set, the next step is a key-level claim ("I am computing K") held by the coordinator. I would not start there: it is a call per computed key.
+Not covered: keys that are not units and are reached from several batches at the same time. That is the remaining 1.03–2.0 times in the model. If the corpus shows it stays high with an acceptable unit set, the next step is a key-level claim ("I am computing K") held by the coordinator. We would not start there: it is a call per computed key.
 
 ### 6.2 Routing
 
@@ -347,9 +347,9 @@ Stage 2's `.pr` changes are the ones to review first: they decide what is stored
 
 ## 12. Unlike Bazel
 
-`bazel.build` is not reachable from this session. The quotes are from the documentation sources in the Bazel repository at tag 9.3.3 (`site/en/…`, read from raw.githubusercontent.com).
+`bazel.build` was not reachable. The quotes are from the documentation sources in the Bazel repository at tag 9.3.3 (`site/en/…`, read from raw.githubusercontent.com).
 
-- **Unlike Bazel, loading and analysis are spread over several machines.** Bazel evaluates Skyframe inside one server: "The Bazel system is implemented as a long-lived server process", which caches "BUILD files, dependency graphs, and other metadata from one build to the next" (`run/client-server.md`). Remote execution distributes actions: it "allows you to distribute build and test actions across multiple machines" (`remote/rbe.md`). The documentation I read describes no distributed analysis.
+- **Unlike Bazel, loading and analysis are spread over several machines.** Bazel evaluates Skyframe inside one server: "The Bazel system is implemented as a long-lived server process", which caches "BUILD files, dependency graphs, and other metadata from one build to the next" (`run/client-server.md`). Remote execution distributes actions: it "allows you to distribute build and test actions across multiple machines" (`remote/rbe.md`). The documentation we read describes no distributed analysis.
 - **Unlike Bazel, a missing dependency can end the whole task.** In Skyframe, when a requested node is not available, "the dependent node is evaluated, and then the original node builder is invoked again" (`reference/skyframe.md`). Here that holds inside an evaluator; across evaluators the task ends and is run again later, possibly elsewhere. Results are the same. Timing and the progress display differ.
 - **Unlike Bazel, memory is bounded by dropping state that the cache can give back.** Bazel's documented options trade incremental speed for memory: "You can make Bazel use less memory, at the cost of slower incremental builds", with `--discard_analysis_cache`, `--nokeep_state_after_build` and `--notrack_incremental_state`; Skyfocus keeps "only … state needed to correctly incrementally rebuild changes to" a declared working set (`advanced/performance/memory.md`). Here nothing is declared: an evicted key is a cache hit later.
 - **Unlike Bazel, there is no graph of the build in one place.** After fan-out no process holds all keys, and outcomes stop at unit keys (§3.2 item 4). Tools that browse a build follow entries from unit to unit.
@@ -372,7 +372,7 @@ Risks:
 
 Open questions for the maintainer:
 
-1. **May the existence of an entry depend on scheduling?** Whole-input entries could be written only for the requested keys of an action (F6's rule as it stands), which under fan-out means "for keys that happened to be delegated". Content and tag key are intrinsic either way. I recommend writing them for every unit key, so that what is stored does not depend on scheduling at all, at one tag per unit key and input state.
+1. **May the existence of an entry depend on scheduling?** Whole-input entries could be written only for the requested keys of an action (F6's rule as it stands), which under fan-out means "for keys that happened to be delegated". Content and tag key are intrinsic either way. We recommend writing them for every unit key, so that what is stored does not depend on scheduling at all, at one tag per unit key and input state.
 2. **Which types are units?** One global set for never-nest, deep entries and fan-out, or a never-nest set that is larger than the deep-entry set?
 3. **Where does the wait live?** A coordinator role of the builder (recommended: the scheduler stays generic), suspended tasks in the scheduler, or the client driving batches itself.
 4. **Whose identity do batches carry?** The builder's execution client key exists (`bonanza_builder.jsonnet:36-50`) and makes batches of different users deduplicate against each other in flight. Is that wanted, and how are the root client's invocation keys passed on for fairness?
