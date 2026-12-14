@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"log"
 	"maps"
 	"regexp"
 	"slices"
@@ -736,13 +737,18 @@ func (c *baseComputer[TReference, TMetadata]) queryDeps(ctx context.Context, e P
 	// of all targets at the same depth at once.
 	seen := newLabelSet(labels)
 	frontier := labels
-	for depth := uint32(0); len(frontier) > 0 && (maximumDepth == nil || depth < *maximumDepth); depth++ {
+	labelsWithDependencies, edges, depth := 0, 0, uint32(0) // MEASUREMENT ONLY.
+	for ; len(frontier) > 0 && (maximumDepth == nil || depth < *maximumDepth); depth++ {
 		dependencies, err := c.getQueryDirectDependencies(ctx, e, analysisReaders, frontier, includeImplicitDeps)
 		if err != nil {
 			return nil, err
 		}
 		var newFrontier []label.CanonicalLabel
 		for _, l := range frontier {
+			if len(dependencies[l]) > 0 { // MEASUREMENT ONLY.
+				labelsWithDependencies++
+				edges += len(dependencies[l])
+			}
 			for _, dependency := range dependencies[l] {
 				if _, ok := seen[dependency]; !ok {
 					seen[dependency] = struct{}{}
@@ -752,6 +758,7 @@ func (c *baseComputer[TReference, TMetadata]) queryDeps(ctx context.Context, e P
 		}
 		frontier = newFrontier
 	}
+	log.Printf("MEASUREMENT ONLY: deps search: %d labels, %d with dependencies, %d edges, %d levels, implicit deps: %t", len(seen), labelsWithDependencies, edges, depth, includeImplicitDeps)
 	return seen, nil
 }
 
