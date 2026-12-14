@@ -200,21 +200,42 @@ func (m *macro[TReference, TMetadata]) CallInternal(thread *eval.Thread, args ev
 		patcher.Discard()
 		return nil, err
 	}
-	defaultInheritableAttrs := targetRegistrar.defaultInheritableAttrs.Message
+	// Attributes other than visibility cannot be provided
+	// explicitly. These are inherited from the package's defaults
+	// by TargetRegistrar.Finalize(), as package() may still be
+	// called.
+	var explicit explicitInheritableAttrs
+	if visibilityPackageGroup.Message.IsSet() {
+		explicit.visibility = visibilityPackageGroup.Merge(patcher)
+	}
 	definition := (&model_starlark_pb.MacroInstance_DefinitionBuilder{}).
 		SetMacroIdentifier(m.Identifier.String()).
 		SetFinalizer(finalizerKind).
-		SetInheritableAttrs((&model_starlark_pb.InheritableAttrsBuilder{}).
-			SetDeprecation(defaultInheritableAttrs.GetDeprecation()).
-			SetDisabledFeatures(protorecord.NewEmbedded(defaultInheritableAttrs.GetDisabledFeatures(), noReferences)).
-			SetEnabledFeatures(protorecord.NewEmbedded(defaultInheritableAttrs.GetEnabledFeatures(), noReferences)).
-			SetPackageMetadata(protorecord.NewEmbedded(defaultInheritableAttrs.GetPackageMetadata(), noReferences)).
-			SetTestonly(defaultInheritableAttrs.GetTestonly()).
-			SetVisibility(visibilityPackageGroup.Merge(patcher)).Build())
-	definition.SetPublicAttrValues(protorecord.BuildAll(publicAttrValues))
-	return eval.None, targetRegistrar.registerMacroInstance(name, registeredMacroInstance[TMetadata]{
-		definition: model_core.NewPatchedMessage(definition.Build(), patcher),
+		SetPublicAttrValues(protorecord.BuildAll(publicAttrValues))
+	return eval.None, targetRegistrar.registerMacroInstance(name, registeredMacroInstance[TReference, TMetadata]{
+		definition: model_core.NewPatchedMessage(protorecord.Built[model_starlark_pb.MacroInstance_DefinitionView]{}, patcher),
 		finalizer:  finalizerKind,
+		buildDefinition: func(thread *eval.Thread, defaults model_core.Message[model_starlark_pb.InheritableAttrsView, TReference]) (protorecord.Built[model_starlark_pb.MacroInstance_DefinitionView], error) {
+			attrs := explicit
+			if !attrs.visibility.IsSet() {
+				// Just like rule targets, macro instances
+				// inherit the visibility from repo() or
+				// package(). This ensures that rules can be
+				// replaced by macros without affecting
+				// visibility. Macro instances are always
+				// visible to the package itself.
+				visibility, err := targetRegistrar.addPackageToVisibility(
+					thread,
+					model_core.Nested(defaults, defaults.Message.GetVisibility()),
+					currentPackage,
+				)
+				if err != nil {
+					return protorecord.Built[model_starlark_pb.MacroInstance_DefinitionView]{}, err
+				}
+				attrs.visibility = visibility.Merge(patcher)
+			}
+			return definition.SetInheritableAttrs(targetRegistrar.inheritAttrs(attrs, defaults, patcher)).Build(), nil
+		},
 	})
 }
 

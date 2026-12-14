@@ -49,13 +49,19 @@ type visibilityArgument[TReference object.BasicReference, TMetadata model_core.R
 	// getTargetVisibility computes the visibility of a target. At
 	// the top level of a BUILD file, targets for which no
 	// visibility is provided explicitly use the package's default
-	// visibility, unless defaultVisibilityOverride is set.
+	// visibility, unless defaultVisibilityOverride is set. As
+	// package() may still be called, an unset message is returned
+	// in that case. The target's targetDefinitionFunc must then use
+	// the default visibility that is provided to it.
 	getTargetVisibility(tr *TargetRegistrar[TReference, TMetadata], thread *eval.Thread, defaultVisibilityOverride *model_starlark_pb.PackageGroupBuilder) (model_core.PatchedMessage[protorecord.Built[model_starlark_pb.PackageGroupView], TMetadata], error)
 
 	// getMacroInstanceVisibility computes the visibility of a macro
 	// instance. In addition to the packages that are provided
 	// explicitly, macro instances are always visible to the
-	// location from which the macro is called.
+	// location from which the macro is called. At the top level of
+	// a BUILD file, an unset message without a patcher is returned
+	// if no visibility is provided explicitly, as the package's
+	// default visibility is inherited by TargetRegistrar.Finalize().
 	getMacroInstanceVisibility(tr *TargetRegistrar[TReference, TMetadata], thread *eval.Thread, currentPackage pg_label.CanonicalPackage) (model_core.PatchedMessage[protorecord.Built[model_starlark_pb.PackageGroupView], TMetadata], error)
 }
 
@@ -78,22 +84,17 @@ func (v topLevelVisibilityArgument[TReference, TMetadata]) getTargetVisibility(t
 		return model_core.NewSimplePatchedMessage[TMetadata](defaultVisibilityOverride.Build()), nil
 	}
 
-	// Inherit visibility from repo() or package().
-	return model_core.Patch(tr.objectManager, model_core.Nested(tr.defaultInheritableAttrs, tr.defaultInheritableAttrs.Message.GetVisibility())), nil
+	// Inherit visibility from repo() or package() once the
+	// target is taken out of the TargetRegistrar.
+	return model_core.NewSimplePatchedMessage[TMetadata](protorecord.Built[model_starlark_pb.PackageGroupView]{}), nil
 }
 
 func (v topLevelVisibilityArgument[TReference, TMetadata]) getMacroInstanceVisibility(tr *TargetRegistrar[TReference, TMetadata], thread *eval.Thread, currentPackage pg_label.CanonicalPackage) (model_core.PatchedMessage[protorecord.Built[model_starlark_pb.PackageGroupView], TMetadata], error) {
 	if len(v.labels) == 0 {
-		// No explicit visibility provided. Just like rule
-		// targets, inherit the visibility from repo() in the
-		// REPO.bazel file or package() in the BUILD.bazel file.
-		// This ensures that rules can be replaced by macros
-		// without affecting visibility.
-		return tr.addPackageToVisibility(
-			thread,
-			model_core.Nested(tr.defaultInheritableAttrs, tr.defaultInheritableAttrs.Message.GetVisibility()),
-			currentPackage,
-		)
+		// No explicit visibility provided. The visibility is
+		// inherited from repo() or package() by
+		// TargetRegistrar.Finalize().
+		return model_core.PatchedMessage[protorecord.Built[model_starlark_pb.PackageGroupView], TMetadata]{}, nil
 	}
 	group, err := NewPackageGroupFromVisibility[TMetadata](
 		tr.context,

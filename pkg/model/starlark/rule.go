@@ -149,35 +149,37 @@ func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eva
 		}
 	}
 
-	defaultInheritableAttrs := targetRegistrar.defaultInheritableAttrs.Message
-
 	var name string
 	mandatoryUnpackers = append(
 		mandatoryUnpackers,
 		"name", unpack.Bind(&name, unpack.Stringer(unpack.TargetName)),
 	)
 
-	var applicableLicenses []string
+	// Attributes that are inherited from the package's defaults
+	// if not provided explicitly.
+	var applicableLicenses *[]string
+	var deprecation *string
+	var packageMetadata *[]string
+	var testOnly *bool
+
 	var compatibleWith []string
-	deprecation := defaultInheritableAttrs.GetDeprecation()
 	var execCompatibleWith []string
-	packageMetadata := defaultInheritableAttrs.GetPackageMetadata().ToSlice()
 	var tags []string
 	var targetCompatibleWith *Select[TReference, TMetadata]
-	testOnly := defaultInheritableAttrs.GetTestonly()
 	visibility := targetRegistrar.getOmittedVisibility()
 	labelUnpackerInto := NewLabelOrStringUnpackerInto[TReference, TMetadata](currentPackage)
 	labelStringListUnpackerInto := unpack.List(unpack.Stringer(labelUnpackerInto))
+	optionalLabelStringListUnpackerInto := unpack.IfNotNone(unpack.Pointer(labelStringListUnpackerInto))
 	optionalUnpackers = append(
 		optionalUnpackers,
-		"applicable_licenses?", unpack.Bind(&applicableLicenses, unpack.IfNotNone(labelStringListUnpackerInto)),
+		"applicable_licenses?", unpack.Bind(&applicableLicenses, optionalLabelStringListUnpackerInto),
 		"compatible_with?", unpack.Bind(&compatibleWith, unpack.IfNotNone(labelStringListUnpackerInto)),
-		"deprecation?", unpack.Bind(&deprecation, unpack.IfNotNone(unpack.String)),
+		"deprecation?", unpack.Bind(&deprecation, optionalStringUnpackerInto),
 		"exec_compatible_with?", unpack.Bind(&execCompatibleWith, unpack.IfNotNone(labelStringListUnpackerInto)),
-		"package_metadata?", unpack.Bind(&packageMetadata, unpack.IfNotNone(labelStringListUnpackerInto)),
+		"package_metadata?", unpack.Bind(&packageMetadata, optionalLabelStringListUnpackerInto),
 		"tags?", unpack.Bind(&tags, unpack.IfNotNone(unpack.List(unpack.String))),
 		"target_compatible_with?", unpack.Bind(&targetCompatibleWith, unpack.IfNotNone(NewSelectUnpackerInto[TReference, TMetadata](unpack.Canonicalize(unpack.List(labelUnpackerInto))))),
-		"testonly?", unpack.Bind(&testOnly, unpack.IfNotNone(sloppyBoolUnpackerInto{})),
+		"testonly?", unpack.Bind(&testOnly, optionalSloppyBoolUnpackerInto),
 		"visibility?", unpack.Bind(&visibility, targetRegistrar.newVisibilityUnpackerInto(currentPackage)),
 	)
 
@@ -282,7 +284,7 @@ func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eva
 	}
 
 	var ruleTest *registeredTest
-	definition, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (*model_starlark_pb.Target_DefinitionBuilder, error) {
+	definition, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (targetDefinitionFunc[TReference], error) {
 		ruleTarget := &model_starlark_pb.RuleTargetBuilder{}
 		publicAttrValues := make([]protorecord.Built[model_starlark_pb.RuleTarget_PublicAttrValueView], 0, len(attrNames))
 		valueEncodingOptions := thread.Local(ValueEncodingOptionsKey).(*ValueEncodingOptions[TReference, TMetadata])
@@ -337,10 +339,11 @@ func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eva
 							if err := targetRegistrar.registerExplicitTarget(
 								targetName,
 								model_core.NewSimplePatchedMessage[TMetadata](
-									(&model_starlark_pb.Target_DefinitionBuilder{}).
-										SetPredeclaredOutputFileTarget((&model_starlark_pb.PredeclaredOutputFileTargetBuilder{}).SetOwnerTargetName(name).Build()),
+									newCompleteTargetDefinition[TReference](
+										(&model_starlark_pb.Target_DefinitionBuilder{}).
+											SetPredeclaredOutputFileTarget((&model_starlark_pb.PredeclaredOutputFileTargetBuilder{}).SetOwnerTargetName(name).Build()),
+									),
 								),
-								nil,
 							); err != nil {
 								return err
 							}
@@ -397,11 +400,13 @@ func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eva
 			ruleTarget.SetBuildSetting(buildSettingMessage.Build())
 		}
 
-		if len(applicableLicenses) > 0 {
-			if len(packageMetadata) > 0 {
+		if applicableLicenses != nil {
+			if len(*applicableLicenses) > 0 && packageMetadata != nil && len(*packageMetadata) > 0 {
 				return nil, fmt.Errorf("\"applicable_licenses\" and \"package_metadata\" cannot be specified at the same time")
 			}
-			packageMetadata = applicableLicenses
+			if len(*applicableLicenses) > 0 || packageMetadata == nil {
+				packageMetadata = applicableLicenses
+			}
 		}
 
 		if targetCompatibleWith == nil {
@@ -486,21 +491,42 @@ func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eva
 			// it different from ExecCompatibleWith
 			// and TargetWith?
 			SetExecCompatibleWith(protorecord.BuildRepeatedString(execCompatibleWith...)).
-			SetTags(protorecord.BuildRepeatedString(tags...)).
-			SetInheritableAttrs((&model_starlark_pb.InheritableAttrsBuilder{}).
-				SetDeprecation(deprecation).
-				SetDisabledFeatures(protorecord.NewEmbedded(defaultInheritableAttrs.GetDisabledFeatures(), noReferences)).
-				SetEnabledFeatures(protorecord.NewEmbedded(defaultInheritableAttrs.GetEnabledFeatures(), noReferences)).
-				SetPackageMetadata(protorecord.BuildRepeatedString(packageMetadata...)).
-				SetTestonly(testOnly).
-				SetVisibility(visibilityPackageGroup.Message).Build())
-		return (&model_starlark_pb.Target_DefinitionBuilder{}).SetRuleTarget(ruleTarget.Build()), nil
+			SetTags(protorecord.BuildRepeatedString(tags...))
+
+		// Attributes that are not provided explicitly are
+		// inherited from the package's defaults when the
+		// target is taken out of the TargetRegistrar, as
+		// package() may still be called.
+		explicit := explicitInheritableAttrs{
+			deprecation:     deprecation,
+			packageMetadata: packageMetadata,
+			testonly:        testOnly,
+			visibility:      visibilityPackageGroup.Message,
+		}
+		return func(defaults model_core.Message[model_starlark_pb.InheritableAttrsView, TReference]) *model_starlark_pb.Target_DefinitionBuilder {
+			return (&model_starlark_pb.Target_DefinitionBuilder{}).SetRuleTarget(
+				ruleTarget.
+					SetInheritableAttrs(targetRegistrar.inheritAttrs(explicit, defaults, patcher)).
+					Build(),
+			)
+		}, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return eval.None, targetRegistrar.registerExplicitTarget(name, definition, ruleTest)
+	return eval.None, targetRegistrar.registerTarget(name, registeredTarget[TReference, TMetadata]{
+		definition: definition,
+		test:       ruleTest,
+	})
 }
+
+// Unpackers for optional arguments of rules that yield nil if the
+// argument is omitted or None. These don't depend on the rule or the
+// package, and are thus only created once.
+var (
+	optionalStringUnpackerInto     = unpack.IfNotNone(unpack.Pointer(unpack.String))
+	optionalSloppyBoolUnpackerInto = unpack.IfNotNone(unpack.Pointer[bool](sloppyBoolUnpackerInto{}))
+)
 
 // EncodeValue encodes the value to a Value message.
 func (r *rule[TReference, TMetadata]) EncodeValue(thread *eval.Thread, path []eval.Value, currentIdentifier *pg_label.CanonicalStarlarkIdentifier, options *ValueEncodingOptions[TReference, TMetadata]) (EncodedValue[TMetadata], error) {

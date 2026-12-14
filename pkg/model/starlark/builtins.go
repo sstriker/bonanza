@@ -150,21 +150,25 @@ func labelSetting[TReference object.BasicReference, TMetadata model_core.Referen
 		return nil, err
 	}
 
+	setting := (&model_starlark_pb.LabelSettingBuilder{}).
+		SetBuildSettingDefault(buildSettingDefault).
+		SetFlag(flag).
+		SetOnLeaveScope(onLeaveScope).
+		SetScope(scope.Build()).
+		SetSingletonList(singletonList)
+	patcher := visibilityPackageGroup.Patcher
 	return eval.None, targetRegistrar.registerExplicitTarget(
 		name,
-		model_core.NewPatchedMessage(
-			(&model_starlark_pb.Target_DefinitionBuilder{}).SetLabelSetting(
-				(&model_starlark_pb.LabelSettingBuilder{}).
-					SetBuildSettingDefault(buildSettingDefault).
-					SetFlag(flag).
-					SetOnLeaveScope(onLeaveScope).
-					SetScope(scope.Build()).
-					SetSingletonList(singletonList).
-					SetVisibility(visibilityPackageGroup.Message).Build(),
-			),
-			visibilityPackageGroup.Patcher,
+		model_core.NewPatchedMessage[targetDefinitionFunc[TReference]](
+			func(defaults model_core.Message[model_starlark_pb.InheritableAttrsView, TReference]) *model_starlark_pb.Target_DefinitionBuilder {
+				return (&model_starlark_pb.Target_DefinitionBuilder{}).SetLabelSetting(
+					setting.
+						SetVisibility(targetRegistrar.inheritVisibility(visibilityPackageGroup.Message, defaults, patcher)).
+						Build(),
+				)
+			},
+			patcher,
 		),
-		nil,
 	)
 }
 
@@ -1425,17 +1429,20 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 						return nil
 					})
 
+					alias := (&model_starlark_pb.AliasBuilder{}).
+						SetActual(actualGroups.Message[0].Build())
 					return eval.None, targetRegistrar.registerExplicitTarget(
 						name,
-						model_core.NewPatchedMessage(
-							(&model_starlark_pb.Target_DefinitionBuilder{}).SetAlias(
-								(&model_starlark_pb.AliasBuilder{}).
-									SetActual(actualGroups.Message[0].Build()).
-									SetVisibility(visibilityPackageGroup.Message).Build(),
-							),
+						model_core.NewPatchedMessage[targetDefinitionFunc[TReference]](
+							func(defaults model_core.Message[model_starlark_pb.InheritableAttrsView, TReference]) *model_starlark_pb.Target_DefinitionBuilder {
+								return (&model_starlark_pb.Target_DefinitionBuilder{}).SetAlias(
+									alias.
+										SetVisibility(targetRegistrar.inheritVisibility(visibilityPackageGroup.Message, defaults, patcher)).
+										Build(),
+								)
+							},
 							patcher,
 						),
-						/* test = */ nil,
 					)
 				},
 			),
@@ -1509,12 +1516,13 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 						if err := targetRegistrar.registerExplicitTarget(
 							src,
 							model_core.NewPatchedMessage(
-								(&model_starlark_pb.Target_DefinitionBuilder{}).
-									SetSourceFileTarget((&model_starlark_pb.SourceFileTargetBuilder{}).
-										SetVisibility(visibilityPackageGroup.Message).Build()),
+								newCompleteTargetDefinition[TReference](
+									(&model_starlark_pb.Target_DefinitionBuilder{}).
+										SetSourceFileTarget((&model_starlark_pb.SourceFileTargetBuilder{}).
+											SetVisibility(visibilityPackageGroup.Message).Build()),
+								),
 								visibilityPackageGroup.Patcher,
 							),
-							nil,
 						); err != nil {
 							return nil, err
 						}
@@ -1597,13 +1605,14 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 					return eval.None, targetRegistrar.registerExplicitTarget(
 						name,
 						model_core.NewSimplePatchedMessage[TMetadata](
-							(&model_starlark_pb.Target_DefinitionBuilder{}).SetPackageGroup(
-								(&model_starlark_pb.PackageGroupBuilder{}).
-									SetTree((&model_starlark_pb.PackageGroup_SubpackagesBuilder{}).SetIncludeSubpackages(true).Build()).
-									SetIncludePackageGroups(protorecord.BuildRepeatedString(slices.Compact(includes)...)).Build(),
+							newCompleteTargetDefinition[TReference](
+								(&model_starlark_pb.Target_DefinitionBuilder{}).SetPackageGroup(
+									(&model_starlark_pb.PackageGroupBuilder{}).
+										SetTree((&model_starlark_pb.PackageGroup_SubpackagesBuilder{}).SetIncludeSubpackages(true).Build()).
+										SetIncludePackageGroups(protorecord.BuildRepeatedString(slices.Compact(includes)...)).Build(),
+								),
 							),
 						),
-						nil,
 					)
 				},
 			),
@@ -1796,21 +1805,26 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 						testsList.Discard()
 						return nil, err
 					}
-					testSuite.SetVisibility(visibilityPackageGroup.Merge(testsList.Patcher))
+					explicitVisibility := visibilityPackageGroup.Merge(testsList.Patcher)
 					testSuite.SetTests(btree.BuildAll(testsList.Message))
-					definition := &model_starlark_pb.Target_DefinitionBuilder{}
-					target := registeredTarget[TMetadata]{
-						builder: model_core.NewPatchedMessage(definition, testsList.Patcher),
+					patcher := testsList.Patcher
+					target := registeredTarget[TReference, TMetadata]{
+						definition: model_core.NewPatchedMessage[targetDefinitionFunc[TReference]](
+							func(defaults model_core.Message[model_starlark_pb.InheritableAttrsView, TReference]) *model_starlark_pb.Target_DefinitionBuilder {
+								return (&model_starlark_pb.Target_DefinitionBuilder{}).SetTestSuite(
+									testSuite.
+										SetVisibility(targetRegistrar.inheritVisibility(explicitVisibility, defaults, patcher)).
+										Build(),
+								)
+							},
+							patcher,
+						),
 					}
 					if len(testStrings) == 0 {
 						// The tests of implicit test suites are
-						// filled in by Finalize(), meaning the
-						// test suite is only attached to the
-						// definition at that point.
+						// filled in by Finalize().
 						target.implicitTestSuite = testSuite
 						target.testSuiteFilter = filter
-					} else {
-						definition.SetTestSuite(testSuite.Build())
 					}
 					return eval.None, targetRegistrar.registerTarget(name, target)
 				},
@@ -2234,9 +2248,11 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 				if targetRegistrar.setDefaultInheritableAttrs {
 					return nil, fmt.Errorf("%s: function can only be invoked once", b.Name())
 				}
-				if len(targetRegistrar.targets) > 0 {
-					return nil, fmt.Errorf("%s: function can only be invoked before rule targets", b.Name())
-				}
+				// Like Bazel, package() may be called after
+				// targets have been declared. The defaults
+				// also apply to these targets, as
+				// TargetRegistrar only applies them when the
+				// package is finalized.
 
 				newDefaultAttrs, err := getDefaultInheritableAttrs(
 					targetRegistrar.context,
