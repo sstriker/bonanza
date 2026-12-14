@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
+	"sync"
 	"time"
 
 	object_pb "bonanza.build/pkg/proto/storage/object"
@@ -33,10 +34,56 @@ const (
 	// - Hash table probing attempt        1 bytes
 	//                            Total: 185 bytes
 	blockDeviceBackedReferenceTagRecordSize = ed25519.PublicKeySize + sha256.Size + object.SHA256V1ReferenceSizeBytes + 8 + ed25519.SignatureSize + 8 + 1
+
+	// blockDeviceBackedReferenceTagRecordSignedSize is the size of
+	// the leading part of a serialized record whose contents are
+	// covered by the signature, including the signature itself.
+	blockDeviceBackedReferenceTagRecordSignedSize = ed25519.PublicKeySize + sha256.Size + object.SHA256V1ReferenceSizeBytes + 8 + ed25519.SignatureSize
+
+	// verifiedRecordsCacheSize is the number of records for which
+	// the outcome of signature verification is cached.
+	verifiedRecordsCacheSize = 64
 )
 
 type blockDeviceBackedTagRecordArray struct {
 	device blockdevice.BlockDevice
+
+	// Signatures of records are verified every time they are read.
+	// Updating a tag causes the same records to be read multiple
+	// times (e.g., by the store to obtain the existing value, and
+	// by the hash map when inserting the new value). Cache the
+	// signed parts of records that were verified most recently,
+	// indexed by record index, so that records that are read again
+	// unmodified don't need to be verified again.
+	verifiedRecordsLock sync.Mutex
+	verifiedRecords     [verifiedRecordsCacheSize]verifiedRecord
+}
+
+type verifiedRecord struct {
+	index      uint64
+	valid      bool
+	signedPart [blockDeviceBackedReferenceTagRecordSignedSize]byte
+}
+
+// isVerified returns whether the signed part of the record stored at a
+// given index was verified previously.
+func (lra *blockDeviceBackedTagRecordArray) isVerified(index uint64, signedPart *[blockDeviceBackedReferenceTagRecordSignedSize]byte) bool {
+	lra.verifiedRecordsLock.Lock()
+	defer lra.verifiedRecordsLock.Unlock()
+	vr := &lra.verifiedRecords[index%verifiedRecordsCacheSize]
+	return vr.valid && vr.index == index && vr.signedPart == *signedPart
+}
+
+// setVerified records that the signed part of the record stored at a
+// given index has a valid signature.
+func (lra *blockDeviceBackedTagRecordArray) setVerified(index uint64, signedPart *[blockDeviceBackedReferenceTagRecordSignedSize]byte) {
+	lra.verifiedRecordsLock.Lock()
+	defer lra.verifiedRecordsLock.Unlock()
+	lra.verifiedRecords[index%verifiedRecordsCacheSize] = verifiedRecord{
+		index:      index,
+		valid:      true,
+		signedPart: *signedPart,
+	}
 }
 
 // NewBlockDeviceBackedReferenceTagRecordArray creates a record array
@@ -70,16 +117,26 @@ func (lra *blockDeviceBackedTagRecordArray) Get(index uint64, unused struct{}) (
 	}
 	valueTimestamp := int64(binary.LittleEndian.Uint64(record[ed25519.PublicKeySize+sha256.Size+object.SHA256V1ReferenceSizeBytes:]))
 
-	// Verify the value's signature.
-	signedValue, err := key.VerifySignature(
-		tag.Value{
-			Reference: valueReference,
-			Timestamp: time.Unix(valueTimestamp/1e9, valueTimestamp%1e9),
-		},
-		(*[ed25519.SignatureSize]byte)(record[ed25519.PublicKeySize+sha256.Size+object.SHA256V1ReferenceSizeBytes+8:]),
-	)
-	if err != nil {
-		return lossymap.Record[tag.Key, ValueWithLease]{}, lossymap.ErrRecordInvalidOrExpired
+	// Verify the value's signature, unless the record was verified
+	// recently.
+	value := tag.Value{
+		Reference: valueReference,
+		Timestamp: time.Unix(valueTimestamp/1e9, valueTimestamp%1e9),
+	}
+	signature := (*[ed25519.SignatureSize]byte)(record[ed25519.PublicKeySize+sha256.Size+object.SHA256V1ReferenceSizeBytes+8:])
+	signedPart := (*[blockDeviceBackedReferenceTagRecordSignedSize]byte)(record[:])
+	var signedValue tag.SignedValue
+	if lra.isVerified(index, signedPart) {
+		signedValue = tag.SignedValue{
+			Value:     value,
+			Signature: *signature,
+		}
+	} else {
+		signedValue, err = key.VerifySignature(value, signature)
+		if err != nil {
+			return lossymap.Record[tag.Key, ValueWithLease]{}, lossymap.ErrRecordInvalidOrExpired
+		}
+		lra.setVerified(index, signedPart)
 	}
 
 	return lossymap.Record[tag.Key, ValueWithLease]{
