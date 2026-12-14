@@ -15,6 +15,7 @@ that wip's own tree only contains the merged code and `WIP.md`.
 | `tools/fixups/<name>.patch` | Optional semantic fixes, amended into the merge commit of `<name>` (for breakage that is not a textual conflict). |
 | `tools/post/*.patch` | Commits applied after the last merge (`git am`), e.g. restoring the demo's second storage replica. |
 | `tools/WIP.md.in` | The manifest; `@BASE@` and `@DATE@` are filled in. |
+| `tools/UPSTREAMING.md` | The upstreaming plan, copied unchanged to the root of wip. |
 | `tools/*-message.txt` | Messages of the generated commits. |
 
 ## Rebuilding
@@ -45,7 +46,8 @@ The script:
    local edits for Bazel to work (e.g. to MODULE.bazel), put them in a
    patch and pass `LOCAL_PATCH=<file>`: it is applied only while
    regenerating, and never committed;
-6. writes `WIP.md` and commits it;
+6. writes `WIP.md`, copies `tools/UPSTREAMING.md` to `UPSTREAMING.md`,
+   and commits both;
 7. with `--push`, force-pushes to `sstriker/wip` using
    `--force-with-lease` against the sha currently on the remote.
 

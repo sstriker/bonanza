@@ -5,6 +5,8 @@ requests, fixes that have no pull request yet, prototypes and design
 documents. Use it to check whether something has already been addressed,
 and to read or build the combined state.
 
+[UPSTREAMING.md](UPSTREAMING.md) describes the order in which we propose to bring this work upstream.
+
 - **Generated.** It is rebuilt from scratch with `tools/rebuild-wip.sh`
   on the `sstriker/wip-tools` branch, and force-pushed whenever a
   component changes. **Never base work on it, and never use it as a
@@ -24,43 +26,42 @@ and to read or build the combined state.
 |---|------|-------------------|--------|-------------|--------|
 | 1 | Builder / metrics | Object pool metrics by object kind; objects written through typed MessageObjectWriters | [#78](https://github.com/bonanzabuild/bonanza/pull/78) (fork `sstriker/object-kind-metrics`) | `728d0ae8` | open PR |
 | 2 | Storage | Batched object uploads: bidirectional `UploadObjects()` stream, bounded unsent results, up/downloader metrics, single-replica frontend option, storage write-path load generator | [#77](https://github.com/bonanzabuild/bonanza/pull/77) (fork `sstriker/storage-batching`) | `ac7386b0` | open PR |
-| 3 | Client / analysis | `bazel test` support (TestResult, `run_tests`) | [#53](https://github.com/bonanzabuild/bonanza/pull/53) (fork `claude/test-command`) | `bf7f3c3e` | open PR |
+| 3 | Client / analysis | `bazel test` support (TestResult, TestSummary, `run_tests`; several keys evaluated in one evaluation) | [#53](https://github.com/bonanzabuild/bonanza/pull/53) (fork `claude/test-command`) | `34c8dfbb` | open PR |
 | 4 | Starlark | `config_feature_flag()` | [#59](https://github.com/bonanzabuild/bonanza/pull/59) (fork `claude/config-feature-flag`) | `d1fcd379` | open PR |
 | 5 | Dependencies | Patch bazel_lib's `write_source_file()` to resolve `out_file` correctly | [#86](https://github.com/bonanzabuild/bonanza/pull/86) (fork `claude/bazel-lib-to-label`) | `752cdafe` | open PR |
 | 6 | Repositories | Named repo platforms, `--repo_platform_env`, `--repo_strategy`; per-variable `repository_os.environ`/`getenv()` dependencies | [#87](https://github.com/bonanzabuild/bonanza/pull/87) (upstream `sstriker/20261210-host-dependencies`) | `4566d146` | open PR |
 | 7 | Credentials | `bonanza_credential_service`; fetchers obtain credentials on behalf of a build; results obtained with credentials only reused by builds that may obtain them | [#89](https://github.com/bonanzabuild/bonanza/pull/89) (upstream `sstriker/20261210-credentials-prototype`) | `98152916` | open PR (stack 1/3) |
 | 8 | Credentials | `--credential_helper` for remote services; `--credential_host`; authenticated clients and fetchers | [#91](https://github.com/bonanzabuild/bonanza/pull/91) (upstream `sstriker/20261210-credential-identity`) | `84caf704` | open PR (stack 2/3) |
 | 9 | Credentials | `bonanza_credential_helper`; workers serve credentials to commands of builds that carry a grant | [#93](https://github.com/bonanzabuild/bonanza/pull/93) (upstream `sstriker/20261210-credential-endpoint`) | `056ab1af` | open PR (stack 3/3) |
-| 10 | Query | `attr()`/`labels()` can inspect the visibility of targets | [#99](https://github.com/bonanzabuild/bonanza/pull/99) (fork `sstriker/20261213-query-attr-visibility`) | `08bc762d` | open PR |
-| 11 | Analysis | `target_compatible_with` on `alias()` is accepted and enforced | [#100](https://github.com/bonanzabuild/bonanza/pull/100) (fork `sstriker/20261213-alias-target-compatible-with`) | `4e19cf0f` | open PR |
-| 12 | Starlark | `package()` permitted after targets have been declared | [#102](https://github.com/bonanzabuild/bonanza/pull/102) (fork `sstriker/20261213-package-after-rule`) | `343115fc` | open PR |
-| 13 | Repositories | Reproducible `git_repository` fetch: single `git clone --revision` | `sstriker/20261212-git-repository-repro` | `cb02a953` | no PR yet: needs Git ≥ 2.49 on workers |
-| 14 | Storage | Lease validation race at frontend startup: announce new incarnations hashes before use; don't invalidate leases for incarnations hashes of outdated views (includes `sstriker/20261213-incarnations-hash-alternation` `abc09709`) | `sstriker/20261213-lease-startup-race` | `6ac21ee2` | no PR yet |
-| 15 | Analysis | RawActionResult values only store the outcome of an action (no worker ID, timings, resource usage), so re-running an action doesn't invalidate dependents | `sstriker/20261212-deterministic-action-results` | `48ed9ff3` | no PR yet (superseded in content by the version in #28 below) |
-| 16 | Storage | Storage frontends answer lookups of absent tags from Bloom filters of shard keys | upstream `sstriker/tag-bloom-filter` (tip commit only) | `3b40a820` | no PR, kept PR-less on purpose |
-| 17 | Performance | perf-base (merges of #77, #78, #86, #87, Ed's #92 and #95, plus demo tweaks), prototypes F1 (graphlet hit index), C3 (tag signature verification inside storage), C4 (streams for tag operations), F3 (builder-local tag resolution cache), action cache, frontier, fan-out, deep-cut cache fix | `sstriker/20261211_perf_int` | `32bd73e7` | prototype; depends on closed #92 |
-| 18 | Docs | Cryptography overview: what storage and the scheduler can observe | `sstriker/20261213-cryptography-overview-exposure` | `fe650795` | design doc |
-| 19 | Docs | Query design (fanned-out, streamed query evaluation) and `--keep_going` for query | `sstriker/20261212-query-design` | `c75cdbd0` | design doc |
-| 20 | Docs | Cost of `bazel query` on bb-storage (measurement document only) | `sstriker/20261212-query-measurements` (doc commit only) | `ace49725` | design doc |
-| 21 | Docs | Review of the fan-out follow-up design | `sstriker/20261212-fanout-design-review` | `d49bf0a4` | design doc |
-| 22 | Docs | What the read-path changes expose to storage | `sstriker/20261212-storage-exposure-review` | `d55f1518` | design doc |
-| 23 | Docs | Why two builds of bb-storage store different results | `sstriker/20261212-reproducibility` | `876acbc4` | design doc |
-| 24 | Performance | F1 follow-up: pin what the graphlet hit index exposes to storage | `sstriker/20261211-proto-f1` | `46ec9059` | prototype |
-| 25 | Performance / security | C3 follow-up: shards always verify tag signatures before storing; `NewResolver` always verifies | `sstriker/20261211-proto-c3` | `c96c955e` | prototype |
-| 26 | Performance | C4 follow-up: round timeouts of tag stream operations up to whole seconds | `sstriker/20261211-proto-c4` | `89fa57df` | prototype |
-| 27 | Performance | F3 follow-up: test that `GetStorageState` is subject to the frontend's authentication | `sstriker/20261211-proto-f3` | `072ee13a` | prototype |
-| 28 | Performance | Action cache follow-ups: best-effort use, only successful commands cached, outcome-only results, more tests (supersedes `proto-actioncache` `089cb613`, which it contains) | `sstriker/20261211-actioncache` | `39b4fb33` | prototype |
-| 29 | Demo | Restore the demo's second storage replica (undo perf_int's benchmark-only `fbe98218`) | commit on wip | — | wip only |
+| 10 | Analysis | `target_compatible_with` accepted on `alias()`, and enforced inside `VisibleTarget` | [#100](https://github.com/bonanzabuild/bonanza/pull/100) (fork `sstriker/20261213-alias-target-compatible-with`) | `7b416686` | open PR |
+| 11 | Starlark | `package()` permitted after targets have been declared | [#102](https://github.com/bonanzabuild/bonanza/pull/102) (fork `sstriker/20261213-package-after-rule`) | `343115fc` | open PR |
+| 12 | Repositories | Reproducible `git_repository` fetch: single `git clone --revision`, falling back to a full clone if a shallow one fails | `sstriker/20261212-git-repository-repro` | `f8376e1d` | no PR yet: needs Git ≥ 2.49 on workers |
+| 13 | Storage | Lease fixes, in order: don't invalidate leases for incarnations hashes of outdated views (`6cfaeba3`, also `sstriker/20261213-incarnations-hash-alternation`); announce new incarnations hashes before using them (`fe0540b2`, also `sstriker/20261213-lease-startup-race`); retry lease renewal once when the children's leases are rejected (`a87f76be`) | `sstriker/20261213-lease-renewal-retry` | `a87f76be` | no PR yet (UPSTREAMING.md Fixes 1–3) |
+| 14 | Analysis | RawActionResult values only store the outcome of an action (no worker ID, timings, resource usage), so re-running an action doesn't invalidate dependents | `sstriker/20261212-deterministic-action-results` | `48ed9ff3` | no PR yet (superseded in content by the version in row 27); UPSTREAMING.md Fix 4 |
+| 15 | Storage | Storage frontends answer lookups of absent tags from Bloom filters of shard keys | upstream `sstriker/tag-bloom-filter` (tip commit only) | `3b40a820` | no PR, kept PR-less on purpose |
+| 16 | Performance | perf-base (merges of #77, #78, #86, #87, Ed's #92 and #95, plus demo tweaks), prototypes F1 (graphlet hit index), C3 (tag signature verification inside storage), C4 (streams for tag operations), F3 (builder-local tag resolution cache), action cache, frontier, fan-out, deep-cut cache fix | `sstriker/20261211_perf_int` | `32bd73e7` | prototype; depends on closed #92 |
+| 17 | Docs | Cryptography overview: what storage and the scheduler can observe | `sstriker/20261213-cryptography-overview-exposure` | `fe650795` | design doc |
+| 18 | Docs | Query design (fanned-out, streamed query evaluation) and `--keep_going` for query | `sstriker/20261212-query-design` | `c75cdbd0` | design doc |
+| 19 | Docs | Cost of `bazel query` on bb-storage (measurement document only) | `sstriker/20261212-query-measurements` (doc commit only) | `ace49725` | design doc |
+| 20 | Docs | Review of the fan-out follow-up design | `sstriker/20261212-fanout-design-review` | `d49bf0a4` | design doc |
+| 21 | Docs | What the read-path changes expose to storage | `sstriker/20261212-storage-exposure-review` | `d55f1518` | design doc |
+| 22 | Docs | Why two builds of bb-storage store different results | `sstriker/20261212-reproducibility` | `876acbc4` | design doc |
+| 23 | Performance | F1 follow-up: pin what the graphlet hit index exposes to storage | `sstriker/20261211-proto-f1` | `46ec9059` | prototype |
+| 24 | Performance / security | C3 follow-up: shards always verify tag signatures before storing; `NewResolver` always verifies | `sstriker/20261211-proto-c3` | `c96c955e` | prototype |
+| 25 | Performance | C4 follow-up: round timeouts of tag stream operations up to whole seconds | `sstriker/20261211-proto-c4` | `89fa57df` | prototype |
+| 26 | Performance | F3 follow-up: test that `GetStorageState` is subject to the frontend's authentication | `sstriker/20261211-proto-f3` | `072ee13a` | prototype |
+| 27 | Performance | Action cache follow-ups: best-effort use (lookup and store failures, including tag writes, are logged and ignored), only successful commands cached, outcome-only results, more tests (supersedes `proto-actioncache` `089cb613`) | `sstriker/20261211-actioncache` | `bd7b7eb3` | prototype |
+| 28 | Demo | Restore the demo's second storage replica (undo perf_int's benchmark-only `fbe98218`) | commit on wip | — | wip only |
 
 Order: components are merged in the order of this table. The design
-documents (18–23) are merged after perf_int, rather than before it: each
+documents (17–22) are merged after perf_int, rather than before it: each
 of them is stacked on perf-base/fan-out code that perf_int contains in a
 newer form, so merged after it they only bring their documents.
 
 ### Demo configuration
 
 - perf_int's `fbe98218` "Run the demo deployment with a single storage
-  replica" is benchmark-only. Commit 29 restores the two replicas (only
+  replica" is benchmark-only. Row 28 restores the two replicas (only
   `deployments/demo` configuration; no code changes).
 - perf_int's other demo tweaks are kept:
   `4d51f158` "Register the demo worker as execution platform for
@@ -85,13 +86,20 @@ on `sstriker/wip-tools`):
   #78's typed `*list_pb.ListBuilder[EvaluationsView]` callback and
   MessageObjectWriter encoding. `pkg/model/fetch/{BUILD.bazel,local_executor.go}`:
   union of #87's and #89's imports.
-- **lease-startup-race into #77** — `pkg/storage/object/grpc/watermark_poller.go`:
-  lease-startup-race's restructured poller (results published once per
-  poll, incarnations-hash announcement), with #77's `d2a487c4` "Return
-  the same lease validation context until it changes" re-applied on top:
-  a per-shard cache of LeaseValidationContext messages, cleared when a
-  poll's results are published. The test keeps lease-startup-race's
-  expectations plus #77's `require.Same` check.
+- **#87 into #53** — #53 now creates `actionEncoder` early in
+  `Evaluate()`; #87's rewritten repo-platform block no longer creates its
+  own.
+- **#91 into #53** — `Evaluate()` keeps #53's multi-key signature
+  (`getRequestedKeys`) with #91's credential-helper setup.
+- **lease-renewal-retry into #77** — `pkg/storage/object/grpc/watermark_poller.go`:
+  the branch's restructured poller (results published once per poll,
+  view times, incarnations-hash announcement), with #77's `d2a487c4`
+  "Return the same lease validation context until it changes"
+  re-applied on top: a per-shard cache of LeaseValidationContext
+  messages, cleared when a poll's results are published. The test keeps
+  the branch's expectations plus #77's `require.Same` check.
+  `cmd/bonanza_storage_frontend/main.go` keeps #77's `serve()`, with the
+  clock argument that the retry adds to `tag_leaserenewing.NewResolver()`.
 - **deterministic-action-results** — `raw_action_result.go`: kept #87's
   `convertDictToEnvironmentVariableList` next to the new
   `newOutcomeOnlyResult`, with the encoding adapted to #78's writers.
@@ -145,7 +153,7 @@ commit of the component named (`tools/fixups/<component>.patch`):
   which #78 unexports; it now uses `ActionEncoders.Writers`.
 - **#100** — its new `visible_target_test.go` helper used the untyped
   `newObject()` callback; adapted to #78's typed one.
-- **lease-startup-race** — it drops the `google/protobuf/empty.proto` and
+- **lease-renewal-retry** — it drops the `google/protobuf/empty.proto` and
   `emptypb` imports, which #77 still uses (`object.proto`,
   `uploader_server.go`, its test and BUILD file); restored. Its new
   announcement test passes #77's `maximumConcurrentUploadsPerStream`.
@@ -160,7 +168,7 @@ commit of the component named (`tools/fixups/<component>.patch`):
 
 ## Not included
 
-- Merged PRs #97, #98, #101 and #103, and branches already on main.
+- Merged PRs #97, #98, #99, #101 and #103, and branches already on main.
 - `sstriker/20261213-graph-generator` and `claude/refgraph-*`: a separate
   tool tree.
 - `sstriker/proto-toolchain-resolution` and `claude/action-cache-proto`:
@@ -200,35 +208,15 @@ commit of the component named (`tools/fixups/<component>.patch`):
 
 ## Verification
 
-Run on the tree of this branch (before WIP.md), in a sandbox whose Bazel
-setup overrides `com_github_buildbarn_bb_storage` and `aspect_bazel_lib`
-with local checkouts:
+Run with Bazel on the tree of this branch (before WIP.md):
 
-- **Reformat tool:** run (through `tools/regenerate.sh`); its result is
-  the "Regenerate code after merging" commit.
-- **`bazel test //...`:** 54 of 66 test targets pass, and none fail.
-  The other 12 don't build in this sandbox:
-  `//cmd/bonanza_browser:bonanza_browser_test`,
-  `//pkg/bazelclient/commands/build:build_test`,
-  `//pkg/bazelclient/commands/test:test_test`,
-  `//pkg/model/analysis:analysis_test`,
-  `//pkg/model/command:command_test`,
-  `//pkg/model/evaluation:evaluation_test`,
-  `//pkg/model/fetch:fetch_test`,
-  `//pkg/model/filesystem:filesystem_test`,
-  `//pkg/model/filesystem/virtual:virtual_test`,
-  `//pkg/model/render:render_test`,
-  `//pkg/model/starlark:starlark_test`,
-  `//pkg/storage/object/local:local_test`.
-  They all depend on `//pkg/model/filesystem`,
-  `//pkg/storage/object/local` or bb-remote-execution's `pkg/cas`,
-  which fail to compile against the sandbox's bb-storage override
-  (`Trace.ToForwardPath`, `lossymap.NewHashMapFromConfiguration`,
-  `BlobAccess.Prefetch`). **Plain upstream main fails the same way in
-  that sandbox.** This is caused by the sandbox, not by any component.
-- **`go build` and `go test`** with the Go toolchain and go.mod's real
-  dependency versions, with Bazel's generated sources (`computer.go`,
-  `flags.go`, gomock mocks) overlaid: every package in `cmd/` and
-  `pkg/` builds, and every test package passes, except
-  `pkg/storage/object/local`: its mock of a function type can't be
-  generated outside Bazel. No component changes that package.
+- **`bazel test //...`:** all 66 test targets pass. The sandbox it ran
+  in replaces bb-storage with a local checkout that lacks APIs bonanza
+  uses (12 test targets don't build against it, on upstream main too),
+  so the run used `--override_module` with bb-storage at the commit
+  MODULE.bazel pins, with bonanza's `pr.diff` patch applied. Analysis of
+  a few non-test container-image targets fails in that sandbox because
+  of its `aspect_bazel_lib` override; no test depends on them.
+- **Reformat tool:** run through `tools/regenerate.sh`, which produced
+  the "Regenerate code after merging" commit. Running it again on the
+  result changes nothing.

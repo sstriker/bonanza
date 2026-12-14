@@ -68,7 +68,9 @@ fi
 # The manifest. WIP.md is maintained on this branch, and updated by hand
 # when the component list changes; refresh the date and base below.
 sed -e "s/@BASE@/$base/g" -e "s/@DATE@/$(date -u +%Y-%m-%d)/g" "$here/WIP.md.in" > WIP.md
-git add WIP.md
+# The upstreaming plan is published unchanged next to the manifest.
+cp "$here/UPSTREAMING.md" UPSTREAMING.md
+git add WIP.md UPSTREAMING.md
 git commit -q -F <(message "$here/manifest-message.txt")
 
 git log --oneline -1

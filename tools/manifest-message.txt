@@ -1,4 +1,7 @@
-Add WIP.md, the manifest of this integration branch
+Add WIP.md and UPSTREAMING.md
+
+WIP.md is the manifest of this integration branch. UPSTREAMING.md is
+the upstreaming plan, copied unchanged from sstriker/wip-tools.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: @SESSION@
