@@ -28,7 +28,7 @@
 **Decisions needed from the maintainer.**
 
 2. **`FilesRoot` as a frontier type.** It keeps cut lists bounded on C++ and costs 12–25% more lookups on source edits of the Bazel, ic, Selenium and LLVM graphs; Envoy −3% (§2.4). The alternative is to accept lists of 15 times the edge count on header-heavy builds.
-3. **The storage budget itself.** I used: deep-entry tags at most 0.2 per key, cut-list entries at most twice the graph's edges, on every graph. G uses 0.13–0.19 tags per key and 0.9–1.8 times the edges.
+3. **The storage budget itself.** We used: deep-entry tags at most 0.2 per key, cut-list entries at most twice the graph's edges, on every graph. G uses 0.13–0.19 tags per key and 0.9–1.8 times the edges.
 5. **Whole-input entries for unit keys** (§3): written for every unit key, looked up only by a build that has fanned out.
 
 ## 2. Question 1: the set, scored on the real edit mix
