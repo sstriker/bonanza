@@ -109,3 +109,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputePackageGroupContainsValue(c
 			SetContains(contains),
 	), nil
 }
+
+// PackageGroupContainsEnvironmentForTesting is used to generate mocks
+// for testing ComputePackageGroupContainsValue().
+type PackageGroupContainsEnvironmentForTesting PackageGroupContainsEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
