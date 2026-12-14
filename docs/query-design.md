@@ -2,11 +2,11 @@
 
 Design document. Docs only: nothing in this branch changes code. Base: `sstriker/20261211-proto-fanout` (`6c614db`). It builds on `docs/fanout-design-review.md` (branch `sstriker/20261212-fanout-design-review`) and uses its decisions D1 to D12 by number.
 
-What was read: `pkg/model/analysis/query_result.go`, `query_expansion.go`, `query_targets.go`, `target_direct_dependencies.go`, `frontier.go`; `pkg/model/evaluation/fanout.go`, `environment.go` and the unblocking code of `recursive_computer.go`; `evaluation.pr`, `analysis.pr`, `remoteexecution.proto`; `pkg/bazelclient/commands/query/do_query.go` and `commands/build/evaluation.go`; `docs/proto-fanout.md`; the fan-out review; and the query language reference in Bazel's source at tag 9.0.0 (`site/en/query/language.md`; `bazel.build` itself is not reachable from this session).
+What was read: `pkg/model/analysis/query_result.go`, `query_expansion.go`, `query_targets.go`, `target_direct_dependencies.go`, `frontier.go`; `pkg/model/evaluation/fanout.go`, `environment.go` and the unblocking code of `recursive_computer.go`; `evaluation.pr`, `analysis.pr`, `remoteexecution.proto`; `pkg/bazelclient/commands/query/do_query.go` and `commands/build/evaluation.go`; `docs/proto-fanout.md`; the fan-out review; and the query language reference in Bazel's source at tag 9.0.0 (`site/en/query/language.md`; `bazel.build` itself was not reachable).
 
-Nothing was built or run. Each claim is marked **C** (confirmed by reading the code or a number in the documents above) or **E** (my estimate or argument). Every E that the plan depends on has a gate in §9.
+Nothing was built or run. Each claim is marked **C** (confirmed by reading the code or a number in the documents above) or **E** (our estimate or argument). Every E that the plan depends on has a gate in §9.
 
-**Revision 2** takes in the user's answers to open questions 4, 5, 7 and 9, and a check of question 2 against Bazel's documentation. What changed: closure keys read `Target` and no longer `TargetDirectDependencies` (§4.1); a section on what builds and queries share, with tag counts (§4.7); cycles are tolerated, as in Bazel (§4.8); a gate for making `QueryTargets` chunks units (§5.4); and a smaller streaming design, for unordered output only (§6).
+**Revision 2** takes in the answers to open questions 4, 5, 7 and 9, and a check of question 2 against Bazel's documentation. What changed: closure keys read `Target` and no longer `TargetDirectDependencies` (§4.1); a section on what builds and queries share, with tag counts (§4.7); cycles are tolerated, as in Bazel (§4.8); a gate for making `QueryTargets` chunks units (§5.4); and a smaller streaming design, for unordered output only (§6).
 
 **Revision 3** takes in the measurements (`docs/query-measurements.md`, branch `sstriker/20261212-query-measurements`, `ace4972`). They change the recommendation:
 
@@ -17,7 +17,7 @@ Nothing was built or run. Each claim is marked **C** (confirmed by reading the c
 
 §2.3 holds the numbers, §2.4 what they mean for each part of the design, and §9 the new plan with thresholds as numbers.
 
-**Revision 4** records the user's answers to all remaining questions (§11). The one change of design is in streaming: finished parts are listed inline in events, and no snapshot object is written (§6.3). `--keep_going` is designed in `docs/query-keep-going.md`.
+**Revision 4** records the answers to all remaining questions (§11). The one change of design is in streaming: finished parts are listed inline in events, and no snapshot object is written (§6.3). `--keep_going` is designed in `docs/query-keep-going.md`.
 
 ## 1. The four questions, in short
 
@@ -26,7 +26,7 @@ Nothing was built or run. Each claim is marked **C** (confirmed by reading the c
 | Does Bonanza support query? | **Yes, partly.** `bazel query` works, with `--output=label`, `label_kind`, `build` and `package`, and `--[no]implicit_deps`. Target patterns, set operations, `deps`, `rdeps`, `kind`, `filter`, `attr`, `labels`, `tests`, `some`, `siblings`, `visible` and a few internal operators (`tag`, `rules`, `executables`, `packages`) are evaluated. `somepath`, `allpaths`, `same_pkg_direct_rdeps`, `buildfiles` and `loadfiles` parse but return "not supported yet". There is no `--order_output`, no proto, XML or graph output, and no `cquery` or `aquery` (C). |
 | Is it efficient? | **Repeats yes, anything else no.** The same query on the same tree takes 0.3 s (one tag resolution). After a one-line `BUILD` edit, or for a new query on a warm tree, `deps(//cmd/bb_storage)` takes 4.5 to 5 s: it looks up 15,600 keys at two resolutions each, and 10,110 of those are the two keys per target (`Target`, `TargetDirectDependencies`). Cold it takes 131 s, of which query evaluation is about 2 s; the rest is external repositories (§2.3). |
 | Can it use fan-out the same way? | **Yes, and without anything new for the first steps.** `Package` and `CompiledBzlFile` are already units. On bb-storage it would not help: a cold query is bound by the worker and the fetcher, and the builder is 27% busy. A `closure` tier of per-target units is designed (§4.1 to §4.3, §5) and is built only if a large tree needs it. |
-| Can it stream results? | **Not today; yes with a small protocol addition.** The client waits for the whole `QueryResult` and then reads the result B-tree from storage. With `--order_output=no`, the builder lists the finished pieces of the result in its execution events, and the client prints them as they arrive. Ordered output is not streamed (the user's decision). The cached value is unchanged (§6). |
+| Can it stream results? | **Not today; yes with a small protocol addition.** The client waits for the whole `QueryResult` and then reads the result B-tree from storage. With `--order_output=no`, the builder lists the finished pieces of the result in its execution events, and the client prints them as they arrive. Ordered output is not streamed (decided, §6). The cached value is unchanged (§6). |
 
 ## 2. Current state
 
@@ -53,7 +53,7 @@ Why `deps` is inefficient:
 1. **Restarts.** A blocked key is run again only when all the keys it waits for are done (C: `blockedCount`, `recursive_computer.go:427-438`, `:517-521`). `queryDeps` therefore restarts once per level of the graph. Each run starts at level 0 and decodes the label lists of every level again. With D levels and N targets this is up to D × N list reads and label parses in one key (C for the mechanism; M2 gives D and N).
 2. **No parallelism across levels.** The keys of level d+1 are requested only after all of level d are done.
 3. **No reuse between closures.** `QueryExpansion(deps(x))` is cached for exactly that expression. `deps(y)`, `deps(x, 2)` or `rdeps(x, z)` walk the same targets again. They do reuse the `TargetDirectDependencies` keys, but each of those is a key lookup.
-4. **A new query on an unchanged tree costs lookups per target.** `QueryResult` for a new expression misses all five deep entries, because the key differs. `TargetDirectDependencies` and `Target` are not units, so each is validated by its own lookup. On the builds measured in the fan-out review, a key costs about 2.1 resolves and 2.3 tag writes cold (C: 432,879 resolves and 471,112 tag writes for 201,584 keys). For N targets I expect about 2 resolves per `TargetDirectDependencies` and `Target` key that is not nested in a parent's graphlet (E; M4).
+4. **A new query on an unchanged tree costs lookups per target.** `QueryResult` for a new expression misses all five deep entries, because the key differs. `TargetDirectDependencies` and `Target` are not units, so each is validated by its own lookup. On the builds measured in the fan-out review, a key costs about 2.1 resolves and 2.3 tag writes cold (C: 432,879 resolves and 471,112 tag writes for 201,584 keys). For N targets we expect about 2 resolves per `TargetDirectDependencies` and `Target` key that is not nested in a parent's graphlet (E; M4).
 5. **Memory.** The closure is a Go map of labels, then sorted. This is O(N) in the builder.
 
 The same query on the same tree is cheap: one resolve of the whole-build entry (C by key type; M3 confirms).
@@ -62,7 +62,7 @@ The same query on the same tree is cheap: one resolve of the whole-build entry (
 
 From `docs/query-measurements.md` (`ace4972`): demo cluster on one machine with 4 vCPU, bb-storage `e96be66`, Bonanza at `6c614db`. Cold runs repeat within about 10%.
 
-Queries as measured. `//...` does not load on bb-storage, so the measuring session used U = `//pkg/... + //internal/... + //cmd/...` without the container targets, with `--noimplicit_deps`.
+Queries as measured. `//...` does not load on bb-storage, so the measurements used U = `//pkg/... + //internal/... + //cmd/...` without the container targets, with `--noimplicit_deps`.
 
 - Q1 `deps(//cmd/bb_storage)`
 - Q2 `rdeps(U, //pkg/blobstore:blobstore)`
@@ -377,7 +377,7 @@ The coordinator evaluates `QueryExpansion` and `QueryTargets` itself. For a resu
 
 **The change.** `QueryTargets.Key` joins the `closure` tier. A chunk can then be delegated, and the coordinator keeps a stub for it where it kept the chunk's `Target` key states. The price is a cut list and a deep entry per chunk and detail level.
 
-**Workload.** A generator of synthetic key graphs exists on branch `sstriker/20261213-graph-generator` (`16e16e8`): code in `generator/`, templates in `generator/lib/*.npz`, description in `docs/graph-generator.md`. From that description (C; I read the document, not the code):
+**Workload.** A generator of synthetic key graphs exists on branch `sstriker/20261213-graph-generator` (`16e16e8`): code in `generator/`, templates in `generator/lib/*.npz`, description in `docs/graph-generator.md`. From that description (C; we read the document, not the code):
 
 - Nine templates: the recorded graphs of bb-storage (`bbs`) and of Bonanza's own build (`bon`), and translated graphs of Bazel, ic, Selenium, Envoy and LLVM.
 - It scales by strata: the project tier is instantiated s times under one root over a shared tier that is not replicated, with `--mix` as the coupling between strata. It reaches 10^7 keys, and 10^8 with `gen_stream.py`.
@@ -403,7 +403,7 @@ Step 7 therefore writes a workspace generator, with these requirements:
 
 If neither holds, the question is closed until a larger tree shows otherwise.
 
-**Thresholds for B against A**, same machine and session, three runs:
+**Thresholds for B against A**, same machine, measured back to back, three runs:
 
 | metric | threshold |
 |---|---|
@@ -425,7 +425,7 @@ A failed threshold means the chunks stay ordinary keys.
 
 Revision 3: the measurements put this lower in the plan (§2.4). Cold, nothing can be printed before the repositories exist; warm, a query takes seconds. The design is unchanged.
 
-The user decided: streaming is required only for unordered output (`--order_output=no`), and line order may then depend on scheduling. Ordered output need not stream. This section is rewritten for that. §6.6 lists what was dropped.
+Decided: streaming is required only for unordered output (`--order_output=no`), and line order may then depend on scheduling. Ordered output need not stream. This section is rewritten for that. §6.6 lists what was dropped.
 
 ### 6.1 What is streamed
 
@@ -444,7 +444,7 @@ The user decided: streaming is required only for unordered output (`--order_outp
 ### 6.3 Mechanism: finished parts in events
 
 1. **Part types.** A key type is marked in the schema as a *result part* (an option on its key message, next to `key_description`). `QueryTargets.Key` is marked. The mark is global and has no effect on what is stored.
-2. **Finished parts, inline.** When the action asks for it, the evaluator checks on its progress tick which direct dependencies of each requested key have a part type and are evaluated and uploaded. It puts the key references and graphlet references of those it has not announced yet into the event itself, as `Progress.finished_parts`, in the shape of `EvaluatedKey`. The list is bounded (256 parts per event); the rest waits for the next tick. No object is written for this: the parts are values that are stored anyway (user's decision on question 10).
+2. **Finished parts, inline.** When the action asks for it, the evaluator checks on its progress tick which direct dependencies of each requested key have a part type and are evaluated and uploaded. It puts the key references and graphlet references of those it has not announced yet into the event itself, as `Progress.finished_parts`, in the shape of `EvaluatedKey`. The list is bounded (256 parts per event); the rest waits for the next tick. No object is written for this: the parts are values that are stored anyway (decision on question 10).
 3. **Opt-in.** `Action.stream_partial_outcomes`, a boolean. Like `fan_out`, it is scheduling data: not in `ActionTagKeyData`, not in any tag key. The client sets it only with `--order_output=no`. Builds and ordered queries pay nothing.
 4. **Client.** On each event it prints the parts listed in it that it has not printed, remembering the references of their top-level nodes. On completion it reads the final value as today and skips the subtrees with those references. It finds them because `buildQueryTargets` inserts the top-level nodes of the parts into the result as they are (C).
 5. **Caching.** The value of `QueryResult` and its entries are exactly as today. When the whole-build entry hits there are no events, and the client prints the final value.
@@ -470,7 +470,7 @@ Bazel's reference (C: `language.md`, "On the ordering of results"): the default 
 - **Per-package expressions.** The per-subpackage `QueryExpansion` keys can be marked as parts, and an event can then list finished parts below an unfinished one. Their label sets are disjoint by package. The final label tree is merged and split again, so the client cannot skip by reference; it skips the labels whose package lies under a subpackage it printed. Not in the plan of revision 3: cold, the wait is for repositories, before any package can finish. It is reconsidered if a workload shows packages finishing over a long time.
 - **`deps` and other walks.** Not designed. Finished closure units below the roots could be published, but their label sets overlap, so the client would have to remove duplicates by label. With tables or stored closures, the search is short on a warm tree (E; gate of step 1). When they are not, the wait is package loading.
 
-### 6.6 What the user's decision removed
+### 6.6 What the decision removed
 
 | removed | why it existed |
 |---|---|
@@ -496,7 +496,7 @@ Payloads are encrypted. What storage can read is the header of each object (its 
 | Finished parts in events | Nothing in storage: no object is written. Events are encrypted to the client. The scheduler sees their size and timing. | As progress events today. |
 | Scheduler | Nothing new (D11). | |
 
-The decision that mattered was whether the shape of the target graph may be visible for everything that is queried, not only for what is built. The user accepted it (question 4). The alternative that hides it is option B, at the cost given in §3, or closure keys that hold labels only and no references, which brings back one key lookup per target.
+The decision that mattered was whether the shape of the target graph may be visible for everything that is queried, not only for what is built. This was accepted (question 4). The alternative that hides it is option B, at the cost given in §3, or closure keys that hold labels only and no references, which brings back one key lookup per target.
 
 ## 8. Decisions
 
@@ -511,22 +511,22 @@ The decision that mattered was whether the shape of the target graph may be visi
 | QD7 | **`loadfiles` and `buildfiles`** on materialised load closures per `.bzl` file. **`same_pkg_direct_rdeps`** per package. |
 | QD8 | **No change to what fan-out is.** Query units are the loading units and the closure units. Query keys that merge are not units. |
 | QD9 | **Streaming by lists of finished parts, inline in execution events** and bounded in size, asked for by a field of the action that never reaches a tag key. Parts are the dependencies of the requested key whose type is marked as a result part. No object is written for it, and a dropped event only delays output. The cached value does not change. |
-| QD10 | **Only `--order_output=no` streams** (user's decision). Label order remains the default and is printed after completion, as today. |
+| QD10 | **Only `--order_output=no` streams** (decided). Label order remains the default and is printed after completion, as today. |
 | QD11 | **The expansion is not streamed.** The design for per-package expressions with `--order_output=no` (§6.5) is kept but is not in the plan. Walks are not streamed. |
 | QD12 | **Queries tolerate cycles between targets, as Bazel's do.** The search over tables does so as it is. If closure nodes are built, keys below which a cycle lies fail, and the walk is told so and continues by the search for that part (§4.8). cquery and aquery report cycles as errors, as Bazel's do. |
 | QD13 | **Every step has a gate with thresholds as numbers, from M1 to M9**, and the build gate of the fan-out review §6 must hold with equal counts after every step. |
 | QD14 | **cquery and aquery reuse the three mechanisms** (§10) and are not designed here. |
 | QD15 | *Replaced by QD21.* (Closure keys read `Target`, the key builds read.) |
 | QD16 | **`QueryTargets` chunks become units only if the gate of §5.4 says so.** |
-| QD17 | **The shape of the queried target graph may be visible to storage** (user's decision on question 4). |
-| QD18 | **The `closure` tier lands together with the fan-out follow-up's frontier change**, so that every tag key changes once (user's decision on question 1). |
-| QD19 | **A new query on an unchanged tree relies on the builder's memo first** (D8-style soft state). A stored whole-input entry for `TargetSetClosure` is added only if step 8's gate for that case fails with the memo (user's decision on question 3). |
+| QD17 | **The shape of the queried target graph may be visible to storage** (decision on question 4). |
+| QD18 | **The `closure` tier lands together with the fan-out follow-up's frontier change**, so that every tag key changes once (decision on question 1). |
+| QD19 | **A new query on an unchanged tree relies on the builder's memo first** (D8-style soft state). A stored whole-input entry for `TargetSetClosure` is added only if step 8's gate for that case fails with the memo (decision on question 3). |
 | QD21 | **Queries have no keys per target** (revision 3). Dependencies come from one `PackageDependencies` table per package, with explicit and implicit edges in one value; filters and definitions read the `Package` value. This replaces QD15 and comes before QD1. |
 | QD22 | **Closure nodes, `TargetSetClosure`, the height guard, the `closure` tier and the reverse index (QD1 to QD5) are built only if the scale gate of step 7 asks for them.** QD18, QD19 and QD20 apply to them when they are. |
 | QD23 | **Cold gates are "no worse".** Cold time is external repositories, which this design does not touch. |
-| QD24 | **`--keep_going` for query is designed in `docs/query-keep-going.md`** (user's decision on question 12). |
-| QD25 | **Splitting `deps` by label range is not decided now.** It is revisited with the numbers of the scale step (user's decision on question 6). |
-| QD20 | **The height guard of 64 is provisional.** It is fixed only after node and entry heights are measured on a repository deeper than bb-storage. Until then no closure entry is written to a store that is meant to last (user's decision on question 8; the restriction on stores was confirmed by the user). |
+| QD24 | **`--keep_going` for query is designed in `docs/query-keep-going.md`** (decision on question 12). |
+| QD25 | **Splitting `deps` by label range is not decided now.** It is revisited with the numbers of the scale step (decision on question 6). |
+| QD20 | **The height guard of 64 is provisional.** It is fixed only after node and entry heights are measured on a repository deeper than bb-storage. Until then no closure entry is written to a store that is meant to last (decision on question 8; the restriction on stores was confirmed). |
 
 ## 9. Plan and gates
 
@@ -534,7 +534,7 @@ Rewritten in revision 3. Bazel 9.3.3 only, with the distdir of `claude/refgraph-
 
 **Common to every gate.**
 
-- Machine, cluster, tree and scripts of `docs/query-measurements.md` (`tools/query-measurements/`), candidate and control in the same session. Three runs; the median for times; counts in every run. Cold runs repeat within 10%, so cold thresholds are control × 1.10.
+- Machine, cluster, tree and scripts of `docs/query-measurements.md` (`tools/query-measurements/`), candidate and control measured back to back. Three runs; the median for times; counts in every run. Cold runs repeat within 10%, so cold thresholds are control × 1.10.
 - *Build gate:* `//cmd/bb_storage` cold, after the edit, and no-op, against the tree before the step. Wall and CPU of each process at most control × 1.05 + 1 (cold: × 1.10). Keys, resolves and tag writes within 0.5% of the control, and the no-op at 1 resolve. Reference values: M9.
 - *Correctness:* for Q1 to Q4, QU and one query per operator in the unit tests, the output is identical to the output before the step.
 - A failed threshold blocks the step. It is not a reason to change the threshold.
@@ -552,7 +552,7 @@ Rewritten in revision 3. Bazel 9.3.3 only, with the distdir of `claude/refgraph-
 | 8 | **Closure nodes, then the tier** (only by step 7). Steps 1 to 3 of revision 2: `TargetClosure` on the tables, the walk with its fallback, `TargetSetClosure`; then the tier with the fan-out follow-up's frontier change (QD18). | At N = 10^6: the conditions of step 7 no longer hold. On bb-storage: keys reached by Q1 as a new query at most step 1's + N' + 50 without the tier, and at most step 1's − 900 with it; after the edit of M5, resolves at most step 1's + 4 × N' and tag writes at most + 2 × N'. Tests T1 (a chain of 300), T2 (cycles, single builder and `force`), T5 and the review's P1, P2, P8, P13. Uncovered counter 0, largest deep entry height at most 192. The guard is fixed from a deeper repository first (QD20). |
 | 9 | **Fan-out run** at N = 10^6 under `force` (3 builders, 2 evaluators, batches of up to 64). | Completes. 0 mismatches against a single builder on the keys two single runs agree on. Duplication at most 1.05. Stored tags identical between off, collapsed and `force`. §5.4 decides on `QueryTargets` chunks. |
 
-Not in the plan, and reported to the coordinating session because they bound what this plan can reach:
+Not in the plan, and noted here because they bound what this plan can reach:
 
 - **The lower tiers** are about 5,500 of the 6,500 keys Q1 reaches after step 1. Fewer lookups there come from the fan-out work (F1, F3, D8), not from this design.
 - **Signature verification** is 35% of builder CPU in warm runs, a cost per tag resolution.
@@ -566,7 +566,7 @@ Not in the plan, and reported to the coordinating session because they bound wha
 
 ## 11. Questions and answers
 
-All questions of revisions 1 to 3 are answered by the user. Numbers are those of the first version.
+All questions of revisions 1 to 3 are answered. Numbers are those of the first version.
 
 | # | question | answer | recorded as |
 |---|---|---|---|
