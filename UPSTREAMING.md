@@ -10,7 +10,7 @@ item before the PRs arrive, so no review time is spent on a shape
 he'd reject. Each item ends with one question.
 
 **How to respond:** per item ID, e.g. "Fix 2: agree",
-"Perf 3: disagree, because …" or "Doc 2: talk first".
+"Perf 3: disagree, because …" or "Feature 1: talk first".
 [WIP.md](WIP.md) on this branch lists every branch and head mentioned here.
 
 ## Ordering principles
@@ -333,65 +333,7 @@ critical path, and the no-op to under 1 s, against 43 s and 41 s for Base B.
 - **Perf 7:** is builder-local soft state acceptable at all, if a builder
   without it falls back to storage with the same result?
 
-## 5. Designs and docs we'd like feedback on
-
-### Doc 1: What storage and the scheduler can observe
-
-- **Branch:** [`sstriker/20261213-cryptography-overview-exposure`](https://github.com/sstriker/bonanza/tree/sstriker/20261213-cryptography-overview-exposure) @ `fe650795`
-- **What it is.** A new section of `docs/cryptography_overview.md`
-  describing upstream as it is today. Each statement cites code. In short:
-  - Tag key hashes are already keyed through the encoder configuration.
-  - Storage sees the object graph, approximate sizes, equality of objects,
-    tag records and timing.
-  - The scheduler sees the plaintext fields of actions.
-- It spells out two existing weaknesses:
-  - The stable fingerprint of HTTP fetches is an unkeyed hash of the URLs, so
-    the scheduler can confirm a guess.
-  - The all-zero nonce lets the scheduler recognise a resubmitted action.
-- **Question:** OK to document these two as they are now, or would Ed
-  rather fix them first?
-
-### Doc 2: Query: fewer keys, `--keep_going`
-
-- **Branch:** [`sstriker/20261212-query-design`](https://github.com/sstriker/bonanza/tree/sstriker/20261212-query-design)
-  (`docs/query-design.md`, `docs/query-keep-going.md`). Measurements are in
-  [`docs/query-measurements.md`](https://github.com/sstriker/bonanza/blob/sstriker/20261212-query-measurements/docs/query-measurements.md).
-- **Direction.**
-  - Repeating a query costs one resolve. An edited or new query costs two
-    resolves per key reached: `deps(//cmd/bb_storage)` takes 4.5–5 s over
-    15,600 keys, 10,110 of which are the two keys per target. So the first
-    step is one table of dependencies per package, which should remove a
-    little over half of those keys.
-  - Streaming is for unordered output only.
-  - `--keep_going` prints partial results and exits 3, like Bazel. Nothing
-    computed with knowledge of a failure is stored.
-- These are working documents; we'd condense them before asking for a
-  review.
-- **Question:** is a per-package dependency table the right first step
-  for `deps`/`rdeps`, and is "partial results aren't cached" acceptable for
-  `--keep_going`?
-
-### Doc 3: First complete value wins for result tags, and several regions (later)
-
-- **Status.** Not ready yet. We're designing "first complete value wins" for
-  tags that hold results: an optional signed epoch in the tag value, and
-  `UpdateTag` returning the value it kept. This would make caches converge
-  when two builders compute different bytes for the same key, and it is a
-  prerequisite for storage in several regions. We'll open a discussion when
-  it's written up.
-- **Early question:** is first-wins for results something Ed would want
-  in the Tag Store itself, or in a layer above it?
-
-### Background reading (no question)
-
-- [`docs/reproducibility.md`](https://github.com/sstriker/bonanza/blob/sstriker/20261212-reproducibility/docs/reproducibility.md):
-  why two builds of bb-storage store different results (motivates Fixes 4
-  and 5).
-- [`docs/fanout-design-review.md`](https://github.com/sstriker/bonanza/blob/sstriker/20261212-fanout-design-review/docs/fanout-design-review.md)
-  and [`docs/storage-exposure-review.md`](https://github.com/sstriker/bonanza/blob/sstriker/20261212-storage-exposure-review/docs/storage-exposure-review.md):
-  the fan-out decisions, and what the read-path prototypes reveal to storage.
-
-## 6. Not planned upstream
+## 5. Not planned upstream
 
 - **Bloom filter of tag keys** (answers lookups of absent tags in the
   frontend). We're keeping it on the fork for now and aren't proposing it.
