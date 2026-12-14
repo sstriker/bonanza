@@ -190,7 +190,7 @@ commit of the component named (`tools/fixups/<component>.patch`):
   `sstriker/20261212-git-repository-repro` (`git clone --revision`).
 - **Frontier and fan-out depend on Ed's #92**, which is CLOSED
   unmerged. It is his work, included through perf_int's perf-base
-  (`fe4a2665`, #92 @ `c6639cec`), pending his new key-order version.
+  (`fe4a2665`, #92 @ `c6639cec`), closed in favour of training weights files that choose which nodes to hoist.
 - **The prototypes have not been gated together in this exact
   combination** (perf_int plus the newer follow-ups plus the credential
   stack and the bloom filter). Results measured on perf_int don't
