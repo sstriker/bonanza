@@ -127,7 +127,8 @@ func (s *store) ResolveTag(ctx context.Context, namespace object.Namespace, key 
 	return valueWithLease.SignedValue, valueWithLease.Lease != 0 && valueWithLease.Lease >= leaseIncompleteCutoff, nil
 }
 
-func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease object_flatbacked.Lease) error {
+func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease object_flatbacked.Lease) (tag.SignedValue, bool, error) {
+	var badSignedValue tag.SignedValue
 	now := s.clock.Now()
 	timestampInFuture := value.Value.Timestamp.After(now.Add(s.maximumTimestampSkew))
 
@@ -139,6 +140,7 @@ func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key t
 	if leaseNow := object_flatbacked.NewLeaseFromTime(now); lease > leaseNow {
 		lease = leaseNow
 	}
+	leaseIncompleteCutoff := object_flatbacked.NewLeaseFromTime(s.getLeaseRenewalCutoff())
 
 	s.lock.Lock()
 	defer s.lock.Unlock()
@@ -147,7 +149,7 @@ func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key t
 	found := true
 	if err != nil {
 		if status.Code(err) != codes.NotFound {
-			return util.StatusWrap(err, "Failed to get existing value of tag")
+			return badSignedValue, false, util.StatusWrap(err, "Failed to get existing value of tag")
 		}
 		found = false
 	}
@@ -157,7 +159,7 @@ func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key t
 		// future. Only permit them if the value is already
 		// stored, so that values stored before this check was
 		// introduced can still have their leases renewed.
-		return status.Errorf(codes.InvalidArgument, "Timestamp of value lies %s in the future, which exceeds the maximum permitted clock skew of %s", value.Value.Timestamp.Sub(now), s.maximumTimestampSkew)
+		return badSignedValue, false, status.Errorf(codes.InvalidArgument, "Timestamp of value lies %s in the future, which exceeds the maximum permitted clock skew of %s", value.Value.Timestamp.Sub(now), s.maximumTimestampSkew)
 	}
 
 	// Determine whether the provided value should replace the
@@ -167,11 +169,14 @@ func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key t
 	// tag, which stores the same signed value with a higher lease,
 	// would be discarded, causing every subsequent resolution of the
 	// tag to renew it again.
+	keepExisting := func(outcome prometheus.Counter) (tag.SignedValue, bool, error) {
+		outcome.Inc()
+		return existingValue.SignedValue, existingValue.Lease != 0 && existingValue.Lease >= leaseIncompleteCutoff, nil
+	}
 	if found {
 		if existingValue.SignedValue.Equal(value) {
 			if lease <= existingValue.Lease {
-				s.updatesKeptSameReference.Inc()
-				return nil
+				return keepExisting(s.updatesKeptSameReference)
 			}
 			s.updatesRenewed.Inc()
 		} else {
@@ -180,29 +185,29 @@ func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key t
 				s.updatesReplacedHigherEpoch.Inc()
 			case 0:
 				if lease <= existingValue.Lease {
-					s.updatesKeptDifferentReference.Inc()
-					return nil
+					return keepExisting(s.updatesKeptDifferentReference)
 				}
 				s.updatesReplacedSameEpochHigher.Inc()
 			case 1:
 				if existingValue.SignedValue.Value.Reference == value.Value.Reference {
-					s.updatesKeptSameReference.Inc()
-				} else {
-					s.updatesKeptDifferentReference.Inc()
+					return keepExisting(s.updatesKeptSameReference)
 				}
-				return nil
+				return keepExisting(s.updatesKeptDifferentReference)
 			}
 		}
 	} else {
 		s.updatesInserted.Inc()
 	}
 
-	return s.tagsMap.Put(
+	if err := s.tagsMap.Put(
 		key,
 		ValueWithLease{
 			SignedValue: value,
 			Lease:       lease,
 		},
 		struct{}{},
-	)
+	); err != nil {
+		return badSignedValue, false, err
+	}
+	return value, lease != 0 && lease >= leaseIncompleteCutoff, nil
 }

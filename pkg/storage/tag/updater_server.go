@@ -7,8 +7,6 @@ import (
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
-
-	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 type updaterServer struct {
@@ -29,7 +27,7 @@ func NewUpdaterServer(updater Updater[object.Namespace, []byte], clusterWatermar
 	}
 }
 
-func (s *updaterServer) UpdateTag(ctx context.Context, request *tag.UpdateTagRequest) (*emptypb.Empty, error) {
+func (s *updaterServer) UpdateTag(ctx context.Context, request *tag.UpdateTagRequest) (*tag.UpdateTagResponse, error) {
 	if err := s.clusterWatermark.ProcessLeaseValidationContext(request.GetLeaseValidationContext()); err != nil {
 		return nil, util.StatusWrap(err, "Invalid lease validation context")
 	}
@@ -49,8 +47,14 @@ func (s *updaterServer) UpdateTag(ctx context.Context, request *tag.UpdateTagReq
 		return nil, util.StatusWrap(err, "Invalid signed value")
 	}
 
-	if err := s.updater.UpdateTag(ctx, namespace, key, signedValue, request.GetLease()); err != nil {
+	kept, complete, err := s.updater.UpdateTag(ctx, namespace, key, signedValue, request.GetLease())
+	if err != nil {
 		return nil, err
 	}
-	return &emptypb.Empty{}, nil
+	response := &tag.UpdateTagResponse{}
+	if kept.IsSet() {
+		response.SetSignedValue(kept.ToProto())
+		response.SetComplete(complete)
+	}
+	return response, nil
 }

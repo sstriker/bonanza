@@ -10,7 +10,7 @@ import (
 
 	"github.com/buildbarn/bb-storage/pkg/util"
 
-	"google.golang.org/protobuf/types/known/emptypb"
+	"google.golang.org/grpc/codes"
 )
 
 type updater struct {
@@ -32,25 +32,39 @@ func NewUpdater(client tag_pb.UpdaterClient, leaseValidationContextSource object
 	}
 }
 
-func (d *updater) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease []byte) error {
+func (d *updater) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease []byte) (tag.SignedValue, bool, error) {
+	var badSignedValue tag.SignedValue
 	keyMessage, err := key.ToProto()
 	if err != nil {
-		return util.StatusWrap(err, "Failed to marshal key")
+		return badSignedValue, false, util.StatusWrap(err, "Failed to marshal key")
 	}
-
 	request := tag_pb.UpdateTagRequest_builder{
 		Namespace:   namespace.ToProto(),
 		Key:         keyMessage,
 		SignedValue: value.ToProto(),
 		Lease:       lease,
 	}.Build()
-	_, err = object.CallWithLeaseValidationContext(
+	response, err := object.CallWithLeaseValidationContext(
 		ctx,
 		d.leaseValidationContextSource,
-		func(leaseValidationContext *object_pb.LeaseValidationContext) (*emptypb.Empty, error) {
+		func(leaseValidationContext *object_pb.LeaseValidationContext) (*tag_pb.UpdateTagResponse, error) {
 			request.SetLeaseValidationContext(leaseValidationContext)
 			return d.client.UpdateTag(ctx, request)
 		},
 	)
-	return err
+	if err != nil {
+		return badSignedValue, false, err
+	}
+
+	// Storage shards running an older version do not report which
+	// value is associated with the tag.
+	keptMessage := response.GetSignedValue()
+	if keptMessage == nil {
+		return badSignedValue, false, nil
+	}
+	kept, err := tag.NewSignedValueFromProto(keptMessage, namespace.ReferenceFormat, key)
+	if err != nil {
+		return badSignedValue, false, util.StatusWrapWithCode(err, codes.Internal, "Received invalid signed value from server")
+	}
+	return kept, response.GetComplete(), nil
 }
