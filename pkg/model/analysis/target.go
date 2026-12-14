@@ -44,13 +44,10 @@ func (*baseComputer[TReference, TMetadata]) lookupTargetDefinitionInTargetList(c
 	return model_core.Nested(target, definition), nil
 }
 
-func (c *baseComputer[TReference, TMetadata]) ComputeTargetValue(ctx context.Context, key model_analysis_pb.Target_KeyView, e TargetEnvironment[TReference, TMetadata]) (PatchedTargetValue[TMetadata], error) {
-	analysisReaders, gotAnalysisReaders := getAnalysisReaders(e)
-
-	targetLabel, err := label.NewCanonicalLabel(key.GetLabel())
-	if err != nil {
-		return PatchedTargetValue[TMetadata]{}, fmt.Errorf("invalid target label: %w", err)
-	}
+// lookupTargetDefinitionInPackage obtains the definition of a target
+// from the values of Package of the target's package. If the target
+// does not exist, a message that is not set is returned.
+func (c *baseComputer[TReference, TMetadata]) lookupTargetDefinitionInPackage(ctx context.Context, e PackageValueGetter[TReference], analysisReaders *Readers[TReference], targetLabel label.CanonicalLabel) (model_core.Message[model_starlark_pb.Target_DefinitionView, TReference], error) {
 	canonicalPackage := targetLabel.GetCanonicalPackage().String()
 	targetName := targetLabel.GetTargetName()
 	targetNameStr := targetName.String()
@@ -74,27 +71,16 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetValue(ctx context.Con
 	// obtained by slicing the target's name.
 	var macroInstanceName []string
 	macroInstanceNameLength := 0
-
-	if !gotAnalysisReaders {
-		return PatchedTargetValue[TMetadata]{}, evaluation.ErrMissingDependency
-	}
 	for {
 		packageValue := e.GetPackageValue((&model_analysis_pb.Package_KeyBuilder{}).
 			SetLabel(canonicalPackage).
 			SetMacroInstanceName(protorecord.BuildRepeatedString(macroInstanceName...)))
 		if !packageValue.IsSet() {
-			return PatchedTargetValue[TMetadata]{}, evaluation.ErrMissingDependency
+			return model_core.Message[model_starlark_pb.Target_DefinitionView, TReference]{}, evaluation.ErrMissingDependency
 		}
 		definition, err := c.lookupTargetDefinitionInTargetList(ctx, analysisReaders, model_core.Nested(packageValue, packageValue.Message.GetTargets()), targetName)
-		if err != nil {
-			return PatchedTargetValue[TMetadata]{}, err
-		}
-		if definition.IsSet() {
-			patchedDefinition := model_core.Patch(e, definition)
-			return model_core.NewPatchedMessage(
-				(&model_analysis_pb.Target_ValueBuilder{}).SetDefinition(patchedDefinition.Message),
-				patchedDefinition.Patcher,
-			), nil
+		if err != nil || definition.IsSet() {
+			return definition, err
 		}
 
 		nameSuffix := targetNameStr[macroInstanceNameLength:]
@@ -116,16 +102,41 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetValue(ctx context.Con
 				return model_starlark.CompareMacroInstanceNames(nameSuffix, firstKey)
 			},
 		); err != nil {
-			return PatchedTargetValue[TMetadata]{}, err
+			return model_core.Message[model_starlark_pb.Target_DefinitionView, TReference]{}, err
 		}
 		if precedingNameSuffix == nil || !model_starlark.IsValidMacroDeclarationName(*precedingNameSuffix, nameSuffix) {
 			// Target does not exist.
-			return model_core.NewSimplePatchedMessage[TMetadata](&model_analysis_pb.Target_ValueBuilder{}), nil
+			return model_core.Message[model_starlark_pb.Target_DefinitionView, TReference]{}, nil
 		}
 		ownerNameLength := macroInstanceNameLength + len(*precedingNameSuffix)
 		macroInstanceName = append(macroInstanceName, targetNameStr[macroInstanceNameLength:ownerNameLength])
 		macroInstanceNameLength = ownerNameLength
 	}
+}
+
+func (c *baseComputer[TReference, TMetadata]) ComputeTargetValue(ctx context.Context, key model_analysis_pb.Target_KeyView, e TargetEnvironment[TReference, TMetadata]) (PatchedTargetValue[TMetadata], error) {
+	analysisReaders, gotAnalysisReaders := getAnalysisReaders(e)
+
+	targetLabel, err := label.NewCanonicalLabel(key.GetLabel())
+	if err != nil {
+		return PatchedTargetValue[TMetadata]{}, fmt.Errorf("invalid target label: %w", err)
+	}
+	if !gotAnalysisReaders {
+		return PatchedTargetValue[TMetadata]{}, evaluation.ErrMissingDependency
+	}
+	definition, err := c.lookupTargetDefinitionInPackage(ctx, e, analysisReaders, targetLabel)
+	if err != nil {
+		return PatchedTargetValue[TMetadata]{}, err
+	}
+	if !definition.IsSet() {
+		// Target does not exist.
+		return model_core.NewSimplePatchedMessage[TMetadata](&model_analysis_pb.Target_ValueBuilder{}), nil
+	}
+	patchedDefinition := model_core.Patch(e, definition)
+	return model_core.NewPatchedMessage(
+		(&model_analysis_pb.Target_ValueBuilder{}).SetDefinition(patchedDefinition.Message),
+		patchedDefinition.Patcher,
+	), nil
 }
 
 // TargetEnvironmentForTesting is used to generate mocks for testing
