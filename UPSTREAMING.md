@@ -34,6 +34,7 @@ he'd reject. Each item ends with one question.
 | Fix 2 | `storage/object/object.proto` | `GetWatermark(google.protobuf.Empty)` becomes `GetWatermark(GetWatermarkRequest)` with an optional `lease_validation_context` | Wire compatible both ways |
 | Fix 4 | `model/analysis/analysis.pr` (no file edit) | `RawActionResult` values keep their type, but the `Result` they reference holds less | Old values remain readable |
 | Feature 1 | `model/analysis/analysis.pr` | New `repo_overrides` and `client_directories` in the build specification | Additive |
+| Feature 2 | `model/analysis/analysis.pr` | New `PackageDependencies` key (one table of dependencies per package); errors of partial results in `QueryExpansion`/`QueryResult` values | Additive |
 | Perf 2 (C4) | `storage/tag/tag.proto` | Streaming `ResolveTags`/`UpdateTags` | Additive |
 | Perf 3 (C3) | on-disk tag record | Record checksum | Tag stores start cold once |
 | Perf 4 (F1) | `model/evaluation/cache/cache.pr` | `graphlet_hits` in `LookupResult.Initial` | Additive |
@@ -245,6 +246,7 @@ No re-description, just the links:
 - [#89](https://github.com/bonanzabuild/bonanza/pull/89), [#91](https://github.com/bonanzabuild/bonanza/pull/91), [#93](https://github.com/bonanzabuild/bonanza/pull/93): credentials stack (drafts).
 - [#100](https://github.com/bonanzabuild/bonanza/pull/100): `target_compatible_with` on `alias()`. It now only enforces it inside `VisibleTarget`.
 - [#102](https://github.com/bonanzabuild/bonanza/pull/102): `package()` after targets.
+- [#104](https://github.com/bonanzabuild/bonanza/pull/104): render `visibility` in `query --output=build` (follow-up to #99).
 
 ## 3. Features not yet in review
 
@@ -280,6 +282,48 @@ No re-description, just the links:
 - **Question:** OK to implement these as client-uploaded snapshots
   handled natively by the builder, with "fail and name the flag" for paths
   the client didn't provide?
+
+### Feature 2: Query: fewer keys per query, the missing operators, and `--keep_going`
+
+- **Design:** [`sstriker/20261212-query-design`](https://github.com/sstriker/bonanza/tree/sstriker/20261212-query-design)
+  (`docs/query-design.md`, `docs/query-keep-going.md`), based on
+  [measurements](https://github.com/sstriker/bonanza/blob/sstriker/20261212-query-measurements/docs/query-measurements.md)
+  on bb-storage. The fixes that measuring turned up are already upstream or
+  in review (#99, #100, #102).
+- **Problem.**
+  - Repeating a query costs one resolve, but a new or edited query costs two
+    keys per target reached (`Target` and `TargetDirectDependencies`):
+    `deps(//cmd/bb_storage)` reaches 15,600 keys, takes 31,200 resolves and
+    4.5–5 s on a warm tree.
+  - `allpaths`, `somepath`, `same_pkg_direct_rdeps`, `loadfiles` and
+    `buildfiles` are missing.
+  - One package that fails to load fails the whole query, and failures
+    aren't stored, so a failing query is evaluated again every time. Three
+    of seven queries measured on bb-storage failed this way.
+- **Change**, in steps, each with its own gate:
+  1. One table of dependencies per package (`PackageDependencies`), which
+     the search reads; per-target keys leave the query path. Expected on
+     bb-storage: about 6,500 keys, 13,000 resolves and 2 s for that query.
+     Builds are unaffected; the gate checks this.
+  2. `allpaths`, `somepath` (shortest path, ties broken by label) and
+     `same_pkg_direct_rdeps` on those tables; then `loadfiles` and
+     `buildfiles`.
+  3. `--keep_going`: print the partial result and the errors and exit with
+     3, like Bazel. Nothing computed with knowledge of a failure is stored,
+     so stored entries stay functions of content; the flag travels in the
+     action, not in any key.
+  4. Streaming output and `--order_output` only after measuring that they
+     pay off; a closure index or tier only if larger graphs need it.
+- **Schema.** `analysis.pr`: a new `PackageDependencies` key, and the errors
+  of partial results in the `QueryExpansion`/`QueryResult` values.
+- **Unlike Bazel.** A label that can't be made canonical is an error of that
+  one edge, recorded in the table, rather than failing its whole package.
+- **Dependencies.** None for step 1.
+- **Size.** Design only so far. Step 1 is a new function plus changes to the
+  query search; the others are smaller.
+- **Question:** is one table of dependencies per package the right first
+  step for `deps`/`rdeps`, and is "partial results under `--keep_going` are
+  returned but never stored" acceptable?
 
 ## 4. Performance direction
 
