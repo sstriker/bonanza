@@ -21,6 +21,7 @@ func TestQueryResult(t *testing.T) {
 	// of the root module. The resulting canonical query should be
 	// requested in normal form.
 	e := NewMockQueryResultEnvironmentForTesting(ctrl)
+	targetDefinitions := expectTargetDefinitions(e.EXPECT())
 	e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
 	e.EXPECT().GetRootModuleValue(
 		eqKey(&model_analysis_pb.RootModule_KeyBuilder{}),
@@ -33,9 +34,7 @@ func TestQueryResult(t *testing.T) {
 	e.EXPECT().GetQueryExpansionValue(
 		eqKey((&model_analysis_pb.QueryExpansion_KeyBuilder{}).SetQuery("let v0 = deps(@@foo+//:x) in $v0 - $v0").SetIncludeImplicitDeps(true)),
 	).Return(testMessageBuilderView[model_analysis_pb.QueryExpansion_ValueView](newQueryExpansionValue("@@foo+//:x")))
-	e.EXPECT().GetTargetValue(
-		eqKey((&model_analysis_pb.Target_KeyBuilder{}).SetLabel("@@foo+//:x")),
-	).Return(testMessageBuilderView[model_analysis_pb.Target_ValueView](newSourceFileTargetValue()))
+	targetDefinitions.addValue("@@foo+//:x", newSourceFileTargetValue())
 
 	value, err := bct.computer.ComputeQueryResultValue(ctx, testMessageBuilderView[model_analysis_pb.QueryResult_KeyView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.QueryResult_KeyBuilder{}).
 		SetQuery("deps(@foo//:x) - deps(@@foo+//:x)").
