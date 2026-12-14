@@ -1,6 +1,6 @@
 # Fan-out design review (2026-12-12)
 
-Decision document for the follow-up of the fan-out prototype. Docs only: nothing in this branch changes code. An implementation session should be able to follow §4 to §6 without the documents below.
+Decision document for the follow-up of the fan-out prototype. Docs only: nothing in this branch changes code. An implementer should be able to follow §4 to §6 without the documents below.
 
 What was read:
 
@@ -9,9 +9,9 @@ What was read:
 - `docs/storage-exposure-review.md` on `sstriker/20261212-storage-exposure-review`, used as an additional criterion (§2.5).
 - The code of `sstriker/20261211-proto-fanout` (`7815fc5`) and of the reviewed frontier branch `sstriker/20261211-frontier` (`74dda188`, commits `0165fe8` and `74dda18`): `pkg/model/evaluation/frontier.go`, `frontier_deep.go`, `fanout.go`, the upload path of `recursive_computer.go`, `pkg/model/analysis/frontier.go`, `cache.pr`, and the lease code under `pkg/storage/tag` and `pkg/storage/object/local`.
 
-Nothing was built or run. Each claim is marked **C** (confirmed by reading the code or a measurement in the documents above) or **E** (my estimate or argument). Every E that the plan depends on has a check in §5 or §6.
+Nothing was built or run. Each claim is marked **C** (confirmed by reading the code or a measurement in the documents above) or **E** (our estimate or argument). Every E that the plan depends on has a check in §5 or §6.
 
-The pushed copy of `perf-int.md` ends at §6. The coordinating session supplied the configuration and the numbers of §7(d); they are in §6.
+The pushed copy of `perf-int.md` ends at §6. The configuration and the numbers of its later §7(d) are given in §6 of this document.
 
 ## 1. Decisions
 
@@ -57,7 +57,7 @@ The pushed copy of `perf-int.md` ends at §6. The coordinating session supplied 
 1. **Finding a finished unit costs more than one resolve.** With A it costs two resolves (the list of cut keys, then the entry), after the keys in its cut are evaluated in the task.
    - For repo, loading and analysis units, the cut keys are lower-tier units that the parent needs in any case: the parent must hash the same keys to write its own tier entry, because what it stores may not depend on mode. Cut summaries delivered those values without lookups, at 26% of cold builder CPU (C: proto-fanout §8.2). A delivers them through the keys' own entries.
    - For execution and completion units and the top tier, the cut is the nearest units of any tier, and each of those is looked up the same way. A task that needs a high unit therefore walks the units below it as an edit build does: at most the 18,258 units an edit visits on bb-storage (C: §8.1), and the lower tiers at about 33,000 resolves without F1 (E: twice the 14,523 source, 138 repo and 2,070 loading keys of F6 §4.1).
-   - This is paid once per RecursiveComputer. The prototype creates one per task run (C: proto-fanout §5), and there were 8,150 task runs on bb-storage. Without D8 I expect `force` to get slower, not faster (E). With D8 the cost is one walk of the lower tiers per builder per build, plus two resolves per unit found.
+   - This is paid once per RecursiveComputer. The prototype creates one per task run (C: proto-fanout §5), and there were 8,150 task runs on bb-storage. Without D8 we expect `force` to get slower, not faster (E). With D8 the cost is one walk of the lower tiers per builder per build, plus two resolves per unit found.
 2. **A hit on a unit gives the parent less memory relief.** A whole-input hit needed no key state below the unit. A tier hit needs key state for the cut, and so on down. A task holds state for the units an edit walk visits below its batch, not for the 81% of keys that are not units. The coordinator is no longer free of evaluation state: it ends with a stub per visited unit (about 9% of keys on bb-storage). At 10^8 keys that is 10^7 stubs, 1.7 GB at the design's 170 B and 5 GB at today's 450-520 B (E). The top tier's fine stop sets need the values of all source keys below the root in any design that keeps the principles, so this is a property of the frontier set more than of A. It is open question 4.
 3. **In-build sharing is kept.** Every evaluated key is uploaded, and the coordinator's table still ensures that a unit is in flight once. What changes is the price of the lookup (loss 1).
 4. **Resuming a delegated unit is kept.** `ResumeWaitingKey` already runs the ordinary path and computes locally on a miss (C: `fanout.go:138-152`), so nothing depends on a particular entry existing.
@@ -101,7 +101,7 @@ What does give a lookup with no descent, without storing anything, is D8: the sa
 Why this meets the requirements:
 
 - **Content only.** Everything referenced is a function of the values of K's cut: graphlets and deep entries by construction, cut lists because they are a sorted list of keys. Initial and missing-dependency entries are not: they are merged with what is stored and carry a clock value (C: fanout-design §3.1). Today's covered lists contain them, which is why proto-fanout §4 notes that deep entry objects are not functions of content, and why 34-38 of 338 tags pointed to different objects under `force` (C: §7.4 item 1). A reference to one version of an initial entry also stops protecting the key as soon as another build merges a new version under the same tag.
-- **Cost.** No list per key of the lookup results it read (32 B per key plus about 72 B per reference today, C: proto-fanout §4), and no B-trees over every key between a unit and its cut. What remains is one reference per pair of unit and nearest unit below it, gathered by the walk that already computes the cut. I expect about 1% of cold builder CPU against 15% (E; gate in §6).
+- **Cost.** No list per key of the lookup results it read (32 B per key plus about 72 B per reference today, C: proto-fanout §4), and no B-trees over every key between a unit and its cut. What remains is one reference per pair of unit and nearest unit below it, gathered by the walk that already computes the cut. We expect about 1% of cold builder CPU against 15% (E; gate in §6).
 - **Height.** At most 192, plus up to two levels for a list that spills, plus one for the entry, plus four for the chain of the top tier: 199. This holds on any graph, because the guard compares heights of objects, not depths of the graph.
 - **Determinism.** A unit's deep entries are written before its value state becomes "uploaded" (C: `recursive_computer.go:468-478`), and the walk waits for the units it refers to (the existing `cutPending`). A parent therefore always sees the entries of its children, whether they were written in this build or obtained through a hit, and they are the same objects in both cases.
 
@@ -225,7 +225,7 @@ Also: `bazel test //...` passes; `//pkg/model/evaluation:evaluation_test` passes
 
 **Workload and machine:** as perf-int §5. bb-storage `//cmd/bb_storage` on a fresh demo cluster, 4 cores, one storage replica, four shards, nothing else running, `readcost/profile_settle.sh`. Steps: cold, edit 1, edit 2, no-op.
 
-**Variants, all measured in the same session on the same machine:**
+**Variants, all measured back to back on the same machine:**
 
 | variant | what |
 |---|---|
@@ -277,7 +277,7 @@ A failed threshold blocks the merge. It is not a reason to change a threshold.
 
 ## 7. Open questions
 
-1. *(Answered by the coordinating session: the control of §6 is the configuration of perf-int §7(d).)* Remaining: should `Initial` hold the cut lists (FR-1)? It conflicts with D6 unless question 2 is answered with a way to renew tags (§2.5).
+1. *(Answered: the control of §6 is the configuration of perf-int §7(d).)* Remaining: should `Initial` hold the cut lists (FR-1)? It conflicts with D6 unless question 2 is answered with a way to renew tags (§2.5).
 2. **Lease coverage is narrower than F6 §4.4** (D6): initial entries and lookup chains of skipped keys are not kept alive, because they are not functions of content and a reference to one version does not protect the next. The cost is recomputing a unit and the keys down to the nearest units below it, after expiry, when all of its deep entries miss. Is that acceptable, or should storage get a way to renew a set of tags (F6's question 2 to the maintainer)?
 3. **Graphs with chains of same-tier units beyond the guard** get partial coverage. A design with log height and exact coverage costs as much as flat lists. Is partial coverage acceptable for such graphs, or should entries flatten a bounded window of levels, which divides the height by the window at a cost that grows with it?
 4. **Memory of high tasks and of the coordinator.** They hold a stub per unit that an edit walk visits below them. At 10^7 keys and above this needs stage 1's stubs at the designed size, and narrowing evaluated locally (F6 §4.6), which removes most source keys. Should the root be delegated to an evaluator, so that the coordinator holds only the table?
