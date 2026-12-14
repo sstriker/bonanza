@@ -304,6 +304,17 @@ message UploadDagsResponse {
     // writing one of its child objects, status.code is set to
     // CANCELLED.
     google.rpc.Status status = 2;
+
+    // If status is OK, the value that is associated with the tag
+    // after it was written. If it differs from the value that was
+    // provided, the server preferred an existing value.
+    //
+    // Unset if the server does not report it.
+    bonanza.storage.tag.SignedValue signed_value = 3;
+
+    // If set, the lease of the object referenced by signed_value is
+    // valid. See bonanza.storage.tag.UpdateTagResponse.complete.
+    bool signed_value_complete = 4;
   }
 
   oneof type {
