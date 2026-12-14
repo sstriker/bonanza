@@ -58,6 +58,16 @@ var (
 		[]string{"pkix_public_key", "size_class", "outcome"},
 	)
 
+	inMemoryBuildQueueTasksWithAffinityKeyTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "scheduler",
+			Name:      "in_memory_build_queue_tasks_with_affinity_key_total",
+			Help:      "Number of tasks created through Execute() for which the client provided an affinity key.",
+		},
+		[]string{"pkix_public_key", "size_class"},
+	)
+
 	inMemoryBuildQueueInvocationsCreatedTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: "bonanza",
@@ -286,6 +296,7 @@ type InMemoryBuildQueue struct {
 func NewInMemoryBuildQueue(clock clock.Clock, uuidGenerator util.UUIDGenerator, randomNumberGenerator random.SingleThreadedGenerator, configuration *InMemoryBuildQueueConfiguration, actionRouter routing.ActionRouter) *InMemoryBuildQueue {
 	inMemoryBuildQueuePrometheusMetrics.Do(func() {
 		prometheus.MustRegister(inMemoryBuildQueueInFlightDeduplicationsTotal)
+		prometheus.MustRegister(inMemoryBuildQueueTasksWithAffinityKeyTotal)
 
 		prometheus.MustRegister(inMemoryBuildQueueInvocationsCreatedTotal)
 		prometheus.MustRegister(inMemoryBuildQueueInvocationsActivatedTotal)
@@ -417,7 +428,8 @@ func (bq *InMemoryBuildQueue) Execute(in *remoteexecution_pb.ExecuteRequest, out
 	if t, ok := bq.inFlightDeduplicationMap[deduplicationKey]; ok {
 		// A task for the same action reference already exists
 		// against which we may deduplicate. No need to create a
-		// task.
+		// task. The affinity key of the existing task is
+		// retained, as affinity keys are mere hints.
 		initialSizeClassSelector.Abandoned()
 		scq := t.getCurrentSizeClassQueue()
 		i := scq.getOrCreateInvocation(bq, invocationKeys)
@@ -484,12 +496,16 @@ func (bq *InMemoryBuildQueue) Execute(in *remoteexecution_pb.ExecuteRequest, out
 			AuxiliaryMetadata:         auxiliaryMetadata,
 			W3CTraceContext:           w3cTraceContext,
 		}.Build(),
+		affinityKey:             in.GetAffinityKey(),
 		expectedDuration:        expectedDuration,
 		initialSizeClassLearner: initialSizeClassLearner,
 		stageChangeWakeup:       make(chan struct{}),
 	}
 	bq.inFlightDeduplicationMap[deduplicationKey] = t
 	scq.inFlightDeduplicationsNew.Inc()
+	if len(t.affinityKey) > 0 {
+		scq.tasksWithAffinityKey.Inc()
+	}
 	i := scq.getOrCreateInvocation(bq, invocationKeys)
 	o := t.newOperation(bq, in.GetPriority(), i, false)
 	t.schedule(bq)
@@ -1559,6 +1575,7 @@ func (pq *platformQueue) addSizeClassQueue(bq *InMemoryBuildQueue, sizeClass uin
 		inFlightDeduplicationsSameInvocation:  inMemoryBuildQueueInFlightDeduplicationsTotal.WithLabelValues(pkixPublicKey, sizeClassStr, "SameInvocation"),
 		inFlightDeduplicationsOtherInvocation: inMemoryBuildQueueInFlightDeduplicationsTotal.WithLabelValues(pkixPublicKey, sizeClassStr, "OtherInvocation"),
 		inFlightDeduplicationsNew:             inMemoryBuildQueueInFlightDeduplicationsTotal.WithLabelValues(pkixPublicKey, sizeClassStr, "New"),
+		tasksWithAffinityKey:                  inMemoryBuildQueueTasksWithAffinityKeyTotal.WithLabelValues(pkixPublicKey, sizeClassStr),
 
 		tasksScheduledWorker:          inMemoryBuildQueueTasksScheduledTotal.WithLabelValues(pkixPublicKey, sizeClassStr, "Worker"),
 		tasksScheduledQueue:           inMemoryBuildQueueTasksScheduledTotal.WithLabelValues(pkixPublicKey, sizeClassStr, "Queue"),
@@ -1629,6 +1646,7 @@ type sizeClassQueue struct {
 	inFlightDeduplicationsSameInvocation  prometheus.Counter
 	inFlightDeduplicationsOtherInvocation prometheus.Counter
 	inFlightDeduplicationsNew             prometheus.Counter
+	tasksWithAffinityKey                  prometheus.Counter
 
 	invocationsMetrics []invocationsMetrics
 
@@ -2445,6 +2463,13 @@ type task struct {
 	deduplicationKey [sha256.Size]byte
 	desiredState     *remoteworker_pb.DesiredState_Executing
 
+	// The affinity key that the client provided in the
+	// ExecuteRequest that caused this task to be created, if any.
+	// Tasks having the same affinity key prefer to run on the same
+	// worker. This is a hint only, and is not taken into account
+	// for in-flight deduplication.
+	affinityKey []byte
+
 	// currentStageStartTime is used by register*StageFinished() to
 	// obtain Prometheus metrics.
 	currentStageStartTime time.Time
@@ -2504,6 +2529,23 @@ func (t *task) schedule(bq *InMemoryBuildQueue) {
 	// Check whether there are idle workers that are synchronizing
 	// against the scheduler on which we can schedule the operation
 	// directly.
+	//
+	// TODO: Honor t.affinityKey. If the task has an affinity key,
+	// keep track of the worker that most recently ran a task having
+	// the same key (e.g., in a bounded map in the size class queue,
+	// updated when a worker picks up such a task). If that worker
+	// is currently idle and synchronizing against the scheduler,
+	// assign the task to it directly, before falling back to the
+	// invocation based selection below. This preference must:
+	//
+	// - Never cause the task to wait. If the preferred worker is
+	//   busy or gone, schedule the task as if no key was provided.
+	// - Only apply within the size class queue of the task. Workers
+	//   of other size classes are never considered, and the
+	//   preference is ignored when the task is retried on the
+	//   largest size class after a failure or timeout.
+	// - Respect drains. A worker that is drained must not be
+	//   selected, even if it last ran a task with the same key.
 	//
 	// We should prefer taking workers that are associated with
 	// invocations that have some similarity with those of the task,

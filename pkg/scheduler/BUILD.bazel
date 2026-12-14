@@ -34,6 +34,7 @@ go_library(
 go_test(
     name = "scheduler_test",
     srcs = [
+        "export_test.go",
         "in_memory_build_queue_test.go",
         "mocks_clock_test.go",
         "mocks_initialsizeclass_test.go",
@@ -73,7 +74,10 @@ gomock(
 gomock(
     name = "mocks_initialsizeclass",
     out = "mocks_initialsizeclass_test.go",
-    interfaces = ["Selector"],
+    interfaces = [
+        "Learner",
+        "Selector",
+    ],
     library = "//pkg/scheduler/initialsizeclass",
     mockgen_model_library = "@org_uber_go_mock//mockgen/model",
     mockgen_tool = "@org_uber_go_mock//mockgen",

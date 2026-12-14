@@ -152,3 +152,100 @@ func TestInMemoryBuildQueueExecuteAfterWorkersDisappeared(t *testing.T) {
 	clock.EXPECT().Now().Return(time.Unix(3001, 0)).Times(2)
 	synchronizeIdleWorker(ctx, t, buildQueue, privateKey, pkixPublicKey)
 }
+
+// disconnectingExecuteServer is an implementation of
+// Execution_ExecuteServer that captures the first response that is
+// sent, and subsequently lets Execute() return by failing the call.
+type disconnectingExecuteServer struct {
+	grpc.ServerStream
+	ctx       context.Context
+	responses []*remoteexecution_pb.ExecuteResponse
+}
+
+func (s *disconnectingExecuteServer) Context() context.Context {
+	return s.ctx
+}
+
+func (s *disconnectingExecuteServer) Send(response *remoteexecution_pb.ExecuteResponse) error {
+	s.responses = append(s.responses, response)
+	return status.Error(codes.Canceled, "Client disconnected")
+}
+
+func TestInMemoryBuildQueueExecuteAffinityKey(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	clock := NewMockClock(ctrl)
+	clock.EXPECT().Now().Return(time.Unix(1000, 0)).AnyTimes()
+	actionRouter := NewMockActionRouter(ctrl)
+	buildQueue := scheduler.NewInMemoryBuildQueue(
+		clock,
+		uuid.NewRandom,
+		random.CryptoThreadSafeGenerator,
+		&buildQueueConfigurationForTesting,
+		actionRouter,
+	)
+
+	privateKey, err := ecdh.P256().GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	pkixPublicKey, err := x509.MarshalPKIXPublicKey(privateKey.PublicKey())
+	require.NoError(t, err)
+	synchronizeIdleWorker(ctx, t, buildQueue, privateKey, pkixPublicKey)
+
+	execute := func(action *encryptedaction_pb.Action, affinityKey []byte) string {
+		server := &disconnectingExecuteServer{ctx: ctx}
+		testutil.RequireEqualStatus(
+			t,
+			status.Error(codes.Canceled, "Client disconnected"),
+			buildQueue.Execute(
+				remoteexecution_pb.ExecuteRequest_builder{
+					Action:      action,
+					AffinityKey: affinityKey,
+				}.Build(),
+				server,
+			),
+		)
+		require.Len(t, server.responses, 1)
+		return server.responses[0].GetName()
+	}
+
+	t.Run("WithAffinityKey", func(t *testing.T) {
+		// An affinity key provided by the client should be
+		// stored in the task.
+		action := encryptedaction_pb.Action_builder{
+			PlatformPkixPublicKey: pkixPublicKey,
+			Ciphertext:            []byte("Action 1"),
+		}.Build()
+		initialSizeClassSelector := NewMockSelector(ctrl)
+		actionRouter.EXPECT().RouteAction(gomock.Any(), testutil.EqProto(t, action)).Return(nil, initialSizeClassSelector, nil)
+		initialSizeClassLearner := NewMockLearner(ctrl)
+		initialSizeClassSelector.EXPECT().Select([]uint32{0}).Return(0, 30*time.Second, time.Minute, initialSizeClassLearner)
+
+		operationName := execute(action, []byte("affinity key 1"))
+		require.Equal(t, []byte("affinity key 1"), buildQueue.GetOperationAffinityKeyForTesting(operationName))
+
+		// A subsequent request for the same action carrying a
+		// different affinity key should be deduplicated against
+		// the existing task. The affinity key has no effect on
+		// deduplication, and the original key is retained.
+		initialSizeClassSelector = NewMockSelector(ctrl)
+		actionRouter.EXPECT().RouteAction(gomock.Any(), testutil.EqProto(t, action)).Return(nil, initialSizeClassSelector, nil)
+		initialSizeClassSelector.EXPECT().Abandoned()
+
+		require.Equal(t, operationName, execute(action, []byte("affinity key 2")))
+		require.Equal(t, []byte("affinity key 1"), buildQueue.GetOperationAffinityKeyForTesting(operationName))
+	})
+
+	t.Run("WithoutAffinityKey", func(t *testing.T) {
+		action := encryptedaction_pb.Action_builder{
+			PlatformPkixPublicKey: pkixPublicKey,
+			Ciphertext:            []byte("Action 2"),
+		}.Build()
+		initialSizeClassSelector := NewMockSelector(ctrl)
+		actionRouter.EXPECT().RouteAction(gomock.Any(), testutil.EqProto(t, action)).Return(nil, initialSizeClassSelector, nil)
+		initialSizeClassLearner := NewMockLearner(ctrl)
+		initialSizeClassSelector.EXPECT().Select([]uint32{0}).Return(0, 30*time.Second, time.Minute, initialSizeClassLearner)
+
+		operationName := execute(action, nil)
+		require.Empty(t, buildQueue.GetOperationAffinityKeyForTesting(operationName))
+	})
+}
