@@ -29,6 +29,7 @@ go_test(
     srcs = [
         "block_device_backed_tag_record_array_test.go",
         "store_benchmark_test.go",
+        "store_order_test.go",
         "store_test.go",
     ],
     deps = [

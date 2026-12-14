@@ -64,7 +64,7 @@ func (u *updater[TNamespace, TLeaseA, TLeaseB]) UpdateTag(ctx context.Context, n
 	if keptA.Equal(keptB) {
 		return keptA, completeA && completeB, nil
 	}
-	if isPreferred(&keptA, &keptB) {
+	if isPreferred(&keptA, completeA, &keptB, completeB) {
 		return keptA, completeA, nil
 	}
 	return keptB, completeB, nil
