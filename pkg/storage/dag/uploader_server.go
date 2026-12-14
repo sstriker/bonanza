@@ -448,6 +448,7 @@ func (r *dagReceiver[TLease]) processIncomingMessages() error {
 						Value: tag_pb.Value_builder{
 							Reference: rootReference.GetRawReference(),
 							Timestamp: rootTagMessage.GetTimestamp(),
+							Epoch:     rootTagMessage.GetEpoch(),
 						}.Build(),
 						Signature: rootTagMessage.GetSignature(),
 					}.Build(),

@@ -67,10 +67,11 @@ func (r *resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamesp
 	// but announce it as being incomplete. This should cause lease
 	// renewing to replicate the tag to the other replica. We do the
 	// same thing if the tag is present in both replicas, but having
-	// a different value. There we prefer returning the newest value.
+	// a different value. There we return the preferred value, so
+	// that lease renewal causes both replicas to converge to it.
 	if foundA && foundB {
 		if !signedValueA.Equal(signedValueB) {
-			if isPreferred(&signedValueA, &signedValueB) {
+			if isPreferred(&signedValueA, completeA, &signedValueB, completeB) {
 				return signedValueA, false, nil
 			}
 			return signedValueB, false, nil
@@ -86,8 +87,13 @@ func (r *resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamesp
 }
 
 // isPreferred returns whether a value stored in replica A is preferred
-// over a different value stored in replica B. Values having the
-// highest timestamp are preferred.
-func isPreferred(signedValueA, signedValueB *tag.SignedValue) bool {
-	return signedValueA.Value.Timestamp.After(signedValueB.Value.Timestamp)
+// over a different value stored in replica B. Similar to the local
+// store, values whose lease is valid are preferred. As replicas only
+// report whether values are complete, this is used as an
+// approximation.
+func isPreferred(signedValueA *tag.SignedValue, completeA bool, signedValueB *tag.SignedValue, completeB bool) bool {
+	if completeA != completeB {
+		return completeA
+	}
+	return tag.CompareValues(signedValueA, signedValueB) > 0
 }
