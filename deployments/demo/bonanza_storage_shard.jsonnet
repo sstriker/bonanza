@@ -54,4 +54,5 @@ local shard = std.extVar('SHARD');
     maximumGetAttempts: 16,
     maximumPutAttempts: 64,
   },
+  maximumTagTimestampSkew: '60s',
 }
