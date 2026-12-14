@@ -2,6 +2,8 @@ package analysis
 
 import (
 	"context"
+	"log"
+	"time"
 
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
@@ -21,6 +23,9 @@ func (c *baseComputer[TReference, TMetadata]) ComputeQueryResultValue(ctx contex
 	if !queryExpansion.IsSet() || !gotAnalysisEncoders {
 		return PatchedQueryResultValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
+	// MEASUREMENT ONLY: when the expansion is available to
+	// QueryResult, and when QueryResult completes.
+	log.Printf("MEASUREMENT ONLY: QueryResult %#v: expansion available at %d", key.GetQuery(), time.Now().UnixNano())
 	targets, err := c.buildQueryTargets(
 		ctx,
 		e,
@@ -32,6 +37,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeQueryResultValue(ctx contex
 		return PatchedQueryResultValue[TMetadata]{}, err
 	}
 	value := (&model_analysis_pb.QueryResult_ValueBuilder{}).SetTargets(btree.BuildAll(targets.Message))
+	log.Printf("MEASUREMENT ONLY: QueryResult %#v: done at %d", key.GetQuery(), time.Now().UnixNano())
 	return model_core.NewPatchedMessage(value, targets.Patcher), nil
 }
 
