@@ -165,7 +165,7 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type UpdaterClient interface {
-	UpdateTag(ctx context.Context, in *UpdateTagRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	UpdateTag(ctx context.Context, in *UpdateTagRequest, opts ...grpc.CallOption) (*UpdateTagResponse, error)
 }
 
 type updaterClient struct {
@@ -176,9 +176,9 @@ func NewUpdaterClient(cc grpc.ClientConnInterface) UpdaterClient {
 	return &updaterClient{cc}
 }
 
-func (c *updaterClient) UpdateTag(ctx context.Context, in *UpdateTagRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+func (c *updaterClient) UpdateTag(ctx context.Context, in *UpdateTagRequest, opts ...grpc.CallOption) (*UpdateTagResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(emptypb.Empty)
+	out := new(UpdateTagResponse)
 	err := c.cc.Invoke(ctx, Updater_UpdateTag_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -190,7 +190,7 @@ func (c *updaterClient) UpdateTag(ctx context.Context, in *UpdateTagRequest, opt
 // All implementations should embed UnimplementedUpdaterServer
 // for forward compatibility.
 type UpdaterServer interface {
-	UpdateTag(context.Context, *UpdateTagRequest) (*emptypb.Empty, error)
+	UpdateTag(context.Context, *UpdateTagRequest) (*UpdateTagResponse, error)
 }
 
 // UnimplementedUpdaterServer should be embedded to have
@@ -200,7 +200,7 @@ type UpdaterServer interface {
 // pointer dereference when methods are called.
 type UnimplementedUpdaterServer struct{}
 
-func (UnimplementedUpdaterServer) UpdateTag(context.Context, *UpdateTagRequest) (*emptypb.Empty, error) {
+func (UnimplementedUpdaterServer) UpdateTag(context.Context, *UpdateTagRequest) (*UpdateTagResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateTag not implemented")
 }
 func (UnimplementedUpdaterServer) testEmbeddedByValue() {}

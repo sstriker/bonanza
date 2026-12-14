@@ -65,7 +65,7 @@ func TestUpdater(t *testing.T) {
 	t.Run("EmptyLease", func(t *testing.T) {
 		baseUpdater.EXPECT().UpdateTag(ctx, namespace, key, signedValue, nil)
 
-		require.NoError(t, updater.UpdateTag(ctx, namespace, key, signedValue, nil))
+		require.NoError(t, updateTagError(updater.UpdateTag(ctx, namespace, key, signedValue, nil)))
 	})
 
 	t.Run("InvalidLease", func(t *testing.T) {
@@ -74,14 +74,23 @@ func TestUpdater(t *testing.T) {
 		testutil.RequireEqualStatus(
 			t,
 			status.Error(codes.InvalidArgument, "Invalid lease: Incorrect length"),
-			updater.UpdateTag(ctx, namespace, key, signedValue, []byte{1, 2, 3}),
+			updateTagError(updater.UpdateTag(ctx, namespace, key, signedValue, []byte{1, 2, 3})),
 		)
 	})
 
 	t.Run("ValidLease", func(t *testing.T) {
 		marshaler.EXPECT().UnmarshalLease([]byte{4, 5, 6}).Return(42, nil)
-		baseUpdater.EXPECT().UpdateTag(ctx, namespace, key, signedValue, 42)
+		baseUpdater.EXPECT().UpdateTag(ctx, namespace, key, signedValue, 42).Return(signedValue, true, nil)
 
-		require.NoError(t, updater.UpdateTag(ctx, namespace, key, signedValue, []byte{4, 5, 6}))
+		kept, complete, err := updater.UpdateTag(ctx, namespace, key, signedValue, []byte{4, 5, 6})
+		require.NoError(t, err)
+		require.Equal(t, signedValue, kept)
+		require.True(t, complete)
 	})
+}
+
+// updateTagError discards the value that is returned by
+// tag.Updater.UpdateTag(), only returning the error.
+func updateTagError(kept tag.SignedValue, complete bool, err error) error {
+	return err
 }
