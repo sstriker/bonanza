@@ -1,0 +1,134 @@
+diff --git pkg/lossymap/configuration.go pkg/lossymap/configuration.go
+--- pkg/lossymap/configuration.go
++++ pkg/lossymap/configuration.go
+@@ -38,6 +38,7 @@
+ 	recordKeyHasher RecordKeyHasher[TKey],
+ 	valueComparator ValueComparator[TValue],
+ 	persistent bool,
++	options ...HashMapOption[TValue],
+ ) (Map[TKey, TValue, TExpirationData], Syncer, error) {
+ 	if configuration == nil {
+ 		return nil, nil, status.Error(codes.InvalidArgument, "No configuration provided")
+@@ -89,5 +90,6 @@
+ 		uint8(configuration.MaximumGetAttempts),
+ 		int(configuration.MaximumPutAttempts),
+ 		name,
++		options...,
+ 	), syncer, nil
+ }
+diff --git pkg/lossymap/hash_map.go pkg/lossymap/hash_map.go
+--- pkg/lossymap/hash_map.go
++++ pkg/lossymap/hash_map.go
+@@ -63,11 +63,36 @@
+ // This means that newer values are stored at more preferable locations.
+ type ValueComparator[TValue any] func(a, b *TValue) int
+ 
++// SameKeyReplacer is used by the hash map to determine whether a value
++// that is already stored for a key is replaced by a new value for the
++// same key.
++type SameKeyReplacer[TValue any] func(oldValue, newValue *TValue) bool
++
++// HashMapOption can be provided to NewHashMap() and
++// NewHashMapFromConfiguration() to alter the behavior of the hash map.
++type HashMapOption[TValue any] func(o *hashMapOptions[TValue])
++
++type hashMapOptions[TValue any] struct {
++	sameKeyReplacer SameKeyReplacer[TValue]
++}
++
++// WithSameKeyReplacer overrides how the hash map decides whether a
++// value that is already stored for a key is replaced by a new value for
++// the same key. By default, it is replaced if the ValueComparator
++// considers the new value to be newer. The ValueComparator continues
++// to determine which records for different keys are displaced.
++func WithSameKeyReplacer[TValue any](sameKeyReplacer SameKeyReplacer[TValue]) HashMapOption[TValue] {
++	return func(o *hashMapOptions[TValue]) {
++		o.sameKeyReplacer = sameKeyReplacer
++	}
++}
++
+ type hashMap[TKey comparable, TValue, TExpirationData any] struct {
+ 	recordArray        RecordArray[TKey, TValue, TExpirationData]
+ 	recordCount        uint64
+ 	recordKeyHasher    RecordKeyHasher[TKey]
+ 	valueComparator    ValueComparator[TValue]
++	sameKeyReplacer    SameKeyReplacer[TValue]
+ 	maximumGetAttempts uint8
+ 	maximumPutAttempts int
+ 
+@@ -99,7 +124,17 @@
+ 	maximumGetAttempts uint8,
+ 	maximumPutAttempts int,
+ 	name string,
++	options ...HashMapOption[TValue],
+ ) Map[TKey, TValue, TExpirationData] {
++	o := hashMapOptions[TValue]{
++		sameKeyReplacer: func(oldValue, newValue *TValue) bool {
++			return valueComparator(oldValue, newValue) < 0
++		},
++	}
++	for _, option := range options {
++		option(&o)
++	}
++
+ 	hashMapPrometheusMetrics.Do(func() {
+ 		prometheus.MustRegister(hashMapGetAttempts)
+ 		prometheus.MustRegister(hashMapGetTooManyAttempts)
+@@ -113,6 +148,7 @@
+ 		recordKeyHasher:    recordKeyHasher,
+ 		recordCount:        recordCount,
+ 		valueComparator:    valueComparator,
++		sameKeyReplacer:    o.sameKeyReplacer,
+ 		maximumGetAttempts: maximumGetAttempts,
+ 		maximumPutAttempts: maximumPutAttempts,
+ 
+@@ -175,7 +211,7 @@
+ 		if oldRecord.RecordKey == record.RecordKey {
+ 			// Only allow overwriting an entry if it points
+ 			// to a newer version of the same key.
+-			if m.valueComparator(&oldRecord.Value, &record.Value) < 0 {
++			if m.sameKeyReplacer(&oldRecord.Value, &record.Value) {
+ 				if err := m.recordArray.Put(index, record, expirationData); err != nil {
+ 					return err
+ 				}
+diff --git pkg/lossymap/hash_map_test.go pkg/lossymap/hash_map_test.go
+--- pkg/lossymap/hash_map_test.go
++++ pkg/lossymap/hash_map_test.go
+@@ -181,3 +181,37 @@
+ 		})
+ 	})
+ }
++
++func TestHashMapWithSameKeyReplacer(t *testing.T) {
++	ctrl := gomock.NewController(t)
++
++	// The SameKeyReplacer decides whether an existing record for
++	// the same key is replaced. The ValueComparator is not called,
++	// even though it considers the new value to be older.
++	recordArray := mock.NewMockRecordArray(ctrl)
++	recordKeyHasher := mock.NewMockRecordKeyHasher(ctrl)
++	valueComparator := mock.NewMockValueComparator(ctrl)
++	m := lossymap.NewHashMap(
++		recordArray,
++		recordKeyHasher.Call,
++		/* recordCount = */ 13,
++		valueComparator.Call,
++		/* maximumGetAttempts = */ 2,
++		/* maximumPutAttempts = */ 2,
++		"name",
++		lossymap.WithSameKeyReplacer(func(oldValue, newValue *int) bool { return true }),
++	)
++
++	recordKeyHasher.EXPECT().Call(&lossymap.RecordKey[int]{Key: 1}).
++		Return(uint64(21))
++	recordArray.EXPECT().Get(uint64(8), 0).Return(lossymap.Record[int, int]{
++		RecordKey: lossymap.RecordKey[int]{Key: 1},
++		Value:     2000,
++	}, nil)
++	recordArray.EXPECT().Put(uint64(8), lossymap.Record[int, int]{
++		RecordKey: lossymap.RecordKey[int]{Key: 1},
++		Value:     1000,
++	}, 0)
++
++	require.NoError(t, m.Put(1, 1000, 0))
++}
