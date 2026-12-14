@@ -5,9 +5,9 @@
 ## Purpose
 
 This lists the work on my fork that I'd like to bring upstream, in the
-order I propose to send it. I'm asking for your view on the direction of each
-item before the PRs arrive, so neither of us spends review time on a shape
-you'd reject. Each item ends with one question.
+order I propose to send it. I'm asking for Ed's (@EdSchouten) view on the direction of each
+item before the PRs arrive, so no review time is spent on a shape
+he'd reject. Each item ends with one question.
 
 **How to respond:** per item ID, e.g. "Fix 2: agree",
 "Perf 3: disagree, because …" or "Doc 2: talk first".
@@ -18,7 +18,7 @@ you'd reject. Each item ends with one question.
 - **Fixes first, then features, then performance work.**
 - **One PR at a time per area** (storage, analysis, repositories, query).
   PRs in different areas can be in review at the same time.
-- **Schema changes are called out up front** (table below), so you can
+- **Schema changes are called out up front** (table below), so Ed can
   review the `.proto`/`.pr` part before the code.
 - **Support what is used in practice, not exotic cases.** Where a Bazel
   quirk doesn't fit Bonanza's model, we'd rather leave the feature out (or
@@ -267,7 +267,7 @@ No re-description, just the links:
   4. the two rules;
   5. a client-side digest cache.
 - **Schema.** `analysis.pr`: `repo_overrides`, `client_directories` and
-  new functions. You'd review that first.
+  new functions. Ed would review that first.
 - **Unlike Bazel.**
   - A snapshot is taken when the client starts. There is no live symlink
     and no watching.
@@ -288,8 +288,8 @@ These are prototypes in one integration tree
 **not upstream-ready as is**. Each would become a clean series off `main` with
 its own measurement.
 
-**How this builds on #92.** Perf 2–7 were prototyped on top of your #92,
-which you closed to pursue trained weights files that choose which nodes to
+**How this builds on #92.** Perf 2–7 were prototyped on top of Ed's #92,
+which he closed to pursue trained weights files that choose which nodes to
 hoist. Measured on the same target, #92 made edits cheap to write: a one-file
 edit rewrote 134 graphlets (1.8 MB), against 1,215 (29 MB) with #47, and cold
 builds were unchanged. But reads became expensive: a no-op looked up 186k of
@@ -298,7 +298,7 @@ against 47–51 s. The prototypes below started as ways to win those reads back
 (Perf 2–4, 7). The frontier set and deep entries then go further, and are
 meant to be largely independent of how nesting is chosen: deep entries don't
 depend on the nesting rule, and the never-nest list would be a global rule that
-a weights file shapes nesting between, not across. We'll follow your direction
+a weights file shapes nesting between, not across. We'll follow Ed's direction
 there and not propose Perf 4–6 until that settles.
 
 **Setup for all numbers:** bb-storage `//cmd/bb_storage` on a fresh demo
@@ -315,7 +315,7 @@ run per variant. Two baselines appear in the table:
 | **Perf 2** Tag streams (C4, [`proto-c4`](https://github.com/sstriker/bonanza/tree/sstriker/20261211-proto-c4)) | Bidirectional streams for `ResolveTag`/`UpdateTag`, like #77 for objects. Transport only. | No-op 55 → 40 s (Base A). | After #77, sharing its stream code. |
 | **Perf 3** Fewer signature checks (C3, [`proto-c3`](https://github.com/sstriker/bonanza/tree/sstriker/20261211-proto-c3)) | Verify tag signatures where a tag enters a shard and in the client. Shards trust their disk (record checksum); frontends trust their shards. | About 30% less storage CPU on a no-op (shards 75 → 51 CPU-s, Base A). | As a question first, not a patch. |
 | **Perf 4** Graphlet hit index (F1, [`proto-f1`](https://github.com/sstriker/bonanza/tree/sstriker/20261211-proto-f1)) | A bounded index (8 entries) of graphlet hits in `LookupResult.Initial`: one lookup per key instead of two. | Resolves halved (371k → 186k); no-op 55 → 36 s (Base A). | After the successor of #92. |
-| **Perf 5** Frontier set ([`proto-frontier`](https://github.com/sstriker/bonanza/tree/sstriker/20261211-proto-frontier)) | A global set of key types that are never nested, plus "deep" entries that skip everything below them when their cut is unchanged. | Second edit 43 → 6 s, and no-op 41 s → under 1 s with 1 resolve (Base B). Edit CPU 146 → 18 CPU-s. Cold unchanged. | Depends on your #92 direction. |
+| **Perf 5** Frontier set ([`proto-frontier`](https://github.com/sstriker/bonanza/tree/sstriker/20261211-proto-frontier)) | A global set of key types that are never nested, plus "deep" entries that skip everything below them when their cut is unchanged. | Second edit 43 → 6 s, and no-op 41 s → under 1 s with 1 resolve (Base B). Edit CPU 146 → 18 CPU-s. Cold unchanged. | Depends on Ed's #92 direction. |
 | **Perf 6** Fan-out ([`proto-fanout`](https://github.com/sstriker/bonanza/tree/sstriker/20261211-proto-fanout)) | Evaluate one build on several builders: unit keys, tasks that never wait, one coordinator per build. | Correctness only: 3 builders stored 0 mismatches over 196,932 keys against single builds, with 1.005× duplication. No speed-up on one 4-core machine; the target is graphs too big for one builder. | Last, after Perf 5. |
 | **Perf 7** Builder tag cache (F3, [`proto-f3`](https://github.com/sstriker/bonanza/tree/sstriker/20261211-proto-f3)) | Soft state in the builder that defers re-resolves to the background. | No-op 10–12 s on the same builder (Base A), but the lookups are deferred, not removed. | Experiment. It would need the lease returned with each resolve first. |
 
@@ -323,13 +323,13 @@ Perf 1–5 and 7 together take the second edit to 2 s with 582 resolves on the
 critical path, and the no-op to under 1 s, against 43 s and 41 s for Base B.
 
 **Questions:**
-- **Perf 1:** is an action cache below the evaluation cache something you want
+- **Perf 1:** is an action cache below the evaluation cache something Ed wants
   in the builder?
 - **Perf 2:** OK to add streaming tag RPCs, sharing #77's stream code?
 - **Perf 3:** where should tag signatures be verified: at the shard on entry
   plus in the client, or (as today) on every read as well?
 - **Perf 4–6:** do a global never-nest set and deep entries fit the
-  weights-file direction you have in mind for #92?
+  weights-file direction Ed has in mind for #92?
 - **Perf 7:** is builder-local soft state acceptable at all, if a builder
   without it falls back to storage with the same result?
 
@@ -348,7 +348,7 @@ critical path, and the no-op to under 1 s, against 43 s and 41 s for Base B.
   - The stable fingerprint of HTTP fetches is an unkeyed hash of the URLs, so
     the scheduler can confirm a guess.
   - The all-zero nonce lets the scheduler recognise a resubmitted action.
-- **Question:** OK to document these two as they are now, or would you
+- **Question:** OK to document these two as they are now, or would Ed
   rather fix them first?
 
 ### Doc 2: Query: fewer keys, `--keep_going`
@@ -379,7 +379,7 @@ critical path, and the no-op to under 1 s, against 43 s and 41 s for Base B.
   when two builders compute different bytes for the same key, and it is a
   prerequisite for storage in several regions. We'll open a discussion when
   it's written up.
-- **Early question:** is first-wins for results something you'd want
+- **Early question:** is first-wins for results something Ed would want
   in the Tag Store itself, or in a layer above it?
 
 ### Background reading (no question)
@@ -400,7 +400,7 @@ critical path, and the no-op to under 1 s, against 43 s and 41 s for Base B.
   instrumentation and load generators used for the numbers above. They're
   for measuring, not for `main`.
 - **The `sstriker/wip` branch itself.** It is generated by merging everything
-  above, so you can check whether something is already addressed. Never use it
+  above, so anyone can check whether something is already addressed. Never use it
   as a base.
 - **The synthetic build-graph generator and the reference graphs.** These
   are research tooling that lives in a separate tree.
