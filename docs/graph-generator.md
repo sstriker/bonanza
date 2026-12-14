@@ -1,6 +1,6 @@
 # Synthetic build-graph generator for the scale-up work: calibration, validation and scaling to 10^7 (10^8) keys
 
-2026-12-11. Follows `reference-graphs.md` §6.2, `refgraph-corpus.md` §5.2 and `fanout-design.md` §10–11. Code and outputs: `/home/user/bench92/generator/` (G below; paths relative to it unless absolute). Every claim is marked **C** (measured here, file named) or **E** (estimated or inferred). "Lookups" are F6 model resolves (`readcost/f6/sim_final.py`, configuration Q2c); "stage 5" is the recommended design, "today" is #92 with m = 64. No Bazel build other than the Go model's, no cluster, nothing pushed.
+2026-12-11. Follows `reference-graphs.md` §6.2, `refgraph-corpus.md` §5.2 and `fanout-design.md` §10–11. Code: `generator/` on this branch (G below; paths relative to it unless absolute). Outputs (`out/`) were kept locally and are not on this branch. Every claim is marked **C** (measured here, file named) or **E** (estimated or inferred). "Lookups" are F6 model resolves (`readcost/f6/sim_final.py`, configuration Q2c); "stage 5" is the recommended design, "today" is #92 with m = 64. No Bazel build other than the Go model's, no cluster, nothing pushed.
 
 ## 1. Results
 
@@ -114,7 +114,7 @@ Parameters (all C: command-line flags of `gen.py`):
 
 ### 3.1 The Go port of the F6 model
 
-`f6go/f6.go` ports `sim.py` (the #92 layout `p92`, the DFS order, ranks) and `sim_final.py` (`flags`, `dirtyflag`, `simulate` for today, stages 2–5 and "stage 4 entries but frontier still nested", the synthetic BUILD scenarios, the layout statistics). Ranks are computed in Python exactly as `sim.py` does (sort by height byte, the two 16-bit fields, size, then the raw record) and passed in. On bb-storage's recorded edit (`graphs/bbs2/edit2` against `edit1`, with the four synthetic BUILD scenarios) and on the re-translated Envoy analysis graph (436,477 keys, with its 560 cycles), the output is byte-identical to `sim_final.py` run through `refgraphs/run_model.py`, apart from the order of tied counts in one "visited" line, which follows Python's set iteration (C: `out/go_check/README.txt`, `diff` empty). Time 2.5 s against 49 s (bb-storage) and 3.9 s against about 2 minutes (Envoy). Layouts are stored flat (one `int32` array per layout), so 10^7 keys need 3.2–4.2 GB (C: `out/scale_*.json`). Built with `/root/.local/bin/bazel` and the given `--distdir` (rules_go 0.65.0, Go 1.27.4 from the repository cache); the output base was deleted afterwards.
+`f6go/f6.go` ports `sim.py` (the #92 layout `p92`, the DFS order, ranks) and `sim_final.py` (`flags`, `dirtyflag`, `simulate` for today, stages 2–5 and "stage 4 entries but frontier still nested", the synthetic BUILD scenarios, the layout statistics). Ranks are computed in Python exactly as `sim.py` does (sort by height byte, the two 16-bit fields, size, then the raw record) and passed in. On bb-storage's recorded edit (`graphs/bbs2/edit2` against `edit1`, with the four synthetic BUILD scenarios) and on the re-translated Envoy analysis graph (436,477 keys, with its 560 cycles), the output is byte-identical to `sim_final.py` run through `refgraphs/run_model.py`, apart from the order of tied counts in one "visited" line, which follows Python's set iteration (C: `out/go_check/README.txt`, `diff` empty). Time 2.5 s against 49 s (bb-storage) and 3.9 s against about 2 minutes (Envoy). Layouts are stored flat (one `int32` array per layout), so 10^7 keys need 3.2–4.2 GB (C: `out/scale_*.json`). Built with Bazel and the given `--distdir` (rules_go 0.65.0, Go 1.27.4 from the repository cache); the output base was deleted afterwards.
 
 ### 3.2 Reference graphs
 
@@ -151,7 +151,7 @@ Go-only classes per mode (stage 5, median of the draws; real / two generator see
 Reading (C for the numbers, E for the explanations):
 
 - **Shape statistics are not evidence.** Every mode, including `all`, reproduces per-type counts, degree percentiles, one-parent share and the longest chain exactly or within 1% (12/12 shape checks in every run), and the no-op and today numbers within 0.3%. A generator validated on those statistics alone would have passed while doubling BUILD costs.
-- **BUILD cost depends on target-graph correlations.** Re-drawing edges one by one breaks them: a target's package, and the `VisibleTarget` and `TargetProviders` keys that point at one dependency, end up pointing at different targets. Each configured target then reaches more packages through its cut, and a changed package dirties more of the graph: ×2.1–2.7. Earlier runs of this session that re-drew everything with no locality window gave ×2.3, and with a window of only 20 stubs ×2.1–2.2 on bb-storage (E: outputs not kept).
+- **BUILD cost depends on target-graph correlations.** Re-drawing edges one by one breaks them: a target's package, and the `VisibleTarget` and `TargetProviders` keys that point at one dependency, end up pointing at different targets. Each configured target then reaches more packages through its cut, and a changed package dirties more of the graph: ×2.1–2.7. Earlier runs that re-drew everything with no locality window gave ×2.3, and with a window of only 20 stubs ×2.1–2.2 on bb-storage (E: outputs not kept).
 - **Source-edit cost depends on who reads an action's outputs.** Re-drawing the execution tier makes popular outputs the products of random actions: +8 to +18% on the Go graphs.
 - What can be re-drawn without moving F6 is the directory tree and, within ±9%, which source files actions read.
 
@@ -200,16 +200,16 @@ BUILD on the C++ templates is shown for completeness only: translated graphs car
 
 ## 5. How to run
 
-Everything is under `/home/user/bench92/generator/` (G below). Python 3 with numpy; the Go model is built with Bazel (rules_go 0.65.0, Go 1.27.4) in `f6go/`.
+The code is in `generator/` on this branch (G below). Python 3 with numpy; the Go model is built with Bazel (rules_go 0.65.0, Go 1.27.4) in `f6go/`.
 
 ```
-G=/home/user/bench92/generator; cd $G
+G=$PWD/generator; cd $G                     # from the root of this branch
 # once: corpus graphs to compact form (lib/<name>.npz); the Envoy analysis graph is re-translated first:
 #   python3 -I ../refgraphs-envoy-llvm/refgraphs/translate.py <envoy s00.sky.pkl.gz> <aq_s00.json.gz> ../graphs/bbs2/edit2.full.txt \
 #        work/envoy_s00.lo.full.txt --top=//source/exe:envoy-static --workspace=envoy --touch=<empty file>; gzip -1 work/envoy_s00.lo.full.txt
 python3 corpus.py
 # the Go model (only if f6 is missing): Bazel with the distdir, never plain `go build`
-(cd f6go && /root/.local/bin/bazel --output_base=$G/.ob build --distdir=/tmp/claude-0/s/202318017199/scratchpad/distdir //:f6 && cp bazel-bin/f6_/f6 ../f6)
+(cd f6go && bazel --output_base=$G/.ob build --distdir=$G/../distdir //:f6 && cp bazel-bin/f6_/f6 ../f6)
 
 # generate: one template at 10^6 keys, or a language mix at 10^7; --bin also writes the Go model's input
 python3 gen.py out/g.npz --lib bbs --keys 1e6 --bin out/g.bin.gz
@@ -261,7 +261,7 @@ From `fanout-design.md` §10–11:
 
 ## 8. Files
 
-All under `/home/user/bench92/generator/` (1.1 GB, of which the 10^8 graph 0.7 GB and the kept 10^6/10^7 graphs 0.3 GB):
+All under G in the working copy (1.1 GB, of which the 10^8 graph 0.7 GB and the kept 10^6/10^7 graphs 0.3 GB). The code and `lib/` are on this branch; `f6` (the binary), `out/` and `work/` are not:
 
 | file | what |
 |---|---|
