@@ -27,6 +27,21 @@ message ExecuteRequest {
   // supported range of priorities, and will decide how these map into
   // scheduling policy.
   int32 priority = 2;
+
+  // An opaque key that groups actions that would benefit from running
+  // on the same worker, for example because they are successive steps
+  // of the same repository rule, or because one consumes the outputs
+  // of another. Requests carrying the same non-empty key express a
+  // preference to run on the worker that most recently ran a request
+  // with that key. Clients never learn the identity of workers; the
+  // mapping from key to worker is maintained by the scheduler.
+  //
+  // This field is a scheduling hint only. Schedulers may ignore it,
+  // and it has no effect on correctness or on in-flight
+  // deduplication. As it is not part of the encrypted action, it must
+  // not contain any sensitive data. Clients should derive it from a
+  // hash, and keep it short (e.g., 32 bytes).
+  bytes affinity_key = 3;
 }
 
 message WaitExecutionRequest {
