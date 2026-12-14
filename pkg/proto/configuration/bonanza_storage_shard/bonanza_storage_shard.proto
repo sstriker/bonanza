@@ -118,4 +118,20 @@ message ApplicationConfiguration {
   //
   // Recommended value: '60s'
   google.protobuf.Duration watermark_lookahead = 8;
+
+  // Tag values contain the time at which they were created, as
+  // reported by the clock of the client that created them. If a tag is
+  // written multiple times, the value having the highest timestamp is
+  // preserved. A value whose timestamp lies in the future would
+  // therefore prevent the tag from being updated until the current
+  // time catches up with it.
+  //
+  // Requests to update tags are rejected if the timestamp of the
+  // provided value lies further in the future than this amount of
+  // time, according to the clock of the storage shard. It should be
+  // set to the maximum clock skew that is permitted between storage
+  // shards and their clients.
+  //
+  // If unset, a maximum of one minute is used.
+  google.protobuf.Duration maximum_tag_timestamp_skew = 9;
 }
