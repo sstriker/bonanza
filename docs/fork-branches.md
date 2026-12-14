@@ -3,7 +3,8 @@
 Audit of 11 December 2026, covering the 130 branches of the fork and two
 branches on bonanzabuild/bonanza (`sstriker/20261210-contributing` and
 `sstriker/tag-bloom-filter`, marked `upstream:` below). Each branch is
-compared with upstream `main` at 38c468bf. Nothing was deleted or rewritten.
+compared with upstream `main` at 38c468bf. For each branch it gives the
+status and a proposed action. Nothing was deleted or rewritten.
 
 ## Summary
 
@@ -14,7 +15,7 @@ compared with upstream `main` at 38c468bf. Nothing was deleted or rewritten.
 | 3. Superseded | 63 | 105 |
 | 4. Unmerged work, no PR | 6 | 24 |
 | 5. Archive or snapshot of fork main | 10 | 357 |
-| 6. Session or scratch | 4 | 18 |
+| 6. Scratch | 4 | 18 |
 | 7. Other: current work and tooling | 11 | 0 |
 | **Total** | **132** | **566** |
 
@@ -44,14 +45,14 @@ branch in category 2, 3, 4, 5 or 6.
    `claude/upstream-same-named-extensions`. rules_rust 0.69 declares two
    extensions named `i`, and main still rejects that with "colliding
    names". It is a real gap, but the commit is 268 commits behind and
-   touches `module_extension_repos.go` heavily, so expect to reimplement
-   it, using the commit as reference.
+   touches `module_extension_repos.go` heavily, so it will likely have to
+   be reimplemented, using the commit as reference.
 5. **Configurable worker synchronization timeout**: the single commit on
    `claude/pr2/scheduler-sync-timeout`. Main still hard-codes
    `WorkerWithNoSynchronizationsTimeout: time.Minute` in
    `cmd/bonanza_scheduler`. A small PR, useful for loaded demo deployments.
 6. **Graphlet record and replay harness**: 1ce208eb on
-   `claude/graphlet-replay-harness-92`, already authored by you. It is a
+   `claude/graphlet-replay-harness-92`, already authored by Sander Striker. It is a
    tool for evaluating hoisting changes such as #92, and it is not in the
    perf or PoC branches. Keep it as is.
 7. **`ctx.actions.compose()` (composed files)**: the five commits on
@@ -76,17 +77,17 @@ Everything else has either landed upstream (sometimes in revised form or
 by hand rather than through the PR), been replaced by a later branch or PR,
 been fixed differently upstream, or become obsolete.
 
-### Recommendation per category
+### Proposed action per category
 
-| Category | Recommendation |
+| Category | Proposed action |
 |---|---|
-| 1. Open PR head | Keep as is. Authorship is already yours. |
+| 1. Open PR head | Keep as is. Authorship is already Sander Striker's. |
 | 2. Merged upstream | Delete. Main has the change; rewriting authorship would only touch dead history. |
 | 3. Superseded | Delete. |
-| 4. Unmerged work, no PR | Rewrite authorship only for what you will pursue (items 1 to 5 and 7; for item 1, cherry-pick 55e75cdc under your authorship onto the #87 branch), and do it while rebasing onto main or #77, which is needed anyway. Then open PRs or keep them as branches. Delete the rest. |
-| 5. Archive or snapshot | Keep at most one archive: `claude/gifted-heisenberg-oerwft` (a superset of `archive/fork-main-2026-07`), renamed under `archive/` and with authorship rewritten if it must be yours, or saved outside the fork as a bundle. Delete the other eight archive branches. For `main` and `claude/fork-main-on-upstream`, see below. |
-| 6. Session or scratch | Delete. |
-| 7. Other: current work | Keep as is. These branches are yours and active. |
+| 4. Unmerged work, no PR | Rewrite authorship only for what is pursued (items 1 to 5 and 7; for item 1, cherry-pick 55e75cdc under Sander Striker's authorship onto the #87 branch), as part of rebasing onto main or #77, which is needed anyway. Then open PRs or keep them as branches. Delete the rest. |
+| 5. Archive or snapshot | Keep at most one archive: `claude/gifted-heisenberg-oerwft` (a superset of `archive/fork-main-2026-07`), renamed under `archive/` and with authorship rewritten if needed, or saved outside the fork as a bundle. Delete the other eight archive branches. For `main` and `claude/fork-main-on-upstream`, see below. |
+| 6. Scratch | Delete. |
+| 7. Other: current work | Keep as is. These branches are Sander Striker's and active. |
 
 ### The fork's `main`
 
@@ -102,12 +103,12 @@ date:
 - `provision-bazel-deps.sh` applies root-module patches and fixes bazel_lib.
   Main now handles both itself (`patches/`, #67, and #86 for `to_label()`).
 
-**Recommendation:** reset the fork's `main` to upstream `main`, dropping
-the three commits, and delete `claude/fork-main-on-upstream`. If cloud
-sessions still need provisioning, put it in the cloud environment's setup
-script rather than in the repository. If you want it in the repository,
-write a new, minimal hook under your own authorship. Neither path needs the
-old commits.
+**Proposed action:** reset the fork's `main` to upstream `main`, dropping
+the three commits, and delete `claude/fork-main-on-upstream`. If
+development environments still need provisioning, that belongs in the
+environment's setup script rather than in the repository. If it is wanted
+in the repository, a new, minimal hook under Sander Striker's authorship
+replaces it. Neither path needs the old commits.
 
 ## How this was determined
 
@@ -185,7 +186,7 @@ old commits.
 | `claude/archive-contents-rework` | 2026-12-08 | 4 / 34 | 4 | - | no, conflicts | 0/4 | Check symlink escapement of module source archives, not of all HTTP archives. Earlier version of #66 (merged). |
 | `claude/archive-contents-rework-main` | 2026-12-09 | 4 / 29 | 4 | - | no, conflicts | 0/4 | Check symlink escapement of module source archives, not of all HTTP archives. Earlier version of #66 (merged). |
 | `claude/graphlet-hoist-large` | 2026-12-05 | 1 / 64 | 0 | #47 closed | no, conflicts | 0/1 | Hoist dependencies that have a large hoisted closure. #47 closed in favour of #92 (hoisting by value height and size). Only the first commit of #92 is in main. |
-| `claude/graphlet-replay-harness` | 2026-12-10 | 1 / 7 | 1 | - | no | 0/1 | Add a graphlet record/replay harness for RecursiveComputer. Replaced by graphlet-replay-harness-92, the same harness ported onto #92 and authored by you. |
+| `claude/graphlet-replay-harness` | 2026-12-10 | 1 / 7 | 1 | - | no | 0/1 | Add a graphlet record/replay harness for RecursiveComputer. Replaced by graphlet-replay-harness-92, the same harness ported onto #92 and authored by Sander Striker. |
 | `claude/host-path-capture` | 2026-12-06 | 4 / 55 | 4 | #55 closed | no, conflicts | 0/4 | Capture targets of symlinks that ascend above a captured directory. #55 closed; replaced by the symlink-following resolver and copied_from_repo_platform (Ed, #69). |
 | `claude/output-to-genfiles` | 2026-12-06 | 1 / 55 | 1 | #58 closed | no | 0/1 | Accept output_to_genfiles in rule(). #58 closed; solved by patches/grpc/output-to-genfiles.diff (#67). |
 | `claude/pr/archive-formats` | 2026-11-23 | 1 / 263 | 1 | #50 merged | no, conflicts | 0/1 | Support all tarball formats recognized by Bazel. Draft of 23 Nov, replaced by claude/pr2/archive-formats. The change went to #50 (merged). |
@@ -262,20 +263,20 @@ old commits.
 |---|---|---|---:|---|---|---|---|
 | `archive/fork-main-2026-07` | 2026-07-07 | 72 / 498 | 72 | - | no, conflicts | 0/72 |  Fork main as of July 2026: 72 commits that have no merge base with current upstream main. Identical to claude/cyclic-value-complete-o1f7rv. |
 | `claude/bonanza-bazel-gap-analysis-ud0nuw` | 2026-07-06 | 44 / 498 | 44 | - | no, conflicts | 0/44 |  July work. All 44 commits are patch-equivalent to commits in archive/fork-main-2026-07. |
-| `claude/bonanza-bazel-session-hook` | 2026-07-03 | 1 / 498 | 1 | - | no | 0/1 |  July version of the SessionStart hook. Patch-equivalent to a commit in archive/fork-main-2026-07. |
+| `claude/bonanza-bazel-session-hook` | 2026-07-03 | 1 / 498 | 1 | - | no | 0/1 |  July version of the start-up hook. Patch-equivalent to a commit in archive/fork-main-2026-07. |
 | `claude/bonanza-e2e-harness` | 2026-07-06 | 7 / 498 | 7 | - | no, conflicts | 0/7 |  July work. Patch-equivalent to commits in archive/fork-main-2026-07. |
 | `claude/bonanza-semantics-version` | 2026-07-03 | 1 / 498 | 1 | - | no, conflicts | 0/1 |  July work. Patch-equivalent to a commit in archive/fork-main-2026-07. |
 | `claude/cyclic-value-complete-o1f7rv` | 2026-07-07 | 72 / 498 | 72 | - | no, conflicts | 0/72 |  Identical to archive/fork-main-2026-07. |
 | `claude/final-ultracode-push-5v0avo` | 2026-07-07 | 69 / 498 | 69 | - | no, conflicts | 0/69 |  Ancestor of archive/fork-main-2026-07. |
 | `claude/fork-main-on-upstream` | 2026-11-22 | 3 / 268 | 3 | - | no | 0/3 |  Same commit as main (4eee57cf). |
 | `claude/gifted-heisenberg-oerwft` | 2026-12-06 | 85 / 498 | 85 | - | no, conflicts | 0/85 |  archive/fork-main-2026-07 plus 13 CLAUDE.md commits (4 to 6 Dec) with upstream review guidelines. |
-| `main` | 2026-11-22 | 3 / 268 | 3 | - | no | 0/3 |  Fork main: upstream main as of 22 Nov plus three SessionStart hook commits. See the section on the fork's main. |
+| `main` | 2026-11-22 | 3 / 268 | 3 | - | no | 0/3 |  Fork main: upstream main as of 22 Nov plus three start-up hook commits. See the section on the fork's main. |
 
-### 6. Session or scratch (4)
+### 6. Scratch (4)
 
 | Branch | Last commit | Ahead / behind | "Claude" | PR | In main | Patch-eq. | Description and notes |
 |---|---|---|---:|---|---|---|---|
-| `ccr-de6bcd50-r06lk5` | 2026-12-09 | 19 / 34 | 11 | - | no, conflicts | 3/19 |  Session branch from 9 Dec, a self-hosting run on top of #69, #87 and #70. Its useful commits went to #69, #70, #86 and #87 and to the "Register the demo worker" commits in 20261211_perf_int. The local diagnostic commit is scratch. |
+| `ccr-de6bcd50-r06lk5` | 2026-12-09 | 19 / 34 | 11 | - | no, conflicts | 3/19 |  Scratch branch from 9 Dec, a self-hosting run on top of #69, #87 and #70. Its useful commits went to #69, #70, #86 and #87 and to the "Register the demo worker" commits in 20261211_perf_int. The local diagnostic commit is scratch. |
 | `claude/arrow-flight-evaluation-kcSIe` | 2026-01-31 | 1 / 555 | 1 | - | no | 0/1 |  January experiment evaluating Apache Arrow Flight (doc plus benchmark). No merge base with current main. |
 | `claude/compose-tree-poc-5O6BZ` | 2026-01-31 | 1 / 555 | 1 | - | no, conflicts | 0/1 |  January proof of concept of compose_tree in repository_ctx and module_ctx. Its idea was carried on in claude/composed-files. |
 | `claude/debug/slow-graphlets` | 2026-11-23 | 5 / 263 | 5 | - | no, conflicts | 0/5 |  DEBUG logging of slow graphlet construction on top of the November composed-files draft. |
