@@ -68,6 +68,7 @@ type executor struct {
 	cacheLookupResultIndirectionMaximumAge time.Duration
 	maximumHoistedDependenciesCount        uint32
 	maximumRestartedKeysRatio              float64
+	cacheResultTagMode                     model_tag.ResultTagMode
 	binaryEncoderFactory                   model_encoding.BinaryEncoderFactory
 	clock                                  clock.Clock
 	registry                               *reflection.Registry
@@ -89,6 +90,7 @@ func NewExecutor(
 	cacheLookupResultIndirectionMaximumAge time.Duration,
 	maximumHoistedDependenciesCount uint32,
 	maximumRestartedKeysRatio float64,
+	cacheResultTagMode model_tag.ResultTagMode,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
 	clock clock.Clock,
 	registry *reflection.Registry,
@@ -107,6 +109,7 @@ func NewExecutor(
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
 		maximumHoistedDependenciesCount:        maximumHoistedDependenciesCount,
 		maximumRestartedKeysRatio:              maximumRestartedKeysRatio,
+		cacheResultTagMode:                     cacheResultTagMode,
 		binaryEncoderFactory:                   binaryEncoderFactory,
 		clock:                                  clock,
 		registry:                               registry,
@@ -349,7 +352,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			e.clock,
 			e.cacheLookupResultIndirectionMaximumAge,
 			int(e.maximumHoistedDependenciesCount),
-			model_tag.ResultTagModeMutable,
+			e.cacheResultTagMode,
 			e.maximumRestartedKeysRatio,
 		)
 
@@ -534,6 +537,22 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				return nil
 			})
 		})
+
+		if cacheConflicts := recursiveComputer.GetCacheConflicts(); len(cacheConflicts) > 0 {
+			builtCacheConflicts := make([]protorecord.Built[model_evaluation_pb.Result_CacheConflictView], 0, len(cacheConflicts))
+			for _, cacheConflict := range cacheConflicts {
+				key, err := recursiveComputer.GetKeyStateKeyMessage(ctx, cacheConflict.KeyState)
+				if err != nil {
+					setFailure(status.Convert(err))
+					return result
+				}
+				builtCacheConflicts = append(builtCacheConflicts, (&model_evaluation_pb.Result_CacheConflictBuilder{}).
+					SetKey(model_core.EmbedTopLevelAny(resultPatcher, objectManager, key).Build()).
+					SetHasVariableDependencies(cacheConflict.HasVariableDependencies).
+					Build())
+			}
+			result.SetCacheConflicts(protorecord.BuildRepeatedMessage(builtCacheConflicts...))
+		}
 
 		outcomes, err := recursiveComputer.GetEvaluations(ctx, requestedKeyStates)
 		if err != nil {
