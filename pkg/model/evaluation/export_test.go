@@ -1,7 +1,27 @@
 package evaluation
 
+import (
+	"github.com/prometheus/client_golang/prometheus/testutil"
+)
+
 // SetCheckInvariantsForTesting enables checks of the invariants of
 // publication order and settlement, causing violations to panic.
 func SetCheckInvariantsForTesting(enabled bool) {
 	checkInvariants = enabled
+}
+
+// GetMetricsForTesting returns the current values of the counters
+// that are maintained by RecursiveComputer, keyed by a label that
+// identifies them.
+func GetMetricsForTesting() map[string]float64 {
+	return map[string]float64{
+		"result_updates_stored":                   testutil.ToFloat64(resultTagUpdatesStored),
+		"result_updates_kept_same_reference":      testutil.ToFloat64(resultTagUpdatesKeptSameReference),
+		"result_updates_kept_different_reference": testutil.ToFloat64(resultTagUpdatesKeptDifferentReference),
+		"result_updates_not_reported":             testutil.ToFloat64(resultTagUpdatesNotReported),
+		"adoptions_evaluation_cache":              testutil.ToFloat64(evaluationAdoptionsEvaluationCache),
+		"restarted_keys":                          testutil.ToFloat64(evaluationRestartedKeysTotal),
+		"restart_aborts_adopted_twice":            testutil.ToFloat64(evaluationRestartAbortsAdoptedTwice),
+		"restart_aborts_restart_limit":            testutil.ToFloat64(evaluationRestartAbortsRestartLimit),
+	}
 }

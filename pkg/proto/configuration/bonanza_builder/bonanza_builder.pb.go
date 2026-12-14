@@ -53,6 +53,7 @@ type ApplicationConfiguration struct {
 	xxx_hidden_CacheLookupResultIndirectionMaximumAge *durationpb.Duration                         `protobuf:"bytes,23,opt,name=cache_lookup_result_indirection_maximum_age,json=cacheLookupResultIndirectionMaximumAge"`
 	xxx_hidden_PermitUnencryptedBinaryEncoders        bool                                         `protobuf:"varint,24,opt,name=permit_unencrypted_binary_encoders,json=permitUnencryptedBinaryEncoders"`
 	xxx_hidden_MaximumRestartedKeysRatio              float64                                      `protobuf:"fixed64,25,opt,name=maximum_restarted_keys_ratio,json=maximumRestartedKeysRatio"`
+	xxx_hidden_WriteEvaluationCacheResults            bool                                         `protobuf:"varint,26,opt,name=write_evaluation_cache_results,json=writeEvaluationCacheResults"`
 	unknownFields                                     protoimpl.UnknownFields
 	sizeCache                                         protoimpl.SizeCache
 }
@@ -236,6 +237,13 @@ func (x *ApplicationConfiguration) GetMaximumRestartedKeysRatio() float64 {
 	return 0
 }
 
+func (x *ApplicationConfiguration) GetWriteEvaluationCacheResults() bool {
+	if x != nil {
+		return x.xxx_hidden_WriteEvaluationCacheResults
+	}
+	return false
+}
+
 func (x *ApplicationConfiguration) SetGlobal(v *global.Configuration) {
 	x.xxx_hidden_Global = v
 }
@@ -322,6 +330,10 @@ func (x *ApplicationConfiguration) SetPermitUnencryptedBinaryEncoders(v bool) {
 
 func (x *ApplicationConfiguration) SetMaximumRestartedKeysRatio(v float64) {
 	x.xxx_hidden_MaximumRestartedKeysRatio = v
+}
+
+func (x *ApplicationConfiguration) SetWriteEvaluationCacheResults(v bool) {
+	x.xxx_hidden_WriteEvaluationCacheResults = v
 }
 
 func (x *ApplicationConfiguration) HasGlobal() bool {
@@ -459,6 +471,7 @@ type ApplicationConfiguration_builder struct {
 	CacheLookupResultIndirectionMaximumAge *durationpb.Duration
 	PermitUnencryptedBinaryEncoders        bool
 	MaximumRestartedKeysRatio              float64
+	WriteEvaluationCacheResults            bool
 }
 
 func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
@@ -487,6 +500,7 @@ func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
 	x.xxx_hidden_CacheLookupResultIndirectionMaximumAge = b.CacheLookupResultIndirectionMaximumAge
 	x.xxx_hidden_PermitUnencryptedBinaryEncoders = b.PermitUnencryptedBinaryEncoders
 	x.xxx_hidden_MaximumRestartedKeysRatio = b.MaximumRestartedKeysRatio
+	x.xxx_hidden_WriteEvaluationCacheResults = b.WriteEvaluationCacheResults
 	return m0
 }
 
@@ -494,7 +508,7 @@ var File_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_p
 
 const file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_rawDesc = "" +
 	"\n" +
-	"Kbonanza.build/pkg/proto/configuration/bonanza_builder/bonanza_builder.proto\x12%bonanza.configuration.bonanza_builder\x1a?bonanza.build/pkg/proto/configuration/model/parser/parser.proto\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1a\\github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/filesystem.proto\x1aOgithub.com/buildbarn/bb-storage/pkg/proto/configuration/eviction/eviction.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/x509/x509.proto\x1a\x1egoogle/protobuf/duration.proto\"\xe9\x0f\n" +
+	"Kbonanza.build/pkg/proto/configuration/bonanza_builder/bonanza_builder.proto\x12%bonanza.configuration.bonanza_builder\x1a?bonanza.build/pkg/proto/configuration/model/parser/parser.proto\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1a\\github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/filesystem.proto\x1aOgithub.com/buildbarn/bb-storage/pkg/proto/configuration/eviction/eviction.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/x509/x509.proto\x1a\x1egoogle/protobuf/duration.proto\"\xae\x10\n" +
 	"\x18ApplicationConfiguration\x12E\n" +
 	"\x06global\x18\x01 \x01(\v2-.buildbarn.configuration.global.ConfigurationR\x06global\x12a\n" +
 	"\x13storage_grpc_client\x18\x03 \x01(\v21.buildbarn.configuration.grpc.ClientConfigurationR\x11storageGrpcClient\x12V\n" +
@@ -518,7 +532,8 @@ const file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder
 	")buffered_objects_cache_replacement_policy\x18\x16 \x01(\x0e28.buildbarn.configuration.eviction.CacheReplacementPolicyR%bufferedObjectsCacheReplacementPolicy\x12v\n" +
 	"+cache_lookup_result_indirection_maximum_age\x18\x17 \x01(\v2\x19.google.protobuf.DurationR&cacheLookupResultIndirectionMaximumAge\x12K\n" +
 	"\"permit_unencrypted_binary_encoders\x18\x18 \x01(\bR\x1fpermitUnencryptedBinaryEncoders\x12?\n" +
-	"\x1cmaximum_restarted_keys_ratio\x18\x19 \x01(\x01R\x19maximumRestartedKeysRatio\x1a;\n" +
+	"\x1cmaximum_restarted_keys_ratio\x18\x19 \x01(\x01R\x19maximumRestartedKeysRatio\x12C\n" +
+	"\x1ewrite_evaluation_cache_results\x18\x1a \x01(\bR\x1bwriteEvaluationCacheResults\x1a;\n" +
 	"\rWorkerIdEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B<Z5bonanza.build/pkg/proto/configuration/bonanza_builder\x92\x03\x02\b\x02b\beditionsp\xe9\a"

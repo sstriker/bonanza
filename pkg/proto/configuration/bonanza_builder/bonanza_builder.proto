@@ -164,4 +164,19 @@ message ApplicationConfiguration {
   // conservative default, and should be revised once measurements of
   // real workloads are available.
   double maximum_restarted_keys_ratio = 25;
+
+  // If set, the graphlets and values of keys are written to the
+  // evaluation cache as results, meaning that storage keeps the value
+  // that was written first. If another build stored a different value
+  // first, the value of the other build is adopted, and keys that
+  // consumed the value of this build are evaluated again. This ensures
+  // that all builds converge on the same values, even if evaluation
+  // functions are not deterministic.
+  //
+  // If not set, graphlets and values are written in such a way that
+  // storage keeps the value that was written last.
+  //
+  // This option requires storage that reports which value it kept for
+  // a tag. Builds fail if storage does not do so.
+  bool write_evaluation_cache_results = 26;
 }

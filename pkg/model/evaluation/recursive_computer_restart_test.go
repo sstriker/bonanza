@@ -127,6 +127,7 @@ func (h *cacheTestHarness) buildConcurrently(
 		return 0, nil, 0, err
 	}
 	restartedKeysCount := protorecord.ToView(model_core.BuildPatched(progress).Message).GetRestartedKeysCount()
+	h.lastCacheConflicts = recursiveComputer.GetCacheConflicts()
 
 	computer.lock.Lock()
 	defer computer.lock.Unlock()
@@ -300,6 +301,11 @@ func TestRecursiveComputerRestart(t *testing.T) {
 		require.Equal(t, firstEvaluations, evaluations)
 		require.Equal(t, uint64(5), restartedKeysCount)
 
+		// S is reported as a conflict. As it consumed the value
+		// of O, it is reported as having variable dependencies.
+		require.Len(t, h.lastCacheConflicts, 1)
+		require.True(t, h.lastCacheConflicts[0].HasVariableDependencies)
+
 		// None of the cache entries may refer to the value of S
 		// computed by the second build. Entries written after S
 		// was settled (e.g., the ones of the probe key, which
@@ -427,6 +433,7 @@ func TestRecursiveComputerRestart(t *testing.T) {
 
 		sourceValue := uint32(secondSourceValue)
 		var sourceLock sync.Mutex
+		metricsBefore := model_evaluation.GetMetricsForTesting()
 		_, _, _, err := h.buildConcurrently(
 			ctx,
 			newFunctions(func() uint32 {
@@ -440,6 +447,10 @@ func TestRecursiveComputerRestart(t *testing.T) {
 		)
 		require.Equal(t, codes.Aborted, status.Code(unwrapNestedErrors(err)))
 		require.Zero(t, countNewWrites(h.storage.getWrites(), writesBefore, known))
+		metricsDelta := getMetricsDelta(metricsBefore)
+		require.Equal(t, 1.0, metricsDelta["adoptions_evaluation_cache"])
+		require.Equal(t, 1.0, metricsDelta["restart_aborts_adopted_twice"])
+		require.Len(t, h.lastCacheConflicts, 2)
 	})
 
 	t.Run("TooManyRestartedKeys", func(t *testing.T) {
@@ -454,8 +465,10 @@ func TestRecursiveComputerRestart(t *testing.T) {
 			}
 			answer()
 		}
+		metricsBefore := model_evaluation.GetMetricsForTesting()
 		_, _, _, err := h.buildConcurrently(ctx, newFunctions(func() uint32 { return secondSourceValue }, true, nil), overrides, keyR)
 		require.Equal(t, codes.Aborted, status.Code(unwrapNestedErrors(err)))
+		require.Equal(t, 1.0, getMetricsDelta(metricsBefore)["restart_aborts_restart_limit"])
 	})
 
 	t.Run("CompletionWaitsForAnswers", func(t *testing.T) {
