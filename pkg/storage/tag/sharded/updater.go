@@ -25,14 +25,17 @@ func NewUpdater[TNamespace, TLease any](shards []tag.Updater[TNamespace, TLease]
 	}
 }
 
-func (u *updater[TNamespace, TLease]) UpdateTag(ctx context.Context, namespace TNamespace, key tag.Key, value tag.SignedValue, lease TLease) error {
+func (u *updater[TNamespace, TLease]) UpdateTag(ctx context.Context, namespace TNamespace, key tag.Key, value tag.SignedValue, lease TLease) (tag.SignedValue, bool, error) {
 	shardIndex, err := getShardIndex(key, u.picker)
 	if err != nil {
-		return err
+		var badSignedValue tag.SignedValue
+		return badSignedValue, false, err
 	}
 
-	if err := u.shards[shardIndex].UpdateTag(ctx, namespace, key, value, lease); err != nil {
-		return util.StatusWrapf(err, "Shard %#v", u.shardNames[shardIndex])
+	kept, complete, err := u.shards[shardIndex].UpdateTag(ctx, namespace, key, value, lease)
+	if err != nil {
+		var badSignedValue tag.SignedValue
+		return badSignedValue, false, util.StatusWrapf(err, "Shard %#v", u.shardNames[shardIndex])
 	}
-	return nil
+	return kept, complete, nil
 }

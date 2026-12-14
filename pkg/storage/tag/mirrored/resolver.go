@@ -70,8 +70,7 @@ func (r *resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamesp
 	// a different value. There we prefer returning the newest value.
 	if foundA && foundB {
 		if !signedValueA.Equal(signedValueB) {
-			tA, tB := signedValueA.Value.Timestamp, signedValueB.Value.Timestamp
-			if tA.After(tB) {
+			if isPreferred(&signedValueA, &signedValueB) {
 				return signedValueA, false, nil
 			}
 			return signedValueB, false, nil
@@ -84,4 +83,11 @@ func (r *resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamesp
 	}
 	var badSignedValue tag.SignedValue
 	return badSignedValue, false, status.Error(codes.NotFound, "Tag not found")
+}
+
+// isPreferred returns whether a value stored in replica A is preferred
+// over a different value stored in replica B. Values having the
+// highest timestamp are preferred.
+func isPreferred(signedValueA, signedValueB *tag.SignedValue) bool {
+	return signedValueA.Value.Timestamp.After(signedValueB.Value.Timestamp)
 }
