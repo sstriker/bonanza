@@ -1,6 +1,6 @@
 # Performance integration tree on sstriker/bonanza (2026-12-11)
 
-Branches on the fork `sstriker/bonanza` (origin), none on `bonanzabuild/bonanza`, no PRs. Every commit of mine is authored and committed by Sander Striker with the two trailers; PR commits are merged at their heads, unchanged. No MODULE.bazel `# LOCAL SANDBOX EDIT` lines, no generated mocks. Built and tested only with `/root/.local/bin/bazel --distdir=…/scratchpad/distdir`.
+Branches on the fork `sstriker/bonanza` (origin), none on `bonanzabuild/bonanza`, no PRs. Every commit added here is authored and committed by Sander Striker; PR commits are merged at their heads, unchanged. No MODULE.bazel `# LOCAL SANDBOX EDIT` lines, no generated mocks. Built and tested only with `bazel --distdir=…/distdir`, the archives in `distdir/` on this branch.
 
 Workload for every benchmark: bb-storage `//cmd/bb_storage` on a fresh demo cluster (4 cores, one storage replica, four shards), one run per variant, nothing else running.
 
@@ -8,7 +8,7 @@ Workload for every benchmark: bb-storage `//cmd/bb_storage` on a fresh demo clus
 
 | branch | head | what it contains |
 |---|---|---|
-| `sstriker/20261211-perf-base` | `c43992be` | upstream main `f026edf7` + merges of #92 `c6639cec` (`fe4a2665`), #77 `47d11c8a` (`496edec9`), #95 `691f9e62` (`6554a6e6`), #87 `4566d146` (`180423b8`), #86 `7963c0cf` (`a3b63ffc`); then my fix-ups: `58805371` drop the four `isLookup` entries #87 adds (#92 removes the field), `4d51f158` + `6999f7bf` demo worker as execution platform (re-authored from 6d21a99a, 180c648d), `fbe98218` single storage replica (re-authored from 66ceb2a1), `c43992be` adapt main's `TestStoreLeaseRenewal` to #95's `getLeaseRenewalCutoff` (main's test and #95 conflicted semantically; it did not compile). The only textual conflict (#92 vs main in the gatherer) is resolved by taking #92's version. |
+| `sstriker/20261211-perf-base` | `c43992be` | upstream main `f026edf7` + merges of #92 `c6639cec` (`fe4a2665`), #77 `47d11c8a` (`496edec9`), #95 `691f9e62` (`6554a6e6`), #87 `4566d146` (`180423b8`), #86 `7963c0cf` (`a3b63ffc`); then our fix-ups: `58805371` drop the four `isLookup` entries #87 adds (#92 removes the field), `4d51f158` + `6999f7bf` demo worker as execution platform (re-authored from 6d21a99a, 180c648d), `fbe98218` single storage replica (re-authored from 66ceb2a1), `c43992be` adapt main's `TestStoreLeaseRenewal` to #95's `getLeaseRenewalCutoff` (main's test and #95 conflicted semantically; it did not compile). The only textual conflict (#92 vs main in the gatherer) is resolved by taking #92's version. |
 | `sstriker/20261211-proto-f1` | `2f7baa2f` | base + F1 (index of graphlet hits in the initial lookup result), ported from f1b1ab36; the harness statistic is replaced by `bonanza_evaluation_graphlet_hit_index_lookups_total{outcome}` |
 | `sstriker/20261211-proto-c3` | `d0809691` | base + C3, ported from c6c00e78 unchanged. Selectable with `BONANZA_PROTO_C3`; unset = verification as today |
 | `sstriker/20261211-proto-f3` | `408666ea` | base + F3 (builder tag cache, dirty-set renewal), ported from 3ea80a68. New: the demo only configures `tagResolutionCache` when started with `BONANZA_PROTO_F3=1` (`demo.sh` defaults it to 0) |
@@ -81,7 +81,7 @@ All switches are environment variables of the demo processes (start the demo, or
 
 ## 5. Benchmarks
 
-Scripts: `readcost/profile_noop.sh` (base, frontier) and `readcost/profile_settle.sh` (integration, because F3 defers lookups; each step is followed by 80 s without background re-resolves, and its counters and CPU include that deferred work). Results: `/home/user/bench92/readcost/prof-{perfbase,perffrontier,perfint-all}/`; binaries `/home/user/bench92/bin/{perfbase,perffrontier,perfint}`. "Integration, all enabled" = `perf_int` with `BONANZA_PROTO_C3=boundary BONANZA_PROTO_F3=1` (F1, C4, action cache and frontier are on by default). New helper scripts: `readcost/execcount.sh` (actions), `readcost/deepcount.py` (deep-entry and F1 counters), `readcost/accheck.sh` (§5.3).
+Scripts: `readcost/profile_noop.sh` (base, frontier) and `readcost/profile_settle.sh` (integration, because F3 defers lookups; each step is followed by 80 s without background re-resolves, and its counters and CPU include that deferred work). Results (`readcost/prof-{perfbase,perffrontier,perfint-all}/`) and binaries (`bin/{perfbase,perffrontier,perfint}`) are in the local bench directory, not on this branch. "Integration, all enabled" = `perf_int` with `BONANZA_PROTO_C3=boundary BONANZA_PROTO_F3=1` (F1, C4, action cache and frontier are on by default). New helper scripts: `readcost/execcount.sh` (actions), `readcost/deepcount.py` (deep-entry and F1 counters), `readcost/accheck.sh` (§5.3).
 
 - **Resolves** = tag resolutions sent by the builder to the frontend (unary `ResolveTag`; for the integration tree, operations on the `ResolveTags` stream).
 - **Actions** = `Execute` RPCs of the builder (commands and fetches sent to the scheduler).
@@ -96,7 +96,7 @@ Scripts: `readcost/profile_noop.sh` (base, frontier) and `readcost/profile_settl
 | cold | integration, all enabled | 401 | 231 / 203 / 229 | 432,879 | 2,016 | |
 | edit 1 | base | 56 | 54 / 68 / 67 | 371,780 | 2 | today 371,531 (F6 §9) |
 | edit 1 | frontier | **9** | 8 / 10 / 10 | **39,865** | 2 | G, source edit: 12,060 with narrowing local; **+28,078 for SourceTree narrowing still looked up = 40,138**; F6 stage 4: 38,027 |
-| edit 1 | integration, all enabled | **5** | 6 / 6 / 5 | 23,995 (all on the critical path: F3's cache is empty after a cold build) | 2 | F1 halves the non-deep lookups: ≈ 7.4k deep + 32.5k / 2 ≈ 23.7k (my arithmetic) |
+| edit 1 | integration, all enabled | **5** | 6 / 6 / 5 | 23,995 (all on the critical path: F3's cache is empty after a cold build) | 2 | F1 halves the non-deep lookups: ≈ 7.4k deep + 32.5k / 2 ≈ 23.7k (our arithmetic) |
 | edit 2 | base | 43 | 44 / 51 / 51 | 371,774 | 2 | 371,531 |
 | edit 2 | frontier | **6** | 6 / 6 / 6 | 39,859 | 2 | 40,138 (as edit 1) |
 | edit 2 | integration, all enabled | **2** | 5 / 2 / 2 (incl. background) | 23,992: **582 on the critical path**, 23,215 from F3's cache, re-resolved in the background | 2 | F6 §7: "hundreds" with F3 on the same builder |
@@ -155,7 +155,7 @@ Script `readcost/accheck.sh perfint perfint-all` (results `readcost/accheck-perf
 | 2: hoist 16, storage kept | **170** | 529 (516 OK, 13 cancelled) | **0** | 529 |
 
 - Every command result came from the action cache; the whole evaluation graph was re-analysed (every tag key changed) without re-running an action. Build 2 ran 139 fewer fetches than build 1; the prototype caches only fetches that carry an integrity, so presumably those, while the other 529 always run, as intended (not broken down further).
-- The cloud measurement of 7693f066 on #92 alone (standing-rules.md, same target and change): baseline build 2 re-ran all 1,347 actions in 631 s; prototype 0 actions, 679 fetches, 482 s. Here build 2 takes 170 s, because the re-analysis itself is cheaper on this tree (F1, C3, C4, #95) and fewer fetches run. That supports frontier-set.md §6: with the action cache, changing the never-nest list costs a re-analysis, not a rebuild.
+- An earlier measurement of 7693f066 on #92 alone, on another machine (same target and change): baseline build 2 re-ran all 1,347 actions in 631 s; prototype 0 actions, 679 fetches, 482 s. Here build 2 takes 170 s, because the re-analysis itself is cheaper on this tree (F1, C3, C4, #95) and fewer fetches run. That supports frontier-set.md §6: with the action cache, changing the never-nest list costs a re-analysis, not a rebuild.
 
 ## 6. What is missing
 
@@ -163,4 +163,4 @@ Script `readcost/accheck.sh perfint perfint-all` (results `readcost/accheck-perf
 - Benchmarks of `BUILD`, `.bzl` and dependency edits (the classes where frontier-set.md's predictions are least certain), more than one run per variant, an integration run with F3 off (the stateless numbers of the integration tree), and two storage replicas.
 - C4 does not yet share #77's stream code; C3 has no record-format migration (see read-prototypes.md for both).
 - The "today" baselines of frontier-set.md may change with the parallel review; the set itself does not, and the comparison above uses only bb-storage's G figures (12,060 for a source edit, 2 for a no-op).
-- Not pushed anywhere but origin; no PRs. Bazel output base of `/home/user/perfint` expunged; the worktrees `/home/user/perfint` and `/home/user/perfint-port` remain (checked out at `sstriker/20261211_perf_int` and detached).
+- Not pushed anywhere but origin; no PRs. The Bazel output base of the local integration worktree was expunged; the local worktrees remain (checked out at `sstriker/20261211_perf_int` and detached).
