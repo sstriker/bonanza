@@ -66,6 +66,7 @@ type executor struct {
 	cacheTagSignaturePrivateKey            ed25519.PrivateKey
 	uploadConcurrency                      uint32
 	cacheLookupResultIndirectionMaximumAge time.Duration
+	maximumRestartedKeysRatio              float64
 	binaryEncoderFactory                   model_encoding.BinaryEncoderFactory
 	clock                                  clock.Clock
 	registry                               *reflection.Registry
@@ -85,6 +86,7 @@ func NewExecutor(
 	cacheTagSignaturePrivateKey ed25519.PrivateKey,
 	uploadConcurrency uint32,
 	cacheLookupResultIndirectionMaximumAge time.Duration,
+	maximumRestartedKeysRatio float64,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
 	clock clock.Clock,
 	registry *reflection.Registry,
@@ -101,6 +103,7 @@ func NewExecutor(
 		cacheTagSignaturePrivateKey:            cacheTagSignaturePrivateKey,
 		uploadConcurrency:                      uploadConcurrency,
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
+		maximumRestartedKeysRatio:              maximumRestartedKeysRatio,
 		binaryEncoderFactory:                   binaryEncoderFactory,
 		clock:                                  clock,
 		registry:                               registry,
@@ -341,6 +344,8 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			keyedActionEncoder,
 			e.clock,
 			e.cacheLookupResultIndirectionMaximumAge,
+			model_tag.ResultTagModeMutable,
+			e.maximumRestartedKeysRatio,
 		)
 
 		// Create KeyState for keys for which overrides are present.
@@ -483,10 +488,22 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				// Launch goroutines for performing evaluation.
 				queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
 
-				// Launch goroutines for waiting for build completion.
+				// Launch goroutines for waiting for build
+				// completion. Only return results once the
+				// requested keys are settled, so that they
+				// are not derived from values that may turn
+				// out to have lost a race against values
+				// written by other builds.
 				for i, requestedKeyState := range requestedKeyStates {
 					siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-						if err := recursiveComputer.WaitForEvaluation(ctx, requestedKeyState); err != nil {
+						if err := recursiveComputer.WaitForSettled(ctx, requestedKeyState); err != nil {
+							var abortedErr AbortedError
+							if errors.As(err, &abortedErr) {
+								// Evaluation was aborted
+								// due to a key other
+								// than the requested one.
+								return abortedErr.Err
+							}
 							return NestedError[buffered.Reference, buffered.ReferenceMetadata]{
 								KeyState: requestedKeyStates[i],
 								Err:      err,

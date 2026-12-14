@@ -140,6 +140,12 @@ func main() {
 			return util.StatusWrapWithCode(err, codes.InvalidArgument, "Invalid cache lookup result indirection maximum age")
 		}
 		binaryEncoderFactory := model_encoding.NewBinaryEncoderFactory(configuration.GetPermitUnencryptedBinaryEncoders())
+		maximumRestartedKeysRatio := configuration.GetMaximumRestartedKeysRatio()
+		if maximumRestartedKeysRatio < 0 {
+			return status.Error(codes.InvalidArgument, "Maximum restarted keys ratio cannot be negative")
+		} else if maximumRestartedKeysRatio == 0 {
+			maximumRestartedKeysRatio = 1
+		}
 
 		// Registry of the types of evaluation keys, so that keys
 		// can be displayed when leaks of metadata are detected.
@@ -184,6 +190,7 @@ func main() {
 						cacheTagSignaturePrivateKey,
 						configuration.GetUploadConcurrency(),
 						cacheLookupResultIndirectionMaximumAge.AsDuration(),
+						maximumRestartedKeysRatio,
 						binaryEncoderFactory,
 						clock.SystemClock,
 						keyRegistry,
