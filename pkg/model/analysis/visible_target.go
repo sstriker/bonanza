@@ -137,13 +137,32 @@ func (c *baseComputer[TReference, TMetadata]) checkVisibility(ctx context.Contex
 	return nil
 }
 
+// targetDefinitionGetter is called by getTargetVisibility() to obtain
+// the definition of another target. If the target does not exist, it
+// returns a message that is not set.
+type targetDefinitionGetter[TReference any] func(targetLabel label.CanonicalLabel) (model_core.Message[model_starlark_pb.Target_DefinitionView, TReference], error)
+
+// getTargetDefinitionFromTargetValue is an implementation of
+// targetDefinitionGetter that requests the Target key of the target.
+func getTargetDefinitionFromTargetValue[TReference any](e TargetValueGetter[TReference]) targetDefinitionGetter[TReference] {
+	return func(targetLabel label.CanonicalLabel) (model_core.Message[model_starlark_pb.Target_DefinitionView, TReference], error) {
+		targetValue := e.GetTargetValue((&model_analysis_pb.Target_KeyBuilder{}).
+			SetLabel(targetLabel.String()))
+		if !targetValue.IsSet() {
+			return model_core.Message[model_starlark_pb.Target_DefinitionView, TReference]{}, evaluation.ErrMissingDependency
+		}
+		return model_core.Nested(targetValue, targetValue.Message.GetDefinition()), nil
+	}
+}
+
 // getTargetVisibility returns the package group that controls which
 // packages may reference a target. Aliases and label settings are not
 // followed, meaning that the visibility of the target itself is
 // returned. The visibility of predeclared output files is controlled
-// by the rule target that owns them. Package groups don't have a
-// visibility of their own, meaning that false is returned.
-func getTargetVisibility[TReference any](e TargetValueGetter[TReference], targetLabel label.CanonicalLabel, definition model_core.Message[model_starlark_pb.Target_DefinitionView, TReference]) (model_core.Message[model_starlark_pb.PackageGroupView, TReference], bool, error) {
+// by the rule target that owns them, whose definition is obtained by
+// calling getDefinition. Package groups don't have a visibility of
+// their own, meaning that false is returned.
+func getTargetVisibility[TReference any](targetLabel label.CanonicalLabel, definition model_core.Message[model_starlark_pb.Target_DefinitionView, TReference], getDefinition targetDefinitionGetter[TReference]) (model_core.Message[model_starlark_pb.PackageGroupView, TReference], bool, error) {
 	if definition.Message.WhichKind() == model_starlark_pb.Target_Definition_PredeclaredOutputFileTarget_case {
 		ownerTargetNameStr := definition.Message.GetPredeclaredOutputFileTarget().GetOwnerTargetName()
 		ownerTargetName, err := label.NewTargetName(ownerTargetNameStr)
@@ -151,20 +170,18 @@ func getTargetVisibility[TReference any](e TargetValueGetter[TReference], target
 			return model_core.Message[model_starlark_pb.PackageGroupView, TReference]{}, false, fmt.Errorf("invalid owner target name %#v: %w", ownerTargetNameStr, err)
 		}
 		ownerLabel := targetLabel.GetCanonicalPackage().AppendTargetName(ownerTargetName)
-		ownerTargetValue := e.GetTargetValue((&model_analysis_pb.Target_KeyBuilder{}).
-			SetLabel(ownerLabel.String()))
-		if !ownerTargetValue.IsSet() {
-			return model_core.Message[model_starlark_pb.PackageGroupView, TReference]{}, false, evaluation.ErrMissingDependency
+		ownerDefinition, err := getDefinition(ownerLabel)
+		if err != nil {
+			return model_core.Message[model_starlark_pb.PackageGroupView, TReference]{}, false, err
 		}
-		ownerDefinition := ownerTargetValue.Message.GetDefinition()
 		if !ownerDefinition.IsSet() {
 			return model_core.Message[model_starlark_pb.PackageGroupView, TReference]{}, false, fmt.Errorf("owner %#v does not exist", ownerLabel.String())
 		}
-		if ownerDefinition.WhichKind() != model_starlark_pb.Target_Definition_RuleTarget_case {
+		if ownerDefinition.Message.WhichKind() != model_starlark_pb.Target_Definition_RuleTarget_case {
 			return model_core.Message[model_starlark_pb.PackageGroupView, TReference]{}, false, fmt.Errorf("owner %#v is not a rule target", ownerLabel.String())
 		}
 		targetLabel = ownerLabel
-		definition = model_core.Nested(ownerTargetValue, ownerDefinition)
+		definition = ownerDefinition
 	}
 
 	visibility, hasVisibility, err := model_starlark.GetTargetVisibility(definition)
@@ -443,7 +460,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeVisibleTargetValue(ctx cont
 		return model_core.NewSimplePatchedMessage[TMetadata]((&model_analysis_pb.VisibleTarget_ValueBuilder{}).SetLabel(actualVisibleTargetValue.Message.GetLabel())), nil
 	default:
 		// Found the definitive target.
-		visibility, restricted, err := getTargetVisibility(e, toLabel, model_core.Nested(targetValue, targetValue.Message.GetDefinition()))
+		visibility, restricted, err := getTargetVisibility(toLabel, model_core.Nested(targetValue, targetValue.Message.GetDefinition()), getTargetDefinitionFromTargetValue(e))
 		if err != nil {
 			return PatchedVisibleTargetValue[TMetadata]{}, err
 		}
