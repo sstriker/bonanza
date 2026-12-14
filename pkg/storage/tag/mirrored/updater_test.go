@@ -185,6 +185,8 @@ func TestUpdater(t *testing.T) {
 		require.Equal(t, otherSignedValue, kept)
 		require.True(t, complete)
 
+		// Values that are complete are preferred, as the
+		// objects they reference are known to be present.
 		replicaA.EXPECT().UpdateTag(gomock.Any(), namespace, key, signedValue, "Lease A").
 			Return(otherSignedValue, false, nil)
 		replicaB.EXPECT().UpdateTag(gomock.Any(), namespace, key, signedValue, "Lease B").
@@ -192,8 +194,8 @@ func TestUpdater(t *testing.T) {
 
 		kept, complete, err = updateTag()
 		require.NoError(t, err)
-		require.Equal(t, otherSignedValue, kept)
-		require.False(t, complete)
+		require.Equal(t, signedValue, kept)
+		require.True(t, complete)
 	})
 
 	t.Run("NotReported", func(t *testing.T) {
