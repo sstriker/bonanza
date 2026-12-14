@@ -994,6 +994,7 @@
             "Select",
             "StarlarkValueEncoders",
             "Target",
+            "TargetProvider",
             "VisibleTarget"
          ],
          "keyContainsReferences": true

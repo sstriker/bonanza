@@ -3622,8 +3622,9 @@ message VisibleTarget {
     string to_label = 2;
 
     // Don't fail if the target is an alias() that contains a select()
-    // expression that does not many any of the conditions. In that case the
-    // resulting label will be set to the empty string.
+    // expression that does not match any of the conditions, or whose
+    // target_compatible_with is not satisfied by the target platform.
+    // In that case the resulting label will be set to the empty string.
     //
     // This may be used to suppress errors in case the provided label
     // was obtained by expanding a target pattern, and any incompatible
@@ -3633,8 +3634,10 @@ message VisibleTarget {
 
     // Platform constraints and build settings that are currently active.
     //
-    // If this reference is not set, the alias is resolved without any
-    // platform constraints and build settings into account.
+    // If this reference is not set, the empty configuration is used.
+    // In that case all build settings have their default values, and
+    // the target platform is the default value of
+    // //command_line_option:platforms, which has no constraints.
     bonanza.model.core.DecodableReference configuration_reference = 4
         [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.starlark.BuildSettingOverrideList>];
 

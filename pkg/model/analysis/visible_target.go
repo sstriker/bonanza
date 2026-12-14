@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -164,6 +165,34 @@ func getTargetVisibility[TReference any](e TargetValueGetter[TReference], target
 	}
 }
 
+// checkAliasTargetCompatibleWith checks whether the target platform
+// of a configuration satisfies the target_compatible_with of an alias,
+// using the same rules as toolchain resolution. If no configuration is
+// provided, the empty configuration is used. Its target platform is
+// the default value of //command_line_option:platforms, which has no
+// constraints.
+func checkAliasTargetCompatibleWith[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	e VisibleTargetEnvironment[TReference, TMetadata],
+	valueReaders *model_starlark.ValueReaders[TReference],
+	configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference],
+	aliasLabel label.CanonicalLabel,
+	targetCompatibleWith model_core.Message[protorecord.RepeatedMessage[model_starlark_pb.Select_GroupView], TReference],
+) (bool, error) {
+	constraints, err := getTargetCompatibleWithConstraints(ctx, e, valueReaders, configurationReference, aliasLabel, targetCompatibleWith)
+	if err != nil {
+		return false, err
+	}
+	if len(constraints) == 0 {
+		return true, nil
+	}
+	platformConstraints, err := getTargetPlatformConstraints(ctx, e, valueReaders, configurationReference)
+	if err != nil {
+		return false, err
+	}
+	return constraintsAreCompatible(slices.Values(platformConstraints), slices.Values(constraints)), nil
+}
+
 func (c *baseComputer[TReference, TMetadata]) ComputeVisibleTargetValue(ctx context.Context, key model_core.Message[model_analysis_pb.VisibleTarget_KeyView, TReference], e VisibleTargetEnvironment[TReference, TMetadata]) (PatchedVisibleTargetValue[TMetadata], error) {
 	analysisReaders, gotAnalysisReaders := getAnalysisReaders(e)
 	valueReaders, gotValueReaders := getStarlarkValueReaders(e)
@@ -201,6 +230,36 @@ func (c *baseComputer[TReference, TMetadata]) ComputeVisibleTargetValue(ctx cont
 			model_core.Nested(targetValue, targetValue.Message.GetDefinition().GetAlias().GetVisibility()),
 		); err != nil {
 			return PatchedVisibleTargetValue[TMetadata]{}, err
+		}
+
+		if aliasTargetCompatibleWith := targetValueDefinition.GetAlias().GetTargetCompatibleWith(); !aliasTargetCompatibleWith.IsEmpty() {
+			// Like Bazel, check target_compatible_with
+			// before expanding the actual target, as
+			// select() expressions in the latter may not
+			// match incompatible platforms.
+			compatible, err := checkAliasTargetCompatibleWith(
+				ctx,
+				e,
+				valueReaders,
+				configurationReference,
+				toLabel,
+				model_core.Nested(targetValue, aliasTargetCompatibleWith),
+			)
+			if err != nil {
+				return PatchedVisibleTargetValue[TMetadata]{}, err
+			}
+			if !compatible {
+				if key.Message.GetPermitAliasNoMatch() {
+					return model_core.NewSimplePatchedMessage[TMetadata](&model_analysis_pb.VisibleTarget_ValueBuilder{}), nil
+				}
+				// TODO: Bazel marks incompatible targets
+				// and targets depending on them as
+				// incompatible, and skips them if they
+				// are matched by a wildcard. Bonanza
+				// lacks the notion of incompatible
+				// targets, so fail instead.
+				return PatchedVisibleTargetValue[TMetadata]{}, fmt.Errorf("alias %#v is incompatible with the target platform, as the target platform does not satisfy its target_compatible_with", toLabel.String())
+			}
 		}
 
 		// If the actual target is a select(), evaluate it.
@@ -386,3 +445,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeVisibleTargetValue(ctx cont
 		), nil
 	}
 }
+
+// VisibleTargetEnvironmentForTesting is used to generate mocks for
+// testing ComputeVisibleTargetValue().
+type VisibleTargetEnvironmentForTesting VisibleTargetEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
