@@ -796,6 +796,15 @@ func (ProgressView) validate(r protorecord.Region, maximumDepth, linkTableSize i
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.evaluation.Progress", "completed_keys_count", err)
 			}
+		case 8:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 64)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 64)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.Progress", "restarted_keys_count", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -848,6 +857,12 @@ func (v ProgressView) GetCompletedKeysCount() uint64 {
 	return uint64(protorecord.DecodeUint(payload))
 }
 
+// GetRestartedKeysCount returns the value of field restarted_keys_count.
+func (v ProgressView) GetRestartedKeysCount() uint64 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 8)
+	return uint64(protorecord.DecodeUint(payload))
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ProgressView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -864,7 +879,7 @@ func (v ProgressView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ProgressView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x1fc, 0x10, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x3fc, 0x10, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 3:
 			return Progress_EvaluatingKeyView{Message: element}.HasUnknownFields()

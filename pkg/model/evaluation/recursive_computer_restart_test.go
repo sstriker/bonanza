@@ -1,0 +1,535 @@
+package evaluation_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"bonanza.build/pkg/encoding/protorecord"
+	model_core "bonanza.build/pkg/model/core"
+	model_encoding "bonanza.build/pkg/model/encoding"
+	model_evaluation "bonanza.build/pkg/model/evaluation"
+	model_tag "bonanza.build/pkg/model/tag"
+	"bonanza.build/pkg/storage/object"
+
+	"github.com/buildbarn/bb-storage/pkg/program"
+	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/stretchr/testify/require"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/wrapperspb"
+)
+
+// newRestartTestHarness creates a test harness whose cache entries are
+// not encrypted, so that tests can inspect which values are reachable
+// from tags in storage. Graphlets and values are written as results,
+// meaning that the first value that is written is kept.
+func newRestartTestHarness() *cacheTestHarness {
+	h := newCacheTestHarnessWithEncoders(
+		model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		model_encoding.NewChainedKeyedBinaryEncoder(nil),
+	)
+	h.resultTagMode = model_tag.ResultTagModeResult
+	return h
+}
+
+// buildConcurrently is similar to build(), except that keys are
+// uploaded while evaluation is in progress, and that it only returns
+// once the probe key is settled. This is how builds are performed by
+// the executor.
+func (h *cacheTestHarness) buildConcurrently(
+	ctx context.Context,
+	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
+	overrides map[uint32]uint32,
+	root uint32,
+) (uint32, map[uint32]int, uint64, error) {
+	computer := &cacheTestComputer{
+		functions:   functions,
+		root:        root,
+		evaluations: map[uint32]int{},
+	}
+	queues := model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](4).NewQueues()
+	recursiveComputer := model_evaluation.NewRecursiveComputer(
+		computer,
+		queues,
+		object.SHA256V1ReferenceFormat,
+		testChunkingParameters,
+		h.storage,
+		h.storage,
+		/* actionTagKeyReference = */ object.MustNewSHA256V1LocalReference("9aa6b4ec3b3a1b6c3c4d7b0b07dcb1f3ee5e2e2a59a4b2e5e1f4e0de8d0e5c1a", 100, 0, 0, 0),
+		h.graphletReader,
+		h.lookupResultReader,
+		h.lookupResultInitialReader,
+		h.keysReader,
+		h.cacheDeterministicEncoder,
+		h.cacheKeyedEncoder,
+		h.clock,
+		cacheTestIndirectionMaximumAge,
+		h.resultTagMode,
+		h.maximumRestartedKeysRatio,
+	)
+	for key, value := range overrides {
+		if err := recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)); err != nil {
+			return 0, nil, 0, err
+		}
+	}
+
+	h.builds++
+	probeKeyState, err := recursiveComputer.GetOrCreateKeyState(
+		util.Must(
+			marshalTestTopLevelAny(
+				model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
+					&wrapperspb.StringValue{Value: fmt.Sprintf("probe-%d", h.builds)},
+				),
+			),
+		),
+	)
+	if err != nil {
+		return 0, nil, 0, err
+	}
+
+	errBuild := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+		for range 4 {
+			siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+				for {
+					if shouldContinue, err := recursiveComputer.ProcessNextUploadableKey(ctx); err != nil {
+						return err
+					} else if !shouldContinue {
+						return nil
+					}
+				}
+			})
+		}
+		return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
+			siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+				return recursiveComputer.WaitForSettled(ctx, probeKeyState)
+			})
+			dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+				<-ctx.Done()
+				recursiveComputer.GracefullyStopUploading()
+				return nil
+			})
+			return nil
+		})
+	})
+
+	progress, err := recursiveComputer.GetProgress(ctx)
+	if err != nil {
+		return 0, nil, 0, err
+	}
+	restartedKeysCount := protorecord.ToView(model_core.BuildPatched(progress).Message).GetRestartedKeysCount()
+
+	computer.lock.Lock()
+	defer computer.lock.Unlock()
+	return computer.rootValue, computer.evaluations, restartedKeysCount, errBuild
+}
+
+// marshaledCacheTestValue returns the marshaled form of a value, as it
+// is embedded in cache entries.
+func marshaledCacheTestValue(v uint32) []byte {
+	return marshalTestMessage(&wrapperspb.UInt32Value{Value: v})
+}
+
+// newHiddenTagsSet converts a set of hidden tags to a set of hashes.
+func newHiddenTagsSet(tags map[[sha256.Size]byte]object.LocalReference) map[[sha256.Size]byte]struct{} {
+	hashes := map[[sha256.Size]byte]struct{}{}
+	for keyHash := range tags {
+		hashes[keyHash] = struct{}{}
+	}
+	return hashes
+}
+
+// countNewWrites returns the number of tags written since a given point
+// whose hashes are not part of a set. As the hashes of cache entries
+// depend on the values of the keys that were consumed, these are
+// cache entries derived from values other than the ones stored by the
+// first build.
+func countNewWrites(writes [][sha256.Size]byte, since int, known map[[sha256.Size]byte]struct{}) int {
+	count := 0
+	for _, keyHash := range writes[since:] {
+		if _, ok := known[keyHash]; !ok {
+			count++
+		}
+	}
+	return count
+}
+
+func TestRecursiveComputerRestart(t *testing.T) {
+	ctx := context.Background()
+
+	// Keys of the graph used by the tests. O is overridden, S is
+	// a source that yields a different value every time it is
+	// computed, A, B and R form a chain on top of S, and U does
+	// not depend on S. R is requested.
+	const keyO, keyS, keyA, keyB, keyR, keyU = 1, 2, 3, 4, 5, 6
+
+	// newFunctions returns the functions of the keys. S yields a
+	// different value for every build, which is determined by
+	// sourceValues.
+	newFunctions := func(sourceValue func() uint32, sourceDependsOnO bool, beforeB func()) map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool) {
+		return map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+			keyS: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				if sourceDependsOnO {
+					if _, ok := get(keyO); !ok {
+						return 0, false
+					}
+				}
+				return sourceValue(), true
+			},
+			keyA: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				s, okS := get(keyS)
+				o, okO := get(keyO)
+				return s + o + 0x10000, okS && okO
+			},
+			keyB: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				a, ok := get(keyA)
+				if ok && beforeB != nil {
+					beforeB()
+				}
+				return a + 0x20000, ok
+			},
+			keyR: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				b, okB := get(keyB)
+				u, okU := get(keyU)
+				return b + u, okB && okU
+			},
+			keyU: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				o, ok := get(keyO)
+				return o + 0x7000, ok
+			},
+		}
+	}
+	overrides := map[uint32]uint32{keyO: 1}
+	const firstSourceValue, secondSourceValue = 0x51000001, 0x52000001
+
+	// runFirstBuild performs a build that stores the first source
+	// value in the cache, and hides all of the resulting cache
+	// entries, so that the next build misses. The number of times
+	// each function was called is returned. This includes attempts
+	// that were restarted due to missing dependencies.
+	runFirstBuild := func(t *testing.T, h *cacheTestHarness, sourceDependsOnO bool) (uint32, map[uint32]int, map[[sha256.Size]byte]object.LocalReference) {
+		rootValue, evaluations, restartedKeysCount, err := h.buildConcurrently(ctx, newFunctions(func() uint32 { return firstSourceValue }, sourceDependsOnO, nil), overrides, keyR)
+		require.NoError(t, err)
+		require.Zero(t, restartedKeysCount)
+		require.True(t, h.storage.tagsReachObjectContaining(marshaledCacheTestValue(firstSourceValue)))
+		return rootValue, evaluations, h.storage.hideTags()
+	}
+
+	t.Run("LateLoss", func(t *testing.T) {
+		// The second build computes S as well, as it doesn't
+		// see the entries of the first build. By the time it
+		// writes S, the first build has stored all of its
+		// entries. The second build must hold A, B and R until
+		// the cache answers, and adopt the values of the first
+		// build afterwards.
+		h := newRestartTestHarness()
+		firstRootValue, firstEvaluations, firstTags := runFirstBuild(t, h, true)
+		known := newHiddenTagsSet(firstTags)
+		writesBefore := len(h.storage.getWrites())
+
+		bEvaluated := make(chan struct{})
+		var bEvaluatedOnce sync.Once
+		answers := make(chan func(), 10)
+		h.storage.interceptResultTag = func(keyHash [sha256.Size]byte, reference object.LocalReference, answer func(), done func(model_tag.ResultTagOutcome[object.LocalReference])) {
+			if firstTags[keyHash] == reference {
+				// Identical to what the first build
+				// stored (e.g., U).
+				answer()
+				return
+			}
+			if _, ok := firstTags[keyHash]; ok {
+				// S. Delay answering until B has been
+				// evaluated.
+				answers <- func() {
+					h.storage.restoreTags(firstTags)
+					answer()
+				}
+				return
+			}
+			answer()
+		}
+
+		var rootValue uint32
+		var evaluations map[uint32]int
+		var restartedKeysCount uint64
+		var errBuild error
+		buildDone := make(chan struct{})
+		go func() {
+			rootValue, evaluations, restartedKeysCount, errBuild = h.buildConcurrently(
+				ctx,
+				newFunctions(func() uint32 { return secondSourceValue }, true, func() {
+					bEvaluatedOnce.Do(func() { close(bEvaluated) })
+				}),
+				overrides,
+				keyR,
+			)
+			close(buildDone)
+		}()
+
+		<-bEvaluated
+		answerS := <-answers
+		// Give the build the opportunity to upload anything it
+		// shouldn't.
+		time.Sleep(100 * time.Millisecond)
+		select {
+		case <-buildDone:
+			t.Fatal("Build completed before the write of S was answered")
+		default:
+		}
+		require.Zero(t, countNewWrites(h.storage.getWrites(), writesBefore, known), "Keys that consumed S were uploaded before S was settled")
+
+		answerS()
+		<-buildDone
+		require.NoError(t, errBuild)
+
+		// The second build must yield the same result as the
+		// first one. All keys were evaluated as often as in the
+		// first build, and obtained from the cache after S was
+		// invalidated. S, A, B, R and the probe were
+		// invalidated, but U was not.
+		require.Equal(t, firstRootValue, rootValue)
+		require.Equal(t, firstEvaluations, evaluations)
+		require.Equal(t, uint64(5), restartedKeysCount)
+
+		// None of the cache entries may refer to the value of S
+		// computed by the second build. Entries written after S
+		// was settled (e.g., the ones of the probe key, which
+		// is different for every build) are derived from the
+		// value stored by the first build.
+		require.False(t, h.storage.tagsReachObjectContaining(marshaledCacheTestValue(secondSourceValue)))
+	})
+
+	t.Run("LossDuringEvaluation", func(t *testing.T) {
+		// The answer for S arrives while B is being evaluated.
+		// The outcome of B must be discarded, and B must be
+		// evaluated again.
+		h := newRestartTestHarness()
+		firstRootValue, firstEvaluations, firstTags := runFirstBuild(t, h, true)
+
+		answers := make(chan func(), 10)
+		h.storage.interceptResultTag = func(keyHash [sha256.Size]byte, reference object.LocalReference, answer func(), done func(model_tag.ResultTagOutcome[object.LocalReference])) {
+			if existing, ok := firstTags[keyHash]; ok && existing != reference {
+				answers <- func() {
+					h.storage.restoreTags(firstTags)
+					answer()
+				}
+				return
+			}
+			answer()
+		}
+
+		var bEvaluations int
+		rootValue, evaluations, _, err := h.buildConcurrently(
+			ctx,
+			newFunctions(func() uint32 { return secondSourceValue }, true, func() {
+				// Deliver the answer for S on the
+				// first evaluation of B, and wait for
+				// it to be processed.
+				bEvaluations++
+				if bEvaluations == 1 {
+					answerS := <-answers
+					answerS()
+					time.Sleep(100 * time.Millisecond)
+				}
+			}),
+			overrides,
+			keyR,
+		)
+		require.NoError(t, err)
+		require.Equal(t, firstRootValue, rootValue)
+		require.Equal(t, firstEvaluations[keyB]+1, evaluations[keyB])
+		require.False(t, h.storage.tagsReachObjectContaining(marshaledCacheTestValue(secondSourceValue)))
+	})
+
+	t.Run("ConstantKeyLoses", func(t *testing.T) {
+		// S has no variable dependencies. A doesn't record it
+		// as a variable dependency, but must still be held on
+		// it and invalidated.
+		h := newRestartTestHarness()
+		firstRootValue, _, firstTags := runFirstBuild(t, h, false)
+		known := newHiddenTagsSet(firstTags)
+		writesBefore := len(h.storage.getWrites())
+
+		answers := make(chan func(), 10)
+		h.storage.interceptResultTag = func(keyHash [sha256.Size]byte, reference object.LocalReference, answer func(), done func(model_tag.ResultTagOutcome[object.LocalReference])) {
+			if existing, ok := firstTags[keyHash]; ok && existing != reference {
+				answers <- func() {
+					h.storage.restoreTags(firstTags)
+					answer()
+				}
+				return
+			}
+			answer()
+		}
+		bEvaluated := make(chan struct{})
+		var bEvaluatedOnce sync.Once
+		var rootValue uint32
+		var restartedKeysCount uint64
+		var errBuild error
+		buildDone := make(chan struct{})
+		go func() {
+			rootValue, _, restartedKeysCount, errBuild = h.buildConcurrently(
+				ctx,
+				newFunctions(func() uint32 { return secondSourceValue }, false, func() {
+					bEvaluatedOnce.Do(func() { close(bEvaluated) })
+				}),
+				overrides,
+				keyR,
+			)
+			close(buildDone)
+		}()
+		<-bEvaluated
+		answerS := <-answers
+		time.Sleep(100 * time.Millisecond)
+		require.Zero(t, countNewWrites(h.storage.getWrites(), writesBefore, known))
+		answerS()
+		<-buildDone
+		require.NoError(t, errBuild)
+		require.Equal(t, firstRootValue, rootValue)
+		require.Equal(t, uint64(5), restartedKeysCount)
+		require.False(t, h.storage.tagsReachObjectContaining(marshaledCacheTestValue(secondSourceValue)))
+	})
+
+	t.Run("LostTwice", func(t *testing.T) {
+		// If S loses a second time, the build must fail with
+		// ABORTED, without storing anything on top of S.
+		h := newRestartTestHarness()
+		_, _, firstTags := runFirstBuild(t, h, true)
+		known := newHiddenTagsSet(firstTags)
+		writesBefore := len(h.storage.getWrites())
+
+		h.storage.interceptResultTag = func(keyHash [sha256.Size]byte, reference object.LocalReference, answer func(), done func(model_tag.ResultTagOutcome[object.LocalReference])) {
+			if existing, ok := firstTags[keyHash]; ok && existing != reference {
+				// Report a different value, without
+				// making it resolvable. This causes S
+				// to be computed again.
+				h.storage.lock.Lock()
+				h.storage.objects[existing.GetLocalReference()] = h.storage.objects[existing.GetLocalReference()]
+				h.storage.lock.Unlock()
+				done(model_tag.ResultTagOutcome[object.LocalReference]{
+					Kept:     existing,
+					Complete: true,
+					Reported: true,
+				})
+				return
+			}
+			answer()
+		}
+
+		sourceValue := uint32(secondSourceValue)
+		var sourceLock sync.Mutex
+		_, _, _, err := h.buildConcurrently(
+			ctx,
+			newFunctions(func() uint32 {
+				sourceLock.Lock()
+				defer sourceLock.Unlock()
+				sourceValue++
+				return sourceValue
+			}, true, nil),
+			overrides,
+			keyR,
+		)
+		require.Equal(t, codes.Aborted, status.Code(unwrapNestedErrors(err)))
+		require.Zero(t, countNewWrites(h.storage.getWrites(), writesBefore, known))
+	})
+
+	t.Run("TooManyRestartedKeys", func(t *testing.T) {
+		// If the number of invalidated keys exceeds the limit,
+		// the build must fail with ABORTED.
+		h := newRestartTestHarness()
+		_, _, firstTags := runFirstBuild(t, h, true)
+		h.maximumRestartedKeysRatio = 0.1
+		h.storage.interceptResultTag = func(keyHash [sha256.Size]byte, reference object.LocalReference, answer func(), done func(model_tag.ResultTagOutcome[object.LocalReference])) {
+			if existing, ok := firstTags[keyHash]; ok && existing != reference {
+				h.storage.restoreTags(firstTags)
+			}
+			answer()
+		}
+		_, _, _, err := h.buildConcurrently(ctx, newFunctions(func() uint32 { return secondSourceValue }, true, nil), overrides, keyR)
+		require.Equal(t, codes.Aborted, status.Code(unwrapNestedErrors(err)))
+	})
+
+	t.Run("CompletionWaitsForAnswers", func(t *testing.T) {
+		// If the answer for a key below R is delayed, the build
+		// must not complete until it is delivered.
+		h := newRestartTestHarness()
+		answers := make(chan func(), 100)
+		h.storage.interceptResultTag = func(keyHash [sha256.Size]byte, reference object.LocalReference, answer func(), done func(model_tag.ResultTagOutcome[object.LocalReference])) {
+			answers <- answer
+		}
+		buildDone := make(chan struct{})
+		var rootValue uint32
+		var errBuild error
+		go func() {
+			rootValue, _, _, errBuild = h.buildConcurrently(ctx, newFunctions(func() uint32 { return firstSourceValue }, true, nil), overrides, keyR)
+			close(buildDone)
+		}()
+
+		// Hold back the first answer, but deliver all others.
+		heldAnswer := <-answers
+		for {
+			select {
+			case answer := <-answers:
+				answer()
+				continue
+			case <-buildDone:
+				t.Fatal("Build completed before all answers were delivered")
+			case <-time.After(200 * time.Millisecond):
+			}
+			break
+		}
+		heldAnswer()
+		for {
+			select {
+			case answer := <-answers:
+				answer()
+				continue
+			case <-buildDone:
+			}
+			break
+		}
+		require.NoError(t, errBuild)
+		require.Equal(t, uint32(firstSourceValue+1+0x10000+0x20000+1+0x7000), rootValue)
+	})
+
+	t.Run("AcknowledgedThenDisplaced", func(t *testing.T) {
+		// A build whose value was acknowledged completes using
+		// its own value, even if another value displaces it
+		// afterwards (e.g., because it has an older timestamp).
+		// Subsequent builds use the value that displaced it.
+		// This test documents that gap.
+		h := newRestartTestHarness()
+		firstRootValue, _, firstTags := runFirstBuild(t, h, true)
+		h.storage.restoreTags(firstTags)
+
+		// Simulate the displacement by letting another build
+		// store its value, after hiding the entries above S.
+		h.storage.hideTags()
+		_, _, _, err := h.buildConcurrently(ctx, newFunctions(func() uint32 { return secondSourceValue }, true, nil), overrides, keyR)
+		require.NoError(t, err)
+		thirdRootValue, evaluations, _, err := h.buildConcurrently(ctx, newFunctions(func() uint32 { return 0x53000001 }, true, nil), overrides, keyR)
+		require.NoError(t, err)
+		require.NotEqual(t, firstRootValue, thirdRootValue)
+		require.Equal(t, uint32(secondSourceValue+1+0x10000+0x20000+1+0x7000), thirdRootValue)
+		require.Empty(t, evaluations)
+	})
+}
+
+// unwrapNestedErrors removes any NestedErrors from an error, so that
+// the underlying status code can be inspected.
+func unwrapNestedErrors(err error) error {
+	for {
+		var nestedErr model_evaluation.NestedError[object.LocalReference, model_core.ReferenceMetadata]
+		if !errors.As(err, &nestedErr) {
+			return err
+		}
+		err = nestedErr.Err
+	}
+}
