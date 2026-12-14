@@ -27,9 +27,11 @@ The follow-up (§7) answers the review of the first version:
 - The identity check ran on the demo cluster with bb-storage: 0 mismatches over 178,197 keys, duplication 1.027, 40 task runs per 1,000 keys.
 - The `force` build of bb-storage did not complete: the last analysis task exceeded the object height limit (§7.4 item 1).
 
+**Later changes on this branch.** This document describes the branch at `567e646`. Later commits on `sstriker/20261211-proto-fanout` follow the fan-out design review (`docs/fanout-design-review.md` on `sstriker/20261212-fanout-design-review`, D1-D6): they remove per-unit whole-input entries and cut summaries, and implement option A of §8.3 with a height bound on coverage in the spirit of option C. `d9f3ffa` merges the reviewed frontier branch and drops whole-input entries; `c2d847f` makes every frontier key a unit and never delegates requested keys; `4c23db5` replaces cut summaries and covered lookup results in `HitDeep`; `0708a55` looks up delegated units through the deep entries of their tier; `6b67181` has a deep entry cover the deep entries of the units below it, up to a height of 192. Where §4, §7 and §8 describe whole-input entries, cut summaries and covered lookup results, they describe the branch at `567e646`, not its head.
+
 Checks: `bazel test //...` (Bazel 9.3.3, `--distdir` with the hash-verified archives of `claude/refgraph-tools`) passes 57 of 57 targets at the head (`567e646`), and `reformat` leaves no diff there. The rest of this paragraph is about the first version. For each stage, the full suite was run on that stage's tree and passed. For stages 2 and 3, the evaluation package changed once more after that run: a fallback for delegated keys without variable dependencies, and a timing-dependent comparison in a test. Only `//pkg/model/evaluation:evaluation_test` was run again before those commits. `//pkg/model/evaluation:evaluation_test` also passes 10 runs in a row, and 3 runs under the race detector with no race reported. `bazel run @com_github_buildbarn_bb_storage//tools:reformat` leaves no diff; it also generated the `.pb.go` changes of stages 2 and 3.
 
-**What was run where.** Stages 0-3 were checked with an in-process multi-evaluator harness; those numbers are marked **(harness)**. The follow-up ran bb-storage `//cmd/bb_storage` on the demo cluster in this container: twice with one builder, and with `force` on two task builders plus a coordinator (§7.3). The bb-storage checks of the first version (bytes per key at the peak, collapsed CPU-seconds) were still not measured; the integration tree's benchmark of `collapsed` against off covers the latter.
+**What was run where.** Stages 0-3 were checked with an in-process multi-evaluator harness; those numbers are marked **(harness)**. The follow-up ran bb-storage `//cmd/bb_storage` on the demo cluster, on a single machine: twice with one builder, and with `force` on two task builders plus a coordinator (§7.3). The bb-storage checks of the first version (bytes per key at the peak, collapsed CPU-seconds) were still not measured; the integration tree's benchmark of `collapsed` against off covers the latter.
 
 ## 1. Results against the checks
 
@@ -86,7 +88,7 @@ Not done: dropping `ks.object` under pressure (design stage 1, not in the task's
 Built:
 
 - **Unit types** = G plus `TargetCompletion` (new tier `completion`, whole-input entry only). Never nested or settled through (all three places, from the frontier prototype). The never-nested hash in `ActionTagKeyData` changes accordingly.
-- **Whole-input entry for every unit key** (`Frontier.WithWholeInputEntries()`), written whoever evaluates the key, per the user's decision. It reuses the deep-entry machinery with the empty stop set: the cut is all overridden keys. `BONANZA_PROTO_FRONTIER=nowholeinput` turns it off.
+- **Whole-input entry for every unit key** (`Frontier.WithWholeInputEntries()`), written whoever evaluates the key, as decided for this prototype. It reuses the deep-entry machinery with the empty stop set: the cut is all overridden keys. `BONANZA_PROTO_FRONTIER=nowholeinput` turns it off.
 - **Outcomes stop at unit keys** (with whole-input entries on): requested keys and their hoisted closure up to and including units, except below units that failed, because errors are not stored.
 - **Waiting value state.** A `FanOutRouter` decides which units are delegated. A delegated unit is looked up only through its whole-input entry (or, for keys without variable dependencies, the value in its initial entry). On a miss it waits and is not queued. **Cycle-detector fix:** blocked keys that wait only on waiting keys are not a cycle. The computer is then stalled, and `WaitForEvaluation` returns `ErrStalled`. `ResumeWaitingKey` (lookup again; evaluate locally on a miss) and `FailWaitingKey` are the ways out.
 - **Lease coverage for deep hits** (f6-design §4.4): new field `LookupResult.HitDeep.covered_lookup_results`, a sorted B-tree of references. For each key strictly between K and its cut it holds either:
@@ -178,7 +180,7 @@ Test `TestFanOutStoredTags` **(harness)** compares the set of tags stored, i.e. 
 
 Setup:
 
-- The demo cluster in this container: 4 CPUs and 15 GiB, all processes on one machine. Wall times therefore show overhead, not speed-up.
+- The demo cluster on a single machine: 4 CPUs and 15 GiB, all processes on one machine. Wall times therefore show overhead, not speed-up.
 - bb-storage at `eschouten/bonanza` (`e96be66`), since `main` registers no exec platform. Its exec platform was set to linux/x86_64 in the local checkout only.
 - The storage frontend's `maximumUnfinalizedParentsLimit` was raised to 100,000 / 1 GiB in the copied runfiles only, because outputs exceed the demo's 16 MiB.
 - Each run starts from a fresh cluster (empty storage) and builds `//cmd/bb_storage` cold. `force` runs with 3 builders and 2 evaluators: one coordinator and two task builders, batches of up to 64 units.
@@ -314,4 +316,4 @@ Cost: resuming a delegated unit takes a few lookups (cut list, cut keys, entry) 
 | B | resolves only | no | no |
 | C | no | yes | no |
 
-Recommendation: A, plus C as a guard. B is the interim step if A has to wait. None of these is implemented. The defaults are as before: whole-input entries on with the frontier, and `nowholeinput` to turn them off.
+Recommendation: A, plus C as a guard. B is the interim step if A has to wait. At `567e646`, none of these was implemented: whole-input entries were on with the frontier, and `nowholeinput` turned them off. The later commits listed at the top implement A, with a height bound on coverage in the spirit of C; whole-input entries and `nowholeinput` no longer exist at the branch head.
