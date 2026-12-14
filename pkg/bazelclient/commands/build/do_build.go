@@ -293,103 +293,124 @@ func DoBuild(args *arguments.BuildCommand, workspacePath path.Parser) {
 	logger := logging.NewLoggerFromFlags(&args.CommonFlags)
 	commands.ValidateInsideWorkspace(logger, "build", workspacePath)
 
-	evaluation := Evaluate(logger, &args.CommonFlags, workspacePath, "build", func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView {
-		// Convert the target patterns and tag filters to a
-		// query. This allows target patterns prefixed with "-"
-		// to exclude targets (e.g., "bazel build -- //...
-		// -//foo/...").
-		query, err := label.NewQueryFromTargetPatternArguments(
-			args.Arguments,
-			strings.Split(args.BuildFlags.BuildTagFilters, ","),
-			currentPackage.AppendTargetPattern,
-		)
-		if err != nil {
-			logger.Fatal(formatted.Textf("Invalid target patterns: %s", err))
+	evaluation := Evaluate(logger, &args.CommonFlags, workspacePath, "build", func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView {
+		return []model_core_pb.TopLevelAnyView{
+			model_core.PackAny(
+				(model_analysis_pb.BuildResult_KeyView{}).Type(),
+				NewBuildResultKey(logger, currentPackage, &args.BuildFlags, args.Arguments, args.BuildSettingOverrides),
+			),
 		}
-
-		// Determine the configurations for which to build. The Bazel
-		// CLI only supports specifying build setting overrides and a
-		// single list of platforms. However, there is no way to pick
-		// different build setting overrides depending on the platform.
-		commonBuildSettingOverrides := make([]*model_analysis_pb.BuildResult_Key_BuildSettingOverrideBuilder, 0, len(args.BuildSettingOverrides)+1)
-		rootRepo := currentPackage.GetCanonicalRepo()
-		for _, override := range args.BuildSettingOverrides {
-			commonBuildSettingOverrides = append(commonBuildSettingOverrides,
-				(&model_analysis_pb.BuildResult_Key_BuildSettingOverrideBuilder{}).
-					SetLabel(rootRepo.AppendLabel(override.Label).String()).
-					SetValue(override.Value))
-		}
-		commonBuildSettingOverrides = append(commonBuildSettingOverrides,
-			(&model_analysis_pb.BuildResult_Key_BuildSettingOverrideBuilder{}).
-				SetLabel("@bazel_tools//command_line_option:host_platform").
-				SetValue(args.BuildFlags.HostPlatform))
-
-		// Like Bazel, the target platform defaults to the host
-		// platform if --platforms is not provided.
-		targetPlatforms := strings.FieldsFunc(args.BuildFlags.Platforms, func(r rune) bool { return r == ',' })
-		if len(targetPlatforms) == 0 {
-			targetPlatforms = []string{args.BuildFlags.HostPlatform}
-		}
-
-		key := (&model_analysis_pb.BuildResult_KeyBuilder{}).SetQuery(label.QueryToString(query))
-		configurations := make([]protorecord.Built[model_analysis_pb.BuildResult_Key_ConfigurationView], 0, len(targetPlatforms))
-		for _, targetPlatform := range targetPlatforms {
-			buildSettingOverrides := make([]protorecord.Built[model_analysis_pb.BuildResult_Key_BuildSettingOverrideView], 0, 1+len(commonBuildSettingOverrides))
-			buildSettingOverrides = append(buildSettingOverrides, (&model_analysis_pb.BuildResult_Key_BuildSettingOverrideBuilder{}).
-				SetLabel("@bazel_tools//command_line_option:platforms").
-				SetValue(targetPlatform).Build())
-			for _, override := range commonBuildSettingOverrides {
-				buildSettingOverrides = append(buildSettingOverrides, override.Build())
-			}
-			configurations = append(configurations, (&model_analysis_pb.BuildResult_Key_ConfigurationBuilder{}).
-				SetBuildSettingOverrides(protorecord.BuildRepeatedMessage(buildSettingOverrides...)).
-				Build())
-		}
-		key.SetConfigurations(protorecord.BuildRepeatedMessage(configurations...))
-
-		// Aspects to apply to the top-level targets. Like Bazel,
-		// --aspects may be provided multiple times, and accepts
-		// comma-separated lists. Labels of .bzl files are made
-		// absolute, so that they can be resolved from the
-		// perspective of the root module.
-		var aspects []string
-		for _, aspectsArgument := range args.BuildFlags.Aspects {
-			for _, aspect := range strings.FieldsFunc(aspectsArgument, func(r rune) bool { return r == ',' }) {
-				separator := strings.LastIndexByte(aspect, '%')
-				if separator < 0 {
-					logger.Fatal(formatted.Textf("Invalid aspect %#v: expected <bzl-file-label>%%<aspect_name>", aspect))
-				}
-				apparentLabel, err := currentPackage.AppendLabel(aspect[:separator])
-				if err != nil {
-					logger.Fatal(formatted.Textf("Invalid aspect %#v: %s", aspect, err))
-				}
-				aspects = append(aspects, apparentLabel.String()+aspect[separator:])
-			}
-		}
-		aspectParameters := make([]protorecord.Built[model_analysis_pb.BuildResult_Key_AspectParameterView], 0, len(args.BuildFlags.AspectsParameters))
-		for _, aspectParameter := range args.BuildFlags.AspectsParameters {
-			name, value, ok := strings.Cut(aspectParameter, "=")
-			if !ok {
-				logger.Fatal(formatted.Textf("Invalid aspect parameter %#v: expected <param_name>=<param_value>", aspectParameter))
-			}
-			aspectParameters = append(aspectParameters, (&model_analysis_pb.BuildResult_Key_AspectParameterBuilder{}).SetName(name).SetValue(value).Build())
-		}
-
-		outputSelection, explicitOutputGroups := getOutputSelection(args.BuildFlags.OutputGroups, args.BuildFlags.ExtraDefaultOutputGroups)
-		var requiredOutputGroups []string
-		if args.BuildFlags.IncompatibleFailOnUnknownOutputGroups {
-			requiredOutputGroups = explicitOutputGroups
-		}
-
-		key.SetAspects(protorecord.BuildRepeatedString(aspects...)).
-			SetAspectParameters(protorecord.BuildRepeatedMessage(aspectParameters...)).
-			SetOutputs(outputSelection.Build()).
-			SetRequiredOutputGroups(protorecord.BuildRepeatedString(requiredOutputGroups...))
-		return model_core.PackAny((model_analysis_pb.BuildResult_KeyView{}).Type(), key)
 	})
-	if outcomesLink, ok := evaluation.GetOutcomesLink(); ok {
+	if outcomesLink, ok := evaluation.GetOutcomesLink(0); ok {
 		logger.Info(formatted.Join(formatted.Text("Got build results "), outcomesLink))
 	}
+}
+
+// NewBuildResultQuery converts the target patterns and tag filters
+// provided on the command line to a query expression that can be
+// provided to BuildResult. This allows target patterns prefixed with
+// "-" to exclude targets (e.g., "bazel build -- //... -//foo/...").
+func NewBuildResultQuery(logger logging.Logger, currentPackage label.CanonicalPackage, buildFlags *arguments.BuildFlags, targetPatterns []string) string {
+	query, err := label.NewQueryFromTargetPatternArguments(
+		targetPatterns,
+		strings.Split(buildFlags.BuildTagFilters, ","),
+		currentPackage.AppendTargetPattern,
+	)
+	if err != nil {
+		logger.Fatal(formatted.Textf("Invalid target patterns: %s", err))
+	}
+	return label.QueryToString(query)
+}
+
+// NewBuildResultConfigurations returns the configurations that can be
+// provided to BuildResult, based on the flags provided on the command
+// line.
+func NewBuildResultConfigurations(currentPackage label.CanonicalPackage, buildFlags *arguments.BuildFlags, buildSettingOverrides []arguments.BuildSettingOverride) protorecord.Built[protorecord.RepeatedMessage[model_analysis_pb.BuildResult_Key_ConfigurationView]] {
+	// The Bazel CLI only supports specifying build setting
+	// overrides and a single list of platforms. However, there is
+	// no way to pick different build setting overrides depending on
+	// the platform.
+	commonBuildSettingOverrides := make([]*model_analysis_pb.BuildResult_Key_BuildSettingOverrideBuilder, 0, len(buildSettingOverrides)+1)
+	rootRepo := currentPackage.GetCanonicalRepo()
+	for _, override := range buildSettingOverrides {
+		commonBuildSettingOverrides = append(commonBuildSettingOverrides,
+			(&model_analysis_pb.BuildResult_Key_BuildSettingOverrideBuilder{}).
+				SetLabel(rootRepo.AppendLabel(override.Label).String()).
+				SetValue(override.Value))
+	}
+	commonBuildSettingOverrides = append(commonBuildSettingOverrides,
+		(&model_analysis_pb.BuildResult_Key_BuildSettingOverrideBuilder{}).
+			SetLabel("@bazel_tools//command_line_option:host_platform").
+			SetValue(buildFlags.HostPlatform))
+
+	// Like Bazel, the target platform defaults to the host
+	// platform if --platforms is not provided.
+	targetPlatforms := strings.FieldsFunc(buildFlags.Platforms, func(r rune) bool { return r == ',' })
+	if len(targetPlatforms) == 0 {
+		targetPlatforms = []string{buildFlags.HostPlatform}
+	}
+
+	configurations := make([]protorecord.Built[model_analysis_pb.BuildResult_Key_ConfigurationView], 0, len(targetPlatforms))
+	for _, targetPlatform := range targetPlatforms {
+		configurationBuildSettingOverrides := make([]protorecord.Built[model_analysis_pb.BuildResult_Key_BuildSettingOverrideView], 0, 1+len(commonBuildSettingOverrides))
+		configurationBuildSettingOverrides = append(configurationBuildSettingOverrides, (&model_analysis_pb.BuildResult_Key_BuildSettingOverrideBuilder{}).
+			SetLabel("@bazel_tools//command_line_option:platforms").
+			SetValue(targetPlatform).Build())
+		for _, override := range commonBuildSettingOverrides {
+			configurationBuildSettingOverrides = append(configurationBuildSettingOverrides, override.Build())
+		}
+		configurations = append(configurations, (&model_analysis_pb.BuildResult_Key_ConfigurationBuilder{}).
+			SetBuildSettingOverrides(protorecord.BuildRepeatedMessage(configurationBuildSettingOverrides...)).
+			Build())
+	}
+	return protorecord.BuildRepeatedMessage(configurations...)
+}
+
+// NewBuildResultKey returns a BuildResult key for building the targets
+// matching the provided target patterns, based on the flags provided
+// on the command line.
+func NewBuildResultKey(logger logging.Logger, currentPackage label.CanonicalPackage, buildFlags *arguments.BuildFlags, targetPatterns []string, buildSettingOverrides []arguments.BuildSettingOverride) *model_analysis_pb.BuildResult_KeyBuilder {
+	// Aspects to apply to the top-level targets. Like Bazel,
+	// --aspects may be provided multiple times, and accepts
+	// comma-separated lists. Labels of .bzl files are made
+	// absolute, so that they can be resolved from the
+	// perspective of the root module.
+	var aspects []string
+	for _, aspectsArgument := range buildFlags.Aspects {
+		for _, aspect := range strings.FieldsFunc(aspectsArgument, func(r rune) bool { return r == ',' }) {
+			separator := strings.LastIndexByte(aspect, '%')
+			if separator < 0 {
+				logger.Fatal(formatted.Textf("Invalid aspect %#v: expected <bzl-file-label>%%<aspect_name>", aspect))
+			}
+			apparentLabel, err := currentPackage.AppendLabel(aspect[:separator])
+			if err != nil {
+				logger.Fatal(formatted.Textf("Invalid aspect %#v: %s", aspect, err))
+			}
+			aspects = append(aspects, apparentLabel.String()+aspect[separator:])
+		}
+	}
+	aspectParameters := make([]protorecord.Built[model_analysis_pb.BuildResult_Key_AspectParameterView], 0, len(buildFlags.AspectsParameters))
+	for _, aspectParameter := range buildFlags.AspectsParameters {
+		name, value, ok := strings.Cut(aspectParameter, "=")
+		if !ok {
+			logger.Fatal(formatted.Textf("Invalid aspect parameter %#v: expected <param_name>=<param_value>", aspectParameter))
+		}
+		aspectParameters = append(aspectParameters, (&model_analysis_pb.BuildResult_Key_AspectParameterBuilder{}).SetName(name).SetValue(value).Build())
+	}
+
+	outputSelection, explicitOutputGroups := getOutputSelection(buildFlags.OutputGroups, buildFlags.ExtraDefaultOutputGroups)
+	var requiredOutputGroups []string
+	if buildFlags.IncompatibleFailOnUnknownOutputGroups {
+		requiredOutputGroups = explicitOutputGroups
+	}
+
+	return (&model_analysis_pb.BuildResult_KeyBuilder{}).
+		SetQuery(NewBuildResultQuery(logger, currentPackage, buildFlags, targetPatterns)).
+		SetConfigurations(NewBuildResultConfigurations(currentPackage, buildFlags, buildSettingOverrides)).
+		SetAspects(protorecord.BuildRepeatedString(aspects...)).
+		SetAspectParameters(protorecord.BuildRepeatedMessage(aspectParameters...)).
+		SetOutputs(outputSelection.Build()).
+		SetRequiredOutputGroups(protorecord.BuildRepeatedString(requiredOutputGroups...))
 }
 
 // builtinsModuleNames contains the names of modules containing
@@ -418,11 +439,13 @@ const (
 // shared by commands like "bazel build" and "bazel query". If
 // evaluation fails, the program is terminated.
 //
-// The key to evaluate is obtained by calling getRequestedKey, which is
-// provided the canonical package corresponding to the current working
-// directory. It can be used to resolve relative labels and target
-// patterns.
-func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspacePath path.Parser, commandName string, getRequestedKey func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView) *Evaluation {
+// The keys to evaluate are obtained by calling getRequestedKeys, which
+// is provided the canonical package corresponding to the current
+// working directory. It can be used to resolve relative labels and
+// target patterns. All keys are evaluated as part of the same
+// evaluation, meaning that work they have in common is only performed
+// once.
+func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspacePath path.Parser, commandName string, getRequestedKeys func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView) *Evaluation {
 	remoteCacheClient, err := newGRPCClient(commonFlags.RemoteCache, commonFlags)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create gRPC client for --remote_cache=%#v: %s", commonFlags.RemoteCache, err))
@@ -699,6 +722,13 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	} else {
 		buildSpecification.SetModuleRegistryUrls(protorecord.BuildRepeatedString("https://bcr.bazel.build/"))
 	}
+	actionEncoder, err := binaryEncoderFactory.NewDeterministicBinaryEncoder(
+		actionEncoders,
+		uint32(referenceFormat.GetMaximumObjectSizeBytes()),
+	)
+	if err != nil {
+		logger.Fatal(formatted.Textf("Failed to create action encoder: %s", err))
+	}
 	buildSpecificationPatcher := model_core.NewReferencePatcher[dag.ObjectContentsWalker]()
 	chunkingParameters := util.Must(chunking.NewParameters(8*1024, 8*8*1024, referenceFormat))
 
@@ -729,13 +759,6 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		repoEnvironment, err := getRepoEnvironment(commonFlags.RepoEnv, os.LookupEnv)
 		if err != nil {
 			logger.Fatal(formatted.Textf("Invalid --repo_env: %s", err))
-		}
-		actionEncoder, err := binaryEncoderFactory.NewDeterministicBinaryEncoder(
-			actionEncoders,
-			uint32(referenceFormat.GetMaximumObjectSizeBytes()),
-		)
-		if err != nil {
-			logger.Fatal(formatted.Textf("Failed to create action encoder: %s", err))
 		}
 		repoEnvironmentBuilder := btree.NewBuilder(
 			ctx,
@@ -895,11 +918,20 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		logger.Fatal(formatted.Textf("Failed to create overrides list object: %s", err))
 	}
 
-	// The evaluation key that is requested. Also create a marshaled
-	// copy of it, as we need to embed that into the bonanza_browser
-	// URL to link to the results.
-	requestedKeyAny := model_core.NewSimpleTopLevelMessage[object.LocalReference](getRequestedKey(currentPackage))
-	marshaledRequestedKey := model_core.MarshalTopLevelMessage(requestedKeyAny)
+	// The evaluation keys that are requested. Also create marshaled
+	// copies of them, as we need to embed those into bonanza_browser
+	// URLs to link to the results.
+	var requestedKeys []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]
+	var marshaledRequestedKeys [][]byte
+	var requestedKeyNodes []protorecord.Built[model_evaluation_pb.KeysView]
+	for _, requestedKey := range getRequestedKeys(currentPackage) {
+		requestedKeyAny := model_core.NewSimpleTopLevelMessage[object.LocalReference](requestedKey)
+		requestedKeys = append(requestedKeys, requestedKeyAny)
+		marshaledRequestedKeys = append(marshaledRequestedKeys, model_core.MarshalTopLevelMessage(requestedKeyAny))
+		requestedKeyNodes = append(requestedKeyNodes, (&model_evaluation_pb.KeysBuilder{}).
+			SetLeaf((&model_core_pb.AnyBuilder{}).
+				SetValue(protorecord.NewEmbedded(requestedKeyAny.Message, noLinks)).Build()).Build())
+	}
 
 	// Construct an Action message.
 	actionMessage, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) (*model_evaluation_pb.ActionBuilder, error) {
@@ -913,9 +945,7 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		// across evaluations.
 		return (&model_evaluation_pb.ActionBuilder{}).
 			SetOverridesReference(patcher.AddDecodableReference(model_core.CopyDecodable(createdOverrides, capturedOverrides)).Build()).
-			SetRequestedKeys(protorecord.BuildRepeatedMessage((&model_evaluation_pb.KeysBuilder{}).
-				SetLeaf((&model_core_pb.AnyBuilder{}).
-					SetValue(protorecord.NewEmbedded(requestedKeyAny.Message, noLinks)).Build()).Build())).
+			SetRequestedKeys(protorecord.BuildRepeatedMessage(requestedKeyNodes...)).
 			SetChunkingParameters(chunkingParameters.ToProto()), nil
 	})
 	if err != nil {
@@ -1234,11 +1264,30 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		referenceFormat:          referenceFormat,
 		parsedObjectPoolIngester: parsedObjectPoolIngester,
 		evaluationEncoder:        evaluationEncoder,
-		analysisEncoder:          analysisEncoder,
-		starlarkValueEncoder:     starlarkValueEncoder,
-		requestedKey:             requestedKeyAny,
-		marshaledRequestedKey:    marshaledRequestedKey,
-		outcomesReference:        outcomesReference,
+		actionEncoder:            actionEncoder,
+		directoryEncoder:         directoryParameters.GetEncoder(),
+		fileReader: model_filesystem.NewFileReader(
+			model_parser.LookupParsedObjectReader(
+				parsedObjectPoolIngester,
+				model_parser.NewChainedObjectParser(
+					model_parser.NewEncodedObjectParser[object.LocalReference](fileParameters.GetFileContentsListEncoder()),
+					model_filesystem.NewFileContentsListObjectParser[object.LocalReference](),
+				),
+			),
+			model_parser.LookupParsedObjectReader(
+				parsedObjectPoolIngester,
+				model_parser.NewChainedObjectParser(
+					model_parser.NewEncodedObjectParser[object.LocalReference](fileParameters.GetChunkEncoder()),
+					model_parser.NewBytesValueObjectParser[object.LocalReference](),
+				),
+			),
+			semaphore.NewWeighted(10),
+		),
+		analysisEncoder:        analysisEncoder,
+		starlarkValueEncoder:   starlarkValueEncoder,
+		requestedKeys:          requestedKeys,
+		marshaledRequestedKeys: marshaledRequestedKeys,
+		outcomesReference:      outcomesReference,
 	}
 }
 
