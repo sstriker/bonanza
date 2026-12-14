@@ -1,0 +1,482 @@
+{
+ "name": "llvm",
+ "dump": "refgraphs/results/llvm/s00_c23b95fa7.sky.pkl.gz",
+ "top": "@@+llvm_configure+llvm-project//clang:clang",
+ "edges": "query",
+ "labels_in_dump": 17278,
+ "toolchain_impl_labels": 236,
+ "queries": {
+  "deps": {
+   "expr": "deps(@@+llvm_configure+llvm-project//clang:clang)",
+   "results": 13041,
+   "followed": 13041,
+   "packages": 34,
+   "repos": 9,
+   "depth": 7,
+   "reached_per_package": {
+    "n": 34,
+    "sum": 13041,
+    "median": 9,
+    "p90": 538,
+    "max": 7544,
+    "mean": 383.56
+   },
+   "size_per_package": {
+    "n": 34,
+    "sum": 16628,
+    "median": 18,
+    "p90": 543,
+    "max": 9027,
+    "mean": 489.06
+   },
+   "size_method": {
+    "build-text": 16,
+    "seen": 18
+   },
+   "reached_share": 0.784,
+   "rest": {
+    "Package": 34,
+    "SourceTree": 338,
+    "CompiledBzlFile": 248,
+    "repo_and_module_keys": 27
+   },
+   "rest_sum": 647,
+   "before": {
+    "Target": 13041,
+    "TargetDirectDependencies": 13041,
+    "rest": 647,
+    "total": 26729
+   },
+   "after": {
+    "PackageDependencies": 34,
+    "rest": 647,
+    "total": 681,
+    "plus_rule_definitions": "+ dR (see doc)"
+   },
+   "saved": 26048,
+   "top_packages": [
+    [
+     7544,
+     9027,
+     "+llvm_configure+llvm-project//llvm"
+    ],
+    [
+     3631,
+     4114,
+     "+llvm_configure+llvm-project//clang"
+    ],
+    [
+     609,
+     1188,
+     "+llvm_configure+llvm-project//libc/src/__support/math"
+    ],
+    [
+     538,
+     543,
+     "+llvm_configure+llvm-project//libc/shared"
+    ],
+    [
+     189,
+     189,
+     "xz+//"
+    ],
+    [
+     94,
+     104,
+     "+llvm_configure+llvm-project//libc/src/__support/CPP"
+    ],
+    [
+     76,
+     76,
+     "zstd+//"
+    ],
+    [
+     76,
+     76,
+     "zlib-ng+//"
+    ],
+    [
+     72,
+     73,
+     "+llvm_configure+llvm-project//libc/src/__support/FPUtil"
+    ],
+    [
+     40,
+     40,
+     "+llvm_configure+llvm-project//libc/src/string/memory_utils"
+    ],
+    [
+     39,
+     52,
+     "+llvm_configure+llvm-project//libc/src/__support"
+    ],
+    [
+     18,
+     524,
+     "+llvm_configure+llvm-project//libc/include"
+    ],
+    [
+     16,
+     49,
+     "+llvm_configure+llvm-project//libc/hdr"
+    ],
+    [
+     16,
+     16,
+     "+llvm_configure+llvm-project//libc/src/__support/macros"
+    ],
+    [
+     12,
+     12,
+     "+llvm_configure+llvm-project//libc/src/__support/macros/properties"
+    ]
+   ]
+  },
+  "deps2": {
+   "expr": "deps(@@+llvm_configure+llvm-project//clang:clang, 2)",
+   "results": 9375,
+   "followed": 491,
+   "packages": 26,
+   "repos": 7,
+   "depth": 2,
+   "reached_per_package": {
+    "n": 26,
+    "sum": 491,
+    "median": 4,
+    "p90": 26,
+    "max": 244,
+    "mean": 18.88
+   },
+   "size_per_package": {
+    "n": 26,
+    "sum": 16580,
+    "median": 52,
+    "p90": 1188,
+    "max": 9027,
+    "mean": 637.69
+   },
+   "size_method": {
+    "build-text": 16,
+    "seen": 10
+   },
+   "reached_share": 0.03,
+   "rest": {
+    "Package": 26,
+    "SourceTree": 303,
+    "CompiledBzlFile": 226,
+    "repo_and_module_keys": 21
+   },
+   "rest_sum": 576,
+   "before": {
+    "Target": 491,
+    "TargetDirectDependencies": 491,
+    "rest": 576,
+    "total": 1558
+   },
+   "after": {
+    "PackageDependencies": 26,
+    "rest": 576,
+    "total": 602,
+    "plus_rule_definitions": "+ dR (see doc)"
+   },
+   "saved": 956,
+   "top_packages": [
+    [
+     244,
+     9027,
+     "+llvm_configure+llvm-project//llvm"
+    ],
+    [
+     114,
+     4114,
+     "+llvm_configure+llvm-project//clang"
+    ],
+    [
+     26,
+     73,
+     "+llvm_configure+llvm-project//libc/src/__support/FPUtil"
+    ],
+    [
+     18,
+     52,
+     "+llvm_configure+llvm-project//libc/src/__support"
+    ],
+    [
+     14,
+     104,
+     "+llvm_configure+llvm-project//libc/src/__support/CPP"
+    ],
+    [
+     10,
+     189,
+     "xz+//"
+    ],
+    [
+     8,
+     524,
+     "+llvm_configure+llvm-project//libc/include"
+    ],
+    [
+     8,
+     49,
+     "+llvm_configure+llvm-project//libc/hdr"
+    ],
+    [
+     8,
+     16,
+     "+llvm_configure+llvm-project//libc/src/__support/macros"
+    ],
+    [
+     6,
+     1188,
+     "+llvm_configure+llvm-project//libc/src/__support/math"
+    ],
+    [
+     6,
+     18,
+     "+llvm_configure+llvm-project//third-party"
+    ],
+    [
+     6,
+     12,
+     "+llvm_configure+llvm-project//libc/src/__support/macros/properties"
+    ],
+    [
+     4,
+     72,
+     "+llvm_configure+llvm-project//libc/hdr/types"
+    ],
+    [
+     3,
+     3,
+     "rules_cc+//"
+    ],
+    [
+     2,
+     363,
+     "+llvm_configure+llvm-project//libc"
+    ]
+   ]
+  },
+  "narrow": {
+   "expr": "deps(@@+llvm_configure+llvm-project//llvm:Demangle)",
+   "results": 64,
+   "followed": 64,
+   "packages": 7,
+   "repos": 4,
+   "depth": 4,
+   "reached_per_package": {
+    "n": 7,
+    "sum": 64,
+    "median": 2,
+    "p90": 54,
+    "max": 54,
+    "mean": 9.14
+   },
+   "size_per_package": {
+    "n": 7,
+    "sum": 9055,
+    "median": 3,
+    "p90": 9027,
+    "max": 9027,
+    "mean": 1293.57
+   },
+   "size_method": {
+    "build-text": 1,
+    "seen": 6
+   },
+   "reached_share": 0.007,
+   "rest": {
+    "Package": 7,
+    "SourceTree": 247,
+    "CompiledBzlFile": 208,
+    "repo_and_module_keys": 12
+   },
+   "rest_sum": 474,
+   "before": {
+    "Target": 64,
+    "TargetDirectDependencies": 64,
+    "rest": 474,
+    "total": 602
+   },
+   "after": {
+    "PackageDependencies": 7,
+    "rest": 474,
+    "total": 481,
+    "plus_rule_definitions": "+ dR (see doc)"
+   },
+   "saved": 121,
+   "top_packages": [
+    [
+     54,
+     9027,
+     "+llvm_configure+llvm-project//llvm"
+    ],
+    [
+     3,
+     3,
+     "rules_cc+//cc/libc"
+    ],
+    [
+     2,
+     16,
+     "platforms//os"
+    ],
+    [
+     2,
+     2,
+     "bazel_tools//tools/def_parser"
+    ],
+    [
+     1,
+     3,
+     "rules_cc+//cc/compiler"
+    ],
+    [
+     1,
+     2,
+     "rules_cc+//cc/private/rules_impl/wrappers"
+    ],
+    [
+     1,
+     2,
+     "rules_cc+//cc"
+    ]
+   ]
+  },
+  "rdeps": {
+   "expr": "rdeps(deps(@@+llvm_configure+llvm-project//clang:clang), @@+llvm_configure+llvm-project//llvm:Analysis)",
+   "results": 147,
+   "followed": 13041,
+   "packages": 34,
+   "repos": 9,
+   "depth": 7,
+   "reached_per_package": {
+    "n": 34,
+    "sum": 13041,
+    "median": 9,
+    "p90": 538,
+    "max": 7544,
+    "mean": 383.56
+   },
+   "size_per_package": {
+    "n": 34,
+    "sum": 16628,
+    "median": 18,
+    "p90": 543,
+    "max": 9027,
+    "mean": 489.06
+   },
+   "size_method": {
+    "build-text": 16,
+    "seen": 18
+   },
+   "reached_share": 0.784,
+   "rest": {
+    "Package": 34,
+    "SourceTree": 338,
+    "CompiledBzlFile": 248,
+    "repo_and_module_keys": 27
+   },
+   "rest_sum": 647,
+   "before": {
+    "Target": 13041,
+    "TargetDirectDependencies": 13041,
+    "rest": 647,
+    "total": 26729
+   },
+   "after": {
+    "PackageDependencies": 34,
+    "rest": 647,
+    "total": 681,
+    "plus_rule_definitions": "+ dR (see doc)"
+   },
+   "saved": 26048,
+   "top_packages": [
+    [
+     7544,
+     9027,
+     "+llvm_configure+llvm-project//llvm"
+    ],
+    [
+     3631,
+     4114,
+     "+llvm_configure+llvm-project//clang"
+    ],
+    [
+     609,
+     1188,
+     "+llvm_configure+llvm-project//libc/src/__support/math"
+    ],
+    [
+     538,
+     543,
+     "+llvm_configure+llvm-project//libc/shared"
+    ],
+    [
+     189,
+     189,
+     "xz+//"
+    ],
+    [
+     94,
+     104,
+     "+llvm_configure+llvm-project//libc/src/__support/CPP"
+    ],
+    [
+     76,
+     76,
+     "zstd+//"
+    ],
+    [
+     76,
+     76,
+     "zlib-ng+//"
+    ],
+    [
+     72,
+     73,
+     "+llvm_configure+llvm-project//libc/src/__support/FPUtil"
+    ],
+    [
+     40,
+     40,
+     "+llvm_configure+llvm-project//libc/src/string/memory_utils"
+    ],
+    [
+     39,
+     52,
+     "+llvm_configure+llvm-project//libc/src/__support"
+    ],
+    [
+     18,
+     524,
+     "+llvm_configure+llvm-project//libc/include"
+    ],
+    [
+     16,
+     49,
+     "+llvm_configure+llvm-project//libc/hdr"
+    ],
+    [
+     16,
+     16,
+     "+llvm_configure+llvm-project//libc/src/__support/macros"
+    ],
+    [
+     12,
+     12,
+     "+llvm_configure+llvm-project//libc/src/__support/macros/properties"
+    ]
+   ]
+  }
+ },
+ "universe": {
+  "pattern": "@+llvm_configure+llvm-project//...",
+  "packages": 220,
+  "packages_reached_by_top": 16,
+  "labels_per_declared_name": 6.71,
+  "declared_names_not_reached": 4030,
+  "est_targets_not_reached": 27049
+ }
+}

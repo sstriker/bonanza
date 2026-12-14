@@ -1,0 +1,105 @@
+{
+ "name": "bb-storage",
+ "recording": "graphs/bbs2/edit2.full.txt.gz (branch claude/refgraph-tools)",
+ "keys": 201214,
+ "types": {
+  "Target": 21120,
+  "ConfiguredTarget": 20842,
+  "SourceTree": 14381,
+  "CompiledBzlFile": 1084,
+  "Package": 986,
+  "CompiledBzlFileGlobal": 178
+ },
+ "no_toolchain_edges:deps": {
+  "results": 10757,
+  "followed": 10757,
+  "packages": 851,
+  "reached_per_package": {
+   "n": 851,
+   "sum": 10757,
+   "median": 3,
+   "p90": 11,
+   "max": 5962,
+   "mean": 12.64
+  },
+  "seen_per_package": {
+   "n": 851,
+   "sum": 11040,
+   "median": 3,
+   "p90": 11,
+   "max": 5962,
+   "mean": 12.97
+  },
+  "rules_of_followed": 50,
+  "rules_of_seen_in_packages": 53
+ },
+ "no_toolchain_edges:narrow2": {
+  "results": 104,
+  "followed": 15,
+  "packages": 11,
+  "reached_per_package": {
+   "n": 11,
+   "sum": 15,
+   "median": 1,
+   "p90": 2,
+   "max": 3,
+   "mean": 1.36
+  },
+  "seen_per_package": {
+   "n": 11,
+   "sum": 78,
+   "median": 4,
+   "p90": 14,
+   "max": 36,
+   "mean": 7.09
+  },
+  "rules_of_followed": 12,
+  "rules_of_seen_in_packages": 20
+ },
+ "all_edges:deps": {
+  "results": 15535,
+  "followed": 15535,
+  "packages": 862,
+  "reached_per_package": {
+   "n": 862,
+   "sum": 15535,
+   "median": 3,
+   "p90": 11,
+   "max": 5962,
+   "mean": 18.02
+  },
+  "seen_per_package": {
+   "n": 862,
+   "sum": 15862,
+   "median": 3,
+   "p90": 11,
+   "max": 5962,
+   "mean": 18.4
+  },
+  "rules_of_followed": 61,
+  "rules_of_seen_in_packages": 64
+ },
+ "all_edges:narrow2": {
+  "results": 134,
+  "followed": 17,
+  "packages": 13,
+  "reached_per_package": {
+   "n": 13,
+   "sum": 17,
+   "median": 1,
+   "p90": 2,
+   "max": 3,
+   "mean": 1.31
+  },
+  "seen_per_package": {
+   "n": 13,
+   "sum": 6051,
+   "median": 4,
+   "p90": 36,
+   "max": 5962,
+   "mean": 465.46
+  },
+  "rules_of_followed": 14,
+  "rules_of_seen_in_packages": 27
+ }
+}

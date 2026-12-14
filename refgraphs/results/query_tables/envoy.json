@@ -1,0 +1,477 @@
+{
+ "name": "envoy",
+ "dump": "refgraphs/results/envoy/s00_4d4bc6155.sky.pkl.gz",
+ "top": "//source/exe:envoy-static",
+ "edges": "query",
+ "labels_in_dump": 34311,
+ "toolchain_impl_labels": 618,
+ "queries": {
+  "deps": {
+   "expr": "deps(//source/exe:envoy-static)",
+   "results": 27099,
+   "followed": 27099,
+   "packages": 1345,
+   "repos": 256,
+   "depth": 24,
+   "reached_per_package": {
+    "n": 1345,
+    "sum": 27099,
+    "median": 7,
+    "p90": 36,
+    "max": 1766,
+    "mean": 20.15
+   },
+   "size_per_package": {
+    "n": 1345,
+    "sum": 27399,
+    "median": 8,
+    "p90": 36,
+    "max": 1766,
+    "mean": 20.37
+   },
+   "size_method": {
+    "build-text": 535,
+    "seen": 810
+   },
+   "reached_share": 0.989,
+   "rest": {
+    "Package": 1345,
+    "SourceTree": 2754,
+    "CompiledBzlFile": 986,
+    "repo_and_module_keys": 768
+   },
+   "rest_sum": 5853,
+   "before": {
+    "Target": 27099,
+    "TargetDirectDependencies": 27099,
+    "rest": 5853,
+    "total": 60051
+   },
+   "after": {
+    "PackageDependencies": 1345,
+    "rest": 5853,
+    "total": 7198,
+    "plus_rule_definitions": "+ dR (see doc)"
+   },
+   "saved": 52853,
+   "top_packages": [
+    [
+     1766,
+     1766,
+     "grpc+//src/core"
+    ],
+    [
+     1020,
+     1020,
+     "quiche+//"
+    ],
+    [
+     733,
+     733,
+     "msgpack-c+//"
+    ],
+    [
+     671,
+     671,
+     "boringssl+//"
+    ],
+    [
+     550,
+     550,
+     "rules_rust++crate+envoy_rust_crate_index__tokio-1.50.0//"
+    ],
+    [
+     524,
+     525,
+     "grpc+//"
+    ],
+    [
+     444,
+     444,
+     "rules_rust++i2+rrc__toml_edit-0.22.24//"
+    ],
+    [
+     398,
+     398,
+     "rules_rust++crate+envoy_rust_crate_index__ring-0.17.14//"
+    ],
+    [
+     364,
+     364,
+     "rules_rust++crate+envoy_rust_crate_index__libc-0.2.183//"
+    ],
+    [
+     308,
+     308,
+     "antlr4-cpp-runtime+//"
+    ],
+    [
+     264,
+     264,
+     "opentelemetry-cpp+//api"
+    ],
+    [
+     229,
+     233,
+     "protobuf+//src/google/protobuf"
+    ],
+    [
+     227,
+     227,
+     "cel-cpp+//common"
+    ],
+    [
+     196,
+     196,
+     "rules_rust++crate+envoy_rust_crate_index__futures-util-0.3.32//"
+    ],
+    [
+     183,
+     183,
+     "luajit+//"
+    ]
+   ]
+  },
+  "deps2": {
+   "expr": "deps(//source/exe:envoy-static, 2)",
+   "results": 104,
+   "followed": 64,
+   "packages": 6,
+   "repos": 3,
+   "depth": 2,
+   "reached_per_package": {
+    "n": 6,
+    "sum": 64,
+    "median": 1,
+    "p90": 58,
+    "max": 58,
+    "mean": 10.67
+   },
+   "size_per_package": {
+    "n": 6,
+    "sum": 264,
+    "median": 14,
+    "p90": 213,
+    "max": 213,
+    "mean": 44.0
+   },
+   "size_method": {
+    "build-text": 2,
+    "seen": 4
+   },
+   "reached_share": 0.242,
+   "rest": {
+    "Package": 6,
+    "SourceTree": 140,
+    "CompiledBzlFile": 114,
+    "repo_and_module_keys": 9
+   },
+   "rest_sum": 269,
+   "before": {
+    "Target": 64,
+    "TargetDirectDependencies": 64,
+    "rest": 269,
+    "total": 397
+   },
+   "after": {
+    "PackageDependencies": 6,
+    "rest": 269,
+    "total": 275,
+    "plus_rule_definitions": "+ dR (see doc)"
+   },
+   "saved": 122,
+   "top_packages": [
+    [
+     58,
+     213,
+     "//bazel"
+    ],
+    [
+     2,
+     30,
+     "//source/exe"
+    ],
+    [
+     1,
+     14,
+     "bazel_tools//tools/cpp"
+    ],
+    [
+     1,
+     3,
+     "rules_cc+//"
+    ],
+    [
+     1,
+     2,
+     "rules_cc+//cc/private/rules_impl/wrappers"
+    ],
+    [
+     1,
+     2,
+     "bazel_tools//tools/def_parser"
+    ]
+   ]
+  },
+  "narrow": {
+   "expr": "deps(//source/common/common:hash_lib)",
+   "results": 528,
+   "followed": 528,
+   "packages": 31,
+   "repos": 6,
+   "depth": 10,
+   "reached_per_package": {
+    "n": 31,
+    "sum": 528,
+    "median": 6,
+    "p90": 44,
+    "max": 104,
+    "mean": 17.03
+   },
+   "size_per_package": {
+    "n": 31,
+    "sum": 915,
+    "median": 9,
+    "p90": 88,
+    "max": 213,
+    "mean": 29.52
+   },
+   "size_method": {
+    "build-text": 3,
+    "seen": 28
+   },
+   "reached_share": 0.577,
+   "rest": {
+    "Package": 31,
+    "SourceTree": 221,
+    "CompiledBzlFile": 145,
+    "repo_and_module_keys": 18
+   },
+   "rest_sum": 415,
+   "before": {
+    "Target": 528,
+    "TargetDirectDependencies": 528,
+    "rest": 415,
+    "total": 1471
+   },
+   "after": {
+    "PackageDependencies": 31,
+    "rest": 415,
+    "total": 446,
+    "plus_rule_definitions": "+ dR (see doc)"
+   },
+   "saved": 1025,
+   "top_packages": [
+    [
+     104,
+     108,
+     "abseil-cpp+//absl/strings"
+    ],
+    [
+     81,
+     88,
+     "abseil-cpp+//absl/base"
+    ],
+    [
+     78,
+     213,
+     "//bazel"
+    ],
+    [
+     44,
+     50,
+     "abseil-cpp+//absl/debugging"
+    ],
+    [
+     39,
+     57,
+     "abseil-cpp+//absl/container"
+    ],
+    [
+     33,
+     33,
+     "abseil-cpp+//absl/synchronization"
+    ],
+    [
+     23,
+     23,
+     "abseil-cpp+//absl/time/internal/cctz"
+    ],
+    [
+     22,
+     22,
+     "abseil-cpp+//absl/crc"
+    ],
+    [
+     12,
+     16,
+     "abseil-cpp+//absl/types"
+    ],
+    [
+     11,
+     11,
+     "abseil-cpp+//absl/time"
+    ],
+    [
+     10,
+     10,
+     "abseil-cpp+//absl/numeric"
+    ],
+    [
+     9,
+     9,
+     "abseil-cpp+//absl/hash"
+    ],
+    [
+     7,
+     153,
+     "//source/common/common"
+    ],
+    [
+     6,
+     11,
+     "abseil-cpp+//absl/functional"
+    ],
+    [
+     6,
+     6,
+     "xxhash+//"
+    ]
+   ]
+  },
+  "rdeps": {
+   "expr": "rdeps(deps(//source/exe:envoy-static), //source/common/buffer:buffer_lib)",
+   "results": 2051,
+   "followed": 27099,
+   "packages": 1345,
+   "repos": 256,
+   "depth": 24,
+   "reached_per_package": {
+    "n": 1345,
+    "sum": 27099,
+    "median": 7,
+    "p90": 36,
+    "max": 1766,
+    "mean": 20.15
+   },
+   "size_per_package": {
+    "n": 1345,
+    "sum": 27399,
+    "median": 8,
+    "p90": 36,
+    "max": 1766,
+    "mean": 20.37
+   },
+   "size_method": {
+    "build-text": 535,
+    "seen": 810
+   },
+   "reached_share": 0.989,
+   "rest": {
+    "Package": 1345,
+    "SourceTree": 2754,
+    "CompiledBzlFile": 986,
+    "repo_and_module_keys": 768
+   },
+   "rest_sum": 5853,
+   "before": {
+    "Target": 27099,
+    "TargetDirectDependencies": 27099,
+    "rest": 5853,
+    "total": 60051
+   },
+   "after": {
+    "PackageDependencies": 1345,
+    "rest": 5853,
+    "total": 7198,
+    "plus_rule_definitions": "+ dR (see doc)"
+   },
+   "saved": 52853,
+   "top_packages": [
+    [
+     1766,
+     1766,
+     "grpc+//src/core"
+    ],
+    [
+     1020,
+     1020,
+     "quiche+//"
+    ],
+    [
+     733,
+     733,
+     "msgpack-c+//"
+    ],
+    [
+     671,
+     671,
+     "boringssl+//"
+    ],
+    [
+     550,
+     550,
+     "rules_rust++crate+envoy_rust_crate_index__tokio-1.50.0//"
+    ],
+    [
+     524,
+     525,
+     "grpc+//"
+    ],
+    [
+     444,
+     444,
+     "rules_rust++i2+rrc__toml_edit-0.22.24//"
+    ],
+    [
+     398,
+     398,
+     "rules_rust++crate+envoy_rust_crate_index__ring-0.17.14//"
+    ],
+    [
+     364,
+     364,
+     "rules_rust++crate+envoy_rust_crate_index__libc-0.2.183//"
+    ],
+    [
+     308,
+     308,
+     "antlr4-cpp-runtime+//"
+    ],
+    [
+     264,
+     264,
+     "opentelemetry-cpp+//api"
+    ],
+    [
+     229,
+     233,
+     "protobuf+//src/google/protobuf"
+    ],
+    [
+     227,
+     227,
+     "cel-cpp+//common"
+    ],
+    [
+     196,
+     196,
+     "rules_rust++crate+envoy_rust_crate_index__futures-util-0.3.32//"
+    ],
+    [
+     183,
+     183,
+     "luajit+//"
+    ]
+   ]
+  }
+ },
+ "universe": {
+  "pattern": "//...",
+  "packages": 1277,
+  "packages_reached_by_top": 535,
+  "labels_per_declared_name": 3.02,
+  "declared_names_not_reached": 3629,
+  "est_targets_not_reached": 10956
+ }
+}
