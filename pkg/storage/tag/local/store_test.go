@@ -12,7 +12,11 @@ import (
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/lossymap"
+	"github.com/buildbarn/bb-storage/pkg/testutil"
 	"github.com/stretchr/testify/require"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestStoreLeaseClockSkew(t *testing.T) {
@@ -32,7 +36,7 @@ func TestStoreLeaseClockSkew(t *testing.T) {
 		"test",
 	)
 	var watermark time.Time
-	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return watermark })
+	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return watermark }, time.Minute)
 
 	ctx := context.Background()
 	var namespace object.Namespace
@@ -76,7 +80,7 @@ func TestStoreLeaseRenewal(t *testing.T) {
 	)
 	now := time.Now()
 	cutoff := now.Add(-time.Hour)
-	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return cutoff })
+	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return cutoff }, time.Minute)
 	oldLease := object_flatbacked.NewLeaseFromTime(now.Add(-90 * time.Minute))
 	newLease := object_flatbacked.NewLeaseFromTime(now.Add(-time.Minute))
 
@@ -105,4 +109,64 @@ func TestStoreLeaseRenewal(t *testing.T) {
 	_, complete, err = store.ResolveTag(ctx, namespace, key, nil)
 	require.NoError(t, err)
 	require.True(t, complete)
+}
+
+func TestStoreFutureTimestamp(t *testing.T) {
+	// Tags prefer values with higher timestamps. A value whose
+	// timestamp lies far in the future would prevent the tag from
+	// being updated until the current time catches up with it.
+	// Such values must therefore be rejected.
+	tagsMap := lossymap.NewHashMap(
+		tag_local.TagRecordArrayFactory.NewInMemoryRecordArray(16),
+		func(k *lossymap.RecordKey[tag.Key]) uint64 { return uint64(k.Key.Hash[0]) + uint64(k.Attempt) },
+		16,
+		tag_local.CompareValuesWithLease,
+		4,
+		4,
+		"test",
+	)
+	now := time.Now()
+	cutoff := now.Add(-time.Hour)
+	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return cutoff }, time.Minute)
+	lease := object_flatbacked.NewLeaseFromTime(now.Add(-time.Minute))
+
+	ctx := context.Background()
+	var namespace object.Namespace
+	key := tag.Key{Hash: [...]byte{1, 31: 0}}
+
+	t.Run("WithinSkew", func(t *testing.T) {
+		signedValue := tag.SignedValue{
+			Value: tag.Value{Timestamp: now.Add(30 * time.Second)},
+		}
+		require.NoError(t, store.UpdateTag(ctx, namespace, key, signedValue, lease))
+		storedValue, _, err := store.ResolveTag(ctx, namespace, key, nil)
+		require.NoError(t, err)
+		require.True(t, storedValue.Equal(signedValue))
+	})
+
+	t.Run("BeyondSkew", func(t *testing.T) {
+		signedValue := tag.SignedValue{
+			Value: tag.Value{Timestamp: now.Add(time.Hour)},
+		}
+		testutil.RequirePrefixedStatus(t, status.Error(codes.InvalidArgument, "Timestamp of value lies "), store.UpdateTag(ctx, namespace, key, signedValue, lease))
+		storedValue, _, err := store.ResolveTag(ctx, namespace, key, nil)
+		require.NoError(t, err)
+		require.True(t, storedValue.Value.Timestamp.Equal(now.Add(30*time.Second)))
+	})
+
+	t.Run("AlreadyStored", func(t *testing.T) {
+		// Values that were stored before the check was put in
+		// place must still have their leases renewed.
+		otherKey := tag.Key{Hash: [...]byte{2, 31: 0}}
+		signedValue := tag.SignedValue{
+			Value: tag.Value{Timestamp: now.Add(time.Hour)},
+		}
+		permissiveStore := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return cutoff }, 2*time.Hour)
+		require.NoError(t, permissiveStore.UpdateTag(ctx, namespace, otherKey, signedValue, object_flatbacked.NewLeaseFromTime(now.Add(-90*time.Minute))))
+
+		require.NoError(t, store.UpdateTag(ctx, namespace, otherKey, signedValue, lease))
+		_, complete, err := store.ResolveTag(ctx, namespace, otherKey, nil)
+		require.NoError(t, err)
+		require.True(t, complete)
+	})
 }
