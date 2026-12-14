@@ -147,6 +147,28 @@ func TestResolver(t *testing.T) {
 			require.Equal(t, signedValue1, actualSignedValue)
 		})
 
+		t.Run("ConcurrentUpdate", func(t *testing.T) {
+			// If the tag is updated while its leases are
+			// being renewed, the store may keep the other
+			// value. The value that the store kept should
+			// be returned.
+			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, false, nil)
+			gomock.InOrder(
+				expectRootIncomplete(root1Contents),
+				expectMiddleIncomplete(),
+				expectLeaf2(object.UploadObjectComplete[any]{Lease: "Leaf 2 lease"}),
+				expectUpdateLeases(middleContents, []any{nil, "Leaf 2 lease"}, "Middle lease"),
+				expectUpdateLeases(root1Contents, []any{"Middle lease"}, "Root 1 lease"),
+				tagStore.EXPECT().UpdateTag(gomock.Any(), namespace, key1, signedValue1, "Root 1 lease").
+					Return(signedValue2, false, nil),
+			)
+
+			actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key1, nil)
+			require.NoError(t, err)
+			require.False(t, complete)
+			require.Equal(t, signedValue2, actualSignedValue)
+		})
+
 		t.Run("ObjectMissing", func(t *testing.T) {
 			// If an object underneath the root is absent,
 			// the tag should be reported as being
