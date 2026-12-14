@@ -14,7 +14,7 @@ import (
 )
 
 const rawEvaluationFileDescriptor = "" +
-	"\x1e\xe8\x17,\x18\x12\x00\x9a\x00v\x01P\x02\xd8\x02n\x03\xfc\x05\xc6\a\xf2\b&\v" +
+	"\x1eL\x18\x90\x18\x12\x00\x9a\x00v\x01P\x02\xd8\x02n\x03\xfc\x05\xf8\a$\tX\v" +
 	"\f\xa2\x00bonanza.model.evaluation.ProgressCounter\x04\x18," +
 	"\x1c\x1c current\x01\a" +
 	"\x1c\x14\x18total\x02\a" +
@@ -52,7 +52,7 @@ const rawEvaluationFileDescriptor = "" +
 	"\f\x04\x04\x04" +
 	"\x04\x06" +
 	"\\HLPchunkingParameters\x03\r\x02" +
-	"\f\x86\x00bonanza.model.evaluation.Progress\f\x00*\x00\\\x00\x98\x00\xdc\x00\n\x018\x01" +
+	"\f\x86\x00bonanza.model.evaluation.Progress\x0e\x00*\x00\\\x00\x98\x00\xdc\x00\n\x018\x01f\x01" +
 	"\x1c@DblockedKeysCount\x01\a" +
 	"\x1cPTevaluatableKeysCount\x02\a" +
 	"\xbc\x01PTX\\oldestEvaluatingKeys\x03\r\x01\a" +
@@ -60,6 +60,7 @@ const rawEvaluationFileDescriptor = "" +
 	"\x1cHLevaluatedKeysCount\x05\a" +
 	"\x1cHLuploadingKeysCount\x06\a" +
 	"\x1cHLcompletedKeysCount\a\a" +
+	"\x1cHLrestartedKeysCount\b\a" +
 	"\f\xbe\x00bonanza.model.evaluation.Progress.EvaluatingKey\b\x1aP\x8a\xa4" +
 	"\xdc\x01\f\x10\x14\x18key\x01\r\x04\x04" +
 	"\\PTXfirstEvaluationStart\x02\r\a" +
