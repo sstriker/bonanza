@@ -48,7 +48,7 @@ func TestStoreLeaseClockSkew(t *testing.T) {
 	}
 
 	futureLease := object_flatbacked.NewLeaseFromTime(time.Now().Add(time.Hour))
-	require.NoError(t, store.UpdateTag(ctx, namespace, key, signedValue, futureLease))
+	require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, key, signedValue, futureLease)))
 
 	// With a watermark well in the past, the tag is complete.
 	watermark = time.Now().Add(-time.Hour)
@@ -95,20 +95,20 @@ func TestStoreLeaseRenewal(t *testing.T) {
 	}
 
 	// A lease below the renewal cutoff is incomplete.
-	require.NoError(t, store.UpdateTag(ctx, namespace, key, signedValue, oldLease))
+	require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, key, signedValue, oldLease)))
 	_, complete, err := store.ResolveTag(ctx, namespace, key, nil)
 	require.NoError(t, err)
 	require.False(t, complete)
 
 	// After renewing the lease, the tag is complete.
-	require.NoError(t, store.UpdateTag(ctx, namespace, key, signedValue, newLease))
+	require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, key, signedValue, newLease)))
 	_, complete, err = store.ResolveTag(ctx, namespace, key, nil)
 	require.NoError(t, err)
 	require.True(t, complete)
 
 	// A record with an older lease for the same value must not
 	// replace it.
-	require.NoError(t, store.UpdateTag(ctx, namespace, key, signedValue, oldLease))
+	require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, key, signedValue, oldLease)))
 	_, complete, err = store.ResolveTag(ctx, namespace, key, nil)
 	require.NoError(t, err)
 	require.True(t, complete)
@@ -142,7 +142,7 @@ func TestStoreFutureTimestamp(t *testing.T) {
 		signedValue := tag.SignedValue{
 			Value: tag.Value{Timestamp: now.Add(30 * time.Second)},
 		}
-		require.NoError(t, store.UpdateTag(ctx, namespace, key, signedValue, lease))
+		require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, key, signedValue, lease)))
 		storedValue, _, err := store.ResolveTag(ctx, namespace, key, nil)
 		require.NoError(t, err)
 		require.True(t, storedValue.Equal(signedValue))
@@ -152,7 +152,7 @@ func TestStoreFutureTimestamp(t *testing.T) {
 		signedValue := tag.SignedValue{
 			Value: tag.Value{Timestamp: now.Add(time.Hour)},
 		}
-		testutil.RequirePrefixedStatus(t, status.Error(codes.InvalidArgument, "Timestamp of value lies "), store.UpdateTag(ctx, namespace, key, signedValue, lease))
+		testutil.RequirePrefixedStatus(t, status.Error(codes.InvalidArgument, "Timestamp of value lies "), updateTagError(store.UpdateTag(ctx, namespace, key, signedValue, lease)))
 		storedValue, _, err := store.ResolveTag(ctx, namespace, key, nil)
 		require.NoError(t, err)
 		require.True(t, storedValue.Value.Timestamp.Equal(now.Add(30*time.Second)))
@@ -166,9 +166,9 @@ func TestStoreFutureTimestamp(t *testing.T) {
 			Value: tag.Value{Timestamp: now.Add(time.Hour)},
 		}
 		permissiveStore := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return cutoff }, 2*time.Hour)
-		require.NoError(t, permissiveStore.UpdateTag(ctx, namespace, otherKey, signedValue, object_flatbacked.NewLeaseFromTime(now.Add(-90*time.Minute))))
+		require.NoError(t, updateTagError(permissiveStore.UpdateTag(ctx, namespace, otherKey, signedValue, object_flatbacked.NewLeaseFromTime(now.Add(-90*time.Minute)))))
 
-		require.NoError(t, store.UpdateTag(ctx, namespace, otherKey, signedValue, lease))
+		require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, otherKey, signedValue, lease)))
 		_, complete, err := store.ResolveTag(ctx, namespace, otherKey, nil)
 		require.NoError(t, err)
 		require.True(t, complete)
@@ -214,14 +214,14 @@ func TestStoreUpdateOutcomes(t *testing.T) {
 
 	t.Run("Inserted", func(t *testing.T) {
 		requireOutcome(t, "inserted", func() {
-			require.NoError(t, store.UpdateTag(ctx, namespace, key, older, oldLease))
+			require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, key, older, oldLease)))
 		})
 		requireValue(t, older)
 	})
 
 	t.Run("ReplacedNewer", func(t *testing.T) {
 		requireOutcome(t, "replaced_newer", func() {
-			require.NoError(t, store.UpdateTag(ctx, namespace, key, newer, oldLease))
+			require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, key, newer, oldLease)))
 		})
 		requireValue(t, newer)
 	})
@@ -230,21 +230,36 @@ func TestStoreUpdateOutcomes(t *testing.T) {
 		// Newest value wins. An older value with a newer lease
 		// must not replace it.
 		requireOutcome(t, "kept_different_reference", func() {
-			require.NoError(t, store.UpdateTag(ctx, namespace, key, older, newLease))
+			require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, key, older, newLease)))
 		})
 		requireValue(t, newer)
 	})
 
 	t.Run("KeptSameWithOlderLease", func(t *testing.T) {
 		requireOutcome(t, "kept_same_reference", func() {
-			require.NoError(t, store.UpdateTag(ctx, namespace, key, newer, oldLease))
+			require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, key, newer, oldLease)))
 		})
 		requireValue(t, newer)
 	})
 
+	t.Run("ReturnsKeptValue", func(t *testing.T) {
+		// The value that is kept should be returned, together
+		// with whether its lease is valid.
+		kept, complete, err := store.UpdateTag(ctx, namespace, key, older, newLease)
+		require.NoError(t, err)
+		require.True(t, kept.Equal(newer))
+		require.True(t, complete)
+
+		otherKey := tag.Key{Hash: [...]byte{2, 31: 0}}
+		kept, complete, err = store.UpdateTag(ctx, namespace, otherKey, older, 0)
+		require.NoError(t, err)
+		require.True(t, kept.Equal(older))
+		require.False(t, complete)
+	})
+
 	t.Run("Renewed", func(t *testing.T) {
 		requireOutcome(t, "renewed", func() {
-			require.NoError(t, store.UpdateTag(ctx, namespace, key, newer, newLease))
+			require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, key, newer, newLease)))
 		})
 		_, complete, err := store.ResolveTag(ctx, namespace, key, nil)
 		require.NoError(t, err)
@@ -297,19 +312,25 @@ func TestStoreEvictionByLease(t *testing.T) {
 	oldValue := tag.SignedValue{Value: tag.Value{Timestamp: time.Unix(1000, 0)}}
 	newValue := tag.SignedValue{Value: tag.Value{Timestamp: time.Unix(2000, 0)}}
 
-	require.NoError(t, store.UpdateTag(ctx, namespace, keyA, oldValue, object_flatbacked.NewLeaseFromTime(now.Add(-time.Minute))))
+	require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, keyA, oldValue, object_flatbacked.NewLeaseFromTime(now.Add(-time.Minute)))))
 
 	// A tag with a newer value but an older lease is dropped.
-	require.NoError(t, store.UpdateTag(ctx, namespace, keyB, newValue, object_flatbacked.NewLeaseFromTime(now.Add(-2*time.Minute))))
+	require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, keyB, newValue, object_flatbacked.NewLeaseFromTime(now.Add(-2*time.Minute)))))
 	_, _, err := store.ResolveTag(ctx, namespace, keyA, nil)
 	require.NoError(t, err)
 	_, _, err = store.ResolveTag(ctx, namespace, keyB, nil)
 	testutil.RequireEqualStatus(t, status.Error(codes.NotFound, "Record not found"), err)
 
 	// A tag with a newer lease displaces it.
-	require.NoError(t, store.UpdateTag(ctx, namespace, keyC, oldValue, object_flatbacked.NewLeaseFromTime(now.Add(-30*time.Second))))
+	require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, keyC, oldValue, object_flatbacked.NewLeaseFromTime(now.Add(-30*time.Second)))))
 	_, _, err = store.ResolveTag(ctx, namespace, keyA, nil)
 	testutil.RequireEqualStatus(t, status.Error(codes.NotFound, "Record not found"), err)
 	_, _, err = store.ResolveTag(ctx, namespace, keyC, nil)
 	require.NoError(t, err)
+}
+
+// updateTagError discards the value that is returned by
+// tag.Updater.UpdateTag(), only returning the error.
+func updateTagError(kept tag.SignedValue, complete bool, err error) error {
+	return err
 }
