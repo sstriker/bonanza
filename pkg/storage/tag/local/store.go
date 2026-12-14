@@ -12,9 +12,25 @@ import (
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/lossymap"
+	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+)
+
+var (
+	storePrometheusMetrics sync.Once
+
+	storeUpdatesTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "tag_local_store",
+			Name:      "updates_total",
+			Help:      "Number of requests to update tags, partitioned by whether the provided value was stored, and why",
+		},
+		[]string{"outcome"},
+	)
 )
 
 type store struct {
@@ -24,6 +40,13 @@ type store struct {
 
 	lock    sync.RWMutex
 	tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}]
+
+	updatesInserted               prometheus.Counter
+	updatesRenewed                prometheus.Counter
+	updatesKeptSameReference      prometheus.Counter
+	updatesKeptDifferentReference prometheus.Counter
+	updatesReplacedNewer          prometheus.Counter
+	updatesReplacedSameTimestamp  prometheus.Counter
 }
 
 // ValueWithLease contains all of the properties of a tag that are
@@ -33,17 +56,31 @@ type ValueWithLease struct {
 	Lease       object_flatbacked.Lease
 }
 
-// CompareValuesWithLease is the value comparator that should be used
-// for maps of tags. Tags pointing to newer values are preferred. For
-// tags with the same timestamp, the one with the newer lease is
-// preferred. Without the latter, renewing the lease of a tag, which
-// stores the same signed value with a newer lease, would be discarded,
-// causing every subsequent resolution of the tag to renew it again.
-func CompareValuesWithLease(a, b *ValueWithLease) int {
-	if c := a.SignedValue.Value.Timestamp.Compare(b.SignedValue.Value.Timestamp); c != 0 {
+// CompareValuesForEviction is the value comparator that should be used
+// for hash maps of tags. If records of different tags collide in the
+// hash map, the record having the oldest lease is displaced first.
+// Leases of tags that are in use are renewed, regardless of when their
+// value was created. Ordering records by the timestamp of their value
+// would cause tags that have not been updated for a long time to be
+// displaced first, even if they are used frequently.
+//
+// Whether the value of an existing tag is replaced by a new value is
+// not determined by this comparator, but by the store itself. Hash maps
+// of tags must therefore be created with
+// lossymap.WithSameKeyReplacer(ReplaceExistingValue).
+func CompareValuesForEviction(a, b *ValueWithLease) int {
+	if c := cmp.Compare(a.Lease, b.Lease); c != 0 {
 		return c
 	}
-	return cmp.Compare(a.Lease, b.Lease)
+	return a.SignedValue.Value.Timestamp.Compare(b.SignedValue.Value.Timestamp)
+}
+
+// ReplaceExistingValue is the same key replacer that should be used for
+// hash maps of tags. The store only writes values into the hash map
+// after determining that they should replace the existing value of the
+// tag. The hash map must therefore always replace it.
+func ReplaceExistingValue(oldValue, newValue *ValueWithLease) bool {
+	return true
 }
 
 // NewStore creates a tag store that is backed by local disks.
@@ -59,11 +96,22 @@ func CompareValuesWithLease(a, b *ValueWithLease) int {
 // timestamps, such values would otherwise prevent the tag from being
 // updated until the current time catches up with them.
 func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clock.Clock, getLeaseRenewalCutoff func() time.Time, maximumTimestampSkew time.Duration) tag.Store[object.Namespace, object_flatbacked.Lease] {
+	storePrometheusMetrics.Do(func() {
+		prometheus.MustRegister(storeUpdatesTotal)
+	})
+
 	return &store{
 		clock:                 clock,
 		getLeaseRenewalCutoff: getLeaseRenewalCutoff,
 		maximumTimestampSkew:  maximumTimestampSkew,
 		tagsMap:               tagsMap,
+
+		updatesInserted:               storeUpdatesTotal.WithLabelValues("inserted"),
+		updatesRenewed:                storeUpdatesTotal.WithLabelValues("renewed"),
+		updatesKeptSameReference:      storeUpdatesTotal.WithLabelValues("kept_same_reference"),
+		updatesKeptDifferentReference: storeUpdatesTotal.WithLabelValues("kept_different_reference"),
+		updatesReplacedNewer:          storeUpdatesTotal.WithLabelValues("replaced_newer"),
+		updatesReplacedSameTimestamp:  storeUpdatesTotal.WithLabelValues("replaced_same_timestamp"),
 	}
 }
 
@@ -95,14 +143,58 @@ func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key t
 	s.lock.Lock()
 	defer s.lock.Unlock()
 
-	if timestampInFuture {
+	existingValue, err := s.tagsMap.Get(key, struct{}{})
+	found := true
+	if err != nil {
+		if status.Code(err) != codes.NotFound {
+			return util.StatusWrap(err, "Failed to get existing value of tag")
+		}
+		found = false
+	}
+
+	if timestampInFuture && (!found || !existingValue.SignedValue.Equal(value)) {
 		// Reject values whose timestamp lies too far in the
 		// future. Only permit them if the value is already
 		// stored, so that values stored before this check was
 		// introduced can still have their leases renewed.
-		if existing, err := s.tagsMap.Get(key, struct{}{}); err != nil || !existing.SignedValue.Equal(value) {
-			return status.Errorf(codes.InvalidArgument, "Timestamp of value lies %s in the future, which exceeds the maximum permitted clock skew of %s", value.Value.Timestamp.Sub(now), s.maximumTimestampSkew)
+		return status.Errorf(codes.InvalidArgument, "Timestamp of value lies %s in the future, which exceeds the maximum permitted clock skew of %s", value.Value.Timestamp.Sub(now), s.maximumTimestampSkew)
+	}
+
+	// Determine whether the provided value should replace the
+	// existing one. Values having a higher timestamp are preferred.
+	// If the timestamps are equal, the one having the higher lease
+	// is preferred. Without the latter, renewing the lease of a
+	// tag, which stores the same signed value with a higher lease,
+	// would be discarded, causing every subsequent resolution of the
+	// tag to renew it again.
+	if found {
+		if existingValue.SignedValue.Equal(value) {
+			if lease <= existingValue.Lease {
+				s.updatesKeptSameReference.Inc()
+				return nil
+			}
+			s.updatesRenewed.Inc()
+		} else {
+			switch existingValue.SignedValue.Value.Timestamp.Compare(value.Value.Timestamp) {
+			case -1:
+				s.updatesReplacedNewer.Inc()
+			case 0:
+				if lease <= existingValue.Lease {
+					s.updatesKeptDifferentReference.Inc()
+					return nil
+				}
+				s.updatesReplacedSameTimestamp.Inc()
+			case 1:
+				if existingValue.SignedValue.Value.Reference == value.Value.Reference {
+					s.updatesKeptSameReference.Inc()
+				} else {
+					s.updatesKeptDifferentReference.Inc()
+				}
+				return nil
+			}
 		}
+	} else {
+		s.updatesInserted.Inc()
 	}
 
 	return s.tagsMap.Put(
