@@ -74,7 +74,7 @@ func TestUpdater(t *testing.T) {
 				signedValue,
 				"Lease A",
 			).
-			Return(status.Error(codes.PermissionDenied, "User is not permitted to update tags"))
+			Return(tag.SignedValue{}, false, status.Error(codes.PermissionDenied, "User is not permitted to update tags"))
 		replicaB.EXPECT().
 			UpdateTag(
 				gomock.Any(),
@@ -87,7 +87,7 @@ func TestUpdater(t *testing.T) {
 		testutil.RequireEqualStatus(
 			t,
 			status.Error(codes.PermissionDenied, "Replica A: User is not permitted to update tags"),
-			updater.UpdateTag(
+			updateTagError(updater.UpdateTag(
 				ctx,
 				namespace,
 				key,
@@ -96,7 +96,7 @@ func TestUpdater(t *testing.T) {
 					LeaseA: "Lease A",
 					LeaseB: "Lease B",
 				},
-			),
+			)),
 		)
 	})
 
@@ -114,7 +114,7 @@ func TestUpdater(t *testing.T) {
 			Do(func(ctx context.Context, namespace object.Namespace, key tag.Key, signedValue tag.SignedValue, lease any) {
 				<-ctx.Done()
 			}).
-			Return(status.Error(codes.Canceled, "Request canceled"))
+			Return(tag.SignedValue{}, false, status.Error(codes.Canceled, "Request canceled"))
 		replicaB.EXPECT().
 			UpdateTag(
 				gomock.Any(),
@@ -123,12 +123,12 @@ func TestUpdater(t *testing.T) {
 				signedValue,
 				"Lease B",
 			).
-			Return(status.Error(codes.Unavailable, "Server offline"))
+			Return(tag.SignedValue{}, false, status.Error(codes.Unavailable, "Server offline"))
 
 		testutil.RequireEqualStatus(
 			t,
 			status.Error(codes.Unavailable, "Replica B: Server offline"),
-			updater.UpdateTag(
+			updateTagError(updater.UpdateTag(
 				ctx,
 				namespace,
 				key,
@@ -137,29 +137,12 @@ func TestUpdater(t *testing.T) {
 					LeaseA: "Lease A",
 					LeaseB: "Lease B",
 				},
-			),
+			)),
 		)
 	})
 
-	t.Run("Success", func(t *testing.T) {
-		replicaA.EXPECT().
-			UpdateTag(
-				gomock.Any(),
-				namespace,
-				key,
-				signedValue,
-				"Lease A",
-			)
-		replicaB.EXPECT().
-			UpdateTag(
-				gomock.Any(),
-				namespace,
-				key,
-				signedValue,
-				"Lease B",
-			)
-
-		require.NoError(t, updater.UpdateTag(
+	updateTag := func() (tag.SignedValue, bool, error) {
+		return updater.UpdateTag(
 			ctx,
 			namespace,
 			key,
@@ -168,6 +151,66 @@ func TestUpdater(t *testing.T) {
 				LeaseA: "Lease A",
 				LeaseB: "Lease B",
 			},
-		))
+		)
+	}
+	otherSignedValue := signedValue
+	otherSignedValue.Value.Timestamp = time.Unix(1762263135, 0)
+
+	t.Run("SameValue", func(t *testing.T) {
+		// If both replicas kept the same value, it should be
+		// returned. It is only complete if it is complete in
+		// both replicas.
+		replicaA.EXPECT().UpdateTag(gomock.Any(), namespace, key, signedValue, "Lease A").
+			Return(signedValue, true, nil)
+		replicaB.EXPECT().UpdateTag(gomock.Any(), namespace, key, signedValue, "Lease B").
+			Return(signedValue, false, nil)
+
+		kept, complete, err := updateTag()
+		require.NoError(t, err)
+		require.Equal(t, signedValue, kept)
+		require.False(t, complete)
 	})
+
+	t.Run("DifferentValues", func(t *testing.T) {
+		// If the replicas kept different values, the preferred
+		// one should be returned, with the completeness
+		// reported by the replica holding it.
+		replicaA.EXPECT().UpdateTag(gomock.Any(), namespace, key, signedValue, "Lease A").
+			Return(signedValue, true, nil)
+		replicaB.EXPECT().UpdateTag(gomock.Any(), namespace, key, signedValue, "Lease B").
+			Return(otherSignedValue, true, nil)
+
+		kept, complete, err := updateTag()
+		require.NoError(t, err)
+		require.Equal(t, otherSignedValue, kept)
+		require.True(t, complete)
+
+		replicaA.EXPECT().UpdateTag(gomock.Any(), namespace, key, signedValue, "Lease A").
+			Return(otherSignedValue, false, nil)
+		replicaB.EXPECT().UpdateTag(gomock.Any(), namespace, key, signedValue, "Lease B").
+			Return(signedValue, true, nil)
+
+		kept, complete, err = updateTag()
+		require.NoError(t, err)
+		require.Equal(t, otherSignedValue, kept)
+		require.False(t, complete)
+	})
+
+	t.Run("NotReported", func(t *testing.T) {
+		// If one of the replicas does not report the value it
+		// kept, the result is not reported either.
+		replicaA.EXPECT().UpdateTag(gomock.Any(), namespace, key, signedValue, "Lease A").
+			Return(signedValue, true, nil)
+		replicaB.EXPECT().UpdateTag(gomock.Any(), namespace, key, signedValue, "Lease B")
+
+		kept, _, err := updateTag()
+		require.NoError(t, err)
+		require.False(t, kept.IsSet())
+	})
+}
+
+// updateTagError discards the value that is returned by
+// tag.Updater.UpdateTag(), only returning the error.
+func updateTagError(kept tag.SignedValue, complete bool, err error) error {
+	return err
 }

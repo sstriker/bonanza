@@ -120,6 +120,13 @@ func (sv *SignedValue) Equal(other SignedValue) bool {
 	return sv.Value.Equal(other.Value) && sv.Signature == other.Signature
 }
 
+// IsSet returns whether the signed value is set. Signed values that
+// are not set are returned by Updater.UpdateTag() if the store does not
+// report which value is associated with the tag.
+func (sv *SignedValue) IsSet() bool {
+	return sv.Value.Reference != object.LocalReference{}
+}
+
 // ToProto converts the signed value from the native type to a Protobuf
 // message.
 func (sv *SignedValue) ToProto() *tag_pb.SignedValue {
