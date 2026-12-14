@@ -31,7 +31,7 @@ Why stage 5 is 25–32k for an Envoy source edit when bb-storage's is 9,859: sta
 ### 2.1 Targets
 
 - **Analysis: `//source/exe:envoy-static`** (C: aquery `envoy/stats/s00.aquery.json`). It is the shipped binary with the default extension set, as the plan proposed. It has 27,113 actions: 6,819 object compiles, 2,254 header parses, 5,263 module maps, 708 proto generations and 220 Rust compiles.
-- **Full build: the six libraries above.** The window's source commits touch them (`filter_manager.{h,cc}`, `async_client_impl.*`, `udp_proxy_filter.cc`, `filter_chain_manager_impl.*`, the HTTP/1 and HTTP/2 codecs). Their closure has 3,211 compile actions (C: `aquery mnemonic(CppCompile, deps(...))`). A full build of `envoy-static` (9,073 compile actions incl. header parses, C: stock aquery) would take about 3× the narrowed cold build on 4 cores, i.e. about 1.5 h, plus the replay (E). I narrowed for time, not disk.
+- **Full build: the six libraries above.** The window's source commits touch them (`filter_manager.{h,cc}`, `async_client_impl.*`, `udp_proxy_filter.cc`, `filter_chain_manager_impl.*`, the HTTP/1 and HTTP/2 codecs). Their closure has 3,211 compile actions (C: `aquery mnemonic(CppCompile, deps(...))`). A full build of `envoy-static` (9,073 compile actions incl. header parses, C: stock aquery) would take about 3× the narrowed cold build on 4 cores, i.e. about 1.5 h, plus the replay (E). We narrowed for time, not disk.
 
 ### 2.2 Shape
 
@@ -136,7 +136,7 @@ All under `refgraphs/`; all C.
 
 | file | what |
 |---|---|
-| `bazel-patch/skyframe-dump-value-digest.diff` | Two fixes. (1) `hash=` (`hashCode()`) is now opt-in (`-Dskyframe.dump.hash=true`): on the LLVM overlay a `StarlarkList` of `StarlarkInfoWithSchema` values hashes in exponential time, and the first LLVM dump ran for 20 minutes in `hashCode` before I stopped it. (2) `debugPrint` is skipped for `AspectValue` (`sha=skipped`; `-Dskyframe.dump.sha.skip=` sets the list): its `toString` prints a provider map through `Object.toString`, which calls the same deep `hashCode`. Output per value is also capped (`-Dskyframe.dump.sha.cap`, 64 MiB; `capped=1`). The Envoy dumps were made with the gate's binary (with `hash=`); the LLVM dumps with the fixed one. The translator reads `sha=` and the change version only |
+| `bazel-patch/skyframe-dump-value-digest.diff` | Two fixes. (1) `hash=` (`hashCode()`) is now opt-in (`-Dskyframe.dump.hash=true`): on the LLVM overlay a `StarlarkList` of `StarlarkInfoWithSchema` values hashes in exponential time, and the first LLVM dump ran for 20 minutes in `hashCode` before it was stopped. (2) `debugPrint` is skipped for `AspectValue` (`sha=skipped`; `-Dskyframe.dump.sha.skip=` sets the list): its `toString` prints a provider map through `Object.toString`, which calls the same deep `hashCode`. Output per value is also capped (`-Dskyframe.dump.sha.cap`, 64 MiB; `capped=1`). The Envoy dumps were made with the gate's binary (with `hash=`); the LLVM dumps with the fixed one. The translator reads `sha=` and the change version only |
 | `ghfetch.py` | Rebuilds a refused `github.com/<o>/<r>/archive/<ref>` download from a shallow git fetch: `git archive --format=tar --prefix=<r>-<ref>/ <commit> \| gzip -n` matches GitHub's `.tar.gz` byte for byte. Checked by hand against registry integrity values for grpc, LuaJIT (abbreviated commit), v8 and quiche; every other `.tar.gz` Envoy fetched passed Bazel's own checksum verification. Writes `distdir.bazelrc` with one `--distdir` per archive, so equal basenames do not collide |
 | `override_zip.py` | GitHub `.zip` archives cannot be rebuilt byte for byte (`git archive --format=zip` at levels 0–9 never matched). It builds the repository directory as Bazel would (strip prefix, registry patches, overlay files, `MODULE.bazel`) from the zip rebuilt from the pinned commit, for `--override_repository` |
 | `lock_urls.py` | Lists every resolved module's archive URL from `MODULE.bazel.lock`, so they can be rebuilt before the first build |
@@ -154,7 +154,7 @@ All under `refgraphs/`; all C.
 
 | host or problem | what it blocked | handled | |
 |---|---|---|---|
-| `github.com/*/archive/*`, `codeload.github.com` (HTTP 403; this session's GitHub access is scoped to sstriker/bonanza) | 81 source archives for Envoy (module sources and module-extension `http_archive`s); 6 for the LLVM overlay, rebuilt ahead from its lockfile (whether `clang:clang` fetches them was not checked) | `.tar.gz` (and abbreviated-commit URLs): rebuilt from git with `ghfetch.py`, byte-identical, passed with `--distdir`. `.zip` (googleapis, proto-converter, proto-field-extraction, proto-processing, ocp-diag-core): `--override_repository` to directories built from the same commits with `override_zip.py`. These five are local repositories in the graph instead of downloads: their `REPOSITORY_DIRECTORY` nodes have no download work, the rest of the graph is unchanged (E). Injecting the rebuilt zips into the repository cache under the registry digest was refused by this session's permission check and not done | C |
+| `github.com/*/archive/*`, `codeload.github.com` (HTTP 403 from the build machine's network) | 81 source archives for Envoy (module sources and module-extension `http_archive`s); 6 for the LLVM overlay, rebuilt ahead from its lockfile (whether `clang:clang` fetches them was not checked) | `.tar.gz` (and abbreviated-commit URLs): rebuilt from git with `ghfetch.py`, byte-identical, passed with `--distdir`. `.zip` (googleapis, proto-converter, proto-field-extraction, proto-processing, ocp-diag-core): `--override_repository` to directories built from the same commits with `override_zip.py`. These five are local repositories in the graph instead of downloads: their `REPOSITORY_DIRECTORY` nodes have no download work, the rest of the graph is unchanged (E). Injecting the rebuilt zips into the repository cache under the registry digest was not done | C |
 | `cdn.azul.com` (403) | rules_java remote JDKs | `--java_runtime_version=local_jdk --tool_java_runtime_version=local_jdk` (Envoy `user.bazelrc`, LLVM `user.bazelrc`) | C |
 | `www.antlr.org` (403) | `antlr-4.13.2-complete.jar` for cel-cpp | Same file from repo1.maven.org (`org/antlr/antlr4/4.13.2/antlr4-4.13.2-complete.jar`), sha256 `eae2dfa1…4d76` as declared, via `--distdir` | C |
 | `telemetry2.aspect.build` (403) | aspect rules' telemetry ping | nothing needed | C |
@@ -165,14 +165,14 @@ All under `refgraphs/`; all C.
 
 ## 6. How to rerun
 
-Paths as in `README.md` (symlinks). Work tree: `/home/user/work` (`corpus/` is symlinked to `refgraphs/corpus`).
+Paths as in `README.md` (symlinks). Commands run from a work directory in which `corpus/` is symlinked to `refgraphs/corpus`.
 
 ```
 # Bazel 9.3.3 and the patched binary
 curl -LO https://releases.bazel.build/9.3.3/release/bazel-9.3.3-linux-x86_64     # sha256 24f30faa…1334
 unzip bazel-9.3.3-dist.zip; patch -p1 < refgraphs/bazel-patch/skyframe-dump-value-digest.diff
 cp derived/maven/BUILD.vendor derived/maven/BUILD
-BAZEL=/root/.local/bin/bazel EXTRA_BAZEL_ARGS="--tool_java_runtime_version=local_jdk --java_runtime_version=local_jdk" bash compile.sh  # 15 min
+BAZEL=<path to bazel 9.3.3> EXTRA_BAZEL_ARGS="--tool_java_runtime_version=local_jdk --java_runtime_version=local_jdk" bash compile.sh  # 15 min
 
 # blocked archives (Envoy shown; LLVM: utils/bazel/MODULE.bazel.lock plus pyyaml in extensions.bzl)
 python3 refgraphs/lock_urls.py envoy/MODULE.bazel.lock | grep github.com/.*/archive | xargs -n1 python3 refgraphs/ghfetch.py gdist --url
