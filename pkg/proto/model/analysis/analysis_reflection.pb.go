@@ -20,7 +20,7 @@ import (
 )
 
 const rawAnalysisFileDescriptor = "" +
-	"\x1e\xfe\x92\x02\xb4\x96\x02\xd2\x02\x00L\x00\x00F\x01\x00\xd6\x01\x00N\x03\x00\x9e\x03\x00\xa0\x04\x008\x05\x00\x80\x05\x00\x94\x06\x00\xc8\a\x00b\b\x00\xee\b\x00<\t\x00\x92\n\x00\xaa\v\x00,\f\x00\x80\f\x00\x8a\r\x00" +
+	"\x1e\xfe\x9c\x02\xb4\xa0\x02\xde\x02\x00L\x00\x00F\x01\x00\xd6\x01\x00N\x03\x00\x9e\x03\x00\xa0\x04\x008\x05\x00\x80\x05\x00\x94\x06\x00\xc8\a\x00b\b\x00\xee\b\x00<\t\x00\x92\n\x00\xaa\v\x00,\f\x00\x80\f\x00\x8a\r\x00" +
 	"t\x12\x00P\x13\x00\x1a\x14\x00\xe2\x14\x00\xac\x15\x00\x02\x16\x00\x12\x17\x00\xac\x17\x00R\x18\x00\x98\x18\x00r\x1a\x00\x1a\x1b\x00\xc6\x1b\x00b\x1c\x00\xb4\x1c\x00\x06\x1d\x00\xb4\x1e\x00>\x1f\x00\xa6\x1f\x00\n!\x00\xbc!\x00\"" +
 	"\"\x00\x98%\x008&\x00\x86&\x00\xc2'\x00R(\x00\xac(\x00\xde)\x00h*\x00\xfa*\x00\x80,\x00\x1c-\x00\xae-\x00d.\x00\x040\x00\x962\x00\xd63\x00\xce4\x00\xa05\x00V6\x00\x067\x00V7" +
 	"\x00\xc68\x00H9\x00\x06:\x00L:\x00\xa8;\x00\xbc<\x00\x88=\x00L>\x00\xa6>\x00@@\x00\xd2@\x00\x82A\x00\x10B\x00`B\x00\x8cC\x00\xcaD\x00\x90E\x004F\x00fG\x00$H\x00\xd2J\x00" +
@@ -30,14 +30,14 @@ const rawAnalysisFileDescriptor = "" +
 	"\xb8\x8e\x006\x8f\x00\x90\x8f\x00@\x91\x00ґ\x00.\x92\x00\x80\x93\x00\"\x94\x00v\x94\x00\x82\x95\x00\f\x96\x00^\x96\x00\xaa\x97\x002\x98\x00\x88\x98\x00\xee\x99\x00|\x9a\x00\x10\x9b\x00t\x9b\x00\xf8\x9c\x00\xa2\x9d\x00\n" +
 	"\x9e\x00\x96\x9f\x006\xa0\x004\xa1\x00\xa0\xa1\x00\xf8\xa1\x00R\xa3\x00\xec\xa3\x00z\xa4\x00\x1e\xa5\x00v\xa5\x00\x8c\xa6\x00\x1c\xa7\x00\x88\xa7\x00\xe8\xa8\x00\x8a\xa9\x00\xe2\xa9\x00\xf0\xaa\x00\x80\xab\x00\x0e\xac\x00\x86\xac\x00 \xae" +
 	"\x00\xe8\xae\x00J\xaf\x00p\xb0\x00\x06\xb1\x00l\xb1\x00\x9a\xb2\x00@\xb3\x00\x98\xb3\x00\xa8\xb4\x00@\xb5\x00̵\x00\u07b6\x00\x8c\xb7\x00\x86\xb8\x00\xea\xb8\x00\x14\xba\x00\xbc\xba\x00\x1c\xbb\x00l\xbc\x00\x02\xbd\x00\x92\xbd\x00" +
-	"н\x00\x04\xbf\x00\xe2\xbf\x00:\xc0\x00\xc8\xc1\x00J\xc2\x00\x96\xc2\x00\x14\xc4\x00\xa6\xc4\x00\xfa\xc4\x00`\xc6\x008\xc7\x00\x84\xc7\x00\xc6\xc8\x00b\xc9\x00\xa8\xc9\x00\x18\xcb\x00\xa0\xcb\x00X\xcc\x00\xa0\xcc\x00\xae\xcf\x008" +
-	"\xd0\x00\x86\xd0\x00\xa0\xd1\x00\xaa\xd2\x00\xc2\xd3\x008\xd4\x00\x00\xd5\x00h\xd5\x00\x9c\xd6\x00N\xd7\x00\xac\xd7\x00\xcc\xd8\x00x\xd9\x00\xd4\xd9\x00\x14\xdb\x00\xaa\xdb\x00$\xdc\x00\xda\xdd\x00\x94\xde\x00h\xdf\x00$\xe0\x00\xca\xe0" +
-	"\x00\"\xe1\x004\xe2\x00\xde\xe2\x00\xd6\xe3\x00<\xe4\x00\xb4\xe5\x00b\xe6\x00\x02\xe7\x00R\xe7\x00\x9e\xe8\x002\xe9\x00\x90\xe9\x00J\xeb\x00\xf2\xeb\x00R\xec\x00\xec\xed\x00\xae\xee\x00\xc2\xef\x00V\xf0\x00\xae\xf0\x00b\xf2\x00" +
-	"\x0e\xf3\x00V\xf3\x00\xb0\xf4\x002\xf5\x00\x86\xf5\x00\xea\xf8\x00\xe2\xf9\x00&\xfa\x00\x10\xfb\x00\xd6\xfb\x00:\xfc\x00f\xfd\x00>\xfe\x00\xb8\xfe\x00\x18\x00\x01$\x01\x01`\x01\x01\xce\x04\x01F\x05\x01\x9c\x05\x01$\a\x01\xae" +
-	"\a\x01\xf2\a\x01\x00\t\x01\x98\t\x01\xf2\t\x01\n\v\x01\xf6\v\x01R\f\x01z\r\x01\xfa\x0e\x016\x0f\x012\x10\x01\xa4\x10\x01J\x11\x01\x92\x11\x01\xce\x12\x01H\x13\x01\x9e\x13\x01\xe8\x14\x01\f\x16\x01f\x16\x01\xba\x17" +
-	"\x01\\\x18\x01\xb0\x18\x01\xd8\x19\x01z\x1a\x01\xca\x1a\x01\x14\x1c\x01\xaa\x1c\x01\n\x1d\x01\x82\x1e\x012\x1f\x01\xd0\x1f\x01\x1c \x01\xb6!\x010\"\x01~\"\x01\xc2#\x01\x80$\x01\xc4$\x01\xb8'\x01\xe6(\x012)\x01" +
-	"\\*\x01\xf8*\x01>+\x01j,\x01\xee,\x01\x84-\x01^.\x01&/\x01\xbe/\x01b0\x01\xb80\x01 2\x01\xb62\x01\x0e3\x01\x1e4\x01\xbc4\x01\x165\x01~8\x01J9\x01\xe89\x01\x88<\x01\xd2" +
-	"<\x01\x96@\x01" +
+	"н\x00\x04\xbf\x00\xe2\xbf\x008\xc0\x00\x90\xc1\x00*\xc2\x00\x82\xc2\x00\x10\xc4\x00\x92\xc4\x00\xde\xc4\x00\\\xc6\x00\xee\xc6\x00B\xc7\x00\xa8\xc8\x00\x80\xc9\x00\xcc\xc9\x00\x0e\xcb\x00\xaa\xcb\x00\xf0\xcb\x00`\xcd\x00\xe8\xcd\x00\xa0" +
+	"\xce\x00\xe8\xce\x00\xf6\xd1\x00\x80\xd2\x00\xce\xd2\x00\xe8\xd3\x00\xf2\xd4\x00\n\xd6\x00\x80\xd6\x00H\xd7\x00\xb0\xd7\x00\xe4\xd8\x00\x96\xd9\x00\xf4\xd9\x00\x14\xdb\x00\xc0\xdb\x00\x1c\xdc\x00\\\xdd\x00\xf2\xdd\x00l\xde\x00\"\xe0\x00\xdc\xe0" +
+	"\x00\xb0\xe1\x00l\xe2\x00\x12\xe3\x00j\xe3\x00|\xe4\x00&\xe5\x00\x1e\xe6\x00\x84\xe6\x00\xfc\xe7\x00\xaa\xe8\x00J\xe9\x00\x9a\xe9\x00\xe6\xea\x00z\xeb\x00\xd8\xeb\x00\x92\xed\x00:\xee\x00\x9a\xee\x004\xf0\x00\xf6\xf0\x00\n\xf2\x00" +
+	"\x9e\xf2\x00\xf6\xf2\x00\xaa\xf4\x00V\xf5\x00\x9e\xf5\x00\xf8\xf6\x00z\xf7\x00\xce\xf7\x002\xfb\x00*\xfc\x00n\xfc\x00X\xfd\x00\x1e\xfe\x00\x82\xfe\x00\xae\xff\x00\x86\x00\x01\x00\x01\x01`\x02\x01l\x03\x01\xa8\x03\x01\x16\a\x01\x8e" +
+	"\a\x01\xe4\a\x01l\t\x01\xf6\t\x01:\n\x01H\v\x01\xe0\v\x01:\f\x01R\r\x01>\x0e\x01\x9a\x0e\x01\xc2\x0f\x01B\x11\x01~\x11\x01z\x12\x01\xec\x12\x01\x92\x13\x01\xda\x13\x01\x16\x15\x01\x90\x15\x01\xe6\x15\x010\x17" +
+	"\x01T\x18\x01\xae\x18\x01\x02\x1a\x01\xa4\x1a\x01\xf8\x1a\x01 \x1c\x01\xc2\x1c\x01\x12\x1d\x01\\\x1e\x01\xf2\x1e\x01\x1e \x01\xf0 \x01\x86!\x01\xe6!\x01^#\x01\x0e$\x01\xac$\x01\xf8$\x01\x92&\x01\f'\x01Z'\x01" +
+	"\x9e(\x01\\)\x01\xa0)\x01\x94,\x01\xc2-\x01\x0e.\x018/\x01\xd4/\x01\x1a0\x01F1\x01\xca1\x01`2\x01:3\x01\x024\x01\x9a4\x01>5\x01\x945\x01\xfc6\x01\x927\x01\xea7\x01\xfa8\x01\x98" +
+	"9\x01\xf29\x01Z=\x01&>\x01\xc4>\x01dA\x01\xaeA\x01rE\x01" +
 	"\x04bonanza.model.analysis.ActionEncoders" +
 	"$\xa4\x00bonanza.model.analysis.ActionEncoders.Key" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Obtainin" +
@@ -98,7 +98,7 @@ const rawAnalysisFileDescriptor = "" +
 	"<HLPmoduleRegistryUrls\a\n\x01" +
 	"\x1c|\x80ignoreRootModuleDevDependencies\b\x01" +
 	"<LPTbuiltinsModuleNames\t\n\x01" +
-	"\xbc\x0148<@repoPlatforms\x14\r\x01\x0e\x01" +
+	"\xbc\x0148<@repoPlatforms\x14\r\x01\x11\x01" +
 	"\x9c\x01048repoStrategy\x15\r\x13" +
 	"\xfc\b`dhlrrepoEnvironmentVariables\x13\r\x01\x03\x02\b" +
 	"\f\x04\x02\x05" +
@@ -162,11 +162,11 @@ const rawAnalysisFileDescriptor = "" +
 	"\x1c<@toCanonicalRepo\x01\n" +
 	"\x04bonanza.model.analysis.CompatibleExecutionPlatforms" +
 	",\xdc\x004\x01bonanza.model.analysis.CompatibleExecutionPlatforms.Key" +
-	"\xbc\x01,048constraints\x01\r\x01\xec\x00" +
+	"\xbc\x01,048constraints\x01\r\x01\xef\x00" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Selectin" +
 	"g compatible execution platforms" +
 	"\f\xe4\x00bonanza.model.analysis.CompatibleExecutionPlatforms.Value" +
-	"\xbc\x01HLPTexecutionPlatforms\x01\r\x01\xed\x00" +
+	"\xbc\x01HLPTexecutionPlatforms\x01\r\x01\xf0\x00" +
 	"\x04bonanza.model.analysis.CompatibleToolchainsForType" +
 	",\xda\x00\x1c\x05bonanza.model.analysis.CompatibleToolchainsForType.Key\x02\x00$\x00" +
 	"\x1c48toolchainType\x01\n" +
@@ -178,7 +178,7 @@ const rawAnalysisFileDescriptor = "" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Selectin" +
 	"g compatible toolchains of type {toolchainType}" +
 	"\f\xe0\x00bonanza.model.analysis.CompatibleToolchainsForType.Value" +
-	"\xbc\x01(,04toolchains\x02\r\x01\xfa\x00" +
+	"\xbc\x01(,04toolchains\x02\r\x01\xfd\x00" +
 	"\x04bonanza.model.analysis.CompiledBzlFile" +
 	",\xaa\x00@\x01bonanza.model.analysis.CompiledBzlFile.Key\x02\x14" +
 	"\x1c\x14\x18label\x01\n" +
@@ -626,7 +626,7 @@ const rawAnalysisFileDescriptor = "" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Computin" +
 	"g repo mapping of {moduleInstance}" +
 	"\f\xb8\x00bonanza.model.analysis.ModuleRepoMapping.Value" +
-	"\xbc\x01 $(,mappings\x01\r\x01\x04\x01" +
+	"\xbc\x01 $(,mappings\x01\r\x01\a\x01" +
 	"\x04bonanza.model.analysis.ModuleExtensionRepo" +
 	",\xb8\x00\x00\x01bonanza.model.analysis.ModuleExtensionRepo.Key" +
 	"\x1c48canonicalRepo\x01\n" +
@@ -643,7 +643,7 @@ const rawAnalysisFileDescriptor = "" +
 	"g repo mapping of module extension {moduleExtension}" +
 	"\f\xdc\x00bonanza.model.analysis.ModuleExtensionRepoMapping.Value" +
 	"\xfc\b $(,2mappings\x01\r\x01\x03\x02\x06" +
-	"\b\x04\x01" +
+	"\b\a\x01" +
 	"\b\xa3\x00" +
 	"\x04bonanza.model.analysis.ModuleExtensionRepoOverrides" +
 	",\xdc\x00,\x01bonanza.model.analysis.ModuleExtensionRepoOverrides.Key" +
@@ -768,6 +768,15 @@ const rawAnalysisFileDescriptor = "" +
 	"\xfc\bX\\`djmacroExpansionContexts\x02\r\x01\x03\x02\b" +
 	"\f\x04\v1" +
 	"\f\x04\v3" +
+	"\x04bonanza.model.analysis.PackageDependencies" +
+	",\xb8\x00\xe8\x00bonanza.model.analysis.PackageDependencies.Key" +
+	"\x1c\x1c package\x01\n" +
+	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Obtainin" +
+	"g direct dependencies of targets in {package}" +
+	"\f\xc0\x00bonanza.model.analysis.PackageDependencies.Value" +
+	"\xfc\b\x1c $(.targets\x01\r\x01\x03\x02\x06" +
+	"\bG\x01" +
+	"\bI\x01" +
 	"\x04bonanza.model.analysis.PackageGroupContains" +
 	",\xbe\x00L\x01bonanza.model.analysis.PackageGroupContains.Key\x02," +
 	"\x1cDHpackageGroupLabel\x01\n" +
@@ -805,7 +814,7 @@ const rawAnalysisFileDescriptor = "" +
 	"\f\xac\x00bonanza.model.analysis.QueryExpansion.Value" +
 	"\xfc\b048<BtargetLabels\x01\r\x01\x03\x02\b" +
 	"\f\x04\x0e\a" +
-	"\bG\x01" +
+	"\bM\x01" +
 	"\x04bonanza.model.analysis.QueryResult" +
 	",\x9a\x00\x8c\x01bonanza.model.analysis.QueryResult.Key\x04\x14D" +
 	"\x1c\x14\x18query\x01\n" +
@@ -815,7 +824,7 @@ const rawAnalysisFileDescriptor = "" +
 	"ng query {query}" +
 	"\f\xa0\x00bonanza.model.analysis.QueryResult.Value" +
 	"\xfc\b\x1c $(.targets\x01\r\x01\x03\x02\x06" +
-	"\b\xe4\x00" +
+	"\b\xe7\x00" +
 	"\x04\r" +
 	"\f\x8a\x00bonanza.model.analysis.QueryTarget\x04\x14<" +
 	"\x1c\x14\x18label\x01\n" +
@@ -832,7 +841,7 @@ const rawAnalysisFileDescriptor = "" +
 	"g definitions of query targets" +
 	"\f\xa4\x00bonanza.model.analysis.QueryTargets.Value" +
 	"\xfc\b\x1c $(.targets\x01\r\x01\x03\x02\x06" +
-	"\b\xe4\x00" +
+	"\b\xe7\x00" +
 	"\x04\r" +
 	"\x04bonanza.model.analysis.RawActionResult" +
 	",\xa8\x00\x00\x01bonanza.model.analysis.RawActionResult.Key" +
@@ -851,14 +860,14 @@ const rawAnalysisFileDescriptor = "" +
 	"\x1c\x14\x18value\x02\n" +
 	"\f\xa2\x00bonanza.model.analysis.ExecutionPlatform\x04\x14@" +
 	"\x1c\x14\x18label\x01\n" +
-	"\xbc\x01,048constraints\x02\r\x01\xec\x00" +
+	"\xbc\x01,048constraints\x02\r\x01\xef\x00" +
 	"\x1cDHexecPkixPublicKey\x03\v" +
 	"\x04bonanza.model.analysis.RegisteredExecutionPlatforms" +
 	"$\xdc\x00bonanza.model.analysis.RegisteredExecutionPlatforms.Key" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Obtainin" +
 	"g registered execution platforms" +
 	"\f\xe4\x00bonanza.model.analysis.RegisteredExecutionPlatforms.Value" +
-	"\xbc\x01HLPTexecutionPlatforms\x01\r\x01\xed\x00" +
+	"\xbc\x01HLPTexecutionPlatforms\x01\r\x01\xf0\x00" +
 	"\x04bonanza.model.analysis.RegisteredFetchPlatform" +
 	"$\xc8\x00bonanza.model.analysis.RegisteredFetchPlatform.Key" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Obtainin" +
@@ -871,7 +880,7 @@ const rawAnalysisFileDescriptor = "" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Obtainin" +
 	"g registered repo platform {name}" +
 	"\f\xcc\x00bonanza.model.analysis.RegisteredRepoPlatform.Value" +
-	"\x9c\x01048repoPlatform\x01\r\x0e\x01" +
+	"\x9c\x01048repoPlatform\x01\r\x11\x01" +
 	"\x04bonanza.model.analysis.RegisteredRepoPlatformOperatingSystem" +
 	",\x00\x01T\x01bonanza.model.analysis.RegisteredRepoPlatformOperatingSyste" +
 	"m.Key" +
@@ -881,14 +890,14 @@ const rawAnalysisFileDescriptor = "" +
 	"}" +
 	"\f\b\x01bonanza.model.analysis.RegisteredRepoPlatformOperatingSystem." +
 	"Value" +
-	"\x9c\x01<@DoperatingSystem\x01\r\x0f\x01" +
+	"\x9c\x01<@DoperatingSystem\x01\r\x12\x01" +
 	"\f\xaa\x00bonanza.model.analysis.RegisteredToolchain\x04.X" +
-	"\x9c\x018<@compatibleWith\x01\r\xfb\x00" +
+	"\x9c\x018<@compatibleWith\x01\r\xfe\x00" +
 	"<8<@targetSettings\x02\n\x01" +
 	"\x1c$(toolchain\x03\n" +
 	"\f\xe6\x00bonanza.model.analysis.RegisteredToolchain.CompatibleWith\x02\x1e" +
-	"\xbc\x01\x10\x14\x18\x1cexec\x01\r\x01\xec\x00" +
-	"\xbc\x01\x18\x1c $target\x02\r\x01\xec\x00" +
+	"\xbc\x01\x10\x14\x18\x1cexec\x01\r\x01\xef\x00" +
+	"\xbc\x01\x18\x1c $target\x02\r\x01\xef\x00" +
 	"\f\xe4\x00bonanza.model.analysis.RegisteredToolchainTypeListSummary" +
 	"\x1cHLfirstToolchainType\x01\n" +
 	"\x04bonanza.model.analysis.RegisteredToolchains" +
@@ -897,13 +906,13 @@ const rawAnalysisFileDescriptor = "" +
 	"g registered toolchains" +
 	"\f\xc4\x00bonanza.model.analysis.RegisteredToolchains.Value" +
 	"\xfc\b8<@DJtoolchainTypes\x01\r\x01\x03\x02\x06" +
-	"\b\x00\x01" +
-	"\b\xfc\x00" +
+	"\b\x03\x01" +
+	"\b\xff\x00" +
 	"\f&\x01bonanza.model.analysis.RegisteredToolchains.Value.RegisteredT" +
 	"oolchainType\x02$" +
 	"\x1c48toolchainType\x01\n" +
 	"\xfc\b(,04:toolchains\x02\r\x01\x03\x02\x06" +
-	"\b\xfa\x00" +
+	"\b\xfd\x00" +
 	"\x04\r" +
 	"\x04bonanza.model.analysis.RegisteredToolchainsForType" +
 	",\xd8\x00 \x01bonanza.model.analysis.RegisteredToolchainsForType.Key" +
@@ -912,7 +921,7 @@ const rawAnalysisFileDescriptor = "" +
 	"g registered toolchains of type {toolchainType}" +
 	"\f\xe0\x00bonanza.model.analysis.RegisteredToolchainsForType.Value" +
 	"\xfc\b(,04:toolchains\x02\r\x01\x03\x02\x06" +
-	"\b\xfa\x00" +
+	"\b\xfd\x00" +
 	"\x04\r" +
 	"\f\x8a\x00bonanza.model.analysis.RepoMapping\x02*" +
 	"\x1c@DfromApparentRepo\x01\n" +
@@ -945,7 +954,7 @@ const rawAnalysisFileDescriptor = "" +
 	"\f\x8e\x00bonanza.model.analysis.RepoPlatform\x06\x12>n" +
 	"\x1c\x10\x14name\x06\n" +
 	"\x1cDHexecPkixPublicKey\x01\v" +
-	"\x9c\x01<@DoperatingSystem\x05\r\x0f\x01" +
+	"\x9c\x01<@DoperatingSystem\x05\r\x12\x01" +
 	"\xfc\bPTX\\benvironmentVariables\a\r\x01\x03\x02\b" +
 	"\f\x04\x02\x05" +
 	"\f\x04\x02\x06" +
@@ -971,7 +980,7 @@ const rawAnalysisFileDescriptor = "" +
 	"\x1c@DrepoPlatformName\x01\n" +
 	"\x04bonanza.model.analysis.ResolvedToolchains" +
 	",\xb6\x00\x84\x05bonanza.model.analysis.ResolvedToolchains.Key\x04\x00:\x000\x02" +
-	"\xbc\x01HLPTexecCompatibleWith\x01\r\x01\xec\x00" +
+	"\xbc\x01HLPTexecCompatibleWith\x01\r\x01\xef\x00" +
 	"\xdc\x03X\x00\\\x00`\x00d\x00h\x00configurationReference\x02\r\x04\x01" +
 	"\fx\x00bonanza.model.core.object_type\f\x84\x00bonanza.encoding.protorecord" +
 	".list\f\x10\x00List\f`\x00bonanza.model.core.btree\f\x12\x00Node\x02Z\fXbonanza.model." +
@@ -1067,14 +1076,14 @@ const rawAnalysisFileDescriptor = "" +
 	"\x1c $actionId\x03\v" +
 	"\x04bonanza.model.analysis.TargetAction" +
 	",\x9c\x00\xc8\x00bonanza.model.analysis.TargetAction.Key" +
-	"\x9c\x01\b\f\x10id\x01\r4\x01" +
+	"\x9c\x01\b\f\x10id\x01\r7\x01" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Obtainin" +
 	"g definition of an action of {id.label}" +
 	"\f\xa4bonanza.model.analysis.TargetAction.Value" +
 	"\x9c\x01(,0definition\x01\r6" +
 	"\x04bonanza.model.analysis.TargetActionCommand" +
 	",\xb8\x00\xe4\x00bonanza.model.analysis.TargetActionCommand.Key" +
-	"\x9c\x01\b\f\x10id\x01\r4\x01" +
+	"\x9c\x01\b\f\x10id\x01\r7\x01" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Construc" +
 	"ting command of an action of {id.label}" +
 	"\f\xc0\x00bonanza.model.analysis.TargetActionCommand.Value" +
@@ -1082,14 +1091,14 @@ const rawAnalysisFileDescriptor = "" +
 	"\fxbonanza.model.core.object_type\fTbonanza.model.command\x04Command" +
 	"\x04bonanza.model.analysis.TargetActionInputRoot" +
 	",\xc0\x00\xec\x00bonanza.model.analysis.TargetActionInputRoot.Key" +
-	"\x9c\x01\b\f\x10id\x01\r4\x01" +
+	"\x9c\x01\b\f\x10id\x01\r7\x01" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Construc" +
 	"ting input root of an action of {id.label}" +
 	"\f\xc8\x00bonanza.model.analysis.TargetActionInputRoot.Value" +
 	"\xdc\x01HLPTinputRootReference\x01\r\n\x06" +
 	"\x04bonanza.model.analysis.TargetActionResult" +
 	",\xb4\x00\xe0\x00bonanza.model.analysis.TargetActionResult.Key" +
-	"\x9c\x01\b\f\x10id\x01\r4\x01" +
+	"\x9c\x01\b\f\x10id\x01\r7\x01" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Running " +
 	"an action of {id.label}" +
 	"\f\xbc\x00bonanza.model.analysis.TargetActionResult.Value" +
@@ -1105,6 +1114,18 @@ const rawAnalysisFileDescriptor = "" +
 	" {label}" +
 	"\f\xb4\x00bonanza.model.analysis.TargetCompletion.Value" +
 	"<PTXprovidedOutputGroups\x01\n\x01" +
+	"\f\xa6\x00bonanza.model.analysis.TargetDependencies\x06\x1eT\x8a" +
+	"\x1c(,targetName\x01\n" +
+	"<PTXexplicitDependencies\x02\n\x01" +
+	"<PTXimplicitDependencies\x03\n\x01" +
+	"\xbc\x01X\\`dunresolvedDependencies\x04\r\x01H\x01" +
+	"\f\xfa\x00bonanza.model.analysis.TargetDependencies.UnresolvedDependenc" +
+	"y\x04\x14," +
+	"\x1c\x14\x18label\x01\n" +
+	"\x1c\x1c message\x02\n" +
+	"\x1c(,isImplicit\x03\x01" +
+	"\f\xd0\x00bonanza.model.analysis.TargetDependenciesListSummary" +
+	"\x1c<@firstTargetName\x01\n" +
 	"\x04bonanza.model.analysis.TargetDirectDependencies" +
 	",\xce\x00\\\x01bonanza.model.analysis.TargetDirectDependencies.Key\x02\x14" +
 	"\x1c\x14\x18label\x01\n" +
@@ -1114,7 +1135,7 @@ const rawAnalysisFileDescriptor = "" +
 	"\f\xd4\x00bonanza.model.analysis.TargetDirectDependencies.Value" +
 	"\xfc\b048<BtargetLabels\x01\r\x01\x03\x02\b" +
 	"\f\x04\x0e\a" +
-	"\bG\x01" +
+	"\bM\x01" +
 	"\f\xb6\x00bonanza.model.analysis.TargetLabelListSummary\x02\x1e" +
 	"\x1c(,firstLabel\x01\n" +
 	"\x1c$(lastLabel\x02\n" +
@@ -1158,7 +1179,7 @@ const rawAnalysisFileDescriptor = "" +
 	"\f\xac\x00bonanza.model.analysis.TestSuiteTests.Value" +
 	"\xfc\b048<BtargetLabels\x01\r\x01\x03\x02\b" +
 	"\f\x04\x0e\a" +
-	"\bG\x01" +
+	"\bM\x01" +
 	"\x04bonanza.model.analysis.TestSummary" +
 	",\x9a\x00(\x01bonanza.model.analysis.TestSummary.Key\x020" +
 	"\xbc\x018<@Dconfigurations\x01\r\x01\x1e" +
@@ -1167,22 +1188,22 @@ const rawAnalysisFileDescriptor = "" +
 	"{query}" +
 	"\f\xa0\x00bonanza.model.analysis.TestSummary.Value" +
 	"\xfc\b\x14\x18\x1c &tests\x01\r\x01\x03\x02\x06" +
-	"\bW\x01" +
+	"\b]\x01" +
 	"\x04\r" +
 	"\f\xb6\x00bonanza.model.analysis.TestSummary.Value.Test\x02\x14" +
 	"\x1c\x14\x18label\x01\n" +
-	"\x9c\x01\x18\x1c result\x02\rP\x01" +
+	"\x9c\x01\x18\x1c result\x02\rV\x01" +
 	"\f\x9a\x00bonanza.model.analysis.ModuleExtension\x04\x1e>" +
 	"\x1c(,identifier\x01\n" +
-	"\xbc\x01\x14\x18\x1c users\x02\r\x01Y\x01" +
+	"\xbc\x01\x14\x18\x1c users\x02\r\x01_\x01" +
 	"\x1ctxrootModuleHasNonDevDependency\x03\x01" +
 	"\f\xae\x00bonanza.model.analysis.ModuleExtension.User\x04&<" +
 	"\x1c8<moduleInstance\x01\n" +
 	"\x1c\x18\x1cisRoot\x02\x01" +
-	"\xbc\x01(,04tagClasses\x03\r\x01Z\x01" +
+	"\xbc\x01(,04tagClasses\x03\r\x01`\x01" +
 	"\f\xbe\x00bonanza.model.analysis.ModuleExtension.TagClass\x02\x12" +
 	"\x1c\x10\x14name\x01\n" +
-	"\xbc\x01\x10\x14\x18\x1ctags\x02\r\x01[\x01" +
+	"\xbc\x01\x10\x14\x18\x1ctags\x02\r\x01a\x01" +
 	"\f\xaa\x00bonanza.model.analysis.ModuleExtension.Tag\x02\x1e" +
 	"\xdc\x01\x14\x18\x1c attrs\x01\r\vA" +
 	"\x1c<@isDevDependency\x02\x01" +
@@ -1192,13 +1213,13 @@ const rawAnalysisFileDescriptor = "" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Obtainin" +
 	"g usage of module extension {moduleExtension}" +
 	"\f\xc0\x00bonanza.model.analysis.UsedModuleExtension.Value" +
-	"\x9c\x01<@DmoduleExtension\x01\rX\x01" +
+	"\x9c\x01<@DmoduleExtension\x01\r^\x01" +
 	"\x04bonanza.model.analysis.UsedModuleExtensions" +
 	"$\xbc\x00bonanza.model.analysis.UsedModuleExtensions.Key" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Listing " +
 	"used module extensions" +
 	"\f\xc4\x00bonanza.model.analysis.UsedModuleExtensions.Value" +
-	"\xbc\x01@DHLmoduleExtensions\x01\r\x01X\x01" +
+	"\xbc\x01@DHLmoduleExtensions\x01\r\x01^\x01" +
 	"\x04bonanza.model.analysis.UserDefinedTransition" +
 	",\xc2\x004\x05bonanza.model.analysis.UserDefinedTransition.Key\x02\x002\x00" +
 	"\x1cPTtransitionIdentifier\x01\n" +
@@ -1211,9 +1232,9 @@ const rawAnalysisFileDescriptor = "" +
 	" transition {transitionIdentifier}" +
 	"\f\xca\x00bonanza.model.analysis.UserDefinedTransition.Value\x02>" +
 	"\\`dhtransitionDependsOnAttrs\x01\r\r" +
-	"\x9c\x01\x1c $success\x02\re\x01" +
+	"\x9c\x01\x1c $success\x02\rk\x01" +
 	"\f\xe8\x00bonanza.model.analysis.UserDefinedTransition.Value.Success" +
-	"\xbc\x01\x1c $(entries\x01\r\x01f\x01" +
+	"\xbc\x01\x1c $(entries\x01\r\x01l\x01" +
 	"\f\x02\x01bonanza.model.analysis.UserDefinedTransition.Value.Success.En" +
 	"try\x02\x00\x10\x00" +
 	"\x1c\f\x10key\x01\n" +

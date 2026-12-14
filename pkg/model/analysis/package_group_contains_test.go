@@ -24,11 +24,8 @@ func TestPackageGroupContains(t *testing.T) {
 		// stored in spill objects, which may be nested. This
 		// package group contains @@main+//foo and everything
 		// below it.
-		// QueryExpansionEnvironment provides all of the
-		// functions needed by PackageGroupContains.
-		e := NewMockQueryExpansionEnvironmentForTesting(ctrl)
+		e := NewMockPackageGroupContainsEnvironmentForTesting(ctrl)
 		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
-		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
 		e.EXPECT().GetTargetValue(
 			eqKey((&model_analysis_pb.Target_KeyBuilder{}).SetLabel("@@main+//:group")),
 		).Return(testMessageBuilderView[model_analysis_pb.Target_ValueView](newMessage(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.Target_ValueBuilder {

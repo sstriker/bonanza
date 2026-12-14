@@ -41,11 +41,10 @@ func TestQueryTargets(t *testing.T) {
 	ruleTargetKindDefinition := (&model_starlark_pb.Target_DefinitionBuilder{}).
 		SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
 			SetRuleIdentifier("@@rules_cc+//cc:defs.bzl%cc_library").Build())
-	expectTarget := func(e *MockQueryTargetsEnvironmentForTesting, l string, definition *model_starlark_pb.Target_DefinitionBuilder) {
-		e.EXPECT().GetTargetValue(
-			eqKey((&model_analysis_pb.Target_KeyBuilder{}).SetLabel(l)),
-		).Return(testMessageBuilderView[model_analysis_pb.Target_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.Target_ValueBuilder{}).
-			SetDefinition(definition.Build()))))
+	expectTarget := func(targetDefinitions *testTargetDefinitions, l string, definition *model_starlark_pb.Target_DefinitionBuilder) {
+		if definition != nil {
+			targetDefinitions.add(l, definition.Build())
+		}
 	}
 
 	t.Run("NoDefinitions", func(t *testing.T) {
@@ -79,9 +78,10 @@ func TestQueryTargets(t *testing.T) {
 		// rule should be provided, so that clients can display
 		// their values.
 		e := NewMockQueryTargetsEnvironmentForTesting(ctrl)
+		targetDefinitions := expectTargetDefinitions(e.EXPECT())
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
-		expectTarget(e, "@@main+//:a", ruleTargetDefinition)
-		expectTarget(e, "@@main+//:b", newSourceFileTargetDefinition())
+		expectTarget(targetDefinitions, "@@main+//:a", ruleTargetDefinition)
+		expectTarget(targetDefinitions, "@@main+//:b", newSourceFileTargetDefinition())
 		e.EXPECT().GetCompiledBzlFileGlobalValue(
 			eqKey((&model_analysis_pb.CompiledBzlFileGlobal_KeyBuilder{}).SetIdentifier("@@rules_cc+//cc:defs.bzl%cc_library")),
 		).Return(testMessageBuilderView[model_analysis_pb.CompiledBzlFileGlobal_ValueView](newRuleDefinitionValue(
@@ -121,8 +121,9 @@ func TestQueryTargets(t *testing.T) {
 
 	t.Run("DoesNotExist", func(t *testing.T) {
 		e := NewMockQueryTargetsEnvironmentForTesting(ctrl)
+		targetDefinitions := expectTargetDefinitions(e.EXPECT())
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
-		expectTarget(e, "@@main+//:missing", nil)
+		expectTarget(targetDefinitions, "@@main+//:missing", nil)
 
 		_, err := bct.computer.ComputeQueryTargetsValue(
 			ctx,
@@ -147,6 +148,7 @@ func TestQueryTargets(t *testing.T) {
 		// of their results should be inserted in place, so that
 		// the order of the labels is preserved.
 		e := NewMockQueryTargetsEnvironmentForTesting(ctrl)
+		targetDefinitions := expectTargetDefinitions(e.EXPECT())
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
 		e.EXPECT().CaptureExistingObject(gomock.Any()).
 			DoAndReturn(func(reference model_core.CreatedObjectTree) model_core.CreatedObjectTree {
@@ -159,7 +161,7 @@ func TestQueryTargets(t *testing.T) {
 				leafTargetLabel("@@main+//:c"),
 			}
 		})
-		expectTarget(e, "@@main+//:a", ruleTargetDefinition)
+		expectTarget(targetDefinitions, "@@main+//:a", ruleTargetDefinition)
 		e.EXPECT().GetQueryTargetsValue(
 			eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.QueryTargets_KeyBuilder {
 				return (&model_analysis_pb.QueryTargets_KeyBuilder{}).
@@ -168,7 +170,7 @@ func TestQueryTargets(t *testing.T) {
 			}),
 		).Return(testMessageBuilderView[model_analysis_pb.QueryTargets_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.QueryTargets_ValueBuilder{}).
 			SetTargets(protorecord.BuildRepeatedMessage(leafQueryTarget("@@main+//:b", ruleTargetKindDefinition).Build(), leafQueryTarget("@@main+//:c", ruleTargetKindDefinition).Build())))))
-		expectTarget(e, "@@main+//:d", newSourceFileTargetDefinition())
+		expectTarget(targetDefinitions, "@@main+//:d", newSourceFileTargetDefinition())
 
 		value, err := bct.computer.ComputeQueryTargetsValue(
 			ctx,
