@@ -76,7 +76,7 @@ Option 1 is local and does not change the worker protocol. Either way, `RawActio
 
 The rule runs `init`, `fetch`, `reset --hard`, `clean` and two `git log` commands, each as its own `repository_ctx.execute`, i.e. its own action. In Bonanza, each of these actions is cached and keyed by its input root, which includes `.git`. After the `reset` action:
 - `.git/index` differs in the stat fields of 991 bytes (ctime and mtime of every file);
-- `.git/logs/HEAD` and `.git/logs/refs/heads/master` contain the time of the reset and the committer identity of the worker's environment. Here that is `Claude <noreply@anthropic.com>`, taken from the container's global git configuration, because repository actions run with the host's `HOME`.
+- `.git/logs/HEAD` and `.git/logs/refs/heads/master` contain the time of the reset and the committer identity of the worker's environment: the worker's git identity (`user.name` and `user.email`), taken from the host's global git configuration, because repository actions run with the host's `HOME`.
 
 The next 3 actions therefore have different keys in every fetch: the 3 + 3 keys seen in one run only. `.git` is deleted at the end (`ctx.delete(".git")`), so the repository's contents, `SourceTree`, are identical.
 
