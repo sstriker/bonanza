@@ -1,11 +1,13 @@
 package buffered
 
 import (
+	"bytes"
 	"container/heap"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"sync"
+	"time"
 
 	model_core "bonanza.build/pkg/model/core"
 	model_parser "bonanza.build/pkg/model/parser"
@@ -133,6 +135,13 @@ type referenceState struct {
 type tagRequest struct {
 	reference object.LocalReference
 	tag       *dag_pb.UploadDagsRequest_InitiateDag_Tag
+
+	// If set, the server's FinalizeTag message is reported to this
+	// callback, instead of failures being reported by
+	// SendQueuedObjects(). The tag is dropped if ctx is cancelled
+	// before it is sent.
+	ctx  context.Context
+	done func(finalizeTag *dag_pb.UploadDagsResponse_FinalizeTag, err error)
 }
 
 // pendingProvide is a RequestObjectContents or RequestObjectChildren
@@ -189,6 +198,10 @@ type ObjectPool struct {
 	// FinalizeTag message has been received.
 	unfinalizedTags uint64
 	tagsWakeup      pg_sync.ConditionVariable
+
+	// Callbacks of tags created through UpdateResultTag() that need
+	// to be invoked after processing a message from the server.
+	pendingTagCallbacks []func()
 
 	// State of the UploadDags() stream.
 	connected               bool
@@ -414,6 +427,15 @@ func (op *ObjectPool) getNextRequestLocked(ctx context.Context) (*dag_pb.UploadD
 				tr := op.pendingTags[0]
 				op.pendingTags[0] = nil
 				op.pendingTags = op.pendingTags[1:]
+				if tr.done != nil {
+					if err := tr.ctx.Err(); err != nil {
+						// The caller no longer wants
+						// the tag to be written.
+						op.finalizeTagLocked()
+						go tr.done(nil, err)
+						continue
+					}
+				}
 				return op.initiateDAGLocked(tr.reference, tr), nil
 			}
 			if op.queuedObjects.Len() > 0 {
@@ -525,15 +547,21 @@ func (op *ObjectPool) processResponseLocked(response *dag_pb.UploadDagsResponse)
 		if !ok || tr == nil {
 			return status.Errorf(codes.Internal, "Server finalized tag with root reference index %d, which was not expected", finalizeTag.GetRootReferenceIndex())
 		}
-		if err := status.ErrorProto(finalizeTag.GetStatus()); err != nil {
-			return util.StatusWrapf(err, "Server failed to write tag for object with reference %s", tr.reference)
+		err := status.ErrorProto(finalizeTag.GetStatus())
+		if err != nil {
+			err = util.StatusWrapf(err, "Server failed to write tag for object with reference %s", tr.reference)
+			if tr.done == nil {
+				return err
+			}
 		}
 		delete(op.unfinalizedRootsByIndex, finalizeTag.GetRootReferenceIndex())
 		op.unfinalizedDAGs--
 		op.senderWakeup.Broadcast()
-		op.unfinalizedTags--
-		if op.unfinalizedTags == 0 {
-			op.tagsWakeup.Broadcast()
+		op.finalizeTagLocked()
+		if tr.done != nil {
+			// Report the outcome after the lock is released,
+			// as the callback may acquire other locks.
+			op.pendingTagCallbacks = append(op.pendingTagCallbacks, func() { tr.done(finalizeTag, err) })
 		}
 		return nil
 
@@ -550,7 +578,12 @@ func (op *ObjectPool) processIncomingMessages(stream dag_pb.Uploader_UploadDagsC
 		}
 		op.lock.Lock()
 		err = op.processResponseLocked(response)
+		callbacks := op.pendingTagCallbacks
+		op.pendingTagCallbacks = nil
 		op.lock.Unlock()
+		for _, callback := range callbacks {
+			callback()
+		}
 		if err != nil {
 			return err
 		}
@@ -647,8 +680,12 @@ func (op *ObjectPool) SendQueuedObjects(ctx context.Context, client dag_pb.Uploa
 // updateTag schedules the upload of a DAG with a tag that refers to
 // its root object. This method does not wait for the tag to be
 // created. FlushTags() can be used to wait for all tags to be created.
-// Failures to create tags are reported by SendQueuedObjects().
-func (op *ObjectPool) updateTag(reference object.LocalReference, rootTag *dag_pb.UploadDagsRequest_InitiateDag_Tag) error {
+//
+// If done is nil, failures to create tags are reported by
+// SendQueuedObjects(). Otherwise, the FinalizeTag message returned by
+// the server is reported to done, and the tag is not written if ctx is
+// cancelled before it is sent.
+func (op *ObjectPool) updateTag(ctx context.Context, reference object.LocalReference, rootTag *dag_pb.UploadDagsRequest_InitiateDag_Tag, done func(*dag_pb.UploadDagsResponse_FinalizeTag, error)) error {
 	op.lock.Lock()
 	defer op.lock.Unlock()
 	if op.err != nil {
@@ -657,10 +694,21 @@ func (op *ObjectPool) updateTag(reference object.LocalReference, rootTag *dag_pb
 	op.pendingTags = append(op.pendingTags, &tagRequest{
 		reference: reference,
 		tag:       rootTag,
+		ctx:       ctx,
+		done:      done,
 	})
 	op.unfinalizedTags++
 	op.senderWakeup.Broadcast()
 	return nil
+}
+
+// finalizeTagLocked is called when a tag has been written to storage,
+// or is no longer going to be written.
+func (op *ObjectPool) finalizeTagLocked() {
+	op.unfinalizedTags--
+	if op.unfinalizedTags == 0 {
+		op.tagsWakeup.Broadcast()
+	}
 }
 
 // FlushTags waits for all tags that were created through
@@ -905,9 +953,12 @@ type tagBoundUpdater struct {
 // NewTagBoundUpdater creates an updater for tags in storage that
 // accepts buffered references. Tags are created asynchronously,
 // through the same stream that is used to write objects in the pool
-// to storage. Calls to UpdateTag() return immediately. Use
-// ObjectPool.FlushTags() to wait for tags to be created. Failures to
-// create tags are reported by ObjectPool.SendQueuedObjects().
+// to storage. Calls to UpdateTag() and UpdateResultTag() return
+// immediately. Use ObjectPool.FlushTags() to wait for tags to be
+// created. Failures to create tags through UpdateTag() are reported by
+// ObjectPool.SendQueuedObjects(), while the outcome of creating tags
+// through UpdateResultTag() is reported to the callback that is
+// provided.
 func NewTagBoundUpdater(pool *ObjectPool, privateKey ed25519.PrivateKey, clock clock.Clock) model_tag.BoundUpdater[Reference] {
 	return &tagBoundUpdater{
 		pool:       pool,
@@ -918,29 +969,90 @@ func NewTagBoundUpdater(pool *ObjectPool, privateKey ed25519.PrivateKey, clock c
 }
 
 func (u *tagBoundUpdater) UpdateTag(ctx context.Context, keyHash [sha256.Size]byte, reference Reference) error {
+	_, rootTag, _, err := u.newRootTag(keyHash, reference, model_tag.ResultTagModeMutable)
+	if err != nil {
+		return err
+	}
+	return u.pool.updateTag(ctx, reference.LocalReference, rootTag, nil)
+}
+
+func (u *tagBoundUpdater) UpdateResultTag(ctx context.Context, keyHash [sha256.Size]byte, reference Reference, mode model_tag.ResultTagMode, done func(model_tag.ResultTagOutcome[Reference])) error {
+	key, rootTag, signedValue, err := u.newRootTag(keyHash, reference, mode)
+	if err != nil {
+		return err
+	}
+	return u.pool.updateTag(ctx, reference.LocalReference, rootTag, func(finalizeTag *dag_pb.UploadDagsResponse_FinalizeTag, err error) {
+		if err != nil {
+			done(model_tag.ResultTagOutcome[Reference]{Err: err})
+			return
+		}
+		keptMessage := finalizeTag.GetSignedValue()
+		if keptMessage == nil {
+			// Storage does not report which value it kept.
+			done(model_tag.ResultTagOutcome[Reference]{})
+			return
+		}
+
+		// In the common case storage kept the value that was
+		// written. There is no need to validate the signature in
+		// that case, as the value was created locally.
+		kept := signedValue
+		if !bytes.Equal(keptMessage.GetValue().GetReference(), reference.GetRawReference()) {
+			kept, err = tag.NewSignedValueFromProto(keptMessage, reference.GetReferenceFormat(), key)
+			if err != nil {
+				done(model_tag.ResultTagOutcome[Reference]{
+					Err: util.StatusWrapWithCode(err, codes.Internal, "Storage reported an invalid value for the tag"),
+				})
+				return
+			}
+		}
+		done(model_tag.ResultTagOutcome[Reference]{
+			Kept:     Reference{LocalReference: kept.Value.Reference},
+			Complete: finalizeTag.GetSignedValueComplete(),
+			Reported: true,
+		})
+	})
+}
+
+// newRootTag creates the signed value of a tag, and the message that
+// needs to be attached to InitiateDag to write it.
+func (u *tagBoundUpdater) newRootTag(keyHash [sha256.Size]byte, reference Reference, mode model_tag.ResultTagMode) (tag.Key, *dag_pb.UploadDagsRequest_InitiateDag_Tag, tag.SignedValue, error) {
 	key := tag.Key{
 		SignaturePublicKey: u.publicKey,
 		Hash:               keyHash,
 	}
 	keyMessage, err := key.ToProto()
 	if err != nil {
-		return util.StatusWrap(err, "Invalid tag key")
+		return tag.Key{}, nil, tag.SignedValue{}, util.StatusWrap(err, "Invalid tag key")
 	}
 	value := tag.Value{
 		Reference: reference.LocalReference,
 		Timestamp: u.clock.Now(),
 	}
+	switch mode {
+	case model_tag.ResultTagModeMutable:
+	case model_tag.ResultTagModeResult:
+		epoch := time.Unix(0, 0)
+		value.Epoch = &epoch
+	case model_tag.ResultTagModeReplacement:
+		epoch := value.Timestamp
+		value.Epoch = &epoch
+	default:
+		panic("invalid result tag mode")
+	}
 	signedValue, err := value.Sign(u.privateKey, keyHash)
 	if err != nil {
-		return err
+		return tag.Key{}, nil, tag.SignedValue{}, err
 	}
-	return u.pool.updateTag(
-		reference.LocalReference, dag_pb.UploadDagsRequest_InitiateDag_Tag_builder{
-			Key:       keyMessage,
-			Timestamp: timestamppb.New(signedValue.Value.Timestamp),
-			Signature: signedValue.Signature[:],
-		}.Build(),
-	)
+	rootTag := dag_pb.UploadDagsRequest_InitiateDag_Tag_builder{
+		Key:       keyMessage,
+		Timestamp: timestamppb.New(signedValue.Value.Timestamp),
+		Signature: signedValue.Signature[:],
+	}.Build()
+	if value.Epoch != nil {
+		rootTag.SetEpoch(timestamppb.New(*value.Epoch))
+	}
+	return key, rootTag, signedValue, nil
 }
 
 // ObjectReaderForTesting is used to generate mocks for testing.
