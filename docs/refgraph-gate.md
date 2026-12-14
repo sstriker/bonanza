@@ -1,6 +1,6 @@
 # Reference graphs: the gate (plan steps 1, 2b, 3 and the Bazel digest patch)
 
-2026-12-11. Follows `reference-graphs.md` §8. Scripts and outputs are in `/home/user/bench92/refgraphs/` (`out/` for results). Every claim is marked **C** (measured here, file named) or **E** (estimated or inferred).
+2026-12-11. Follows `reference-graphs.md` §8. Scripts are in `refgraphs/` on this branch; their outputs (`out/`) were kept locally. Every claim is marked **C** (measured here, file named) or **E** (estimated or inferred).
 
 ## 1. Verdict
 
@@ -34,7 +34,7 @@ Changed keys for the recorded edit (`pkg/util/error_logger.go`, second appended 
 | `TargetActionResult` | 0 | 0 | C. Needs the content digest; Skyframe's own version says "changed" (§5) |
 | total | 12 | 10 | C: `out/stats_recorded_edit2.txt`, `out/stats_translated_edit2.txt` |
 
-No tolerance was agreed beforehand. My reading: within 10% on the source edit and within 5% on stages 2 and 4 is good enough to rank designs; the no-op floor is off by a constant (correction 2) and the remaining rows are outside what the translation can carry.
+No tolerance was agreed beforehand. Our reading: within 10% on the source edit and within 5% on stages 2 and 4 is good enough to rank designs; the no-op floor is off by a constant (correction 2) and the remaining rows are outside what the translation can carry.
 
 ### The corrections
 
@@ -47,7 +47,7 @@ No tolerance was agreed beforehand. My reading: within 10% on the source edit an
 
 | step | result | |
 |---|---|---|
-| Recording used by the model | `graphs/bbs2/edit1.full.txt`, `edit2.full.txt`, made by `scripts/record.sh` on `/home/user/bench92/src/bb-storage` at `09ca244` (upstream `42d3649` plus two local commits: demo exec platform, Bonanza module overrides) | C |
+| Recording used by the model | `graphs/bbs2/edit1.full.txt`, `edit2.full.txt`, made by `scripts/record.sh` on a bb-storage checkout at `09ca244` (upstream `42d3649` plus two local commits: demo exec platform, Bonanza module overrides) | C |
 | `bazel build --nobuild` (9.3.3, own output base, warm repository cache) | 29 s; 86,518 nodes, 502,990 edges | C: `out/nobuild.log`, `out/count_nobuild.txt` |
 | `dump --skyframe=deps` after analysis | 2 s; 95 MB of text, 8 MB gzipped | C: `out/deps_nobuild.txt.gz` |
 | `aquery --output=jsonproto 'deps(//cmd/bb_storage)'` | 6 s; 1,351 actions, 12,670 artifacts, 3,632 depsets | C: `out/aquery_deps.json.gz` |
@@ -58,7 +58,7 @@ No tolerance was agreed beforehand. My reading: within 10% on the source edit an
 | Edit replay, patched Bazel with digests | same sequence, dump after each build | C: `out/psha_*.sky.pkl.gz` |
 | Output bases | 2.5 GB each for stock and patched; both expunged and removed afterwards | C |
 
-One download was refused: `github.com/google/cel-spec/archive/refs/tags/v0.25.1.tar.gz` (403, repository not attached to the session). The archive was rebuilt from a git clone of the tag and matches the BCR hash; it is in `refgraphs/distdir/` and passed as a second `--distdir` (C).
+One download was refused: `github.com/google/cel-spec/archive/refs/tags/v0.25.1.tar.gz` (HTTP 403). The archive was rebuilt from a git clone of the tag and matches the BCR hash; it is in `refgraphs/distdir/` and passed as a second `--distdir` (C).
 
 ## 3. Step 1: statistics over the recordings
 
@@ -148,9 +148,9 @@ All C unless marked; the rules are in `translate.py`.
 
 | | |
 |---|---|
-| Diff | `/home/user/bench92/refgraphs/bazel-patch/skyframe-dump-value-digest.diff`, 64 lines, one file (`AbstractInMemoryMemoizingEvaluator.java`). Local only; nothing was pushed or committed |
-| Binary | `/home/user/bench92/refgraphs/bazel-patch/bazel-9.3.3-valuedigest` (43 MB, needs the local JDK 21). It reports `9.3.2- (@non-git)` because the 9.3.3 distribution archive's `MODULE.bazel` says 9.3.2 |
-| Build | **Built here, 891 s on 4 cores**, with `/root/.local/bin/bazel` driving `compile.sh` from `bazel-9.3.3-dist.zip` (release asset on github.com, sha256 checked). The archive carries its own repository cache and Maven jars; `--java_runtime_version=local_jdk` avoids the JDK downloads, so `cdn.azul.com` (blocked, C) was not needed. Rebuild after a change: 26 s |
+| Diff | `refgraphs/bazel-patch/skyframe-dump-value-digest.diff` on this branch, 64 lines, one file (`AbstractInMemoryMemoizingEvaluator.java`). Not sent to Bazel |
+| Binary | `refgraphs/bazel-patch/bazel-9.3.3-valuedigest`, local only (43 MB, needs the local JDK 21). It reports `9.3.2- (@non-git)` because the 9.3.3 distribution archive's `MODULE.bazel` says 9.3.2 |
+| Build | **Built here, 891 s on 4 cores**, with the local `bazel` driving `compile.sh` from `bazel-9.3.3-dist.zip` (release asset on github.com, sha256 checked). The archive carries its own repository cache and Maven jars; `--java_runtime_version=local_jdk` avoids the JDK downloads, so `cdn.azul.com` (blocked, C) was not needed. Rebuild after a change: 26 s |
 | Output | `dump --skyframe=deps` prints one extra line per node: `changed=` (version at which Skyframe last saw the value change), `hash=` (`hashCode`), `eq=` (whether the value class overrides `equals`), `class=`, and with `--host_jvm_args=-Dskyframe.dump.sha=true` also `sha=`: SHA-256 over `debugPrint` with timestamps, inode numbers and identity hashes removed. 158 MB hashed for 119,153 nodes, no measurable time |
 
 What it showed (C: `out/psha_*.sky.pkl.gz`):
@@ -164,8 +164,8 @@ How the translated changed set comes about, so that the match in §1 is not over
 ## 6. How to rerun
 
 ```
-cd /home/user/bench92/refgraphs
-G=/home/user/bench92/graphs/bbs2
+cd refgraphs
+G=../graphs/bbs2                                                    # the recordings, gunzipped
 python3 graphstats.py $G/edit2.full.txt $G/edit1.full.txt --json out/stats_recorded_edit2.json      # step 1
 
 ./nobuild.sh nobuild; ./fullbuild.sh full                         # stock 9.3.3, output base ./ob, both distdirs
@@ -184,7 +184,7 @@ python3 fanup.py out/translated_edit2.full.txt Package
 ./run_bazel.sh clean --expunge                                    # once per output base when done
 ```
 
-Translator options: `--precise-root-reads` (correction 1 off), `--seed=N` (another draw of sizes), `--top=<label>` (analysis-only dumps). Patched Bazel: unzip `bazel-9.3.3-dist.zip`, apply the diff, `cp derived/maven/BUILD.vendor derived/maven/BUILD`, then `BAZEL=/root/.local/bin/bazel EXTRA_BAZEL_ARGS="--distdir=... --tool_java_runtime_version=local_jdk --java_runtime_version=local_jdk" bash compile.sh`. The zip and the build logs are in `/tmp/claude-0/s/202318017199/scratchpad/bazel933/`; the unpacked tree and its output base were removed.
+Translator options: `--precise-root-reads` (correction 1 off), `--seed=N` (another draw of sizes), `--top=<label>` (analysis-only dumps). Patched Bazel: unzip `bazel-9.3.3-dist.zip`, apply the diff, `cp derived/maven/BUILD.vendor derived/maven/BUILD`, then `BAZEL=<path to bazel> EXTRA_BAZEL_ARGS="--distdir=... --tool_java_runtime_version=local_jdk --java_runtime_version=local_jdk" bash compile.sh`. The zip and the build logs were kept locally; the unpacked tree and its output base were removed.
 
 ## 7. What this means for steps 4 and 5
 
@@ -199,7 +199,7 @@ Translator options: `--precise-root-reads` (correction 1 off), `--seed=N` (anoth
 
 ## 8. Open points
 
-- No tolerance was set for the gate; the verdict above is my reading of the numbers.
+- No tolerance was set for the gate; the verdict above is our reading of the numbers.
 - The match on `ConfiguredTarget`, `TargetProviders` and the action types rests on two collapse rules found by fitting counts on one project. They follow from how Bonanza keys these types (`analysis.pr`), but one project cannot show they generalise.
 - Recorded keys are hashes, so nothing was compared key by key: counts, distributions, model outputs and changed sets per type only.
 - `refgraphs/` is not a git repository; nothing was committed. The bb-storage clone under it is at `09ca244` with a clean tree.
