@@ -2,9 +2,9 @@
 
 2026-12-11. Design only. Code reading and offline Python on recorded graphs; no Bazel, replay or cluster was run. Nothing pushed, nothing posted.
 
-- Code references are to `/home/user/bench92/p92` (main 0ff31088 + #77 + #87 + #92 + harness). Upstream main is now f026edf7, which contains C1 ("Store renewed leases of tags") and what appears to be #92's first commit (be179855).
-- Numbers are from `graphs/bbs2` (bb-storage `//cmd/bb_storage`, 201,214 keys, 810,245 edges; edit 2 against edit 1 for "what changed"). Model: `/home/user/bench92/readcost/f6/`.
-- Each claim is marked **confirmed** (code or data), **plausible** (follows from what I read, not measured) or **speculative**.
+- Code references are to a local integration tree (main 0ff31088 + #77 + #87 + #92 + harness). Upstream main is now f026edf7, which contains C1 ("Store renewed leases of tags") and what appears to be #92's first commit (be179855).
+- Numbers are from `graphs/bbs2` (bb-storage `//cmd/bb_storage`, 201,214 keys, 810,245 edges; edit 2 against edit 1 for "what changed"). Model: `readcost/f6/` on this branch.
+- Each claim is marked **confirmed** (code or data), **plausible** (follows from what we read, not measured) or **speculative**.
 - Background: `read-cost.md` (§1, Q4, Q5, §5–§7a) and `pr92-vs-pr47.md`.
 
 ## 1. Summary
@@ -284,7 +284,7 @@ Do not pursue: source-level deep entries for every key (D), subgraph digests (G)
 
 ## 9. Model and its limits
 
-- Scripts and outputs: `/home/user/bench92/readcost/f6/` (`sim.py` loads the graph and re-implements #92's gatherer from `nestsim.py`; `sim_final.py` runs every stage on every scenario and is the source of the tables in §1 and §5; `sim_frontier.py` has the cut sizes; `sim_frontier_target.py`, `sim_allkeys.py`, `sim_levels.py` are the rejected variants).
+- Scripts: `readcost/f6/` on this branch (`sim.py` loads the graph and re-implements #92's gatherer from `nestsim.py`; `sim_final.py` runs every stage on every scenario and is the source of the tables in §1 and §5; `sim_frontier.py` has the cut sizes; `sim_frontier_target.py`, `sim_allkeys.py`, `sim_levels.py` are the rejected variants).
 - Check against reality: the model gives 371,374 resolves for today's no-op (real 371,224) and 371,531 for the edit (real 371,526). **Confirmed.**
 - Counting: one resolve for the initial entry, one per deep stop set tried, one for the graphlet scope, one for the value scope. A key is dirty for a stop set if a cut key's value differs between the two recorded builds.
 - Not modelled:
@@ -295,12 +295,12 @@ Do not pursue: source-level deep entries for every key (D), subgraph digests (G)
 - The `BUILD` edit is synthetic: one package's value, 1–11 of its targets and their 1–12 configured targets are marked changed, on top of the recorded source edit. Two packages were tried (median and 90th percentile by number of parents). No real `BUILD` or `.bzl` edit was recorded.
 - One graph, one target, one module layout. Cut sizes on a monorepo with tens of thousands of packages were not estimated; the requested key's lists grow with packages and source directories.
 
-## 10. Open questions for Ed Schouten
+## 10. Open questions for the maintainer
 
-1. **Is a per-type frontier annotation acceptable**, given that #92 just removed `isLookup`? Is there an intrinsic rule you would prefer for "validation may stop here"? The model only needs the five tiers of §4.1.
+1. **Is a per-type frontier annotation acceptable**, given that #92 just removed `isLookup`? Is there an intrinsic rule that would be preferable for "validation may stop here"? The model only needs the five tiers of §4.1.
 2. **Leases.** Is "a tag's object references the lookup results it stands for" the right way to keep skipped entries alive, or should storage have a first-class way to renew a set? Is a synchronous O(graph) renewal walk once per renewal period acceptable?
 3. **Outcomes.** Does anything rely on `outcomes_reference` listing every variable key of a build? Would on-demand evaluation of a key for the browser be acceptable?
-4. **Narrowing.** Would you split `SourceTree` into a fetching and a narrowing type, or let a function mark its result as not worth caching?
+4. **Narrowing.** Should `SourceTree` be split into a fetching and a narrowing type, or let a function mark its result as not worth caching?
 5. **Never nesting frontier types** changes #92's layout (fewer nested entries, 4% more lookups without deep entries). Fold it into #92, or follow up?
 6. **Whole-build entry.** Should it live in the builder as a cache entry (proposed), or is an action cache in front of the evaluation action preferred? Should failed builds ever be stored?
 7. **Precision of root readers.** Should `ModuleExtensionRepos`, `PackagesAtAndBelow` and the root `FilesInPackage` narrow to what they read, so that the repo tier is not needed?
