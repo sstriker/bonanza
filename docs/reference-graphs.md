@@ -3,7 +3,7 @@
 2026-12-11. Research and planning only. No builds, no Bazel, no large fetches were run. What was run: reads of single files from raw.githubusercontent.com, tree-only shallow clones (`--depth=1 --filter=blob:none --no-checkout`, 37 MB in total) to count files, web searches, and reads of local files.
 
 - Each claim is marked **C** (confirmed, with a source tag from §8) or **E** (estimated, or from memory and not checked).
-- Not reachable from this session, so their numbers come from search-result snippets only (marked "snippet"): arxiv.org, bazel.build, uber.com, cacm.acm.org, chromium.googlesource.com. The GitHub API is also closed for repositories that are not attached, so repository sizes on disk are estimates.
+- Not reachable from the machine used, so their numbers come from search-result snippets only (marked "snippet"): arxiv.org, bazel.build, uber.com, cacm.acm.org, chromium.googlesource.com. The GitHub API was also not available for these repositories, so repository sizes on disk are estimates.
 - "Bazel 9 status" below means the project pins 9.3.x in `.bazelversion` at HEAD. Whether it analyses on this machine has not been tried for any project except bb-storage and Bonanza.
 
 ## 1. Recommendation
@@ -102,7 +102,7 @@ Java and Rust have builtins or rules in Bonanza's embedded modules but the self-
 
 ### 4.3 Skyframe to Bonanza keys
 
-Bonanza type names and per-type counts are from `computer.json` and the bb-storage recording (C: S5). Skyframe names are from `SkyFunctions.java` and `FileStateKey.java` at 9.3.3 (C: S1). The pairing is my reading of both and is not validated (E).
+Bonanza type names and per-type counts are from `computer.json` and the bb-storage recording (C: S5). Skyframe names are from `SkyFunctions.java` and `FileStateKey.java` at 9.3.3 (C: S1). The pairing is our reading of both and is not validated (E).
 
 | Skyframe | Bonanza | fit |
 |---|---|---|
@@ -192,11 +192,11 @@ Use git history, not appended lines.
 
 ## 8. Plan, in order
 
-Times are for 4 cores and are estimates unless marked. One heavy step at a time; steps 1, 2a, 6 and 7 are light. Free disk is 11 GB; `/root/.cache/bazel` holds 29 GB of output bases from earlier work (C: `du`), which the owner may or may not want to keep.
+Times are for 4 cores and are estimates unless marked. One heavy step at a time; steps 1, 2a, 6 and 7 are light. Free disk is 11 GB; the Bazel cache holds 29 GB of output bases from earlier work (C: `du`), which may still be needed.
 
 | step | what | disk | time |
 |---|---|---|---|
-| 0 | Decide what may be deleted under `/root/.cache/bazel`. Without it, steps 4 and 5 run one project at a time and delete each output base after extraction | – | – |
+| 0 | Decide what may be deleted in the Bazel cache. Without it, steps 4 and 5 run one project at a time and delete each output base after extraction | – | – |
 | 1 | Statistics script over a recording: per-type counts, degree distributions, depth, one-parent share, value sizes, per-edge-type change probability. Run on the bb-storage recordings | none | 1 h of work, seconds to run |
 | 2a | History classification (§7 steps 1–2) for all eight projects | 1–2 GB of shallow clones | minutes |
 | 2b | Bazel on bb-storage: `build --nobuild`, `dump --skyframe=count` and `deps`, `aquery`, BEP. Then one full build for the execution nodes | under 1 GB if the repository cache is warm | 5 min analysis; full build about 3 min (Bazel built `//cmd/bonanza_builder` cold in 186 s, C: S8) |
@@ -224,11 +224,11 @@ Pipe `bazel dump` straight into a parser that assigns integer ids, or through a 
 | Bonanza beyond Go | Unknown how far abseil-cpp gets. bb-storage needed a patched branch (C: S7) |
 | Target choice changes the shape | A binary's closure and `//...` differ. Record both where it is cheap |
 | Sizes of the hyperscale target | No published node counts. 10^7 targets is an extrapolation from "tens of millions" |
-| Chromium stays out | The user named it. The LLVM Ninja path is a stand-in for the method, not for the size |
+| Chromium stays out | It was requested by name, but needs another host (§5). The LLVM Ninja path is a stand-in for the method, not for the size |
 
 Open questions:
 
-1. May the 29 GB under `/root/.cache/bazel` be cleared, or can the corpus work have a second machine with 100 GB (which would also take Chromium if the hosts are opened)?
+1. May the 29 GB in the measuring machine's Bazel cache be cleared, or can the corpus work have a second machine with 100 GB (which would also take Chromium if the hosts are opened)?
 2. Is a small patch to Bazel acceptable, to print a digest per Skyframe value in `dump`? It would give real changed sets for projects 4–8 and remove the largest modelling assumption. Not investigated.
 3. Is a corpus graph that is "shape only" (no changed sets) still useful for choosing frontier types, or is the commit replay the minimum?
 4. Which target per project? The table in §1 names a guess for each.
@@ -242,12 +242,12 @@ Open questions:
 | S2 | Same tag: `.../buildeventstream/proto/build_event_stream.proto` (`BuildGraphMetrics`), `.../exec/ExecutionOptions.java` (`execution_log_compact_file`), `.../query2/aquery/AqueryOptions.java` (`skyframe_state`) |
 | S3 | Tree-only shallow clones of each repository's default branch, 2026-12-11, counted with `git ls-tree -r` |
 | S4 | `.bazelversion` and `MODULE.bazel` of each repository's default branch, raw.githubusercontent.com, 2026-12-11 |
-| S5 | `/home/user/bench92/graphs/bbs2/edit2.full.txt`; `/home/user/bench92/p92/pkg/model/analysis/computer.json` |
+| S5 | `graphs/bbs2/edit2.full.txt.gz` on this branch; `pkg/model/analysis/computer.json` in the Bonanza tree with #92 (001bb7c0) |
 | S6 | Host names found in each project's `MODULE.bazel`, `WORKSPACE`, dependency `.bzl` files and `.gitmodules` (same date). A listed host is referenced, not necessarily downloaded from |
-| S7 | `/home/user/bench92/p92/README.md`, `docs/building_bb_storage.md` |
-| S8 | `/home/user/consolidation/pr92-vs-pr47.md` §2.4; `bench-incremental-2026-12-10.md`; `read-cost.md` |
+| S7 | `README.md` and `docs/building_bb_storage.md` in the Bonanza tree with #92 (001bb7c0) |
+| S8 | Unpublished notes: `pr92-vs-pr47.md` §2.4; `bench-incremental-2026-12-10.md`; `read-cost.md` |
 | S9 | github.com/chromium/chromium: `DEPS` and `docs/linux/build_instructions.md` on `main`, 2026-12-11 |
-| S10 | `/home/user/consolidation/read-cost.md` (graph structure, longest chain) |
+| S10 | Unpublished notes: `read-cost.md` (graph structure, longest chain) |
 | S11 | Search snippets: chromium-dev thread "Compilation Time is Too Long" (groups.google.com/a/chromium.org/g/chromium-dev/c/kwfR0vwXmKg); "The Success and Failure of Ninja" (neugierig.org) |
 | S12 | research.google/pubs/pub45424 (snippet) |
 | S13 | arxiv.org/abs/2102.09098 (snippet) |
