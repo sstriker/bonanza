@@ -154,6 +154,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	cacheLookupResultIndirectionMaximumAge time.Duration,
 	maximumHoistedDependenciesCount int,
 ) *RecursiveComputer[TReference, TMetadata] {
+	registerStatisticsMetrics() // MEASUREMENT ONLY
 	rc := &RecursiveComputer[TReference, TMetadata]{
 		base:                      base,
 		evaluationQueuePicker:     evaluationQueuePicker,
@@ -482,6 +483,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 			cacheLookupQueue:  rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
 		}
 		rc.keys[keyReference] = ks
+		countKeyCreated(keyTypeName) // MEASUREMENT ONLY
 		rc.enqueueForEvaluation(ks)
 	} else if ks.keyMessageFetcher == nil {
 		// Key for which an override was created, but the key
@@ -2296,7 +2298,18 @@ func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 	}
 
 	e := rc.newEnvironment(ctx, ks)
+	computeStart := time.Now()
 	value, err := rc.base.ComputeValue(ctx, key, e)
+	{
+		// MEASUREMENT ONLY (docs/query-measurements.md).
+		outcome := "ok"
+		if errors.Is(err, ErrMissingDependency) {
+			outcome = "missing_dependency"
+		} else if err != nil {
+			outcome = "failed"
+		}
+		countComputation(key.Message.GetType().String(), outcome, time.Since(computeStart))
+	}
 	if err != nil {
 		if errors.Is(err, ErrMissingDependency) {
 			missingDependencies, err := e.getMissingDependenciesOrError()
