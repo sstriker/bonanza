@@ -2,16 +2,19 @@ package evaluation_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
 	"sync"
 	"testing"
+	"time"
 
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	model_core "bonanza.build/pkg/model/core"
 	model_evaluation "bonanza.build/pkg/model/evaluation"
+	model_tag "bonanza.build/pkg/model/tag"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	"bonanza.build/pkg/storage/object"
 
@@ -160,21 +163,37 @@ func (h *cacheTestHarness) buildKeepGoing(
 	)
 	require.NoError(t, err)
 
-	var errProbe error
-	require.NoError(t, program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-		queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
-		errProbe = recursiveComputer.WaitForEvaluation(ctx, probeKeyState)
-		return nil
-	}))
-
-	recursiveComputer.GracefullyStopUploading()
-	for {
-		shouldContinue, err := recursiveComputer.ProcessNextUploadableKey(ctx)
-		require.NoError(t, err)
-		if !shouldContinue {
-			break
+	// Evaluate and upload concurrently, and wait for the probe to
+	// be settled, as the executor does. A timeout causes the build
+	// to fail, as opposed to hanging, if the probe never settles.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	errProbe := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+		for range 4 {
+			siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+				for {
+					if shouldContinue, err := recursiveComputer.ProcessNextUploadableKey(ctx); err != nil {
+						return err
+					} else if !shouldContinue {
+						return nil
+					}
+				}
+			})
 		}
-	}
+		return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
+			siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+				return recursiveComputer.WaitForSettled(ctx, probeKeyState)
+			})
+			dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+				<-ctx.Done()
+				recursiveComputer.GracefullyStopUploading()
+				return nil
+			})
+			return nil
+		})
+	})
+	require.NotErrorIs(t, errProbe, context.DeadlineExceeded, "probe was never settled")
 
 	return computer.rootValue, errProbe, computer.evaluations
 }
@@ -284,29 +303,33 @@ func TestRecursiveComputerKeepGoing(t *testing.T) {
 	})
 
 	t.Run("NoFailuresIdenticalStorage", func(t *testing.T) {
-		// Without any failures, builds with and without
-		// keep_going write the same objects and tags, and
-		// evaluate the same keys.
-		hWithout := newCacheTestHarness(t)
-		_, err, evaluationsWithout := hWithout.buildKeepGoing(ctx, t, functions, succeeding, keyRoot, false)
-		require.NoError(t, err)
-		hWith := newCacheTestHarness(t)
-		_, err, evaluationsWith := hWith.buildKeepGoing(ctx, t, functions, succeeding, keyRoot, true)
-		require.NoError(t, err)
-		require.Equal(t, evaluationsWithout, evaluationsWith)
-		require.True(t, maps.Equal(hWithout.storage.tags, hWith.storage.tags))
-		require.Equal(t, len(hWithout.storage.objects), len(hWith.storage.objects))
-		for reference := range hWithout.storage.objects {
-			require.Contains(t, hWith.storage.objects, reference)
-		}
+		for _, resultTagMode := range []model_tag.ResultTagMode{model_tag.ResultTagModeMutable, model_tag.ResultTagModeResult} {
+			// Without any failures, builds with and without
+			// keep_going write the same objects and tags, and
+			// evaluate the same keys.
+			hWithout := newCacheTestHarness(t)
+			hWithout.resultTagMode = resultTagMode
+			_, err, evaluationsWithout := hWithout.buildKeepGoing(ctx, t, functions, succeeding, keyRoot, false)
+			require.NoError(t, err)
+			hWith := newCacheTestHarness(t)
+			hWith.resultTagMode = resultTagMode
+			_, err, evaluationsWith := hWith.buildKeepGoing(ctx, t, functions, succeeding, keyRoot, true)
+			require.NoError(t, err)
+			require.Equal(t, evaluationsWithout, evaluationsWith)
+			require.True(t, maps.Equal(hWithout.storage.tags, hWith.storage.tags))
+			require.Equal(t, len(hWithout.storage.objects), len(hWith.storage.objects))
+			for reference := range hWithout.storage.objects {
+				require.Contains(t, hWith.storage.objects, reference)
+			}
 
-		// Entries are shared between both modes.
-		_, err, evaluations := hWithout.buildKeepGoing(ctx, t, functions, succeeding, keyRoot, true)
-		require.NoError(t, err)
-		require.Zero(t, evaluations[keyRoot])
-		_, err, evaluations = hWith.buildKeepGoing(ctx, t, functions, succeeding, keyRoot, false)
-		require.NoError(t, err)
-		require.Zero(t, evaluations[keyRoot])
+			// Entries are shared between both modes.
+			_, err, evaluations := hWithout.buildKeepGoing(ctx, t, functions, succeeding, keyRoot, true)
+			require.NoError(t, err)
+			require.Zero(t, evaluations[keyRoot])
+			_, err, evaluations = hWith.buildKeepGoing(ctx, t, functions, succeeding, keyRoot, false)
+			require.NoError(t, err)
+			require.Zero(t, evaluations[keyRoot])
+		}
 	})
 
 	t.Run("InfrastructureFailuresAreNotTolerated", func(t *testing.T) {
@@ -441,5 +464,45 @@ func TestRecursiveComputerKeepGoing(t *testing.T) {
 			},
 		}, nil, keyRoot, true)
 		require.NoError(t, err)
+	})
+	t.Run("ResultTags", func(t *testing.T) {
+		// If results are written to the cache such that the
+		// value written first is kept, keys are only settled
+		// once the cache confirmed their values. Tainted keys
+		// are never written, but must still be settled, so that
+		// requests for them complete.
+		h := newCacheTestHarness(t)
+		h.resultTagMode = model_tag.ResultTagModeResult
+		h.storage.interceptResultTag = func(keyHash [sha256.Size]byte, reference object.LocalReference, answer func(), done func(model_tag.ResultTagOutcome[object.LocalReference])) {
+			time.AfterFunc(10*time.Millisecond, answer)
+		}
+		for range 2 {
+			value, err, evaluations := h.buildKeepGoing(ctx, t, functions, failing, keyRoot, true)
+			require.NoError(t, err)
+			require.Equal(t, uint32(1004), value)
+			require.NotZero(t, evaluations[keyRoot])
+		}
+
+		// Results of keys without failures were stored.
+		_, err, evaluations := h.buildKeepGoing(ctx, t, functions, failing, keyRoot, true)
+		require.NoError(t, err)
+		require.Zero(t, evaluations[keySibling])
+	})
+
+	t.Run("AbortsAreNotTolerated", func(t *testing.T) {
+		// Evaluation is aborted if storage does not report which
+		// value it kept for a result. This is a failure of the
+		// evaluation as a whole, which is never tolerated, even
+		// though its status code is not one of the codes that
+		// are never tolerated.
+		h := newCacheTestHarness(t)
+		h.resultTagMode = model_tag.ResultTagModeResult
+		h.storage.interceptResultTag = func(keyHash [sha256.Size]byte, reference object.LocalReference, answer func(), done func(model_tag.ResultTagOutcome[object.LocalReference])) {
+			done(model_tag.ResultTagOutcome[object.LocalReference]{Complete: true})
+		}
+		_, err, _ := h.buildKeepGoing(ctx, t, functions, failing, keyRoot, true)
+		var abortedErr model_evaluation.AbortedError
+		require.ErrorAs(t, err, &abortedErr)
+		require.Equal(t, codes.FailedPrecondition, status.Code(abortedErr.Err))
 	})
 }

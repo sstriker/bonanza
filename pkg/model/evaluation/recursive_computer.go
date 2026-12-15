@@ -911,6 +911,12 @@ func isValueStoredOnEvaluation[TReference object.BasicReference, TMetadata model
 		return false
 	case *variableDependenciesComputedValueState[TReference, TMetadata]:
 		return vs.valueIsCached
+	case *taintedValueState[TReference, TMetadata]:
+		// Tainted values are never written to the cache. Like
+		// failures, they are settled once the keys whose values
+		// they consumed are settled, without writing any tags.
+		// Requests for tainted keys can thus complete.
+		return true
 	default:
 		return true
 	}
@@ -1119,6 +1125,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) abortLocked(err error) {
 	if rc.abortErr != nil {
 		return
 	}
+	// Aborts are failures of the evaluation as a whole, not of a
+	// key. They are never provided to evaluation functions, meaning
+	// that they cannot be tolerated with keep_going, whatever their
+	// status code. Aborts that are not caused by a specific key are
+	// returned to the client without any keys leading up to them.
 	rc.abortErr = err
 	rc.aborted.Store(true)
 	for _, ks := range rc.keys {
