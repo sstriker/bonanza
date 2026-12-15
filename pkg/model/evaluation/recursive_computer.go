@@ -154,6 +154,16 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// written (fanout-design-review.md, D6).
 	uncoveredDeepEntryReferences uint64
 	maximumDeepEntryHeight       int
+
+	// PROTOTYPE: decides which units of fan-out are evaluated by
+	// other builders (fanout-design.md §4). Units that are
+	// evaluated elsewhere are placed in waitingKeys. If no key can
+	// make progress while keys are waiting, the RecursiveComputer
+	// is stalled, and stalledWait is closed.
+	fanOutRouter FanOutRouter
+	waitingKeys  keyStateList[TReference, TMetadata]
+	stalled      bool
+	stalledWait  chan struct{}
 }
 
 // depthFirstAdmission is the default value of
@@ -234,6 +244,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	rc.evaluatedKeys.init()
 	rc.uploadingKeys.init()
 	rc.completedKeys.init()
+	rc.waitingKeys.init()
 	return rc
 }
 
@@ -247,7 +258,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 			break
 		}
 
-		if rc.evaluatableKeysCount == 0 && rc.evaluatingKeys.empty() && !rc.blockedKeys.empty() {
+		if rc.evaluatableKeysCount == 0 && rc.evaluatingKeys.empty() && rc.blockedKeys.empty() && !rc.waitingKeys.empty() {
+			// PROTOTYPE: no keys are blocked, but some are
+			// waiting to be evaluated by another builder.
+			rc.setStalledLocked()
+		} else if rc.evaluatableKeysCount == 0 && rc.evaluatingKeys.empty() && !rc.blockedKeys.empty() && !rc.stalled {
 			// If there are no keys queued for evaluation,
 			// we are currently evaluating none of them, but
 			// there are keys blocking others, it means we
@@ -281,11 +296,23 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 
 			if !disabledCacheLookupOnAKey {
 				ksCyclic := rc.blockedKeys.head.nextKey
-				for !ksCyclic.isBlockedCyclic(blockedOn, blockedCyclic) {
+				for ksCyclic != &rc.blockedKeys.head && !ksCyclic.isBlockedCyclic(blockedOn, blockedCyclic) {
 					ksCyclic = ksCyclic.nextKey
-					if ksCyclic == &rc.blockedKeys.head {
+				}
+				if ksCyclic == &rc.blockedKeys.head {
+					// PROTOTYPE: none of the blocked
+					// keys are part of a cycle. They
+					// are blocked on keys that are
+					// waiting to be evaluated by
+					// another builder.
+					if rc.waitingKeys.empty() {
 						panic("no cyclic blocked keys found")
 					}
+					rc.setStalledLocked()
+					if err := rceq.queuedKeysWait.Wait(ctx, &rc.lock); err != nil {
+						return false
+					}
+					continue
 				}
 
 				// isBlockedCyclic() also returns true for
@@ -391,7 +418,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 	ks.progress = nil
 	if oldValueState := ks.valueState; !oldValueState.isEvaluated() {
 		ks.valueState = newValueState
-		if len(missingDependencies) == 0 && !newValueState.isEvaluated() {
+		if _, ok := newValueState.(*waitingValueState[TReference, TMetadata]); ok {
+			// PROTOTYPE: the key is evaluated by another
+			// builder.
+			rc.waitingKeys.pushLast(ks)
+		} else if len(missingDependencies) == 0 && !newValueState.isEvaluated() {
 			// A cache lookup yielded a miss. Move the key
 			// to its regular queue to evaluate it.
 			rc.enqueueForEvaluation(ks)
@@ -626,7 +657,16 @@ func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReferenc
 // evaluated, any errors evaluating the key are returned.
 func (rc *RecursiveComputer[TReference, TMetadata]) WaitForEvaluation(ctx context.Context, ks *KeyState[TReference, TMetadata]) error {
 	rc.lock.Lock()
-	if !ks.valueState.isEvaluated() {
+	for !ks.valueState.isEvaluated() {
+		// PROTOTYPE: if evaluation depends on keys that are
+		// evaluated by other builders, the key cannot be
+		// evaluated at this time.
+		if rc.stalled {
+			rc.lock.Unlock()
+			return ErrStalled
+		}
+		stalledWait := rc.getStalledWaitLocked()
+
 		// Key has not finished evaluating. Wait for it to
 		// finish. As we only tend to wait on a very small
 		// number of keys, a channel is not created by default.
@@ -637,6 +677,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) WaitForEvaluation(ctx contex
 		rc.lock.Unlock()
 		select {
 		case <-evaluatedWait:
+		case <-stalledWait:
 		case <-ctx.Done():
 			return util.StatusFromContext(ctx)
 		}
@@ -721,6 +762,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) enqueueForEvaluation(ks *Key
 	} else {
 		rceq.queuedKeys.pushLast(ks)
 	}
+	rc.stalled = false
 	rc.evaluatableKeysCount++
 	rceq.queuedKeysWait.Broadcast()
 }
@@ -837,11 +879,24 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getKeysForSortedList(ctx con
 // of a KeyState. This should be invoked when creating a top-level list
 // of evaluation results, which can be returned to the client. This
 // function must be called with the RecursiveComputer's lock held.
-func gatherTopLevelKeyStates[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](out map[*KeyState[TReference, TMetadata]]struct{}, ks *KeyState[TReference, TMetadata]) {
-	if _, ok := out[ks]; !ok {
-		out[ks] = struct{}{}
-		for _, ksDep := range ks.valueState.getHoistedDependencies() {
-			gatherTopLevelKeyStates(out, ksDep)
+//
+// PROTOTYPE: if stopAtUnits is set, the walk stops at units of fan-out
+// that evaluated successfully. Their evaluations are included, but not
+// those of their dependencies, as the graphlets of units are stored in
+// the cache, and clients can obtain the evaluations below them from
+// there. Units that failed are expanded, so that the errors of their
+// dependencies are reported.
+func gatherTopLevelKeyStates[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](out, expanded map[*KeyState[TReference, TMetadata]]struct{}, ks *KeyState[TReference, TMetadata], stopAtUnits bool) {
+	out[ks] = struct{}{}
+	if _, ok := expanded[ks]; ok {
+		return
+	}
+	expanded[ks] = struct{}{}
+	for _, ksDep := range ks.valueState.getHoistedDependencies() {
+		if stopAtUnits && ksDep.isNeverNested() && ksDep.valueState.isEvaluated() && ksDep.valueState.getError() == nil {
+			out[ksDep] = struct{}{}
+		} else {
+			gatherTopLevelKeyStates(out, expanded, ksDep, stopAtUnits)
 		}
 	}
 }
@@ -852,12 +907,14 @@ func gatherTopLevelKeyStates[TReference object.BasicReference, TMetadata model_c
 func (rc *RecursiveComputer[TReference, TMetadata]) GetEvaluations(ctx context.Context, keyStates []*KeyState[TReference, TMetadata]) (model_core.PatchedMessage[[]evaluationsNode, TMetadata], error) {
 	rc.lock.RLock()
 	topLevelKeyStates := map[*KeyState[TReference, TMetadata]]struct{}{}
+	expandedKeyStates := map[*KeyState[TReference, TMetadata]]struct{}{}
+	stopAtUnits := rc.frontier != nil
 	for _, ks := range keyStates {
 		// Include requested keys even if their values are
 		// constant, as the caller needs to be able to obtain
 		// the values of all keys that it requested.
 		if ks.valueState.isEvaluated() {
-			gatherTopLevelKeyStates(topLevelKeyStates, ks)
+			gatherTopLevelKeyStates(topLevelKeyStates, expandedKeyStates, ks, stopAtUnits)
 		}
 	}
 	rc.lock.RUnlock()
@@ -1646,6 +1703,10 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	cacheLookupQueue *RecursiveComputerEvaluationQueue[TReference, TMetadata]
 	evaluatedWait    chan struct{}
 	valueState       valueState[TReference, TMetadata]
+	// PROTOTYPE: whether the key is evaluated by this
+	// RecursiveComputer, even if it is a unit of fan-out that the
+	// FanOutRouter would delegate.
+	evaluateLocally bool
 
 	// The object derived from the value, if requested. It is
 	// stored here instead of in valueState, as the value state is
