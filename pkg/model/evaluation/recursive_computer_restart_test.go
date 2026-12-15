@@ -102,6 +102,7 @@ func (h *cacheTestHarness) runBuild(
 	if h.valueClassifier != nil {
 		recursiveComputer.SetValueClassifier(h.valueClassifier)
 	}
+	recursiveComputer.SetFrontier(h.frontier)
 	for key, value := range overrides {
 		if err := recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)); err != nil {
 			return buildOutcome{err: err}

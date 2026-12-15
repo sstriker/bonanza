@@ -219,6 +219,7 @@ func TestExecutorActionCache(t *testing.T) {
 			binaryEncoderFactory,
 			clock.SystemClock,
 			analysisRegistry,
+			/* fanOutClient = */ nil,
 		)
 		_, _, resultCode, err := executor.Execute(ctx, action, time.Minute, make(chan *model_core.Decodable[object.LocalReference], 10))
 		require.NoError(t, err)

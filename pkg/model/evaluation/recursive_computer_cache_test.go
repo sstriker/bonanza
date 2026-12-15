@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"sync"
@@ -84,6 +85,17 @@ type cacheTestStorage struct {
 	// modes of the tags written through UpdateResultTag().
 	mutableWritesCount int
 	resultTagModes     []model_tag.ResultTagMode
+	// The number of tags that were resolved, and the number of
+	// those that were resolved successfully.
+	tagResolves int
+	// Tags that were resolved successfully, and the length of
+	// writes, at the last call to collectGarbage().
+	resolvedTags     map[[sha256.Size]byte]struct{}
+	garbageCollected int
+	// The decoding parameters with which objects were encoded by
+	// the keyed encoder, indexed by the SHA-256 hash of their
+	// encoded payload (see recordingKeyedEncoder).
+	keyedDecodingParameters map[[sha256.Size]byte][]byte
 }
 
 // hideTags removes all tags from storage, returning them. Objects are
@@ -194,13 +206,27 @@ func (s *cacheTestStorage) tagsReachObjectContaining(needle []byte) bool {
 
 func newCacheTestStorage() *cacheTestStorage {
 	return &cacheTestStorage{
-		objects:    map[object.LocalReference]*object.Contents{},
-		tags:       map[[sha256.Size]byte]object.LocalReference{},
-		resultTags: map[[sha256.Size]byte]bool{},
+		objects:                 map[object.LocalReference]*object.Contents{},
+		tags:                    map[[sha256.Size]byte]object.LocalReference{},
+		resultTags:              map[[sha256.Size]byte]bool{},
+		keyedDecodingParameters: map[[sha256.Size]byte][]byte{},
 
 		tagResolvesFoundByKey: map[[sha256.Size]byte]int{},
 		readFailures:          map[object.LocalReference]int{},
 	}
+}
+
+// clone returns a copy of the objects and tags in storage, so that
+// several builds can start from the same state.
+func (s *cacheTestStorage) clone() *cacheTestStorage {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	c := newCacheTestStorage()
+	maps.Copy(c.objects, s.objects)
+	maps.Copy(c.tags, s.tags)
+	maps.Copy(c.resultTags, s.resultTags)
+	maps.Copy(c.keyedDecodingParameters, s.keyedDecodingParameters)
+	return c
 }
 
 type cacheTestMetadata struct{}
@@ -238,6 +264,7 @@ func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.Loca
 
 func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]byte) (object.LocalReference, error) {
 	s.lock.Lock()
+	s.tagResolves++
 	if cacheControl := tag.CacheControlFromContext(ctx); cacheControl != nil && s.cachedTags != nil {
 		if cacheControl.Bypass {
 			delete(s.cachedTags, keyHash)
@@ -253,6 +280,10 @@ func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]
 		return object.LocalReference{}, status.Error(codes.NotFound, "Tag not found")
 	}
 	s.tagResolvesFound++
+	if s.resolvedTags == nil {
+		s.resolvedTags = map[[sha256.Size]byte]struct{}{}
+	}
+	s.resolvedTags[keyHash] = struct{}{}
 	s.tagResolvesFoundByKey[keyHash]++
 	afterResolveTag := s.afterResolveTag
 	s.lock.Unlock()
@@ -374,13 +405,15 @@ type cacheTestComputer struct {
 
 	lock        sync.Mutex
 	evaluations map[uint32]int
+	// The number of evaluations of each key that yielded a value.
+	completions map[uint32]int
 	rootValue   uint32
 }
 
 func (*cacheTestComputer) getValue(e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata], key uint32) (uint32, bool) {
 	value := e.GetValue(
 		model_core.NewSimplePatchedMessage[model_core.ReferenceMetadata](newTestKey(
-			&wrapperspb.UInt32Value{Value: key},
+			cacheTestKeyMessage(key),
 		)),
 		uint32ValueUnmarshaler,
 	)
@@ -404,7 +437,21 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 		), nil
 	}
 
-	n := decodeTestKey(key).(*wrapperspb.UInt32Value).Value
+	var n uint32
+	switch k := decodeTestKey(key).(type) {
+	case *wrapperspb.UInt32Value:
+		n = k.Value
+	case *wrapperspb.Int64Value:
+		n = uint32(k.Value)
+	case *wrapperspb.UInt64Value:
+		n = uint32(k.Value)
+	case *wrapperspb.Int32Value:
+		n = uint32(k.Value)
+	case *wrapperspb.DoubleValue:
+		n = uint32(k.Value)
+	default:
+		panic("unexpected key type")
+	}
 	c.lock.Lock()
 	c.evaluations[n]++
 	c.lock.Unlock()
@@ -415,6 +462,12 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 	if !ok {
 		return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, model_evaluation.ErrMissingDependency
 	}
+	c.lock.Lock()
+	if c.completions == nil {
+		c.completions = map[uint32]int{}
+	}
+	c.completions[n]++
+	c.lock.Unlock()
 	return protoValue(
 		&wrapperspb.UInt32Value{Value: v},
 	), nil
@@ -465,6 +518,11 @@ type cacheTestHarness struct {
 	// are nested into graphlets during the next build.
 	maximumHoistedDependenciesCount int
 
+	// If set, called by build() after the RecursiveComputer is
+	// created, before keys are evaluated.
+	started func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
+	// The frontier to use during the next build, if any.
+	frontier *model_evaluation.Frontier
 	// If set, called by build() after evaluation completes and
 	// before results are uploaded.
 	inspect func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
@@ -476,12 +534,34 @@ type cacheTestHarness struct {
 	// share evaluation cache entries.
 	chunkingParameters    chunking.Parameters
 	actionTagKeyReference object.LocalReference
+	// If set, called by build() after results are uploaded.
+	afterUpload func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
+	// If set, the name of the probe key of the next build, as
+	// opposed to one that is unique to every build.
+	probeName string
+	// If set, whether keys are queued last in, first out.
+	depthFirstAdmission *bool
+	// If set, the router that decides which units of fan-out are
+	// evaluated by other builders during the next build.
+	fanOutRouter model_evaluation.FanOutRouter
+	// The number of tag writes that takeUpdatedTags() returned.
+	takenWrites int
 }
 
 const cacheTestIndirectionMaximumAge = time.Hour
 
 func newCacheTestHarness(t *testing.T) *cacheTestHarness {
-	return newCacheTestHarnessWithEncoders(
+	return newCacheTestHarnessWithStorage(newCacheTestStorage())
+}
+
+func newCacheTestHarnessWithEncoders(cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder, cacheKeyedEncoder model_encoding.KeyedBinaryEncoder) *cacheTestHarness {
+	return newCacheTestHarnessWithEncodersAndStorage(cacheDeterministicEncoder, cacheKeyedEncoder, newCacheTestStorage())
+}
+
+// newCacheTestHarnessWithStorage creates a test harness like
+// newCacheTestHarness(), that uses existing storage.
+func newCacheTestHarnessWithStorage(storage *cacheTestStorage) *cacheTestHarness {
+	return newCacheTestHarnessWithEncodersAndStorage(
 		util.Must(model_encoding.NewEncryptingDeterministicBinaryEncoder(
 			bytes.Repeat([]byte{0x42}, 32),
 			nil,
@@ -490,11 +570,15 @@ func newCacheTestHarness(t *testing.T) *cacheTestHarness {
 			bytes.Repeat([]byte{0x43}, 32),
 			nil,
 		)),
+		storage,
 	)
 }
 
-func newCacheTestHarnessWithEncoders(cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder, cacheKeyedEncoder model_encoding.KeyedBinaryEncoder) *cacheTestHarness {
-	storage := newCacheTestStorage()
+func newCacheTestHarnessWithEncodersAndStorage(cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder, cacheKeyedEncoder model_encoding.KeyedBinaryEncoder, storage *cacheTestStorage) *cacheTestHarness {
+	cacheKeyedEncoder = recordingKeyedEncoder{
+		KeyedBinaryEncoder: cacheKeyedEncoder,
+		storage:            storage,
+	}
 	return &cacheTestHarness{
 		maximumHoistedDependenciesCount: math.MaxInt,
 		chunkingParameters:              testChunkingParameters,
@@ -539,11 +623,46 @@ func newCacheTestHarnessWithEncoders(cacheDeterministicEncoder model_encoding.De
 	}
 }
 
+// Key numbers from these bases upward are encoded as other message
+// types than google.protobuf.UInt32Value. This permits tests to declare
+// keys as being part of tiers of a frontier, which is done by key type.
+const (
+	// google.protobuf.Int64Value.
+	cacheTestFrontierKeyBase = 1 << 24
+	// google.protobuf.UInt64Value.
+	cacheTestDeepFrontierKeyBase = 2 << 24
+	// google.protobuf.Int32Value.
+	cacheTestTopKeyBase = 3 << 24
+	// google.protobuf.DoubleValue.
+	cacheTestSourceKeyBase = 4 << 24
+)
+
+// cacheTestFrontier is a frontier consisting of a single tier.
+var cacheTestFrontier = model_evaluation.NewFrontier([]model_evaluation.FrontierTier{{
+	Name:     "test",
+	KeyTypes: []string{"google.protobuf.Int64Value"},
+}})
+
+func cacheTestKeyMessage(n uint32) proto.Message {
+	switch {
+	case n >= cacheTestSourceKeyBase:
+		return &wrapperspb.DoubleValue{Value: float64(n)}
+	case n >= cacheTestTopKeyBase:
+		return &wrapperspb.Int32Value{Value: int32(n)}
+	case n >= cacheTestDeepFrontierKeyBase:
+		return &wrapperspb.UInt64Value{Value: uint64(n)}
+	case n >= cacheTestFrontierKeyBase:
+		return &wrapperspb.Int64Value{Value: int64(n)}
+	default:
+		return &wrapperspb.UInt32Value{Value: n}
+	}
+}
+
 func cacheTestKey(n uint32) model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference] {
 	return util.Must(
 		marshalTestTopLevelAny(
 			model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
-				&wrapperspb.UInt32Value{Value: n},
+				cacheTestKeyMessage(n),
 			),
 		),
 	)
@@ -569,11 +688,66 @@ func (h *cacheTestHarness) build(
 	overrides map[uint32]uint32,
 	root uint32,
 ) (uint32, map[uint32]int) {
+	b := h.startBuild(t, functions, overrides, root)
+	require.NoError(t, b.evaluate(ctx))
+	return b.finish(ctx, t)
+}
+
+// cacheTestBuild is a build that has been started by startBuild(),
+// whose keys can be evaluated and uploaded in separate steps.
+type cacheTestBuild struct {
+	harness           *cacheTestHarness
+	computer          *cacheTestComputer
+	queues            model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata]
+	recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]
+	probeKeyState     *model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]
+}
+
+// startBuild creates a RecursiveComputer for a build, without
+// evaluating any keys.
+func (h *cacheTestHarness) startBuild(
+	t *testing.T,
+	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
+	overrides map[uint32]uint32,
+	root uint32,
+) *cacheTestBuild {
 	computer := &cacheTestComputer{
 		functions:   functions,
 		root:        root,
 		evaluations: map[uint32]int{},
 	}
+	recursiveComputer, queues := h.newRecursiveComputer(t, computer, overrides)
+	if h.started != nil {
+		h.started(recursiveComputer)
+	}
+
+	h.builds++
+	probeKeyState, err := recursiveComputer.GetOrCreateKeyState(
+		util.Must(
+			marshalTestTopLevelAny(
+				model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
+					&wrapperspb.StringValue{Value: h.getProbeName()},
+				),
+			),
+		),
+	)
+	require.NoError(t, err)
+	return &cacheTestBuild{
+		harness:           h,
+		computer:          computer,
+		queues:            queues,
+		recursiveComputer: recursiveComputer,
+		probeKeyState:     probeKeyState,
+	}
+}
+
+// newRecursiveComputer creates a RecursiveComputer that uses the
+// harness' storage and settings, and has overrides installed.
+func (h *cacheTestHarness) newRecursiveComputer(
+	t *testing.T,
+	computer model_evaluation.Computer[object.LocalReference, model_core.ReferenceMetadata],
+	overrides map[uint32]uint32,
+) (*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata]) {
 	queues := h.queues
 	if queues == nil {
 		queues = model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](4).NewQueues()
@@ -599,28 +773,34 @@ func (h *cacheTestHarness) build(
 		h.maximumRestartedKeysRatio,
 		/* keepGoing = */ false,
 	)
+	recursiveComputer.SetFrontier(h.frontier)
+	if h.depthFirstAdmission != nil {
+		recursiveComputer.SetDepthFirstAdmission(*h.depthFirstAdmission)
+	}
+	if h.fanOutRouter != nil {
+		recursiveComputer.SetFanOutRouter(h.fanOutRouter)
+	}
 
 	for key, value := range overrides {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))
 	}
+	return recursiveComputer, queues
+}
 
-	h.builds++
-	probeKeyState, err := recursiveComputer.GetOrCreateKeyState(
-		util.Must(
-			marshalTestTopLevelAny(
-				model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
-					&wrapperspb.StringValue{Value: fmt.Sprintf("probe-%d", h.builds)},
-				),
-			),
-		),
-	)
-	require.NoError(t, err)
+// evaluate evaluates keys until the probe key has been evaluated, or
+// evaluation is stalled.
+func (b *cacheTestBuild) evaluate(ctx context.Context) error {
+	return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+		b.queues.ProcessAllEvaluatableKeys(dependenciesGroup, b.recursiveComputer)
+		return b.recursiveComputer.WaitForEvaluation(ctx, b.probeKeyState)
+	})
+}
 
-	require.NoError(t, program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-		queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
-		return recursiveComputer.WaitForEvaluation(ctx, probeKeyState)
-	}))
-
+// finish uploads the results of a build into the cache. It returns the
+// value of the root key, and the number of times each key was
+// evaluated.
+func (b *cacheTestBuild) finish(ctx context.Context, t *testing.T) (uint32, map[uint32]int) {
+	h, recursiveComputer := b.harness, b.recursiveComputer
 	if h.inspect != nil {
 		h.inspect(recursiveComputer)
 	}
@@ -634,7 +814,10 @@ func (h *cacheTestHarness) build(
 			break
 		}
 	}
-	return computer.rootValue, computer.evaluations
+	if h.afterUpload != nil {
+		h.afterUpload(recursiveComputer)
+	}
+	return b.computer.rootValue, b.computer.evaluations
 }
 
 func TestRecursiveComputerCache(t *testing.T) {
