@@ -886,6 +886,14 @@ const (
 //   - BONANZA_PROTO_FANOUT_ESCALATE_AFTER: in collapsed mode, escalate
 //     once the build has run for this duration while more keys are
 //     queued than are being evaluated (e.g., "30s"; default: never).
+//   - BONANZA_PROTO_FANOUT_SESSIONS: if true, builders keep the
+//     RecursiveComputer of a build across the task runs they execute
+//     for it (default: false).
+//   - BONANZA_PROTO_FANOUT_SESSION_HEAP_BUDGET: a builder drops its
+//     session at the end of a task run if the heap occupied by objects
+//     exceeds this number of bytes (default: never).
+//   - BONANZA_PROTO_FANOUT_SESSION_IDLE_TIMEOUT: a builder drops its
+//     session if no task runs in it for this duration (default: "1m").
 type FanOutConfiguration struct {
 	Mode             FanOutMode
 	Evaluators       int
@@ -893,12 +901,20 @@ type FanOutConfiguration struct {
 	HeapBudget       uint64
 	EscalateAfter    time.Duration
 	BuilderPublicKey *ecdh.PublicKey
+	// Whether builders keep the RecursiveComputer of a build
+	// across the task runs they execute for it (evaluation
+	// sessions, see fanout_session.go and executor_session.go),
+	// and the heap size and idle time after which a builder drops
+	// its session.
+	Sessions           bool
+	SessionHeapBudget  uint64
+	SessionIdleTimeout time.Duration
 }
 
 // GetFanOutConfigurationFromEnvironment obtains the settings of
 // fan-out from the environment.
 func GetFanOutConfigurationFromEnvironment() FanOutConfiguration {
-	configuration := FanOutConfiguration{Evaluators: 2, MaximumBatchSize: 64}
+	configuration := FanOutConfiguration{Evaluators: 2, MaximumBatchSize: 64, SessionIdleTimeout: time.Minute}
 	switch os.Getenv("BONANZA_PROTO_FANOUT") {
 	case "collapsed":
 		configuration.Mode = FanOutCollapsed
@@ -921,6 +937,15 @@ func GetFanOutConfigurationFromEnvironment() FanOutConfiguration {
 	}
 	if v, err := time.ParseDuration(os.Getenv("BONANZA_PROTO_FANOUT_ESCALATE_AFTER")); err == nil {
 		configuration.EscalateAfter = v
+	}
+	if v, err := strconv.ParseBool(os.Getenv("BONANZA_PROTO_FANOUT_SESSIONS")); err == nil {
+		configuration.Sessions = v
+	}
+	if v, err := strconv.ParseUint(os.Getenv("BONANZA_PROTO_FANOUT_SESSION_HEAP_BUDGET"), 10, 64); err == nil {
+		configuration.SessionHeapBudget = v
+	}
+	if v, err := time.ParseDuration(os.Getenv("BONANZA_PROTO_FANOUT_SESSION_IDLE_TIMEOUT")); err == nil && v > 0 {
+		configuration.SessionIdleTimeout = v
 	}
 	return configuration
 }

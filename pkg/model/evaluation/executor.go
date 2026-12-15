@@ -40,7 +40,6 @@ import (
 	tag_namespacemapping "bonanza.build/pkg/storage/tag/namespacemapping"
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
-	"github.com/buildbarn/bb-storage/pkg/eviction"
 	"github.com/buildbarn/bb-storage/pkg/program"
 	eviction_pb "github.com/buildbarn/bb-storage/pkg/proto/configuration/eviction"
 	"github.com/buildbarn/bb-storage/pkg/util"
@@ -81,6 +80,7 @@ type executor struct {
 	registry                               *reflection.Registry
 	fanOutConfiguration                    FanOutConfiguration
 	fanOutClient                           remoteexecution.Client[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]]
+	taskSessions                           executorTaskSessions
 }
 
 // NewExecutor creates a remote worker that is capable of executing
@@ -137,17 +137,24 @@ func (executor) CheckReadiness(ctx context.Context) error {
 var actionObjectType = util.Must(protorecord.NewKey(model_evaluation_pb.ActionView{}.Type()))
 
 func (e *executor) Execute(ctx context.Context, action *model_executewithstorage.NamespacedAction, executionTimeout time.Duration, executionEvents chan<- *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], time.Duration, remoteworker_pb.CurrentState_Completed_Result, error) {
+	// PROTOTYPE: tasks of a build may be executed in the
+	// evaluation session that the builder keeps for it.
+	if e.fanOutConfiguration.Mode != FanOutOff && e.fanOutConfiguration.Sessions {
+		if resultReference, resultCode, ok, err := e.executeInTaskSession(ctx, action); ok {
+			if err != nil {
+				return nil, 0, 0, err
+			}
+			return resultReference, 0, resultCode, nil
+		}
+	}
+
 	// Objects created during evaluation are buffered in memory,
 	// and written to storage in the background. If writing fails,
 	// evaluation is interrupted and the error is returned.
-	evictionSet, err := eviction.NewSetFromConfiguration[object.LocalReference](e.bufferedObjectsCacheReplacementPolicy)
+	objectPool, err := e.newObjectPool()
 	if err != nil {
-		return nil, 0, 0, util.StatusWrap(err, "Failed to create eviction set for buffered objects")
+		return nil, 0, 0, err
 	}
-	objectPool := buffered.NewObjectPool(
-		e.bufferedObjectsLimit,
-		eviction.NewMetricsSet(evictionSet, "BufferedObjectPool"),
-	)
 	var resultReference *model_core.Decodable[object.LocalReference]
 	var resultCode remoteworker_pb.CurrentState_Completed_Result
 	if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
@@ -521,6 +528,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 		// evaluates a task, which never waits for other tasks.
 		var coordinator *FanOutCoordinator[buffered.Reference, buffered.ReferenceMetadata]
 		var escalatingRouter *EscalatingFanOutRouter
+		var inProcessRunner *InProcessFanOutBatchRunner[buffered.Reference, buffered.ReferenceMetadata]
 		isFanOutTask := false
 		var fanOutTaskFailedKeys map[object.LocalReference]error
 		var neededKeys []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, buffered.Reference]
@@ -580,7 +588,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 						actionMessage,
 					)
 				} else {
-					runner = &InProcessFanOutBatchRunner[buffered.Reference, buffered.ReferenceMetadata]{
+					inProcessRunner = &InProcessFanOutBatchRunner[buffered.Reference, buffered.ReferenceMetadata]{
 						NewRecursiveComputer: newRecursiveComputer,
 						UploadConcurrency:    int(e.uploadConcurrency),
 						AfterUpload:          objectPool.FlushTags,
@@ -588,6 +596,13 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 							writeStoredResults(ctx, rc, "task")
 						},
 					}
+					if fanOutConfiguration.Sessions {
+						inProcessRunner.Sessions = fanOutConfiguration.Evaluators
+						inProcessRunner.OnSessionEnd = func(rc *RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata]) {
+							writeStoredResults(ctx, rc, "task-session")
+						}
+					}
+					runner = inProcessRunner
 				}
 				coordinator = NewFanOutCoordinator(
 					recursiveComputer,
@@ -763,6 +778,10 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				return nil
 			})
 		})
+
+		if inProcessRunner != nil {
+			inProcessRunner.Close()
+		}
 
 		// PROTOTYPE: record what was stored, and what the
 		// coordinator did, so that builds can be compared.

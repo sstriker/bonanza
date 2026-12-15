@@ -7,6 +7,7 @@ go_library(
         "computer.go",
         "environment.go",
         "executor.go",
+        "executor_session.go",
         "fanout.go",
         "fanout_coordinator.go",
         "fanout_remote.go",
