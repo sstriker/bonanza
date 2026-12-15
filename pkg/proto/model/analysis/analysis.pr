@@ -1504,6 +1504,30 @@ message FileRoot {
   }
 }
 
+// FileTransitiveLoads returns the .bzl files that a BUILD or .bzl file
+// loads, either directly or through other .bzl files. It is used by
+// the query functions loadfiles() and buildfiles(). The files are only
+// parsed, not evaluated.
+message FileTransitiveLoads {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining files loaded by {label}"
+    };
+    // The canonical label of the BUILD or .bzl file.
+    string label = 1;
+  }
+
+  message Value {
+    // If set, the file exists. If not, the other fields are empty.
+    bool exists = 1;
+
+    // Canonical labels of the .bzl files loaded by the file, either
+    // directly or indirectly, sorted in the order defined by
+    // label.CanonicalLabel.Compare().
+    repeated string transitive_loads = 2;
+  }
+}
+
 message FilesInPackage {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {

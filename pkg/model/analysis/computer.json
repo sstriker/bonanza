@@ -281,6 +281,16 @@
          ],
          "keyContainsReferences": true
       },
+      "FileTransitiveLoads": {
+         "dependsOn": [
+            "CanonicalRepoName",
+            "DirectoryAccessParameters",
+            "FileAccessParameters",
+            "FileTransitiveLoads",
+            "RootModule",
+            "SourceTree"
+         ]
+      },
       "FilesInPackage": {
          "dependsOn": [
             "DirectoryAccessParameters",
@@ -530,6 +540,7 @@
             "CompiledBzlFileGlobal",
             "FileAccessParameters",
             "FileCreationParameters",
+            "FileTransitiveLoads",
             "Package",
             "PackageDependencies",
             "PackageGroupContains",
