@@ -1511,16 +1511,22 @@ func TestQueryExpansion(t *testing.T) {
 		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
 		expectQueryExpansion(e, "@@main+//:a", newQueryExpansionValue("@@main+//:a")).AnyTimes()
 		expectQueryExpansion(e, "@@main+//...", newQueryExpansionValue("@@main+//:a", "@@main+//:x")).AnyTimes()
-		expectClosuresOfDirectDependencies(e, map[string][]string{
-			"@@main+//:a":  {"@@main+//:b"},
-			"@@main+//:b":  {"@@main+//:a", "@@main+//p:c"},
-			"@@main+//p:c": {"@@main+//:b", "@@main+//p:c"},
-			"@@main+//:x":  {"@@main+//p:c"},
+		requestedClosures, _ := expectClosuresOfDirectDependencies(e, map[string][]string{
+			"@@main+//:a":    {"@@main+//:b"},
+			"@@main+//:b":    {"@@main+//:a", "@@main+//p:c", "@@main+//:leaf"},
+			"@@main+//p:c":   {"@@main+//:b", "@@main+//p:c"},
+			"@@main+//:x":    {"@@main+//p:c"},
+			"@@main+//:leaf": nil,
 		})
 
 		labels, err := computeQueryExpansion(e, "deps(@@main+//:a)")
 		require.NoError(t, err)
-		require.Equal(t, []string{"@@main+//:a", "@@main+//:b", "@@main+//p:c"}, labels)
+		require.Equal(t, []string{"@@main+//:a", "@@main+//:b", "@@main+//:leaf", "@@main+//p:c"}, labels)
+
+		// Closures of targets without dependencies are not
+		// requested, even if they are reached by following the
+		// direct dependencies of a target on a cycle.
+		require.Equal(t, map[string]int{"@@main+//:a": 1, "@@main+//:b": 1, "@@main+//p:c": 1}, requestedClosures)
 
 		labels, err = computeQueryExpansion(e, "rdeps(@@main+//..., @@main+//:a)")
 		require.NoError(t, err)
