@@ -76,6 +76,9 @@ func (h *cacheTestHarness) buildConcurrently(
 		h.resultTagMode,
 		h.maximumRestartedKeysRatio,
 	)
+	if h.valueClassifier != nil {
+		recursiveComputer.SetValueClassifier(h.valueClassifier)
+	}
 	for key, value := range overrides {
 		if err := recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)); err != nil {
 			return 0, nil, 0, err
@@ -128,6 +131,7 @@ func (h *cacheTestHarness) buildConcurrently(
 	}
 	restartedKeysCount := protorecord.ToView(model_core.BuildPatched(progress).Message).GetRestartedKeysCount()
 	h.lastCacheConflicts = recursiveComputer.GetCacheConflicts()
+	h.lastFlakes = recursiveComputer.GetFlakes()
 
 	computer.lock.Lock()
 	defer computer.lock.Unlock()
