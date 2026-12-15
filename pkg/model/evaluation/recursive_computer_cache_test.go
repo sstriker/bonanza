@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"fmt"
 	"math"
 	"slices"
 	"sync"
@@ -61,6 +60,18 @@ type cacheTestStorage struct {
 	// modes of the tags written through UpdateResultTag().
 	mutableWritesCount int
 	resultTagModes     []model_tag.ResultTagMode
+	// The number of tags that were resolved, and the number of
+	// those that were resolved successfully.
+	tagResolves      int
+	tagResolvesFound int
+	// Tags that were resolved successfully, and the length of
+	// writes, at the last call to collectGarbage().
+	resolvedTags     map[[sha256.Size]byte]struct{}
+	garbageCollected int
+	// The decoding parameters with which objects were encoded by
+	// the keyed encoder, indexed by the SHA-256 hash of their
+	// encoded payload (see recordingKeyedEncoder).
+	keyedDecodingParameters map[[sha256.Size]byte][]byte
 }
 
 // hideTags removes all tags from storage, returning them. Objects are
@@ -171,9 +182,10 @@ func (s *cacheTestStorage) tagsReachObjectContaining(needle []byte) bool {
 
 func newCacheTestStorage() *cacheTestStorage {
 	return &cacheTestStorage{
-		objects:    map[object.LocalReference]*object.Contents{},
-		tags:       map[[sha256.Size]byte]object.LocalReference{},
-		resultTags: map[[sha256.Size]byte]bool{},
+		objects:                 map[object.LocalReference]*object.Contents{},
+		tags:                    map[[sha256.Size]byte]object.LocalReference{},
+		resultTags:              map[[sha256.Size]byte]bool{},
+		keyedDecodingParameters: map[[sha256.Size]byte][]byte{},
 	}
 }
 
@@ -209,10 +221,16 @@ func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.Loca
 func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]byte) (object.LocalReference, error) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
+	s.tagResolves++
 	reference, ok := s.tags[keyHash]
 	if !ok {
 		return object.LocalReference{}, status.Error(codes.NotFound, "Tag not found")
 	}
+	s.tagResolvesFound++
+	if s.resolvedTags == nil {
+		s.resolvedTags = map[[sha256.Size]byte]struct{}{}
+	}
+	s.resolvedTags[keyHash] = struct{}{}
 	return reference, nil
 }
 
@@ -405,6 +423,11 @@ type cacheTestHarness struct {
 	// If set, called by build() after evaluation completes and
 	// before results are uploaded.
 	inspect func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
+	// If set, called by build() after results are uploaded.
+	afterUpload func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
+	// If set, the name of the probe key of the next build, as
+	// opposed to one that is unique to every build.
+	probeName string
 }
 
 const cacheTestIndirectionMaximumAge = time.Hour
@@ -424,6 +447,10 @@ func newCacheTestHarness(t *testing.T) *cacheTestHarness {
 
 func newCacheTestHarnessWithEncoders(cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder, cacheKeyedEncoder model_encoding.KeyedBinaryEncoder) *cacheTestHarness {
 	storage := newCacheTestStorage()
+	cacheKeyedEncoder = recordingKeyedEncoder{
+		KeyedBinaryEncoder: cacheKeyedEncoder,
+		storage:            storage,
+	}
 	return &cacheTestHarness{
 		maximumHoistedDependenciesCount: math.MaxInt,
 		maximumRestartedKeysRatio:       1,
@@ -574,7 +601,7 @@ func (h *cacheTestHarness) build(
 		util.Must(
 			marshalTestTopLevelAny(
 				model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
-					&wrapperspb.StringValue{Value: fmt.Sprintf("probe-%d", h.builds)},
+					&wrapperspb.StringValue{Value: h.getProbeName()},
 				),
 			),
 		),
@@ -597,6 +624,9 @@ func (h *cacheTestHarness) build(
 		if !shouldContinue {
 			break
 		}
+	}
+	if h.afterUpload != nil {
+		h.afterUpload(recursiveComputer)
 	}
 	return computer.rootValue, computer.evaluations
 }

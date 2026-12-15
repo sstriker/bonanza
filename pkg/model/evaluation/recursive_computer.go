@@ -158,6 +158,20 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	evaluatedKeysWait   bonanza_sync.ConditionVariable
 	uploadingKeys       keyStateList[TReference, TMetadata]
 	completedKeys       keyStateList[TReference, TMetadata]
+	// PROTOTYPE: broadcast when a key completes uploading, or is
+	// invalidated, so that deep entries of parents can be written
+	// once the deep entries of the units below them are known.
+	completedKeysWait bonanza_sync.ConditionVariable
+
+	// PROTOTYPE: keys for which overrides are present. These form
+	// the cut of deep entries for the empty stop set.
+	overriddenKeys map[*KeyState[TReference, TMetadata]]struct{}
+	// PROTOTYPE: the number of deep entries of units that deep
+	// entries written by this RecursiveComputer do not refer to, as
+	// they are too tall, and the largest height of a deep entry
+	// written (fanout-design-review.md, D6).
+	uncoveredDeepEntryReferences uint64
+	maximumDeepEntryHeight       int
 
 	// The number of keys that were invalidated, because another
 	// build stored a different value for a key that they consumed.
@@ -367,7 +381,8 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 			MinimumSizeBytes: chunkingParameters.GetMinimumSizeBytes(),
 		},
 
-		keys: map[object.LocalReference]*KeyState[TReference, TMetadata]{},
+		keys:           map[object.LocalReference]*KeyState[TReference, TMetadata]{},
+		overriddenKeys: map[*KeyState[TReference, TMetadata]]struct{}{},
 	}
 	rc.blockedKeys.init()
 	rc.evaluatingKeys.init()
@@ -652,6 +667,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextUploadableKey(ctx
 	rc.lock.Unlock()
 
 	newValueState, err := valueState.upload(uploadContext, rc, ks)
+	if err == nil {
+		// PROTOTYPE: store deep entries of the key. Their tags
+		// lead to the graphlet of the key, so they are held
+		// with its other tags of the graphlet phase.
+		err = rc.uploadDeepEntries(uploadContext, ks, newValueState)
+	}
 
 	rc.lock.Lock()
 	if ks.generation.Load() != generation {
@@ -667,6 +688,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextUploadableKey(ctx
 	ks.valueState = newValueState
 	rc.uploadingKeys.remove(ks)
 	rc.completedKeys.pushLast(ks)
+	rc.completedKeysWait.Broadcast()
 	rc.lock.Unlock()
 	if us == nil {
 		return true, nil
@@ -1094,6 +1116,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) invalidateKeyStateLocked(ks 
 	ks.unsettled.Store(nil)
 	ks.valueState = initialValueState[TReference, TMetadata]{}
 	ks.object.Store(nil)
+	// PROTOTYPE: deep entries that were recorded belong to the
+	// invalidated generation. Wake up walks of parents, which
+	// find that the key is no longer evaluated.
+	ks.deep = nil
+	rc.completedKeysWait.Broadcast()
 	rc.enqueueForEvaluation(ks)
 
 	for _, consumer := range consumers {
@@ -1132,6 +1159,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) abortLocked(err error) {
 		}
 	}
 	rc.evaluatedKeysWait.Broadcast()
+	rc.completedKeysWait.Broadcast()
 	rc.heldKeysLock.Lock()
 	rc.heldKeysWait.Broadcast()
 	rc.heldKeysLock.Unlock()
@@ -1376,7 +1404,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 		ks = &KeyState[TReference, TMetadata]{
 			keyReference:      keyReference,
 			keyMessageFetcher: keyMessageFetcher,
-			frontierKeyState: frontierKeyState{
+			frontierKeyState: frontierKeyState[TReference, TMetadata]{
 				tier: rc.frontier.getTier(keyTypeName),
 			},
 			valueState:       initialValueState[TReference, TMetadata]{},
@@ -1465,7 +1493,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReferenc
 	if _, ok := rc.keys[keyReference]; !ok {
 		ks := &KeyState[TReference, TMetadata]{
 			keyReference: keyReference,
-			frontierKeyState: frontierKeyState{
+			frontierKeyState: frontierKeyState[TReference, TMetadata]{
 				tier: -1,
 			},
 			valueState: &overriddenValueState[TReference, TMetadata]{
@@ -1477,6 +1505,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReferenc
 		// values stored in the cache.
 		ks.settled.Store(true)
 		rc.keys[keyReference] = ks
+		rc.overriddenKeys[ks] = struct{}{}
 	}
 	rc.lock.Unlock()
 	return nil
@@ -2793,7 +2822,7 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// before any code that reads it can obtain the KeyState.
 	keyMessageFetcher messageFetcher[TReference, TMetadata]
 	// PROTOTYPE: properties of the key that pertain to the frontier.
-	frontierKeyState
+	frontierKeyState[TReference, TMetadata]
 
 	// Pointers to siblings in the keyStateList, and the list
 	// itself.
@@ -3380,7 +3409,18 @@ type initialValueState[TReference object.BasicReference, TMetadata model_core.Re
 	unevaluatedValueState[TReference, TMetadata]
 }
 
-func (initialValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
+func (vs initialValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
+	// PROTOTYPE: keys having deep entries first attempt to obtain
+	// a hit on those, coarse to fine.
+	if len(rc.getDeepStopSets(ks)) > 0 {
+		return (&deepLookingUpValueState[TReference, TMetadata]{}).evaluate(ctx, rc, ks)
+	}
+	return vs.evaluateInitialLookup(ctx, rc, ks)
+}
+
+// evaluateInitialLookup resolves the initial lookup result of a key,
+// and continues with a lookup of the key's graphlet or value.
+func (initialValueState[TReference, TMetadata]) evaluateInitialLookup(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
 	rootTagKeyHash, err := rc.getCacheLookupTagKeyHash(ks, nil)
 	if err != nil {
 		return &earlyFailedValueState[TReference, TMetadata]{
@@ -4303,6 +4343,11 @@ type variableDependenciesUploadedValueState[TReference object.BasicReference, TM
 	hitGraphletLookupResultReference model_core.Decodable[TReference]
 	hoistedVariableDependencies      []*KeyState[TReference, TMetadata]
 	settledVariableDependencies      []*KeyState[TReference, TMetadata]
+	// PROTOTYPE: if the value was obtained through a hit on a deep
+	// entry, the stop set of that entry. The hoisted dependencies
+	// are then the keys in the cut, as opposed to the dependencies
+	// under which the graphlet was stored.
+	deepStopSet *StopSet
 }
 
 func (vs *variableDependenciesUploadedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], error) {
