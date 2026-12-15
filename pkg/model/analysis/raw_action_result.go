@@ -99,14 +99,20 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 	if resultReference == nil {
 		return PatchedRawActionResultValue[TMetadata]{}, errors.New("worker did not return a result")
 	}
+	result, err := actionEncoders.Readers.CommandResult.ReadObject(ctx, *resultReference)
+	if err != nil {
+		return PatchedRawActionResultValue[TMetadata]{}, fmt.Errorf("failed to read completion event: %w", err)
+	}
 
 	return model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_analysis_pb.RawActionResult_ValueBuilder {
-		return (&model_analysis_pb.RawActionResult_ValueBuilder{}).SetResultReference(patcher.AddDecodableReference(
-			model_core.CopyDecodable(
-				*resultReference,
-				model_core.CaptureExistingObject(e, resultReference.Value),
-			),
-		).Build())
+		return (&model_analysis_pb.RawActionResult_ValueBuilder{}).
+			SetResultReference(patcher.AddDecodableReference(
+				model_core.CopyDecodable(
+					*resultReference,
+					model_core.CaptureExistingObject(e, resultReference.Value),
+				),
+			).Build()).
+			SetExitCode(result.Message.GetExitCode())
 	}), nil
 }
 

@@ -21801,6 +21801,15 @@ func (RawActionResult_ValueView) validate(r protorecord.Region, maximumDepth, li
 			if err := protorecord.ValidateMessageField[core.DecodableReferenceView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.RawActionResult.Value", "result_reference", err)
 			}
+		case 3:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateInt(value, 64)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedInt(value, 64)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RawActionResult.Value", "exit_code", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -21815,6 +21824,12 @@ func (RawActionResult_ValueView) validate(r protorecord.Region, maximumDepth, li
 // GetResultReference returns the value of field result_reference.
 func (v RawActionResult_ValueView) GetResultReference() core.DecodableReferenceView {
 	return core.DecodableReferenceView{Message: protorecord.GetRecordMessage(v.Message, 2)}
+}
+
+// GetExitCode returns the value of field exit_code.
+func (v RawActionResult_ValueView) GetExitCode() int64 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 3)
+	return int64(protorecord.DecodeInt(payload))
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -21833,7 +21848,7 @@ func (v RawActionResult_ValueView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v RawActionResult_ValueView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x8, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x18, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()

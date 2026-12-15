@@ -2420,6 +2420,14 @@ message RawActionResult {
   message Value {
     bonanza.model.core.DecodableReference result_reference = 2
         [(bonanza.model.core.object_type) = .bonanza.model.command.Result];
+
+    // The exit code of the action, copied from the result. It is
+    // stored in the value, so that whether the action succeeded can
+    // be determined without reading the result. This is used to
+    // prefer successes over failures stored in the evaluation cache
+    // by other builds, as builds that execute the same action race
+    // for the cache entry of this key.
+    int64 exit_code = 3;
   }
 }
 
