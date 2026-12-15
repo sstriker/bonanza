@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
@@ -14,6 +15,8 @@ import (
 	model_parser "bonanza.build/pkg/model/parser"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
+	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
+	"bonanza.build/pkg/storage/object"
 
 	"golang.org/x/sync/errgroup"
 )
@@ -78,6 +81,117 @@ func hasQueryDirectDependencies[TReference any](ctx context.Context, analysisRea
 		(includeImplicitDeps && targetDependencies.Message.GetImplicitDependencies().Len() > 0), nil
 }
 
+// targetClosureEdgesEnvironment contains the functions that
+// getTargetClosureEdges() needs to obtain the nodes of targets.
+type targetClosureEdgesEnvironment[TReference any, TMetadata model_core.ReferenceMetadata] interface {
+	model_core.ExistingObjectCapturer[TReference, TMetadata]
+	PackageDependenciesValueGetter[TReference]
+	TargetClosureValueGetter[TReference]
+}
+
+// getTargetClosureEdges returns the edges of a node to a list of
+// targets. The tables of the packages of all targets are requested to
+// determine which of them have dependencies. Then the closures of
+// those are requested. All requests are made before returning
+// ErrMissingDependency.
+//
+// Targets whose dependencies cannot be obtained are cut, so that the
+// error is only reported if the closure of the target is actually
+// needed.
+func getTargetClosureEdges[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ctx context.Context, e targetClosureEdgesEnvironment[TReference, TMetadata], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, includeImplicitDeps bool) ([]model_core.PatchedMessage[targetClosureEdgeNode, TMetadata], error) {
+	packageDependencies := map[label.CanonicalPackage]model_core.Message[model_analysis_pb.PackageDependencies_ValueView, TReference]{}
+	missingDependencies := false
+	for _, l := range labels {
+		canonicalPackage := l.GetCanonicalPackage()
+		if _, ok := packageDependencies[canonicalPackage]; ok {
+			continue
+		}
+		value := e.GetPackageDependenciesValue((&model_analysis_pb.PackageDependencies_KeyBuilder{}).
+			SetPackage(canonicalPackage.String()))
+		if !value.IsSet() {
+			missingDependencies = true
+		}
+		packageDependencies[canonicalPackage] = value
+	}
+	if missingDependencies {
+		return nil, evaluation.ErrMissingDependency
+	}
+
+	edges := make([]model_core.PatchedMessage[targetClosureEdgeNode, TMetadata], 0, len(labels))
+	for _, l := range labels {
+		edge := (&model_analysis_pb.TargetClosureEdgeBuilder{}).SetLabel(l.String())
+		patcher := model_core.NewReferencePatcher[TMetadata]()
+		if hasDependencies, err := hasQueryDirectDependencies(ctx, analysisReaders, packageDependencies[l.GetCanonicalPackage()], l, includeImplicitDeps); err != nil {
+			edge.SetCut((&wellknown.EmptyBuilder{}).Build())
+		} else if !hasDependencies {
+			edge.SetLeaf((&wellknown.EmptyBuilder{}).Build())
+		} else if closure := e.GetTargetClosureValue(newTargetClosureKey(l, includeImplicitDeps)); !closure.IsSet() {
+			missingDependencies = true
+			continue
+		} else if !closure.Message.GetNodeReference().IsSet() {
+			edge.SetLeaf((&wellknown.EmptyBuilder{}).Build())
+		} else {
+			closureNode := model_core.Nested(closure, closure.Message.GetNodeReference())
+			reference, err := model_core.FlattenDecodableReference(closureNode)
+			if err != nil {
+				return nil, fmt.Errorf("invalid node reference of target %#v: %w", l.String(), err)
+			}
+			if reference.Value.GetHeight() > maximumTargetClosureNodeHeight {
+				edge.SetCut((&wellknown.EmptyBuilder{}).Build())
+			} else {
+				edge.SetNodeReference(model_core.Patch(e, closureNode).Merge(patcher))
+			}
+		}
+		edges = append(edges, model_core.NewPatchedMessage(
+			btree.NewLeaf[model_analysis_pb.TargetClosureEdgeView, wellknown.EmptyView](edge.Build(), struct{}{}),
+			patcher,
+		))
+	}
+	if missingDependencies {
+		for _, edge := range edges {
+			edge.Discard()
+		}
+		return nil, evaluation.ErrMissingDependency
+	}
+	return edges, nil
+}
+
+// newTargetClosureNode creates an object of type TargetClosureNode
+// containing a list of edges, and returns a reference to it.
+func (c *baseComputer[TReference, TMetadata]) newTargetClosureNode(ctx context.Context, e model_core.CreatedObjectCapturer[TMetadata], analysisEncoders *Encoders[TReference], edges []model_core.PatchedMessage[targetClosureEdgeNode, TMetadata]) (model_core.PatchedMessage[protorecord.Built[model_core_pb.DecodableReferenceView], TMetadata], error) {
+	treeBuilder := c.newTargetClosureEdgeTreeBuilder(ctx, analysisEncoders, e)
+	defer treeBuilder.Discard()
+	for i, edge := range edges {
+		if err := treeBuilder.PushChild(edge); err != nil {
+			for _, remaining := range edges[i+1:] {
+				remaining.Discard()
+			}
+			return model_core.PatchedMessage[protorecord.Built[model_core_pb.DecodableReferenceView], TMetadata]{}, err
+		}
+	}
+	list, err := treeBuilder.FinalizeList()
+	if err != nil {
+		return model_core.PatchedMessage[protorecord.Built[model_core_pb.DecodableReferenceView], TMetadata]{}, err
+	}
+	createdNode, err := model_core.MarshalAndEncodeDeterministic(
+		model_core.NewPatchedMessage(
+			(&model_analysis_pb.TargetClosureNodeBuilder{}).SetEdges(btree.BuildAll(list.Message)),
+			list.Patcher,
+		),
+		c.referenceFormat,
+		analysisEncoders.Encoder,
+	)
+	if err != nil {
+		return model_core.PatchedMessage[protorecord.Built[model_core_pb.DecodableReferenceView], TMetadata]{}, err
+	}
+	patcher := model_core.NewReferencePatcher[TMetadata]()
+	nodeReference, err := patcher.CaptureAndAddDecodableReference(ctx, createdNode, e)
+	if err != nil {
+		return model_core.PatchedMessage[protorecord.Built[model_core_pb.DecodableReferenceView], TMetadata]{}, err
+	}
+	return model_core.NewPatchedMessage(nodeReference.Build(), patcher), nil
+}
+
 func (c *baseComputer[TReference, TMetadata]) ComputeTargetClosureValue(ctx context.Context, key model_analysis_pb.TargetClosure_KeyView, e TargetClosureEnvironment[TReference, TMetadata]) (PatchedTargetClosureValue[TMetadata], error) {
 	analysisEncoders, gotAnalysisEncoders := getAnalysisEncoders(e)
 	targetLabel, err := label.NewCanonicalLabel(key.GetLabel())
@@ -98,136 +212,127 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetClosureValue(ctx cont
 	if len(dependencies) == 0 {
 		return model_core.NewSimplePatchedMessage[TMetadata](&model_analysis_pb.TargetClosure_ValueBuilder{}), nil
 	}
-	dependencies = sortedUniqueLabels(dependencies)
 
-	// Request the tables of the packages of all dependencies, to
-	// determine which of them have dependencies of their own.
-	packageDependencies := map[label.CanonicalPackage]model_core.Message[model_analysis_pb.PackageDependencies_ValueView, TReference]{}
-	missingDependencies := false
-	for _, dependency := range dependencies {
-		canonicalPackage := dependency.GetCanonicalPackage()
-		if _, ok := packageDependencies[canonicalPackage]; ok {
-			continue
-		}
-		value := e.GetPackageDependenciesValue((&model_analysis_pb.PackageDependencies_KeyBuilder{}).
-			SetPackage(canonicalPackage.String()))
-		if !value.IsSet() {
-			missingDependencies = true
-		}
-		packageDependencies[canonicalPackage] = value
-	}
-	if missingDependencies {
-		return PatchedTargetClosureValue[TMetadata]{}, evaluation.ErrMissingDependency
-	}
-
-	// Request the closures of dependencies that have dependencies.
-	// Dependencies whose dependencies cannot be obtained are cut,
-	// so that the error is only reported if the closure of the
-	// dependency is actually needed.
-	type child struct {
-		label       label.CanonicalLabel
-		isLeaf      bool
-		isCut       bool
-		closureNode model_core.Message[model_core_pb.DecodableReferenceView, TReference]
-	}
-	children := make([]child, 0, len(dependencies))
-	for _, dependency := range dependencies {
-		hasDependencies, err := hasQueryDirectDependencies(ctx, analysisReaders, packageDependencies[dependency.GetCanonicalPackage()], dependency, includeImplicitDeps)
-		if err != nil {
-			children = append(children, child{label: dependency, isCut: true})
-			continue
-		}
-		if !hasDependencies {
-			children = append(children, child{label: dependency, isLeaf: true})
-			continue
-		}
-		closure := e.GetTargetClosureValue(newTargetClosureKey(dependency, includeImplicitDeps))
-		if !closure.IsSet() {
-			missingDependencies = true
-			continue
-		}
-		children = append(children, child{
-			label:       dependency,
-			isLeaf:      !closure.Message.GetNodeReference().IsSet(),
-			closureNode: model_core.Nested(closure, closure.Message.GetNodeReference()),
-		})
-	}
-	if missingDependencies {
-		return PatchedTargetClosureValue[TMetadata]{}, evaluation.ErrMissingDependency
-	}
-
-	treeBuilder := c.newTargetClosureEdgeTreeBuilder(ctx, analysisEncoders, e)
-	defer treeBuilder.Discard()
-	for _, child := range children {
-		edge := (&model_analysis_pb.TargetClosureEdgeBuilder{}).SetLabel(child.label.String())
-		patcher := model_core.NewReferencePatcher[TMetadata]()
-		switch {
-		case child.isLeaf:
-			edge.SetLeaf((&wellknown.EmptyBuilder{}).Build())
-		case child.isCut:
-			edge.SetCut((&wellknown.EmptyBuilder{}).Build())
-		default:
-			reference, err := model_core.FlattenDecodableReference(child.closureNode)
-			if err != nil {
-				return PatchedTargetClosureValue[TMetadata]{}, fmt.Errorf("invalid node reference of target %#v: %w", child.label.String(), err)
-			}
-			if reference.Value.GetHeight() > maximumTargetClosureNodeHeight {
-				edge.SetCut((&wellknown.EmptyBuilder{}).Build())
-			} else {
-				edge.SetNodeReference(model_core.Patch(e, child.closureNode).Merge(patcher))
-			}
-		}
-		if err := treeBuilder.PushChild(
-			model_core.NewPatchedMessage(
-				btree.NewLeaf[model_analysis_pb.TargetClosureEdgeView, wellknown.EmptyView](edge.Build(), struct{}{}),
-				patcher,
-			),
-		); err != nil {
-			return PatchedTargetClosureValue[TMetadata]{}, err
-		}
-	}
-	edges, err := treeBuilder.FinalizeList()
+	edges, err := getTargetClosureEdges(ctx, e, analysisReaders, sortedUniqueLabels(dependencies), includeImplicitDeps)
 	if err != nil {
 		return PatchedTargetClosureValue[TMetadata]{}, err
 	}
-
-	createdNode, err := model_core.MarshalAndEncodeDeterministic(
-		model_core.NewPatchedMessage(
-			(&model_analysis_pb.TargetClosureNodeBuilder{}).SetEdges(btree.BuildAll(edges.Message)),
-			edges.Patcher,
-		),
-		c.referenceFormat,
-		analysisEncoders.Encoder,
-	)
-	if err != nil {
-		return PatchedTargetClosureValue[TMetadata]{}, err
-	}
-	patcher := model_core.NewReferencePatcher[TMetadata]()
-	nodeReference, err := patcher.CaptureAndAddDecodableReference(ctx, createdNode, e)
+	nodeReference, err := c.newTargetClosureNode(ctx, e, analysisEncoders, edges)
 	if err != nil {
 		return PatchedTargetClosureValue[TMetadata]{}, err
 	}
 	return model_core.NewPatchedMessage(
-		(&model_analysis_pb.TargetClosure_ValueBuilder{}).SetNodeReference(nodeReference.Build()),
-		patcher,
+		(&model_analysis_pb.TargetClosure_ValueBuilder{}).SetNodeReference(nodeReference.Message),
+		nodeReference.Patcher,
+	), nil
+}
+
+// newTargetSetClosureKey returns the TargetSetClosure key of an object
+// containing labels of targets.
+func newTargetSetClosureKey[TMetadata model_core.ReferenceMetadata](targetLabelsReference model_core.PatchedMessage[protorecord.Built[model_core_pb.DecodableReferenceView], TMetadata], includeImplicitDeps bool) model_core.PatchedMessage[*model_analysis_pb.TargetSetClosure_KeyBuilder, TMetadata] {
+	return model_core.NewPatchedMessage(
+		(&model_analysis_pb.TargetSetClosure_KeyBuilder{}).
+			SetTargetLabelsReference(targetLabelsReference.Message).
+			SetIncludeImplicitDeps(includeImplicitDeps),
+		targetLabelsReference.Patcher,
+	)
+}
+
+func (c *baseComputer[TReference, TMetadata]) ComputeTargetSetClosureValue(ctx context.Context, key model_core.Message[model_analysis_pb.TargetSetClosure_KeyView, TReference], e TargetSetClosureEnvironment[TReference, TMetadata]) (PatchedTargetSetClosureValue[TMetadata], error) {
+	analysisEncoders, gotAnalysisEncoders := getAnalysisEncoders(e)
+	if !gotAnalysisEncoders {
+		return PatchedTargetSetClosureValue[TMetadata]{}, evaluation.ErrMissingDependency
+	}
+	analysisReaders := &analysisEncoders.Readers
+	includeImplicitDeps := key.Message.GetIncludeImplicitDeps()
+	targetLabels, err := model_parser.DereferenceList(
+		ctx,
+		analysisReaders.TargetLabel,
+		model_core.Nested(key, key.Message.GetTargetLabelsReference()),
+		/* requireNonEmpty = */ true,
+	)
+	if err != nil {
+		return PatchedTargetSetClosureValue[TMetadata]{}, err
+	}
+
+	// Labels stored in the list itself become edges to the nodes of
+	// the targets. Child objects become edges to the nodes of the
+	// subsets of targets they contain.
+	var labels []label.CanonicalLabel
+	var subsets []model_core.PatchedMessage[targetClosureEdgeNode, TMetadata]
+	missingDependencies := false
+	for i, targetLabel := range targetLabels.Message.All() {
+		switch targetLabel.WhichLevel() {
+		case model_core_btree_pb.Node_Leaf_case:
+			l, err := label.NewCanonicalLabel(targetLabel.GetLeaf().GetValue())
+			if err != nil {
+				return PatchedTargetSetClosureValue[TMetadata]{}, fmt.Errorf("invalid target label %#v: %w", targetLabel.GetLeaf().GetValue(), err)
+			}
+			labels = append(labels, l)
+		case model_core_btree_pb.Node_Parent_case:
+			subset := e.GetTargetSetClosureValue(newTargetSetClosureKey(
+				model_core.Patch(e, model_core.Nested(targetLabels, targetLabel.GetParent().GetReference())),
+				includeImplicitDeps,
+			))
+			if !subset.IsSet() {
+				missingDependencies = true
+				continue
+			}
+			patchedNodeReference := model_core.Patch(e, model_core.Nested(subset, subset.Message.GetNodeReference()))
+			subsets = append(subsets, model_core.NewPatchedMessage(
+				btree.NewLeaf[model_analysis_pb.TargetClosureEdgeView, wellknown.EmptyView](
+					(&model_analysis_pb.TargetClosureEdgeBuilder{}).
+						SetSetNodeReference(patchedNodeReference.Message).
+						Build(),
+					struct{}{},
+				),
+				patchedNodeReference.Patcher,
+			))
+		default:
+			return PatchedTargetSetClosureValue[TMetadata]{}, fmt.Errorf("invalid level type for target label at index %d", i)
+		}
+	}
+	edges, err := getTargetClosureEdges(ctx, e, analysisReaders, labels, includeImplicitDeps)
+	if err != nil || missingDependencies {
+		for _, subset := range subsets {
+			subset.Discard()
+		}
+		if err == nil {
+			for _, edge := range edges {
+				edge.Discard()
+			}
+			err = evaluation.ErrMissingDependency
+		}
+		return PatchedTargetSetClosureValue[TMetadata]{}, err
+	}
+	nodeReference, err := c.newTargetClosureNode(ctx, e, analysisEncoders, append(edges, subsets...))
+	if err != nil {
+		return PatchedTargetSetClosureValue[TMetadata]{}, err
+	}
+	return model_core.NewPatchedMessage(
+		(&model_analysis_pb.TargetSetClosure_ValueBuilder{}).SetNodeReference(nodeReference.Message),
+		nodeReference.Patcher,
 	), nil
 }
 
 // targetClosureWalkEnvironment contains the functions that
 // walkTargetClosure() needs to obtain nodes of targets, and the direct
 // dependencies of targets whose closures can't be computed.
-type targetClosureWalkEnvironment[TReference any] interface {
+type targetClosureWalkEnvironment[TReference any, TMetadata model_core.ReferenceMetadata] interface {
+	model_core.ExistingObjectCapturer[TReference, TMetadata]
 	evaluation.CyclicDependencyTolerator
 	PackageDependenciesValueGetter[TReference]
 	TargetClosureValueGetter[TReference]
+	TargetSetClosureValueGetter[TReference, TMetadata]
 }
 
-// targetClosureWalkItem is a target that the walk has reached. Its
-// dependencies are obtained from the node of the target if available.
-// Otherwise its closure needs to be requested.
+// targetClosureWalkItem is a node that the walk has reached: either the
+// node of a target, or a node of a set of targets. The node of a target
+// is not set if the target has no dependencies.
 type targetClosureWalkItem[TReference any] struct {
 	label  label.CanonicalLabel
 	isLeaf bool
+	isSet  bool
 	node   model_core.Message[model_core_pb.DecodableReferenceView, TReference]
 }
 
@@ -237,26 +342,78 @@ const targetClosureWalkConcurrency = 32
 
 // walkTargetClosure computes the transitive closure of the
 // dependencies of a set of targets by reading the nodes yielded by
-// TargetClosure, level by level. If visitDependencies is not nil, it
-// is called for every target that is reached, with the labels of its
-// direct dependencies.
+// TargetSetClosure and TargetClosure, level by level. The set of
+// targets is provided as a B-tree of labels, as stored in the value of
+// QueryExpansion. If visitDependencies is not nil, it is called for
+// every target that is reached, with the labels of its direct
+// dependencies.
 //
 // Nodes are objects, meaning that reading them does not cause the walk
-// to restart. TargetClosure is only requested for the targets the walk
-// starts with, and for dependencies that are cut. If the closure of a
-// target can't be computed because it takes part in or depends on a
-// cycle, the direct dependencies of the target are obtained from its
-// table instead, and the walk continues from there. As the walk keeps
-// track of the labels it has seen, it ends on any graph.
-func (c *baseComputer[TReference, TMetadata]) walkTargetClosure(ctx context.Context, e targetClosureWalkEnvironment[TReference], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, includeImplicitDeps bool, visitDependencies func(l label.CanonicalLabel, dependencies []label.CanonicalLabel)) (labelSet, error) {
-	seen := newLabelSet(labels)
+// to restart. TargetSetClosure is requested for the objects of the
+// B-tree of labels, and TargetClosure for the labels stored in the
+// B-tree itself and for dependencies that are cut. If a closure can't
+// be computed because it takes part in or depends on a cycle, the walk
+// continues from the labels in the object of the set, or the direct
+// dependencies of the target in its table. As the walk keeps track of
+// the labels it has seen, it ends on any graph.
+func (c *baseComputer[TReference, TMetadata]) walkTargetClosure(ctx context.Context, e targetClosureWalkEnvironment[TReference, TMetadata], analysisReaders *Readers[TReference], targetLabels model_core.Message[protorecord.RepeatedMessage[model_analysis_pb.TargetLabelListView], TReference], includeImplicitDeps bool, visitDependencies func(l label.CanonicalLabel, dependencies []label.CanonicalLabel)) (labelSet, error) {
+	seen := labelSet{}
 	var unresolved []label.CanonicalLabel
-	for l := range seen {
-		unresolved = append(unresolved, l)
+	var unresolvedSets []model_core.Message[model_core_pb.DecodableReferenceView, TReference]
+	addTargetLabels := func(targetLabels model_core.Message[protorecord.RepeatedMessage[model_analysis_pb.TargetLabelListView], TReference]) error {
+		for i, targetLabel := range targetLabels.Message.All() {
+			switch targetLabel.WhichLevel() {
+			case model_core_btree_pb.Node_Leaf_case:
+				l, err := label.NewCanonicalLabel(targetLabel.GetLeaf().GetValue())
+				if err != nil {
+					return fmt.Errorf("invalid target label %#v: %w", targetLabel.GetLeaf().GetValue(), err)
+				}
+				if _, ok := seen[l]; !ok {
+					seen[l] = struct{}{}
+					unresolved = append(unresolved, l)
+				}
+			case model_core_btree_pb.Node_Parent_case:
+				unresolvedSets = append(unresolvedSets, model_core.Nested(targetLabels, targetLabel.GetParent().GetReference()))
+			default:
+				return fmt.Errorf("invalid level type for target label at index %d", i)
+			}
+		}
+		return nil
 	}
+	if err := addTargetLabels(targetLabels); err != nil {
+		return nil, err
+	}
+
 	var frontier []targetClosureWalkItem[TReference]
 	missingDependencies := false
-	for len(unresolved) > 0 || len(frontier) > 0 {
+	for len(unresolved) > 0 || len(unresolvedSets) > 0 || len(frontier) > 0 {
+		// Request the closures of sets of targets. If a set
+		// takes part in or depends on a cycle, continue from
+		// the labels it contains.
+		sets := unresolvedSets
+		unresolvedSets = nil
+		for _, set := range sets {
+			var closure model_core.Message[model_analysis_pb.TargetSetClosure_ValueView, TReference]
+			if e.ToleratingCyclicDependencies(func() {
+				closure = e.GetTargetSetClosureValue(newTargetSetClosureKey(model_core.Patch(e, set), includeImplicitDeps))
+			}) {
+				targetLabels, err := model_parser.DereferenceList(ctx, analysisReaders.TargetLabel, set /* requireNonEmpty = */, true)
+				if err != nil {
+					return nil, err
+				}
+				if err := addTargetLabels(targetLabels); err != nil {
+					return nil, err
+				}
+			} else if !closure.IsSet() {
+				missingDependencies = true
+			} else {
+				frontier = append(frontier, targetClosureWalkItem[TReference]{
+					isSet: true,
+					node:  model_core.Nested(closure, closure.Message.GetNodeReference()),
+				})
+			}
+		}
+
 		// Request the closures of targets whose nodes are not
 		// referenced by the nodes that led to them.
 		var cyclic []label.CanonicalLabel
@@ -338,6 +495,13 @@ func (c *baseComputer[TReference, TMetadata]) walkTargetClosure(ctx context.Cont
 		for i, item := range frontier {
 			var dependencies []label.CanonicalLabel
 			for _, edge := range edges[i] {
+				if edge.Message.WhichChild() == model_analysis_pb.TargetClosureEdge_SetNodeReference_case {
+					newFrontier = append(newFrontier, targetClosureWalkItem[TReference]{
+						isSet: true,
+						node:  model_core.Nested(edge, edge.Message.GetSetNodeReference()),
+					})
+					continue
+				}
 				dependency, err := label.NewCanonicalLabel(edge.Message.GetLabel())
 				if err != nil {
 					return nil, fmt.Errorf("invalid label %#v in node of target %#v: %w", edge.Message.GetLabel(), item.label.String(), err)
@@ -363,7 +527,7 @@ func (c *baseComputer[TReference, TMetadata]) walkTargetClosure(ctx context.Cont
 					return nil, fmt.Errorf("invalid edge for %#v in node of target %#v", edge.Message.GetLabel(), item.label.String())
 				}
 			}
-			if visitDependencies != nil {
+			if visitDependencies != nil && !item.isSet {
 				visitDependencies(item.label, dependencies)
 			}
 		}
@@ -378,3 +542,7 @@ func (c *baseComputer[TReference, TMetadata]) walkTargetClosure(ctx context.Cont
 // TargetClosureEnvironmentForTesting is used to generate mocks for
 // testing ComputeTargetClosureValue().
 type TargetClosureEnvironmentForTesting TargetClosureEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
+
+// TargetSetClosureEnvironmentForTesting is used to generate mocks for
+// testing ComputeTargetSetClosureValue().
+type TargetSetClosureEnvironmentForTesting TargetSetClosureEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

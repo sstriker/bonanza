@@ -526,6 +526,7 @@
             "QueryExpansion",
             "StarlarkValueEncoders",
             "TargetClosure",
+            "TargetSetClosure",
             "TestSuiteTests"
          ],
          "toleratesCyclicDependencies": true
@@ -868,6 +869,15 @@
             "ConfiguredTarget",
             "StarlarkValueEncoders",
             "TargetIncomingEdgeTransition"
+         ],
+         "keyContainsReferences": true
+      },
+      "TargetSetClosure": {
+         "dependsOn": [
+            "AnalysisEncoders",
+            "PackageDependencies",
+            "TargetClosure",
+            "TargetSetClosure"
          ],
          "keyContainsReferences": true
       },

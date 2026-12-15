@@ -3106,10 +3106,44 @@ message TargetClosureEdge {
     // obtained. It can be obtained by requesting TargetClosure for
     // the target.
     google.protobuf.Empty cut = 4;
+
+    // Only used by nodes yielded by TargetSetClosure: reference to
+    // the node of a subset of the targets. The label is not set.
+    bonanza.model.core.DecodableReference set_node_reference = 5
+        [(bonanza.model.core.object_type) = .bonanza.model.analysis.TargetClosureNode];
   }
 }
 
 alias TargetClosureEdgeList = bonanza.model.core.btree.Node<TargetClosureEdge, google.protobuf.Empty>;
+
+// TargetSetClosure returns the transitive closures of the dependencies
+// of a set of targets, as a node whose edges are the targets in the
+// set. It is used by "bazel query" to start walks over the nodes
+// yielded by TargetClosure from sets of targets, without requesting a
+// key per target in the set.
+message TargetSetClosure {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining the transitive dependencies of a set of targets"
+    };
+    // Reference to an object containing labels of targets, which is
+    // part of the value of QueryExpansion.
+    bonanza.model.core.DecodableReference target_labels_reference = 1
+        [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.analysis.TargetLabelList>];
+
+    // Whether to follow dependencies on targets that are not
+    // explicitly declared in BUILD files.
+    bool include_implicit_deps = 2;
+  }
+
+  message Value {
+    // Reference to a node whose edges are the targets in the set, and
+    // nodes of subsets of the targets that are stored in separate
+    // objects.
+    bonanza.model.core.DecodableReference node_reference = 1
+        [(bonanza.model.core.object_type) = .bonanza.model.analysis.TargetClosureNode];
+  }
+}
 
 // The labels of the targets on which a target depends directly, as
 // stored in the value of PackageDependencies.
