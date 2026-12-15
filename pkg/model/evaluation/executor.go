@@ -496,6 +496,13 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				// Launch goroutines for performing evaluation.
 				queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
 
+				// PROTOTYPE: sample the number of keys and the
+				// size of the heap while evaluating.
+				dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+					sampleStatisticsDuringAction(ctx, e.clock, time.Second, recursiveComputer)
+					return nil
+				})
+
 				// Launch goroutines for waiting for build completion.
 				for i, requestedKeyState := range requestedKeyStates {
 					siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
