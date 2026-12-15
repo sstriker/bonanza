@@ -209,6 +209,13 @@ var commonFlags = []flag{
 		description: "The name of the operating system of the workers that are used to execute commands as part of module extensions and repository rules, as announced via repository_os.name. This should match the value of the \"os.name\" Java property converted to lower case (e.g., \"linux\", \"mac os x\", \"windows 10\").",
 		flagType:    stringFlagType{},
 	},
+	{
+		longName:    "retry_superseded_evaluations",
+		description: "If true, retry an evaluation once if the builder reports that its results were superseded by results that other builds stored in the cache first, and it was unable to adopt them. The retried evaluation obtains the results stored by the other builds from the cache.",
+		flagType: boolFlagType{
+			defaultValue: true,
+		},
+	},
 }
 
 var commands = map[string]command{
