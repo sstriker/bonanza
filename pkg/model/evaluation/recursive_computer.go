@@ -188,6 +188,11 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	waitingKeys  keyStateList[TReference, TMetadata]
 	stalled      bool
 	stalledWait  chan struct{}
+	// PROTOTYPE: the current run, if the RecursiveComputer is
+	// used for more than one task run (see BeginRun()), and the
+	// number of keys left by earlier runs that are parked.
+	run             uint32
+	parkedKeysCount uint64
 
 	// The number of keys that were invalidated, because another
 	// build stored a different value for a key that they consumed.
@@ -439,7 +444,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 			break
 		}
 
-		if rc.evaluatableKeysCount == 0 && rc.evaluatingKeys.empty() && !rc.waitingKeys.empty() {
+		if rc.evaluatableKeysCount == 0 && rc.evaluatingKeys.empty() && (!rc.waitingKeys.empty() || rc.parkedKeysCount > 0) {
 			// PROTOTYPE: no key can make progress, and some
 			// keys are waiting to be evaluated by another
 			// builder. Callers waiting for keys that depend
@@ -527,6 +532,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 			// key is resumed.
 			ks.consumedDependencies = ks.consumedDependencies[:0]
 			ks.consumedDependenciesCarried = false
+			ks.blockedRun = rc.run
 			rc.waitingKeys.pushLast(ks)
 		} else if len(missingDependencies) == 0 && !newValueState.isEvaluated() {
 			// A cache lookup yielded a miss. Move the key
@@ -543,6 +549,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 			restartImmediately := true
 			for _, ksDep := range missingDependencies {
 				if !ksDep.valueState.isEvaluated() {
+					rc.demandLocked(ksDep)
 					ksDep.blocking = append(ksDep.blocking, ks)
 					if ks.blockedCount == 0 {
 						rc.blockedKeys.pushLast(ks)
@@ -555,6 +562,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 				rc.enqueueForEvaluation(ks)
 			} else {
 				ks.blockedOn = missingDependencies
+				ks.blockedRun = rc.run
 			}
 		}
 	}
@@ -856,6 +864,15 @@ func (rc *RecursiveComputer[TReference, TMetadata]) evaluatedKeyState(ks *KeySta
 		if ksBlocked.blockedCount == 0 {
 			ksBlocked.blockedOn = nil
 			rc.blockedKeys.remove(ksBlocked)
+			if ksBlocked.blockedRun != rc.run {
+				// PROTOTYPE: the key was blocked in an
+				// earlier run.
+				if ksBlocked.demandRun != rc.run {
+					rc.parkLocked(ksBlocked)
+					continue
+				}
+				rc.prepareResumeLocked(ksBlocked)
+			}
 			rc.enqueueForEvaluation(ksBlocked)
 		}
 	}
@@ -1482,6 +1499,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 			valueState:       initialValueState[TReference, TMetadata]{},
 			evaluationQueue:  rc.evaluationQueuePicker.PickQueue(keyTypeName, false),
 			cacheLookupQueue: rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
+			blockedRun:       rc.run,
+			demandRun:        rc.run,
 		}
 		rc.keys[keyReference] = ks
 		countKeyCreated(keyTypeName)
@@ -2990,6 +3009,17 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// RecursiveComputer, even if it is a unit of fan-out that the
 	// FanOutRouter would delegate.
 	evaluateLocally bool
+	// PROTOTYPE: if the RecursiveComputer is used for more than
+	// one task run (see BeginRun()): the run in which
+	// evaluateLocally was set, the run in which the key was last
+	// blocked or started waiting, the last run that needed the
+	// key, and whether the key is parked: it was blocked in an
+	// earlier run, and is no longer blocked, but the current run
+	// does not need it.
+	localRun   uint32
+	blockedRun uint32
+	demandRun  uint32
+	parked     bool
 
 	// The object derived from the value, if requested. It is
 	// stored here instead of in valueState, as the value state is

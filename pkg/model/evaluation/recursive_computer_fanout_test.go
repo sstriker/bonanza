@@ -190,3 +190,92 @@ func TestRecursiveComputerWaitingKeys(t *testing.T) {
 		require.NotZero(t, evaluations[keyS])
 	})
 }
+
+func TestRecursiveComputerRuns(t *testing.T) {
+	// A RecursiveComputer that is kept across task runs
+	// (fanout_run.go) leaves the state of earlier runs alone until
+	// the current run needs it.
+	ctx := context.Background()
+	overrides := map[uint32]uint32{1: 1, 2: 2}
+	type keyState = model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]
+
+	newSession := func(t *testing.T, h *cacheTestHarness, router model_evaluation.FanOutRouter) (*cacheTestComputer, *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], func(requested ...uint32) []*keyState, func(ks *keyState) error) {
+		computer := &cacheTestComputer{
+			functions:   fanOutTestFunctions(),
+			evaluations: map[uint32]int{},
+		}
+		rc, queues := h.newRecursiveComputer(t, computer, overrides)
+		rc.SetFanOutRouter(router)
+		beginRun := func(requested ...uint32) []*keyState {
+			rc.BeginRun()
+			var keyStates []*keyState
+			for _, n := range requested {
+				ks, err := rc.GetOrCreateKeyState(cacheTestKey(n))
+				require.NoError(t, err)
+				rc.EvaluateLocally(ks)
+				keyStates = append(keyStates, ks)
+			}
+			rc.Demand(keyStates)
+			return keyStates
+		}
+		wait := func(ks *keyState) error {
+			return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+				queues.ProcessAllEvaluatableKeys(dependenciesGroup, rc)
+				return rc.WaitForEvaluation(ctx, ks)
+			})
+		}
+		return computer, rc, beginRun, wait
+	}
+
+	t.Run("LeftoverWorkIsParked", func(t *testing.T) {
+		// Run 1 needs M, which depends on L1, which is
+		// delegated. Run 2 evaluates L1. M is no longer blocked,
+		// but run 2 does not need it, so it is parked instead of
+		// evaluated. Run 3 needs M, and evaluates it.
+		h := newCacheTestHarness(t)
+		h.frontier = fanOutTestFrontier
+		computer, rc, beginRun, wait := newSession(t, h, model_evaluation.NewLocalKeysFanOutRouter(nil))
+
+		ksM := beginRun(fanOutTestM)[0]
+		require.Equal(t, model_evaluation.ErrStalled, wait(ksM))
+
+		ksL1 := beginRun(fanOutTestL1)[0]
+		require.NoError(t, wait(ksL1))
+		require.Equal(t, 1, computer.evaluations[fanOutTestM])
+		require.Equal(t, uint64(1), rc.GetStatistics().ParkedKeys)
+
+		beginRun(fanOutTestM)
+		require.NoError(t, wait(ksM))
+		require.Equal(t, 2, computer.evaluations[fanOutTestM])
+		require.Zero(t, rc.GetStatistics().ParkedKeys)
+	})
+
+	t.Run("LocalityIsPerRun", func(t *testing.T) {
+		// Run 1 evaluates H locally, which depends on L1 (through
+		// M) and L2, which are delegated. Another builder then
+		// evaluates them. Run 2 needs the root, which depends on
+		// H. L1 and L2 are looked up again and found. H is no
+		// longer local, and as its function was suspended in
+		// run 1, it is looked up again, and delegated instead of
+		// computed.
+		h := newCacheTestHarness(t)
+		h.frontier = fanOutTestFrontier
+		computer, rc, beginRun, wait := newSession(t, h, model_evaluation.NewLocalKeysFanOutRouter(nil))
+
+		ksH := beginRun(fanOutTestH)[0]
+		require.Equal(t, model_evaluation.ErrStalled, wait(ksH))
+		require.Equal(t, 1, computer.evaluations[fanOutTestH])
+
+		for _, n := range []uint32{fanOutTestL1, fanOutTestL2} {
+			_, childEvaluations := h.build(ctx, t, fanOutTestFunctions(), overrides, n)
+			require.NotZero(t, childEvaluations[n])
+		}
+
+		ksRoot := beginRun(fanOutTestRoot)[0]
+		require.Equal(t, model_evaluation.ErrStalled, wait(ksRoot))
+		require.Zero(t, computer.evaluations[fanOutTestL1])
+		require.Zero(t, computer.evaluations[fanOutTestL2])
+		require.Equal(t, 1, computer.evaluations[fanOutTestH])
+		require.Equal(t, []*keyState{ksH}, rc.GetWaitingKeysReachableFrom([]*keyState{ksRoot}))
+	})
+}

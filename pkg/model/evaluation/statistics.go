@@ -110,6 +110,9 @@ type RecursiveComputerStatistics struct {
 	// The number of units of fan-out that are waiting to be
 	// evaluated by another builder.
 	WaitingKeys uint64
+	// The number of keys left by earlier task runs that are
+	// parked, because the current run does not need them.
+	ParkedKeys uint64
 }
 
 // GetStatistics returns counters on the number of keys that the
@@ -126,6 +129,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetStatistics() RecursiveCom
 		EvaluatedKeys:   rc.evaluatedKeys.count + rc.uploadingKeys.count,
 		CompletedKeys:   rc.completedKeys.count,
 		WaitingKeys:     rc.waitingKeys.count,
+		ParkedKeys:      rc.parkedKeysCount,
 	}
 }
 

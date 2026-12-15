@@ -10,6 +10,7 @@ go_library(
         "fanout.go",
         "fanout_coordinator.go",
         "fanout_remote.go",
+        "fanout_run.go",
         "frontier.go",
         "frontier_deep.go",
         "graphlet.go",
