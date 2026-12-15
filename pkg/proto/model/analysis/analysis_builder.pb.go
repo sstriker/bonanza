@@ -15855,6 +15855,7 @@ func (b *QueryResultBuilder) Build() protorecord.Built[QueryResultView] {
 type QueryResult_KeyBuilder struct {
 	f1    string
 	f3    QueryTarget_DefinitionDetail
+	f4    QueryResult_Order
 	state uint8
 }
 
@@ -15885,6 +15886,13 @@ func (b *QueryResult_KeyBuilder) SetDefinitionDetail(value QueryTarget_Definitio
 	return b
 }
 
+// SetOrder sets field order.
+func (b *QueryResult_KeyBuilder) SetOrder(value QueryResult_Order) *QueryResult_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
+	return b
+}
+
 // GetQuery returns the value of field query.
 func (b *QueryResult_KeyBuilder) GetQuery() string {
 	return b.f1
@@ -15898,6 +15906,11 @@ func (b *QueryResult_KeyBuilder) GetIncludeImplicitDeps() bool {
 // GetDefinitionDetail returns the value of field definition_detail.
 func (b *QueryResult_KeyBuilder) GetDefinitionDetail() QueryTarget_DefinitionDetail {
 	return b.f3
+}
+
+// GetOrder returns the value of field order.
+func (b *QueryResult_KeyBuilder) GetOrder() QueryResult_Order {
+	return b.f4
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -15918,14 +15931,18 @@ func (b *QueryResult_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFlags
 		mask |= 0x10
 		payloadsSize += uint64(protorecord.SizeInt(int64(b.f3)))
 	}
+	if !(b.f4 == 0) {
+		mask |= 0x20
+		payloadsSize += uint64(protorecord.SizeInt(int64(b.f4)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *QueryResult_KeyBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [3]int
-	var layouts [3]protorecord.FieldLayout
+	var sizes [4]int
+	var layouts [4]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
@@ -15942,6 +15959,11 @@ func (b *QueryResult_KeyBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = protorecord.SizeInt(int64(b.f3))
 		n++
 	}
+	if !(b.f4 == 0) {
+		mask |= 0x20
+		sizes[n] = protorecord.SizeInt(int64(b.f4))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -15954,6 +15976,9 @@ func (b *QueryResult_KeyBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x10 != 0 {
 		dst = protorecord.AppendInt(dst, int64(b.f3))
+	}
+	if mask&0x20 != 0 {
+		dst = protorecord.AppendInt(dst, int64(b.f4))
 	}
 	return dst
 }

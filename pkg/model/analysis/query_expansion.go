@@ -677,12 +677,10 @@ func appendQueryLabels(labels []label.CanonicalLabel, labelStrings protorecord.R
 	return labels, nil
 }
 
-// getQueryDirectDependencies returns the direct dependencies of a set
-// of targets, as a map from the label of each target to the labels of
-// its dependencies. Dependencies are obtained from the
-// PackageDependencies values of the packages of the targets, all of
-// which are requested before returning ErrMissingDependency.
-func (*baseComputer[TReference, TMetadata]) getQueryDirectDependencies(ctx context.Context, e PackageDependenciesValueGetter[TReference], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, includeImplicitDeps bool) (map[label.CanonicalLabel][]label.CanonicalLabel, error) {
+// getQueryPackageDependencies returns the values of
+// PackageDependencies of the packages of a set of targets. All of them
+// are requested before returning ErrMissingDependency.
+func getQueryPackageDependencies[TReference any](e PackageDependenciesValueGetter[TReference], labels []label.CanonicalLabel) (map[label.CanonicalPackage]model_core.Message[model_analysis_pb.PackageDependencies_ValueView, TReference], error) {
 	packageDependencies := map[label.CanonicalPackage]model_core.Message[model_analysis_pb.PackageDependencies_ValueView, TReference]{}
 	missingDependencies := false
 	for _, l := range labels {
@@ -699,6 +697,19 @@ func (*baseComputer[TReference, TMetadata]) getQueryDirectDependencies(ctx conte
 	}
 	if missingDependencies {
 		return nil, evaluation.ErrMissingDependency
+	}
+	return packageDependencies, nil
+}
+
+// getQueryDirectDependencies returns the direct dependencies of a set
+// of targets, as a map from the label of each target to the labels of
+// its dependencies. Dependencies are obtained from the
+// PackageDependencies values of the packages of the targets, all of
+// which are requested before returning ErrMissingDependency.
+func (*baseComputer[TReference, TMetadata]) getQueryDirectDependencies(ctx context.Context, e PackageDependenciesValueGetter[TReference], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, includeImplicitDeps bool) (map[label.CanonicalLabel][]label.CanonicalLabel, error) {
+	packageDependencies, err := getQueryPackageDependencies(e, labels)
+	if err != nil {
+		return nil, err
 	}
 
 	dependencies := make(map[label.CanonicalLabel][]label.CanonicalLabel, len(labels))
