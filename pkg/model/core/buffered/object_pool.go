@@ -1030,7 +1030,14 @@ func (tr *tagRequest) reportResultTagOutcome(finalizeTag *dag_pb.UploadDagsRespo
 	// There is no need to validate the signature in that case, as
 	// the value was created locally.
 	kept := tr.resultSignedValue
-	if !bytes.Equal(keptMessage.GetValue().GetReference(), tr.reference.GetRawReference()) {
+	// Signatures are deterministic, meaning that the value is the
+	// one written by this call if its timestamp and epoch match.
+	keptValue := keptMessage.GetValue()
+	own := timestampsEqual(keptValue.GetTimestamp(), tr.tag.GetTimestamp()) &&
+		keptValue.HasEpoch() == tr.tag.HasEpoch() &&
+		timestampsEqual(keptValue.GetEpoch(), tr.tag.GetEpoch())
+	if !bytes.Equal(keptValue.GetReference(), tr.reference.GetRawReference()) {
+		own = false
 		kept, err = tag.NewSignedValueFromProto(keptMessage, tr.reference.GetReferenceFormat(), tr.resultKey)
 		if err != nil {
 			tr.resultReceiver.ReceiveResultTagOutcome(model_tag.ResultTagOutcome[Reference]{
@@ -1042,8 +1049,13 @@ func (tr *tagRequest) reportResultTagOutcome(finalizeTag *dag_pb.UploadDagsRespo
 	tr.resultReceiver.ReceiveResultTagOutcome(model_tag.ResultTagOutcome[Reference]{
 		Kept:     Reference{LocalReference: kept.Value.Reference},
 		Complete: finalizeTag.GetSignedValueComplete(),
+		Own:      own,
 		Reported: true,
 	})
+}
+
+func timestampsEqual(a, b *timestamppb.Timestamp) bool {
+	return a.GetSeconds() == b.GetSeconds() && a.GetNanos() == b.GetNanos()
 }
 
 // newRootTag creates the signed value of a tag, and the message that
