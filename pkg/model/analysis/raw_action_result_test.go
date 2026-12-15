@@ -121,6 +121,9 @@ func TestComputeRawActionResultValue(t *testing.T) {
 	// the provided BaseComputer. If workerResult is not nil, the
 	// action is expected to run, completing with the provided
 	// Result.
+	// The number of times the last call to computeWithTester()
+	// tainted the value of the key.
+	var taints int
 	computeWithTester := func(t *testing.T, bct *baseComputerTester, workerResult *model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]) model_core.Message[model_analysis_pb.RawActionResult_ValueView, model_core.CreatedObjectTree] {
 		e := NewMockRawActionResultEnvironmentForTesting(ctrl)
 		e.EXPECT().GetActionEncodersValue(eqKey(&model_analysis_pb.ActionEncoders_KeyBuilder{})).
@@ -135,6 +138,8 @@ func TestComputeRawActionResultValue(t *testing.T) {
 		e.EXPECT().ReferenceObject(gomock.Any()).
 			DoAndReturn(capturer.ReferenceObject).AnyTimes()
 		e.EXPECT().ReportRawActionResultProgress(gomock.Any()).AnyTimes()
+		taints = 0
+		e.EXPECT().TaintValue().Do(func() { taints++ }).AnyTimes()
 
 		if workerResult != nil {
 			bct.executionClient.EXPECT().RunAction(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
@@ -219,26 +224,30 @@ func TestComputeRawActionResultValue(t *testing.T) {
 
 	t.Run("FailuresAreValues", func(t *testing.T) {
 		// Results of actions are values, regardless of their
-		// outcome, including results whose status indicates
-		// that the command did not run to completion (e.g., a
-		// timeout, or a failure to download inputs or to start
-		// the command). As values are written to the
-		// evaluation cache, subsequent builds obtain such
-		// results from the cache without running the action.
+		// outcome. Results whose status indicates that the
+		// command did not run to completion (e.g., a timeout,
+		// or a failure to download inputs or to start the
+		// command) are tainted, so that they are not written to
+		// the evaluation cache, and subsequent builds run the
+		// action again. Results of commands that ran to
+		// completion are not tainted.
 		for name, tc := range map[string]struct {
 			workerResult     model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]
 			expectedCode     codes.Code
 			expectedExitCode int64
+			expectedTaints   int
 		}{
-			"NonZeroExitCode": {newTestWorkerResult(1, outputs, "1", time.Second), codes.OK, 1},
-			"Timeout":         {newTestFailedWorkerResult(status.New(codes.DeadlineExceeded, "Command execution timed out"), outputs), codes.DeadlineExceeded, 0},
-			"InputsMissing":   {newTestFailedWorkerResult(status.New(codes.NotFound, "Failed to read action"), outputs), codes.NotFound, 0},
-			"StartFailure":    {newTestFailedWorkerResult(status.New(codes.InvalidArgument, "Failed to run command: Executable not found"), outputs), codes.InvalidArgument, 0},
+			"Success":         {newTestWorkerResult(0, outputs, "1", time.Second), codes.OK, 0, 0},
+			"NonZeroExitCode": {newTestWorkerResult(1, outputs, "1", time.Second), codes.OK, 1, 0},
+			"Timeout":         {newTestFailedWorkerResult(status.New(codes.DeadlineExceeded, "Command execution timed out"), outputs), codes.DeadlineExceeded, 0, 1},
+			"InputsMissing":   {newTestFailedWorkerResult(status.New(codes.NotFound, "Failed to read action"), outputs), codes.NotFound, 0, 1},
+			"StartFailure":    {newTestFailedWorkerResult(status.New(codes.InvalidArgument, "Failed to run command: Executable not found"), outputs), codes.InvalidArgument, 0, 1},
 		} {
 			t.Run(name, func(t *testing.T) {
 				result := readResult(t, computeWithWorkerResult(t, tc.workerResult))
 				require.Equal(t, tc.expectedCode, status.FromProto(result.Message.GetStatus().ToProto()).Code())
 				require.Equal(t, tc.expectedExitCode, result.Message.GetExitCode())
+				require.Equal(t, tc.expectedTaints, taints)
 			})
 		}
 	})

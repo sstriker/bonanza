@@ -94,16 +94,17 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 	// not installed yet) are no longer stored.
 	executionClient := c.executionClient
 	var outcomeOnlyResultReference *model_core.Decodable[TReference]
+	var outcome model_executewithstorage.ResultOutcome
 	if c.actionCache != nil {
 		executionClient = model_executewithstorage.NewCachingClient(
 			executionClient,
 			c.actionCache,
 			func(ctx context.Context, resultReference *model_core.Decodable[TReference]) (*model_core.Decodable[TReference], model_executewithstorage.ResultOutcome, error) {
-				r, outcome, err := storeOutcomeOnlyResult(ctx, c.referenceFormat, actionEncoders, e, *resultReference)
+				r, o, err := storeOutcomeOnlyResult(ctx, c.referenceFormat, actionEncoders, e, *resultReference)
 				if err != nil {
 					return nil, 0, err
 				}
-				outcomeOnlyResultReference = &r
+				outcomeOnlyResultReference, outcome = &r, o
 				return outcomeOnlyResultReference, outcome, nil
 			},
 			util.DefaultErrorLogger,
@@ -145,11 +146,21 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 		// result. Results that were prepared by the cache are
 		// already stored without any fields that differ between
 		// runs.
-		r, _, err := storeOutcomeOnlyResult(ctx, c.referenceFormat, actionEncoders, e, *resultReference)
+		r, o, err := storeOutcomeOnlyResult(ctx, c.referenceFormat, actionEncoders, e, *resultReference)
 		if err != nil {
 			return PatchedRawActionResultValue[TMetadata]{}, err
 		}
-		outcomeOnlyResultReference = &r
+		outcomeOnlyResultReference, outcome = &r, o
+	}
+
+	// Results of actions whose command did not run to completion
+	// (e.g., due to a timeout, or a failure to download inputs or
+	// to start the command) say more about the worker than about
+	// the action. Return them to the caller, but don't let them be
+	// written to the evaluation cache, so that subsequent builds run
+	// the action again.
+	if outcome == model_executewithstorage.ResultOutcomeNotCompleted {
+		e.TaintValue()
 	}
 
 	return model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_analysis_pb.RawActionResult_ValueBuilder {
