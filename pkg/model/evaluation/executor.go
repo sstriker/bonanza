@@ -427,6 +427,10 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				return result
 			}
 			requestedKeyStates = append(requestedKeyStates, keyState)
+			// PROTOTYPE: the keys an action requests are
+			// never delegated. This only affects
+			// scheduling, not what is stored.
+			recursiveComputer.EvaluateLocally(keyState)
 		}
 
 		// Perform the build.

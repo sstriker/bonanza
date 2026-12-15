@@ -398,6 +398,9 @@ type cacheTestHarness struct {
 	probeName string
 	// If set, whether keys are queued last in, first out.
 	depthFirstAdmission *bool
+	// If set, the router that decides which units of fan-out are
+	// evaluated by other builders during the next build.
+	fanOutRouter model_evaluation.FanOutRouter
 }
 
 const cacheTestIndirectionMaximumAge = time.Hour
@@ -526,6 +529,29 @@ func (h *cacheTestHarness) build(
 	overrides map[uint32]uint32,
 	root uint32,
 ) (uint32, map[uint32]int) {
+	b := h.startBuild(t, functions, overrides, root)
+	require.NoError(t, b.evaluate(ctx))
+	return b.finish(ctx, t)
+}
+
+// cacheTestBuild is a build that has been started by startBuild(),
+// whose keys can be evaluated and uploaded in separate steps.
+type cacheTestBuild struct {
+	harness           *cacheTestHarness
+	computer          *cacheTestComputer
+	queues            model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata]
+	recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]
+	probeKeyState     *model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]
+}
+
+// startBuild creates a RecursiveComputer for a build, without
+// evaluating any keys.
+func (h *cacheTestHarness) startBuild(
+	t *testing.T,
+	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
+	overrides map[uint32]uint32,
+	root uint32,
+) *cacheTestBuild {
 	computer := &cacheTestComputer{
 		functions:   functions,
 		root:        root,
@@ -558,6 +584,9 @@ func (h *cacheTestHarness) build(
 	if h.depthFirstAdmission != nil {
 		recursiveComputer.SetDepthFirstAdmission(*h.depthFirstAdmission)
 	}
+	if h.fanOutRouter != nil {
+		recursiveComputer.SetFanOutRouter(h.fanOutRouter)
+	}
 
 	for key, value := range overrides {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))
@@ -577,11 +606,29 @@ func (h *cacheTestHarness) build(
 		),
 	)
 	require.NoError(t, err)
+	return &cacheTestBuild{
+		harness:           h,
+		computer:          computer,
+		queues:            queues,
+		recursiveComputer: recursiveComputer,
+		probeKeyState:     probeKeyState,
+	}
+}
 
-	require.NoError(t, program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-		queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
-		return recursiveComputer.WaitForEvaluation(ctx, probeKeyState)
-	}))
+// evaluate evaluates keys until the probe key has been evaluated, or
+// evaluation is stalled.
+func (b *cacheTestBuild) evaluate(ctx context.Context) error {
+	return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+		b.queues.ProcessAllEvaluatableKeys(dependenciesGroup, b.recursiveComputer)
+		return b.recursiveComputer.WaitForEvaluation(ctx, b.probeKeyState)
+	})
+}
+
+// finish uploads the results of a build into the cache. It returns the
+// value of the root key, and the number of times each key was
+// evaluated.
+func (b *cacheTestBuild) finish(ctx context.Context, t *testing.T) (uint32, map[uint32]int) {
+	h, recursiveComputer := b.harness, b.recursiveComputer
 	if h.inspect != nil {
 		h.inspect(recursiveComputer)
 	}
@@ -598,7 +645,7 @@ func (h *cacheTestHarness) build(
 	if h.afterUpload != nil {
 		h.afterUpload(recursiveComputer)
 	}
-	return computer.rootValue, computer.evaluations
+	return b.computer.rootValue, b.computer.evaluations
 }
 
 func TestRecursiveComputerCache(t *testing.T) {
