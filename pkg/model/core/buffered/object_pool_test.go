@@ -638,4 +638,78 @@ func TestObjectPool(t *testing.T) {
 			LocalReference: leaf1.LocalReference,
 		})))
 	})
+
+	t.Run("FailedFinalizeBestEffortTag", func(t *testing.T) {
+		// Failures to create tags that are written on a
+		// best-effort basis (e.g., those of the action cache)
+		// should only be logged. Uploading should continue, and
+		// FlushTags() should succeed. Failures to create other
+		// tags (e.g., those of the evaluation cache) sharing
+		// the same stream should still cause uploading to fail.
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 10, nil)
+		privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		errorLogger := make(channelErrorLogger, 1)
+		bestEffortTagUpdater := buffered.NewBestEffortTagBoundUpdater(h.pool, privateKey, clock.SystemClock, errorLogger)
+		tagUpdater := buffered.NewTagBoundUpdater(h.pool, privateKey, clock.SystemClock)
+
+		require.NoError(t, bestEffortTagUpdater.UpdateTag(context.Background(), [32]byte{1}, buffered.Reference{
+			LocalReference: leaf1.LocalReference,
+		}))
+		require.NotNil(t, h.expectRequest().GetInitiateDag())
+
+		h.finalizeObject(0, 0, nil)
+		h.respond(dag_pb.UploadDagsResponse_builder{
+			FinalizeTag: dag_pb.UploadDagsResponse_FinalizeTag_builder{
+				RootReferenceIndex: 0,
+				Status:             grpc_status.New(codes.PermissionDenied, "Invalid signature").Proto(),
+			}.Build(),
+		}.Build())
+
+		require.NoError(t, h.pool.FlushTags(context.Background()))
+		select {
+		case err := <-errorLogger:
+			require.Equal(t, codes.PermissionDenied, grpc_status.Code(err))
+			require.Contains(t, err.Error(), "Invalid signature")
+		case <-time.After(10 * time.Second):
+			t.Fatal("Timed out waiting for the failure to be logged")
+		}
+		select {
+		case err := <-h.errChan:
+			t.Fatalf("SendQueuedObjects() returned after failing to create a best-effort tag: %v", err)
+		default:
+		}
+
+		// The pool should continue to accept and upload
+		// objects and tags.
+		require.NoError(t, tagUpdater.UpdateTag(context.Background(), [32]byte{2}, buffered.Reference{
+			LocalReference: leaf2.LocalReference,
+		}))
+		require.NotNil(t, h.expectRequest().GetInitiateDag())
+
+		h.finalizeObject(1, 0, nil)
+		h.respond(dag_pb.UploadDagsResponse_builder{
+			FinalizeTag: dag_pb.UploadDagsResponse_FinalizeTag_builder{
+				RootReferenceIndex: 1,
+				Status:             grpc_status.New(codes.PermissionDenied, "Invalid signature").Proto(),
+			}.Build(),
+		}.Build())
+
+		err := <-h.errChan
+		require.Equal(t, codes.PermissionDenied, grpc_status.Code(err))
+		require.Equal(t, codes.PermissionDenied, grpc_status.Code(h.pool.FlushTags(context.Background())))
+		select {
+		case err := <-errorLogger:
+			t.Fatalf("Unexpected failure logged: %v", err)
+		default:
+		}
+	})
+}
+
+// channelErrorLogger is an ErrorLogger that forwards errors to a
+// channel. This allows tests to wait for errors that are logged
+// asynchronously.
+type channelErrorLogger chan error
+
+func (l channelErrorLogger) Log(err error) {
+	l <- err
 }

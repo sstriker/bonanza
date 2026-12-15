@@ -25,6 +25,7 @@ import (
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	model_evaluation_cache_pb "bonanza.build/pkg/proto/model/evaluation/cache"
+	model_executewithstorage_pb "bonanza.build/pkg/proto/model/executewithstorage"
 	model_tag_pb "bonanza.build/pkg/proto/model/tag"
 	remoteworker_pb "bonanza.build/pkg/proto/remoteworker"
 	dag_pb "bonanza.build/pkg/proto/storage/dag"
@@ -53,6 +54,7 @@ type ComputerFactory[TReference any, TMetadata model_core.ReferenceMetadata] int
 		objectExporter model_core.ObjectExporter[TReference, object.LocalReference],
 		chunkingParameters chunking.Parameters,
 		credentialGrant []byte,
+		actionCache model_executewithstorage.ActionCache[TReference],
 	) Computer[TReference, TMetadata]
 }
 
@@ -288,6 +290,62 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			return result
 		}
 
+		tagResolver := model_tag.NewObjectImportingBoundResolver(
+			model_tag.NewStorageBackedBoundResolver(
+				tag_namespacemapping.NewNamespaceAddingResolver(
+					e.tagResolver,
+					object.Namespace{
+						InstanceName:    instanceName,
+						ReferenceFormat: referenceFormat,
+					},
+				),
+				*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
+			),
+			objectExporter,
+		)
+		tagStore := model_tag.NewBoundStore(
+			tagResolver,
+			buffered.NewTagBoundUpdater(
+				objectPool,
+				e.cacheTagSignaturePrivateKey,
+				e.clock,
+			),
+		)
+
+		// Results of actions are cached separately from
+		// evaluation results. The keys of these cache entries
+		// only contain the signature public key, the reference
+		// format and encoders, and the action itself. Unlike
+		// actionTagKeyData, they do not contain parameters that
+		// only affect the shape of the evaluation graph.
+		//
+		// As the action cache is used on a best-effort basis,
+		// failures to write its tags are logged, as opposed to
+		// causing evaluation to fail.
+		actionCache := model_executewithstorage.NewTagBackedActionCache[buffered.Reference, buffered.ReferenceMetadata](
+			model_tag.NewBoundStore(
+				tagResolver,
+				buffered.NewBestEffortTagBoundUpdater(
+					objectPool,
+					e.cacheTagSignaturePrivateKey,
+					e.clock,
+					util.DefaultErrorLogger,
+				),
+			),
+			objectManager,
+			referenceFormat,
+			crypto.MarshalPKIXEd25519PublicKey(cacheTagSignaturePublicKey),
+			action.Encoders,
+			keyedActionEncoder,
+			model_parser.LookupParsedObjectReader(
+				parsedObjectPoolIngester,
+				model_parser.NewChainedObjectParser(
+					model_parser.NewEncodedObjectParser[buffered.Reference](keyedActionEncoder),
+					model_parser.NewProtoObjectParser[buffered.Reference, model_executewithstorage_pb.ActionResultCacheEntryView](),
+				),
+			),
+		)
+
 		queues := e.evaluationQueuesFactory.NewQueues()
 		keysReader := model_parser.LookupParsedObjectReader(
 			parsedObjectPoolIngester,
@@ -311,6 +369,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 					objectExporter,
 					chunkingParameters,
 					action.CredentialGrant,
+					actionCache,
 				),
 				e.registry,
 				referenceFormat,
@@ -319,26 +378,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			referenceFormat,
 			chunkingParameters,
 			objectManager,
-			model_tag.NewBoundStore(
-				model_tag.NewObjectImportingBoundResolver(
-					model_tag.NewStorageBackedBoundResolver(
-						tag_namespacemapping.NewNamespaceAddingResolver(
-							e.tagResolver,
-							object.Namespace{
-								InstanceName:    instanceName,
-								ReferenceFormat: referenceFormat,
-							},
-						),
-						*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
-					),
-					objectExporter,
-				),
-				buffered.NewTagBoundUpdater(
-					objectPool,
-					e.cacheTagSignaturePrivateKey,
-					e.clock,
-				),
-			),
+			tagStore,
 			actionTagKeyReference,
 			graphletReader,
 			model_parser.LookupParsedObjectReader(
