@@ -506,6 +506,16 @@
             "Target"
          ]
       },
+      "PackageDependencies": {
+         "dependsOn": [
+            "AnalysisEncoders",
+            "CompiledBzlFileGlobal",
+            "FileAccessParameters",
+            "FileCreationParameters",
+            "Package",
+            "StarlarkValueEncoders"
+         ]
+      },
       "PackageGroupContains": {
          "dependsOn": [
             "PackageGroupContains",
@@ -532,13 +542,13 @@
             "CompiledBzlFileGlobal",
             "FileAccessParameters",
             "FileCreationParameters",
+            "Package",
+            "PackageDependencies",
             "PackageGroupContains",
             "PackageTargets",
             "PackagesAtAndBelow",
             "QueryExpansion",
             "StarlarkValueEncoders",
-            "Target",
-            "TargetDirectDependencies",
             "TestSuiteTests"
          ]
       },
@@ -549,10 +559,10 @@
             "CompiledBzlFileGlobal",
             "FileAccessParameters",
             "FileCreationParameters",
+            "Package",
             "QueryExpansion",
             "QueryTargets",
-            "RootModule",
-            "Target"
+            "RootModule"
          ]
       },
       "QueryTargets": {
@@ -561,8 +571,8 @@
             "CompiledBzlFileGlobal",
             "FileAccessParameters",
             "FileCreationParameters",
-            "QueryTargets",
-            "Target"
+            "Package",
+            "QueryTargets"
          ],
          "keyContainsReferences": true
       },

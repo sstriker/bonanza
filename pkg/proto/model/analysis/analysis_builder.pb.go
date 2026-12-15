@@ -15394,6 +15394,171 @@ func (b *Package_ValueBuilder) Build() protorecord.Built[Package_ValueView] {
 	return protorecord.BuildPayload[Package_ValueView](b)
 }
 
+// PackageDependenciesBuilder constructs message bonanza.model.analysis.PackageDependencies.
+type PackageDependenciesBuilder struct {
+}
+
+var _ protorecord.PayloadBuilder = (*PackageDependenciesBuilder)(nil)
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *PackageDependenciesBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *PackageDependenciesBuilder) AppendTo(dst []byte) []byte {
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *PackageDependenciesBuilder) Build() protorecord.Built[PackageDependenciesView] {
+	if b == nil {
+		return protorecord.Built[PackageDependenciesView]{}
+	}
+	return protorecord.BuildPayload[PackageDependenciesView](b)
+}
+
+// PackageDependencies_KeyBuilder constructs message bonanza.model.analysis.PackageDependencies.Key.
+type PackageDependencies_KeyBuilder struct {
+	f1    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*PackageDependencies_KeyBuilder)(nil)
+
+// SetPackage sets field package.
+func (b *PackageDependencies_KeyBuilder) SetPackage(value string) *PackageDependencies_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// GetPackage returns the value of field package.
+func (b *PackageDependencies_KeyBuilder) GetPackage() string {
+	return b.f1
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *PackageDependencies_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *PackageDependencies_KeyBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *PackageDependencies_KeyBuilder) Build() protorecord.Built[PackageDependencies_KeyView] {
+	if b == nil {
+		return protorecord.Built[PackageDependencies_KeyView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[PackageDependencies_KeyView](b)
+}
+
+// PackageDependencies_ValueBuilder constructs message bonanza.model.analysis.PackageDependencies.Value.
+type PackageDependencies_ValueBuilder struct {
+	f1    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[TargetDependenciesView, TargetDependenciesListSummaryView]]]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*PackageDependencies_ValueBuilder)(nil)
+
+// SetTargets sets repeated field targets. Providing an
+// unset value clears the field.
+func (b *PackageDependencies_ValueBuilder) SetTargets(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[TargetDependenciesView, TargetDependenciesListSummaryView]]]) *PackageDependencies_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *PackageDependencies_ValueBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		elementsSize, _ := b.f1.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f1.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *PackageDependencies_ValueBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		size, layout := b.f1.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *PackageDependencies_ValueBuilder) Build() protorecord.Built[PackageDependencies_ValueView] {
+	if b == nil {
+		return protorecord.Built[PackageDependencies_ValueView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[PackageDependencies_ValueView](b)
+}
+
 // PackageGroupContainsBuilder constructs message bonanza.model.analysis.PackageGroupContains.
 type PackageGroupContainsBuilder struct {
 }
@@ -22563,6 +22728,332 @@ func (b *TargetCompletion_ValueBuilder) Build() protorecord.Built[TargetCompleti
 	return protorecord.BuildPayload[TargetCompletion_ValueView](b)
 }
 
+// TargetDependenciesBuilder constructs message bonanza.model.analysis.TargetDependencies.
+type TargetDependenciesBuilder struct {
+	f1    string
+	f2    protorecord.Built[protorecord.RepeatedString]
+	f3    protorecord.Built[protorecord.RepeatedString]
+	f4    protorecord.Built[protorecord.RepeatedMessage[TargetDependencies_UnresolvedDependencyView]]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*TargetDependenciesBuilder)(nil)
+
+// SetTargetName sets field target_name.
+func (b *TargetDependenciesBuilder) SetTargetName(value string) *TargetDependenciesBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetExplicitDependencies sets repeated field explicit_dependencies. Providing an
+// unset value clears the field.
+func (b *TargetDependenciesBuilder) SetExplicitDependencies(value protorecord.Built[protorecord.RepeatedString]) *TargetDependenciesBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// SetImplicitDependencies sets repeated field implicit_dependencies. Providing an
+// unset value clears the field.
+func (b *TargetDependenciesBuilder) SetImplicitDependencies(value protorecord.Built[protorecord.RepeatedString]) *TargetDependenciesBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	return b
+}
+
+// SetUnresolvedDependencies sets repeated field unresolved_dependencies. Providing an
+// unset value clears the field.
+func (b *TargetDependenciesBuilder) SetUnresolvedDependencies(value protorecord.Built[protorecord.RepeatedMessage[TargetDependencies_UnresolvedDependencyView]]) *TargetDependenciesBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
+	return b
+}
+
+// GetTargetName returns the value of field target_name.
+func (b *TargetDependenciesBuilder) GetTargetName() string {
+	return b.f1
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *TargetDependenciesBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		elementsSize, _ := b.f2.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f2.Flags()
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		elementsSize, _ := b.f3.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f3.Flags()
+	}
+	if b.f4.IsSet() {
+		mask |= 0x20
+		elementsSize, _ := b.f4.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f4.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *TargetDependenciesBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [4]int
+	var layouts [4]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		size, layout := b.f2.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		size, layout := b.f3.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if b.f4.IsSet() {
+		mask |= 0x20
+		size, layout := b.f4.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = b.f3.AppendTo(dst)
+	}
+	if mask&0x20 != 0 {
+		dst = b.f4.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *TargetDependenciesBuilder) Build() protorecord.Built[TargetDependenciesView] {
+	if b == nil {
+		return protorecord.Built[TargetDependenciesView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[TargetDependenciesView](b)
+}
+
+// TargetDependencies_UnresolvedDependencyBuilder constructs message bonanza.model.analysis.TargetDependencies.UnresolvedDependency.
+type TargetDependencies_UnresolvedDependencyBuilder struct {
+	f1    string
+	f2    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*TargetDependencies_UnresolvedDependencyBuilder)(nil)
+
+// SetLabel sets field label.
+func (b *TargetDependencies_UnresolvedDependencyBuilder) SetLabel(value string) *TargetDependencies_UnresolvedDependencyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetMessage sets field message.
+func (b *TargetDependencies_UnresolvedDependencyBuilder) SetMessage(value string) *TargetDependencies_UnresolvedDependencyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// SetIsImplicit sets field is_implicit.
+func (b *TargetDependencies_UnresolvedDependencyBuilder) SetIsImplicit(value bool) *TargetDependencies_UnresolvedDependencyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x10
+	} else {
+		b.state &^= 0x10
+	}
+	return b
+}
+
+// GetLabel returns the value of field label.
+func (b *TargetDependencies_UnresolvedDependencyBuilder) GetLabel() string {
+	return b.f1
+}
+
+// GetMessage returns the value of field message.
+func (b *TargetDependencies_UnresolvedDependencyBuilder) GetMessage() string {
+	return b.f2
+}
+
+// GetIsImplicit returns the value of field is_implicit.
+func (b *TargetDependencies_UnresolvedDependencyBuilder) GetIsImplicit() bool {
+	return (b.state&0x10 != 0)
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *TargetDependencies_UnresolvedDependencyBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(len(b.f2))
+	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x10 != 0)))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *TargetDependencies_UnresolvedDependencyBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		sizes[n] = len(b.f2)
+		n++
+	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		sizes[n] = protorecord.SizeBool((b.state&0x10 != 0))
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = append(dst, b.f2...)
+	}
+	if mask&0x10 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x10 != 0))
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *TargetDependencies_UnresolvedDependencyBuilder) Build() protorecord.Built[TargetDependencies_UnresolvedDependencyView] {
+	if b == nil {
+		return protorecord.Built[TargetDependencies_UnresolvedDependencyView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[TargetDependencies_UnresolvedDependencyView](b)
+}
+
+// TargetDependenciesListSummaryBuilder constructs message bonanza.model.analysis.TargetDependenciesListSummary.
+type TargetDependenciesListSummaryBuilder struct {
+	f1    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*TargetDependenciesListSummaryBuilder)(nil)
+
+// SetFirstTargetName sets field first_target_name.
+func (b *TargetDependenciesListSummaryBuilder) SetFirstTargetName(value string) *TargetDependenciesListSummaryBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// GetFirstTargetName returns the value of field first_target_name.
+func (b *TargetDependenciesListSummaryBuilder) GetFirstTargetName() string {
+	return b.f1
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *TargetDependenciesListSummaryBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *TargetDependenciesListSummaryBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *TargetDependenciesListSummaryBuilder) Build() protorecord.Built[TargetDependenciesListSummaryView] {
+	if b == nil {
+		return protorecord.Built[TargetDependenciesListSummaryView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[TargetDependenciesListSummaryView](b)
+}
+
 // TargetDirectDependenciesBuilder constructs message bonanza.model.analysis.TargetDirectDependencies.
 type TargetDirectDependenciesBuilder struct {
 }
@@ -25380,6 +25871,12 @@ type RegisteredToolchainNodeBuilder = btree.NodeBuilder[RegisteredToolchainView,
 
 // RegisteredToolchainNode_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.RegisteredToolchain,google.protobuf.Empty>.Parent.
 type RegisteredToolchainNode_ParentBuilder = btree.Node_ParentBuilder[RegisteredToolchainView, wellknown.EmptyView]
+
+// TargetDependenciesListBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.TargetDependencies,bonanza.model.analysis.TargetDependenciesListSummary>.
+type TargetDependenciesListBuilder = btree.NodeBuilder[TargetDependenciesView, TargetDependenciesListSummaryView]
+
+// TargetDependenciesList_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.TargetDependencies,bonanza.model.analysis.TargetDependenciesListSummary>.Parent.
+type TargetDependenciesList_ParentBuilder = btree.Node_ParentBuilder[TargetDependenciesView, TargetDependenciesListSummaryView]
 
 // TargetLabelListBuilder is an alias of bonanza.model.core.btree.Node<google.protobuf.StringValue,bonanza.model.analysis.TargetLabelListSummary>.
 type TargetLabelListBuilder = btree.NodeBuilder[wellknown.StringValueView, TargetLabelListSummaryView]

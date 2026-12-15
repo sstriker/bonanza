@@ -2295,6 +2295,33 @@ message Package {
   }
 }
 
+// PackageDependencies returns the labels of the targets on which the
+// targets in a package depend directly, without applying any
+// configuration. It is used by "bazel query" to follow dependencies
+// between targets, using one key per package as opposed to one per
+// target.
+//
+// For rule targets with attributes using select(), the dependencies of
+// all branches are returned, including the labels of the conditions.
+// Both explicit and implicit dependencies are returned, so that
+// queries with and without implicit dependencies share the same keys.
+message PackageDependencies {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining direct dependencies of targets in {package}"
+    };
+    // The name of the package. The package name MUST include a
+    // canonical repo name.
+    string package = 1;
+  }
+
+  message Value {
+    // The direct dependencies of all targets in the package, after
+    // all macro instances have been expanded, sorted by target name.
+    repeated TargetDependenciesList targets = 1;
+  }
+}
+
 message PackageGroupContains {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
@@ -3287,6 +3314,60 @@ message TargetCompletion {
     repeated string provided_output_groups = 1;
   }
 }
+
+// The labels of the targets on which a target depends directly, as
+// stored in the value of PackageDependencies.
+message TargetDependencies {
+  // A label contained in the definition of a target that cannot be
+  // converted to a canonical label, because it refers to a repo that
+  // does not exist.
+  message UnresolvedDependency {
+    // The label, as stored in the definition of the target.
+    string label = 1;
+
+    // Why the label cannot be converted to a canonical label.
+    string message = 2;
+
+    // Whether the dependency is implicit, meaning that it is only
+    // followed if implicit dependencies are included.
+    bool is_implicit = 3;
+  }
+
+  // The name of the target within the package.
+  string target_name = 1;
+
+  // Canonical labels of the targets on which the target depends,
+  // that are declared explicitly in the BUILD file. Sorted in the
+  // order defined by label.CanonicalLabel.Compare().
+  repeated string explicit_dependencies = 2;
+
+  // Canonical labels of the targets on which the target depends that
+  // are not declared explicitly, such as ones that are introduced by
+  // private attributes and attribute default values. Labels that are
+  // also contained in explicit_dependencies are omitted. Sorted in
+  // the order defined by label.CanonicalLabel.Compare().
+  repeated string implicit_dependencies = 3;
+
+  // Labels on which the target depends that cannot be converted to a
+  // canonical label, sorted by label. A label that is both an explicit
+  // and an implicit dependency is only listed as an explicit one.
+  // These are recorded instead of causing the computation of
+  // PackageDependencies to fail, so that the other targets in the
+  // package can still be followed.
+  repeated UnresolvedDependency unresolved_dependencies = 4;
+}
+
+// Summary of the targets contained in parent nodes of
+// TargetDependenciesList.
+message TargetDependenciesListSummary {
+  // The name of the first target contained in this B-tree. This field
+  // can be used to efficiently look up targets contained in the B-tree.
+  string first_target_name = 1;
+}
+
+// The direct dependencies of the targets in a package, sorted by
+// target name and stored as a B-tree.
+alias TargetDependenciesList = bonanza.model.core.btree.Node<TargetDependencies, TargetDependenciesListSummary>;
 
 // TargetDirectDependencies returns the labels of the targets on which
 // a target depends directly, without applying any configuration. For
