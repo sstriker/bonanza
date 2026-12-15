@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"maps"
 	"math"
 	"slices"
 	"sync"
@@ -189,6 +190,19 @@ func newCacheTestStorage() *cacheTestStorage {
 	}
 }
 
+// clone returns a copy of the objects and tags in storage, so that
+// several builds can start from the same state.
+func (s *cacheTestStorage) clone() *cacheTestStorage {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	c := newCacheTestStorage()
+	maps.Copy(c.objects, s.objects)
+	maps.Copy(c.tags, s.tags)
+	maps.Copy(c.resultTags, s.resultTags)
+	maps.Copy(c.keyedDecodingParameters, s.keyedDecodingParameters)
+	return c
+}
+
 type cacheTestMetadata struct{}
 
 func (cacheTestMetadata) Discard() {}
@@ -310,6 +324,8 @@ type cacheTestComputer struct {
 
 	lock        sync.Mutex
 	evaluations map[uint32]int
+	// The number of evaluations of each key that yielded a value.
+	completions map[uint32]int
 	rootValue   uint32
 }
 
@@ -365,6 +381,12 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 	if !ok {
 		return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, model_evaluation.ErrMissingDependency
 	}
+	c.lock.Lock()
+	if c.completions == nil {
+		c.completions = map[uint32]int{}
+	}
+	c.completions[n]++
+	c.lock.Unlock()
 	return protoValue(
 		&wrapperspb.UInt32Value{Value: v},
 	), nil
@@ -433,12 +455,24 @@ type cacheTestHarness struct {
 	// If set, the router that decides which units of fan-out are
 	// evaluated by other builders during the next build.
 	fanOutRouter model_evaluation.FanOutRouter
+	// The number of tag writes that takeUpdatedTags() returned.
+	takenWrites int
 }
 
 const cacheTestIndirectionMaximumAge = time.Hour
 
 func newCacheTestHarness(t *testing.T) *cacheTestHarness {
-	return newCacheTestHarnessWithEncoders(
+	return newCacheTestHarnessWithStorage(newCacheTestStorage())
+}
+
+func newCacheTestHarnessWithEncoders(cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder, cacheKeyedEncoder model_encoding.KeyedBinaryEncoder) *cacheTestHarness {
+	return newCacheTestHarnessWithEncodersAndStorage(cacheDeterministicEncoder, cacheKeyedEncoder, newCacheTestStorage())
+}
+
+// newCacheTestHarnessWithStorage creates a test harness like
+// newCacheTestHarness(), that uses existing storage.
+func newCacheTestHarnessWithStorage(storage *cacheTestStorage) *cacheTestHarness {
+	return newCacheTestHarnessWithEncodersAndStorage(
 		util.Must(model_encoding.NewEncryptingDeterministicBinaryEncoder(
 			bytes.Repeat([]byte{0x42}, 32),
 			nil,
@@ -447,11 +481,11 @@ func newCacheTestHarness(t *testing.T) *cacheTestHarness {
 			bytes.Repeat([]byte{0x43}, 32),
 			nil,
 		)),
+		storage,
 	)
 }
 
-func newCacheTestHarnessWithEncoders(cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder, cacheKeyedEncoder model_encoding.KeyedBinaryEncoder) *cacheTestHarness {
-	storage := newCacheTestStorage()
+func newCacheTestHarnessWithEncodersAndStorage(cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder, cacheKeyedEncoder model_encoding.KeyedBinaryEncoder, storage *cacheTestStorage) *cacheTestHarness {
 	cacheKeyedEncoder = recordingKeyedEncoder{
 		KeyedBinaryEncoder: cacheKeyedEncoder,
 		storage:            storage,
@@ -591,6 +625,38 @@ func (h *cacheTestHarness) startBuild(
 		root:        root,
 		evaluations: map[uint32]int{},
 	}
+	recursiveComputer, queues := h.newRecursiveComputer(t, computer, overrides)
+	if h.started != nil {
+		h.started(recursiveComputer)
+	}
+
+	h.builds++
+	probeKeyState, err := recursiveComputer.GetOrCreateKeyState(
+		util.Must(
+			marshalTestTopLevelAny(
+				model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
+					&wrapperspb.StringValue{Value: h.getProbeName()},
+				),
+			),
+		),
+	)
+	require.NoError(t, err)
+	return &cacheTestBuild{
+		harness:           h,
+		computer:          computer,
+		queues:            queues,
+		recursiveComputer: recursiveComputer,
+		probeKeyState:     probeKeyState,
+	}
+}
+
+// newRecursiveComputer creates a RecursiveComputer that uses the
+// harness' storage and settings, and has overrides installed.
+func (h *cacheTestHarness) newRecursiveComputer(
+	t *testing.T,
+	computer model_evaluation.Computer[object.LocalReference, model_core.ReferenceMetadata],
+	overrides map[uint32]uint32,
+) (*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata]) {
 	queues := h.queues
 	if queues == nil {
 		queues = model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](4).NewQueues()
@@ -626,28 +692,7 @@ func (h *cacheTestHarness) startBuild(
 	for key, value := range overrides {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))
 	}
-	if h.started != nil {
-		h.started(recursiveComputer)
-	}
-
-	h.builds++
-	probeKeyState, err := recursiveComputer.GetOrCreateKeyState(
-		util.Must(
-			marshalTestTopLevelAny(
-				model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
-					&wrapperspb.StringValue{Value: h.getProbeName()},
-				),
-			),
-		),
-	)
-	require.NoError(t, err)
-	return &cacheTestBuild{
-		harness:           h,
-		computer:          computer,
-		queues:            queues,
-		recursiveComputer: recursiveComputer,
-		probeKeyState:     probeKeyState,
-	}
+	return recursiveComputer, queues
 }
 
 // evaluate evaluates keys until the probe key has been evaluated, or
