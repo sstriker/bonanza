@@ -102,13 +102,16 @@ func TestComputeRawActionResultValue(t *testing.T) {
 			SetCommandReference(attachObject(patcher, command).Build()).
 			SetInputRootReference((&model_filesystem_pb.DirectoryReferenceBuilder{}).Build())
 	})
-	key := newBuilderView[model_analysis_pb.RawActionResult_KeyView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RawActionResult_KeyBuilder {
-		return (&model_analysis_pb.RawActionResult_KeyBuilder{}).
-			SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
-				SetPlatformPkixPublicKey(platformPKIXPublicKey).
-				SetActionReference(attachObject(patcher, action).Build()).
-				Build())
-	})
+	newKey := func(commandFailures model_analysis_pb.ExecuteRequest_CommandFailures) model_core.Message[model_analysis_pb.RawActionResult_KeyView, model_core.CreatedObjectTree] {
+		return newBuilderView[model_analysis_pb.RawActionResult_KeyView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RawActionResult_KeyBuilder {
+			return (&model_analysis_pb.RawActionResult_KeyBuilder{}).
+				SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
+					SetPlatformPkixPublicKey(platformPKIXPublicKey).
+					SetActionReference(attachObject(patcher, action).Build()).
+					SetCommandFailures(commandFailures).
+					Build())
+		})
+	}
 
 	outputs := newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
 		return (&model_command_pb.OutputsBuilder{}).
@@ -121,7 +124,7 @@ func TestComputeRawActionResultValue(t *testing.T) {
 	// the provided BaseComputer. If workerResult is not nil, the
 	// action is expected to run, completing with the provided
 	// Result.
-	computeWithTester := func(t *testing.T, bct *baseComputerTester, workerResult *model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]) model_core.Message[model_analysis_pb.RawActionResult_ValueView, model_core.CreatedObjectTree] {
+	computeWithKey := func(t *testing.T, bct *baseComputerTester, key model_core.Message[model_analysis_pb.RawActionResult_KeyView, model_core.CreatedObjectTree], workerResult *model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]) model_core.Message[model_analysis_pb.RawActionResult_ValueView, model_core.CreatedObjectTree] {
 		e := NewMockRawActionResultEnvironmentForTesting(ctrl)
 		e.EXPECT().GetActionEncodersValue(eqKey(&model_analysis_pb.ActionEncoders_KeyBuilder{})).
 			Return(actionEncodersValue).AnyTimes()
@@ -156,6 +159,9 @@ func TestComputeRawActionResultValue(t *testing.T) {
 		value, err := bct.computer.ComputeRawActionResultValue(ctx, key, e)
 		require.NoError(t, err)
 		return model_core.Unpatch(capturer, model_core.BuildPatched(value)).Decay()
+	}
+	computeWithTester := func(t *testing.T, bct *baseComputerTester, workerResult *model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]) model_core.Message[model_analysis_pb.RawActionResult_ValueView, model_core.CreatedObjectTree] {
+		return computeWithKey(t, bct, newKey(model_analysis_pb.ExecuteRequest_NOT_CACHED), workerResult)
 	}
 
 	// computeWithWorkerResult runs ComputeRawActionResultValue()
@@ -250,36 +256,101 @@ func TestComputeRawActionResultValue(t *testing.T) {
 		}
 	})
 
-	t.Run("ActionCacheOnlyStoresSuccesses", func(t *testing.T) {
-		// Only results of actions that completed with status
-		// OK and exit code zero should be stored in the action
-		// cache. Results of actions that failed should be
-		// returned to the caller, but running the action again
-		// should cause it to be executed once more, as the
-		// failure may have been transient.
+	t.Run("ActionCacheNeverStoresIncompleteResults", func(t *testing.T) {
+		// Results of actions that did not run to completion
+		// (e.g., because they timed out, or the worker failed
+		// to download their inputs) say more about the worker
+		// than about the action. They should be returned to
+		// the caller, but never be stored in the action cache,
+		// regardless of how failures are handled.
 		for name, tc := range map[string]struct {
-			workerResult     model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]
-			expectedCode     codes.Code
-			expectedExitCode int64
+			workerResult model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]
+			expectedCode codes.Code
 		}{
-			"NonZeroExitCode": {newTestWorkerResult(1, outputs, "1", time.Second), codes.OK, 1},
-			"Timeout":         {newTestFailedWorkerResult(status.New(codes.DeadlineExceeded, "Command execution timed out"), outputs), codes.DeadlineExceeded, 0},
-			"InputsMissing":   {newTestFailedWorkerResult(status.New(codes.NotFound, "Failed to read action"), outputs), codes.NotFound, 0},
+			"Timeout":       {newTestFailedWorkerResult(status.New(codes.DeadlineExceeded, "Command execution timed out"), outputs), codes.DeadlineExceeded},
+			"InputsMissing": {newTestFailedWorkerResult(status.New(codes.NotFound, "Failed to read action"), outputs), codes.NotFound},
+			"StartFailure":  {newTestFailedWorkerResult(status.New(codes.InvalidArgument, "Failed to run command: Executable not found"), outputs), codes.InvalidArgument},
 		} {
-			t.Run(name, func(t *testing.T) {
-				actionCache := &fakeActionCache{}
-				bctWithCache := newBaseComputerTesterWithActionCache(ctrl, actionCache)
-				value1 := computeWithTester(t, bctWithCache, &tc.workerResult)
-				require.Empty(t, actionCache.results)
-				value2 := computeWithTester(t, bctWithCache, &tc.workerResult)
-				require.Empty(t, actionCache.results)
-				require.Equal(t, value1.Message.Raw(), value2.Message.Raw())
+			for _, commandFailures := range []model_analysis_pb.ExecuteRequest_CommandFailures{
+				model_analysis_pb.ExecuteRequest_NOT_CACHED,
+				model_analysis_pb.ExecuteRequest_RETURNED,
+				model_analysis_pb.ExecuteRequest_RERUN,
+			} {
+				t.Run(name+"/"+commandFailures.String(), func(t *testing.T) {
+					actionCache := &fakeActionCache{}
+					bctWithCache := newBaseComputerTesterWithActionCache(ctrl, actionCache)
+					key := newKey(commandFailures)
+					value1 := computeWithKey(t, bctWithCache, key, &tc.workerResult)
+					require.Empty(t, actionCache.results)
+					value2 := computeWithKey(t, bctWithCache, key, &tc.workerResult)
+					require.Empty(t, actionCache.results)
+					require.Equal(t, value1.Message.Raw(), value2.Message.Raw())
 
-				result := readResult(t, value1)
-				require.Equal(t, tc.expectedCode, status.FromProto(result.Message.GetStatus().ToProto()).Code())
-				require.Equal(t, tc.expectedExitCode, result.Message.GetExitCode())
-			})
+					result := readResult(t, value1)
+					require.Equal(t, tc.expectedCode, status.FromProto(result.Message.GetStatus().ToProto()).Code())
+				})
+			}
 		}
+	})
+
+	t.Run("ActionCacheCommandFailures", func(t *testing.T) {
+		failure := newTestWorkerResult(1, outputs, "1", time.Second)
+		success := newTestWorkerResult(0, outputs, "2", 2*time.Second)
+		getReference := func(t *testing.T, value model_core.Message[model_analysis_pb.RawActionResult_ValueView, model_core.CreatedObjectTree]) object.LocalReference {
+			reference, err := model_core.FlattenDecodableReference(model_core.Nested(value, value.Message.GetResultReference()))
+			require.NoError(t, err)
+			return reference.Value.GetLocalReference()
+		}
+		getCachedReferences := func(actionCache *fakeActionCache) []object.LocalReference {
+			var references []object.LocalReference
+			for _, cachedResultReference := range actionCache.results {
+				references = append(references, cachedResultReference.Value.GetLocalReference())
+			}
+			return references
+		}
+
+		t.Run("NotCached", func(t *testing.T) {
+			// Failures of actions that are not hermetic
+			// should not be stored.
+			actionCache := &fakeActionCache{}
+			bctWithCache := newBaseComputerTesterWithActionCache(ctrl, actionCache)
+			key := newKey(model_analysis_pb.ExecuteRequest_NOT_CACHED)
+			computeWithKey(t, bctWithCache, key, &failure)
+			require.Empty(t, actionCache.results)
+		})
+
+		t.Run("Returned", func(t *testing.T) {
+			// Failures of actions that don't run tests
+			// should be stored, and be returned without
+			// executing the action again.
+			actionCache := &fakeActionCache{}
+			bctWithCache := newBaseComputerTesterWithActionCache(ctrl, actionCache)
+			key := newKey(model_analysis_pb.ExecuteRequest_RETURNED)
+			valueMiss := computeWithKey(t, bctWithCache, key, &failure)
+			require.Equal(t, []object.LocalReference{getReference(t, valueMiss)}, getCachedReferences(actionCache))
+			valueHit := computeWithKey(t, bctWithCache, key, nil)
+			require.Equal(t, valueMiss.Message.Raw(), valueHit.Message.Raw())
+			require.Equal(t, int64(1), readResult(t, valueHit).Message.GetExitCode())
+		})
+
+		t.Run("Rerun", func(t *testing.T) {
+			// Failures of tests should be stored, but cause
+			// the action to be executed again. A success
+			// should replace the failure in the cache, so
+			// that subsequent builds obtain the success.
+			actionCache := &fakeActionCache{}
+			bctWithCache := newBaseComputerTesterWithActionCache(ctrl, actionCache)
+			key := newKey(model_analysis_pb.ExecuteRequest_RERUN)
+			valueFailure := computeWithKey(t, bctWithCache, key, &failure)
+			require.Equal(t, []object.LocalReference{getReference(t, valueFailure)}, getCachedReferences(actionCache))
+
+			valueSuccess := computeWithKey(t, bctWithCache, key, &success)
+			require.Equal(t, int64(0), readResult(t, valueSuccess).Message.GetExitCode())
+			require.Equal(t, []object.LocalReference{getReference(t, valueSuccess)}, getCachedReferences(actionCache))
+
+			valueHit := computeWithKey(t, bctWithCache, key, nil)
+			require.Equal(t, valueSuccess.Message.Raw(), valueHit.Message.Raw())
+		})
 	})
 }
 
