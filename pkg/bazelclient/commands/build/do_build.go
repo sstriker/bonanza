@@ -1232,6 +1232,7 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		}
 
 		printCacheConflicts(namespace, model_core.Nested(result, result.Message.GetCacheConflicts()), logger, &messageFormatter, browser, outcomesReference)
+		printFlakes(namespace, model_core.Nested(result, result.Message.GetFlakes()), logger, &messageFormatter, browser, outcomesReference)
 
 		if f := result.Message.GetFailure(); f.IsSet() {
 			failureStatus := status.FromProto(f.GetStatus().ToProto())
@@ -1424,6 +1425,38 @@ func printCacheConflicts(namespace object.Namespace, cacheConflicts model_core.M
 		)
 		if cacheConflict.GetHasVariableDependencies() {
 			line = formatted.Join(line, formatted.Text(" (nondeterministic)"))
+		}
+		logger.Info(line)
+	}
+}
+
+// printFlakes prints the keys for which both a success and a failure
+// were observed.
+func printFlakes(namespace object.Namespace, flakes model_core.Message[protorecord.RepeatedMessage[model_evaluation_pb.Result_FlakeView], object.LocalReference], logger logging.Logger, messageFormatter *messageFormatter, browser *browserLinker, outcomesReference *model_core.Decodable[object.LocalReference]) {
+	if flakes.Message.IsEmpty() {
+		return
+	}
+	logger.Info(formatted.Text("The keys below yielded a success in one build and a failure in another. The success was used."))
+
+	longestType := 0
+	for flake := range flakes.Message.Values() {
+		if l := len(getAbbreviatedTypeName(flake.GetKey().GetValue().GetType().String())); longestType < l {
+			longestType = l
+		}
+	}
+	for flake := range flakes.Message.Values() {
+		line := formatKey(
+			namespace,
+			model_core.Nested(flakes, flake.GetKey()),
+			messageFormatter,
+			browser,
+			outcomesReference,
+			longestType,
+		)
+		if flake.GetFailureThenSuccess() {
+			line = formatted.Join(line, formatted.Text(" (failed in another build, succeeded in this build)"))
+		} else {
+			line = formatted.Join(line, formatted.Text(" (succeeded in another build, failed in this build)"))
 		}
 		logger.Info(line)
 	}
