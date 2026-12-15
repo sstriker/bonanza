@@ -279,3 +279,65 @@ func TestRecursiveComputerRuns(t *testing.T) {
 		require.Equal(t, []*keyState{ksH}, rc.GetWaitingKeysReachableFrom([]*keyState{ksRoot}))
 	})
 }
+
+func TestRecursiveComputerQuiescenceAcrossRuns(t *testing.T) {
+	// A RecursiveComputer that is kept across task runs uploads
+	// continuously. At the end of every run, WaitForQuiescence()
+	// waits for everything the run evaluated to be uploaded, and
+	// can be called again in the next run.
+	ctx := context.Background()
+	overrides := map[uint32]uint32{1: 1, 2: 2}
+	type keyState = model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]
+
+	h := newCacheTestHarness(t)
+	h.frontier = fanOutTestFrontier
+	computer := &cacheTestComputer{
+		functions:   fanOutTestFunctions(),
+		evaluations: map[uint32]int{},
+	}
+	rc, queues := h.newRecursiveComputer(t, computer, overrides)
+	rc.SetFanOutRouter(model_evaluation.NewLocalKeysFanOutRouter(nil))
+
+	uploadErr := make(chan error, 1)
+	go func() {
+		for {
+			if shouldContinue, err := rc.ProcessNextUploadableKey(ctx); err != nil || !shouldContinue {
+				uploadErr <- err
+				return
+			}
+		}
+	}()
+
+	run := func(n uint32) error {
+		rc.BeginRun()
+		ks, err := rc.GetOrCreateKeyState(cacheTestKey(n))
+		require.NoError(t, err)
+		rc.EvaluateLocally(ks)
+		rc.Demand([]*keyState{ks})
+		return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			queues.ProcessAllEvaluatableKeys(dependenciesGroup, rc)
+			if err := rc.WaitForSettled(ctx, ks); err != nil {
+				return err
+			}
+			return rc.WaitForQuiescence(ctx)
+		})
+	}
+
+	require.Equal(t, model_evaluation.ErrStalled, run(fanOutTestM))
+	require.NoError(t, rc.WaitForQuiescence(ctx))
+
+	writes := len(h.storage.getWrites())
+	require.NoError(t, run(fanOutTestL1))
+	statistics := rc.GetStatistics()
+	require.Zero(t, statistics.EvaluatedKeys)
+	require.Equal(t, uint64(1), statistics.ParkedKeys)
+	require.Greater(t, len(h.storage.getWrites()), writes)
+
+	writes = len(h.storage.getWrites())
+	require.NoError(t, run(fanOutTestM))
+	require.Zero(t, rc.GetStatistics().EvaluatedKeys)
+	require.Greater(t, len(h.storage.getWrites()), writes)
+
+	rc.GracefullyStopUploading()
+	require.NoError(t, <-uploadErr)
+}

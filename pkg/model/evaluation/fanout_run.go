@@ -1,5 +1,9 @@
 package evaluation
 
+import (
+	"context"
+)
+
 // PROTOTYPE: runs of a RecursiveComputer that is kept across the task
 // runs that a builder executes for a build (an evaluation session,
 // docs/fanout-task-reuse.md on
@@ -106,4 +110,53 @@ func (*RecursiveComputer[TReference, TMetadata]) prepareResumeLocked(ks *KeyStat
 		ks.consumedDependencies = ks.consumedDependencies[:0]
 		ks.consumedDependenciesCarried = false
 	}
+}
+
+// isQuiescentLocked returns whether no key is queued for evaluation,
+// being evaluated, or waiting to be uploaded or being uploaded. Keys
+// that are blocked, waiting or parked do not prevent quiescence.
+func (rc *RecursiveComputer[TReference, TMetadata]) isQuiescentLocked() bool {
+	return rc.evaluatableKeysCount == 0 &&
+		rc.evaluatingKeys.empty() &&
+		rc.evaluatedKeys.empty() &&
+		rc.uploadingKeys.empty()
+}
+
+// notifyQuiescenceLocked wakes up callers of WaitForQuiescence() if
+// the RecursiveComputer has become quiescent. This is cheap if nobody
+// is waiting.
+func (rc *RecursiveComputer[TReference, TMetadata]) notifyQuiescenceLocked() {
+	if rc.isQuiescentLocked() {
+		rc.quiescenceWait.Broadcast()
+	}
+}
+
+// WaitForQuiescence blocks until nothing is queued for evaluation,
+// being evaluated or being uploaded, and the tags of all uploaded keys
+// have been written. Unlike GracefullyStopUploading(), it does not
+// stop uploading, so that it can be called at the end of every run of
+// a RecursiveComputer that is kept across task runs. Keys may be
+// uploaded concurrently by calls to ProcessNextUploadableKey().
+func (rc *RecursiveComputer[TReference, TMetadata]) WaitForQuiescence(ctx context.Context) error {
+	rc.lock.Lock()
+	for !rc.isQuiescentLocked() && rc.abortErr == nil {
+		if err := rc.quiescenceWait.Wait(ctx, &rc.lock); err != nil {
+			return err
+		}
+	}
+	err := rc.abortErr
+	rc.lock.Unlock()
+	if err != nil {
+		return AbortedError{Err: err}
+	}
+	if err := rc.waitForHeldKeys(ctx); err != nil {
+		return err
+	}
+	if rc.aborted.Load() {
+		rc.lock.Lock()
+		err := rc.abortErr
+		rc.lock.Unlock()
+		return AbortedError{Err: err}
+	}
+	return nil
 }

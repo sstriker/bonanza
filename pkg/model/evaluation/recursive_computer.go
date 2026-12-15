@@ -154,6 +154,10 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	heldKeysLock          sync.Mutex
 	heldKeysWait          bonanza_sync.ConditionVariable
 
+	// Broadcast when the RecursiveComputer may have become
+	// quiescent (see WaitForQuiescence()).
+	quiescenceWait bonanza_sync.ConditionVariable
+
 	evaluatedKeys       keyStateList[TReference, TMetadata]
 	shouldStopUploading bool
 	evaluatedKeysWait   bonanza_sync.ConditionVariable
@@ -566,6 +570,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 			}
 		}
 	}
+	rc.notifyQuiescenceLocked()
 	rc.lock.Unlock()
 	return true
 }
@@ -767,6 +772,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextUploadableKey(ctx
 	rc.uploadingKeys.remove(ks)
 	rc.completedKeys.pushLast(ks)
 	rc.completedKeysWait.Broadcast()
+	rc.notifyQuiescenceLocked()
 	rc.lock.Unlock()
 	if us == nil {
 		return true, nil
@@ -1248,6 +1254,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) abortLocked(err error) {
 	}
 	rc.evaluatedKeysWait.Broadcast()
 	rc.completedKeysWait.Broadcast()
+	rc.quiescenceWait.Broadcast()
 	rc.heldKeysLock.Lock()
 	rc.heldKeysWait.Broadcast()
 	rc.heldKeysLock.Unlock()
