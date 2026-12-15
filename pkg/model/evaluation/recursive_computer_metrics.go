@@ -35,6 +35,16 @@ var (
 	)
 	evaluationAdoptionsEvaluationCache = evaluationAdoptionsTotal.WithLabelValues("evaluation_cache")
 
+	evaluationFlakesTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "evaluation",
+			Name:      "flakes_total",
+			Help:      "Number of keys for which both a success and a failure were observed, as builds computed different values, partitioned by which of the two was stored in the cache first.",
+		},
+		[]string{"direction", "key_type"},
+	)
+
 	evaluationRestartedKeysTotal = prometheus.NewCounter(
 		prometheus.CounterOpts{
 			Namespace: "bonanza",
@@ -61,6 +71,7 @@ func registerRecursiveComputerPrometheusMetrics() {
 	recursiveComputerPrometheusMetrics.Do(func() {
 		prometheus.MustRegister(resultTagUpdatesTotal)
 		prometheus.MustRegister(evaluationAdoptionsTotal)
+		prometheus.MustRegister(evaluationFlakesTotal)
 		prometheus.MustRegister(evaluationRestartedKeysTotal)
 		prometheus.MustRegister(evaluationRestartAbortsTotal)
 	})
