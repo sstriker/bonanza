@@ -32,6 +32,12 @@ func (c *baseComputer[TReference, TMetadata]) ComputeQueryResultValue(ctx contex
 		return PatchedQueryResultValue[TMetadata]{}, err
 	}
 	value := (&model_analysis_pb.QueryResult_ValueBuilder{}).SetTargets(btree.BuildAll(targets.Message))
+	if errs := queryExpansion.Message.GetErrors(); errs.Len() > 0 {
+		// Errors are sorted and free of duplicates already.
+		queryErrors := queryErrors{}
+		queryErrors.addAll(errs)
+		value.SetErrors(queryErrors.build())
+	}
 	return model_core.NewPatchedMessage(value, targets.Patcher), nil
 }
 
