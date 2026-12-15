@@ -19,8 +19,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Resolver_ResolveTag_FullMethodName      = "/bonanza.storage.tag.Resolver/ResolveTag"
-	Resolver_GetStorageState_FullMethodName = "/bonanza.storage.tag.Resolver/GetStorageState"
+	Resolver_ResolveTag_FullMethodName  = "/bonanza.storage.tag.Resolver/ResolveTag"
+	Resolver_ResolveTags_FullMethodName = "/bonanza.storage.tag.Resolver/ResolveTags"
 )
 
 // ResolverClient is the client API for Resolver service.
@@ -28,7 +28,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type ResolverClient interface {
 	ResolveTag(ctx context.Context, in *ResolveTagRequest, opts ...grpc.CallOption) (*ResolveTagResponse, error)
-	GetStorageState(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*GetStorageStateResponse, error)
+	ResolveTags(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ResolveTagsRequest, ResolveTagsResponse], error)
 }
 
 type resolverClient struct {
@@ -49,22 +49,25 @@ func (c *resolverClient) ResolveTag(ctx context.Context, in *ResolveTagRequest, 
 	return out, nil
 }
 
-func (c *resolverClient) GetStorageState(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*GetStorageStateResponse, error) {
+func (c *resolverClient) ResolveTags(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ResolveTagsRequest, ResolveTagsResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(GetStorageStateResponse)
-	err := c.cc.Invoke(ctx, Resolver_GetStorageState_FullMethodName, in, out, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Resolver_ServiceDesc.Streams[0], Resolver_ResolveTags_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	x := &grpc.GenericClientStream[ResolveTagsRequest, ResolveTagsResponse]{ClientStream: stream}
+	return x, nil
 }
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Resolver_ResolveTagsClient = grpc.BidiStreamingClient[ResolveTagsRequest, ResolveTagsResponse]
 
 // ResolverServer is the server API for Resolver service.
 // All implementations should embed UnimplementedResolverServer
 // for forward compatibility.
 type ResolverServer interface {
 	ResolveTag(context.Context, *ResolveTagRequest) (*ResolveTagResponse, error)
-	GetStorageState(context.Context, *emptypb.Empty) (*GetStorageStateResponse, error)
+	ResolveTags(grpc.BidiStreamingServer[ResolveTagsRequest, ResolveTagsResponse]) error
 }
 
 // UnimplementedResolverServer should be embedded to have
@@ -77,8 +80,8 @@ type UnimplementedResolverServer struct{}
 func (UnimplementedResolverServer) ResolveTag(context.Context, *ResolveTagRequest) (*ResolveTagResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveTag not implemented")
 }
-func (UnimplementedResolverServer) GetStorageState(context.Context, *emptypb.Empty) (*GetStorageStateResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method GetStorageState not implemented")
+func (UnimplementedResolverServer) ResolveTags(grpc.BidiStreamingServer[ResolveTagsRequest, ResolveTagsResponse]) error {
+	return status.Error(codes.Unimplemented, "method ResolveTags not implemented")
 }
 func (UnimplementedResolverServer) testEmbeddedByValue() {}
 
@@ -118,23 +121,12 @@ func _Resolver_ResolveTag_Handler(srv interface{}, ctx context.Context, dec func
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Resolver_GetStorageState_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(emptypb.Empty)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(ResolverServer).GetStorageState(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Resolver_GetStorageState_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ResolverServer).GetStorageState(ctx, req.(*emptypb.Empty))
-	}
-	return interceptor(ctx, in, info, handler)
+func _Resolver_ResolveTags_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(ResolverServer).ResolveTags(&grpc.GenericServerStream[ResolveTagsRequest, ResolveTagsResponse]{ServerStream: stream})
 }
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Resolver_ResolveTagsServer = grpc.BidiStreamingServer[ResolveTagsRequest, ResolveTagsResponse]
 
 // Resolver_ServiceDesc is the grpc.ServiceDesc for Resolver service.
 // It's only intended for direct use with grpc.RegisterService,
@@ -147,17 +139,21 @@ var Resolver_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "ResolveTag",
 			Handler:    _Resolver_ResolveTag_Handler,
 		},
+	},
+	Streams: []grpc.StreamDesc{
 		{
-			MethodName: "GetStorageState",
-			Handler:    _Resolver_GetStorageState_Handler,
+			StreamName:    "ResolveTags",
+			Handler:       _Resolver_ResolveTags_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
 	Metadata: "bonanza.build/pkg/proto/storage/tag/tag.proto",
 }
 
 const (
-	Updater_UpdateTag_FullMethodName = "/bonanza.storage.tag.Updater/UpdateTag"
+	Updater_UpdateTag_FullMethodName  = "/bonanza.storage.tag.Updater/UpdateTag"
+	Updater_UpdateTags_FullMethodName = "/bonanza.storage.tag.Updater/UpdateTags"
 )
 
 // UpdaterClient is the client API for Updater service.
@@ -165,6 +161,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type UpdaterClient interface {
 	UpdateTag(ctx context.Context, in *UpdateTagRequest, opts ...grpc.CallOption) (*UpdateTagResponse, error)
+	UpdateTags(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[UpdateTagsRequest, UpdateTagsResponse], error)
 }
 
 type updaterClient struct {
@@ -185,11 +182,25 @@ func (c *updaterClient) UpdateTag(ctx context.Context, in *UpdateTagRequest, opt
 	return out, nil
 }
 
+func (c *updaterClient) UpdateTags(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[UpdateTagsRequest, UpdateTagsResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Updater_ServiceDesc.Streams[0], Updater_UpdateTags_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[UpdateTagsRequest, UpdateTagsResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Updater_UpdateTagsClient = grpc.BidiStreamingClient[UpdateTagsRequest, UpdateTagsResponse]
+
 // UpdaterServer is the server API for Updater service.
 // All implementations should embed UnimplementedUpdaterServer
 // for forward compatibility.
 type UpdaterServer interface {
 	UpdateTag(context.Context, *UpdateTagRequest) (*UpdateTagResponse, error)
+	UpdateTags(grpc.BidiStreamingServer[UpdateTagsRequest, UpdateTagsResponse]) error
 }
 
 // UnimplementedUpdaterServer should be embedded to have
@@ -201,6 +212,9 @@ type UnimplementedUpdaterServer struct{}
 
 func (UnimplementedUpdaterServer) UpdateTag(context.Context, *UpdateTagRequest) (*UpdateTagResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateTag not implemented")
+}
+func (UnimplementedUpdaterServer) UpdateTags(grpc.BidiStreamingServer[UpdateTagsRequest, UpdateTagsResponse]) error {
+	return status.Error(codes.Unimplemented, "method UpdateTags not implemented")
 }
 func (UnimplementedUpdaterServer) testEmbeddedByValue() {}
 
@@ -240,6 +254,13 @@ func _Updater_UpdateTag_Handler(srv interface{}, ctx context.Context, dec func(i
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Updater_UpdateTags_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(UpdaterServer).UpdateTags(&grpc.GenericServerStream[UpdateTagsRequest, UpdateTagsResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Updater_UpdateTagsServer = grpc.BidiStreamingServer[UpdateTagsRequest, UpdateTagsResponse]
+
 // Updater_ServiceDesc is the grpc.ServiceDesc for Updater service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -252,6 +273,13 @@ var Updater_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Updater_UpdateTag_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "UpdateTags",
+			Handler:       _Updater_UpdateTags_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
+	},
 	Metadata: "bonanza.build/pkg/proto/storage/tag/tag.proto",
 }

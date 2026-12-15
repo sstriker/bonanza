@@ -165,7 +165,7 @@ func main() {
 		}
 
 		tagResolverClient := tag_pb.NewResolverClient(storageGRPCClient)
-		tagResolver := tag_grpc.NewResolver(
+		tagResolver := tag_grpc.NewStreamingResolver(
 			tagResolverClient,
 			/* leaseValidationContextSource = */ nil,
 		)
