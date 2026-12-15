@@ -1,0 +1,221 @@
+edition = "2024";
+
+package bonanza.configuration.bonanza_builder;
+
+import "bonanza.build/pkg/proto/configuration/model/parser/parser.proto";
+import "bonanza.build/pkg/proto/configuration/storage/object/local/local.proto";
+import "bonanza.build/pkg/proto/storage/object/object.proto";
+import "github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/filesystem.proto";
+import "github.com/buildbarn/bb-storage/pkg/proto/configuration/eviction/eviction.proto";
+import "github.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto";
+import "github.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto";
+import "github.com/buildbarn/bb-storage/pkg/proto/configuration/x509/x509.proto";
+import "google/protobuf/duration.proto";
+
+option features.field_presence = IMPLICIT;
+option go_package = "bonanza.build/pkg/proto/configuration/bonanza_builder";
+
+message ApplicationConfiguration {
+  // Common configuration options that apply to all Buildbarn binaries.
+  buildbarn.configuration.global.Configuration global = 1;
+
+  // gRPC client that communicates with the storage frontend.
+  buildbarn.configuration.grpc.ClientConfiguration storage_grpc_client = 3;
+
+  // Storage space for temporary files.
+  buildbarn.configuration.filesystem.FilePoolConfiguration file_pool = 5;
+
+  // gRPC client that communicates with the remoteexecution service of
+  // the scheduler to request the execution of build actions.
+  buildbarn.configuration.grpc.ClientConfiguration execution_grpc_client = 7;
+
+  // Elliptic-curve private key used to compute a shared secret for
+  // encrypting actions to submit to the scheduler. The key must be in
+  // PKCS #8, ASN.1 DER form, stored in a PEM block of type "PRIVATE
+  // KEY".
+  //
+  // It is also permitted to provide an Ed25519 private key. Such a
+  // private key will be converted to an X25519 private key by mapping
+  // its Edwards point to a Montgomery point using the birational map
+  // provided in RFC 7748.
+  string execution_client_private_key = 8 [debug_redact = true];
+
+  // Client certificate that needs to be presented to workers to
+  // authenticate, followed by any intermediate certificates.
+  // Certificates must be stored in PEM blocks of type "CERTIFICATE".
+  string execution_client_certificate_chain = 9;
+
+  // gRPC client that communicates with the remoteworker service of the
+  // scheduler to accept incoming builds.
+  buildbarn.configuration.grpc.ClientConfiguration remote_worker_grpc_client =
+      10;
+
+  // Elliptic-curve private keys used to compute a shared secret for
+  // decrypting build requests obtained from the scheduler. The public
+  // keys associated with these private keys are used by the scheduler
+  // to identify the platform and route actions.
+  //
+  // Keys must be in PKCS #8, ASN.1 DER form, stored in a PEM block of
+  // type "PRIVATE KEY".
+  repeated string platform_private_keys = 11 [debug_redact = true];
+
+  // Strategy for verifying X.509 client certificates that are provided
+  // as part of the build request submitted by clients. This effectively
+  // controls which clients are permitted to use this worker.
+  buildbarn.configuration.x509.ClientCertificateVerifierConfiguration
+      client_certificate_verifier = 12;
+
+  // Fields that need to be attached to the ID of the worker, as
+  // announced to the scheduler.
+  map<string, string> worker_id = 13;
+
+  // Cache that resides on disk of objects read from storage that have
+  // not yet been decoded or parsed. When not set, objects are only
+  // cached in memory (see 'parsed_object_pool').
+  bonanza.configuration.storage.object.local.StoreConfiguration
+      local_object_store = 17;
+
+  // Cache that resides in memory of objects read from storage that have
+  // been decoded and parsed. When not set, each object will always be
+  // read from storage.
+  bonanza.configuration.model.parser.ParsedObjectPool parsed_object_pool = 14;
+
+  // The maximum number of times the evaluation function may be invoked
+  // in parallel for evaluation steps that are performed locally (e.g.,
+  // configuring a target, or constructing an action's input root).
+  //
+  // This option should be set to a value that is proportional to the
+  // number of CPU cores available to bonanza_builder.
+  uint32 local_evaluation_concurrency = 15;
+
+  // The maximum number of times the evaluation function may be invoked
+  // in parallel for evaluation steps that are performed remotely (e.g.,
+  // running an action on bonanza_worker, or instructing bonanza_fetcher
+  // to download a file). Cache lookups are also performed with this
+  // concurrency, as they mostly wait for storage. Keys only consume
+  // local evaluation concurrency once a cache lookup yields a miss.
+  //
+  // This option should be set to a value that is proportional to the
+  // maximum number of workers a single build may utilize.
+  uint32 remote_evaluation_concurrency = 16;
+
+  // The number of goroutines to spawn that are responsible for
+  // uploading values yielded by the evaluation function to Object Store
+  // and creating tags in Tag Store, so that subsequent builds can
+  // perform cache lookups against them.
+  uint32 upload_concurrency = 20;
+
+  // The maximum number of concurrent read operations this process
+  // should issue against object storage.
+  int64 object_store_concurrency = 18;
+
+  // Ed25519 private key used to sign tags referring to cached
+  // evaluations. The key must be in PKCS #8, ASN.1 DER form, stored in
+  // a PEM block of type "PRIVATE KEY".
+  string cache_tag_signature_private_key = 19 [debug_redact = true];
+
+  // Limits on the number of objects and their combined size that may be
+  // kept in memory while evaluating. Objects created during evaluation
+  // are written to storage asynchronously. Once written, they are kept
+  // in memory as a cache until space is needed. If the limit is reached
+  // and none of the objects have been written to storage yet,
+  // evaluation is blocked until writes complete.
+  //
+  // The size limit must be at least as large as the maximum object
+  // size permitted by the reference format.
+  bonanza.storage.object.Limit buffered_objects_limit = 21;
+
+  // The cache replacement policy to use for evicting objects that have
+  // been written to storage from memory. Objects are touched when they
+  // are created or read during evaluation.
+  buildbarn.configuration.eviction.CacheReplacementPolicy
+      buffered_objects_cache_replacement_policy = 22;
+
+  // The set of dependencies of a key may vary between evaluations.
+  // When uploading results into the cache, existing lookup results
+  // are merged with ones describing the current evaluation, causing
+  // cache lookups to require additional round trips. This option
+  // controls how long lookup results containing such indirection may
+  // be merged. After this amount of time has passed, they are
+  // overwritten with lookup results that only describe the current
+  // evaluation, ensuring that the amount of indirection does not
+  // continue to grow over time.
+  google.protobuf.Duration cache_lookup_result_indirection_maximum_age = 23;
+
+  // If set, permit clients to submit actions that use binary encoders
+  // that don't perform encryption. By default such actions are
+  // rejected, ensuring that this process only reads and writes
+  // encrypted objects on behalf of clients.
+  bool permit_unencrypted_binary_encoders = 24;
+
+  // Evaluation results are stored in the cache in the form of
+  // graphlets. A graphlet contains the evaluation of a key, together
+  // with those of some of its transitive dependencies. Cache lookups
+  // of graphlets are keyed by the values of the remaining dependencies,
+  // which are said to be hoisted.
+  //
+  // Storing more dependencies in a graphlet allows larger parts of the
+  // build graph to be obtained through a single cache lookup. However,
+  // this tends to increase the number of hoisted dependencies, and
+  // thus the amount of data that needs to be stored per graphlet.
+  //
+  // This option controls the number of hoisted dependencies up to
+  // which dependencies are stored in a graphlet. Keys may exceed this
+  // number if they have more direct dependencies.
+  //
+  // As this option affects the shape of graphlets, builders using
+  // different values do not share cache entries.
+  //
+  // Recommended value: 64
+  uint32 maximum_hoisted_dependencies_count = 25;
+
+<<<<<<<
+  // Ed25519 public keys of credential services in PKIX, ASN.1 DER
+  // form. Statements of which hosts a build may obtain credentials for
+  // are only accepted if they are signed with one of these keys.
+  // Without them, no build is considered to have credentials for any
+  // host.
+  repeated bytes credential_authorization_pkix_public_keys = 29;
+=======
+  message TagResolutionCache {
+    // The interval at which tags that were served from the cache are
+    // resolved against storage in the background. Every tag that is
+    // used is resolved at most once per interval. Resolving tags
+    // against storage is what causes leases to be renewed, and what
+    // causes updated and removed tags to be observed.
+    //
+    // Recommended value: 60s
+    google.protobuf.Duration refresh_interval = 1;
+
+    // The maximum number of tags that are resolved against storage in
+    // parallel in the background.
+    //
+    // Recommended value: 16
+    uint32 refresh_concurrency = 2;
+
+    // The maximum amount of time for which a tag may be served from
+    // the cache, counted from the last time it was resolved against
+    // storage.
+    //
+    // Storage reports a tag as being complete if the lease of the
+    // object it references exceeds the watermark by at least
+    // lease_renewal_fraction times the amount of data that is
+    // retained. The sum of this option, refresh_interval and the
+    // duration of the longest build must be well below the time it
+    // takes storage to overwrite that amount of data.
+    google.protobuf.Duration maximum_age = 3;
+
+    // The maximum number of tags to keep in memory.
+    uint32 maximum_entries = 4;
+  }
+
+  // If set, keep tags that were resolved in memory, so that subsequent
+  // builds don't need to resolve them against storage while they run.
+  // Tags that are served from memory are resolved against storage in
+  // the background.
+  //
+  // The cache is soft state. A builder that lacks an entry resolves
+  // the tag against storage, and obtains the same result.
+  TagResolutionCache tag_resolution_cache = 28;
+>>>>>>>
+}

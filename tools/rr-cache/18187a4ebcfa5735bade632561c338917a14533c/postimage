@@ -1,0 +1,385 @@
+edition = "2024";
+
+package bonanza.storage.tag;
+
+import "bonanza.build/pkg/proto/storage/object/object.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+import "google/rpc/status.proto";
+
+option features.field_presence = IMPLICIT;
+option go_package = "bonanza.build/pkg/proto/storage/tag";
+
+// Tag Store is a data store for tagging objects stored in the Object
+// Store, so that they can be looked up using arbitrary keys.
+//
+// This data store fulfils a role similar to REv2's Action Cache. It can
+// also be used to replace Buildbarn specific data stores, such as the
+// Initial Size Class Cache (ISCC) and File System Access Cache (FSAC).
+// However, as the Tag Store is only capable of storing a single
+// reference, any information associated with the key needs to be stored
+// inside a separate object residing in the Object Store.
+//
+// Tags are keyed by an elliptic-curve public key and a use case
+// specific hash. Knowing the public key is sufficient for reading
+// entries from Tag Store and validating their integrity. Knowing the
+// private key is necessary for creating new tags or updating existing
+// tags.
+//
+// If multiple values are written for the same tag, servers keep the
+// preferred value, as described in the documentation of Value. As
+// values are signed, clients who are only in the possession of the
+// public key are unable to overwrite tags with other values.
+//
+// Servers apply the same order to all values, regardless of the order
+// in which they are received. This means that replicas of a tag that
+// receive the same values converge to the same value, even if they
+// receive them in different orders. As the order is also applied when
+// leases of tags are renewed, replicas that temporarily disagree are
+// repaired by resolving the tag.
+
+service Resolver {
+  // Resolve the reference of an object that's associated with a given
+  // tag.
+  rpc ResolveTag(ResolveTagRequest) returns (ResolveTagResponse);
+
+  // Obtain a Bloom filter of the keys of tags stored by the server.
+  // Storage frontends may use it to answer lookups of tags that are
+  // certainly absent without contacting the storage shard. The filter
+  // only grows over time: keys of tags that are overwritten are not
+  // removed. Only provided by storage shards.
+  rpc GetKeyFilter(google.protobuf.Empty) returns (KeyFilter);
+
+  // Obtain the state of storage that determines whether leases that
+  // were observed to be valid in the past may still be valid.
+  //
+  // Clients that cache the results of ResolveTag() call this method to
+  // detect that storage has lost data (e.g., a storage server was
+  // restarted without access to its state), in which case all cached
+  // results need to be discarded.
+  //
+  // This method is only provided by storage frontends.
+  rpc GetStorageState(google.protobuf.Empty) returns (GetStorageStateResponse);
+
+  // Resolve the references of objects that are associated with tags,
+  // by sending operations over a stream. This follows the design of
+  // bonanza.storage.object.Uploader.UploadObjects().
+  //
+  // Clients that resolve many tags concurrently (builders against
+  // storage frontends, storage frontends against storage shards) send
+  // all of their operations over a single stream, as opposed to
+  // issuing a call per tag. This removes the per-call overhead of
+  // gRPC.
+  //
+  // The server processes operations concurrently, and returns the
+  // result of each operation as soon as it has completed. Results may
+  // thus be returned in a different order than the one in which
+  // operations were sent, and slow operations (e.g., ones that cause
+  // the leases of large graphs to be renewed) do not delay the results
+  // of others. Failures of individual operations are reported as part
+  // of their results, and do not terminate the stream.
+  rpc ResolveTags(stream ResolveTagsRequest)
+      returns (stream ResolveTagsResponse);
+}
+
+service Updater {
+  // Store a tag, or update a tag to refer to another object. The
+  // server keeps the preferred value out of the existing and the
+  // provided value (see Value), and returns the value it kept.
+  rpc UpdateTag(UpdateTagRequest) returns (UpdateTagResponse);
+
+  // Store or update tags, by sending operations over a stream. The
+  // semantics of the stream are identical to those of
+  // Resolver.ResolveTags().
+  rpc UpdateTags(stream UpdateTagsRequest) returns (stream UpdateTagsResponse);
+}
+
+message Key {
+  // Elliptic-curve public key in PKIX, ASN.1 DER form that was used to
+  // sign the tag.
+  //
+  // This implementation currently requires the public key to be of type
+  // Ed25519.
+  bytes signature_public_key = 1;
+
+  // Hash of parameters that are part of the key. The method that is
+  // used to compute the hash is application specific. If the hash is
+  // based on a Protobuf message, it is recommended that the message is
+  // embedded in a google.protobuf.Any prior to hashing.
+  //
+  // This implementation currently requires the hash to be 32 bytes (256
+  // bits) in size.
+  bytes hash = 2;
+}
+
+message Value {
+  // The object that is referenced by this tag.
+  bytes reference = 1;
+
+  // The point in time at which the value was created.
+  google.protobuf.Timestamp timestamp = 2;
+
+  // Determines which value is kept if multiple values are written for
+  // the same tag. If unset, the epoch is equal to the timestamp.
+  //
+  // Servers prefer values whose lease is valid over values whose lease
+  // is not, regardless of epoch and timestamp. Among values whose
+  // leases are both valid or both invalid, servers prefer the value
+  // having the highest epoch. Among values having the same epoch, they
+  // prefer the one having the lowest timestamp. Remaining ties are
+  // broken by preferring the lowest reference, followed by the lowest
+  // signature.
+  //
+  // - Tags that should always refer to the most recently written value
+  //   leave this field unset.
+  // - Tags that should keep referring to the first value written
+  //   (e.g., results of computations that are expected to be
+  //   deterministic) set this field to the Unix epoch (zero seconds,
+  //   zero nanoseconds).
+  // - A value that should replace all values written before it sets
+  //   this field to the current time.
+  //
+  // Servers reject values whose timestamp or epoch lies in the future.
+  //
+  // As this field is part of the value, it is covered by the
+  // signature. Servers that do not support this field therefore reject
+  // values that have it set, instead of ignoring it.
+  google.protobuf.Timestamp epoch = 3;
+}
+
+message SignedValue {
+  // The value payload.
+  Value value = 1;
+
+  // Cryptographic signature of the value, which allows clients to
+  // validate the integrity of the tag, using the ValueSigningInput
+  // message as the input.
+  bytes signature = 2;
+}
+
+// Input to the cryptographic signing function, which should be used to
+// generate and validate tag signatures.
+message ValueSigningInput {
+  // The format of the object reference contained in the value.
+  //
+  // Note that the instance name is not included in the value signing
+  // inputs. This is intentional, as it permits copying of objects and
+  // tags between namespaces. If isolation between instance names is
+  // required, different signing keys should be used.
+  bonanza.storage.object.ReferenceFormat.Value reference_format = 1;
+
+  // The hash contained in the key of the tag.
+  bytes key_hash = 2;
+
+  // The value payload of the tag.
+  Value value = 3;
+}
+
+message ResolveTagRequest {
+  // The namespace in which the tag resides.
+  bonanza.storage.object.Namespace namespace = 1;
+
+  // The key of the tag to request.
+  Key key = 2;
+
+  // If set, indicate that completeness checking of the currently known
+  // value of the tag may be skipped if it was created before the
+  // provided timestamp.
+  //
+  // Setting this option properly prevents additional work on the server
+  // if the client is going to ignore the tag's value anyway.
+  google.protobuf.Timestamp minimum_timestamp = 3;
+
+  // Information needed by storage shards to check the lease of the
+  // object referenced by the tag.
+  //
+  // The Resolver service is exposed both by storage frontends and
+  // storage shards. Storage frontends MUST set this field when calling
+  // into storage shards. All other clients MUST leave it unset.
+  // Storage shards reject requests that leave it unset, while storage
+  // frontends reject requests that set it.
+  bonanza.storage.object.LeaseValidationContext lease_validation_context = 4;
+}
+
+message ResolveTagResponse {
+  // The latest known value that is associated with the tag.
+  SignedValue signed_value = 1;
+
+  // If set, indicates that the lease against the object corresponding
+  // to the reference is valid. This implies that any transitively
+  // referenced object is known to be present.
+  bool complete = 2;
+}
+
+message GetStorageStateResponse {
+  message Replica {
+    // The watermark of the cluster of storage servers that make up
+    // the replica. Tags that were resolved before the watermark may
+    // refer to objects that are no longer present.
+    bonanza.storage.object.Watermark watermark = 1;
+
+    // Hash of the layout of the key space and the incarnations of the
+    // storage servers that make up the replica, as provided by storage
+    // frontends through LeaseValidationContext.incarnations_hash. If
+    // the value changes, storage servers invalidate all leases.
+    bytes incarnations_hash = 2;
+  }
+
+  // The state of each of the replicas of which storage consists.
+  repeated Replica replicas = 1;
+}
+
+message UpdateTagRequest {
+  // The namespace in which to create the tag.
+  bonanza.storage.object.Namespace namespace = 1;
+
+  // The key of the tag that should be updated.
+  Key key = 2;
+
+  // The value to assign to the tag. The server ignores the request if
+  // it prefers the currently stored value. See Value.
+  SignedValue signed_value = 3;
+
+  // The lease of the object referenced by the tag.
+  bytes lease = 4;
+
+  // Information needed by storage shards to detect that the lease is
+  // invalid.
+  //
+  // This field is mandatory. The Updater service is only exposed by
+  // storage shards, and only called by storage frontends.
+  bonanza.storage.object.LeaseValidationContext lease_validation_context = 5;
+}
+
+message KeyFilter {
+  // The bits of the filter, stored as little endian 64-bit words.
+  bytes bits = 1;
+
+  // The number of bits that are set for every key. Clients must not
+  // use filters with a hash count they do not support.
+  uint32 hash_count = 2;
+}
+
+message UpdateTagResponse {
+  // The value that is associated with the tag after the request was
+  // processed. This is either the value that was provided, or an
+  // existing value that the server preferred over it.
+  SignedValue signed_value = 1;
+
+  // If set, the lease of the object referenced by signed_value is
+  // valid, meaning that it and all transitively referenced objects are
+  // known to be present.
+  bool complete = 2;
+}
+
+message ResolveTagsRequest {
+  message Operation {
+    // An identifier chosen by the client, which is returned as part of
+    // the operation's result. It MUST differ from the identifiers of
+    // all other operations sent over the same stream whose results
+    // have not been returned yet.
+    uint64 id = 1;
+
+    // The namespace in which the tag resides.
+    bonanza.storage.object.Namespace namespace = 2;
+
+    // The key of the tag to request.
+    Key key = 3;
+
+    // See ResolveTagRequest.minimum_timestamp.
+    google.protobuf.Timestamp minimum_timestamp = 4;
+
+    // If set, the amount of time the client is willing to wait for
+    // the result of this operation. As the stream outlives individual
+    // operations, the deadline of the stream can't be used for this
+    // purpose. The server stops processing the operation once this
+    // amount of time has passed, freeing the worker it occupies.
+    google.protobuf.Duration timeout = 5;
+  }
+
+  // Information needed by storage shards to check the leases of the
+  // objects referenced by the tags, which applies to all operations
+  // contained in this message. If it is invalid, all of these
+  // operations fail.
+  //
+  // See ResolveTagRequest.lease_validation_context for when this field
+  // needs to be set.
+  bonanza.storage.object.LeaseValidationContext lease_validation_context = 1;
+
+  // The operations to perform.
+  repeated Operation operations = 2;
+}
+
+message ResolveTagsResponse {
+  message Result {
+    // The identifier of the operation to which this result belongs.
+    uint64 id = 1;
+
+    oneof type {
+      // The tag was resolved.
+      ResolveTagResponse resolved = 2;
+
+      // The operation failed. For example, the tag does not exist
+      // (NOT_FOUND).
+      google.rpc.Status error = 3;
+    }
+  }
+
+  // Results of operations that have completed, in arbitrary order.
+  repeated Result results = 1;
+}
+
+message UpdateTagsRequest {
+  message Operation {
+    // An identifier chosen by the client, which is returned as part of
+    // the operation's result. It MUST differ from the identifiers of
+    // all other operations sent over the same stream whose results
+    // have not been returned yet.
+    uint64 id = 1;
+
+    // The namespace in which to create the tag.
+    bonanza.storage.object.Namespace namespace = 2;
+
+    // The key of the tag that should be updated.
+    Key key = 3;
+
+    // See UpdateTagRequest.signed_value.
+    SignedValue signed_value = 4;
+
+    // The lease of the object referenced by the tag.
+    bytes lease = 5;
+
+    // See ResolveTagsRequest.Operation.timeout.
+    google.protobuf.Duration timeout = 6;
+  }
+
+  // Information needed by storage shards to detect that leases are
+  // invalid, which applies to all operations contained in this
+  // message. If it is invalid, all of these operations fail. This
+  // field is mandatory.
+  bonanza.storage.object.LeaseValidationContext lease_validation_context = 1;
+
+  // The operations to perform.
+  repeated Operation operations = 2;
+}
+
+message UpdateTagsResponse {
+  message Result {
+    // The identifier of the operation to which this result belongs.
+    uint64 id = 1;
+
+    oneof type {
+      // The tag was stored or updated. This contains the value that
+      // is associated with the tag afterwards, as returned by
+      // UpdateTag().
+      UpdateTagResponse updated = 2;
+
+      // The operation failed.
+      google.rpc.Status error = 3;
+    }
+  }
+
+  // Results of operations that have completed, in arbitrary order.
+  repeated Result results = 1;
+}

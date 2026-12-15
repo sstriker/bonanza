@@ -38,9 +38,10 @@ rrdir="$(git rev-parse --git-common-dir)/rr-cache"
 mkdir -p "$rrdir"
 cp -R "$here/rr-cache/." "$rrdir/"
 
-# Start from the current upstream main.
+# Start from the current upstream main, or from the commit named by
+# $BASE (e.g. to rebuild onto the base of the previous rebuild).
 git fetch upstream main
-base=$(git rev-parse FETCH_HEAD)
+base=$(git rev-parse "${BASE:-FETCH_HEAD}")
 git checkout -q -B wip "$base"
 
 # One merge commit per component.

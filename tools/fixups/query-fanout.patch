@@ -1,0 +1,52 @@
+diff --git a/pkg/model/evaluation/executor_action_cache_test.go b/pkg/model/evaluation/executor_action_cache_test.go
+index c2186ae9..aac64435 100644
+--- a/pkg/model/evaluation/executor_action_cache_test.go
++++ b/pkg/model/evaluation/executor_action_cache_test.go
+@@ -219,6 +219,7 @@ func TestExecutorActionCache(t *testing.T) {
+ 			binaryEncoderFactory,
+ 			clock.SystemClock,
+ 			analysisRegistry,
++			/* fanOutClient = */ nil,
+ 		)
+ 		_, _, resultCode, err := executor.Execute(ctx, action, time.Minute, make(chan *model_core.Decodable[object.LocalReference], 10))
+ 		require.NoError(t, err)
+diff --git a/pkg/model/evaluation/fanout_remote.go b/pkg/model/evaluation/fanout_remote.go
+index 43d4e20f..9ceb7b09 100644
+--- a/pkg/model/evaluation/fanout_remote.go
++++ b/pkg/model/evaluation/fanout_remote.go
+@@ -91,7 +91,7 @@ func (r *RemoteFanOutBatchRunner) RunBatch(ctx context.Context, batch FanOutBatc
+ 	if err != nil {
+ 		return FanOutBatchResult[buffered.Reference]{}, err
+ 	}
+-	createdAction, err := model_core.MarshalAndEncodeDeterministic(model_core.BuildPatched(action), r.referenceFormat, r.actionEncoder)
++	createdAction, err := model_core.NewMessageObjectWriter[buffered.ReferenceMetadata, model_evaluation_pb.ActionView](r.referenceFormat, r.actionEncoder).EncodeObject(model_core.BuildPatched(action))
+ 	if err != nil {
+ 		return FanOutBatchResult[buffered.Reference]{}, err
+ 	}
+diff --git a/pkg/model/evaluation/frontier_deep.go b/pkg/model/evaluation/frontier_deep.go
+index 01ea259e..09257bf2 100644
+--- a/pkg/model/evaluation/frontier_deep.go
++++ b/pkg/model/evaluation/frontier_deep.go
+@@ -343,7 +343,7 @@ func (vs *deepLookingUpValueState[TReference, TMetadata]) evaluate(ctx context.C
+ 	}
+ 
+ 	// No deep entry yielded a hit. Fall back to the initial lookup.
+-	return initialValueState[TReference, TMetadata]{}.evaluateInitialLookup(ctx, rc, ks)
++	return evaluateInitialLookup(ctx, rc, ks /* bypassTagCache = */, false)
+ }
+ 
+ func (deepLookingUpValueState[TReference, TMetadata]) isCacheLookup() bool {
+diff --git a/pkg/model/evaluation/recursive_computer_cache_test.go b/pkg/model/evaluation/recursive_computer_cache_test.go
+index 3b253022..2ad1b0b6 100644
+--- a/pkg/model/evaluation/recursive_computer_cache_test.go
++++ b/pkg/model/evaluation/recursive_computer_cache_test.go
+@@ -87,8 +87,7 @@ type cacheTestStorage struct {
+ 	resultTagModes     []model_tag.ResultTagMode
+ 	// The number of tags that were resolved, and the number of
+ 	// those that were resolved successfully.
+-	tagResolves      int
+-	tagResolvesFound int
++	tagResolves int
+ 	// Tags that were resolved successfully, and the length of
+ 	// writes, at the last call to collectGarbage().
+ 	resolvedTags     map[[sha256.Size]byte]struct{}

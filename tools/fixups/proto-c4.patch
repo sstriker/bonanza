@@ -1,0 +1,40 @@
+diff --git a/pkg/storage/tag/grpc/streaming_test.go b/pkg/storage/tag/grpc/streaming_test.go
+index ed9af1d3..0ef27790 100644
+--- a/pkg/storage/tag/grpc/streaming_test.go
++++ b/pkg/storage/tag/grpc/streaming_test.go
+@@ -156,7 +156,7 @@ func TestStreamingResolver(t *testing.T) {
+ 
+ 	// Let the client talk to an actual server through a pipe. Only
+ 	// a single stream should be created.
+-	server := tag.NewResolverServer(base, nil)
++	server := tag.NewResolverServer(base, nil, nil)
+ 	client := NewMockResolverClient(ctrl)
+ 	client.EXPECT().ResolveTags(gomock.Any()).DoAndReturn(
+ 		func(streamCtx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[tag_pb.ResolveTagsRequest, tag_pb.ResolveTagsResponse], error) {
+@@ -241,7 +241,7 @@ func TestStreamingResolverStreamFailure(t *testing.T) {
+ 		values:  map[tag.Key]tag.SignedValue{key: signedValue},
+ 		release: map[tag.Key]chan struct{}{key: release},
+ 	}
+-	server := tag.NewResolverServer(base, nil)
++	server := tag.NewResolverServer(base, nil, nil)
+ 	client := NewMockResolverClient(ctrl)
+ 	resolver := tag_grpc.NewStreamingResolver(client, nil)
+ 
+@@ -442,7 +442,7 @@ func TestStreamingResolverDeadline(t *testing.T) {
+ 	// isn't, the server keeps processing operations that nobody is
+ 	// waiting for, each occupying a worker.
+ 	base := &deadlineObservingResolver{contextErrors: make(chan error, 1)}
+-	server := tag.NewResolverServer(base, nil)
++	server := tag.NewResolverServer(base, nil, nil)
+ 	client := NewMockResolverClient(ctrl)
+ 	client.EXPECT().ResolveTags(gomock.Any()).DoAndReturn(
+ 		func(streamCtx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[tag_pb.ResolveTagsRequest, tag_pb.ResolveTagsResponse], error) {
+@@ -477,7 +477,7 @@ func TestStreamingResolverSlowStreamCreation(t *testing.T) {
+ 	server := tag.NewResolverServer(&blockingResolver{
+ 		values:  map[tag.Key]tag.SignedValue{key: signedValue},
+ 		release: map[tag.Key]chan struct{}{},
+-	}, nil)
++	}, nil, nil)
+ 
+ 	// Creating the stream blocks, e.g. because the connection to the
+ 	// server is still being established. Callers must still respect

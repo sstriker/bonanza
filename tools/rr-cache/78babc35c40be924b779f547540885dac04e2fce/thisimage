@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
+	"log"
 	"time"
 
 	"bonanza.build/pkg/crypto"
@@ -72,6 +73,7 @@ type executor struct {
 	cacheTagSignaturePrivateKey            ed25519.PrivateKey
 	uploadConcurrency                      uint32
 	cacheLookupResultIndirectionMaximumAge time.Duration
+	maximumHoistedDependenciesCount        uint32
 	binaryEncoderFactory                   model_encoding.BinaryEncoderFactory
 	clock                                  clock.Clock
 	registry                               *reflection.Registry
@@ -91,6 +93,7 @@ func NewExecutor(
 	cacheTagSignaturePrivateKey ed25519.PrivateKey,
 	uploadConcurrency uint32,
 	cacheLookupResultIndirectionMaximumAge time.Duration,
+	maximumHoistedDependenciesCount uint32,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
 	clock clock.Clock,
 	registry *reflection.Registry,
@@ -107,6 +110,7 @@ func NewExecutor(
 		cacheTagSignaturePrivateKey:            cacheTagSignaturePrivateKey,
 		uploadConcurrency:                      uploadConcurrency,
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
+		maximumHoistedDependenciesCount:        maximumHoistedDependenciesCount,
 		binaryEncoderFactory:                   binaryEncoderFactory,
 		clock:                                  clock,
 		registry:                               registry,
@@ -131,6 +135,15 @@ func (e *executor) Execute(ctx context.Context, action *model_executewithstorage
 		e.bufferedObjectsLimit,
 		eviction.NewMetricsSet(evictionSet, "BufferedObjectPool"),
 	)
+	// If tags that were resolved by previous builds are cached,
+	// check that storage has not lost any data in the meantime.
+	// Failures are not fatal, as they cause the cache to be dropped.
+	if checker, ok := e.tagResolver.(tag.StorageStateChecker); ok {
+		if err := checker.CheckStorageState(ctx); err != nil {
+			log.Printf("Dropped cached tags: %s", err)
+		}
+	}
+
 	var resultReference *model_core.Decodable[object.LocalReference]
 	var resultCode remoteworker_pb.CurrentState_Completed_Result
 	if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
@@ -272,28 +285,28 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 		actionTagKeyData := (&model_evaluation_cache_pb.ActionTagKeyDataBuilder{}).
 			SetCommonTagKeyData(commonTagKeyData.Build()).
 			SetKeyReferencesWithOverridesHash(keyReferencesWithOverridesHasher.Sum(nil)).
-			SetChunkingParameters(protorecord.NewEmbedded(actionMessage.Message.GetChunkingParameters(), func(int) *int { panic("action tag key data cannot contain references") }))
+			SetChunkingParameters(protorecord.NewEmbedded(actionMessage.Message.GetChunkingParameters(), func(int) *int { panic("action tag key data cannot contain references") })).
+			SetMaximumHoistedDependenciesCount(e.maximumHoistedDependenciesCount)
 		actionTagKeyReference, err := object.NewLocalReferenceFromData(referenceFormat, object.OutgoingReferencesList[object.LocalReference]{}, util.Must(protorecord.Marshal(actionTagKeyData.Build())))
 		if err != nil {
 			setFailure(status.Convert(err))
 			return result
 		}
 
-		tagResolver := model_tag.NewObjectImportingBoundResolver(
-			model_tag.NewStorageBackedBoundResolver(
-				tag_namespacemapping.NewNamespaceAddingResolver(
-					e.tagResolver,
-					object.Namespace{
-						InstanceName:    instanceName,
-						ReferenceFormat: referenceFormat,
-					},
-				),
-				*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
-			),
-			objectExporter,
-		)
 		tagStore := model_tag.NewBoundStore(
-			tagResolver,
+			model_tag.NewObjectImportingBoundResolver(
+				model_tag.NewStorageBackedBoundResolver(
+					tag_namespacemapping.NewNamespaceAddingResolver(
+						e.tagResolver,
+						object.Namespace{
+							InstanceName:    instanceName,
+							ReferenceFormat: referenceFormat,
+						},
+					),
+					*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
+				),
+				objectExporter,
+			),
 			buffered.NewTagBoundUpdater(
 				objectPool,
 				e.cacheTagSignaturePrivateKey,
@@ -307,20 +320,8 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 		// format and encoders, and the action itself. Unlike
 		// actionTagKeyData, they do not contain parameters that
 		// only affect the shape of the evaluation graph.
-		//
-		// As the action cache is used on a best-effort basis,
-		// failures to write its tags are logged, as opposed to
-		// causing evaluation to fail.
 		actionCache := model_executewithstorage.NewTagBackedActionCache[buffered.Reference, buffered.ReferenceMetadata](
-			model_tag.NewBoundStore(
-				tagResolver,
-				buffered.NewBestEffortTagBoundUpdater(
-					objectPool,
-					e.cacheTagSignaturePrivateKey,
-					e.clock,
-					util.DefaultErrorLogger,
-				),
-			),
+			tagStore,
 			objectManager,
 			referenceFormat,
 			crypto.MarshalPKIXEd25519PublicKey(cacheTagSignaturePublicKey),
@@ -392,6 +393,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			keyedActionEncoder,
 			e.clock,
 			e.cacheLookupResultIndirectionMaximumAge,
+			int(e.maximumHoistedDependenciesCount),
 		)
 
 		// Create KeyState for keys for which overrides are present.

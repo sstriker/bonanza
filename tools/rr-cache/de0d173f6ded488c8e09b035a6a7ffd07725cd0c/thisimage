@@ -1,0 +1,351 @@
+package bonanza.model.evaluation;
+
+import "bonanza.build/pkg/proto/encoding/protorecord/list/list.pr";
+import "bonanza.build/pkg/proto/model/chunking/chunking.proto";
+import "bonanza.build/pkg/proto/model/core/btree/btree.pr";
+import "bonanza.build/pkg/proto/model/core/core.pr";
+import "bonanza.build/pkg/proto/model/core/spill/spill.pr";
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+import "google/rpc/status.proto";
+
+// Remote evaluation.
+//
+// This package provides action and result types that a worker can
+// implement if it supports Skyframe-like parallel evaluation
+// (https://bazel.build/reference/skyframe).
+//
+// The client can provide a set of keys for which it wants the worker to
+// compute its values. Furthermore, it can provide overrides for keys,
+// forcing the evaluation to use a value that was already compute
+// previously.
+//
+// This API can be thought of as the bottom half of a build system.
+// Namely, it provides a mechanism for starting builds and specifying
+// what needs to be built. Semantics for how a build behaves (e.g.,
+// interpreting BUILD and .bzl files) should be implemented as a layer
+// on top of this.
+
+// ProgressCounter can be embedded into messages that are used to report
+// the progress of the evaluation of a key. Tools can use it to display
+// a progress bar.
+//
+// Templates of message descriptions may refer to fields of this type,
+// in which case they are rendered in the form "12.3 MiB of 40.1 MiB". Messages
+// that are used to report progress may contain at most one field of this type,
+// so that tools can unambiguously determine which counter to use to display a
+// progress bar.
+message ProgressCounter {
+  enum Unit {
+    // The counter is a number of items (e.g., files, actions).
+    ITEMS = 0;
+
+    // The counter is a size in bytes.
+    BYTES = 1;
+  }
+
+  // The amount of work that has been completed.
+  uint64 current = 1;
+
+  // The total amount of work that needs to be completed, or zero if
+  // unknown.
+  uint64 total = 2;
+
+  // The unit in which the counter is expressed.
+  Unit unit = 3;
+}
+
+// Keys is a list of evaluation keys, stored as a B-tree. It can, for
+// example, be used to describe the set of dependencies of an evaluation
+// key, or to specify which keys need to be evaluated.
+alias Keys = bonanza.model.core.btree.Node<bonanza.model.core.Any, google.protobuf.Empty>;
+
+// Evaluation contains the value of a key for which evaluation was
+// performed, and a list of dependencies that were requested during
+// evaluation.
+message Evaluation {
+  // The value that was emitted by the computer for the given key.
+  // The type of the value is not stored, as it is implied by the
+  // type of the key.
+  //
+  // This field may be left unset if the computer yielded a native
+  // (non-message) value.
+  bonanza.model.core.Opaque value = 1;
+
+  // Keys of dependencies that were accessed by the computer while
+  // processing the current key. Only keys whose values are variable
+  // (i.e., transitively dependent on keys for which overrides are
+  // present) are included. If there are no such keys, this field is
+  // left unset.
+  bonanza.model.core.spill.SpillableList<
+    Evaluation,
+    Keys
+  > direct_variable_dependency_keys = 2;
+}
+
+// Graphlet contains the evaluation results of a key. Depending on
+// server-side heuristics, the evaluations of certain dependencies are
+// included as well.
+message Graphlet {
+  // Evaluation of the current key. This field MUST be set.
+  bonanza.model.core.spill.Spillable<Graphlet, Evaluation> evaluation = 1;
+
+  // Evaluations of direct or transitive dependencies of the current
+  // key. Whether an evaluation is stored in this specific graphlet or
+  // in one of the parent graphlets is based on server-side heuristics.
+  // If there are no such evaluations, this field is left unset.
+  bonanza.model.core.spill.SpillableList<
+    Graphlet,
+    Evaluations
+  > dependency_evaluations = 2;
+}
+
+// Summary of the evaluated keys contained in parent nodes of
+// Evaluations.
+message EvaluationsSummary {
+  // Reference of the key of the first evaluated key contained in this
+  // B-tree, to aid lookups.
+  bytes first_key_reference = 1;
+}
+
+// Evaluations is a list of keys for which evaluation has been
+// attempted, and for which values and dependencies are provided, stored
+// as a B-tree. Keys are sorted by a fictive reference of the key, which
+// can be obtained by calling model_core.ComputeTopLevelMessageReference()
+// against the anypb.Any message.
+alias Evaluations = bonanza.model.core.btree.Node<EvaluatedKey, EvaluationsSummary>;
+
+// EvaluatedKey is a key for which evaluation has been attempted, and
+// for which the value and dependencies are provided.
+message EvaluatedKey {
+  // Reference of the key that was provided to the computer, obtained
+  // by calling model_core.ComputeTopLevelMessageReference() against
+  // the anypb.Any message.
+  bytes key_reference = 1;
+
+  // The value that was yielded by the evaluation function, and the
+  // set of dependencies the evaluation function accessed.
+  Graphlet graphlet = 2;
+}
+
+message Action {
+  // If set, keys for which the evaluation function should not be
+  // invoked. Instead, literal values are provided.
+  //
+  // Note that overrides are only installed for keys that are provided
+  // directly in this list. Evaluations of dependencies are ignored.
+  //
+  // Overrides must be sorted by key reference, and may not contain
+  // duplicates. Actions violating this requirement are rejected.
+  bonanza.model.core.DecodableReference overrides_reference = 1
+      [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.evaluation.Evaluations>];
+
+  // Keys for which evaluation function should be invoked.
+  repeated Keys requested_keys = 2;
+
+  // Parameters for partitioning lists of keys and evaluations into
+  // objects, and for limiting the size of graphlets. As these also
+  // control the shape of the evaluations that are returned, clients
+  // may want to keep these stable, so that results of separate
+  // evaluations can be compared.
+  bonanza.model.chunking.Parameters chunking_parameters = 3;
+
+<<<<<<<
+  // If set, evaluation functions that request the value of a key
+  // through a tolerant request are told that the key failed, instead
+  // of failing themselves, and errors that evaluation functions report
+  // about their input are tolerated. Failures of storage, of the
+  // scheduler and of the evaluator itself are never tolerated.
+  //
+  // Keys whose evaluation function was told that a key failed, and
+  // keys that depend on them, are not written to the cache, as their
+  // values do not merely depend on the values of their dependencies.
+  // This field therefore has no effect on cache tags, meaning that
+  // results of evaluations without failures are shared between
+  // actions with and without this field set.
+  bool keep_going = 4;
+=======
+  // PROTOTYPE: if set, the action is a task of a build whose
+  // evaluation is fanned out across workers (fanout-design.md §4).
+  // The worker evaluates the requested keys without waiting for other
+  // workers. Units of fan-out that it needs and that have not been
+  // evaluated yet are not evaluated, but returned in
+  // Result.needed_keys, after which the task may be submitted again.
+  //
+  // This field only contains scheduling data. It affects which keys
+  // the worker evaluates, but never what is stored, and it is not
+  // part of any tag key. Field 4 is used by keep_going.
+  FanOut fan_out = 5;
+}
+
+// PROTOTYPE: scheduling data of a task of a build whose evaluation is
+// fanned out across workers.
+message FanOut {
+  message FailedKey {
+    // The key of a unit of fan-out that another task failed to
+    // evaluate.
+    bonanza.model.core.Any key = 1;
+
+    // The failure that the other task reported.
+    Result.Failure failure = 2;
+  }
+
+  // Units of fan-out that other tasks failed to evaluate. Keys
+  // depending on them fail as well.
+  repeated FailedKey failed_keys = 1;
+
+  // Units of fan-out that the worker evaluates itself, as opposed to
+  // returning them in Result.needed_keys. This is used to break cycles
+  // between tasks that need each other's keys.
+  repeated bonanza.model.core.Any local_keys = 2;
+>>>>>>>
+}
+
+message Progress {
+  // The number of keys which still need to be evaluated, but have not
+  // been queued because one of their dependencies has not been
+  // evaluated yet.
+  uint64 blocked_keys_count = 1;
+
+  // The number of keys which are currently queued for evaluation.
+  uint64 evaluatable_keys_count = 2;
+
+  message EvaluatingKey {
+    // The input message that is provided to the evaluation function.
+    bonanza.model.core.Any key = 1;
+
+    // The time at which the first attempt was started to evaluate this
+    // key. Evaluation may have stopped due to dependencies whose values
+    // have not been computed yet.
+    google.protobuf.Timestamp first_evaluation_start = 2;
+
+    // The time at which the current attempt was started.
+    google.protobuf.Timestamp current_evaluation_start = 3;
+
+    // The number of times a previous attempt was made to evaluate this
+    // key, but failed due missing dependencies.
+    uint32 restarts = 4;
+
+    // If set, the progress that the evaluation function reported for
+    // the current attempt, stored as a marshaled Protobuf message. As
+    // the type of the message is implied by the type of the key, it
+    // is not stored. Progress messages of keys of type Foo.Key have
+    // type Foo.Progress.
+    //
+    // Progress messages may not contain any references to objects.
+    // This field has explicit presence, as progress messages may
+    // marshal to an empty byte sequence (e.g., when all fields have
+    // their default value).
+    bytes progress = 5 [features.field_presence = EXPLICIT];
+  }
+
+  // Keys for which the evaluation function is currently being executed,
+  // sorted from oldest to newest. This list may be truncated if the
+  // number of keys being processed is very large.
+  repeated EvaluatingKey oldest_evaluating_keys = 3;
+
+  // The number of keys for which the evaluation function is currently
+  // being executed, which could not be stored in the list above.
+  uint64 additional_evaluating_keys_count = 4;
+
+  // The number of keys for which evaluation finished, and are currently
+  // queued for upload.
+  uint64 evaluated_keys_count = 5;
+
+  // The number of keys for which results are currently being uploaded
+  // to storage, so that subsequent builds can reuse them.
+  uint64 uploading_keys_count = 6;
+
+  // The number of keys for which evaluation and uploading has
+  // completed.
+  uint64 completed_keys_count = 7;
+
+  // The number of times keys were evaluated again, because another
+  // build stored a different value in the cache for a key whose value
+  // they consumed. Such keys are evaluated again using the value that
+  // was stored by the other build.
+  uint64 restarted_keys_count = 8;
+}
+
+message Result {
+  message Failure {
+    // If set, the failure occurred while executing the evaluation
+    // function. A stack trace of all keys leading up to the failure are
+    // provided. The last element corresponds to the key whose
+    // evaluation caused the failure.
+    repeated bonanza.model.core.Any stack_trace_keys = 1;
+
+    // Failure error message.
+    google.rpc.Status status = 2;
+  }
+
+  // Details of the build failure, if any failure occurred.
+  Failure failure = 1;
+
+  // If set, list of outcomes of the keys that were evaluated during
+  // this build. Outcomes are provided for all requested keys that were
+  // evaluated, even if their values are constant. For other keys,
+  // outcomes are only provided if their values are variable (i.e.,
+  // they depend on keys for which overrides are provided).
+  bonanza.model.core.DecodableReference outcomes_reference = 2
+      [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.evaluation.Evaluations>];
+
+  message CacheConflict {
+    // The key for which another build stored a different value in
+    // the cache first.
+    bonanza.model.core.Any key = 1;
+
+    // Whether the value of the key was computed from the values of
+    // other keys. These values were the ones stored in the cache, as
+    // values are only written to the cache once the values they
+    // consumed are settled. A difference therefore indicates that the
+    // evaluation function of the key is not deterministic. If not set,
+    // the key obtains its value from a source outside the build (e.g.,
+    // by executing an action), for which a difference indicates that
+    // the source is not reproducible.
+    bool has_variable_dependencies = 2;
+  }
+
+  // Keys for which this build computed a value that differs from the
+  // one another build stored in the cache first. This build adopted
+  // the values stored by the other builds. Conflicts are only
+  // detected if the builder writes results to the cache as values of
+  // which the first one is kept.
+  repeated CacheConflict cache_conflicts = 3;
+
+  message Flake {
+    // The key for which both a success and a failure were observed.
+    bonanza.model.core.Any key = 1;
+
+    // If set, another build stored a failure in the cache first, which
+    // this build replaced with its success. If not set, another build
+    // stored a success in the cache first, which this build adopted
+    // instead of its failure.
+    bool failure_then_success = 2;
+  }
+
+  // Keys for which this build and another build computed different
+  // values, of which one records a success and the other a failure
+  // (e.g., actions that exited with different exit codes). Successes
+  // are preferred over failures, as failures may not be reproducible.
+  repeated Flake flakes = 4;
+
+  // PROTOTYPE: a unit of fan-out that a task needs, and that has not
+  // been evaluated yet.
+  message NeededKey {
+    // The key of the unit.
+    bonanza.model.core.Any key = 1;
+
+    // A hash that can be used to route the key to a worker. It is
+    // derived from the key's reference.
+    uint64 route_hash = 2;
+  }
+
+  // PROTOTYPE: if the action contained fan_out, the units of fan-out
+  // that need to be evaluated before the requested keys can be
+  // evaluated. If this list is non-empty and no failure is set, some
+  // of the requested keys were not evaluated. Everything that was
+  // evaluated has been stored, so that submitting the action again
+  // after the units have been evaluated only performs lookups.
+  repeated NeededKey needed_keys = 5;
+}

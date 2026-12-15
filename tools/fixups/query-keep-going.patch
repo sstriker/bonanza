@@ -1,0 +1,108 @@
+diff --git a/pkg/bazelclient/commands/test/do_test_command.go b/pkg/bazelclient/commands/test/do_test_command.go
+index 3ab690b9..5824ae9d 100644
+--- a/pkg/bazelclient/commands/test/do_test_command.go
++++ b/pkg/bazelclient/commands/test/do_test_command.go
+@@ -49,7 +49,7 @@ func DoTest(args *arguments.TestCommand, workspacePath path.Parser) {
+ 	// Request both the BuildResult for building the targets and
+ 	// the TestSummary for executing the tests among them as part of
+ 	// the same evaluation, using the same query and configurations.
+-	evaluation := build.Evaluate(logger, &args.CommonFlags, workspacePath, "test", func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView {
++	evaluation := build.Evaluate(logger, &args.CommonFlags, workspacePath, "test", build.EvaluateOptions{}, func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView {
+ 		keys := make([]model_core_pb.TopLevelAnyView, 2)
+ 		keys[buildResultKeyIndex] = model_core.PackAny(
+ 			(model_analysis_pb.BuildResult_KeyView{}).Type(),
+diff --git a/pkg/model/analysis/query_expansion.go b/pkg/model/analysis/query_expansion.go
+index 39851099..3b697654 100644
+--- a/pkg/model/analysis/query_expansion.go
++++ b/pkg/model/analysis/query_expansion.go
+@@ -845,7 +845,7 @@ func (c *baseComputer[TReference, TMetadata]) queryDeps(ctx context.Context, e q
+ // search depth. Targets that are not in the closure of the universe are
+ // not yielded. This implements rdeps(), and allpaths() when the
+ // universe consists of the start targets.
+-func (c *baseComputer[TReference, TMetadata]) queryReverseDeps(ctx context.Context, e PackageDependenciesValueGetter[TReference], analysisReaders *Readers[TReference], universe, targets []label.CanonicalLabel, maximumDepth *uint32, includeImplicitDeps bool) (labelSet, error) {
++func (c *baseComputer[TReference, TMetadata]) queryReverseDeps(ctx context.Context, e queryDependenciesEnvironment[TReference], analysisReaders *Readers[TReference], universe, targets []label.CanonicalLabel, maximumDepth *uint32, includeImplicitDeps bool) (labelSet, error) {
+ 	// The search visits every target in the universe once,
+ 	// meaning that the reverse dependencies can be collected while
+ 	// searching.
+@@ -893,7 +893,7 @@ func (c *baseComputer[TReference, TMetadata]) queryReverseDeps(ctx context.Conte
+ // target on the path is the first target at the previous depth that
+ // depends on it, and the end target is the first one reached at the
+ // smallest depth.
+-func (c *baseComputer[TReference, TMetadata]) querySomePath(ctx context.Context, e PackageDependenciesValueGetter[TReference], analysisReaders *Readers[TReference], start, end []label.CanonicalLabel, includeImplicitDeps bool) ([]label.CanonicalLabel, error) {
++func (c *baseComputer[TReference, TMetadata]) querySomePath(ctx context.Context, e queryDependenciesEnvironment[TReference], analysisReaders *Readers[TReference], start, end []label.CanonicalLabel, includeImplicitDeps bool) ([]label.CanonicalLabel, error) {
+ 	endSet := newLabelSet(end)
+ 	predecessors := map[label.CanonicalLabel]*label.CanonicalLabel{}
+ 	frontier := newLabelSet(start).sorted()
+@@ -939,7 +939,7 @@ func (c *baseComputer[TReference, TMetadata]) querySomePath(ctx context.Context,
+ // targets in the packages of the set are obtained from their
+ // PackageDependencies values, all of which are requested before
+ // returning ErrMissingDependency.
+-func (*baseComputer[TReference, TMetadata]) querySamePackageDirectReverseDeps(ctx context.Context, e PackageDependenciesValueGetter[TReference], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, includeImplicitDeps bool) (labelSet, error) {
++func (*baseComputer[TReference, TMetadata]) querySamePackageDirectReverseDeps(ctx context.Context, e queryDependenciesEnvironment[TReference], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, includeImplicitDeps bool) (labelSet, error) {
+ 	labelsByPackage := map[label.CanonicalPackage]labelSet{}
+ 	for _, l := range labels {
+ 		canonicalPackage := l.GetCanonicalPackage()
+@@ -952,8 +952,13 @@ func (*baseComputer[TReference, TMetadata]) querySamePackageDirectReverseDeps(ct
+ 	results := labelSet{}
+ 	missingDependencies := false
+ 	for canonicalPackage, packageLabels := range labelsByPackage {
+-		value := e.GetPackageDependenciesValue((&model_analysis_pb.PackageDependencies_KeyBuilder{}).
++		value, err := e.GetPackageDependenciesValueTolerantly((&model_analysis_pb.PackageDependencies_KeyBuilder{}).
+ 			SetPackage(canonicalPackage.String()))
++		if err != nil {
++			// Leave out all targets in the package.
++			e.reportQueryFailure(canonicalPackage.String(), err)
++			continue
++		}
+ 		if !value.IsSet() {
+ 			missingDependencies = true
+ 			continue
+diff --git a/pkg/model/analysis/query_result.go b/pkg/model/analysis/query_result.go
+index 03e16e89..0eac9643 100644
+--- a/pkg/model/analysis/query_result.go
++++ b/pkg/model/analysis/query_result.go
+@@ -91,7 +91,7 @@ func getRootModuleRepo[TReference any](e labelResolverEnvironment[TReference]) (
+ // be resolved or if the set contains labels of targets that don't
+ // exist, as these don't affect the order of the set.
+ func getQueryDependenciesWithinSet[TReference any](ctx context.Context, e PackageDependenciesValueGetter[TReference], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, includeImplicitDeps bool) (map[label.CanonicalLabel][]label.CanonicalLabel, error) {
+-	packageDependencies, err := getQueryPackageDependencies(e, labels)
++	packageDependencies, err := getQueryPackageDependencies(strictQueryDependenciesEnvironment[TReference]{e}, labels)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -202,3 +202,23 @@ func orderQueryLabelsByDependencies(labels []label.CanonicalLabel, dependencies
+ // QueryResultEnvironmentForTesting is used to generate mocks for
+ // testing ComputeQueryResultValue().
+ type QueryResultEnvironmentForTesting QueryResultEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
++
++// strictQueryDependenciesEnvironment provides the environment that is
++// needed by getQueryPackageDependencies() on top of an environment
++// that does not tolerate failures of keys. Failures are never
++// tolerated, and are returned as is.
++type strictQueryDependenciesEnvironment[TReference any] struct {
++	PackageDependenciesValueGetter[TReference]
++}
++
++func (e strictQueryDependenciesEnvironment[TReference]) GetPackageDependenciesValueTolerantly(key *model_analysis_pb.PackageDependencies_KeyBuilder) (model_core.Message[model_analysis_pb.PackageDependencies_ValueView, TReference], error) {
++	return e.GetPackageDependenciesValue(key), nil
++}
++
++func (strictQueryDependenciesEnvironment[TReference]) reportQueryFailure(subject string, err error) {
++	panic("failures of keys are never tolerated")
++}
++
++func (strictQueryDependenciesEnvironment[TReference]) tolerateQueryError(subject string, err error) error {
++	return err
++}
+diff --git a/pkg/model/evaluation/recursive_computer_action_result_test.go b/pkg/model/evaluation/recursive_computer_action_result_test.go
+index c33189bf..e7da084f 100644
+--- a/pkg/model/evaluation/recursive_computer_action_result_test.go
++++ b/pkg/model/evaluation/recursive_computer_action_result_test.go
+@@ -142,6 +142,7 @@ func (h *cacheTestHarness) runActionBuild(ctx context.Context, results map[int64
+ 		h.maximumHoistedDependenciesCount,
+ 		h.resultTagMode,
+ 		h.maximumRestartedKeysRatio,
++		/* keepGoing = */ false,
+ 	)
+ 	recursiveComputer.SetValueClassifier(model_analysis.ClassifyValue[object.LocalReference])
+ 	actionEncodersKeyReference := util.Must(model_core.ComputeTopLevelMessageReference(

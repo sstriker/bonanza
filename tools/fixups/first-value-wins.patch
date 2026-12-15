@@ -1,5 +1,5 @@
 diff --git a/pkg/model/evaluation/executor_action_cache_test.go b/pkg/model/evaluation/executor_action_cache_test.go
-index 9262e4e0..8ebd775f 100644
+index 43674a0f..c2186ae9 100644
 --- a/pkg/model/evaluation/executor_action_cache_test.go
 +++ b/pkg/model/evaluation/executor_action_cache_test.go
 @@ -17,6 +17,7 @@ import (
@@ -10,10 +10,10 @@ index 9262e4e0..8ebd775f 100644
  	encryptedaction_pb "bonanza.build/pkg/proto/encryptedaction"
  	model_chunking_pb "bonanza.build/pkg/proto/model/chunking"
  	model_encoding_pb "bonanza.build/pkg/proto/model/encoding"
-@@ -211,6 +212,9 @@ func TestExecutorActionCache(t *testing.T) {
- 			ed25519.NewKeyFromSeed(bytes.Repeat([]byte{signatureSeed}, ed25519.SeedSize)),
+@@ -212,6 +213,9 @@ func TestExecutorActionCache(t *testing.T) {
  			/* uploadConcurrency = */ 1,
  			/* cacheLookupResultIndirectionMaximumAge = */ time.Hour,
+ 			/* maximumHoistedDependenciesCount = */ 64,
 +			/* maximumRestartedKeysRatio = */ 1,
 +			model_tag.ResultTagModeMutable,
 +			/* valueClassifier = */ nil,
@@ -53,6 +53,35 @@ index f47da680..fc5c6837 100644
  // cachingClientTestBaseClient is a fake remote execution client that
  // counts the number of actions that it runs, and returns a result
  // whose decoding parameters are non-empty, so that tests can validate
+diff --git a/pkg/proto/configuration/bonanza_storage_shard/bonanza_storage_shard.proto b/pkg/proto/configuration/bonanza_storage_shard/bonanza_storage_shard.proto
+index 764ca2f7..784b9c0c 100644
+--- a/pkg/proto/configuration/bonanza_storage_shard/bonanza_storage_shard.proto
++++ b/pkg/proto/configuration/bonanza_storage_shard/bonanza_storage_shard.proto
+@@ -126,7 +126,7 @@ message ApplicationConfiguration {
+   // client.
+   //
+   // Recommended value: 100
+-  uint32 maximum_concurrent_uploads_per_stream = 9;
++  uint32 maximum_concurrent_uploads_per_stream = 10;
+ 
+   // If nonzero, maintain a Bloom filter of the keys of all tags stored
+   // in the tags map, of this size in bytes, and expose it through the
+@@ -137,7 +137,7 @@ message ApplicationConfiguration {
+   //
+   // About 10 bits per entry of the tags map yield a false positive
+   // rate of about 1%.
+-  uint64 tag_key_filter_size_bytes = 10;
++  uint64 tag_key_filter_size_bytes = 11;
+ 
+   // Tag values contain the time at which they were created, as
+   // reported by the clock of the client that created them, and
+@@ -154,5 +154,5 @@ message ApplicationConfiguration {
+   // shards and their clients.
+   //
+   // Recommended value: '60s'
+-  google.protobuf.Duration maximum_tag_timestamp_skew = 11;
++  google.protobuf.Duration maximum_tag_timestamp_skew = 9;
+ }
 diff --git a/pkg/proto/storage/tag/BUILD.bazel b/pkg/proto/storage/tag/BUILD.bazel
 index 7cde4ade..1ec11fd1 100644
 --- a/pkg/proto/storage/tag/BUILD.bazel
@@ -66,7 +95,7 @@ index 7cde4ade..1ec11fd1 100644
      ],
  )
 diff --git a/pkg/proto/storage/tag/tag.proto b/pkg/proto/storage/tag/tag.proto
-index 1454c1e9..8c3f0c05 100644
+index 74a7d456..ea174155 100644
 --- a/pkg/proto/storage/tag/tag.proto
 +++ b/pkg/proto/storage/tag/tag.proto
 @@ -3,6 +3,7 @@ edition = "2024";
