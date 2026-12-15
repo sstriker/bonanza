@@ -11,11 +11,15 @@ pr-93-credential-endpoint|upstream|sstriker/20261210-credential-endpoint|5deacba
 affinity-hint|origin|sstriker/20261214-affinity-hint|1a30132f|sstriker/20261214-affinity-hint
 pr-102-package-after-rule|origin|sstriker/20261213-package-after-rule|da42ba5f|#102
 query-tables|origin|sstriker/20261214-query-tables|511c369f|sstriker/20261214-query-tables
+query-order|origin|sstriker/20261215-query-6-order-no4|567fdd6e|sstriker/20261215-query-6-order-no4
 git-repository-repro|origin|sstriker/20261212-git-repository-repro|c0acf26e|sstriker/20261212-git-repository-repro
 lease-renewal-retry|origin|sstriker/20261213-lease-renewal-retry|e081ef1f|sstriker/20261213-lease-renewal-retry
 deterministic-action-results|origin|sstriker/20261212-deterministic-action-results|605d530a|sstriker/20261212-deterministic-action-results
 tag-bloom-filter|upstream|sstriker/tag-bloom-filter|d2b57617|upstream sstriker/tag-bloom-filter|tip:1
-actioncache|origin|sstriker/20261215-actioncache|b644810a|sstriker/20261215-actioncache
+pr-92-hoisting|origin|sstriker/20261215-pr92|debaba88|#92
+proto-f1|origin|sstriker/20261215-proto-f1|2335ca38|sstriker/20261215-proto-f1
+proto-f3|origin|sstriker/20261215-proto-f3|3f8471a7|sstriker/20261215-proto-f3
+actioncache|origin|sstriker/20261215-actioncache|b644810a|sstriker/20261215-actioncache|tip:9
 proto-c3|origin|sstriker/20261215-proto-c3|25b2d599|sstriker/20261215-proto-c3
 cryptography-overview-exposure|origin|sstriker/20261213-cryptography-overview-exposure|fe650795|sstriker/20261213-cryptography-overview-exposure
 query-design|origin|sstriker/20261212-query-design|ed0fe193|sstriker/20261212-query-design|pick:32c437c5 f8e65702 890a8ab4 417687e5 61968a22 278f8a81 5f2af86f fa8ffc24 78e0ad35 c184773c 34c4299a d2fd711b 3bb1d5bb da1dd3e7 c75cdbd0 eb9b9304 ed0fe193
@@ -23,4 +27,8 @@ query-measurements|origin|sstriker/20261212-query-measurements|a2fa71b6|sstriker
 fanout-design-review|origin|sstriker/20261212-fanout-design-review|6a570014|sstriker/20261212-fanout-design-review|pick:5b7148d5 d49bf0a4 6a570014
 storage-exposure-review|origin|sstriker/20261212-storage-exposure-review|7220361a|sstriker/20261212-storage-exposure-review|pick:d55f1518
 reproducibility|origin|sstriker/20261212-reproducibility|29d1f7e6|sstriker/20261212-reproducibility|pick:876acbc4 29d1f7e6
-first-value-wins|origin|sstriker/20261215-fvw-8-replacement|8dd33b02|sstriker/20261215-fvw-8-replacement
+first-value-wins|origin|sstriker/20261215-fvw92-9-classify-raw-action-result|b9bee520|sstriker/20261215-fvw92-9-classify-raw-action-result
+f1f3-fvw|origin|sstriker/20261215-f1f3-fvw92|e6a5d845|sstriker/20261215-f1f3-fvw92|pick:5bed7443 9ab03416 e6a5d845
+proto-c4|origin|sstriker/20261215-proto-c4-fvw92|1a603f5b|sstriker/20261215-proto-c4-fvw92|tip:6
+query-keep-going|origin|sstriker/20261215-query-kg-fvw92|c66440dd|sstriker/20261215-query-kg-fvw92|tip:3
+query-fanout|origin|sstriker/20261215-query-fanout-fvw92|82f3bf34|sstriker/20261215-query-fanout-fvw92|tip:10

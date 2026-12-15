@@ -330,9 +330,11 @@ These are prototypes in one integration tree
 **not upstream-ready as is**. Each would become a clean series off `main` with
 its own measurement.
 
-**How this builds on #92.** Perf 2–7 were prototyped on top of Ed's #92,
-which he closed to pursue trained weights files that choose which nodes to
-hoist. Measured on the same target, #92 made edits cheap to write: a one-file
+**How this builds on #92.** Perf 2–7 were prototyped on top of Ed's #92.
+He closed it to pursue trained weights files that choose which nodes to
+hoist, and reopened it on 2026-12-14. It is back in `sstriker/wip`
+(rebased onto `main` as `sstriker/20261215-pr92`), and F1, F3 and first
+value wins are adapted to it. Measured on the same target, #92 made edits cheap to write: a one-file
 edit rewrote 134 graphlets (1.8 MB), against 1,215 (29 MB) with #47, and cold
 builds were unchanged. But reads became expensive: a no-op looked up 186k of
 201k keys (about 371k tag resolves, against 216k with #47), and took 78–81 s
@@ -379,7 +381,7 @@ run per variant. Two baselines appear in the table:
 | **Perf 1** Action cache ([`actioncache`](https://github.com/sstriker/bonanza/tree/sstriker/20261211-actioncache)) | Cache command results keyed by what is sent to the worker, independently of the evaluation graph. Best effort, successes only. | After a change that alters every evaluation tag key: 0 of 1,348 commands re-ran, 170 s against 426 s cold. | First: independent of #92, and it carries the action-cache half of Fix 4. |
 | **Perf 2** Tag streams (C4, [`proto-c4`](https://github.com/sstriker/bonanza/tree/sstriker/20261211-proto-c4)) | Bidirectional streams for `ResolveTag`/`UpdateTag`, like #77 for objects. Transport only. | No-op 55 → 40 s (Base A). | After #77, sharing its stream code. |
 | **Perf 3** Fewer signature checks (C3, [`proto-c3`](https://github.com/sstriker/bonanza/tree/sstriker/20261211-proto-c3)) | Verify tag signatures where a tag enters a shard and in the client. Shards trust their disk (record checksum); frontends trust their shards. | About 30% less storage CPU on a no-op (shards 75 → 51 CPU-s, Base A). | As a question first, not a patch. |
-| **Perf 4** Graphlet hit index (F1, [`proto-f1`](https://github.com/sstriker/bonanza/tree/sstriker/20261211-proto-f1)) | A bounded index (8 entries) of graphlet hits in `LookupResult.Initial`: one lookup per key instead of two. | Resolves halved (371k → 186k); no-op 55 → 36 s (Base A). | After the successor of #92. |
+| **Perf 4** Graphlet hit index (F1, [`proto-f1`](https://github.com/sstriker/bonanza/tree/sstriker/20261211-proto-f1)) | A bounded index (8 entries) of graphlet hits in `LookupResult.Initial`: one lookup per key instead of two. | Resolves halved (371k → 186k); no-op 55 → 36 s (Base A). | After #92. |
 | **Perf 5** Frontier set ([`proto-frontier`](https://github.com/sstriker/bonanza/tree/sstriker/20261211-proto-frontier)) | A global set of key types that are never nested, plus "deep" entries that skip everything below them when their cut is unchanged. | Second edit 43 → 6 s, and no-op 41 s → under 1 s with 1 resolve (Base B). Edit CPU 146 → 18 CPU-s. Cold unchanged. | Depends on Ed's #92 direction. |
 | **Perf 6** Fan-out ([`proto-fanout`](https://github.com/sstriker/bonanza/tree/sstriker/20261211-proto-fanout)) | Evaluate one build on several builders: unit keys, tasks that never wait, one coordinator per build. | Correctness only: 3 builders stored 0 mismatches over 196,932 keys against single builds, with 1.005× duplication. No speed-up on one 4-core machine; the target is graphs too big for one builder. | Last, after Perf 5. |
 | **Perf 7** Builder tag cache (F3, [`proto-f3`](https://github.com/sstriker/bonanza/tree/sstriker/20261211-proto-f3)) | Soft state in the builder that defers re-resolves to the background. | No-op 10–12 s on the same builder (Base A), but the lookups are deferred, not removed. | Experiment. It would need the lease returned with each resolve first. |
