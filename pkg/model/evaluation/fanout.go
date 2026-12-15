@@ -1,8 +1,11 @@
 package evaluation
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
+	"os"
 
 	model_core "bonanza.build/pkg/model/core"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
@@ -269,4 +272,38 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetStoredResults(ctx context
 		results[storedKey.keyReference] = result
 	}
 	return results
+}
+
+// WriteStoredResults writes what was stored for every key to a file,
+// one key per line: the key reference, the value fingerprint (or "-"
+// for keys whose values are constant), the reference of the
+// LookupResult, "computed" or "cached", and the type of the key.
+// PROTOTYPE: this is used to compare builds whose evaluation was fanned
+// out across builders against builds evaluated by a single builder.
+func (rc *RecursiveComputer[TReference, TMetadata]) WriteStoredResults(ctx context.Context, path string) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	w := bufio.NewWriter(f)
+	for keyReference, result := range rc.GetStoredResults(ctx) {
+		fingerprint := "-"
+		if result.ValueFingerprint != (object.LocalReference{}) {
+			fingerprint = result.ValueFingerprint.String()
+		}
+		origin := "cached"
+		if result.Computed {
+			origin = "computed"
+		}
+		keyType := result.KeyType
+		if keyType == "" {
+			keyType = "-"
+		}
+		fmt.Fprintf(w, "%s %s %s %s %s\n", keyReference, fingerprint, result.LookupResultReference, origin, keyType)
+	}
+	if err := w.Flush(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }

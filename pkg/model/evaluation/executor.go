@@ -6,6 +6,11 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"bonanza.build/pkg/crypto"
@@ -27,6 +32,7 @@ import (
 	model_tag_pb "bonanza.build/pkg/proto/model/tag"
 	remoteworker_pb "bonanza.build/pkg/proto/remoteworker"
 	dag_pb "bonanza.build/pkg/proto/storage/dag"
+	"bonanza.build/pkg/remoteexecution"
 	"bonanza.build/pkg/remoteworker"
 	"bonanza.build/pkg/storage/object"
 	object_namespacemapping "bonanza.build/pkg/storage/object/namespacemapping"
@@ -73,6 +79,8 @@ type executor struct {
 	binaryEncoderFactory                   model_encoding.BinaryEncoderFactory
 	clock                                  clock.Clock
 	registry                               *reflection.Registry
+	fanOutConfiguration                    FanOutConfiguration
+	fanOutClient                           remoteexecution.Client[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]]
 }
 
 // NewExecutor creates a remote worker that is capable of executing
@@ -96,6 +104,7 @@ func NewExecutor(
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
 	clock clock.Clock,
 	registry *reflection.Registry,
+	fanOutClient remoteexecution.Client[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]],
 ) remoteworker.Executor[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]] {
 	return &executor{
 		objectDownloader:                       objectDownloader,
@@ -116,6 +125,8 @@ func NewExecutor(
 		binaryEncoderFactory:                   binaryEncoderFactory,
 		clock:                                  clock,
 		registry:                               registry,
+		fanOutConfiguration:                    GetFanOutConfigurationFromEnvironment(),
+		fanOutClient:                           fanOutClient,
 	}
 }
 
@@ -462,6 +473,89 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			recursiveComputer.EvaluateLocally(keyState)
 		}
 
+		// PROTOTYPE: fan-out (fanout-design.md §4). The builder
+		// that receives the client's action is the coordinator.
+		// A builder that receives an action containing fan_out
+		// evaluates a task, which never waits for other tasks.
+		var coordinator *FanOutCoordinator[buffered.Reference, buffered.ReferenceMetadata]
+		var escalatingRouter *EscalatingFanOutRouter
+		isFanOutTask := false
+		var fanOutTaskFailedKeys map[object.LocalReference]error
+		var neededKeys []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, buffered.Reference]
+		if fanOutConfiguration := e.fanOutConfiguration; fanOutConfiguration.Mode != FanOutOff {
+			if fanOut := actionMessage.Message.GetFanOut(); fanOut.IsSet() {
+				isFanOutTask = true
+				localKeys := map[object.LocalReference]struct{}{}
+				for _, requestedKeyReference := range requestedKeyReferences {
+					localKeys[requestedKeyReference] = struct{}{}
+				}
+				for _, localKey := range fanOut.GetLocalKeys().All() {
+					keyReference, err := getAnyReference(model_core.Nested(actionMessage, localKey), referenceFormat)
+					if err != nil {
+						setFailure(status.Convert(err))
+						return result
+					}
+					localKeys[keyReference] = struct{}{}
+				}
+				fanOutTaskFailedKeys = map[object.LocalReference]error{}
+				for _, failedKey := range fanOut.GetFailedKeys().All() {
+					keyReference, err := getAnyReference(model_core.Nested(actionMessage, failedKey.GetKey()), referenceFormat)
+					if err != nil {
+						setFailure(status.Convert(err))
+						return result
+					}
+					fanOutTaskFailedKeys[keyReference] = status.FromProto(failedKey.GetFailure().GetStatus().ToProto()).Err()
+				}
+				recursiveComputer.SetFanOutRouter(NewLocalKeysFanOutRouter(localKeys))
+			} else {
+				escalatingRouter = NewEscalatingFanOutRouter(uint64(fanOutConfiguration.Evaluators))
+				if fanOutConfiguration.Mode == FanOutForce {
+					escalatingRouter.Escalate("Force")
+				}
+				recursiveComputer.SetFanOutRouter(escalatingRouter)
+				// Tasks are submitted to other builders
+				// if the builder platform is known.
+				// Otherwise, they are evaluated in this
+				// process, and their tags are flushed
+				// after each task, so that the coordinator
+				// and other tasks can resolve them.
+				var runner FanOutBatchRunner[buffered.Reference]
+				if e.fanOutClient != nil && fanOutConfiguration.BuilderPublicKey != nil {
+					runner = newRemoteFanOutBatchRunner(
+						e.fanOutClient,
+						fanOutConfiguration.BuilderPublicKey,
+						action,
+						objectManager,
+						objectExporter,
+						deterministicActionEncoder,
+						model_parser.LookupParsedObjectReader(
+							parsedObjectPoolIngester,
+							model_parser.NewChainedObjectParser(
+								model_parser.NewEncodedObjectParser[buffered.Reference](deterministicActionEncoder),
+								model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_pb.ResultView](),
+							),
+						),
+						actionMessage,
+					)
+				} else {
+					runner = &InProcessFanOutBatchRunner[buffered.Reference, buffered.ReferenceMetadata]{
+						NewRecursiveComputer: newRecursiveComputer,
+						UploadConcurrency:    int(e.uploadConcurrency),
+						AfterUpload:          objectPool.FlushTags,
+						OnCompletion: func(rc *RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata]) {
+							writeStoredResults(ctx, rc, "task")
+						},
+					}
+				}
+				coordinator = NewFanOutCoordinator(
+					recursiveComputer,
+					runner,
+					fanOutConfiguration.Evaluators,
+					fanOutConfiguration.MaximumBatchSize,
+				)
+			}
+		}
+
 		// Perform the build.
 		errComputeAndUpload := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 			// Launch a goroutine for reporting progress.
@@ -551,23 +645,64 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				// are not derived from values that may turn
 				// out to have lost a race against values
 				// written by other builds.
-				for i, requestedKeyState := range requestedKeyStates {
+				switch {
+				case coordinator != nil:
+					// PROTOTYPE: the coordinator
+					// submits tasks for the units on
+					// which evaluation waits.
 					siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-						if err := recursiveComputer.WaitForSettled(ctx, requestedKeyState); err != nil {
+						err := coordinator.WaitForSettled(ctx, requestedKeyStates)
+						var abortedErr AbortedError
+						if errors.As(err, &abortedErr) {
+							return abortedErr.Err
+						}
+						return err
+					})
+					if escalatingRouter != nil && !escalatingRouter.IsEscalated() {
+						dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+							monitorEscalation(ctx, e.clock, e.fanOutConfiguration, recursiveComputer, escalatingRouter)
+							return nil
+						})
+					}
+				case isFanOutTask:
+					// PROTOTYPE: a task ends once its
+					// keys have been evaluated and
+					// settled, or evaluation waits on
+					// units.
+					siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+						taskResult, err := runFanOutBatch(ctx, recursiveComputer, requestedKeyStates, fanOutTaskFailedKeys)
+						if err != nil {
 							var abortedErr AbortedError
 							if errors.As(err, &abortedErr) {
-								// Evaluation was aborted
-								// due to a key other
-								// than the requested one.
 								return abortedErr.Err
 							}
-							return NestedError[buffered.Reference, buffered.ReferenceMetadata]{
-								KeyState: requestedKeyStates[i],
-								Err:      err,
-							}
+							return err
 						}
+						if taskResult.Failure != nil {
+							return taskResult.Failure
+						}
+						neededKeys = taskResult.NeededKeys
 						return nil
 					})
+				default:
+					for i, requestedKeyState := range requestedKeyStates {
+						siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+							if err := recursiveComputer.WaitForSettled(ctx, requestedKeyState); err != nil {
+								var abortedErr AbortedError
+								if errors.As(err, &abortedErr) {
+									// Evaluation was aborted
+									// due to a key other
+									// than the requested one.
+									return abortedErr.Err
+								}
+								return NestedError[buffered.Reference, buffered.ReferenceMetadata]{
+									KeyState: requestedKeyStates[i],
+									Err:      err,
+								}
+							}
+							return nil
+						})
+					}
 				}
 
 				// Once we've gathered all of the values we
@@ -586,6 +721,35 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				return nil
 			})
 		})
+
+		// PROTOTYPE: record what was stored, and what the
+		// coordinator did, so that builds can be compared.
+		if isFanOutTask {
+			writeStoredResults(ctx, recursiveComputer, "task")
+		} else {
+			writeStoredResults(ctx, recursiveComputer, "action")
+		}
+		if coordinator != nil {
+			statistics := coordinator.GetStatistics()
+			log.Printf("Fan-out coordinator: %d units, %d task runs, %d unit runs, escalated: %t", statistics.Tasks, statistics.TaskRuns, statistics.UnitRuns, escalatingRouter.IsEscalated())
+		}
+
+		// PROTOTYPE: report the units that a task needs.
+		if len(neededKeys) > 0 {
+			neededKeyBuilders := make([]protorecord.Built[model_evaluation_pb.Result_NeededKeyView], 0, len(neededKeys))
+			for _, key := range neededKeys {
+				keyReference, err := model_core.ComputeTopLevelMessageReference(key, referenceFormat)
+				if err != nil {
+					setFailure(status.Convert(err))
+					return result
+				}
+				neededKeyBuilders = append(neededKeyBuilders, (&model_evaluation_pb.Result_NeededKeyBuilder{}).
+					SetKey(model_core.EmbedTopLevelAny(resultPatcher, objectManager, key).Build()).
+					SetRouteHash(GetRouteHash(keyReference)).
+					Build())
+			}
+			result.SetNeededKeys(protorecord.BuildRepeatedMessage(neededKeyBuilders...))
+		}
 
 		if cacheConflicts := recursiveComputer.GetCacheConflicts(); len(cacheConflicts) > 0 {
 			builtCacheConflicts := make([]protorecord.Built[model_evaluation_pb.Result_CacheConflictView], 0, len(cacheConflicts))
@@ -710,3 +874,28 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 	}
 	return resultReference, resultCode, nil
 }
+
+// getAnyReference computes the reference of a key contained in an
+// Any message.
+func getAnyReference(key model_core.Message[model_core_pb.AnyView, buffered.Reference], referenceFormat object.ReferenceFormat) (object.LocalReference, error) {
+	flattenedKey, err := model_core.FlattenAny(key)
+	if err != nil {
+		return object.LocalReference{}, err
+	}
+	return model_core.ComputeTopLevelMessageReference(flattenedKey, referenceFormat)
+}
+
+// writeStoredResults writes what a RecursiveComputer stored to a new
+// file in the directory named by BONANZA_PROTO_FANOUT_DUMP_DIR, if set.
+func writeStoredResults(ctx context.Context, rc *RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata], kind string) {
+	directory := os.Getenv("BONANZA_PROTO_FANOUT_DUMP_DIR")
+	if directory == "" {
+		return
+	}
+	path := filepath.Join(directory, fmt.Sprintf("%s-%d-%d.txt", kind, os.Getpid(), storedResultsDumps.Add(1)))
+	if err := rc.WriteStoredResults(ctx, path); err != nil {
+		log.Printf("Failed to write stored results to %#v: %s", path, err)
+	}
+}
+
+var storedResultsDumps atomic.Uint64
