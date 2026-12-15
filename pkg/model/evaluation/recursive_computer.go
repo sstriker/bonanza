@@ -150,6 +150,20 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	evaluatedKeysWait   bonanza_sync.ConditionVariable
 	uploadingKeys       keyStateList[TReference, TMetadata]
 	completedKeys       keyStateList[TReference, TMetadata]
+	// PROTOTYPE: broadcast when a key completes uploading, or is
+	// invalidated, so that deep entries of parents can be written
+	// once the deep entries of the units below them are known.
+	completedKeysWait bonanza_sync.ConditionVariable
+
+	// PROTOTYPE: keys for which overrides are present. These form
+	// the cut of deep entries for the empty stop set.
+	overriddenKeys map[*KeyState[TReference, TMetadata]]struct{}
+	// PROTOTYPE: the number of deep entries of units that deep
+	// entries written by this RecursiveComputer do not refer to, as
+	// they are too tall, and the largest height of a deep entry
+	// written (fanout-design-review.md, D6).
+	uncoveredDeepEntryReferences uint64
+	maximumDeepEntryHeight       int
 
 	// The number of keys that were invalidated, because another
 	// build stored a different value for a key that they consumed.
@@ -357,7 +371,8 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 			MinimumSizeBytes: chunkingParameters.GetMinimumSizeBytes(),
 		},
 
-		keys: map[object.LocalReference]*KeyState[TReference, TMetadata]{},
+		keys:           map[object.LocalReference]*KeyState[TReference, TMetadata]{},
+		overriddenKeys: map[*KeyState[TReference, TMetadata]]struct{}{},
 	}
 	rc.blockedKeys.init()
 	rc.evaluatingKeys.init()
@@ -642,6 +657,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextUploadableKey(ctx
 	rc.lock.Unlock()
 
 	newValueState, err := valueState.upload(uploadContext, rc, ks)
+	if err == nil {
+		// PROTOTYPE: store deep entries of the key. Their tags
+		// are held with the other tags of the key.
+		err = rc.uploadDeepEntries(uploadContext, ks, newValueState)
+	}
 
 	rc.lock.Lock()
 	if ks.generation.Load() != generation {
@@ -657,6 +677,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextUploadableKey(ctx
 	ks.valueState = newValueState
 	rc.uploadingKeys.remove(ks)
 	rc.completedKeys.pushLast(ks)
+	rc.completedKeysWait.Broadcast()
 	rc.lock.Unlock()
 	if us == nil {
 		return true, nil
@@ -948,12 +969,37 @@ func (rc *RecursiveComputer[TReference, TMetadata]) maybeSettleComputedKeyState(
 // generation.
 func (rc *RecursiveComputer[TReference, TMetadata]) settleKeyState(us *keyUnsettledState[TReference, TMetadata]) {
 	us.lock.Lock()
-	if us.dead || us.settled {
+	if us.dead || us.settled || us.settledTagsTaken {
 		us.lock.Unlock()
 		return
 	}
 	if checkInvariants {
 		checkSettleInvariants(us)
+	}
+
+	// PROTOTYPE: write tags that may only be written once the key
+	// is settled, before waking up anyone waiting for the key to be
+	// settled. Tags collected afterwards are written immediately.
+	us.settledTagsTaken = true
+	var settledTagWrites []tagWrite[TReference, TMetadata]
+	for _, w := range us.tagWrites {
+		if w.afterSettled {
+			settledTagWrites = append(settledTagWrites, w)
+		}
+	}
+	if len(settledTagWrites) > 0 {
+		us.lock.Unlock()
+		for i := range settledTagWrites {
+			// Errors are not reported, as the key is
+			// settled regardless. They only cause deep
+			// entries to be absent.
+			rc.writeTag(&settledTagWrites[i])
+		}
+		us.lock.Lock()
+		if us.dead {
+			us.lock.Unlock()
+			return
+		}
 	}
 	us.settled = true
 	ks := us.keyState
@@ -1019,6 +1065,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) invalidateKeyStateLocked(ks 
 	ks.unsettled.Store(nil)
 	ks.valueState = initialValueState[TReference, TMetadata]{}
 	ks.object.Store(nil)
+	// PROTOTYPE: deep entries that were recorded belong to the
+	// invalidated generation. Wake up walks of parents, which
+	// find that the key is no longer evaluated.
+	ks.deep = nil
+	rc.completedKeysWait.Broadcast()
 	rc.enqueueForEvaluation(ks)
 
 	for _, consumer := range consumers {
@@ -1057,6 +1108,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) abortLocked(err error) {
 		}
 	}
 	rc.evaluatedKeysWait.Broadcast()
+	rc.completedKeysWait.Broadcast()
 	rc.heldKeysLock.Lock()
 	rc.heldKeysWait.Broadcast()
 	rc.heldKeysLock.Unlock()
@@ -1288,7 +1340,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 			keyReference:      keyReference,
 			keyMessageFetcher: keyMessageFetcher,
 			isLookup:          rc.base.IsLookup(keyTypeName),
-			frontierKeyState: frontierKeyState{
+			frontierKeyState: frontierKeyState[TReference, TMetadata]{
 				tier: rc.frontier.getTier(keyTypeName),
 			},
 			valueState:       initialValueState[TReference, TMetadata]{},
@@ -1371,7 +1423,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReferenc
 		ks := &KeyState[TReference, TMetadata]{
 			keyReference: keyReference,
 			isLookup:     true,
-			frontierKeyState: frontierKeyState{
+			frontierKeyState: frontierKeyState[TReference, TMetadata]{
 				tier: -1,
 			},
 			valueState: &overriddenValueState[TReference, TMetadata]{
@@ -1385,6 +1437,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReferenc
 		// values stored in the cache.
 		ks.settled.Store(true)
 		rc.keys[keyReference] = ks
+		rc.overriddenKeys[ks] = struct{}{}
 	}
 	rc.lock.Unlock()
 	return nil
@@ -1726,7 +1779,18 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getCacheLookupTagKeyHash(ks 
 // If not all keys whose values were consumed by the key are settled,
 // writing the tag is deferred until they are.
 func (rc *RecursiveComputer[TReference, TMetadata]) storeLookupResult(ctx context.Context, ks *KeyState[TReference, TMetadata], tagKeyHash model_tag.DecodableKeyHash, lookupResult model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata]) (TReference, error) {
-	return rc.storeLookupResultWithTag(ctx, ks, tagKeyHash, lookupResult, false, lookupResultKindHitValue)
+	return rc.storeLookupResultWithTag(ctx, ks, tagKeyHash, lookupResult, false, lookupResultKindHitValue, false)
+}
+
+// storeSettledLookupResult is identical to storeLookupResult(), except
+// that the tag is only written once the key is settled, meaning that
+// its value is known to be the one kept by the cache. PROTOTYPE: this
+// is used for deep entries. Their tags are mutable, and refer to the
+// graphlet of the key. If they were written before the cache confirmed
+// that it kept the graphlet, other builds could obtain a value that
+// lost against the value of another build through them.
+func (rc *RecursiveComputer[TReference, TMetadata]) storeSettledLookupResult(ctx context.Context, ks *KeyState[TReference, TMetadata], tagKeyHash model_tag.DecodableKeyHash, lookupResult model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata]) (TReference, error) {
+	return rc.storeLookupResultWithTag(ctx, ks, tagKeyHash, lookupResult, false, lookupResultKindHitValue, true)
 }
 
 // storeHitLookupResult is identical to storeLookupResult(), except
@@ -1734,10 +1798,10 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeLookupResult(ctx contex
 // graphlet or value of a key. The tag is written as a result tag, and
 // the key is only settled once the cache confirms that it kept it.
 func (rc *RecursiveComputer[TReference, TMetadata]) storeHitLookupResult(ctx context.Context, ks *KeyState[TReference, TMetadata], tagKeyHash model_tag.DecodableKeyHash, kind lookupResultKind, lookupResult model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata]) (TReference, error) {
-	return rc.storeLookupResultWithTag(ctx, ks, tagKeyHash, lookupResult, true, kind)
+	return rc.storeLookupResultWithTag(ctx, ks, tagKeyHash, lookupResult, true, kind, false)
 }
 
-func (rc *RecursiveComputer[TReference, TMetadata]) storeLookupResultWithTag(ctx context.Context, ks *KeyState[TReference, TMetadata], tagKeyHash model_tag.DecodableKeyHash, lookupResult model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata], isResult bool, kind lookupResultKind) (TReference, error) {
+func (rc *RecursiveComputer[TReference, TMetadata]) storeLookupResultWithTag(ctx context.Context, ks *KeyState[TReference, TMetadata], tagKeyHash model_tag.DecodableKeyHash, lookupResult model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata], isResult bool, kind lookupResultKind, afterSettled bool) (TReference, error) {
 	var badReference TReference
 	lookupResultReference, err := rc.createLookupResult(ctx, tagKeyHash, lookupResult)
 	if err != nil {
@@ -1768,13 +1832,19 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeLookupResultWithTag(ctx
 	}
 	us := uploadContext.unsettled
 	us.lock.Lock()
+	if afterSettled && us.settledTagsTaken {
+		// The key was settled while it was being uploaded.
+		us.lock.Unlock()
+		return lookupResultReference, rc.tagStore.UpdateTag(uploadContext, tagKeyHash.Value, lookupResultReference)
+	}
 	us.tagWrites = append(us.tagWrites, tagWrite[TReference, TMetadata]{
-		unsettled:  us,
-		tagKeyHash: tagKeyHash,
-		reference:  lookupResultReference,
-		isResult:   isResult,
-		kind:       kind,
-		replacing:  isResult && ks.shouldReplaceOwnResultTag(tagKeyHash, lookupResultReference),
+		unsettled:    us,
+		tagKeyHash:   tagKeyHash,
+		reference:    lookupResultReference,
+		isResult:     isResult,
+		kind:         kind,
+		replacing:    isResult && ks.shouldReplaceOwnResultTag(tagKeyHash, lookupResultReference),
+		afterSettled: afterSettled,
 	})
 	us.lock.Unlock()
 	return lookupResultReference, nil
@@ -1802,6 +1872,9 @@ type tagWrite[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// If set, the tag is written as a replacement, meaning that it
 	// replaces any value that was written before.
 	replacing bool
+	// PROTOTYPE: if set, the tag is only written once the key is
+	// settled (see storeSettledLookupResult()).
+	afterSettled bool
 	// The outcome of writing the tag, which is one of the
 	// tagWriteOutcome* constants. Accessed atomically.
 	outcome uint32
@@ -1873,7 +1946,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) writeTags(us *keyUnsettledSt
 	writes := us.tagWrites
 	for _, isResult := range [...]bool{false, true} {
 		for i := range writes {
-			if writes[i].isResult == isResult {
+			if writes[i].isResult == isResult && !writes[i].afterSettled {
 				if err := rc.writeTag(&writes[i]); err != nil {
 					return err
 				}
@@ -2497,7 +2570,7 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	keyMessageFetcher messageFetcher[TReference, TMetadata]
 	isLookup          bool
 	// PROTOTYPE: properties of the key that pertain to the frontier.
-	frontierKeyState
+	frontierKeyState[TReference, TMetadata]
 
 	// Pointers to siblings in the keyStateList, and the list
 	// itself.
@@ -2608,6 +2681,10 @@ type keyUnsettledState[TReference object.BasicReference, TMetadata model_core.Re
 	settledWait chan struct{}
 	// Tags of the key that were collected while uploading it.
 	tagWrites []tagWrite[TReference, TMetadata]
+	// PROTOTYPE: whether tags that are only written once the key
+	// is settled (deep entries) have been taken from tagWrites. Such
+	// tags collected afterwards are written immediately.
+	settledTagsTaken bool
 
 	// Storage for the slices above, so that keys having few
 	// consumers or tags don't need separate allocations.
@@ -3037,7 +3114,18 @@ type initialValueState[TReference object.BasicReference, TMetadata model_core.Re
 	unevaluatedValueState[TReference, TMetadata]
 }
 
-func (initialValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
+func (vs initialValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
+	// PROTOTYPE: keys having deep entries first attempt to obtain
+	// a hit on those, coarse to fine.
+	if len(rc.getDeepStopSets(ks)) > 0 {
+		return (&deepLookingUpValueState[TReference, TMetadata]{}).evaluate(ctx, rc, ks)
+	}
+	return vs.evaluateInitialLookup(ctx, rc, ks)
+}
+
+// evaluateInitialLookup resolves the initial lookup result of a key,
+// and continues with a lookup of the key's graphlet or value.
+func (initialValueState[TReference, TMetadata]) evaluateInitialLookup(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
 	rootTagKeyHash, err := rc.getCacheLookupTagKeyHash(ks, nil)
 	if err != nil {
 		return &earlyFailedValueState[TReference, TMetadata]{
@@ -3933,6 +4021,12 @@ type variableDependenciesUploadedValueState[TReference object.BasicReference, TM
 
 	hitGraphletLookupResultReference model_core.Decodable[TReference]
 	hoistedVariableDependencies      []*KeyState[TReference, TMetadata]
+
+	// PROTOTYPE: if the value was obtained through a hit on a deep
+	// entry, the stop set of that entry. The hoisted dependencies
+	// are then the keys in the cut, as opposed to the dependencies
+	// under which the graphlet was stored.
+	deepStopSet *StopSet
 }
 
 func (vs *variableDependenciesUploadedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], error) {
