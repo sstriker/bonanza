@@ -161,9 +161,10 @@ func TestQueryExpansion(t *testing.T) {
 	expectTargetClosures := func(e *MockQueryExpansionEnvironmentForTesting, targets map[string]*model_analysis_pb.TargetDependenciesBuilder) (requestedClosures map[string]int, failedDependency func() error) {
 		expectPackageDependencies(e, targets)
 		type closureResult struct {
-			value  model_core.Message[model_analysis_pb.TargetClosure_ValueView, model_core.CreatedObjectTree]
-			cyclic bool
-			err    error
+			value    model_core.Message[model_analysis_pb.TargetClosure_ValueView, model_core.CreatedObjectTree]
+			setValue model_core.Message[model_analysis_pb.TargetSetClosure_ValueView, model_core.CreatedObjectTree]
+			cyclic   bool
+			err      error
 		}
 		results := map[string]*closureResult{}
 		inProgress := map[string]bool{}
@@ -215,6 +216,50 @@ func TestQueryExpansion(t *testing.T) {
 			return r
 		}
 
+		var computeSet func(key model_core.Message[model_analysis_pb.TargetSetClosure_KeyView, model_core.CreatedObjectTree]) *closureResult
+		computeSet = func(key model_core.Message[model_analysis_pb.TargetSetClosure_KeyView, model_core.CreatedObjectTree]) *closureResult {
+			te := NewMockTargetSetClosureEnvironmentForTesting(ctrl)
+			te.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+			te.EXPECT().GetPackageDependenciesValue(gomock.Any()).DoAndReturn(func(key *model_analysis_pb.PackageDependencies_KeyBuilder) model_core.Message[model_analysis_pb.PackageDependencies_ValueView, model_core.CreatedObjectTree] {
+				return e.GetPackageDependenciesValue(key)
+			}).AnyTimes()
+			var dependencyResult *closureResult
+			failed := func(r *closureResult) bool {
+				if r.cyclic || r.err != nil {
+					if dependencyResult == nil {
+						dependencyResult = r
+					}
+					return true
+				}
+				return false
+			}
+			te.EXPECT().GetTargetClosureValue(gomock.Any()).DoAndReturn(func(key *model_analysis_pb.TargetClosure_KeyBuilder) model_core.Message[model_analysis_pb.TargetClosure_ValueView, model_core.CreatedObjectTree] {
+				if r := compute(testBuilderView[model_analysis_pb.TargetClosure_KeyView](key)); !failed(r) {
+					return r.value
+				}
+				return model_core.Message[model_analysis_pb.TargetClosure_ValueView, model_core.CreatedObjectTree]{}
+			}).AnyTimes()
+			capturer := createdObjectTreeCapturer{}
+			te.EXPECT().GetTargetSetClosureValue(gomock.Any()).DoAndReturn(func(key model_core.PatchedMessage[*model_analysis_pb.TargetSetClosure_KeyBuilder, model_core.CreatedObjectTree]) model_core.Message[model_analysis_pb.TargetSetClosure_ValueView, model_core.CreatedObjectTree] {
+				if r := computeSet(model_core.Unpatch(capturer, model_core.BuildPatched(key)).Decay()); !failed(r) {
+					return r.setValue
+				}
+				return model_core.Message[model_analysis_pb.TargetSetClosure_ValueView, model_core.CreatedObjectTree]{}
+			}).AnyTimes()
+			te.EXPECT().CaptureCreatedObject(gomock.Any(), gomock.Any()).DoAndReturn(capturer.CaptureCreatedObject).AnyTimes()
+			te.EXPECT().CaptureExistingObject(gomock.Any()).DoAndReturn(capturer.CaptureExistingObject).AnyTimes()
+			te.EXPECT().ReferenceObject(gomock.Any()).DoAndReturn(capturer.ReferenceObject).AnyTimes()
+
+			value, err := bct.computer.ComputeTargetSetClosureValue(ctx, key, te)
+			if dependencyResult != nil {
+				return &closureResult{cyclic: dependencyResult.cyclic, err: dependencyResult.err}
+			}
+			if err != nil {
+				return &closureResult{err: err}
+			}
+			return &closureResult{setValue: model_core.Unpatch(capturer, model_core.BuildPatched(value)).Decay()}
+		}
+
 		requestedClosures = map[string]int{}
 		var firstFailure error
 		toleratingCycles, gotCycle := false, false
@@ -243,6 +288,25 @@ func TestQueryExpansion(t *testing.T) {
 			}
 			return r.value
 		}).AnyTimes()
+		e.EXPECT().GetTargetSetClosureValue(gomock.Any()).DoAndReturn(func(key model_core.PatchedMessage[*model_analysis_pb.TargetSetClosure_KeyBuilder, model_core.CreatedObjectTree]) model_core.Message[model_analysis_pb.TargetSetClosure_ValueView, model_core.CreatedObjectTree] {
+			requestedClosures["(set)"]++
+			r := computeSet(model_core.Unpatch(createdObjectTreeCapturer{}, model_core.BuildPatched(key)).Decay())
+			if r.cyclic && toleratingCycles {
+				gotCycle = true
+				return model_core.Message[model_analysis_pb.TargetSetClosure_ValueView, model_core.CreatedObjectTree]{}
+			}
+			if r.cyclic || r.err != nil {
+				if firstFailure == nil {
+					firstFailure = r.err
+					if r.cyclic {
+						firstFailure = errors.New("cyclic dependency detected")
+					}
+				}
+				return model_core.Message[model_analysis_pb.TargetSetClosure_ValueView, model_core.CreatedObjectTree]{}
+			}
+			return r.setValue
+		}).AnyTimes()
+		e.EXPECT().CaptureExistingObject(gomock.Any()).DoAndReturn(createdObjectTreeCapturer{}.CaptureExistingObject).AnyTimes()
 		return requestedClosures, func() error { return firstFailure }
 	}
 	expectClosuresOfDirectDependencies := func(e *MockQueryExpansionEnvironmentForTesting, dependencies map[string][]string) (map[string]int, func() error) {
@@ -1526,6 +1590,24 @@ func TestQueryExpansion(t *testing.T) {
 		require.NoError(t, errIter)
 		require.Equal(t, want, labels)
 		require.Equal(t, map[string]int{"@@main+//:a": 1}, requestedClosures)
+
+		// Use the result as the operand of deps(). As it is
+		// stored as a B-tree having child objects, the walk
+		// should request TargetSetClosure for those, instead of
+		// TargetClosure for each label.
+		e.EXPECT().GetQueryExpansionValue(gomock.Any()).Return(m).AnyTimes()
+		clear(requestedClosures)
+		value, err = bct.computer.ComputeQueryExpansionValue(ctx, testBuilderView[model_analysis_pb.QueryExpansion_KeyView]((&model_analysis_pb.QueryExpansion_KeyBuilder{}).SetQuery(normalizeCanonicalQuery("deps(deps(@@main+//:a))"))), e)
+		require.NoError(t, err)
+		m = model_core.Unpatch(createdObjectTreeCapturer{}, model_core.BuildPatched(value)).Decay()
+		labels = nil
+		for l := range btree.AllLeaves(ctx, bct.newAnalysisEncoders().Readers.TargetLabel, model_core.Nested(m, m.Message.GetTargetLabels()), &errIter) {
+			labels = append(labels, l.Message.GetValue())
+		}
+		require.NoError(t, errIter)
+		require.Equal(t, want, labels)
+		require.Greater(t, requestedClosures["(set)"], 0)
+		require.Less(t, len(requestedClosures), 100)
 	})
 
 	t.Run("DepsImplicit", func(t *testing.T) {

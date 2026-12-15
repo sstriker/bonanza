@@ -326,6 +326,7 @@ gomock(
         "TargetClosureEnvironmentForTesting",
         "TargetDirectDependenciesEnvironmentForTesting",
         "TargetEnvironmentForTesting",
+        "TargetSetClosureEnvironmentForTesting",
         "TargetIncomingEdgeTransitionEnvironmentForTesting",
         "TargetProvidersEnvironmentForTesting",
         "TestSuiteTestsEnvironmentForTesting",

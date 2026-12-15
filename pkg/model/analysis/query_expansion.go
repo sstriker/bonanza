@@ -595,28 +595,15 @@ func (c *baseComputer[TReference, TMetadata]) getQueryLabels(ctx context.Context
 	return labels, nil
 }
 
-// getQueryLabelsOfOperands returns the labels of the targets yielded
-// by operands of a query expression, identified by their index in the
-// list of expressions of the query. All operands are requested before
-// returning ErrMissingDependency, so that they can be evaluated
-// concurrently.
-func (c *baseComputer[TReference, TMetadata]) getQueryLabelsOfOperands(ctx context.Context, e QueryExpansionValueGetter[TReference], analysisReaders *Readers[TReference], query label.Query[label.CanonicalTargetPattern], includeImplicitDeps bool, operands ...int) ([][]label.CanonicalLabel, error) {
-	results := make([][]label.CanonicalLabel, 0, len(operands))
-	missingDependencies := false
-	for _, operand := range operands {
-		labels, err := c.getQueryLabels(ctx, e, analysisReaders, query.GetSubquery(operand), includeImplicitDeps)
-		if err != nil {
-			if !errors.Is(err, evaluation.ErrMissingDependency) {
-				return nil, err
-			}
-			missingDependencies = true
-		}
-		results = append(results, labels)
+// getQueryTargetLabels returns the B-tree of labels of the targets
+// yielded by a query expression, as stored in the value of
+// QueryExpansion.
+func (*baseComputer[TReference, TMetadata]) getQueryTargetLabels(e QueryExpansionValueGetter[TReference], query label.Query[label.CanonicalTargetPattern], includeImplicitDeps bool) (model_core.Message[protorecord.RepeatedMessage[model_analysis_pb.TargetLabelListView], TReference], error) {
+	value := e.GetQueryExpansionValue(newQueryExpansionKey(query, includeImplicitDeps))
+	if !value.IsSet() {
+		return model_core.Message[protorecord.RepeatedMessage[model_analysis_pb.TargetLabelListView], TReference]{}, evaluation.ErrMissingDependency
 	}
-	if missingDependencies {
-		return nil, evaluation.ErrMissingDependency
-	}
-	return results, nil
+	return model_core.Nested(value, value.Message.GetTargetLabels()), nil
 }
 
 // getQueryTargetDefinition returns the definition of a target, by
@@ -1370,23 +1357,31 @@ func (c *baseComputer[TReference, TMetadata]) evaluateQuery(ctx context.Context,
 	}
 	switch expression := expressions[len(expressions)-1].(type) {
 	case *label.QueryDeps[label.CanonicalTargetPattern]:
+		if expression.MaximumDepth == nil {
+			targetLabels, err := c.getQueryTargetLabels(e, query.GetSubquery(expression.Expression), includeImplicitDeps)
+			if err != nil {
+				return nil, err
+			}
+			return c.walkTargetClosure(ctx, e, analysisReaders, targetLabels, includeImplicitDeps, nil)
+		}
+		// The closure of a target requires the tables of the
+		// packages of its dependencies, which a search of
+		// limited depth may never need. Search the tables, so
+		// that the query fails in the same cases.
 		labels, err := getOperand(expression.Expression)
 		if err != nil {
 			return nil, err
 		}
-		if expression.MaximumDepth != nil {
-			// The closure of a target requires the tables of
-			// the packages of its dependencies, which a search
-			// of limited depth may never need. Search the
-			// tables, so that the query fails in the same cases.
-			return c.queryDeps(ctx, e, analysisReaders, labels, expression.MaximumDepth, includeImplicitDeps)
-		}
-		return c.walkTargetClosure(ctx, e, analysisReaders, labels, includeImplicitDeps, nil)
+		return c.queryDeps(ctx, e, analysisReaders, labels, expression.MaximumDepth, includeImplicitDeps)
 
 	case *label.QueryReverseDeps[label.CanonicalTargetPattern]:
 		// Compute the transitive closure of the universe, and
 		// invert the dependency graph within it.
-		operands, err := c.getQueryLabelsOfOperands(ctx, e, analysisReaders, query, includeImplicitDeps, expression.Universe, expression.Expression)
+		universe, errUniverse := c.getQueryTargetLabels(e, query.GetSubquery(expression.Universe), includeImplicitDeps)
+		labels, err := getOperand(expression.Expression)
+		if errUniverse != nil {
+			return nil, errUniverse
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -1394,7 +1389,7 @@ func (c *baseComputer[TReference, TMetadata]) evaluateQuery(ctx context.Context,
 		// meaning that the reverse dependencies can be
 		// collected while searching.
 		reverseDependencies := map[label.CanonicalLabel][]label.CanonicalLabel{}
-		universeSet, err := c.walkTargetClosure(ctx, e, analysisReaders, operands[0], includeImplicitDeps, func(l label.CanonicalLabel, dependencies []label.CanonicalLabel) {
+		universeSet, err := c.walkTargetClosure(ctx, e, analysisReaders, universe, includeImplicitDeps, func(l label.CanonicalLabel, dependencies []label.CanonicalLabel) {
 			for _, dependency := range dependencies {
 				reverseDependencies[dependency] = append(reverseDependencies[dependency], l)
 			}
@@ -1405,7 +1400,7 @@ func (c *baseComputer[TReference, TMetadata]) evaluateQuery(ctx context.Context,
 
 		seen := labelSet{}
 		var frontier []label.CanonicalLabel
-		for _, l := range operands[1] {
+		for _, l := range labels {
 			if _, ok := universeSet[l]; ok {
 				seen[l] = struct{}{}
 				frontier = append(frontier, l)
