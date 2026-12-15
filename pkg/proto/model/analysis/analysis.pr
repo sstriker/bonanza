@@ -719,6 +719,14 @@ message TargetActionDefinition {
   // operating system dependent variables as well as variables set via
   // --action_env.
   bool use_default_shell_env = 8;
+
+  // Set if the action declared that it is not hermetic, or that its
+  // results must not be cached, through one of the execution
+  // requirements "no-cache", "no-remote-cache", "no-remote",
+  // "requires-network", "local" or "external", either in the
+  // execution_requirements of ctx.actions.run() or in the tags of the
+  // rule target.
+  bool non_hermetic = 9;
 }
 
 message TargetOutputDefinition {
