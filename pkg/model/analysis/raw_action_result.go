@@ -98,13 +98,13 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 		executionClient = model_executewithstorage.NewCachingClient(
 			executionClient,
 			c.actionCache,
-			func(ctx context.Context, resultReference *model_core.Decodable[TReference]) (*model_core.Decodable[TReference], bool, error) {
-				r, succeeded, err := storeOutcomeOnlyResult(ctx, c.referenceFormat, actionEncoders, e, *resultReference)
+			func(ctx context.Context, resultReference *model_core.Decodable[TReference]) (*model_core.Decodable[TReference], model_executewithstorage.ResultOutcome, error) {
+				r, outcome, err := storeOutcomeOnlyResult(ctx, c.referenceFormat, actionEncoders, e, *resultReference)
 				if err != nil {
-					return nil, false, err
+					return nil, 0, err
 				}
 				outcomeOnlyResultReference = &r
-				return outcomeOnlyResultReference, succeeded, nil
+				return outcomeOnlyResultReference, outcome, nil
 			},
 			util.DefaultErrorLogger,
 		)
@@ -140,11 +140,11 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 		return PatchedRawActionResultValue[TMetadata]{}, errors.New("worker did not return a result")
 	}
 
-	if outcomeOnlyResultReference == nil {
-		// The result was obtained from the cache, or no cache
-		// is used. Results in the cache are already stored
-		// without any fields that differ between runs, in which
-		// case this yields an identical object.
+	if outcomeOnlyResultReference == nil || outcomeOnlyResultReference != resultReference {
+		// No cache is used, or the cache failed to prepare the
+		// result. Results that were prepared by the cache are
+		// already stored without any fields that differ between
+		// runs.
 		r, _, err := storeOutcomeOnlyResult(ctx, c.referenceFormat, actionEncoders, e, *resultReference)
 		if err != nil {
 			return PatchedRawActionResultValue[TMetadata]{}, err
@@ -165,18 +165,17 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 // storeOutcomeOnlyResult reads a Result message returned by a worker,
 // and stores a copy of it that only contains the fields that describe
 // the outcome of the action. It returns a reference to the copy, and
-// whether the action succeeded, meaning that it has status OK and exit
-// code zero.
+// the outcome of the action.
 func storeOutcomeOnlyResult[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
 	ctx context.Context,
 	referenceFormat object.ReferenceFormat,
 	actionEncoders *ActionEncoders[TReference],
 	objectManager model_core.ObjectManager[TReference, TMetadata],
 	resultReference model_core.Decodable[TReference],
-) (model_core.Decodable[TReference], bool, error) {
+) (model_core.Decodable[TReference], model_executewithstorage.ResultOutcome, error) {
 	result, err := actionEncoders.Readers.CommandResult.ReadObject(ctx, resultReference)
 	if err != nil {
-		return model_core.Decodable[TReference]{}, false, fmt.Errorf("failed to read completion event: %w", err)
+		return model_core.Decodable[TReference]{}, 0, fmt.Errorf("failed to read completion event: %w", err)
 	}
 	createdResult, err := model_core.MarshalAndEncodeDeterministic(
 		newOutcomeOnlyResult(objectManager, result),
@@ -184,14 +183,28 @@ func storeOutcomeOnlyResult[TReference object.BasicReference, TMetadata model_co
 		actionEncoders.Encoder,
 	)
 	if err != nil {
-		return model_core.Decodable[TReference]{}, false, fmt.Errorf("failed to create result: %w", err)
+		return model_core.Decodable[TReference]{}, 0, fmt.Errorf("failed to create result: %w", err)
 	}
 	capturedResult, err := createdResult.Value.Capture(ctx, objectManager)
 	if err != nil {
-		return model_core.Decodable[TReference]{}, false, fmt.Errorf("failed to capture result: %w", err)
+		return model_core.Decodable[TReference]{}, 0, fmt.Errorf("failed to capture result: %w", err)
 	}
-	succeeded := status.ErrorProto(result.Message.GetStatus().ToProto()) == nil && result.Message.GetExitCode() == 0
-	return model_core.CopyDecodable(createdResult, objectManager.ReferenceObject(capturedResult)), succeeded, nil
+	return model_core.CopyDecodable(createdResult, objectManager.ReferenceObject(capturedResult)), getResultOutcome(result.Message), nil
+}
+
+// getResultOutcome determines the outcome of an action, given the
+// Result message returned by a worker. Any result having a non-OK
+// status is considered to not have run to completion, even if it has
+// an exit code. Workers use the status to report timeouts, failures to
+// download inputs, start the command, or capture its outputs.
+func getResultOutcome(result model_command_pb.ResultView) model_executewithstorage.ResultOutcome {
+	if status.ErrorProto(result.GetStatus().ToProto()) != nil {
+		return model_executewithstorage.ResultOutcomeNotCompleted
+	}
+	if result.GetExitCode() != 0 {
+		return model_executewithstorage.ResultOutcomeCommandFailed
+	}
+	return model_executewithstorage.ResultOutcomeSucceeded
 }
 
 // newOutcomeOnlyResult creates a copy of a Result message returned by a
