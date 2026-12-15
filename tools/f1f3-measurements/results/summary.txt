@@ -1,0 +1,39 @@
+== /home/user/gate/results/base
+cold   rc=0 wall=  681.2s  CPU build: builder=327.9 frontend=510.5 shards=810.2 worker=659.8 fetcher=10.5
+       resolves=403068 fe_tag_writes_to_shards=934390 fe_resolves_to_shards=810188 settle=60s
+       keys(completed, last progress line)=201527
+edit1  rc=0 wall=  111.6s  CPU build: builder=76.7 frontend=145.3 shards=171.4 worker=0.7 fetcher=0.0
+       resolves=370946 fe_tag_writes_to_shards=182 fe_resolves_to_shards=741896 CPU step+settle: builder=76.8 frontend=145.3 shards=171.5 settle=60s
+       keys(completed, last progress line)=182930
+edit2  rc=0 wall=   94.0s  CPU build: builder=66.0 frontend=125.8 shards=149.9 worker=0.3 fetcher=0.0
+       resolves=370940 fe_tag_writes_to_shards=176 fe_resolves_to_shards=741884 CPU step+settle: builder=66.1 frontend=125.9 shards=149.9 settle=60s
+       keys(completed, last progress line)=178829
+noop   rc=0 wall=   82.9s  CPU build: builder=56.7 frontend=111.4 shards=129.4 worker=0.0 fetcher=0.0
+       resolves=370780 fe_tag_writes_to_shards=0 fe_resolves_to_shards=741560 CPU step+settle: builder=56.8 frontend=111.4 shards=129.4 settle=60s
+       keys(completed, last progress line)=176244
+== /home/user/gate/results/f1
+cold   rc=0 wall=  693.7s  CPU build: builder=319.8 frontend=499.7 shards=794.9 worker=641.4 fetcher=10.6
+       resolves=403068 fe_tag_writes_to_shards=934390 fe_resolves_to_shards=810188 settle=60s
+       keys(completed, last progress line)=201527
+edit1  rc=0 wall=   79.5s  CPU build: builder=62.0 frontend=94.6 shards=116.1 worker=0.6 fetcher=0.0
+       resolves=185687 fe_tag_writes_to_shards=318 fe_resolves_to_shards=371378 f1_index_hit=185327 f1_index_miss=70 CPU step+settle: builder=62.1 frontend=94.6 shards=116.1 settle=60s
+       keys(completed, last progress line)=153024
+edit2  rc=0 wall=   59.9s  CPU build: builder=47.8 frontend=75.2 shards=92.7 worker=0.6 fetcher=0.0
+       resolves=185686 fe_tag_writes_to_shards=316 fe_resolves_to_shards=371376 f1_index_hit=185324 f1_index_miss=70 CPU step+settle: builder=47.9 frontend=75.2 shards=92.7 settle=60s
+       keys(completed, last progress line)=151135
+noop   rc=0 wall=   56.6s  CPU build: builder=45.2 frontend=69.0 shards=85.0 worker=0.1 fetcher=0.0
+       resolves=185390 fe_tag_writes_to_shards=0 fe_resolves_to_shards=370780 f1_index_hit=185390 f1_index_miss=0 CPU step+settle: builder=45.2 frontend=69.0 shards=85.0 settle=60s
+       keys(completed, last progress line)=100525
+== /home/user/gate/results/f3
+cold   rc=0 wall=  787.2s  CPU build: builder=358.6 frontend=568.0 shards=909.8 worker=747.5 fetcher=11.6
+       resolves=403068 storage_state=1 fe_tag_writes_to_shards=934390 fe_resolves_to_shards=810188 f3_cache=403068 settle=80s
+       keys(completed, last progress line)=201527
+edit1  rc=0 wall=  145.1s  CPU build: builder=94.9 frontend=170.1 shards=209.7 worker=0.8 fetcher=0.0
+       resolves=370946 storage_state=1 fe_tag_writes_to_shards=182 fe_resolves_to_shards=741896 f3_cache=370946 CPU step+settle: builder=94.9 frontend=170.1 shards=209.7 settle=80s
+       keys(completed, last progress line)=180350
+edit2  rc=0 wall=   14.2s  CPU build: builder=23.1 frontend=5.4 shards=10.3 worker=0.4 fetcher=0.0
+       resolves=292(+370648 settle) storage_state=1 fe_tag_writes_to_shards=176 fe_resolves_to_shards=588(+741296 settle) f3_cache=370940 f3_background=0(+370648 settle) CPU step+settle: builder=82.6 frontend=142.6 shards=185.8 settle=205s
+       keys(completed, last progress line)=97061
+noop   rc=0 wall=   11.5s  CPU build: builder=18.5 frontend=3.9 shards=7.9 worker=0.0 fetcher=0.0
+       resolves=140(+370640 settle) storage_state=1 fe_tag_writes_to_shards=0 fe_resolves_to_shards=280(+741280 settle) f3_cache=370780 f3_background=0(+370640 settle) CPU step+settle: builder=78.4 frontend=141.5 shards=183.9 settle=220s
+       keys(completed, last progress line)=180734
