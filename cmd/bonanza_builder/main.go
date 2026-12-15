@@ -198,6 +198,7 @@ func main() {
 						configuration.GetMaximumHoistedDependenciesCount(),
 						maximumRestartedKeysRatio,
 						cacheResultTagMode,
+						model_analysis.ClassifyValue[buffered.Reference],
 						binaryEncoderFactory,
 						clock.SystemClock,
 						keyRegistry,

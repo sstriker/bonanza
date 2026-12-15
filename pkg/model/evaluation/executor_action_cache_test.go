@@ -215,6 +215,7 @@ func TestExecutorActionCache(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxUint32,
 			/* maximumRestartedKeysRatio = */ 1,
 			model_tag.ResultTagModeMutable,
+			/* valueClassifier = */ nil,
 			binaryEncoderFactory,
 			clock.SystemClock,
 			analysisRegistry,

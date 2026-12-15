@@ -369,6 +369,12 @@ type cacheTestHarness struct {
 	// Keys for which the last build performed by
 	// buildConcurrently() adopted values stored by other builds.
 	lastCacheConflicts []model_evaluation.CacheConflict[object.LocalReference, model_core.ReferenceMetadata]
+	// Keys for which the last build performed by
+	// buildConcurrently() observed both a success and a failure.
+	lastFlakes []model_evaluation.Flake[object.LocalReference, model_core.ReferenceMetadata]
+	// If set, used by buildConcurrently() to determine whether
+	// values record a success or a failure.
+	valueClassifier model_evaluation.ValueClassifier[object.LocalReference]
 
 	// Queues to use for the next build. If unset, build() creates
 	// its own.
