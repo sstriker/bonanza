@@ -18,10 +18,31 @@ import (
 	"bonanza.build/pkg/storage/object"
 )
 
-type registeredMacroInstance[TMetadata model_core.ReferenceMetadata] struct {
+type registeredMacroInstance[TReference any, TMetadata model_core.ReferenceMetadata] struct {
 	definition model_core.PatchedMessage[protorecord.Built[model_starlark_pb.MacroInstance_DefinitionView], TMetadata]
 	finalizer  model_starlark_pb.MacroInstance_Finalizer
+
+	// For macro instances declared against this TargetRegistrar,
+	// the definition is only built by Finalize(), as it inherits
+	// attributes from the defaults of the package, which may still
+	// be changed by package(). Until then, definition only holds
+	// the reference patcher, which the function adds any
+	// references of the definition to.
+	buildDefinition func(thread *eval.Thread, defaults model_core.Message[model_starlark_pb.InheritableAttrsView, TReference]) (protorecord.Built[model_starlark_pb.MacroInstance_DefinitionView], error)
 }
+
+// targetDefinitionFunc is a function that yields the definition of a
+// target, given the defaults of the attributes that the target
+// inherits from the package (or the macro instance). Attributes that
+// are provided explicitly take precedence over these defaults.
+//
+// Calls to package() also affect targets declared before it, meaning
+// that the defaults are only known once all targets have been
+// declared. TargetRegistrar therefore only calls this function when
+// the target is taken out using GetAndRemoveTarget(). Any references
+// contained in the definition are added to the reference patcher of
+// the PatchedMessage holding the function.
+type targetDefinitionFunc[TReference any] func(defaults model_core.Message[model_starlark_pb.InheritableAttrsView, TReference]) *model_starlark_pb.Target_DefinitionBuilder
 
 type registeredMacroExpansionContext[TMetadata model_core.ReferenceMetadata] struct {
 	context    model_core.PatchedMessage[*model_starlark_pb.MacroExpansionContextBuilder, TMetadata]
@@ -46,11 +67,14 @@ type TargetRegistrar[TReference object.BasicReference, TMetadata model_core.Refe
 	// is equivalent to setting them to None.
 	omittedVisibility visibilityArgument[TReference, TMetadata]
 
-	// Mutable fields.
+	// Mutable fields. The defaults are only applied to targets and
+	// macro instances when they are taken out of the
+	// TargetRegistrar, so that package() may be called after
+	// targets have been declared.
 	defaultInheritableAttrs    model_core.Message[model_starlark_pb.InheritableAttrsView, TReference]
 	setDefaultInheritableAttrs bool
-	targets                    map[string]registeredTarget[TMetadata]
-	macroInstances             map[string]registeredMacroInstance[TMetadata]
+	targets                    map[string]registeredTarget[TReference, TMetadata]
+	macroInstances             map[string]registeredMacroInstance[TReference, TMetadata]
 	macroExpansionContexts     map[string]registeredMacroExpansionContext[TMetadata]
 }
 
@@ -89,8 +113,8 @@ func NewTargetRegistrar[TReference object.BasicReference, TMetadata model_core.R
 		objectManager:           objectManager,
 		omittedVisibility:       topLevelVisibilityArgument[TReference, TMetadata]{},
 		defaultInheritableAttrs: defaultInheritableAttrs,
-		targets:                 map[string]registeredTarget[TMetadata]{},
-		macroInstances:          map[string]registeredMacroInstance[TMetadata]{},
+		targets:                 map[string]registeredTarget[TReference, TMetadata]{},
+		macroInstances:          map[string]registeredMacroInstance[TReference, TMetadata]{},
 		macroExpansionContexts:  map[string]registeredMacroExpansionContext[TMetadata]{},
 	}
 }
@@ -126,7 +150,7 @@ func NewMacroTargetRegistrar[TReference object.BasicReference, TMetadata model_c
 	}
 	tr.omittedVisibility = macroVisibilityArgument[TReference, TMetadata]{}
 	for suffix := range macroExpansionContextDefinition.Message.GetReferencedTargetNameSuffixes().Values() {
-		tr.targets[macroName+suffix] = registeredTarget[TMetadata]{}
+		tr.targets[macroName+suffix] = registeredTarget[TReference, TMetadata]{}
 	}
 	return tr
 }
@@ -153,12 +177,14 @@ func (tr *TargetRegistrar[TReference, TMetadata]) GetTargetNames() []string {
 
 // GetAndRemoveTarget gets the definition of the target from the
 // TargetRegistrar and subsequently removes it. The caller then owns the
-// message and its associated resources.
+// message and its associated resources. Attributes of the target that
+// were not provided explicitly are set to the defaults of the package
+// (or the macro instance).
 func (tr *TargetRegistrar[TReference, TMetadata]) GetAndRemoveTarget(name string) model_core.PatchedMessage[*model_starlark_pb.Target_DefinitionBuilder, TMetadata] {
 	target := tr.targets[name]
 	delete(tr.targets, name)
-	if target.builder.IsSet() {
-		return target.builder
+	if target.definition.IsSet() {
+		return model_core.NewPatchedMessage(target.definition.Message(tr.defaultInheritableAttrs), target.definition.Patcher)
 	}
 	// Referenced targets without a declaration are private source files.
 	return model_core.NewSimplePatchedMessage[TMetadata](
@@ -169,17 +195,71 @@ func (tr *TargetRegistrar[TReference, TMetadata]) GetAndRemoveTarget(name string
 	)
 }
 
+// inheritVisibility returns the visibility of a target, which is
+// equal to the visibility that is provided explicitly if set, or the
+// default visibility otherwise. References of the default visibility
+// are added to the patcher of the target.
+func (tr *TargetRegistrar[TReference, TMetadata]) inheritVisibility(visibility protorecord.Built[model_starlark_pb.PackageGroupView], defaults model_core.Message[model_starlark_pb.InheritableAttrsView, TReference], patcher *model_core.ReferencePatcher[TMetadata]) protorecord.Built[model_starlark_pb.PackageGroupView] {
+	if visibility.IsSet() {
+		return visibility
+	}
+	defaultVisibility := model_core.Nested(defaults, defaults.Message.GetVisibility())
+	return model_core.EmbedView(patcher, defaultVisibility, model_core.NewExistingObjectMetadataCreator(defaultVisibility.OutgoingReferences, tr.objectManager))
+}
+
+// explicitInheritableAttrs contains the values of the inheritable
+// attributes of a target or macro instance that are provided
+// explicitly. Attributes that are not provided (i.e., nil pointers and
+// an unset visibility) are inherited from the defaults of the package
+// (or the macro instance). Enabled and disabled features cannot be
+// provided explicitly, and are thus always inherited.
+type explicitInheritableAttrs struct {
+	deprecation     *string
+	packageMetadata *[]string
+	testonly        *bool
+	visibility      protorecord.Built[model_starlark_pb.PackageGroupView]
+}
+
+// inheritAttrs builds the inheritable attributes of a target or macro
+// instance, using the defaults for attributes that are not provided
+// explicitly. References of the default visibility are added to the
+// patcher of the target or macro instance.
+func (tr *TargetRegistrar[TReference, TMetadata]) inheritAttrs(explicit explicitInheritableAttrs, defaults model_core.Message[model_starlark_pb.InheritableAttrsView, TReference], patcher *model_core.ReferencePatcher[TMetadata]) protorecord.Built[model_starlark_pb.InheritableAttrsView] {
+	d := defaults.Message
+	inheritableAttrs := (&model_starlark_pb.InheritableAttrsBuilder{}).
+		SetDisabledFeatures(protorecord.NewEmbedded(d.GetDisabledFeatures(), noReferences)).
+		SetEnabledFeatures(protorecord.NewEmbedded(d.GetEnabledFeatures(), noReferences)).
+		SetVisibility(tr.inheritVisibility(explicit.visibility, defaults, patcher))
+	if explicit.deprecation != nil {
+		inheritableAttrs.SetDeprecation(*explicit.deprecation)
+	} else {
+		inheritableAttrs.SetDeprecation(d.GetDeprecation())
+	}
+	if explicit.packageMetadata != nil {
+		inheritableAttrs.SetPackageMetadata(protorecord.BuildRepeatedString(*explicit.packageMetadata...))
+	} else {
+		inheritableAttrs.SetPackageMetadata(protorecord.NewEmbedded(d.GetPackageMetadata(), noReferences))
+	}
+	if explicit.testonly != nil {
+		inheritableAttrs.SetTestonly(*explicit.testonly)
+	} else {
+		inheritableAttrs.SetTestonly(d.GetTestonly())
+	}
+	return inheritableAttrs.Build()
+}
+
 // registeredTarget is a target that has been registered against a
 // TargetRegistrar.
-type registeredTarget[TMetadata model_core.ReferenceMetadata] struct {
-	builder model_core.PatchedMessage[*model_starlark_pb.Target_DefinitionBuilder, TMetadata]
+type registeredTarget[TReference any, TMetadata model_core.ReferenceMetadata] struct {
+	definition model_core.PatchedMessage[targetDefinitionFunc[TReference], TMetadata]
 
 	// For rule targets that are tests, properties of the test that
 	// are needed to fill in test suites. These cannot be obtained
-	// from the builder.
+	// from the definition.
 	test *registeredTest
 
-	// If set, Finalize fills in this test suite from the package's tests.
+	// If set, Finalize fills in the tests of this test suite from
+	// the package's tests.
 	implicitTestSuite *model_starlark_pb.TestSuiteBuilder
 	testSuiteFilter   testSuiteFilter
 }
@@ -191,12 +271,12 @@ type registeredTest struct {
 	size model_starlark_pb.TestSize
 }
 
-func (t *registeredTarget[TMetadata]) isSet() bool {
-	return t.builder.IsSet()
+func (t *registeredTarget[TReference, TMetadata]) isSet() bool {
+	return t.definition.IsSet()
 }
 
-func (t *registeredTarget[TMetadata]) discard() {
-	t.builder.Discard()
+func (t *registeredTarget[TReference, TMetadata]) discard() {
+	t.definition.Discard()
 }
 
 // GetMacroExpansionContextNames returns the names of the macro
@@ -279,11 +359,20 @@ func (tr *TargetRegistrar[TReference, TMetadata]) checkDeclarationName(name stri
 	return nil
 }
 
-func (tr *TargetRegistrar[TReference, TMetadata]) registerExplicitTarget(name string, target model_core.PatchedMessage[*model_starlark_pb.Target_DefinitionBuilder, TMetadata], test *registeredTest) error {
-	return tr.registerTarget(name, registeredTarget[TMetadata]{builder: target, test: test})
+// newCompleteTargetDefinition returns a targetDefinitionFunc for a
+// target that does not inherit any attributes from the package's
+// defaults.
+func newCompleteTargetDefinition[TReference any](definition *model_starlark_pb.Target_DefinitionBuilder) targetDefinitionFunc[TReference] {
+	return func(model_core.Message[model_starlark_pb.InheritableAttrsView, TReference]) *model_starlark_pb.Target_DefinitionBuilder {
+		return definition
+	}
 }
 
-func (tr *TargetRegistrar[TReference, TMetadata]) registerTarget(name string, target registeredTarget[TMetadata]) error {
+func (tr *TargetRegistrar[TReference, TMetadata]) registerExplicitTarget(name string, target model_core.PatchedMessage[targetDefinitionFunc[TReference], TMetadata]) error {
+	return tr.registerTarget(name, registeredTarget[TReference, TMetadata]{definition: target})
+}
+
+func (tr *TargetRegistrar[TReference, TMetadata]) registerTarget(name string, target registeredTarget[TReference, TMetadata]) error {
 	if err := tr.checkDeclarationName(name); err != nil {
 		return err
 	}
@@ -303,7 +392,7 @@ func (tr *TargetRegistrar[TReference, TMetadata]) registerTarget(name string, ta
 	return nil
 }
 
-func (tr *TargetRegistrar[TReference, TMetadata]) registerMacroInstance(name string, instance registeredMacroInstance[TMetadata]) error {
+func (tr *TargetRegistrar[TReference, TMetadata]) registerMacroInstance(name string, instance registeredMacroInstance[TReference, TMetadata]) error {
 	if err := tr.checkDeclarationName(name); err != nil {
 		instance.definition.Discard()
 		return err
@@ -330,7 +419,7 @@ func (tr *TargetRegistrar[TReference, TMetadata]) registerMacroInstance(name str
 // declared by the macro instance.
 func (tr *TargetRegistrar[TReference, TMetadata]) RegisterNestedMacroInstance(instance model_core.Message[model_starlark_pb.MacroInstanceView, TReference]) error {
 	definition := model_core.Nested(instance, instance.Message.GetDefinition())
-	return tr.registerMacroInstance(tr.macro.name+instance.Message.GetNameSuffix(), registeredMacroInstance[TMetadata]{
+	return tr.registerMacroInstance(tr.macro.name+instance.Message.GetNameSuffix(), registeredMacroInstance[TReference, TMetadata]{
 		definition: model_core.Patch(tr.objectManager, definition),
 		finalizer:  definition.Message.GetFinalizer(),
 	})
@@ -390,6 +479,12 @@ func (tr *TargetRegistrar[TReference, TMetadata]) getForbiddenTargetNameSuffixes
 // package have been declared, and before the targets are extracted
 // using GetAndRemoveTarget().
 //
+// Macro instances declared against this TargetRegistrar inherit any
+// attributes that were not provided explicitly from the defaults of
+// the package, as provided to repo() or package(). As package() may be
+// called after macro instances have been declared, this is only done
+// at this point. Targets do the same when they are extracted.
+//
 // Targets that are referenced, but not declared explicitly, are
 // assumed to refer to source files. However, if their names are in the
 // namespace of a macro instance, the macro instance may declare them.
@@ -411,7 +506,11 @@ func (tr *TargetRegistrar[TReference, TMetadata]) getForbiddenTargetNameSuffixes
 // the tests in the package that are not tagged "manual" and pass the
 // test suite's filters. This makes such test suites equivalent to ones
 // listing these tests explicitly.
-func (tr *TargetRegistrar[TReference, TMetadata]) Finalize(canonicalPackage pg_label.CanonicalPackage, valueEncodingOptions *ValueEncodingOptions[TReference, TMetadata]) error {
+func (tr *TargetRegistrar[TReference, TMetadata]) Finalize(thread *eval.Thread, canonicalPackage pg_label.CanonicalPackage, valueEncodingOptions *ValueEncodingOptions[TReference, TMetadata]) error {
+	if err := tr.buildMacroInstanceDefinitions(thread); err != nil {
+		return err
+	}
+
 	// As the namespace of a macro instance is a contiguous range
 	// of names that starts at the name of the macro instance,
 	// macro instances whose namespace is contained within the
@@ -519,8 +618,27 @@ func (tr *TargetRegistrar[TReference, TMetadata]) Finalize(canonicalPackage pg_l
 		if err != nil {
 			return fmt.Errorf("failed to build list of tests of test suite %#v: %w", name, err)
 		}
-		target.implicitTestSuite.SetTests(btree.BuildAll(testsList.Merge(target.builder.Patcher)))
-		target.builder.Message.SetTestSuite(target.implicitTestSuite.Build())
+		target.implicitTestSuite.SetTests(btree.BuildAll(testsList.Merge(target.definition.Patcher)))
+	}
+	return nil
+}
+
+// buildMacroInstanceDefinitions builds the definitions of the macro
+// instances declared against this TargetRegistrar, providing them the
+// final defaults of the package.
+func (tr *TargetRegistrar[TReference, TMetadata]) buildMacroInstanceDefinitions(thread *eval.Thread) error {
+	for name, instance := range tr.macroInstances {
+		if instance.buildDefinition == nil {
+			continue
+		}
+		definition, err := instance.buildDefinition(thread, tr.defaultInheritableAttrs)
+		if err != nil {
+			return fmt.Errorf("macro instance %#v: %w", name, err)
+		}
+		tr.macroInstances[name] = registeredMacroInstance[TReference, TMetadata]{
+			definition: model_core.NewPatchedMessage(definition, instance.definition.Patcher),
+			finalizer:  instance.finalizer,
+		}
 	}
 	return nil
 }
@@ -558,7 +676,7 @@ func (tr *TargetRegistrar[TReference, TMetadata]) registerImplicitTarget(name st
 		return
 	}
 	if _, ok := tr.targets[name]; !ok {
-		tr.targets[name] = registeredTarget[TMetadata]{}
+		tr.targets[name] = registeredTarget[TReference, TMetadata]{}
 	}
 }
 
