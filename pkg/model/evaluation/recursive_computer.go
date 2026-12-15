@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log"
 	"maps"
+	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -162,6 +163,11 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// invalidated, so that deep entries of parents can be written
 	// once the deep entries of the units below them are known.
 	completedKeysWait bonanza_sync.ConditionVariable
+
+	// PROTOTYPE: if set, keys are queued for evaluation last in,
+	// first out, so that keys whose evaluation started are
+	// finished before new keys are admitted (fanout-design.md §2.2).
+	depthFirstAdmission bool
 
 	// PROTOTYPE: keys for which overrides are present. These form
 	// the cut of deep entries for the empty stop set.
@@ -317,6 +323,24 @@ type CacheConflict[TReference object.BasicReference, TMetadata model_core.Refere
 	HasVariableDependencies bool
 }
 
+// depthFirstAdmission is the default value of
+// RecursiveComputer.depthFirstAdmission. PROTOTYPE: setting
+// BONANZA_PROTO_BOUND=0 in the builder's environment disables it,
+// causing keys to be evaluated first in, first out.
+var depthFirstAdmission = os.Getenv("BONANZA_PROTO_BOUND") != "0"
+
+// SetDepthFirstAdmission sets whether keys are queued for evaluation
+// last in, first out (true) or first in, first out (false). It must
+// be called before any keys are created.
+func (rc *RecursiveComputer[TReference, TMetadata]) SetDepthFirstAdmission(enabled bool) {
+	rc.lock.Lock()
+	defer rc.lock.Unlock()
+	if len(rc.keys) > 0 {
+		panic("depth-first admission must be set before keys are created")
+	}
+	rc.depthFirstAdmission = enabled
+}
+
 // NewRecursiveComputer creates a new RecursiveComputer that is in the
 // initial state (i.e., having no queued or evaluated keys).
 //
@@ -382,8 +406,9 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 			MinimumSizeBytes: chunkingParameters.GetMinimumSizeBytes(),
 		},
 
-		keys:           map[object.LocalReference]*KeyState[TReference, TMetadata]{},
-		overriddenKeys: map[*KeyState[TReference, TMetadata]]struct{}{},
+		keys:                map[object.LocalReference]*KeyState[TReference, TMetadata]{},
+		overriddenKeys:      map[*KeyState[TReference, TMetadata]]struct{}{},
+		depthFirstAdmission: depthFirstAdmission,
 	}
 	rc.blockedKeys.init()
 	rc.evaluatingKeys.init()
@@ -1445,7 +1470,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetOrCreateKeyState(key mode
 		message: key,
 	}
 	rc.lock.Lock()
-	ks := rc.getOrCreateKeyStateLocked(keyReference, keyMessageFetcher, key.Message.GetType().String())
+	ks := rc.getOrCreateKeyStateLocked(keyReference, keyMessageFetcher, internKeyTypeName(key.Message.GetType()))
 	rc.lock.Unlock()
 	return ks, nil
 }
@@ -1682,7 +1707,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) enqueueForEvaluation(ks *Key
 	if ks.valueState.isCacheLookup() {
 		rceq = ks.cacheLookupQueue
 	}
-	rceq.queuedKeys.pushLast(ks)
+	if rc.depthFirstAdmission {
+		rceq.queuedKeys.pushFirst(ks)
+	} else {
+		rceq.queuedKeys.pushLast(ks)
+	}
 	rc.evaluatableKeysCount++
 	rceq.queuedKeysWait.Broadcast()
 }
@@ -2194,7 +2223,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) resolveCachedKeys(ctx contex
 			// Key has not been requested before. Only
 			// consult the base computer in this case.
 			rc.lock.Lock()
-			ks = rc.getOrCreateKeyStateLocked(keyReference, keyMessageFetcher, key.Message.GetType().String())
+			ks = rc.getOrCreateKeyStateLocked(keyReference, keyMessageFetcher, internKeyTypeName(key.Message.GetType()))
 			rc.lock.Unlock()
 		}
 		keyStates = append(keyStates, ks)
@@ -2335,7 +2364,7 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getValueState(p
 	rc.lock.Lock()
 	defer rc.lock.Unlock()
 
-	ks := rc.getOrCreateKeyStateLocked(keyReference, keyMessageFetcher, key.Message.GetType().String())
+	ks := rc.getOrCreateKeyStateLocked(keyReference, keyMessageFetcher, internKeyTypeName(key.Message.GetType()))
 	if !ks.valueState.isEvaluated() {
 		e.missingDependencies[ks] = struct{}{}
 		return nil, nil, ""
@@ -2356,7 +2385,7 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getValueState(p
 	if ks.valueState.isVariableDependency() {
 		e.directVariableDependencies[ks] = struct{}{}
 	}
-	return ks, ks.valueState, key.Message.GetType().String()
+	return ks, ks.valueState, internKeyTypeName(key.Message.GetType())
 }
 
 // setDependencyError reports that a value derived from the value of a
@@ -2763,6 +2792,20 @@ func (ksl *keyStateList[TReference, TMetadata]) popFirst() *KeyState[TReference,
 	ks := ksl.head.nextKey
 	ksl.remove(ks)
 	return ks
+}
+
+func (ksl *keyStateList[TReference, TMetadata]) pushFirst(ks *KeyState[TReference, TMetadata]) {
+	if ks.previousKey != nil || ks.nextKey != nil {
+		panic("element is already in a list")
+	}
+
+	ks.previousKey = &ksl.head
+	ks.nextKey = ksl.head.nextKey
+	ks.previousKey.nextKey = ks
+	ks.nextKey.previousKey = ks
+	ks.list = ksl
+	ksl.count++
+	ksl.peakCount = max(ksl.peakCount, ksl.count)
 }
 
 func (ksl *keyStateList[TReference, TMetadata]) pushLast(ks *KeyState[TReference, TMetadata]) {
