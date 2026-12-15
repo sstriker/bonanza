@@ -8,6 +8,7 @@ go_library(
         "environment.go",
         "executor.go",
         "graphlet.go",
+        "graphlet_hit_index_metrics.go",
         "key_message_types.go",
         "leak_checking_computer.go",
         "message_description.go",
@@ -53,6 +54,7 @@ go_library(
         "@com_github_buildbarn_bb_storage//pkg/program",
         "@com_github_buildbarn_bb_storage//pkg/proto/configuration/eviction",
         "@com_github_buildbarn_bb_storage//pkg/util",
+        "@com_github_prometheus_client_golang//prometheus",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
         "@org_golang_x_sync//errgroup",
@@ -62,6 +64,8 @@ go_library(
 go_test(
     name = "evaluation_test",
     srcs = [
+        "export_test.go",
+        "graphlet_hit_index_internal_test.go",
         "graphlet_test.go",
         "key_message_types_test.go",
         "message_description_test.go",
@@ -98,6 +102,7 @@ go_test(
         "@com_github_buildbarn_bb_storage//pkg/program",
         "@com_github_buildbarn_bb_storage//pkg/testutil",
         "@com_github_buildbarn_bb_storage//pkg/util",
+        "@com_github_prometheus_client_golang//prometheus",
         "@com_github_stretchr_testify//require",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
