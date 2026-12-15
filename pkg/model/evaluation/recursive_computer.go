@@ -108,6 +108,11 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// current evaluation.
 	cacheLookupResultIndirectionMaximumAge time.Duration
 
+	// Whether failures of keys requested through
+	// Environment.GetValueTolerantly() and errors reported through
+	// Environment.TolerateError() may be tolerated.
+	keepGoing bool
+
 	lock sync.RWMutex
 
 	// Map of all keys that have been requested.
@@ -149,6 +154,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	cacheKeyedEncoder model_encoding.KeyedBinaryEncoder,
 	clock clock.Clock,
 	cacheLookupResultIndirectionMaximumAge time.Duration,
+	keepGoing bool,
 ) *RecursiveComputer[TReference, TMetadata] {
 	rc := &RecursiveComputer[TReference, TMetadata]{
 		base:                      base,
@@ -166,6 +172,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		clock:                     clock,
 
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
+		keepGoing:                              keepGoing,
 
 		btreeOptions: btree.Options[TMetadata]{
 			Capturer:           objectManager,
@@ -993,6 +1000,11 @@ type recursivelyComputingEnvironment[TReference object.BasicReference, TMetadata
 	err                        error
 	missingDependencies        map[*KeyState[TReference, TMetadata]]struct{}
 	directVariableDependencies map[*KeyState[TReference, TMetadata]]struct{}
+
+	// Set if the evaluation function was told that a dependency
+	// failed, or if it obtained the value of a tainted dependency.
+	// The value of the key then cannot be written to the cache.
+	tainted bool
 }
 
 func (e *recursivelyComputingEnvironment[TReference, TMetadata]) setError(err error) {
@@ -1023,8 +1035,6 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) ReferenceObject
 	return e.computer.objectManager.ReferenceObject(capturedObject)
 }
 
-// getValueState returns the key state and value state of a key on which
-// the current key depends. The type URL of the key is returned as well.
 func (e *recursivelyComputingEnvironment[TReference, TMetadata]) ReportProgress(progress protorecord.PayloadBuilder) {
 	var data []byte
 	if progress != nil {
@@ -1038,7 +1048,14 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) ReportProgress(
 	rc.lock.Unlock()
 }
 
-func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getValueState(patchedKey model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], TMetadata]) (*KeyState[TReference, TMetadata], valueState[TReference, TMetadata], string) {
+// getValueState returns the key state and value state of a key on which
+// the current key depends. The type URL of the key is returned as well.
+//
+// If tolerant is set and the dependency failed with an error that may
+// be tolerated, the error is returned and the current key is tainted.
+// Otherwise the failure is recorded in the environment, causing the
+// current key to fail.
+func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getValueState(patchedKey model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], TMetadata], tolerant bool) (*KeyState[TReference, TMetadata], valueState[TReference, TMetadata], string, error) {
 	rc := e.computer
 	key := model_core.Unpatch(rc.objectManager, patchedKey)
 	keyReference, err := model_core.ComputeTopLevelMessageReference(key, rc.referenceFormat)
@@ -1053,26 +1070,35 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getValueState(p
 	defer rc.lock.Unlock()
 
 	ks := rc.getOrCreateKeyStateLocked(keyReference, keyMessageFetcher, key.Message.GetType().String())
-	if !ks.valueState.isEvaluated() {
+	vs := ks.valueState
+	if !vs.isEvaluated() {
 		e.missingDependencies[ks] = struct{}{}
-		return nil, nil, ""
+		return nil, nil, "", nil
 	}
-	if err := ks.valueState.getError(); err != nil {
+	if err := vs.getError(); err != nil {
 		// In case of failures we always assume that the
 		// dependency is variable. This is done to ensure that
 		// the evaluation results always contain all keys
 		// leading up to the failure.
 		e.directVariableDependencies[ks] = struct{}{}
-		e.setError(NestedError[TReference, TMetadata]{
+		nestedErr := NestedError[TReference, TMetadata]{
 			KeyState: ks,
 			Err:      err,
-		})
-		return nil, nil, ""
+		}
+		if tolerant && rc.keepGoing && isToleratedError[TReference, TMetadata](err) {
+			e.tainted = true
+			return nil, nil, "", nestedErr
+		}
+		e.setError(nestedErr)
+		return nil, nil, "", nil
 	}
-	if ks.valueState.isVariableDependency() {
+	if vs.isVariableDependency() {
 		e.directVariableDependencies[ks] = struct{}{}
+		if _, ok := vs.(*taintedValueState[TReference, TMetadata]); ok {
+			e.tainted = true
+		}
 	}
-	return ks, ks.valueState, key.Message.GetType().String()
+	return ks, vs, key.Message.GetType().String(), nil
 }
 
 // setDependencyError reports that a value derived from the value of a
@@ -1092,25 +1118,44 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) setDependencyEr
 }
 
 func (e *recursivelyComputingEnvironment[TReference, TMetadata]) GetValue(patchedKey model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], TMetadata], valueUnmarshaler model_core.Unmarshaler[any]) model_core.TopLevelMessage[any, TReference] {
-	ks, vs, _ := e.getValueState(patchedKey)
+	value, _ := e.getValue(patchedKey, valueUnmarshaler, false)
+	return value
+}
+
+func (e *recursivelyComputingEnvironment[TReference, TMetadata]) GetValueTolerantly(patchedKey model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], TMetadata], valueUnmarshaler model_core.Unmarshaler[any]) (model_core.TopLevelMessage[any, TReference], error) {
+	return e.getValue(patchedKey, valueUnmarshaler, true)
+}
+
+func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getValue(patchedKey model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], TMetadata], valueUnmarshaler model_core.Unmarshaler[any], tolerant bool) (model_core.TopLevelMessage[any, TReference], error) {
+	ks, vs, _, errTolerated := e.getValueState(patchedKey, tolerant)
 	if vs == nil {
-		return model_core.TopLevelMessage[any, TReference]{}
+		return model_core.TopLevelMessage[any, TReference]{}, errTolerated
 	}
 	marshaledValue, err := vs.getValue(e.context, e.computer)
 	if err != nil {
 		e.setError(err)
-		return model_core.TopLevelMessage[any, TReference]{}
+		return model_core.TopLevelMessage[any, TReference]{}, nil
 	}
 	value, err := valueUnmarshaler.Unmarshal(marshaledValue.Message, marshaledValue.OutgoingReferences.GetDegree())
 	if err != nil {
 		e.setDependencyError(ks, err)
-		return model_core.TopLevelMessage[any, TReference]{}
+		return model_core.TopLevelMessage[any, TReference]{}, nil
 	}
-	return model_core.NewTopLevelMessage(value, marshaledValue.OutgoingReferences)
+	return model_core.NewTopLevelMessage(value, marshaledValue.OutgoingReferences), nil
+}
+
+func (e *recursivelyComputingEnvironment[TReference, TMetadata]) TolerateError(err error) error {
+	if errors.Is(err, ErrMissingDependency) {
+		panic("missing dependencies cannot be tolerated, as they are not failures")
+	}
+	if e.computer.keepGoing && isToleratedError[TReference, TMetadata](err) {
+		return nil
+	}
+	return err
 }
 
 func (e *recursivelyComputingEnvironment[TReference, TMetadata]) GetObject(patchedKey model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], TMetadata]) (any, bool) {
-	ks, vs, keyTypeName := e.getValueState(patchedKey)
+	ks, vs, keyTypeName, _ := e.getValueState(patchedKey, false)
 	if vs == nil {
 		return nil, false
 	}
@@ -1664,6 +1709,62 @@ func (vs *evaluationFailedValueState[TReference, TMetadata]) getHoistedDependenc
 	return vs.directVariableDependencies
 }
 
+// taintedValueState is the value state of a key whose evaluation
+// function was told that one of its dependencies failed, or that
+// obtained the value of a tainted key. Such values are not written to
+// the cache. The dependencies that were recorded don't determine the
+// value, as a failed key has no value to look up an entry with. If such
+// an entry were written, it would still be used after the failure is
+// fixed.
+type taintedValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	evaluatedValueState[TReference, TMetadata]
+	computedValueState[TReference, TMetadata]
+
+	directVariableDependencies  []*KeyState[TReference, TMetadata]
+	hoistedVariableDependencies []*KeyState[TReference, TMetadata]
+}
+
+func (rc *RecursiveComputer[TReference, TMetadata]) newTaintedValueState(ks *KeyState[TReference, TMetadata], directVariableDependencies []*KeyState[TReference, TMetadata], value model_core.TopLevelMessage[[]byte, TReference]) *taintedValueState[TReference, TMetadata] {
+	return &taintedValueState[TReference, TMetadata]{
+		computedValueState: computedValueState[TReference, TMetadata]{
+			value: value,
+		},
+		directVariableDependencies:  directVariableDependencies,
+		hoistedVariableDependencies: rc.getHoistedVariableDependencies(ks, directVariableDependencies),
+	}
+}
+
+// isTainted returns whether the value of a key is tainted, meaning that
+// it may not be used to look up cache entries of keys that depend on
+// it.
+func isTainted[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](vs valueState[TReference, TMetadata]) bool {
+	_, ok := vs.(*taintedValueState[TReference, TMetadata])
+	return ok
+}
+
+func (vs *taintedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], error) {
+	return vs, nil
+}
+
+func (vs *taintedValueState[TReference, TMetadata]) getGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
+	// The graphlet is only needed to return the value to the
+	// client, as it is never written to the cache.
+	graphlet, err := rc.buildGraphletWithNestedDependencies(ctx, ks, vs.value, vs.directVariableDependencies)
+	return vs, graphlet, err
+}
+
+func (vs *taintedValueState[TReference, TMetadata]) getHoistedDependencies() []*KeyState[TReference, TMetadata] {
+	return vs.hoistedVariableDependencies
+}
+
+func (taintedValueState[TReference, TMetadata]) getDependenciesHashRecordReference() object.LocalReference {
+	panic("tainted keys cannot be used to look up cache entries")
+}
+
+func (taintedValueState[TReference, TMetadata]) isVariableDependency() bool {
+	return true
+}
+
 type noDependenciesValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	evaluatedValueState[TReference, TMetadata]
 }
@@ -1777,13 +1878,13 @@ func (initialValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc
 	rootTagKeyHash, err := rc.getCacheLookupTagKeyHash(ks, nil)
 	if err != nil {
 		return &earlyFailedValueState[TReference, TMetadata]{
-			err: err,
+			err: newEvaluatorError(err),
 		}, nil
 	}
 	rootLookupResult, rootLookupResultReference, found, err := rc.readLookupResult(ctx, rootTagKeyHash)
 	if err != nil {
 		return &earlyFailedValueState[TReference, TMetadata]{
-			err: err,
+			err: newEvaluatorError(err),
 		}, nil
 	}
 	if !found {
@@ -1800,19 +1901,19 @@ func (initialValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc
 		graphletVariableDependencyKeys, err := spill.GetList(ctx, rc.lookupResultInitialReader, initial, model_evaluation_cache_pb.LookupResult_InitialView.GetGraphletVariableDependencyKeys)
 		if err != nil {
 			return &earlyFailedValueState[TReference, TMetadata]{
-				err: err,
+				err: newEvaluatorError(err),
 			}, nil
 		}
 		dependencies, ok, err := rc.resolveCachedKeys(ctx, graphletVariableDependencyKeys)
 		if err != nil {
 			return &earlyFailedValueState[TReference, TMetadata]{
-				err: err,
+				err: newEvaluatorError(err),
 			}, nil
 		}
 		valueVariableDependencyKeys, err := spill.GetList(ctx, rc.lookupResultInitialReader, initial, model_evaluation_cache_pb.LookupResult_InitialView.GetValueVariableDependencyKeys)
 		if err != nil {
 			return &earlyFailedValueState[TReference, TMetadata]{
-				err: err,
+				err: newEvaluatorError(err),
 			}, nil
 		}
 		if !ok {
@@ -1903,7 +2004,13 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 		for _, ksDep := range dependencies {
 			if vsDep := ksDep.valueState; !vsDep.isEvaluated() {
 				unevaluatedDependencies = append(unevaluatedDependencies, ksDep)
-			} else if vsDep.getError() != nil || !vsDep.isVariableDependency() {
+			} else if vsDep.getError() != nil || !vsDep.isVariableDependency() || isTainted(vsDep) {
+				// Failed dependencies have no value to
+				// look up an entry with. Tainted ones have
+				// a value that merely reflects that some
+				// key failed. Compute the key, so that its
+				// evaluation function may tolerate the
+				// failure, and the key gets tainted.
 				usable = false
 				break
 			}
@@ -1926,13 +2033,13 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 		tagKeyHash, err := rc.getCacheLookupTagKeyHash(ks, (&model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookupBuilder{}).SetScope(vs.scope).SetDependenciesHash(dependenciesHash[:]))
 		if err != nil {
 			return &earlyFailedValueState[TReference, TMetadata]{
-				err: err,
+				err: newEvaluatorError(err),
 			}, nil
 		}
 		lookupResult, lookupResultReference, found, err := rc.readLookupResult(ctx, tagKeyHash)
 		if err != nil {
 			return &earlyFailedValueState[TReference, TMetadata]{
-				err: err,
+				err: newEvaluatorError(err),
 			}, nil
 		}
 		if !found {
@@ -1947,7 +2054,7 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			evaluation, err := GraphletGetEvaluation(ctx, rc.graphletReader, model_core.Nested(lookupResult, lookupResult.Message.GetHitGraphlet()))
 			if err != nil {
 				return &earlyFailedValueState[TReference, TMetadata]{
-					err: err,
+					err: newEvaluatorError(err),
 				}, nil
 			}
 			value, err := model_core.FlattenOpaque(model_core.Nested(evaluation, evaluation.Message.GetValue()))
@@ -1985,7 +2092,7 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			additionalDependencies, ok, err := rc.resolveCachedKeys(ctx, model_core.Nested(lookupResult, lookupResult.Message.GetMissingDependencies().GetElements()))
 			if err != nil {
 				return &earlyFailedValueState[TReference, TMetadata]{
-					err: err,
+					err: newEvaluatorError(err),
 				}, nil
 			}
 			if !ok {
@@ -2012,7 +2119,7 @@ func (vs *lookingUpValueState[TReference, TMetadata]) fallBackToValueLookup(ctx 
 		dependencies, ok, err := rc.resolveCachedKeys(ctx, vs.valueVariableDependencyKeys)
 		if err != nil {
 			return &earlyFailedValueState[TReference, TMetadata]{
-				err: err,
+				err: newEvaluatorError(err),
 			}, nil
 		}
 		if ok {
@@ -2051,7 +2158,7 @@ func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 	key, err := ks.keyMessageFetcher.getAny(ctx, rc)
 	if err != nil {
 		return &earlyFailedValueState[TReference, TMetadata]{
-			err: err,
+			err: newEvaluatorError(err),
 		}, nil
 	}
 
@@ -2084,6 +2191,9 @@ func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 		panic("evaluation function returned a value, even though one or more of its dependencies were missing or failed")
 	}
 	marshaledValue := model_core.UnpatchPayload(rc.objectManager, value)
+	if e.tainted {
+		return rc.newTaintedValueState(ks, sortedKeyStates(e.directVariableDependencies), marshaledValue), nil
+	}
 	if len(e.directVariableDependencies) == 0 {
 		return &noDependenciesComputedValueState[TReference, TMetadata]{
 			computedValueState: computedValueState[TReference, TMetadata]{

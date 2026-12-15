@@ -299,6 +299,7 @@ func (h *cacheTestHarness) build(
 		h.cacheKeyedEncoder,
 		h.clock,
 		cacheTestIndirectionMaximumAge,
+		/* keepGoing = */ false,
 	)
 
 	for key, value := range overrides {
@@ -752,6 +753,7 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		h.cacheKeyedEncoder,
 		h.clock,
 		cacheTestIndirectionMaximumAge,
+		/* keepGoing = */ false,
 	)
 	for key := uint32(1); key <= overriddenKeys; key++ {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(key)))
