@@ -11,6 +11,9 @@ import (
 	"bonanza.build/pkg/model/render"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	"bonanza.build/pkg/storage/object"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type leakCheckingComputer[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
@@ -47,7 +50,11 @@ func (c *leakCheckingComputer[TReference, TMetadata]) ComputeValue(ctx context.C
 	if err != nil {
 		if leaks := objectManager.GetCurrentValidMetadataCount(); leaks != 0 {
 			c.reportLeaks(objectManager, key, leaks, err)
-			return model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata]{}, fmt.Errorf("leaked %d metadata values after failing with error: %v", leaks, err)
+			// Use code Internal, so that this failure is never
+			// tolerated. The original error may have been
+			// ErrMissingDependency, in which case tolerating
+			// it would turn a restart into a failure.
+			return model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata]{}, status.Errorf(codes.Internal, "leaked %d metadata values after failing with error: %v", leaks, err)
 		}
 		return model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata]{}, err
 	}
@@ -65,7 +72,7 @@ func (c *leakCheckingComputer[TReference, TMetadata]) ComputeValue(ctx context.C
 	if leaks := objectManager.GetCurrentValidMetadataCount(); leaks != 0 {
 		c.reportLeaks(objectManager, key, leaks, nil)
 		mappedValue.Discard()
-		return model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata]{}, fmt.Errorf("leaked %d metadata values", leaks)
+		return model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata]{}, status.Errorf(codes.Internal, "leaked %d metadata values", leaks)
 	}
 	return mappedValue, nil
 }
@@ -142,6 +149,25 @@ func (e *leakCheckingEnvironment[TReference, TMetadata]) GetObject(key model_cor
 			),
 		),
 	)
+}
+
+func (e *leakCheckingEnvironment[TReference, TMetadata]) GetValueTolerantly(key model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], *model_core.LeakCheckingReferenceMetadata[TMetadata]], valueUnmarshaler model_core.Unmarshaler[any]) (model_core.TopLevelMessage[any, TReference], error) {
+	return e.environment.GetValueTolerantly(
+		model_core.NewPatchedMessage(
+			key.Message,
+			model_core.MapReferencePatcherMetadata(
+				key.Patcher,
+				func(entry model_core.MetadataEntry[*model_core.LeakCheckingReferenceMetadata[TMetadata]]) TMetadata {
+					return entry.Metadata.Unwrap()
+				},
+			),
+		),
+		valueUnmarshaler,
+	)
+}
+
+func (e *leakCheckingEnvironment[TReference, TMetadata]) TolerateError(err error) error {
+	return e.environment.TolerateError(err)
 }
 
 func (e *leakCheckingEnvironment[TReference, TMetadata]) ReportProgress(progress protorecord.PayloadBuilder) {

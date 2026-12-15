@@ -23,6 +23,12 @@ type functionDefinition struct {
 	// Whether the function reports progress while evaluating keys,
 	// using a message named ${functionName}.Progress.
 	HasProgress bool `json:"hasProgress"`
+	// Whether the function may tolerate failures of its
+	// dependencies and errors in its input, if the action has
+	// keep_going set. If so, its environment provides methods
+	// for requesting the values of dependencies tolerantly, and
+	// for reporting errors it found in its input.
+	ToleratesFailures bool `json:"toleratesFailures"`
 }
 
 func getMessageName(s string) string {
@@ -108,6 +114,18 @@ func getTypeParameters(method, referenceConstraint string) (declaration, argumen
 func (fd functionDefinition) getValueGetterMethod(functionName string) string {
 	return fmt.Sprintf(
 		"Get%sValue(key %s) model_core.Message[pb.%s_ValueView, TReference]",
+		functionName,
+		fd.getKeyType(functionName, true),
+		getMessageName(functionName),
+	)
+}
+
+// getTolerantValueGetterMethod returns the signature of the method
+// that is used to obtain the value of a function, or the failure of
+// the key if it may be tolerated.
+func (fd functionDefinition) getTolerantValueGetterMethod(functionName string) string {
+	return fmt.Sprintf(
+		"Get%sValueTolerantly(key %s) (model_core.Message[pb.%s_ValueView, TReference], error)",
 		functionName,
 		fd.getKeyType(functionName, true),
 		getMessageName(functionName),
@@ -212,6 +230,9 @@ func main() {
 		fmt.Printf("type %sValueGetter%s interface {\n", functionName, valueTypeParametersDeclaration)
 		fmt.Printf("\t%s\n", functionDefinition.getValueGetterMethod(functionName))
 		fmt.Printf("}\n")
+		fmt.Printf("type %sTolerantValueGetter%s interface {\n", functionName, valueTypeParametersDeclaration)
+		fmt.Printf("\t%s\n", functionDefinition.getTolerantValueGetterMethod(functionName))
+		fmt.Printf("}\n")
 		if functionDefinition.ObjectType != nil {
 			objectTypeParametersDeclaration, _ := functionDefinition.getObjectGetterTypeParameters(functionName)
 			fmt.Printf("type %sObjectGetter%s interface {\n", functionName, objectTypeParametersDeclaration)
@@ -242,10 +263,16 @@ func main() {
 			dependencyDefinition := computerDefinition.Functions[dependencyName]
 			_, valueTypeArguments := dependencyDefinition.getValueGetterTypeParameters(dependencyName)
 			fmt.Printf("\t%sValueGetter%s\n", dependencyName, valueTypeArguments)
+			if functionDefinition.ToleratesFailures {
+				fmt.Printf("\t%sTolerantValueGetter%s\n", dependencyName, valueTypeArguments)
+			}
 			if dependencyDefinition.ObjectType != nil {
 				_, objectTypeArguments := dependencyDefinition.getObjectGetterTypeParameters(dependencyName)
 				fmt.Printf("\t%sObjectGetter%s\n", dependencyName, objectTypeArguments)
 			}
+		}
+		if functionDefinition.ToleratesFailures {
+			fmt.Printf("\tevaluation.ErrorTolerator\n")
 		}
 		fmt.Printf("\tmodel_core.ObjectManager[TReference, TMetadata]\n")
 		fmt.Printf("}\n")
@@ -274,6 +301,19 @@ func main() {
 		fmt.Printf("\t\tMessage: m.Message.(pb.%s_ValueView),\n", getMessageName(functionName))
 		fmt.Printf("\t\tOutgoingReferences: m.OutgoingReferences,\n")
 		fmt.Printf("\t}\n")
+		fmt.Printf("}\n")
+		fmt.Printf(
+			"func (e *typedEnvironment[TReference, TMetadata]) %s {\n",
+			functionDefinition.getTolerantValueGetterMethod(functionName),
+		)
+		fmt.Printf("\tm, err := e.Environment.GetValueTolerantly(%s, valueViewUnmarshaler%s)\n", functionDefinition.keyToPatchedMessage(functionName), functionName)
+		fmt.Printf("\tif !m.IsSet() {\n")
+		fmt.Printf("\t\treturn model_core.Message[pb.%s_ValueView, TReference]{}, err\n", getMessageName(functionName))
+		fmt.Printf("\t}\n")
+		fmt.Printf("\treturn model_core.Message[pb.%s_ValueView, TReference]{\n", getMessageName(functionName))
+		fmt.Printf("\t\tMessage: m.Message.(pb.%s_ValueView),\n", getMessageName(functionName))
+		fmt.Printf("\t\tOutgoingReferences: m.OutgoingReferences,\n")
+		fmt.Printf("\t}, nil\n")
 		fmt.Printf("}\n")
 		if objectType := functionDefinition.ObjectType; objectType != nil {
 			fmt.Printf(

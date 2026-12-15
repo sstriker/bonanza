@@ -505,6 +505,7 @@ func (h *cacheTestHarness) build(
 		h.maximumHoistedDependenciesCount,
 		h.resultTagMode,
 		h.maximumRestartedKeysRatio,
+		/* keepGoing = */ false,
 	)
 
 	for key, value := range overrides {
@@ -1325,6 +1326,7 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		/* maximumHoistedDependenciesCount = */ math.MaxInt,
 		h.resultTagMode,
 		h.maximumRestartedKeysRatio,
+		/* keepGoing = */ false,
 	)
 	for key := uint32(1); key <= overriddenKeys; key++ {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(key)))
