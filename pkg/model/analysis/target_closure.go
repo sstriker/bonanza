@@ -89,16 +89,10 @@ type targetClosureEdgesEnvironment[TReference any, TMetadata model_core.Referenc
 	TargetClosureValueGetter[TReference]
 }
 
-// getTargetClosureEdges returns the edges of a node to a list of
-// targets. The tables of the packages of all targets are requested to
-// determine which of them have dependencies. Then the closures of
-// those are requested. All requests are made before returning
-// ErrMissingDependency.
-//
-// Targets whose dependencies cannot be obtained are cut, so that the
-// error is only reported if the closure of the target is actually
-// needed.
-func getTargetClosureEdges[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ctx context.Context, e targetClosureEdgesEnvironment[TReference, TMetadata], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, includeImplicitDeps bool) ([]model_core.PatchedMessage[targetClosureEdgeNode, TMetadata], error) {
+// getPackageDependenciesOfTargets requests the PackageDependencies
+// values of the packages of a list of targets. All values are requested
+// before returning ErrMissingDependency.
+func getPackageDependenciesOfTargets[TReference any](e PackageDependenciesValueGetter[TReference], labels []label.CanonicalLabel) (map[label.CanonicalPackage]model_core.Message[model_analysis_pb.PackageDependencies_ValueView, TReference], error) {
 	packageDependencies := map[label.CanonicalPackage]model_core.Message[model_analysis_pb.PackageDependencies_ValueView, TReference]{}
 	missingDependencies := false
 	for _, l := range labels {
@@ -116,6 +110,24 @@ func getTargetClosureEdges[TReference object.BasicReference, TMetadata model_cor
 	if missingDependencies {
 		return nil, evaluation.ErrMissingDependency
 	}
+	return packageDependencies, nil
+}
+
+// getTargetClosureEdges returns the edges of a node to a list of
+// targets. The tables of the packages of all targets are requested to
+// determine which of them have dependencies. Then the closures of
+// those are requested. All requests are made before returning
+// ErrMissingDependency.
+//
+// Targets whose dependencies cannot be obtained are cut, so that the
+// error is only reported if the closure of the target is actually
+// needed.
+func getTargetClosureEdges[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ctx context.Context, e targetClosureEdgesEnvironment[TReference, TMetadata], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, includeImplicitDeps bool) ([]model_core.PatchedMessage[targetClosureEdgeNode, TMetadata], error) {
+	packageDependencies, err := getPackageDependenciesOfTargets(e, labels)
+	if err != nil {
+		return nil, err
+	}
+	missingDependencies := false
 
 	edges := make([]model_core.PatchedMessage[targetClosureEdgeNode, TMetadata], 0, len(labels))
 	for _, l := range labels {
@@ -354,7 +366,8 @@ const targetClosureWalkConcurrency = 32
 // B-tree itself and for dependencies that are cut. If a closure can't
 // be computed because it takes part in or depends on a cycle, the walk
 // continues from the labels in the object of the set, or the direct
-// dependencies of the target in its table. As the walk keeps track of
+// dependencies of the target in its table, requesting the closures of
+// those that have dependencies of their own. As the walk keeps track of
 // the labels it has seen, it ends on any graph.
 func (c *baseComputer[TReference, TMetadata]) walkTargetClosure(ctx context.Context, e targetClosureWalkEnvironment[TReference, TMetadata], analysisReaders *Readers[TReference], targetLabels model_core.Message[protorecord.RepeatedMessage[model_analysis_pb.TargetLabelListView], TReference], includeImplicitDeps bool, visitDependencies func(l label.CanonicalLabel, dependencies []label.CanonicalLabel)) (labelSet, error) {
 	seen := labelSet{}
@@ -445,6 +458,7 @@ func (c *baseComputer[TReference, TMetadata]) walkTargetClosure(ctx context.Cont
 				}
 				missingDependencies = true
 			} else {
+				var newDependencies []label.CanonicalLabel
 				for _, l := range cyclic {
 					if visitDependencies != nil {
 						visitDependencies(l, dependencies[l])
@@ -452,6 +466,25 @@ func (c *baseComputer[TReference, TMetadata]) walkTargetClosure(ctx context.Cont
 					for _, dependency := range dependencies[l] {
 						if _, ok := seen[dependency]; !ok {
 							seen[dependency] = struct{}{}
+							newDependencies = append(newDependencies, dependency)
+						}
+					}
+				}
+
+				// Only request the closures of dependencies
+				// that have dependencies of their own, as is
+				// done when computing nodes.
+				packageDependencies, err := getPackageDependenciesOfTargets(e, newDependencies)
+				if err != nil {
+					if !errors.Is(err, evaluation.ErrMissingDependency) {
+						return nil, err
+					}
+					missingDependencies = true
+				} else {
+					for _, dependency := range newDependencies {
+						if hasDependencies, err := hasQueryDirectDependencies(ctx, analysisReaders, packageDependencies[dependency.GetCanonicalPackage()], dependency, includeImplicitDeps); err == nil && !hasDependencies {
+							frontier = append(frontier, targetClosureWalkItem[TReference]{label: dependency, isLeaf: true})
+						} else {
 							unresolved = append(unresolved, dependency)
 						}
 					}
