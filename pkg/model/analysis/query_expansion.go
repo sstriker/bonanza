@@ -742,11 +742,9 @@ func lookupQueryDirectDependencies[TReference any](ctx context.Context, analysis
 }
 
 // queryDeps computes the transitive closure of the dependencies of a
-// set of targets, optionally limiting the search depth. If
-// visitDependencies is not nil, it is called for every target whose
-// dependencies are followed, with the labels of its direct
-// dependencies.
-func (c *baseComputer[TReference, TMetadata]) queryDeps(ctx context.Context, e PackageDependenciesValueGetter[TReference], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, maximumDepth *uint32, includeImplicitDeps bool, visitDependencies func(l label.CanonicalLabel, dependencies []label.CanonicalLabel)) (labelSet, error) {
+// set of targets, optionally limiting the search depth, by searching
+// the tables of PackageDependencies level by level.
+func (c *baseComputer[TReference, TMetadata]) queryDeps(ctx context.Context, e PackageDependenciesValueGetter[TReference], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, maximumDepth *uint32, includeImplicitDeps bool) (labelSet, error) {
 	// Perform a breadth-first search, requesting the dependencies
 	// of all targets at the same depth at once.
 	seen := newLabelSet(labels)
@@ -758,9 +756,6 @@ func (c *baseComputer[TReference, TMetadata]) queryDeps(ctx context.Context, e P
 		}
 		var newFrontier []label.CanonicalLabel
 		for _, l := range frontier {
-			if visitDependencies != nil {
-				visitDependencies(l, dependencies[l])
-			}
 			for _, dependency := range dependencies[l] {
 				if _, ok := seen[dependency]; !ok {
 					seen[dependency] = struct{}{}
@@ -1379,7 +1374,14 @@ func (c *baseComputer[TReference, TMetadata]) evaluateQuery(ctx context.Context,
 		if err != nil {
 			return nil, err
 		}
-		return c.queryDeps(ctx, e, analysisReaders, labels, expression.MaximumDepth, includeImplicitDeps, nil)
+		if expression.MaximumDepth != nil {
+			// The closure of a target requires the tables of
+			// the packages of its dependencies, which a search
+			// of limited depth may never need. Search the
+			// tables, so that the query fails in the same cases.
+			return c.queryDeps(ctx, e, analysisReaders, labels, expression.MaximumDepth, includeImplicitDeps)
+		}
+		return c.walkTargetClosure(ctx, e, analysisReaders, labels, includeImplicitDeps, nil)
 
 	case *label.QueryReverseDeps[label.CanonicalTargetPattern]:
 		// Compute the transitive closure of the universe, and
@@ -1392,7 +1394,7 @@ func (c *baseComputer[TReference, TMetadata]) evaluateQuery(ctx context.Context,
 		// meaning that the reverse dependencies can be
 		// collected while searching.
 		reverseDependencies := map[label.CanonicalLabel][]label.CanonicalLabel{}
-		universeSet, err := c.queryDeps(ctx, e, analysisReaders, operands[0], nil, includeImplicitDeps, func(l label.CanonicalLabel, dependencies []label.CanonicalLabel) {
+		universeSet, err := c.walkTargetClosure(ctx, e, analysisReaders, operands[0], includeImplicitDeps, func(l label.CanonicalLabel, dependencies []label.CanonicalLabel) {
 			for _, dependency := range dependencies {
 				reverseDependencies[dependency] = append(reverseDependencies[dependency], l)
 			}

@@ -28906,6 +28906,531 @@ func (v TargetCompletion_ValueView) HasUnknownFields() bool {
 	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
 }
 
+// TargetClosureView is a read-only view of message bonanza.model.analysis.TargetClosure.
+type TargetClosureView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (TargetClosureView) FromValidatedRegion(r protorecord.Region) TargetClosureView {
+	return TargetClosureView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.TargetClosure. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (TargetClosureView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("TargetClosure").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.TargetClosure
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v TargetClosureView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (TargetClosureView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return TargetClosureView{}, err
+	}
+	return TargetClosureView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.TargetClosure.
+func (TargetClosureView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v TargetClosureView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v TargetClosureView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v TargetClosureView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+}
+
+// TargetClosure_KeyView is a read-only view of message bonanza.model.analysis.TargetClosure.Key.
+type TargetClosure_KeyView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (TargetClosure_KeyView) FromValidatedRegion(r protorecord.Region) TargetClosure_KeyView {
+	return TargetClosure_KeyView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.TargetClosure.Key. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (TargetClosure_KeyView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("TargetClosure").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Key").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.TargetClosure.Key
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v TargetClosure_KeyView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (TargetClosure_KeyView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return TargetClosure_KeyView{}, err
+	}
+	return TargetClosure_KeyView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.TargetClosure.Key.
+func (TargetClosure_KeyView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetClosure.Key", "label", err)
+			}
+		case 2:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetClosure.Key", "include_implicit_deps", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetLabel returns the value of field label.
+func (v TargetClosure_KeyView) GetLabel() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// GetIncludeImplicitDeps returns the value of field include_implicit_deps.
+func (v TargetClosure_KeyView) GetIncludeImplicitDeps() bool {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 2)
+	return protorecord.DecodeLastBool(payload)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v TargetClosure_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v TargetClosure_KeyView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v TargetClosure_KeyView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0, nil)
+}
+
+// TargetClosure_ValueView is a read-only view of message bonanza.model.analysis.TargetClosure.Value.
+type TargetClosure_ValueView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (TargetClosure_ValueView) FromValidatedRegion(r protorecord.Region) TargetClosure_ValueView {
+	return TargetClosure_ValueView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.TargetClosure.Value. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (TargetClosure_ValueView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("TargetClosure").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.TargetClosure.Value
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v TargetClosure_ValueView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (TargetClosure_ValueView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return TargetClosure_ValueView{}, err
+	}
+	return TargetClosure_ValueView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.TargetClosure.Value.
+func (TargetClosure_ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[core.DecodableReferenceView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetClosure.Value", "node_reference", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetNodeReference returns the value of field node_reference.
+func (v TargetClosure_ValueView) GetNodeReference() core.DecodableReferenceView {
+	return core.DecodableReferenceView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v TargetClosure_ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v TargetClosure_ValueView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v TargetClosure_ValueView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// TargetClosureNodeView is a read-only view of message bonanza.model.analysis.TargetClosureNode.
+type TargetClosureNodeView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (TargetClosureNodeView) FromValidatedRegion(r protorecord.Region) TargetClosureNodeView {
+	return TargetClosureNodeView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.TargetClosureNode. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (TargetClosureNodeView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("TargetClosureNode").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.TargetClosureNode
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v TargetClosureNodeView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (TargetClosureNodeView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return TargetClosureNodeView{}, err
+	}
+	return TargetClosureNodeView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.TargetClosureNode.
+func (TargetClosureNodeView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[btree.NodeView[TargetClosureEdgeView, wellknown.EmptyView]](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetClosureNode", "edges", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetEdges returns the value of field edges.
+func (v TargetClosureNodeView) GetEdges() protorecord.RepeatedMessage[btree.NodeView[TargetClosureEdgeView, wellknown.EmptyView]] {
+	return protorecord.NewRepeatedMessageFromValidatedField[btree.NodeView[TargetClosureEdgeView, wellknown.EmptyView]](v.Message, 1)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v TargetClosureNodeView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v TargetClosureNodeView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v TargetClosureNodeView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return btree.NodeView[TargetClosureEdgeView, wellknown.EmptyView]{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// TargetClosureEdgeView is a read-only view of message bonanza.model.analysis.TargetClosureEdge.
+type TargetClosureEdgeView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (TargetClosureEdgeView) FromValidatedRegion(r protorecord.Region) TargetClosureEdgeView {
+	return TargetClosureEdgeView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.TargetClosureEdge. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (TargetClosureEdgeView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("TargetClosureEdge").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.TargetClosureEdge
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v TargetClosureEdgeView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (TargetClosureEdgeView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return TargetClosureEdgeView{}, err
+	}
+	return TargetClosureEdgeView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.TargetClosureEdge.
+func (TargetClosureEdgeView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetClosureEdge", "label", err)
+			}
+		case 2:
+			if err := protorecord.ValidateMessageField[wellknown.EmptyView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetClosureEdge", "leaf", err)
+			}
+		case 3:
+			if err := protorecord.ValidateMessageField[core.DecodableReferenceView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetClosureEdge", "node_reference", err)
+			}
+		case 4:
+			if err := protorecord.ValidateMessageField[wellknown.EmptyView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetClosureEdge", "cut", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	if err := record.CheckOneof(0x38); err != nil {
+		return protorecord.FieldError("bonanza.model.analysis.TargetClosureEdge", "child", err)
+	}
+	return nil
+}
+
+// case_TargetClosureEdge_Child indicates which member of oneof bonanza.model.analysis.TargetClosureEdge.child is set.
+type case_TargetClosureEdge_Child protorecord.FieldNumber
+
+const TargetClosureEdge_Child_not_set_case case_TargetClosureEdge_Child = 0
+const TargetClosureEdge_Leaf_case case_TargetClosureEdge_Child = 2
+const TargetClosureEdge_NodeReference_case case_TargetClosureEdge_Child = 3
+const TargetClosureEdge_Cut_case case_TargetClosureEdge_Child = 4
+
+// String returns the name of the member of the oneof.
+func (x case_TargetClosureEdge_Child) String() string {
+	switch x {
+	case TargetClosureEdge_Child_not_set_case:
+		return "not set"
+	case TargetClosureEdge_Leaf_case:
+		return "leaf"
+	case TargetClosureEdge_NodeReference_case:
+		return "node_reference"
+	case TargetClosureEdge_Cut_case:
+		return "cut"
+	default:
+		return strconv.Itoa(int(x))
+	}
+}
+
+// WhichChild returns which member of oneof child is set.
+func (v TargetClosureEdgeView) WhichChild() case_TargetClosureEdge_Child {
+	return case_TargetClosureEdge_Child(protorecord.WhichRecordField(v.Region(), 0x38))
+}
+
+// GetLabel returns the value of field label.
+func (v TargetClosureEdgeView) GetLabel() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// GetLeaf returns the value of field leaf.
+func (v TargetClosureEdgeView) GetLeaf() wellknown.EmptyView {
+	return wellknown.EmptyView{Message: protorecord.GetRecordMessage(v.Message, 2)}
+}
+
+// GetNodeReference returns the value of field node_reference.
+func (v TargetClosureEdgeView) GetNodeReference() core.DecodableReferenceView {
+	return core.DecodableReferenceView{Message: protorecord.GetRecordMessage(v.Message, 3)}
+}
+
+// GetCut returns the value of field cut.
+func (v TargetClosureEdgeView) GetCut() wellknown.EmptyView {
+	return wellknown.EmptyView{Message: protorecord.GetRecordMessage(v.Message, 4)}
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v TargetClosureEdgeView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v TargetClosureEdgeView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v TargetClosureEdgeView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0x38, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 2:
+			return wellknown.EmptyView{Message: element}.HasUnknownFields()
+		case 3:
+			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
+		case 4:
+			return wellknown.EmptyView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
 // TargetDependenciesView is a read-only view of message bonanza.model.analysis.TargetDependencies.
 type TargetDependenciesView struct {
 	protorecord.Message
@@ -32267,6 +32792,12 @@ type RegisteredToolchainNodeView = btree.NodeView[RegisteredToolchainView, wellk
 
 // RegisteredToolchainNode_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.RegisteredToolchain,google.protobuf.Empty>.Parent.
 type RegisteredToolchainNode_ParentView = btree.Node_ParentView[RegisteredToolchainView, wellknown.EmptyView]
+
+// TargetClosureEdgeListView is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.TargetClosureEdge,google.protobuf.Empty>.
+type TargetClosureEdgeListView = btree.NodeView[TargetClosureEdgeView, wellknown.EmptyView]
+
+// TargetClosureEdgeList_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.TargetClosureEdge,google.protobuf.Empty>.Parent.
+type TargetClosureEdgeList_ParentView = btree.Node_ParentView[TargetClosureEdgeView, wellknown.EmptyView]
 
 // TargetDependenciesListView is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.TargetDependencies,bonanza.model.analysis.TargetDependenciesListSummary>.
 type TargetDependenciesListView = btree.NodeView[TargetDependenciesView, TargetDependenciesListSummaryView]

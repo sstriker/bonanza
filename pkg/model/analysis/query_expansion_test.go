@@ -2,6 +2,7 @@ package analysis_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math/big"
@@ -15,6 +16,7 @@ import (
 	"bonanza.build/pkg/glob"
 	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/core/btree"
 	"bonanza.build/pkg/model/evaluation"
 	model_parser "bonanza.build/pkg/model/parser"
 	model_starlark "bonanza.build/pkg/model/starlark"
@@ -147,6 +149,109 @@ func TestQueryExpansion(t *testing.T) {
 				SetExplicitDependencies(protorecord.BuildRepeatedString(labels...))
 		}
 		expectPackageDependencies(e, targets)
+	}
+	// expectTargetClosures provides the values of PackageDependencies
+	// for a set of targets, and the values of TargetClosure, by
+	// computing them with ComputeTargetClosureValue(). Like
+	// RecursiveComputer, closures that take part in or depend on a
+	// cycle fail, which ToleratingCyclicDependencies() reports. The
+	// returned function yields the error of the first closure that
+	// failed for another reason, as RecursiveComputer would report
+	// it for the QueryExpansion key.
+	expectTargetClosures := func(e *MockQueryExpansionEnvironmentForTesting, targets map[string]*model_analysis_pb.TargetDependenciesBuilder) (requestedClosures map[string]int, failedDependency func() error) {
+		expectPackageDependencies(e, targets)
+		type closureResult struct {
+			value  model_core.Message[model_analysis_pb.TargetClosure_ValueView, model_core.CreatedObjectTree]
+			cyclic bool
+			err    error
+		}
+		results := map[string]*closureResult{}
+		inProgress := map[string]bool{}
+		var compute func(key model_analysis_pb.TargetClosure_KeyView) *closureResult
+		compute = func(key model_analysis_pb.TargetClosure_KeyView) *closureResult {
+			k := fmt.Sprintf("%s %t", key.GetLabel(), key.GetIncludeImplicitDeps())
+			if r, ok := results[k]; ok {
+				return r
+			}
+			if inProgress[k] {
+				return &closureResult{cyclic: true}
+			}
+			inProgress[k] = true
+			defer delete(inProgress, k)
+
+			te := NewMockTargetClosureEnvironmentForTesting(ctrl)
+			te.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+			te.EXPECT().GetPackageDependenciesValue(gomock.Any()).DoAndReturn(func(key *model_analysis_pb.PackageDependencies_KeyBuilder) model_core.Message[model_analysis_pb.PackageDependencies_ValueView, model_core.CreatedObjectTree] {
+				return e.GetPackageDependenciesValue(key)
+			}).AnyTimes()
+			var dependencyResult *closureResult
+			te.EXPECT().GetTargetClosureValue(gomock.Any()).DoAndReturn(func(key *model_analysis_pb.TargetClosure_KeyBuilder) model_core.Message[model_analysis_pb.TargetClosure_ValueView, model_core.CreatedObjectTree] {
+				r := compute(testBuilderView[model_analysis_pb.TargetClosure_KeyView](key))
+				if r.cyclic || r.err != nil {
+					if dependencyResult == nil {
+						dependencyResult = r
+					}
+					return model_core.Message[model_analysis_pb.TargetClosure_ValueView, model_core.CreatedObjectTree]{}
+				}
+				return r.value
+			}).AnyTimes()
+			capturer := createdObjectTreeCapturer{}
+			te.EXPECT().CaptureCreatedObject(gomock.Any(), gomock.Any()).DoAndReturn(capturer.CaptureCreatedObject).AnyTimes()
+			te.EXPECT().CaptureExistingObject(gomock.Any()).DoAndReturn(capturer.CaptureExistingObject).AnyTimes()
+			te.EXPECT().ReferenceObject(gomock.Any()).DoAndReturn(capturer.ReferenceObject).AnyTimes()
+
+			value, err := bct.computer.ComputeTargetClosureValue(ctx, key, te)
+			var r *closureResult
+			if dependencyResult != nil {
+				r = &closureResult{cyclic: dependencyResult.cyclic, err: dependencyResult.err}
+			} else if err != nil {
+				r = &closureResult{err: err}
+			} else {
+				r = &closureResult{
+					value: model_core.Unpatch(capturer, model_core.BuildPatched(value)).Decay(),
+				}
+			}
+			results[k] = r
+			return r
+		}
+
+		requestedClosures = map[string]int{}
+		var firstFailure error
+		toleratingCycles, gotCycle := false, false
+		e.EXPECT().ToleratingCyclicDependencies(gomock.Any()).DoAndReturn(func(f func()) bool {
+			toleratingCycles, gotCycle = true, false
+			f()
+			toleratingCycles = false
+			return gotCycle
+		}).AnyTimes()
+		e.EXPECT().GetTargetClosureValue(gomock.Any()).DoAndReturn(func(key *model_analysis_pb.TargetClosure_KeyBuilder) model_core.Message[model_analysis_pb.TargetClosure_ValueView, model_core.CreatedObjectTree] {
+			keyView := testBuilderView[model_analysis_pb.TargetClosure_KeyView](key)
+			requestedClosures[keyView.GetLabel()]++
+			r := compute(keyView)
+			if r.cyclic && toleratingCycles {
+				gotCycle = true
+				return model_core.Message[model_analysis_pb.TargetClosure_ValueView, model_core.CreatedObjectTree]{}
+			}
+			if r.cyclic || r.err != nil {
+				if firstFailure == nil {
+					firstFailure = r.err
+					if r.cyclic {
+						firstFailure = errors.New("cyclic dependency detected")
+					}
+				}
+				return model_core.Message[model_analysis_pb.TargetClosure_ValueView, model_core.CreatedObjectTree]{}
+			}
+			return r.value
+		}).AnyTimes()
+		return requestedClosures, func() error { return firstFailure }
+	}
+	expectClosuresOfDirectDependencies := func(e *MockQueryExpansionEnvironmentForTesting, dependencies map[string][]string) (map[string]int, func() error) {
+		targets := make(map[string]*model_analysis_pb.TargetDependenciesBuilder, len(dependencies))
+		for l, labels := range dependencies {
+			targets[l] = (&model_analysis_pb.TargetDependenciesBuilder{}).
+				SetExplicitDependencies(protorecord.BuildRepeatedString(labels...))
+		}
+		return expectTargetClosures(e, targets)
 	}
 	computeQueryExpansion := func(e *MockQueryExpansionEnvironmentForTesting, query string) ([]string, error) {
 		value, err := bct.computer.ComputeQueryExpansionValue(ctx, testBuilderView[model_analysis_pb.QueryExpansion_KeyView]((&model_analysis_pb.QueryExpansion_KeyBuilder{}).SetQuery(normalizeCanonicalQuery(query))), e)
@@ -1274,7 +1379,7 @@ func TestQueryExpansion(t *testing.T) {
 		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
 		expectQueryExpansion(e, "@@main+//...", newQueryExpansionValue("@@main+//:a", "@@main+//:x")).Times(2)
 		expectQueryExpansion(e, "@@main+//:c", newQueryExpansionValue("@@main+//:c")).Times(2)
-		expectDirectDependencies(e, map[string][]string{
+		expectClosuresOfDirectDependencies(e, map[string][]string{
 			"@@main+//:a": {"@@main+//:b"},
 			"@@main+//:b": {"@@main+//:c"},
 			"@@main+//:c": {},
@@ -1291,9 +1396,10 @@ func TestQueryExpansion(t *testing.T) {
 	})
 
 	t.Run("DepsAcrossPackages", func(t *testing.T) {
-		// The dependencies of the targets at the same depth
-		// should be obtained by requesting the tables of all of
-		// their packages at once.
+		// When the depth is limited, the dependencies of the
+		// targets at the same depth should be obtained by
+		// requesting the tables of all of their packages at
+		// once.
 		e := NewMockQueryExpansionEnvironmentForTesting(ctrl)
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
 		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
@@ -1306,7 +1412,7 @@ func TestQueryExpansion(t *testing.T) {
 			eqKey((&model_analysis_pb.PackageDependencies_KeyBuilder{}).SetPackage("@@main+//q")),
 		).Return(model_core.Message[model_analysis_pb.PackageDependencies_ValueView, model_core.CreatedObjectTree]{})
 
-		_, err := computeQueryExpansion(e, "deps(set(@@main+//p:a @@main+//q:b))")
+		_, err := computeQueryExpansion(e, "deps(set(@@main+//p:a @@main+//q:b), 1)")
 		require.ErrorIs(t, err, evaluation.ErrMissingDependency)
 	})
 
@@ -1315,13 +1421,22 @@ func TestQueryExpansion(t *testing.T) {
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
 		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
 		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
-		expectQueryExpansion(e, "@@main+//:a", newQueryExpansionValue("@@main+//:a"))
-		expectDirectDependencies(e, map[string][]string{
+		expectQueryExpansion(e, "@@main+//:a", newQueryExpansionValue("@@main+//:a")).Times(2)
+		_, failedDependency := expectClosuresOfDirectDependencies(e, map[string][]string{
 			"@@main+//:a": {"@@main+//:b"},
 		})
 
+		// The closure of :a can be computed, as it does not
+		// need the dependencies of :b. Following :b fails.
 		_, err := computeQueryExpansion(e, "deps(@@main+//:a)")
-		require.EqualError(t, err, "target \"@@main+//:b\" does not exist")
+		require.ErrorIs(t, err, evaluation.ErrMissingDependency)
+		require.EqualError(t, failedDependency(), "target \"@@main+//:b\" does not exist")
+
+		// A search of limited depth that does not follow :b
+		// succeeds.
+		labels, err := computeQueryExpansion(e, "deps(@@main+//:a, 1)")
+		require.NoError(t, err)
+		require.Equal(t, []string{"@@main+//:a", "@@main+//:b"}, labels)
 	})
 
 	t.Run("DepsCycle", func(t *testing.T) {
@@ -1332,7 +1447,7 @@ func TestQueryExpansion(t *testing.T) {
 		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
 		expectQueryExpansion(e, "@@main+//:a", newQueryExpansionValue("@@main+//:a")).AnyTimes()
 		expectQueryExpansion(e, "@@main+//...", newQueryExpansionValue("@@main+//:a", "@@main+//:x")).AnyTimes()
-		expectDirectDependencies(e, map[string][]string{
+		expectClosuresOfDirectDependencies(e, map[string][]string{
 			"@@main+//:a":  {"@@main+//:b"},
 			"@@main+//:b":  {"@@main+//:a", "@@main+//p:c"},
 			"@@main+//p:c": {"@@main+//:b", "@@main+//p:c"},
@@ -1348,6 +1463,71 @@ func TestQueryExpansion(t *testing.T) {
 		require.Equal(t, []string{"@@main+//:a", "@@main+//:b", "@@main+//:x", "@@main+//p:c"}, labels)
 	})
 
+	t.Run("DepsClosureChain", func(t *testing.T) {
+		// A chain of 300 targets. Nodes only reference nodes of
+		// a bounded height, so that the walk needs to request
+		// the closures of a few targets on the chain, as
+		// opposed to only that of the first one, or all of
+		// them.
+		e := NewMockQueryExpansionEnvironmentForTesting(ctrl)
+		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+		expectQueryExpansion(e, "@@main+//:t000", newQueryExpansionValue("@@main+//:t000"))
+		dependencies := map[string][]string{}
+		var want []string
+		for i := range 300 {
+			l := fmt.Sprintf("@@main+//:t%03d", i)
+			want = append(want, l)
+			if i < 299 {
+				dependencies[l] = []string{fmt.Sprintf("@@main+//:t%03d", i+1)}
+			} else {
+				dependencies[l] = nil
+			}
+		}
+		requestedClosures, _ := expectClosuresOfDirectDependencies(e, dependencies)
+
+		labels, err := computeQueryExpansion(e, "deps(@@main+//:t000)")
+		require.NoError(t, err)
+		require.Equal(t, want, labels)
+		require.Equal(t, 1, requestedClosures["@@main+//:t000"])
+		require.GreaterOrEqual(t, len(requestedClosures), 4)
+		require.LessOrEqual(t, len(requestedClosures), 6)
+	})
+
+	t.Run("DepsClosureWide", func(t *testing.T) {
+		// A target with many dependencies, whose edges don't
+		// fit in a single object.
+		e := NewMockQueryExpansionEnvironmentForTesting(ctrl)
+		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+		expectQueryExpansion(e, "@@main+//:a", newQueryExpansionValue("@@main+//:a"))
+		e.EXPECT().CaptureCreatedObject(gomock.Any(), gomock.Any()).DoAndReturn(createdObjectTreeCapturer{}.CaptureCreatedObject).AnyTimes()
+		dependencies := map[string][]string{"@@main+//:b": {"@@main+//:c"}, "@@main+//:c": nil}
+		want := []string{"@@main+//:a", "@@main+//:b", "@@main+//:c"}
+		for i := range 5000 {
+			l := fmt.Sprintf("@@main+//p:f%04d", i)
+			dependencies["@@main+//:a"] = append(dependencies["@@main+//:a"], l)
+			dependencies[l] = nil
+			want = append(want, l)
+		}
+		dependencies["@@main+//:a"] = append(dependencies["@@main+//:a"], "@@main+//:b")
+		requestedClosures, _ := expectClosuresOfDirectDependencies(e, dependencies)
+
+		value, err := bct.computer.ComputeQueryExpansionValue(ctx, testBuilderView[model_analysis_pb.QueryExpansion_KeyView]((&model_analysis_pb.QueryExpansion_KeyBuilder{}).SetQuery(normalizeCanonicalQuery("deps(@@main+//:a)"))), e)
+		require.NoError(t, err)
+		m := model_core.Unpatch(createdObjectTreeCapturer{}, model_core.BuildPatched(value)).Decay()
+		var errIter error
+		var labels []string
+		for l := range btree.AllLeaves(ctx, bct.newAnalysisEncoders().Readers.TargetLabel, model_core.Nested(m, m.Message.GetTargetLabels()), &errIter) {
+			labels = append(labels, l.Message.GetValue())
+		}
+		require.NoError(t, errIter)
+		require.Equal(t, want, labels)
+		require.Equal(t, map[string]int{"@@main+//:a": 1}, requestedClosures)
+	})
+
 	t.Run("DepsImplicit", func(t *testing.T) {
 		// Implicit dependencies are only followed if requested.
 		// Labels that can't be made canonical only cause the
@@ -1357,7 +1537,7 @@ func TestQueryExpansion(t *testing.T) {
 		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
 		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
 		e.EXPECT().GetQueryExpansionValue(gomock.Any()).Return(testMessageBuilderView[model_analysis_pb.QueryExpansion_ValueView](newQueryExpansionValue("@@main+//:a"))).AnyTimes()
-		expectPackageDependencies(e, map[string]*model_analysis_pb.TargetDependenciesBuilder{
+		_, failedDependency := expectTargetClosures(e, map[string]*model_analysis_pb.TargetDependenciesBuilder{
 			"@@main+//:a": (&model_analysis_pb.TargetDependenciesBuilder{}).
 				SetExplicitDependencies(protorecord.BuildRepeatedString("@@main+//:b")).
 				SetImplicitDependencies(protorecord.BuildRepeatedString("@@main+//:c")),
@@ -1386,7 +1566,8 @@ func TestQueryExpansion(t *testing.T) {
 		require.Equal(t, []string{"@@main+//:a", "@@main+//:b"}, labels)
 
 		_, err = computeWithImplicitDeps("deps(@@main+//:a)", true)
-		require.ErrorContains(t, err, "failed to obtain direct dependencies of target \"@@main+//:b\": attr \"_tool\": invalid label")
+		require.ErrorIs(t, err, evaluation.ErrMissingDependency)
+		require.ErrorContains(t, failedDependency(), "failed to obtain direct dependencies of target \"@@main+//:b\": attr \"_tool\": invalid label")
 
 		labels, err = computeWithImplicitDeps("deps(@@main+//:a, 1)", true)
 		require.NoError(t, err)

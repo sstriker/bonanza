@@ -3054,6 +3054,63 @@ message TargetCompletion {
   }
 }
 
+// TargetClosure returns the transitive closure of the dependencies of
+// a target, without applying any configuration, as a graph of objects.
+// It is used by "bazel query" to follow dependencies without
+// requesting a key per target that is reached.
+message TargetClosure {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining the transitive dependencies of {label}"
+    };
+    // The canonical label of the target.
+    string label = 1;
+
+    // Whether to follow dependencies on targets that are not
+    // explicitly declared in BUILD files, such as ones that are
+    // introduced by private attributes and attribute default values.
+    bool include_implicit_deps = 2;
+  }
+
+  message Value {
+    // Reference to the node of the target. Not set if the target has
+    // no dependencies.
+    bonanza.model.core.DecodableReference node_reference = 1
+        [(bonanza.model.core.object_type) = .bonanza.model.analysis.TargetClosureNode];
+  }
+}
+
+// A node of the graph yielded by TargetClosure, containing the direct
+// dependencies of a target.
+message TargetClosureNode {
+  // The direct dependencies of the target, sorted in the order
+  // defined by label.CanonicalLabel.Compare().
+  repeated TargetClosureEdgeList edges = 1;
+}
+
+// A dependency of a target, stored in TargetClosureNode.
+message TargetClosureEdge {
+  // The canonical label of the target on which is depended.
+  string label = 1;
+
+  oneof child {
+    // The target has no dependencies.
+    google.protobuf.Empty leaf = 2;
+
+    // Reference to the node of the target.
+    bonanza.model.core.DecodableReference node_reference = 3
+        [(bonanza.model.core.object_type) = .bonanza.model.analysis.TargetClosureNode];
+
+    // The node of the target is not referenced, either because it
+    // is too high, or because its dependencies could not be
+    // obtained. It can be obtained by requesting TargetClosure for
+    // the target.
+    google.protobuf.Empty cut = 4;
+  }
+}
+
+alias TargetClosureEdgeList = bonanza.model.core.btree.Node<TargetClosureEdge, google.protobuf.Empty>;
+
 // The labels of the targets on which a target depends directly, as
 // stored in the value of PackageDependencies.
 message TargetDependencies {
