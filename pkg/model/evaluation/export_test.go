@@ -1,6 +1,9 @@
 package evaluation
 
 import (
+	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/storage/object"
+
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
@@ -34,4 +37,13 @@ func SetCoverDeepEntriesOfUnitsForTesting(cover bool) bool {
 	previous := coverDeepEntriesOfUnits
 	coverDeepEntriesOfUnits = cover
 	return previous
+}
+
+// GetRestartedKeysCountForTesting returns the number of keys that a
+// RecursiveComputer evaluated again, because another build stored a
+// different value for a key whose value they consumed.
+func GetRestartedKeysCountForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](rc *RecursiveComputer[TReference, TMetadata]) uint64 {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	return rc.restartedKeysCount
 }

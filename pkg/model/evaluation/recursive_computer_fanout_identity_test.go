@@ -77,6 +77,12 @@ type fanOutBuildOutcome struct {
 	value uint32
 	// What every RecursiveComputer involved in the build stored.
 	storedResults []map[object.LocalReference]model_evaluation.StoredResult
+	// If set, what RecursiveComputers stored is merged into a
+	// single map as they complete, as opposed to retaining a map
+	// per RecursiveComputer, and keys for which RecursiveComputers
+	// stored different results are counted.
+	merged         map[object.LocalReference]model_evaluation.StoredResult
+	mergeConflicts int
 	// The number of calls into the evaluation function, summed over
 	// all RecursiveComputers, and the number of those that yielded
 	// a value.
@@ -95,6 +101,25 @@ type fanOutBuildOutcome struct {
 	maximumDeepEntryHeight       int
 	// Counters on evaluation sessions, if used.
 	sessionStatistics model_evaluation.FanOutSessionStatistics
+	// The number of keys that RecursiveComputers evaluated again,
+	// because another build or task stored a different value for
+	// a key whose value they consumed.
+	restartedKeys uint64
+}
+
+// addStoredResults records what a RecursiveComputer stored.
+func (o *fanOutBuildOutcome) addStoredResults(results map[object.LocalReference]model_evaluation.StoredResult) {
+	if o.merged == nil {
+		o.storedResults = append(o.storedResults, results)
+		return
+	}
+	for keyReference, result := range results {
+		if existing, ok := o.merged[keyReference]; !ok {
+			o.merged[keyReference] = result
+		} else if existing.ValueFingerprint != result.ValueFingerprint || existing.LookupResultReference != result.LookupResultReference {
+			o.mergeConflicts++
+		}
+	}
 }
 
 // addStatistics adds the statistics of a RecursiveComputer that took
@@ -119,35 +144,75 @@ func (h *cacheTestHarness) fanOutBuild(
 	maximumBatchSize int,
 ) fanOutBuildOutcome {
 	var outcome fanOutBuildOutcome
+	if h.mergeStoredResults {
+		outcome.merged = map[object.LocalReference]model_evaluation.StoredResult{}
+	}
 	var lock sync.Mutex
-	var computers []*cacheTestComputer
+	// The computers of tasks that have not completed. The number of
+	// evaluations of a task is added to the outcome once it
+	// completes, so that memory use does not grow with the number
+	// of task runs.
+	computers := map[*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]]*cacheTestComputer{}
+	addEvaluations := func(computer *cacheTestComputer) {
+		for _, count := range computer.evaluations {
+			outcome.computeCalls += count
+		}
+		for _, count := range computer.completions {
+			outcome.computeCompletions += count
+		}
+	}
 	runner := &model_evaluation.InProcessFanOutBatchRunner[object.LocalReference, model_core.ReferenceMetadata]{
 		NewRecursiveComputer: func() (*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata], error) {
+			if h.builderHeap != nil && !h.fanOutSessions {
+				h.builderHeap.taskStarting()
+			}
 			computer := &cacheTestComputer{
 				functions:   functions,
 				evaluations: map[uint32]int{},
 			}
-			lock.Lock()
-			computers = append(computers, computer)
-			lock.Unlock()
 			rc, queues := h.newRecursiveComputer(t, computer, overrides)
+			lock.Lock()
+			computers[rc] = computer
+			lock.Unlock()
 			return rc, queues, nil
 		},
 		UploadConcurrency: 2,
 	}
 	onCompletion := func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
 		lock.Lock()
-		outcome.storedResults = append(outcome.storedResults, rc.GetStoredResults(ctx))
+		if !h.skipStoredResults {
+			outcome.addStoredResults(rc.GetStoredResults(ctx))
+		}
 		outcome.taskKeyStates += rc.GetStatistics().Keys
+		outcome.restartedKeys += model_evaluation.GetRestartedKeysCountForTesting(rc)
 		outcome.addStatistics(rc.GetDeepEntryStatistics())
+		if computer, ok := computers[rc]; ok {
+			delete(computers, rc)
+			addEvaluations(computer)
+		}
 		lock.Unlock()
 	}
+	// With sessions, results are collected when a session ends, as
+	// opposed to after every run, and the heap of a builder is that
+	// of its session.
+	var sessionsClosing bool
+	var sessionKeysAtClose uint64
+	onTaskCompletion := func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+		if h.builderHeap != nil {
+			if !h.fanOutSessions {
+				h.builderHeap.taskCompleted(rc)
+			} else if sessionsClosing {
+				lock.Lock()
+				sessionKeysAtClose += rc.GetStatistics().Keys
+				lock.Unlock()
+			}
+		}
+		onCompletion(rc)
+	}
 	if h.fanOutSessions {
-		// Results are collected when a session ends, as opposed
-		// to after every run.
 		runner.Sessions = concurrency
 		runner.MaximumSessionKeys = h.maximumSessionKeys
-		runner.OnSessionEnd = onCompletion
+		runner.OnSessionEnd = onTaskCompletion
 		if every := h.dropSessionsEvery; every > 0 {
 			var runs atomic.Uint64
 			runner.ShouldDropSession = func() bool {
@@ -155,7 +220,7 @@ func (h *cacheTestHarness) fanOutBuild(
 			}
 		}
 	} else {
-		runner.OnCompletion = onCompletion
+		runner.OnCompletion = onTaskCompletion
 	}
 
 	h.fanOutRouter = router
@@ -180,10 +245,24 @@ func (h *cacheTestHarness) fanOutBuild(
 			return coordinator.WaitForSettled(ctx, []*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{b.probeKeyState})
 		})
 	}))
-	runner.Close()
+	if h.builderHeap != nil && h.fanOutSessions {
+		// The heap of sessions is measured as the live heap
+		// that is freed when they are closed.
+		sessionsClosing = true
+		h.builderHeap.sessionsClosing()
+		runner.Close()
+		h.builderHeap.sessionsClosed(sessionKeysAtClose)
+	} else {
+		runner.Close()
+	}
 	outcome.sessionStatistics = runner.GetSessionStatistics()
 	h.afterUpload = func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
-		outcome.storedResults = append(outcome.storedResults, rc.GetStoredResults(ctx))
+		if h.builderHeap != nil {
+			h.builderHeap.coordinatorCompleted()
+		}
+		if !h.skipStoredResults {
+			outcome.addStoredResults(rc.GetStoredResults(ctx))
+		}
 		outcome.keys = rc.GetStatistics().Keys
 		outcome.addStatistics(rc.GetDeepEntryStatistics())
 	}
@@ -198,14 +277,13 @@ func (h *cacheTestHarness) fanOutBuild(
 		outcome.computeCompletions += count
 	}
 	for _, computer := range computers {
-		for _, count := range computer.evaluations {
-			outcome.computeCalls += count
-		}
-		for _, count := range computer.completions {
-			outcome.computeCompletions += count
-		}
+		addEvaluations(computer)
 	}
 	outcome.statistics = coordinator.GetStatistics()
+	if outcome.merged != nil {
+		outcome.storedResults = []map[object.LocalReference]model_evaluation.StoredResult{outcome.merged}
+		outcome.merged = nil
+	}
 	return outcome
 }
 
