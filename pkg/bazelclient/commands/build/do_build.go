@@ -1241,6 +1241,8 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 			outcomesReference = &r
 		}
 
+		printCacheConflicts(namespace, model_core.Nested(result, result.Message.GetCacheConflicts()), logger, &messageFormatter, browser, outcomesReference)
+
 		if f := result.Message.GetFailure(); f.IsSet() {
 			failureStatus := status.FromProto(f.GetStatus().ToProto())
 			stackTraceKeys := model_core.Nested(result, f.GetStackTraceKeys())
@@ -1404,6 +1406,36 @@ func printStackTrace(namespace object.Namespace, stackTraceKeys model_core.Messa
 				),
 			)
 		}
+	}
+}
+
+// printCacheConflicts prints the keys for which other builds stored
+// different values in the cache first.
+func printCacheConflicts(namespace object.Namespace, cacheConflicts model_core.Message[protorecord.RepeatedMessage[model_evaluation_pb.Result_CacheConflictView], object.LocalReference], logger logging.Logger, messageFormatter *messageFormatter, browser *browserLinker, outcomesReference *model_core.Decodable[object.LocalReference]) {
+	if cacheConflicts.Message.IsEmpty() {
+		return
+	}
+	logger.Info(formatted.Text("Other builds stored different results for the keys below first, which this build adopted. For keys marked as nondeterministic, the keys whose values they consumed had the same values, meaning that their evaluation functions are not deterministic. The other keys obtained their values from sources that are not reproducible."))
+
+	longestType := 0
+	for cacheConflict := range cacheConflicts.Message.Values() {
+		if l := len(getAbbreviatedTypeName(cacheConflict.GetKey().GetValue().GetType().String())); longestType < l {
+			longestType = l
+		}
+	}
+	for cacheConflict := range cacheConflicts.Message.Values() {
+		line := formatKey(
+			namespace,
+			model_core.Nested(cacheConflicts, cacheConflict.GetKey()),
+			messageFormatter,
+			browser,
+			outcomesReference,
+			longestType,
+		)
+		if cacheConflict.GetHasVariableDependencies() {
+			line = formatted.Join(line, formatted.Text(" (nondeterministic)"))
+		}
+		logger.Info(line)
 	}
 }
 

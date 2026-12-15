@@ -67,6 +67,11 @@ type ResultTagOutcome[TReference any] struct {
 	Kept TReference
 	// Whether the lease of the object referenced by Kept is valid.
 	Complete bool
+	// Whether the value that storage kept is the one written by
+	// this call. If not set while Kept is equal to the reference
+	// that was written, another writer wrote the same reference
+	// first.
+	Own bool
 	// Whether storage reported the value it kept. If not, Kept and
 	// Complete are unset. This happens with older versions of
 	// storage.
