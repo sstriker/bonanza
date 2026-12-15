@@ -281,7 +281,6 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			return result
 		}
 
-		queues := e.evaluationQueuesFactory.NewQueues()
 		keysReader := model_parser.LookupParsedObjectReader(
 			parsedObjectPoolIngester,
 			model_parser.NewChainedObjectParser(
@@ -296,67 +295,13 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_pb.GraphletView](),
 			),
 		)
-		recursiveComputer := NewRecursiveComputer(
-			NewLeakCheckingComputer(
-				e.computerFactory.NewComputer(
-					action.Namespace,
-					parsedObjectPoolIngester,
-					objectExporter,
-					chunkingParameters,
-				),
-				e.registry,
-				referenceFormat,
-			),
-			queues,
-			referenceFormat,
-			chunkingParameters,
-			objectManager,
-			model_tag.NewBoundStore(
-				model_tag.NewObjectImportingBoundResolver(
-					model_tag.NewStorageBackedBoundResolver(
-						tag_namespacemapping.NewNamespaceAddingResolver(
-							e.tagResolver,
-							object.Namespace{
-								InstanceName:    instanceName,
-								ReferenceFormat: referenceFormat,
-							},
-						),
-						*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
-					),
-					objectExporter,
-				),
-				buffered.NewTagBoundUpdater(
-					objectPool,
-					e.cacheTagSignaturePrivateKey,
-					e.clock,
-				),
-			),
-			actionTagKeyReference,
-			graphletReader,
-			model_parser.LookupParsedObjectReader(
-				parsedObjectPoolIngester,
-				model_parser.NewChainedObjectParser(
-					model_parser.NewEncodedObjectParser[buffered.Reference](keyedActionEncoder),
-					model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResultView](),
-				),
-			),
-			model_parser.LookupParsedObjectReader(
-				parsedObjectPoolIngester,
-				model_parser.NewChainedObjectParser(
-					model_parser.NewEncodedObjectParser[buffered.Reference](deterministicActionEncoder),
-					model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResult_InitialView](),
-				),
-			),
-			keysReader,
-			deterministicActionEncoder,
-			keyedActionEncoder,
-			e.clock,
-			e.cacheLookupResultIndirectionMaximumAge,
-			int(e.maximumHoistedDependenciesCount),
-		)
-		recursiveComputer.SetFrontier(frontier)
-
-		// Create KeyState for keys for which overrides are present.
+		// Obtain the values of the keys for which overrides are
+		// present.
+		type overrideValue struct {
+			keyReference object.LocalReference
+			value        model_core.TopLevelMessage[[]byte, buffered.Reference]
+		}
+		var overrideValues []overrideValue
 		var errIterRegisterOverrides error
 		for override := range btree.AllLeaves(ctx, evaluationsReader, overrides, &errIterRegisterOverrides) {
 			keyReference, err := referenceFormat.NewLocalReference(override.Message.GetKeyReference())
@@ -374,13 +319,92 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				setFailure(status.Convert(err))
 				return result
 			}
-			if err := recursiveComputer.OverrideKeyState(keyReference, value); err != nil {
-				setFailure(status.Convert(err))
-				return result
-			}
+			overrideValues = append(overrideValues, overrideValue{
+				keyReference: keyReference,
+				value:        value,
+			})
 		}
 		if errIterRegisterOverrides != nil {
 			setFailure(status.Convert(errIterRegisterOverrides))
+			return result
+		}
+
+		// RecursiveComputers are created through a function, so
+		// that more than one can be created for an action.
+		newRecursiveComputer := func() (*RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata], RecursiveComputerEvaluationQueues[buffered.Reference, buffered.ReferenceMetadata], error) {
+			queues := e.evaluationQueuesFactory.NewQueues()
+			recursiveComputer := NewRecursiveComputer(
+				NewLeakCheckingComputer(
+					e.computerFactory.NewComputer(
+						action.Namespace,
+						parsedObjectPoolIngester,
+						objectExporter,
+						chunkingParameters,
+					),
+					e.registry,
+					referenceFormat,
+				),
+				queues,
+				referenceFormat,
+				chunkingParameters,
+				objectManager,
+				model_tag.NewBoundStore(
+					model_tag.NewObjectImportingBoundResolver(
+						model_tag.NewStorageBackedBoundResolver(
+							tag_namespacemapping.NewNamespaceAddingResolver(
+								e.tagResolver,
+								object.Namespace{
+									InstanceName:    instanceName,
+									ReferenceFormat: referenceFormat,
+								},
+							),
+							*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
+						),
+						objectExporter,
+					),
+					buffered.NewTagBoundUpdater(
+						objectPool,
+						e.cacheTagSignaturePrivateKey,
+						e.clock,
+					),
+				),
+				actionTagKeyReference,
+				graphletReader,
+				model_parser.LookupParsedObjectReader(
+					parsedObjectPoolIngester,
+					model_parser.NewChainedObjectParser(
+						model_parser.NewEncodedObjectParser[buffered.Reference](keyedActionEncoder),
+						model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResultView](),
+					),
+				),
+				model_parser.LookupParsedObjectReader(
+					parsedObjectPoolIngester,
+					model_parser.NewChainedObjectParser(
+						model_parser.NewEncodedObjectParser[buffered.Reference](deterministicActionEncoder),
+						model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResult_InitialView](),
+					),
+				),
+				keysReader,
+				deterministicActionEncoder,
+				keyedActionEncoder,
+				e.clock,
+				e.cacheLookupResultIndirectionMaximumAge,
+				int(e.maximumHoistedDependenciesCount),
+			)
+			recursiveComputer.SetFrontier(frontier)
+
+			// Create KeyState for keys for which overrides
+			// are present.
+			for _, override := range overrideValues {
+				if err := recursiveComputer.OverrideKeyState(override.keyReference, override.value); err != nil {
+					return nil, nil, err
+				}
+			}
+			return recursiveComputer, queues, nil
+		}
+		recursiveComputer, queues, err := newRecursiveComputer()
+		if err != nil {
+			setFailure(status.Convert(err))
 			return result
 		}
 
