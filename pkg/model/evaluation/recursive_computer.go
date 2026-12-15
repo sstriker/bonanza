@@ -3640,6 +3640,7 @@ func (vs *noDependenciesComputedValueState[TReference, TMetadata]) upload(ctx co
 	// value in memory.
 	return &noDependenciesUploadedValueState[TReference, TMetadata]{
 		hitValueLookupResultReference: model_core.CopyDecodable(rootTagKeyHash, rootLookupResultReference),
+		computed:                      true,
 	}, nil
 }
 
@@ -3721,6 +3722,7 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload
 		variableDependencyValueState:     vs.variableDependencyValueState,
 		hitGraphletLookupResultReference: hitGraphletLookupResultReference,
 		hoistedVariableDependencies:      vs.hoistedVariableDependencies,
+		computed:                         !vs.valueIsCached,
 	}, nil
 }
 
@@ -4113,6 +4115,9 @@ type noDependenciesUploadedValueState[TReference object.BasicReference, TMetadat
 	noDependenciesValueState[TReference, TMetadata]
 
 	hitValueLookupResultReference model_core.Decodable[TReference]
+	// PROTOTYPE: whether the value was computed by this
+	// RecursiveComputer, as opposed to obtained from the cache.
+	computed bool
 }
 
 func (vs *noDependenciesUploadedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], error) {
@@ -4151,6 +4156,9 @@ type variableDependenciesUploadedValueState[TReference object.BasicReference, TM
 	// are then the keys in the cut, as opposed to the dependencies
 	// under which the graphlet was stored.
 	deepStopSet *StopSet
+	// PROTOTYPE: whether the value was computed by this
+	// RecursiveComputer, as opposed to obtained from the cache.
+	computed bool
 }
 
 func (vs *variableDependenciesUploadedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], error) {

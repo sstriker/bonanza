@@ -192,3 +192,77 @@ func (rc *RecursiveComputer[TReference, TMetadata]) FailWaitingKey(ks *KeyState[
 	rc.stalled = false
 	rc.evaluatedKeyState(ks)
 }
+
+// StoredResult describes what was stored for a key: a fingerprint of
+// its key and value, and the LookupResult containing its graphlet or
+// value.
+type StoredResult struct {
+	// The reference of the key's DependenciesHashRecord, which is
+	// derived from its key and value. Unset for keys whose values
+	// are constant.
+	ValueFingerprint object.LocalReference
+	// The LookupResult containing the key's graphlet, or for keys
+	// whose values are constant, its value.
+	LookupResultReference object.LocalReference
+	// Whether the value was computed by the RecursiveComputer, as
+	// opposed to obtained from the cache. This is not part of what
+	// is stored.
+	Computed bool
+	// The name of the key's type, if known. This is not part of
+	// what is stored.
+	KeyType string
+	// Whether the key is settled, meaning that its value is known
+	// to be the one kept by the cache.
+	Settled bool
+}
+
+// GetStoredResults returns what was stored for every key that has
+// been evaluated and uploaded successfully. PROTOTYPE: this is used to
+// check that builds whose evaluation is fanned out store the same
+// results as builds evaluated by a single RecursiveComputer.
+func (rc *RecursiveComputer[TReference, TMetadata]) GetStoredResults(ctx context.Context) map[object.LocalReference]StoredResult {
+	type storedKey struct {
+		keyReference      object.LocalReference
+		keyMessageFetcher messageFetcher[TReference, TMetadata]
+		result            StoredResult
+	}
+	var storedKeys []storedKey
+	rc.lock.RLock()
+	for _, ks := range rc.keys {
+		var result StoredResult
+		switch vs := ks.valueState.(type) {
+		case *variableDependenciesUploadedValueState[TReference, TMetadata]:
+			result = StoredResult{
+				ValueFingerprint:      vs.dependenciesHashRecordReference,
+				LookupResultReference: vs.hitGraphletLookupResultReference.Value.GetLocalReference(),
+				Computed:              vs.computed,
+			}
+		case *noDependenciesUploadedValueState[TReference, TMetadata]:
+			result = StoredResult{
+				LookupResultReference: vs.hitValueLookupResultReference.Value.GetLocalReference(),
+				Computed:              vs.computed,
+			}
+		default:
+			continue
+		}
+		result.Settled = ks.settled.Load()
+		storedKeys = append(storedKeys, storedKey{
+			keyReference:      ks.keyReference,
+			keyMessageFetcher: ks.keyMessageFetcher,
+			result:            result,
+		})
+	}
+	rc.lock.RUnlock()
+
+	results := make(map[object.LocalReference]StoredResult, len(storedKeys))
+	for _, storedKey := range storedKeys {
+		result := storedKey.result
+		if storedKey.keyMessageFetcher != nil {
+			if key, err := storedKey.keyMessageFetcher.getAny(ctx, rc); err == nil {
+				result.KeyType = internKeyTypeName(key.Message.GetType())
+			}
+		}
+		results[storedKey.keyReference] = result
+	}
+	return results
+}
