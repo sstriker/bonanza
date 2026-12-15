@@ -24,6 +24,7 @@
          }
       },
       "ArchiveContents": {
+         "impure": "extracts fetched archives",
          "dependsOn": [
             "DirectoryCreationParameters",
             "FileAccessParameters",
@@ -62,6 +63,7 @@
          ]
       },
       "CanonicalRepoName": {
+         "neverCached": true,
          "dependsOn": [
             "AnalysisEncoders",
             "ModuleExtensionRepoMapping",
@@ -190,6 +192,7 @@
       },
       "CredentialAuthorization": { },
       "CredentialHostAccess": {
+         "impure": "depends on the builder's credential authorization keys",
          "dependsOn": [
             "CredentialAuthorization"
          ],
@@ -267,6 +270,7 @@
          }
       },
       "FileRoot": {
+         "neverCached": true,
          "dependsOn": [
             "DirectoryAccessParameters",
             "DirectoryCreationParameters",
@@ -325,12 +329,14 @@
          ]
       },
       "HTTPArchiveContents": {
+         "impure": "fetches and extracts archives",
          "dependsOn": [
             "ArchiveContents",
             "HTTPFileContents"
          ]
       },
       "HTTPFileContents": {
+         "impure": "fetches files",
          "dependsOn": [
             "ActionEncoders",
             "CredentialHostAccess",
@@ -360,6 +366,7 @@
          ]
       },
       "ModuleExtensionRepo": {
+         "impure": "yields repos produced by module extensions",
          "dependsOn": [
             "AnalysisEncoders",
             "ModuleExtensionRepos"
@@ -381,6 +388,7 @@
          ]
       },
       "ModuleExtensionRepos": {
+         "impure": "runs module extensions",
          "dependsOn": [
             "ActionEncoders",
             "ActionResult",
@@ -578,6 +586,7 @@
          "keyContainsReferences": true
       },
       "RawActionResult": {
+         "impure": "executes commands",
          "dependsOn": [
             "ActionEncoders"
          ],
@@ -735,6 +744,7 @@
          "keyContainsReferences": true
       },
       "SourceTree": {
+         "impure": "runs repository rules and reads the file pool",
          "dependsOn": [
             "ActionEncoders",
             "ActionResult",
@@ -802,6 +812,7 @@
          "keyContainsReferences": true
       },
       "Target": {
+         "neverCached": true,
          "dependsOn": [
             "AnalysisEncoders",
             "Package"
@@ -881,6 +892,7 @@
          ]
       },
       "TargetIncomingEdgeTransition": {
+         "neverCached": true,
          "dependsOn": [
             "AnalysisEncoders",
             "BuiltinsModuleNames",
@@ -900,6 +912,7 @@
          "keyContainsReferences": true
       },
       "TargetOutput": {
+         "neverCached": true,
          "dependsOn": [
             "AnalysisEncoders",
             "ConfiguredTarget"
@@ -907,12 +920,14 @@
          "keyContainsReferences": true
       },
       "TargetProvider": {
+         "neverCached": true,
          "dependsOn": [
             "TargetProviders"
          ],
          "keyContainsReferences": true
       },
       "TargetProviders": {
+         "neverCached": true,
          "dependsOn": [
             "ConfiguredTarget",
             "StarlarkValueEncoders",
@@ -994,6 +1009,7 @@
          "keyContainsReferences": true
       },
       "VisibleTarget": {
+         "neverCached": true,
          "dependsOn": [
             "AnalysisEncoders",
             "PackageGroupContains",

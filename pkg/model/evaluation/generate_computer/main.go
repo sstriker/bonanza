@@ -29,6 +29,32 @@ type functionDefinition struct {
 	// for requesting the values of dependencies tolerantly, and
 	// for reporting errors it found in its input.
 	ToleratesFailures bool `json:"toleratesFailures"`
+	// Whether the values of the function are never stored in the
+	// evaluation cache, but computed on demand. Only pure functions
+	// may be declared never cached.
+	NeverCached bool `json:"neverCached"`
+	// If set, the function is not pure: its value does not only
+	// depend on its key and the values of its dependencies (e.g.,
+	// because it executes commands, fetches files, or reads the
+	// state of the host). The value describes why.
+	Impure string `json:"impure"`
+}
+
+// validateComputerDefinition checks that the definition of a computer
+// is consistent.
+func validateComputerDefinition(computerDefinition *computerDefinition) error {
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		functionDefinition := computerDefinition.Functions[functionName]
+		if functionDefinition.NeverCached && functionDefinition.Impure != "" {
+			return fmt.Errorf("function %s cannot be never cached, as it is not pure: %s", functionName, functionDefinition.Impure)
+		}
+		for _, dependencyName := range functionDefinition.DependsOn {
+			if _, ok := computerDefinition.Functions[dependencyName]; !ok {
+				return fmt.Errorf("function %s depends on unknown function %s", functionName, dependencyName)
+			}
+		}
+	}
+	return nil
 }
 
 func getMessageName(s string) string {
@@ -157,6 +183,9 @@ func main() {
 	var computerDefinition computerDefinition
 	if err := json.Unmarshal(computerDefinitionData, &computerDefinition); err != nil {
 		log.Fatal("Failed to unmarshal computer definition: ", err)
+	}
+	if err := validateComputerDefinition(&computerDefinition); err != nil {
+		log.Fatal("Invalid computer definition: ", err)
 	}
 
 	fmt.Printf("package %s\n", computerDefinition.GoPackage)
@@ -347,6 +376,27 @@ func main() {
 		fmt.Printf("var keyMessageType%s = (pb.%s_KeyView{}).Type()\n", functionName, getMessageName(functionName))
 		fmt.Printf("var keyMessageName%s = messagetype_pb.Name(keyMessageType%s)\n", functionName, functionName)
 	}
+	// Lists of key types whose functions are never cached, and of
+	// key types whose functions are not pure.
+	fmt.Printf("// NeverCachedKeyTypes contains the key types of functions whose\n")
+	fmt.Printf("// values are never stored in the evaluation cache.\n")
+	fmt.Printf("var NeverCachedKeyTypes = []string{\n")
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		if computerDefinition.Functions[functionName].NeverCached {
+			fmt.Printf("\tkeyMessageName%s,\n", functionName)
+		}
+	}
+	fmt.Printf("}\n")
+	fmt.Printf("// ImpureKeyTypes contains the key types of functions that are not\n")
+	fmt.Printf("// pure, and the reason why. These may not be never cached.\n")
+	fmt.Printf("var ImpureKeyTypes = map[string]string{\n")
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		if impure := computerDefinition.Functions[functionName].Impure; impure != "" {
+			fmt.Printf("\tkeyMessageName%s: %#v,\n", functionName, impure)
+		}
+	}
+	fmt.Printf("}\n")
+
 	fmt.Printf("type typedComputer[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {\n")
 	fmt.Printf("\tbase Computer[TReference, TMetadata]\n")
 	fmt.Printf("}\n")
