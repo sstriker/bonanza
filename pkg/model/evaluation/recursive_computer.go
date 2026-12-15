@@ -1002,8 +1002,9 @@ type recursivelyComputingEnvironment[TReference object.BasicReference, TMetadata
 	directVariableDependencies map[*KeyState[TReference, TMetadata]]struct{}
 
 	// Set if the evaluation function was told that a dependency
-	// failed, or if it obtained the value of a tainted dependency.
-	// The value of the key then cannot be written to the cache.
+	// failed, if it obtained the value of a tainted dependency, or
+	// if it called TaintValue(). The value of the key then cannot
+	// be written to the cache.
 	tainted bool
 }
 
@@ -1142,6 +1143,10 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getValue(patche
 		return model_core.TopLevelMessage[any, TReference]{}, nil
 	}
 	return model_core.NewTopLevelMessage(value, marshaledValue.OutgoingReferences), nil
+}
+
+func (e *recursivelyComputingEnvironment[TReference, TMetadata]) TaintValue() {
+	e.tainted = true
 }
 
 func (e *recursivelyComputingEnvironment[TReference, TMetadata]) TolerateError(err error) error {
@@ -1710,8 +1715,8 @@ func (vs *evaluationFailedValueState[TReference, TMetadata]) getHoistedDependenc
 }
 
 // taintedValueState is the value state of a key whose evaluation
-// function was told that one of its dependencies failed, or that
-// obtained the value of a tainted key. Such values are not written to
+// function was told that one of its dependencies failed, that obtained
+// the value of a tainted key, or that called TaintValue(). Such values are not written to
 // the cache. The dependencies that were recorded don't determine the
 // value, as a failed key has no value to look up an entry with. If such
 // an entry were written, it would still be used after the failure is

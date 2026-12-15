@@ -170,6 +170,10 @@ func (e *leakCheckingEnvironment[TReference, TMetadata]) TolerateError(err error
 	return e.environment.TolerateError(err)
 }
 
+func (e *leakCheckingEnvironment[TReference, TMetadata]) TaintValue() {
+	e.environment.TaintValue()
+}
+
 func (e *leakCheckingEnvironment[TReference, TMetadata]) ReportProgress(progress protorecord.PayloadBuilder) {
 	e.environment.ReportProgress(progress)
 }

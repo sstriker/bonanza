@@ -146,6 +146,8 @@ func (c *cacheTestClock) Now() time.Time {
 type cacheTestComputer struct {
 	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool)
 	root      uint32
+	// Keys whose evaluation function calls TaintValue().
+	taintedKeys map[uint32]bool
 
 	lock        sync.Mutex
 	evaluations map[uint32]int
@@ -190,6 +192,9 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 	if !ok {
 		return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, model_evaluation.ErrMissingDependency
 	}
+	if c.taintedKeys[n] {
+		e.TaintValue()
+	}
 	return protoValue(
 		&wrapperspb.UInt32Value{Value: v},
 	), nil
@@ -227,6 +232,10 @@ type cacheTestHarness struct {
 	// share evaluation cache entries.
 	chunkingParameters    chunking.Parameters
 	actionTagKeyReference object.LocalReference
+
+	// Keys whose evaluation function calls TaintValue() during
+	// the next build.
+	taintedKeys map[uint32]bool
 }
 
 const cacheTestIndirectionMaximumAge = time.Hour
@@ -316,6 +325,7 @@ func (h *cacheTestHarness) build(
 	computer := &cacheTestComputer{
 		functions:   functions,
 		root:        root,
+		taintedKeys: h.taintedKeys,
 		evaluations: map[uint32]int{},
 	}
 	queues := h.queues
@@ -866,4 +876,81 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, evaluations.Message)
 	evaluations.Discard()
+}
+
+func TestRecursiveComputerCacheTaintedValues(t *testing.T) {
+	// Evaluation functions may declare that their value must not
+	// be written to the cache. Neither the value nor the values of
+	// keys that depend on it should then be obtained from the
+	// cache by subsequent builds. Other keys should be unaffected.
+	ctx := context.Background()
+
+	// O is overridden. S is a source, A depends on S and O, B only
+	// depends on O. The root depends on A and B.
+	const keyO, keyS, keyA, keyB, keyRoot = 1, 2, 3, 4, 100
+	functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+		keyS: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			return 10, true
+		},
+		keyA: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			s, okS := get(keyS)
+			o, okO := get(keyO)
+			return s + o, okS && okO
+		},
+		keyB: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			o, okO := get(keyO)
+			return 2 * o, okO
+		},
+		keyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			a, okA := get(keyA)
+			b, okB := get(keyB)
+			return a + b, okA && okB
+		},
+	}
+	overrides := map[uint32]uint32{keyO: 1}
+
+	t.Run("Untainted", func(t *testing.T) {
+		h := newCacheTestHarness(t)
+		value, evaluations := h.build(ctx, t, functions, overrides, keyRoot)
+		require.Equal(t, uint32(13), value)
+		require.NotZero(t, evaluations[keyS])
+		value, evaluations = h.build(ctx, t, functions, overrides, keyRoot)
+		require.Equal(t, uint32(13), value)
+		require.Empty(t, evaluations)
+	})
+
+	t.Run("SourceTainted", func(t *testing.T) {
+		h := newCacheTestHarness(t)
+		h.taintedKeys = map[uint32]bool{keyS: true}
+		for i := 0; i < 2; i++ {
+			h.storage.takeCounts()
+			value, evaluations := h.build(ctx, t, functions, overrides, keyRoot)
+			require.Equal(t, uint32(13), value)
+			// The tainted key and the keys depending on it
+			// are evaluated by every build. B is only
+			// evaluated by the first build.
+			require.NotZero(t, evaluations[keyS], "build %d", i)
+			require.NotZero(t, evaluations[keyA], "build %d", i)
+			require.NotZero(t, evaluations[keyRoot], "build %d", i)
+			if i == 0 {
+				require.NotZero(t, evaluations[keyB])
+			} else {
+				require.Zero(t, evaluations[keyB])
+				// Nothing is written by the second build,
+				// as B was already stored, and all other
+				// keys are tainted.
+				require.Zero(t, h.storage.takeCounts().UpdatedTags)
+			}
+		}
+
+		// Once the source no longer taints its value, the
+		// value is stored once more.
+		h.taintedKeys = nil
+		value, evaluations := h.build(ctx, t, functions, overrides, keyRoot)
+		require.Equal(t, uint32(13), value)
+		require.NotZero(t, evaluations[keyS])
+		value, evaluations = h.build(ctx, t, functions, overrides, keyRoot)
+		require.Equal(t, uint32(13), value)
+		require.Empty(t, evaluations)
+	})
 }

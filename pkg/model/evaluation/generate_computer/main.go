@@ -30,6 +30,10 @@ type functionDefinition struct {
 	// for requesting the values of dependencies tolerantly, and
 	// for reporting errors it found in its input.
 	ToleratesFailures bool `json:"toleratesFailures"`
+	// Whether the function may declare that the value it computes
+	// must not be written to the cache. If so, its environment
+	// provides TaintValue().
+	TaintsValue bool `json:"taintsValue"`
 }
 
 func getMessageName(s string) string {
@@ -317,6 +321,9 @@ func main() {
 		}
 		if functionDefinition.ToleratesFailures {
 			fmt.Printf("\tevaluation.ErrorTolerator\n")
+		}
+		if functionDefinition.TaintsValue {
+			fmt.Printf("\tevaluation.ValueTainter\n")
 		}
 		fmt.Printf("\tmodel_core.ObjectManager[TReference, TMetadata]\n")
 		fmt.Printf("}\n")
