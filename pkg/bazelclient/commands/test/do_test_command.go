@@ -49,7 +49,7 @@ func DoTest(args *arguments.TestCommand, workspacePath path.Parser) {
 	// Request both the BuildResult for building the targets and
 	// the TestSummary for executing the tests among them as part of
 	// the same evaluation, using the same query and configurations.
-	evaluation := build.Evaluate(logger, &args.CommonFlags, workspacePath, "test", func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView {
+	evaluation := build.Evaluate(logger, &args.CommonFlags, args.TestFlags.CacheTestResults == arguments.CacheTestResults_Yes, workspacePath, "test", func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView {
 		keys := make([]model_core_pb.TopLevelAnyView, 2)
 		keys[buildResultKeyIndex] = model_core.PackAny(
 			(model_analysis_pb.BuildResult_KeyView{}).Type(),
