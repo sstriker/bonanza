@@ -262,4 +262,21 @@ message Result {
   // detected if the builder writes results to the cache as values of
   // which the first one is kept.
   repeated CacheConflict cache_conflicts = 3;
+
+  message Flake {
+    // The key for which both a success and a failure were observed.
+    bonanza.model.core.Any key = 1;
+
+    // If set, another build stored a failure in the cache first, which
+    // this build replaced with its success. If not set, another build
+    // stored a success in the cache first, which this build adopted
+    // instead of its failure.
+    bool failure_then_success = 2;
+  }
+
+  // Keys for which this build and another build computed different
+  // values, of which one records a success and the other a failure
+  // (e.g., actions that exited with different exit codes). Successes
+  // are preferred over failures, as failures may not be reproducible.
+  repeated Flake flakes = 4;
 }
