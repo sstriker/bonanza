@@ -52,6 +52,9 @@ type cacheTestStorage struct {
 	// it. Tests may also call done directly to report a different
 	// outcome. If unset, the outcome is reported immediately.
 	interceptResultTag func(keyHash [sha256.Size]byte, reference object.LocalReference, answer func(), done func(model_tag.ResultTagOutcome[object.LocalReference]))
+	// Similar to interceptResultTag, but also receives the mode in
+	// which the tag is written. Takes precedence if set.
+	interceptResultTagWithMode func(keyHash [sha256.Size]byte, reference object.LocalReference, mode model_tag.ResultTagMode, answer func(), done func(model_tag.ResultTagOutcome[object.LocalReference]))
 
 	// Hashes of all tags that were written, in order.
 	writes [][sha256.Size]byte
@@ -225,10 +228,13 @@ func (s *cacheTestStorage) UpdateResultTag(ctx context.Context, keyHash [sha256.
 	}
 	s.lock.Lock()
 	intercept := s.interceptResultTag
+	interceptWithMode := s.interceptResultTagWithMode
 	s.writes = append(s.writes, keyHash)
 	s.resultTagModes = append(s.resultTagModes, mode)
 	s.lock.Unlock()
-	if intercept == nil {
+	if interceptWithMode != nil {
+		interceptWithMode(keyHash, reference, mode, answer, done)
+	} else if intercept == nil {
 		answer()
 	} else {
 		intercept(keyHash, reference, answer, done)

@@ -85,12 +85,16 @@ func (h *cacheTestHarness) buildConcurrently(
 		}
 	}
 
+	// Builds may run concurrently.
+	h.storage.lock.Lock()
 	h.builds++
+	build := h.builds
+	h.storage.lock.Unlock()
 	probeKeyState, err := recursiveComputer.GetOrCreateKeyState(
 		util.Must(
 			marshalTestTopLevelAny(
 				model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
-					&wrapperspb.StringValue{Value: fmt.Sprintf("probe-%d", h.builds)},
+					&wrapperspb.StringValue{Value: fmt.Sprintf("probe-%d", build)},
 				),
 			),
 		),
@@ -130,8 +134,10 @@ func (h *cacheTestHarness) buildConcurrently(
 		return 0, nil, 0, err
 	}
 	restartedKeysCount := protorecord.ToView(model_core.BuildPatched(progress).Message).GetRestartedKeysCount()
+	h.storage.lock.Lock()
 	h.lastCacheConflicts = recursiveComputer.GetCacheConflicts()
 	h.lastFlakes = recursiveComputer.GetFlakes()
+	h.storage.lock.Unlock()
 
 	computer.lock.Lock()
 	defer computer.lock.Unlock()
