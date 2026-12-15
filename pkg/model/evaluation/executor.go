@@ -308,6 +308,29 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_pb.GraphletView](),
 			),
 		)
+		// If tags are resolved through a cache, remove tags
+		// from it when they are written, so that tags written
+		// by this build (e.g., replacements, or tags for which
+		// storage kept the value of another build) are not
+		// served with the value they replaced.
+		var tagBoundUpdater model_tag.BoundUpdater[buffered.Reference] = buffered.NewTagBoundUpdater(
+			objectPool,
+			e.cacheTagSignaturePrivateKey,
+			e.clock,
+		)
+		if tagCacheInvalidator, ok := e.tagResolver.(tag.CacheInvalidator[object.Namespace]); ok {
+			tagNamespace := object.Namespace{
+				InstanceName:    instanceName,
+				ReferenceFormat: referenceFormat,
+			}
+			tagSignaturePublicKey := *(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey)
+			tagBoundUpdater = model_tag.NewForgettingBoundUpdater(tagBoundUpdater, func(keyHash [sha256.Size]byte) {
+				tagCacheInvalidator.ForgetTag(tagNamespace, tag.Key{
+					SignaturePublicKey: tagSignaturePublicKey,
+					Hash:               keyHash,
+				})
+			})
+		}
 		recursiveComputer := NewRecursiveComputer(
 			NewLeakCheckingComputer(
 				e.computerFactory.NewComputer(
@@ -337,11 +360,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 					),
 					objectExporter,
 				),
-				buffered.NewTagBoundUpdater(
-					objectPool,
-					e.cacheTagSignaturePrivateKey,
-					e.clock,
-				),
+				tagBoundUpdater,
 			),
 			actionTagKeyReference,
 			graphletReader,
