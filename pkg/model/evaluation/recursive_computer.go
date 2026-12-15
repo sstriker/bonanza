@@ -110,6 +110,8 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// current evaluation.
 	cacheLookupResultIndirectionMaximumAge time.Duration
 	maximumHoistedDependenciesCount        int
+	// PROTOTYPE: the global frontier set, if any (frontier.go).
+	frontier *Frontier
 
 	lock sync.RWMutex
 
@@ -477,9 +479,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 		ks = &KeyState[TReference, TMetadata]{
 			keyReference:      keyReference,
 			keyMessageFetcher: keyMessageFetcher,
-			valueState:        initialValueState[TReference, TMetadata]{},
-			evaluationQueue:   rc.evaluationQueuePicker.PickQueue(keyTypeName, false),
-			cacheLookupQueue:  rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
+			frontierKeyState: frontierKeyState{
+				tier: rc.frontier.getTier(keyTypeName),
+			},
+			valueState:       initialValueState[TReference, TMetadata]{},
+			evaluationQueue:  rc.evaluationQueuePicker.PickQueue(keyTypeName, false),
+			cacheLookupQueue: rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
 		}
 		rc.keys[keyReference] = ks
 		rc.enqueueForEvaluation(ks)
@@ -554,6 +559,9 @@ func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReferenc
 	if _, ok := rc.keys[keyReference]; !ok {
 		rc.keys[keyReference] = &KeyState[TReference, TMetadata]{
 			keyReference: keyReference,
+			frontierKeyState: frontierKeyState{
+				tier: -1,
+			},
 			valueState: &overriddenValueState[TReference, TMetadata]{
 				variableDependencyValueState: variableDependencyValueState,
 				value:                        value,
@@ -1211,6 +1219,11 @@ func compareKeyStatesByHeight[TReference object.BasicReference, TMetadata model_
 //
 //   - A dependency is encountered that cannot be settled itself.
 //
+//   - A dependency is encountered that is part of the frontier and
+//     comes after the key. Keys that are part of the frontier are
+//     never nested, so they cannot be replaced by their settled
+//     dependencies either.
+//
 //   - Settling requires replacing more dependencies than the maximum
 //     number of hoisted dependencies, or yields more dependencies than
 //     that. This bounds the amount of work and memory needed per key.
@@ -1234,7 +1247,11 @@ func computeSettledDependencies[TReference object.BasicReference, TMetadata mode
 		case c < 0:
 			settledVariableDependencies[ksDep] = struct{}{}
 		case c > 0:
-			if ksDep.valueState.isOverridden() {
+			if ksDep.valueState.isOverridden() || ksDep.isNeverNested() {
+				// PROTOTYPE: keys that are part of the
+				// frontier are treated like overridden
+				// keys. They are never replaced by
+				// their settled dependencies.
 				return nil
 			}
 			settledDependencies := ksDep.valueState.getSettledDependencies()
@@ -1354,6 +1371,7 @@ func (g *variableDependenciesGatherer[TReference, TMetadata]) isNew(ksDep *KeySt
 func (g *variableDependenciesGatherer[TReference, TMetadata]) hoistDependency(ksDep *KeyState[TReference, TMetadata]) {
 	g.hoistedVariableDependencies[ksDep] = struct{}{}
 	if !ksDep.valueState.isOverridden() &&
+		!ksDep.isNeverNested() &&
 		ksDep.valueState.getDependenciesHashRecordReference().CompareByHeight(g.dependenciesHashRecordReference) > 0 &&
 		ksDep.valueState.getSettledDependencies() != nil {
 		heap.Push(&g.nestableVariableDependencies, ksDep)
@@ -1372,7 +1390,13 @@ func (g *variableDependenciesGatherer[TReference, TMetadata]) nestDependency(ksD
 		pendingVariableDependencies = pendingVariableDependencies[:len(pendingVariableDependencies)-1]
 		for _, ksHoisted := range ksNested.valueState.getHoistedDependencies() {
 			if g.isNew(ksHoisted) {
-				if compareKeyStatesByHeight(ksHoisted, ksDep) > 0 {
+				// PROTOTYPE: keys that are part of the
+				// frontier are never nested. As the
+				// dependency was settled, this should
+				// not occur. Check it nonetheless, so
+				// that the frontier does not depend on
+				// the settling rules.
+				if compareKeyStatesByHeight(ksHoisted, ksDep) > 0 && !ksHoisted.isNeverNested() {
 					g.nestedVariableDependencies[ksHoisted] = struct{}{}
 					pendingVariableDependencies = append(pendingVariableDependencies, ksHoisted)
 				} else {
@@ -1528,6 +1552,8 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// when the key is first requested as a dependency, which is
 	// before any code that reads it can obtain the KeyState.
 	keyMessageFetcher messageFetcher[TReference, TMetadata]
+	// PROTOTYPE: properties of the key that pertain to the frontier.
+	frontierKeyState
 
 	// Pointers to siblings in the keyStateList.
 	previousKey *KeyState[TReference, TMetadata]

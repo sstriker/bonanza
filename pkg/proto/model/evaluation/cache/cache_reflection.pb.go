@@ -16,12 +16,13 @@ import (
 )
 
 const rawCacheFileDescriptor = "" +
-	"\x1eX\r\xd4\r\n\x00Z\x01\x0e\x02\x1a\x03\xe2\x03\x00\x05" +
-	"\f\xbe\x00bonanza.model.evaluation.cache.ActionTagKeyData\x06.t\xa6" +
+	"\x1e\xe0\r\\\x0e\n\x00\x9e\x01R\x02^\x03&\x04D\x05" +
+	"\f\xbe\x00bonanza.model.evaluation.cache.ActionTagKeyData\b\x00.\x00t\x00\xa6\x00\xee\x00" +
 	"\\@DHcommonTagKeyData\x01\r\a" +
 	"\x1cx|keyReferencesWithOverridesHash\x02\v" +
 	"\\HLPchunkingParameters\x03\r\x02" +
 	"\x1c|\x80maximumHoistedDependenciesCount\x04\x06" +
+	"\x1c\\`neverNestedKeyTypesHash\x05\v" +
 	"\f\xd6\x00bonanza.model.evaluation.cache.DependenciesHashRecord\x02\"" +
 	"\x1c04keyReference\x01\v" +
 	"\xdc\x01\x14\x18\x1c value\x02\r\x04\x05" +
