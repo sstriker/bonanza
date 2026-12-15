@@ -97,6 +97,8 @@ go_test(
         "recursive_computer_progress_test.go",
         "recursive_computer_restart_test.go",
         "recursive_computer_test.go",
+        "step9_control_test.go",
+        "step9_test.go",
         "wellknown_test.go",
     ],
     embed = [":evaluation"],

@@ -38,6 +38,10 @@ func toTestBuilder(m proto.Message) protorecord.PayloadBuilder {
 		return wellknown.NewInt32ValueBuilderFromProto(v)
 	case *wrapperspb.DoubleValue:
 		return wellknown.NewDoubleValueBuilderFromProto(v)
+	case *wrapperspb.FloatValue:
+		return wellknown.NewFloatValueBuilderFromProto(v)
+	case *wrapperspb.BytesValue:
+		return wellknown.NewBytesValueBuilderFromProto(v)
 	default:
 		panic(fmt.Sprintf("unsupported message type %T", m))
 	}
@@ -86,6 +90,18 @@ func unmarshalTestMessage(b []byte, m proto.Message) error {
 		converted = v.ToProto()
 	case *wrapperspb.DoubleValue:
 		v, err := protorecord.Parse[wellknown.DoubleValueView](b, protorecord.UnknownLinkTableSize)
+		if err != nil {
+			return err
+		}
+		converted = v.ToProto()
+	case *wrapperspb.FloatValue:
+		v, err := protorecord.Parse[wellknown.FloatValueView](b, protorecord.UnknownLinkTableSize)
+		if err != nil {
+			return err
+		}
+		converted = v.ToProto()
+	case *wrapperspb.BytesValue:
+		v, err := protorecord.Parse[wellknown.BytesValueView](b, protorecord.UnknownLinkTableSize)
 		if err != nil {
 			return err
 		}

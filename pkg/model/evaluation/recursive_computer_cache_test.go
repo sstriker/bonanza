@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"maps"
 	"math"
 	"slices"
@@ -368,6 +369,10 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 		n = uint32(k.Value)
 	case *wrapperspb.DoubleValue:
 		n = uint32(k.Value)
+	case *wrapperspb.FloatValue:
+		n = cacheTestRepoKeyBase + uint32(k.Value)
+	case *wrapperspb.BytesValue:
+		n = binary.BigEndian.Uint32(k.Value)
 	default:
 		panic("unexpected key type")
 	}
@@ -457,6 +462,16 @@ type cacheTestHarness struct {
 	fanOutRouter model_evaluation.FanOutRouter
 	// The number of tag writes that takeUpdatedTags() returned.
 	takenWrites int
+	// If set, fanOutBuild() merges what RecursiveComputers stored
+	// as they complete, so that memory use does not grow with the
+	// number of task runs.
+	mergeStoredResults bool
+	// If set, fanOutBuild() doesn't record what RecursiveComputers
+	// stored.
+	skipStoredResults bool
+	// If set, fanOutBuild() reports the start and completion of
+	// every task to it.
+	builderHeap *builderHeapRecorder
 }
 
 const cacheTestIndirectionMaximumAge = time.Hour
@@ -544,6 +559,10 @@ const (
 	cacheTestTopKeyBase = 3 << 24
 	// google.protobuf.DoubleValue.
 	cacheTestSourceKeyBase = 4 << 24
+	// google.protobuf.FloatValue.
+	cacheTestRepoKeyBase = 5 << 24
+	// google.protobuf.BytesValue.
+	cacheTestExecutionKeyBase = 6 << 24
 )
 
 // cacheTestFrontier is a frontier consisting of a single tier.
@@ -554,6 +573,12 @@ var cacheTestFrontier = model_evaluation.NewFrontier([]model_evaluation.Frontier
 
 func cacheTestKeyMessage(n uint32) proto.Message {
 	switch {
+	case n >= cacheTestExecutionKeyBase:
+		return &wrapperspb.BytesValue{Value: binary.BigEndian.AppendUint32(nil, n)}
+	case n >= cacheTestRepoKeyBase:
+		// Store the offset, as float32 can't hold the key
+		// itself exactly.
+		return &wrapperspb.FloatValue{Value: float32(n - cacheTestRepoKeyBase)}
 	case n >= cacheTestSourceKeyBase:
 		return &wrapperspb.DoubleValue{Value: float64(n)}
 	case n >= cacheTestTopKeyBase:
