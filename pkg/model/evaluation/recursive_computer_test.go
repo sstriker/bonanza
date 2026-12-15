@@ -442,6 +442,83 @@ func TestRecursiveComputer(t *testing.T) {
 		require.Equal(t, []uint32{1, 2, 1}, getCycleTestStackTrace(t, ctx, recursiveComputer, err))
 	})
 
+	t.Run("CycleTolerated", func(t *testing.T) {
+		// The requested key depends on keys that take part in
+		// a cycle, but tolerates this. It should be able to
+		// compute its value, while the keys on the cycle fail.
+		computer := NewMockComputerForTesting(ctrl)
+		computer.EXPECT().ComputeValue(gomock.Any(), gomock.Any(), gomock.Any()).
+			DoAndReturn(func(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {
+				// 100 -> 1 -> 2 -> 1.
+				k := decodeTestKey(key).(*wrapperspb.UInt32Value).Value
+				dependencyKey := model_core.NewSimplePatchedMessage[model_core.ReferenceMetadata](newTestKey(&wrapperspb.UInt32Value{
+					Value: map[uint32]uint32{100: 1, 1: 2, 2: 1}[k],
+				}))
+				if k != 100 {
+					v := e.GetValue(dependencyKey, uint64ValueUnmarshaler)
+					require.False(t, v.IsSet())
+					return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, model_evaluation.ErrMissingDependency
+				}
+				var v model_core.TopLevelMessage[any, object.LocalReference]
+				if !e.ToleratingCyclicDependencies(func() {
+					v = e.GetValue(dependencyKey, uint64ValueUnmarshaler)
+				}) {
+					require.False(t, v.IsSet())
+					return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, model_evaluation.ErrMissingDependency
+				}
+				require.False(t, v.IsSet())
+				return protoValue(&wrapperspb.UInt64Value{Value: 7}), nil
+			}).
+			AnyTimes()
+		computer.EXPECT().IsLookup(uint32ValueKeyTypeName).Return(false).AnyTimes()
+		objectManager := NewMockObjectManagerForTesting(ctrl)
+		tagStore := NewMockBoundStoreForTesting(ctrl)
+		tagStore.EXPECT().ResolveTag(gomock.Any(), gomock.Any()).Return(object.LocalReference{}, status.Error(codes.NotFound, "Tag does not exist")).AnyTimes()
+		lookupResultReader := NewMockLookupResultReaderForTesting(ctrl)
+		lookupResultInitialReader := NewMockLookupResultInitialReaderForTesting(ctrl)
+		lookupResultReader.EXPECT().GetDecodingParametersSizeBytes().Return(16).AnyTimes()
+
+		queuesFactory := model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](1)
+		queues := queuesFactory.NewQueues()
+		recursiveComputer := model_evaluation.NewRecursiveComputer(
+			computer,
+			queues,
+			object.SHA256V1ReferenceFormat,
+			testChunkingParameters,
+			objectManager,
+			tagStore,
+			/* actionTagKeyReference = */ object.MustNewSHA256V1LocalReference("0e847672a7a34ba848ec92f4000a9f86049e5557496cfcede0db7744bf77c12b", 8575, 0, 0, 0),
+			NewMockGraphletReaderForTesting(ctrl),
+			lookupResultReader,
+			lookupResultInitialReader,
+			NewMockKeysReaderForTesting(ctrl),
+			model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+			NewMockKeyedBinaryEncoder(ctrl),
+			clock.SystemClock,
+			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+		)
+
+		keyState, err := recursiveComputer.GetOrCreateKeyState(
+			util.Must(
+				marshalTestTopLevelAny(
+					model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
+						&wrapperspb.UInt32Value{
+							Value: 100,
+						},
+					),
+				),
+			),
+		)
+		require.NoError(t, err)
+
+		timeoutCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		require.NoError(t, program.RunLocal(timeoutCtx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
+			return recursiveComputer.WaitForEvaluation(ctx, keyState)
+		}))
+	})
+
 	t.Run("CycleWithInterdependentBlockedKeys", func(t *testing.T) {
 		// Key 1 is part of a cycle, and blocks keys 2 and 3.
 		// Key 3 is also blocked on key 2. Failing key 2 should

@@ -33,4 +33,20 @@ type Environment[TReference any, TMetadata model_core.ReferenceMetadata] interfa
 	// meaning that its type must be implied by the type of the key.
 	// The message may not contain any references to objects.
 	ReportProgress(progress protorecord.PayloadBuilder)
+
+	CyclicDependencyTolerator
+}
+
+// CyclicDependencyTolerator is provided to implementations of Computer
+// for functions that need to handle dependencies on keys that take
+// part in, or depend on, a cycle, instead of failing along with them.
+type CyclicDependencyTolerator interface {
+	// ToleratingCyclicDependencies calls a function. While it runs,
+	// a key requested through the environment that failed because
+	// it takes part in, or depends on, a cycle does not cause the
+	// current key to fail. Instead, no value is returned for it,
+	// and no dependency on it is recorded. The return value
+	// indicates whether this happened for any of the keys that
+	// were requested.
+	ToleratingCyclicDependencies(f func()) bool
 }
