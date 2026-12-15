@@ -560,6 +560,7 @@
             "FileAccessParameters",
             "FileCreationParameters",
             "Package",
+            "PackageDependencies",
             "QueryExpansion",
             "QueryTargets",
             "RootModule"
