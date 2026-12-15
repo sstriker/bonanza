@@ -15,6 +15,7 @@ import (
 	model_executewithstorage "bonanza.build/pkg/model/executewithstorage"
 	model_parser "bonanza.build/pkg/model/parser"
 	model_starlark "bonanza.build/pkg/model/starlark"
+	model_tag "bonanza.build/pkg/model/tag"
 	"bonanza.build/pkg/proto/configuration/bonanza_builder"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_executewithstorage_pb "bonanza.build/pkg/proto/model/executewithstorage"
@@ -148,6 +149,10 @@ func main() {
 		} else if maximumRestartedKeysRatio == 0 {
 			maximumRestartedKeysRatio = 1
 		}
+		cacheResultTagMode := model_tag.ResultTagModeMutable
+		if configuration.GetWriteEvaluationCacheResults() {
+			cacheResultTagMode = model_tag.ResultTagModeResult
+		}
 
 		tagResolverClient := tag_pb.NewResolverClient(storageGRPCClient)
 		tagResolver := tag_grpc.NewResolver(
@@ -237,6 +242,7 @@ func main() {
 						cacheLookupResultIndirectionMaximumAge.AsDuration(),
 						configuration.GetMaximumHoistedDependenciesCount(),
 						maximumRestartedKeysRatio,
+						cacheResultTagMode,
 						binaryEncoderFactory,
 						clock.SystemClock,
 						keyRegistry,
