@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -399,7 +400,10 @@ func (c *baseComputer[TReference, TMetadata]) walkTargetClosure(ctx context.Cont
 
 	var frontier []targetClosureWalkItem[TReference]
 	missingDependencies := false
+	requestedClosures, requestedSets, cyclicClosures, nodesRead, levels := 0, 0, 0, 0, 0 // MEASUREMENT ONLY.
 	for len(unresolved) > 0 || len(unresolvedSets) > 0 || len(frontier) > 0 {
+		levels++                                                                                                // MEASUREMENT ONLY.
+		requestedClosures, requestedSets = requestedClosures+len(unresolved), requestedSets+len(unresolvedSets) // MEASUREMENT ONLY.
 		// Request the closures of sets of targets. If a set
 		// takes part in or depends on a cycle, continue from
 		// the labels it contains.
@@ -447,6 +451,7 @@ func (c *baseComputer[TReference, TMetadata]) walkTargetClosure(ctx context.Cont
 			}
 		}
 		unresolved = unresolved[:0]
+		cyclicClosures += len(cyclic) // MEASUREMENT ONLY.
 
 		// Continue from the direct dependencies of targets whose
 		// closures take part in or depend on a cycle.
@@ -500,6 +505,7 @@ func (c *baseComputer[TReference, TMetadata]) walkTargetClosure(ctx context.Cont
 			if item.isLeaf {
 				continue
 			}
+			nodesRead++ // MEASUREMENT ONLY.
 			group.Go(func() error {
 				node, err := model_parser.Dereference(groupCtx, analysisReaders.TargetClosureNode, item.node)
 				if err != nil {
@@ -567,8 +573,10 @@ func (c *baseComputer[TReference, TMetadata]) walkTargetClosure(ctx context.Cont
 		frontier = newFrontier
 	}
 	if missingDependencies {
+		log.Printf("MEASUREMENT ONLY: deps walk restarts: %d labels, %d closures and %d sets requested, %d cyclic, %d nodes read, %d levels", len(seen), requestedClosures, requestedSets, cyclicClosures, nodesRead, levels)
 		return nil, evaluation.ErrMissingDependency
 	}
+	log.Printf("MEASUREMENT ONLY: deps walk: %d labels, %d closures and %d sets requested, %d cyclic, %d nodes read, %d levels", len(seen), requestedClosures, requestedSets, cyclicClosures, nodesRead, levels)
 	return seen, nil
 }
 

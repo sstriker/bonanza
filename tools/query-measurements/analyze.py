@@ -86,7 +86,8 @@ def summarize(rec):
     hs = rec.get('heap_start') or 0
     out['heap_peak_mb'] = round(((rec.get('heap_peak') or 0) - hs) / 1e6, 1)
     out['deps_searches'] = []
-    out['deps_restarts'] = sum(1 for l in rec.get('measurement_log', []) if 'deps search restarts' in l)
+    out['deps_restarts'] = sum(1 for l in rec.get('measurement_log', []) if 'deps search restarts' in l or 'deps walk restarts' in l)
+    out['deps_walks'] = [l.split('MEASUREMENT ONLY: ', 1)[1] for l in rec.get('measurement_log', []) if 'deps walk:' in l]
     bcpu = rec['cpu'].get('bonanza_builder', 0)
     out['qe_share_of_builder_cpu'] = round(out['qe_seconds'] / bcpu, 3) if bcpu else None
     times = {}
