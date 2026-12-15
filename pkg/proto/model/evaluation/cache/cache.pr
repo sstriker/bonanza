@@ -40,6 +40,15 @@ message ActionTagKeyData {
   // set is used, in which case tag keys are identical to those of
   // builders without a frontier.
   bytes never_nested_key_types_hash = 5;
+
+  // SHA-256 hash of the key types that are never stored in the
+  // evaluation cache, and how they are placed in the graphlets of
+  // their parents. As this affects which keys have cache entries and
+  // the shape of graphlets, actions using different sets or
+  // placements should not share cache entries. Empty if all keys are
+  // cached, in which case tag keys are identical to those of builders
+  // that don't support this.
+  bytes never_cached_key_types_hash = 6;
 }
 
 // DependenciesHashRecord is a message for which a reference is computed

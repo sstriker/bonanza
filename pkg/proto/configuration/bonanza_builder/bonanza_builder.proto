@@ -248,4 +248,34 @@ message ApplicationConfiguration {
   // Without them, no build is considered to have credentials for any
   // host.
   repeated bytes credential_authorization_pkix_public_keys = 29;
+
+  enum NeverCachedKeyTypesPlacement {
+    // All keys are stored in the evaluation cache, including those
+    // whose functions are declared never cached.
+    DISABLED = 0;
+
+    // Keys whose functions are declared never cached are not stored
+    // in the evaluation cache, and are always hoisted by their
+    // parents. Cache lookups of parents use their values, meaning
+    // that they are recomputed for every lookup of a parent.
+    HOISTED = 1;
+
+    // Keys whose functions are declared never cached are not stored
+    // in the evaluation cache, and are always nested into the
+    // graphlets of their parents. Their settled dependencies are
+    // hoisted instead, meaning that cache lookups of parents don't
+    // need their values.
+    NESTED = 2;
+  }
+
+  // Whether keys of the functions that are declared never cached
+  // (e.g., cheap functions that extract a small part of the value of
+  // their dependencies) are stored in the evaluation cache, and if
+  // not, how they are placed in the graphlets of their parents. Only
+  // pure functions may be declared never cached.
+  //
+  // As this option affects which keys have cache entries and the
+  // shape of graphlets, builders using different values do not share
+  // cache entries.
+  NeverCachedKeyTypesPlacement never_cached_key_types_placement = 30;
 }

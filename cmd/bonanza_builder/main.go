@@ -159,6 +159,18 @@ func main() {
 		} else if maximumRestartedKeysRatio == 0 {
 			maximumRestartedKeysRatio = 1
 		}
+		var neverCachedPlacement model_evaluation.NeverCachedPlacement
+		switch configuration.GetNeverCachedKeyTypesPlacement() {
+		case bonanza_builder.ApplicationConfiguration_DISABLED:
+			neverCachedPlacement = model_evaluation.NeverCachedDisabled
+		case bonanza_builder.ApplicationConfiguration_HOISTED:
+			neverCachedPlacement = model_evaluation.NeverCachedHoisted
+		case bonanza_builder.ApplicationConfiguration_NESTED:
+			neverCachedPlacement = model_evaluation.NeverCachedNested
+		default:
+			return status.Error(codes.InvalidArgument, "Invalid never cached key types placement")
+		}
+
 		cacheResultTagMode := model_tag.ResultTagModeMutable
 		if configuration.GetWriteEvaluationCacheResults() {
 			cacheResultTagMode = model_tag.ResultTagModeResult
@@ -253,6 +265,7 @@ func main() {
 						configuration.GetUploadConcurrency(),
 						cacheLookupResultIndirectionMaximumAge.AsDuration(),
 						configuration.GetMaximumHoistedDependenciesCount(),
+						neverCachedPlacement,
 						maximumRestartedKeysRatio,
 						cacheResultTagMode,
 						model_analysis.ClassifyValue[buffered.Reference],

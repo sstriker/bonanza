@@ -76,6 +76,8 @@ type executor struct {
 	uploadConcurrency                      uint32
 	cacheLookupResultIndirectionMaximumAge time.Duration
 	maximumHoistedDependenciesCount        uint32
+	neverCached                            *NeverCachedKeyTypes
+	frontier                               *Frontier
 	maximumRestartedKeysRatio              float64
 	cacheResultTagMode                     model_tag.ResultTagMode
 	valueClassifier                        ValueClassifier[buffered.Reference]
@@ -101,6 +103,7 @@ func NewExecutor(
 	uploadConcurrency uint32,
 	cacheLookupResultIndirectionMaximumAge time.Duration,
 	maximumHoistedDependenciesCount uint32,
+	neverCachedPlacement NeverCachedPlacement,
 	maximumRestartedKeysRatio float64,
 	cacheResultTagMode model_tag.ResultTagMode,
 	valueClassifier ValueClassifier[buffered.Reference],
@@ -109,6 +112,26 @@ func NewExecutor(
 	registry *reflection.Registry,
 	fanOutClient remoteexecution.Client[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]],
 ) remoteworker.Executor[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]] {
+	// Key types that are never cached are declared by the
+	// functions of the computer. Whether they are used, and how
+	// they are placed, is configured.
+	var neverCachedKeyTypes []string
+	var impureKeyTypes map[string]string
+	if neverCachedProvider, ok := computerFactory.(NeverCachedKeyTypesProvider); ok {
+		neverCachedKeyTypes, impureKeyTypes = neverCachedProvider.GetNeverCachedKeyTypes()
+	}
+	neverCached, err := NewNeverCachedKeyTypes(neverCachedKeyTypes, impureKeyTypes, neverCachedPlacement)
+	if err != nil {
+		panic(err)
+	}
+
+	// PROTOTYPE: keys that are never cached cannot have deep
+	// entries, so they are removed from the frontier.
+	var frontier *Frontier
+	if frontierProvider, ok := computerFactory.(FrontierProvider); ok {
+		frontier = frontierProvider.GetFrontier().WithoutKeyTypes(neverCached.GetKeyTypes())
+	}
+
 	return &executor{
 		objectDownloader:                       objectDownloader,
 		computerFactory:                        computerFactory,
@@ -122,6 +145,8 @@ func NewExecutor(
 		uploadConcurrency:                      uploadConcurrency,
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
 		maximumHoistedDependenciesCount:        maximumHoistedDependenciesCount,
+		neverCached:                            neverCached,
+		frontier:                               frontier,
 		maximumRestartedKeysRatio:              maximumRestartedKeysRatio,
 		cacheResultTagMode:                     cacheResultTagMode,
 		valueClassifier:                        valueClassifier,
@@ -300,16 +325,14 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			SetObjectEncoders(protorecord.NewEmbedded(action.Encoders, func(int) *int { panic("binary encoder configurations cannot contain links") }))
 		// PROTOTYPE: the frontier set shapes every graphlet that is
 		// written, so it is part of the tag keys.
-		var frontier *Frontier
-		if frontierProvider, ok := e.computerFactory.(FrontierProvider); ok {
-			frontier = frontierProvider.GetFrontier()
-		}
+		frontier := e.frontier
 		actionTagKeyData := (&model_evaluation_cache_pb.ActionTagKeyDataBuilder{}).
 			SetCommonTagKeyData(commonTagKeyData.Build()).
 			SetKeyReferencesWithOverridesHash(keyReferencesWithOverridesHasher.Sum(nil)).
 			SetChunkingParameters(protorecord.NewEmbedded(actionMessage.Message.GetChunkingParameters(), func(int) *int { panic("action tag key data cannot contain references") })).
 			SetMaximumHoistedDependenciesCount(e.maximumHoistedDependenciesCount).
-			SetNeverNestedKeyTypesHash(frontier.GetNeverNestedKeyTypesHash())
+			SetNeverNestedKeyTypesHash(frontier.GetNeverNestedKeyTypesHash()).
+			SetNeverCachedKeyTypesHash(e.neverCached.GetHash())
 		actionTagKeyReference, err := object.NewLocalReferenceFromData(referenceFormat, object.OutgoingReferencesList[object.LocalReference]{}, util.Must(protorecord.Marshal(actionTagKeyData.Build())))
 		if err != nil {
 			setFailure(status.Convert(err))
@@ -493,6 +516,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				recursiveComputer.SetValueClassifier(e.valueClassifier)
 			}
 			recursiveComputer.SetFrontier(frontier)
+			recursiveComputer.SetNeverCachedKeyTypes(e.neverCached)
 
 			// Create KeyState for keys for which overrides
 			// are present.

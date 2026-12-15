@@ -213,6 +213,7 @@ func TestExecutorActionCache(t *testing.T) {
 			/* uploadConcurrency = */ 1,
 			/* cacheLookupResultIndirectionMaximumAge = */ time.Hour,
 			/* maximumHoistedDependenciesCount = */ 64,
+			/* neverCachedPlacement = */ evaluation.NeverCachedDisabled,
 			/* maximumRestartedKeysRatio = */ 1,
 			model_tag.ResultTagModeMutable,
 			/* valueClassifier = */ nil,

@@ -29,34 +29,79 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type ApplicationConfiguration_NeverCachedKeyTypesPlacement int32
+
+const (
+	ApplicationConfiguration_DISABLED ApplicationConfiguration_NeverCachedKeyTypesPlacement = 0
+	ApplicationConfiguration_HOISTED  ApplicationConfiguration_NeverCachedKeyTypesPlacement = 1
+	ApplicationConfiguration_NESTED   ApplicationConfiguration_NeverCachedKeyTypesPlacement = 2
+)
+
+// Enum value maps for ApplicationConfiguration_NeverCachedKeyTypesPlacement.
+var (
+	ApplicationConfiguration_NeverCachedKeyTypesPlacement_name = map[int32]string{
+		0: "DISABLED",
+		1: "HOISTED",
+		2: "NESTED",
+	}
+	ApplicationConfiguration_NeverCachedKeyTypesPlacement_value = map[string]int32{
+		"DISABLED": 0,
+		"HOISTED":  1,
+		"NESTED":   2,
+	}
+)
+
+func (x ApplicationConfiguration_NeverCachedKeyTypesPlacement) Enum() *ApplicationConfiguration_NeverCachedKeyTypesPlacement {
+	p := new(ApplicationConfiguration_NeverCachedKeyTypesPlacement)
+	*p = x
+	return p
+}
+
+func (x ApplicationConfiguration_NeverCachedKeyTypesPlacement) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ApplicationConfiguration_NeverCachedKeyTypesPlacement) Descriptor() protoreflect.EnumDescriptor {
+	return file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_enumTypes[0].Descriptor()
+}
+
+func (ApplicationConfiguration_NeverCachedKeyTypesPlacement) Type() protoreflect.EnumType {
+	return &file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_enumTypes[0]
+}
+
+func (x ApplicationConfiguration_NeverCachedKeyTypesPlacement) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
 type ApplicationConfiguration struct {
-	state                                             protoimpl.MessageState                       `protogen:"opaque.v1"`
-	xxx_hidden_Global                                 *global.Configuration                        `protobuf:"bytes,1,opt,name=global"`
-	xxx_hidden_StorageGrpcClient                      *grpc.ClientConfiguration                    `protobuf:"bytes,3,opt,name=storage_grpc_client,json=storageGrpcClient"`
-	xxx_hidden_FilePool                               *filesystem.FilePoolConfiguration            `protobuf:"bytes,5,opt,name=file_pool,json=filePool"`
-	xxx_hidden_ExecutionGrpcClient                    *grpc.ClientConfiguration                    `protobuf:"bytes,7,opt,name=execution_grpc_client,json=executionGrpcClient"`
-	xxx_hidden_ExecutionClientPrivateKey              string                                       `protobuf:"bytes,8,opt,name=execution_client_private_key,json=executionClientPrivateKey"`
-	xxx_hidden_ExecutionClientCertificateChain        string                                       `protobuf:"bytes,9,opt,name=execution_client_certificate_chain,json=executionClientCertificateChain"`
-	xxx_hidden_RemoteWorkerGrpcClient                 *grpc.ClientConfiguration                    `protobuf:"bytes,10,opt,name=remote_worker_grpc_client,json=remoteWorkerGrpcClient"`
-	xxx_hidden_PlatformPrivateKeys                    []string                                     `protobuf:"bytes,11,rep,name=platform_private_keys,json=platformPrivateKeys"`
-	xxx_hidden_ClientCertificateVerifier              *x509.ClientCertificateVerifierConfiguration `protobuf:"bytes,12,opt,name=client_certificate_verifier,json=clientCertificateVerifier"`
-	xxx_hidden_WorkerId                               map[string]string                            `protobuf:"bytes,13,rep,name=worker_id,json=workerId" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	xxx_hidden_LocalObjectStore                       *local.StoreConfiguration                    `protobuf:"bytes,17,opt,name=local_object_store,json=localObjectStore"`
-	xxx_hidden_ParsedObjectPool                       *parser.ParsedObjectPool                     `protobuf:"bytes,14,opt,name=parsed_object_pool,json=parsedObjectPool"`
-	xxx_hidden_LocalEvaluationConcurrency             uint32                                       `protobuf:"varint,15,opt,name=local_evaluation_concurrency,json=localEvaluationConcurrency"`
-	xxx_hidden_RemoteEvaluationConcurrency            uint32                                       `protobuf:"varint,16,opt,name=remote_evaluation_concurrency,json=remoteEvaluationConcurrency"`
-	xxx_hidden_UploadConcurrency                      uint32                                       `protobuf:"varint,20,opt,name=upload_concurrency,json=uploadConcurrency"`
-	xxx_hidden_ObjectStoreConcurrency                 int64                                        `protobuf:"varint,18,opt,name=object_store_concurrency,json=objectStoreConcurrency"`
-	xxx_hidden_CacheTagSignaturePrivateKey            string                                       `protobuf:"bytes,19,opt,name=cache_tag_signature_private_key,json=cacheTagSignaturePrivateKey"`
-	xxx_hidden_BufferedObjectsLimit                   *object.Limit                                `protobuf:"bytes,21,opt,name=buffered_objects_limit,json=bufferedObjectsLimit"`
-	xxx_hidden_BufferedObjectsCacheReplacementPolicy  eviction.CacheReplacementPolicy              `protobuf:"varint,22,opt,name=buffered_objects_cache_replacement_policy,json=bufferedObjectsCacheReplacementPolicy,enum=buildbarn.configuration.eviction.CacheReplacementPolicy"`
-	xxx_hidden_CacheLookupResultIndirectionMaximumAge *durationpb.Duration                         `protobuf:"bytes,23,opt,name=cache_lookup_result_indirection_maximum_age,json=cacheLookupResultIndirectionMaximumAge"`
-	xxx_hidden_PermitUnencryptedBinaryEncoders        bool                                         `protobuf:"varint,24,opt,name=permit_unencrypted_binary_encoders,json=permitUnencryptedBinaryEncoders"`
-	xxx_hidden_MaximumHoistedDependenciesCount        uint32                                       `protobuf:"varint,25,opt,name=maximum_hoisted_dependencies_count,json=maximumHoistedDependenciesCount"`
-	xxx_hidden_MaximumRestartedKeysRatio              float64                                      `protobuf:"fixed64,26,opt,name=maximum_restarted_keys_ratio,json=maximumRestartedKeysRatio"`
-	xxx_hidden_WriteEvaluationCacheResults            bool                                         `protobuf:"varint,27,opt,name=write_evaluation_cache_results,json=writeEvaluationCacheResults"`
-	xxx_hidden_TagResolutionCache                     *ApplicationConfiguration_TagResolutionCache `protobuf:"bytes,28,opt,name=tag_resolution_cache,json=tagResolutionCache"`
-	xxx_hidden_CredentialAuthorizationPkixPublicKeys  [][]byte                                     `protobuf:"bytes,29,rep,name=credential_authorization_pkix_public_keys,json=credentialAuthorizationPkixPublicKeys"`
+	state                                             protoimpl.MessageState                                `protogen:"opaque.v1"`
+	xxx_hidden_Global                                 *global.Configuration                                 `protobuf:"bytes,1,opt,name=global"`
+	xxx_hidden_StorageGrpcClient                      *grpc.ClientConfiguration                             `protobuf:"bytes,3,opt,name=storage_grpc_client,json=storageGrpcClient"`
+	xxx_hidden_FilePool                               *filesystem.FilePoolConfiguration                     `protobuf:"bytes,5,opt,name=file_pool,json=filePool"`
+	xxx_hidden_ExecutionGrpcClient                    *grpc.ClientConfiguration                             `protobuf:"bytes,7,opt,name=execution_grpc_client,json=executionGrpcClient"`
+	xxx_hidden_ExecutionClientPrivateKey              string                                                `protobuf:"bytes,8,opt,name=execution_client_private_key,json=executionClientPrivateKey"`
+	xxx_hidden_ExecutionClientCertificateChain        string                                                `protobuf:"bytes,9,opt,name=execution_client_certificate_chain,json=executionClientCertificateChain"`
+	xxx_hidden_RemoteWorkerGrpcClient                 *grpc.ClientConfiguration                             `protobuf:"bytes,10,opt,name=remote_worker_grpc_client,json=remoteWorkerGrpcClient"`
+	xxx_hidden_PlatformPrivateKeys                    []string                                              `protobuf:"bytes,11,rep,name=platform_private_keys,json=platformPrivateKeys"`
+	xxx_hidden_ClientCertificateVerifier              *x509.ClientCertificateVerifierConfiguration          `protobuf:"bytes,12,opt,name=client_certificate_verifier,json=clientCertificateVerifier"`
+	xxx_hidden_WorkerId                               map[string]string                                     `protobuf:"bytes,13,rep,name=worker_id,json=workerId" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	xxx_hidden_LocalObjectStore                       *local.StoreConfiguration                             `protobuf:"bytes,17,opt,name=local_object_store,json=localObjectStore"`
+	xxx_hidden_ParsedObjectPool                       *parser.ParsedObjectPool                              `protobuf:"bytes,14,opt,name=parsed_object_pool,json=parsedObjectPool"`
+	xxx_hidden_LocalEvaluationConcurrency             uint32                                                `protobuf:"varint,15,opt,name=local_evaluation_concurrency,json=localEvaluationConcurrency"`
+	xxx_hidden_RemoteEvaluationConcurrency            uint32                                                `protobuf:"varint,16,opt,name=remote_evaluation_concurrency,json=remoteEvaluationConcurrency"`
+	xxx_hidden_UploadConcurrency                      uint32                                                `protobuf:"varint,20,opt,name=upload_concurrency,json=uploadConcurrency"`
+	xxx_hidden_ObjectStoreConcurrency                 int64                                                 `protobuf:"varint,18,opt,name=object_store_concurrency,json=objectStoreConcurrency"`
+	xxx_hidden_CacheTagSignaturePrivateKey            string                                                `protobuf:"bytes,19,opt,name=cache_tag_signature_private_key,json=cacheTagSignaturePrivateKey"`
+	xxx_hidden_BufferedObjectsLimit                   *object.Limit                                         `protobuf:"bytes,21,opt,name=buffered_objects_limit,json=bufferedObjectsLimit"`
+	xxx_hidden_BufferedObjectsCacheReplacementPolicy  eviction.CacheReplacementPolicy                       `protobuf:"varint,22,opt,name=buffered_objects_cache_replacement_policy,json=bufferedObjectsCacheReplacementPolicy,enum=buildbarn.configuration.eviction.CacheReplacementPolicy"`
+	xxx_hidden_CacheLookupResultIndirectionMaximumAge *durationpb.Duration                                  `protobuf:"bytes,23,opt,name=cache_lookup_result_indirection_maximum_age,json=cacheLookupResultIndirectionMaximumAge"`
+	xxx_hidden_PermitUnencryptedBinaryEncoders        bool                                                  `protobuf:"varint,24,opt,name=permit_unencrypted_binary_encoders,json=permitUnencryptedBinaryEncoders"`
+	xxx_hidden_MaximumHoistedDependenciesCount        uint32                                                `protobuf:"varint,25,opt,name=maximum_hoisted_dependencies_count,json=maximumHoistedDependenciesCount"`
+	xxx_hidden_MaximumRestartedKeysRatio              float64                                               `protobuf:"fixed64,26,opt,name=maximum_restarted_keys_ratio,json=maximumRestartedKeysRatio"`
+	xxx_hidden_WriteEvaluationCacheResults            bool                                                  `protobuf:"varint,27,opt,name=write_evaluation_cache_results,json=writeEvaluationCacheResults"`
+	xxx_hidden_TagResolutionCache                     *ApplicationConfiguration_TagResolutionCache          `protobuf:"bytes,28,opt,name=tag_resolution_cache,json=tagResolutionCache"`
+	xxx_hidden_CredentialAuthorizationPkixPublicKeys  [][]byte                                              `protobuf:"bytes,29,rep,name=credential_authorization_pkix_public_keys,json=credentialAuthorizationPkixPublicKeys"`
+	xxx_hidden_NeverCachedKeyTypesPlacement           ApplicationConfiguration_NeverCachedKeyTypesPlacement `protobuf:"varint,30,opt,name=never_cached_key_types_placement,json=neverCachedKeyTypesPlacement,enum=bonanza.configuration.bonanza_builder.ApplicationConfiguration_NeverCachedKeyTypesPlacement"`
 	unknownFields                                     protoimpl.UnknownFields
 	sizeCache                                         protoimpl.SizeCache
 }
@@ -268,6 +313,13 @@ func (x *ApplicationConfiguration) GetCredentialAuthorizationPkixPublicKeys() []
 	return nil
 }
 
+func (x *ApplicationConfiguration) GetNeverCachedKeyTypesPlacement() ApplicationConfiguration_NeverCachedKeyTypesPlacement {
+	if x != nil {
+		return x.xxx_hidden_NeverCachedKeyTypesPlacement
+	}
+	return ApplicationConfiguration_DISABLED
+}
+
 func (x *ApplicationConfiguration) SetGlobal(v *global.Configuration) {
 	x.xxx_hidden_Global = v
 }
@@ -370,6 +422,10 @@ func (x *ApplicationConfiguration) SetTagResolutionCache(v *ApplicationConfigura
 
 func (x *ApplicationConfiguration) SetCredentialAuthorizationPkixPublicKeys(v [][]byte) {
 	x.xxx_hidden_CredentialAuthorizationPkixPublicKeys = v
+}
+
+func (x *ApplicationConfiguration) SetNeverCachedKeyTypesPlacement(v ApplicationConfiguration_NeverCachedKeyTypesPlacement) {
+	x.xxx_hidden_NeverCachedKeyTypesPlacement = v
 }
 
 func (x *ApplicationConfiguration) HasGlobal() bool {
@@ -522,6 +578,7 @@ type ApplicationConfiguration_builder struct {
 	WriteEvaluationCacheResults            bool
 	TagResolutionCache                     *ApplicationConfiguration_TagResolutionCache
 	CredentialAuthorizationPkixPublicKeys  [][]byte
+	NeverCachedKeyTypesPlacement           ApplicationConfiguration_NeverCachedKeyTypesPlacement
 }
 
 func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
@@ -554,6 +611,7 @@ func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
 	x.xxx_hidden_WriteEvaluationCacheResults = b.WriteEvaluationCacheResults
 	x.xxx_hidden_TagResolutionCache = b.TagResolutionCache
 	x.xxx_hidden_CredentialAuthorizationPkixPublicKeys = b.CredentialAuthorizationPkixPublicKeys
+	x.xxx_hidden_NeverCachedKeyTypesPlacement = b.NeverCachedKeyTypesPlacement
 	return m0
 }
 
@@ -682,7 +740,7 @@ var File_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_p
 
 const file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_rawDesc = "" +
 	"\n" +
-	"Kbonanza.build/pkg/proto/configuration/bonanza_builder/bonanza_builder.proto\x12%bonanza.configuration.bonanza_builder\x1a?bonanza.build/pkg/proto/configuration/model/parser/parser.proto\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1a\\github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/filesystem.proto\x1aOgithub.com/buildbarn/bb-storage/pkg/proto/configuration/eviction/eviction.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/x509/x509.proto\x1a\x1egoogle/protobuf/duration.proto\"\xcf\x14\n" +
+	"Kbonanza.build/pkg/proto/configuration/bonanza_builder/bonanza_builder.proto\x12%bonanza.configuration.bonanza_builder\x1a?bonanza.build/pkg/proto/configuration/model/parser/parser.proto\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1a\\github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/filesystem.proto\x1aOgithub.com/buildbarn/bb-storage/pkg/proto/configuration/eviction/eviction.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/x509/x509.proto\x1a\x1egoogle/protobuf/duration.proto\"\xbd\x16\n" +
 	"\x18ApplicationConfiguration\x12E\n" +
 	"\x06global\x18\x01 \x01(\v2-.buildbarn.configuration.global.ConfigurationR\x06global\x12a\n" +
 	"\x13storage_grpc_client\x18\x03 \x01(\v21.buildbarn.configuration.grpc.ClientConfigurationR\x11storageGrpcClient\x12V\n" +
@@ -710,7 +768,8 @@ const file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder
 	"\x1cmaximum_restarted_keys_ratio\x18\x1a \x01(\x01R\x19maximumRestartedKeysRatio\x12C\n" +
 	"\x1ewrite_evaluation_cache_results\x18\x1b \x01(\bR\x1bwriteEvaluationCacheResults\x12\x84\x01\n" +
 	"\x14tag_resolution_cache\x18\x1c \x01(\v2R.bonanza.configuration.bonanza_builder.ApplicationConfiguration.TagResolutionCacheR\x12tagResolutionCache\x12X\n" +
-	")credential_authorization_pkix_public_keys\x18\x1d \x03(\fR%credentialAuthorizationPkixPublicKeys\x1a;\n" +
+	")credential_authorization_pkix_public_keys\x18\x1d \x03(\fR%credentialAuthorizationPkixPublicKeys\x12\xa4\x01\n" +
+	" never_cached_key_types_placement\x18\x1e \x01(\x0e2\\.bonanza.configuration.bonanza_builder.ApplicationConfiguration.NeverCachedKeyTypesPlacementR\x1cneverCachedKeyTypesPlacement\x1a;\n" +
 	"\rWorkerIdEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a\xf0\x01\n" +
@@ -719,44 +778,52 @@ const file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder
 	"\x13refresh_concurrency\x18\x02 \x01(\rR\x12refreshConcurrency\x12:\n" +
 	"\vmaximum_age\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\n" +
 	"maximumAge\x12'\n" +
-	"\x0fmaximum_entries\x18\x04 \x01(\rR\x0emaximumEntriesB<Z5bonanza.build/pkg/proto/configuration/bonanza_builder\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"\x0fmaximum_entries\x18\x04 \x01(\rR\x0emaximumEntries\"E\n" +
+	"\x1cNeverCachedKeyTypesPlacement\x12\f\n" +
+	"\bDISABLED\x10\x00\x12\v\n" +
+	"\aHOISTED\x10\x01\x12\n" +
+	"\n" +
+	"\x06NESTED\x10\x02B<Z5bonanza.build/pkg/proto/configuration/bonanza_builder\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
+var file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_goTypes = []any{
-	(*ApplicationConfiguration)(nil), // 0: bonanza.configuration.bonanza_builder.ApplicationConfiguration
-	nil,                              // 1: bonanza.configuration.bonanza_builder.ApplicationConfiguration.WorkerIdEntry
-	(*ApplicationConfiguration_TagResolutionCache)(nil), // 2: bonanza.configuration.bonanza_builder.ApplicationConfiguration.TagResolutionCache
-	(*global.Configuration)(nil),                        // 3: buildbarn.configuration.global.Configuration
-	(*grpc.ClientConfiguration)(nil),                    // 4: buildbarn.configuration.grpc.ClientConfiguration
-	(*filesystem.FilePoolConfiguration)(nil),            // 5: buildbarn.configuration.filesystem.FilePoolConfiguration
-	(*x509.ClientCertificateVerifierConfiguration)(nil), // 6: buildbarn.configuration.x509.ClientCertificateVerifierConfiguration
-	(*local.StoreConfiguration)(nil),                    // 7: bonanza.configuration.storage.object.local.StoreConfiguration
-	(*parser.ParsedObjectPool)(nil),                     // 8: bonanza.configuration.model.parser.ParsedObjectPool
-	(*object.Limit)(nil),                                // 9: bonanza.storage.object.Limit
-	(eviction.CacheReplacementPolicy)(0),                // 10: buildbarn.configuration.eviction.CacheReplacementPolicy
-	(*durationpb.Duration)(nil),                         // 11: google.protobuf.Duration
+	(ApplicationConfiguration_NeverCachedKeyTypesPlacement)(0), // 0: bonanza.configuration.bonanza_builder.ApplicationConfiguration.NeverCachedKeyTypesPlacement
+	(*ApplicationConfiguration)(nil),                           // 1: bonanza.configuration.bonanza_builder.ApplicationConfiguration
+	nil,                                                        // 2: bonanza.configuration.bonanza_builder.ApplicationConfiguration.WorkerIdEntry
+	(*ApplicationConfiguration_TagResolutionCache)(nil), // 3: bonanza.configuration.bonanza_builder.ApplicationConfiguration.TagResolutionCache
+	(*global.Configuration)(nil),                        // 4: buildbarn.configuration.global.Configuration
+	(*grpc.ClientConfiguration)(nil),                    // 5: buildbarn.configuration.grpc.ClientConfiguration
+	(*filesystem.FilePoolConfiguration)(nil),            // 6: buildbarn.configuration.filesystem.FilePoolConfiguration
+	(*x509.ClientCertificateVerifierConfiguration)(nil), // 7: buildbarn.configuration.x509.ClientCertificateVerifierConfiguration
+	(*local.StoreConfiguration)(nil),                    // 8: bonanza.configuration.storage.object.local.StoreConfiguration
+	(*parser.ParsedObjectPool)(nil),                     // 9: bonanza.configuration.model.parser.ParsedObjectPool
+	(*object.Limit)(nil),                                // 10: bonanza.storage.object.Limit
+	(eviction.CacheReplacementPolicy)(0),                // 11: buildbarn.configuration.eviction.CacheReplacementPolicy
+	(*durationpb.Duration)(nil),                         // 12: google.protobuf.Duration
 }
 var file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_depIdxs = []int32{
-	3,  // 0: bonanza.configuration.bonanza_builder.ApplicationConfiguration.global:type_name -> buildbarn.configuration.global.Configuration
-	4,  // 1: bonanza.configuration.bonanza_builder.ApplicationConfiguration.storage_grpc_client:type_name -> buildbarn.configuration.grpc.ClientConfiguration
-	5,  // 2: bonanza.configuration.bonanza_builder.ApplicationConfiguration.file_pool:type_name -> buildbarn.configuration.filesystem.FilePoolConfiguration
-	4,  // 3: bonanza.configuration.bonanza_builder.ApplicationConfiguration.execution_grpc_client:type_name -> buildbarn.configuration.grpc.ClientConfiguration
-	4,  // 4: bonanza.configuration.bonanza_builder.ApplicationConfiguration.remote_worker_grpc_client:type_name -> buildbarn.configuration.grpc.ClientConfiguration
-	6,  // 5: bonanza.configuration.bonanza_builder.ApplicationConfiguration.client_certificate_verifier:type_name -> buildbarn.configuration.x509.ClientCertificateVerifierConfiguration
-	1,  // 6: bonanza.configuration.bonanza_builder.ApplicationConfiguration.worker_id:type_name -> bonanza.configuration.bonanza_builder.ApplicationConfiguration.WorkerIdEntry
-	7,  // 7: bonanza.configuration.bonanza_builder.ApplicationConfiguration.local_object_store:type_name -> bonanza.configuration.storage.object.local.StoreConfiguration
-	8,  // 8: bonanza.configuration.bonanza_builder.ApplicationConfiguration.parsed_object_pool:type_name -> bonanza.configuration.model.parser.ParsedObjectPool
-	9,  // 9: bonanza.configuration.bonanza_builder.ApplicationConfiguration.buffered_objects_limit:type_name -> bonanza.storage.object.Limit
-	10, // 10: bonanza.configuration.bonanza_builder.ApplicationConfiguration.buffered_objects_cache_replacement_policy:type_name -> buildbarn.configuration.eviction.CacheReplacementPolicy
-	11, // 11: bonanza.configuration.bonanza_builder.ApplicationConfiguration.cache_lookup_result_indirection_maximum_age:type_name -> google.protobuf.Duration
-	2,  // 12: bonanza.configuration.bonanza_builder.ApplicationConfiguration.tag_resolution_cache:type_name -> bonanza.configuration.bonanza_builder.ApplicationConfiguration.TagResolutionCache
-	11, // 13: bonanza.configuration.bonanza_builder.ApplicationConfiguration.TagResolutionCache.refresh_interval:type_name -> google.protobuf.Duration
-	11, // 14: bonanza.configuration.bonanza_builder.ApplicationConfiguration.TagResolutionCache.maximum_age:type_name -> google.protobuf.Duration
-	15, // [15:15] is the sub-list for method output_type
-	15, // [15:15] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	4,  // 0: bonanza.configuration.bonanza_builder.ApplicationConfiguration.global:type_name -> buildbarn.configuration.global.Configuration
+	5,  // 1: bonanza.configuration.bonanza_builder.ApplicationConfiguration.storage_grpc_client:type_name -> buildbarn.configuration.grpc.ClientConfiguration
+	6,  // 2: bonanza.configuration.bonanza_builder.ApplicationConfiguration.file_pool:type_name -> buildbarn.configuration.filesystem.FilePoolConfiguration
+	5,  // 3: bonanza.configuration.bonanza_builder.ApplicationConfiguration.execution_grpc_client:type_name -> buildbarn.configuration.grpc.ClientConfiguration
+	5,  // 4: bonanza.configuration.bonanza_builder.ApplicationConfiguration.remote_worker_grpc_client:type_name -> buildbarn.configuration.grpc.ClientConfiguration
+	7,  // 5: bonanza.configuration.bonanza_builder.ApplicationConfiguration.client_certificate_verifier:type_name -> buildbarn.configuration.x509.ClientCertificateVerifierConfiguration
+	2,  // 6: bonanza.configuration.bonanza_builder.ApplicationConfiguration.worker_id:type_name -> bonanza.configuration.bonanza_builder.ApplicationConfiguration.WorkerIdEntry
+	8,  // 7: bonanza.configuration.bonanza_builder.ApplicationConfiguration.local_object_store:type_name -> bonanza.configuration.storage.object.local.StoreConfiguration
+	9,  // 8: bonanza.configuration.bonanza_builder.ApplicationConfiguration.parsed_object_pool:type_name -> bonanza.configuration.model.parser.ParsedObjectPool
+	10, // 9: bonanza.configuration.bonanza_builder.ApplicationConfiguration.buffered_objects_limit:type_name -> bonanza.storage.object.Limit
+	11, // 10: bonanza.configuration.bonanza_builder.ApplicationConfiguration.buffered_objects_cache_replacement_policy:type_name -> buildbarn.configuration.eviction.CacheReplacementPolicy
+	12, // 11: bonanza.configuration.bonanza_builder.ApplicationConfiguration.cache_lookup_result_indirection_maximum_age:type_name -> google.protobuf.Duration
+	3,  // 12: bonanza.configuration.bonanza_builder.ApplicationConfiguration.tag_resolution_cache:type_name -> bonanza.configuration.bonanza_builder.ApplicationConfiguration.TagResolutionCache
+	0,  // 13: bonanza.configuration.bonanza_builder.ApplicationConfiguration.never_cached_key_types_placement:type_name -> bonanza.configuration.bonanza_builder.ApplicationConfiguration.NeverCachedKeyTypesPlacement
+	12, // 14: bonanza.configuration.bonanza_builder.ApplicationConfiguration.TagResolutionCache.refresh_interval:type_name -> google.protobuf.Duration
+	12, // 15: bonanza.configuration.bonanza_builder.ApplicationConfiguration.TagResolutionCache.maximum_age:type_name -> google.protobuf.Duration
+	16, // [16:16] is the sub-list for method output_type
+	16, // [16:16] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_init() }
@@ -769,13 +836,14 @@ func file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_rawDesc), len(file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      1,
 			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_goTypes,
 		DependencyIndexes: file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_depIdxs,
+		EnumInfos:         file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_enumTypes,
 		MessageInfos:      file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_msgTypes,
 	}.Build()
 	File_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto = out.File

@@ -22,6 +22,7 @@ type ActionTagKeyDataBuilder struct {
 	f2    []byte
 	f3    protorecord.Built[chunking.ParametersView]
 	f5    []byte
+	f6    []byte
 	f4    uint32
 	state uint8
 }
@@ -63,6 +64,13 @@ func (b *ActionTagKeyDataBuilder) SetNeverNestedKeyTypesHash(value []byte) *Acti
 	return b
 }
 
+// SetNeverCachedKeyTypesHash sets field never_cached_key_types_hash.
+func (b *ActionTagKeyDataBuilder) SetNeverCachedKeyTypesHash(value []byte) *ActionTagKeyDataBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f6 = value
+	return b
+}
+
 // HasCommonTagKeyData returns whether field common_tag_key_data is set.
 func (b *ActionTagKeyDataBuilder) HasCommonTagKeyData() bool {
 	return b.f1.IsSet()
@@ -86,6 +94,11 @@ func (b *ActionTagKeyDataBuilder) GetMaximumHoistedDependenciesCount() uint32 {
 // GetNeverNestedKeyTypesHash returns the value of field never_nested_key_types_hash.
 func (b *ActionTagKeyDataBuilder) GetNeverNestedKeyTypesHash() []byte {
 	return b.f5
+}
+
+// GetNeverCachedKeyTypesHash returns the value of field never_cached_key_types_hash.
+func (b *ActionTagKeyDataBuilder) GetNeverCachedKeyTypesHash() []byte {
+	return b.f6
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -116,14 +129,18 @@ func (b *ActionTagKeyDataBuilder) ComputeSize() (uint32, protorecord.PayloadFlag
 		mask |= 0x40
 		payloadsSize += uint64(len(b.f5))
 	}
+	if !(len(b.f6) == 0) {
+		mask |= 0x80
+		payloadsSize += uint64(len(b.f6))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ActionTagKeyDataBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [5]int
-	var layouts [5]protorecord.FieldLayout
+	var sizes [6]int
+	var layouts [6]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -156,6 +173,11 @@ func (b *ActionTagKeyDataBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = len(b.f5)
 		n++
 	}
+	if !(len(b.f6) == 0) {
+		mask |= 0x80
+		sizes[n] = len(b.f6)
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -174,6 +196,9 @@ func (b *ActionTagKeyDataBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x40 != 0 {
 		dst = append(dst, b.f5...)
+	}
+	if mask&0x80 != 0 {
+		dst = append(dst, b.f6...)
 	}
 	return dst
 }
