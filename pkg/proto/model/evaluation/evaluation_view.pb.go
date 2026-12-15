@@ -50,6 +50,44 @@ func (x ProgressCounter_Unit) String() string {
 	return strconv.Itoa(int(x))
 }
 
+type Action_CachedFailures_Policy int32
+
+const (
+	Action_CachedFailures_DEFAULT Action_CachedFailures_Policy = 0
+	Action_CachedFailures_ACCEPT  Action_CachedFailures_Policy = 1
+	Action_CachedFailures_RERUN   Action_CachedFailures_Policy = 2
+)
+
+// Enum value maps for Action_CachedFailures_Policy.
+var (
+	Action_CachedFailures_Policy_name = map[int32]string{
+		0: "DEFAULT",
+		1: "ACCEPT",
+		2: "RERUN",
+	}
+	Action_CachedFailures_Policy_value = map[string]int32{
+		"DEFAULT": 0,
+		"ACCEPT":  1,
+		"RERUN":   2,
+	}
+)
+
+// Enum returns a pointer to a copy of the enum value.
+func (x Action_CachedFailures_Policy) Enum() *Action_CachedFailures_Policy {
+	p := new(Action_CachedFailures_Policy)
+	*p = x
+	return p
+}
+
+// String returns the name of the enum value, or its number if it
+// does not have a name.
+func (x Action_CachedFailures_Policy) String() string {
+	if name, ok := Action_CachedFailures_Policy_name[int32(x)]; ok {
+		return name
+	}
+	return strconv.Itoa(int(x))
+}
+
 // ProgressCounterView is a read-only view of message bonanza.model.evaluation.ProgressCounter.
 type ProgressCounterView struct {
 	protorecord.Message
@@ -641,6 +679,10 @@ func (ActionView) validate(r protorecord.Region, maximumDepth, linkTableSize int
 			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
 				return protorecord.FieldError("bonanza.model.evaluation.Action", "keep_going", err)
 			}
+		case 5:
+			if err := protorecord.ValidateMessageField[Action_CachedFailuresView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.Action", "cached_failures", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -673,6 +715,11 @@ func (v ActionView) GetKeepGoing() bool {
 	return protorecord.DecodeLastBool(payload)
 }
 
+// GetCachedFailures returns the value of field cached_failures.
+func (v ActionView) GetCachedFailures() Action_CachedFailuresView {
+	return Action_CachedFailuresView{Message: protorecord.GetRecordMessage(v.Message, 5)}
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ActionView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -689,7 +736,7 @@ func (v ActionView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ActionView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0x1c, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x7c, 0x5c, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
@@ -697,9 +744,118 @@ func (v ActionView) HasUnknownFields() bool {
 			return btree.NodeView[core.AnyView, wellknown.EmptyView]{Message: element}.HasUnknownFields()
 		case 3:
 			return chunking.ParametersView{Message: element}.HasUnknownFields()
+		case 5:
+			return Action_CachedFailuresView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
+}
+
+// Action_CachedFailuresView is a read-only view of message bonanza.model.evaluation.Action.CachedFailures.
+type Action_CachedFailuresView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (Action_CachedFailuresView) FromValidatedRegion(r protorecord.Region) Action_CachedFailuresView {
+	return Action_CachedFailuresView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.evaluation.Action.CachedFailures. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (Action_CachedFailuresView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.evaluation").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("Action").Build(), (&messagetype.Type_MessageBuilder{}).SetName("CachedFailures").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.evaluation.Action.CachedFailures
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v Action_CachedFailuresView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (Action_CachedFailuresView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return Action_CachedFailuresView{}, err
+	}
+	return Action_CachedFailuresView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.evaluation.Action.CachedFailures.
+func (Action_CachedFailuresView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateInt(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedInt(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.Action.CachedFailures", "tests", err)
+			}
+		case 2:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateInt(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedInt(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.Action.CachedFailures", "other_actions", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetTests returns the value of field tests.
+func (v Action_CachedFailuresView) GetTests() Action_CachedFailures_Policy {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return Action_CachedFailures_Policy(protorecord.DecodeInt(payload))
+}
+
+// GetOtherActions returns the value of field other_actions.
+func (v Action_CachedFailuresView) GetOtherActions() Action_CachedFailures_Policy {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 2)
+	return Action_CachedFailures_Policy(protorecord.DecodeInt(payload))
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v Action_CachedFailuresView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v Action_CachedFailuresView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v Action_CachedFailuresView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0, nil)
 }
 
 // ProgressView is a read-only view of message bonanza.model.evaluation.Progress.

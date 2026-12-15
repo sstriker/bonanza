@@ -14,7 +14,7 @@ import (
 )
 
 const rawExecutewithstorageFileDescriptor = "" +
-	"\x16\xe0\b\b\x00\n\x01\x8c\x01\x12\x02\xb6\x03" +
+	"\x16\x1c\t\b\x00\n\x01\x8c\x01\x12\x02\xb6\x03" +
 	"\f\x9e\x00bonanza.model.executewithstorage.Action\x06&Z\x8c" +
 	"\xdc\x01$(,0namespace\x01\r\x05\x01" +
 	"\xfc\x018<@DHactionEncoders\x02\r\x01\x03\x02" +
@@ -32,8 +32,9 @@ const rawExecutewithstorageFileDescriptor = "" +
 	"\xdc\x01<@DHactionReference\x04\r\x02\x01" +
 	"\\(,0actionType\x05\r\x01" +
 	"\\@DHexecutionTimeout\x06\r\x06" +
-	"\f\xdc\x00bonanza.model.executewithstorage.ActionResultCacheEntry" +
-	"\xdc\x01<@DHresultReference\x01\r\x02\x01bonanza.model.executewithstorage"
+	"\f\xde\x00bonanza.model.executewithstorage.ActionResultCacheEntry\x022" +
+	"\xdc\x01<@DHresultReference\x01\r\x02\x01" +
+	"\x1c $exitCode\x02\x04bonanza.model.executewithstorage"
 
 // ExecutewithstorageFileDescriptor contains the schema of bonanza.build/pkg/proto/model/executewithstorage/executewithstorage.pr.
 var ExecutewithstorageFileDescriptor = reflection.NewFileDescriptor(rawExecutewithstorageFileDescriptor, messagetype.MessagetypeFileDescriptor, core.CoreFileDescriptor, encoding.EncodingFileDescriptor, tag.TagFileDescriptor, object.ObjectFileDescriptor, wellknown.DurationFileDescriptor)

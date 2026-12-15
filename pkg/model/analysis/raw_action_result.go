@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"slices"
 
@@ -24,6 +25,7 @@ import (
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_command_pb "bonanza.build/pkg/proto/model/command"
 	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
+	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	"bonanza.build/pkg/remoteexecution"
 	"bonanza.build/pkg/storage/object"
@@ -85,22 +87,23 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 	// that differ between runs, so that results obtained from the
 	// cache are identical to those of actions that are run.
 	//
-	// Only results of actions that succeeded (i.e., that have
-	// status OK and exit code zero) are stored, which matches the
-	// default behavior of Bazel's remote cache. Failures may be
-	// transient (e.g., timeouts, or the worker failing to download
-	// inputs), and non-zero exit codes are often caused by flaky
-	// tests. Not storing these ensures that they are retried by
-	// subsequent builds.
+	// Results of commands that ran to completion are stored,
+	// regardless of their exit code. Results of commands that did
+	// not run to completion (e.g., timeouts, or the worker failing
+	// to download inputs) are never stored. Unlike Bazel's remote
+	// cache, failures are stored, so that a deterministic failure
+	// (e.g., a compilation error) does not need to be reproduced by
+	// every build. Whether a recorded failure is returned or the
+	// action is run again depends on the failure declaration of the
+	// key and on what the client requested. If it is run again and
+	// succeeds, the success replaces the failure.
 	//
-	// Successful results are stored regardless of whether the
-	// action depends on state of the worker that is not captured by
-	// the action (e.g., repository_ctx.execute() and
-	// repository_ctx.which(), or probes for paths on the host).
-	// These results were already stored as part of the evaluation
-	// cache through values of RawActionResult, under keys that also
-	// only depend on the action. Failed probes (e.g., a tool that is
-	// not installed yet) are no longer stored.
+	// Results are stored regardless of whether the action depends on
+	// state of the worker that is not captured by the action (e.g.,
+	// repository_ctx.execute() and repository_ctx.which(), or probes
+	// for paths on the host). These results are also stored in the
+	// evaluation cache through values of RawActionResult, under keys
+	// that also only depend on the action.
 	executionClient := c.executionClient
 	var outcomeOnlyResultReference *model_core.Decodable[TReference]
 	var outcome model_executewithstorage.ResultOutcome
@@ -108,13 +111,23 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 		executionClient = model_executewithstorage.NewCachingClient(
 			executionClient,
 			c.actionCache,
-			func(ctx context.Context, resultReference *model_core.Decodable[TReference]) (*model_core.Decodable[TReference], model_executewithstorage.ResultOutcome, error) {
-				r, o, err := storeOutcomeOnlyResult(ctx, c.referenceFormat, actionEncoders, e, *resultReference)
+			func(ctx context.Context, resultReference *model_core.Decodable[TReference]) (*model_core.Decodable[TReference], model_executewithstorage.ResultOutcome, int64, error) {
+				r, o, exitCode, err := storeOutcomeOnlyResult(ctx, c.referenceFormat, actionEncoders, e, *resultReference)
 				if err != nil {
-					return nil, 0, err
+					return nil, 0, 0, err
 				}
 				outcomeOnlyResultReference, outcome = &r, o
-				return outcomeOnlyResultReference, outcome, nil
+				return outcomeOnlyResultReference, outcome, exitCode, nil
+			},
+			c.getCachedFailurePolicy(failureDeclaration),
+			func(failureResultReference, successResultReference *model_core.Decodable[TReference]) {
+				log.Printf(
+					"Flake: direction=failure_then_success key_type=RawActionResult failure_declaration=%s action=%s failure_result=%s success_result=%s",
+					failureDeclaration,
+					model_core.DecodableLocalReferenceToString(actionReference),
+					model_core.DecodableLocalReferenceToString(*failureResultReference),
+					model_core.DecodableLocalReferenceToString(*successResultReference),
+				)
 			},
 			util.DefaultErrorLogger,
 		)
@@ -155,7 +168,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 		// result. Results that were prepared by the cache are
 		// already stored without any fields that differ between
 		// runs.
-		r, o, err := storeOutcomeOnlyResult(ctx, c.referenceFormat, actionEncoders, e, *resultReference)
+		r, o, _, err := storeOutcomeOnlyResult(ctx, c.referenceFormat, actionEncoders, e, *resultReference)
 		if err != nil {
 			return PatchedRawActionResultValue[TMetadata]{}, err
 		}
@@ -196,18 +209,18 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 
 // storeOutcomeOnlyResult reads a Result message returned by a worker,
 // and stores a copy of it that only contains the fields that describe
-// the outcome of the action. It returns a reference to the copy, and
-// the outcome of the action.
+// the outcome of the action. It returns a reference to the copy, the
+// outcome of the action, and the exit code of its command.
 func storeOutcomeOnlyResult[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
 	ctx context.Context,
 	referenceFormat object.ReferenceFormat,
 	actionEncoders *ActionEncoders[TReference],
 	objectManager model_core.ObjectManager[TReference, TMetadata],
 	resultReference model_core.Decodable[TReference],
-) (model_core.Decodable[TReference], model_executewithstorage.ResultOutcome, error) {
+) (model_core.Decodable[TReference], model_executewithstorage.ResultOutcome, int64, error) {
 	result, err := actionEncoders.Readers.CommandResult.ReadObject(ctx, resultReference)
 	if err != nil {
-		return model_core.Decodable[TReference]{}, 0, fmt.Errorf("failed to read completion event: %w", err)
+		return model_core.Decodable[TReference]{}, 0, 0, fmt.Errorf("failed to read completion event: %w", err)
 	}
 	createdResult, err := model_core.MarshalAndEncodeDeterministic(
 		newOutcomeOnlyResult(objectManager, result),
@@ -215,13 +228,13 @@ func storeOutcomeOnlyResult[TReference object.BasicReference, TMetadata model_co
 		actionEncoders.Encoder,
 	)
 	if err != nil {
-		return model_core.Decodable[TReference]{}, 0, fmt.Errorf("failed to create result: %w", err)
+		return model_core.Decodable[TReference]{}, 0, 0, fmt.Errorf("failed to create result: %w", err)
 	}
 	capturedResult, err := createdResult.Value.Capture(ctx, objectManager)
 	if err != nil {
-		return model_core.Decodable[TReference]{}, 0, fmt.Errorf("failed to capture result: %w", err)
+		return model_core.Decodable[TReference]{}, 0, 0, fmt.Errorf("failed to capture result: %w", err)
 	}
-	return model_core.CopyDecodable(createdResult, objectManager.ReferenceObject(capturedResult)), getResultOutcome(result.Message), nil
+	return model_core.CopyDecodable(createdResult, objectManager.ReferenceObject(capturedResult)), getResultOutcome(result.Message), result.Message.GetExitCode(), nil
 }
 
 // getResultOutcome determines the outcome of an action, given the
@@ -404,4 +417,34 @@ func newArgumentsBuilder[TMetadata model_core.ReferenceMetadata](ctx context.Con
 		newActionBTreeOptions(actionEncoder, referenceFormat, objectCapturer),
 		btree.Summarizer[model_command_pb.StringTemplateView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_command_pb.StringTemplateView]{}),
 	)
+}
+
+// getCachedFailurePolicy determines whether a failure of an action
+// that is recorded in the action cache is returned, or whether the
+// action is run again. By default, recorded failures of tests are run
+// again, as these are often caused by flakiness, while recorded
+// failures of other actions (e.g., compilation errors) are returned.
+// The client may override this. Results whose exit code is data are
+// always returned, as a non-zero exit code is not a failure there.
+func (c *baseComputer[TReference, TMetadata]) getCachedFailurePolicy(failureDeclaration model_analysis_pb.FailureDeclaration) model_executewithstorage.CachedFailurePolicy {
+	var defaultPolicy model_executewithstorage.CachedFailurePolicy
+	var override model_evaluation_pb.Action_CachedFailures_Policy
+	switch failureDeclaration {
+	case model_analysis_pb.FailureDeclaration_TEST:
+		defaultPolicy = model_executewithstorage.CachedFailuresRerun
+		override = c.cachedFailures.GetTests()
+	case model_analysis_pb.FailureDeclaration_FAILURE_IS_ERROR:
+		defaultPolicy = model_executewithstorage.CachedFailuresAccepted
+		override = c.cachedFailures.GetOtherActions()
+	default:
+		return model_executewithstorage.CachedFailuresAccepted
+	}
+	switch override {
+	case model_evaluation_pb.Action_CachedFailures_ACCEPT:
+		return model_executewithstorage.CachedFailuresAccepted
+	case model_evaluation_pb.Action_CachedFailures_RERUN:
+		return model_executewithstorage.CachedFailuresRerun
+	default:
+		return defaultPolicy
+	}
 }

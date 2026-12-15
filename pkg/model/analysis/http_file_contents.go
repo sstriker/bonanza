@@ -101,9 +101,10 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 	// cache. Failures are reported as part of the result, and are
 	// not cached, as they may be transient.
 	//
-	// The same policy applies to commands, of which only results
-	// with status OK and exit code zero are cached (see
-	// ComputeRawActionResultValue()).
+	// Unlike for commands, whose results are also cached if the
+	// command ran to completion with a non-zero exit code (see
+	// ComputeRawActionResultValue()), a failure of a fetch says
+	// nothing about the file.
 	var resultReference *model_core.Decodable[TReference]
 	useActionCache := c.actionCache != nil && target.GetIntegrity().IsSet()
 	if useActionCache {
@@ -111,10 +112,10 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 		// Failures to look up or store results are logged, and
 		// cause the fetch to be performed as if no cache was
 		// used.
-		cachedResultReference, found, err := c.actionCache.GetActionResult(ctx, fetchPlatformECDHPublicKey, action, actionAdditionalData)
+		cachedResultReference, cachedExitCode, found, err := c.actionCache.GetActionResult(ctx, fetchPlatformECDHPublicKey, action, actionAdditionalData)
 		if err != nil {
 			util.DefaultErrorLogger.Log(util.StatusWrap(err, "Failed to look up cached fetch result"))
-		} else if found && cachedResultReference != nil {
+		} else if found && cachedResultReference != nil && cachedExitCode == 0 {
 			resultReference = cachedResultReference
 			// The cached result is already stored.
 			useActionCache = false
@@ -136,7 +137,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 	switch result.Message.WhichOutcome() {
 	case model_fetch_pb.Result_Success_case:
 		if useActionCache {
-			if err := c.actionCache.UpdateActionResult(ctx, fetchPlatformECDHPublicKey, action, actionAdditionalData, resultReference); err != nil {
+			if err := c.actionCache.UpdateActionResult(ctx, fetchPlatformECDHPublicKey, action, actionAdditionalData, resultReference /* exitCode = */, 0); err != nil {
 				util.DefaultErrorLogger.Log(util.StatusWrap(err, "Failed to store fetch result in cache"))
 			}
 		}

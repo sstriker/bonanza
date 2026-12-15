@@ -899,6 +899,16 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	requestedKeyAny := model_core.NewSimpleTopLevelMessage[object.LocalReference](getRequestedKey(currentPackage))
 	marshaledRequestedKey := model_core.MarshalTopLevelMessage(requestedKeyAny)
 
+	// How failures recorded in the action cache are handled. This
+	// is not part of any cache key, meaning that it can be changed
+	// without causing anything to be evaluated again.
+	cachedFailures := &model_evaluation_pb.Action_CachedFailuresBuilder{}
+	if commonFlags.RerunCachedFailures {
+		cachedFailures.
+			SetTests(model_evaluation_pb.Action_CachedFailures_RERUN).
+			SetOtherActions(model_evaluation_pb.Action_CachedFailures_RERUN)
+	}
+
 	// Construct an Action message.
 	actionMessage, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) (protorecord.PayloadBuilder, error) {
 		capturedOverrides, err := createdOverrides.Value.Capture(ctx, model_core.WalkableCreatedObjectCapturer)
@@ -914,7 +924,8 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 			SetRequestedKeys(protorecord.BuildRepeatedMessage((&model_evaluation_pb.KeysBuilder{}).
 				SetLeaf((&model_core_pb.AnyBuilder{}).
 					SetValue(protorecord.NewEmbedded(requestedKeyAny.Message, noLinks)).Build()).Build())).
-			SetChunkingParameters(chunkingParameters.ToProto()), nil
+			SetChunkingParameters(chunkingParameters.ToProto()).
+			SetCachedFailures(cachedFailures.Build()), nil
 	})
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create action message: %s", err))

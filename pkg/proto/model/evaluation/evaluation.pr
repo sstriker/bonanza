@@ -163,6 +163,38 @@ message Action {
   // results of evaluations without failures are shared between
   // actions with and without this field set.
   bool keep_going = 4;
+
+  message CachedFailures {
+    enum Policy {
+      // Use the default for the kind of action: cached failures of
+      // tests are run again, while cached failures of other actions
+      // (e.g., compilation errors) are returned.
+      DEFAULT = 0;
+
+      // Return cached failures without running the action.
+      ACCEPT = 1;
+
+      // Run the action again if the action cache contains a failure.
+      // If it succeeds, its result replaces the failure.
+      RERUN = 2;
+    }
+
+    // The policy for actions that run tests.
+    Policy tests = 1;
+
+    // The policy for other actions whose failures are failures of the
+    // build (e.g., compilation errors). Results of actions whose exit
+    // code is data (e.g., repository_ctx.execute()) are always
+    // returned.
+    Policy other_actions = 2;
+  }
+
+  // How results of actions whose command ran to completion with a
+  // non-zero exit code are handled if they are found in the action
+  // cache. Failures are never written to the evaluation cache, while
+  // successes are results of the action that every evaluation may use.
+  // This field therefore has no effect on cache tags, like keep_going.
+  CachedFailures cached_failures = 5;
 }
 
 message Progress {

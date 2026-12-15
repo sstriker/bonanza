@@ -106,34 +106,35 @@ func (rc *tagBackedActionCache[TReference, TMetadata]) GetActionResult(
 	platformECDHPublicKey *ecdh.PublicKey,
 	action *Action[TReference],
 	actionAdditionalData *encryptedaction_pb.Action_AdditionalData,
-) (*model_core.Decodable[TReference], bool, error) {
+) (*model_core.Decodable[TReference], int64, bool, error) {
 	tagKeyHash, err := rc.getTagKeyHash(platformECDHPublicKey, action, actionAdditionalData)
 	if err != nil {
-		return nil, false, err
+		return nil, 0, false, err
 	}
 	entryReference, err := model_tag.ResolveDecodableTag(ctx, rc.tagStore, tagKeyHash)
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
-			return nil, false, nil
+			return nil, 0, false, nil
 		}
-		return nil, false, util.StatusWrap(err, "Failed to resolve tag")
+		return nil, 0, false, util.StatusWrap(err, "Failed to resolve tag")
 	}
 	entry, err := rc.entryReader.ReadObject(ctx, entryReference)
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
-			return nil, false, nil
+			return nil, 0, false, nil
 		}
-		return nil, false, util.StatusWrap(err, "Failed to read cache entry")
+		return nil, 0, false, util.StatusWrap(err, "Failed to read cache entry")
 	}
+	exitCode := entry.Message.GetExitCode()
 	resultReference := entry.Message.GetResultReference()
 	if !resultReference.IsSet() {
-		return nil, true, nil
+		return nil, exitCode, true, nil
 	}
 	flattenedResultReference, err := model_core.FlattenDecodableReference(model_core.Nested(entry, resultReference))
 	if err != nil {
-		return nil, false, util.StatusWrap(err, "Invalid result reference in cache entry")
+		return nil, 0, false, util.StatusWrap(err, "Invalid result reference in cache entry")
 	}
-	return &flattenedResultReference, true, nil
+	return &flattenedResultReference, exitCode, true, nil
 }
 
 func (rc *tagBackedActionCache[TReference, TMetadata]) UpdateActionResult(
@@ -142,6 +143,7 @@ func (rc *tagBackedActionCache[TReference, TMetadata]) UpdateActionResult(
 	action *Action[TReference],
 	actionAdditionalData *encryptedaction_pb.Action_AdditionalData,
 	resultReference *model_core.Decodable[TReference],
+	exitCode int64,
 ) error {
 	// As objects cannot be empty, there is no way to store an
 	// entry for an action that yielded an empty result. Such
@@ -161,7 +163,8 @@ func (rc *tagBackedActionCache[TReference, TMetadata]) UpdateActionResult(
 						*resultReference,
 						model_core.CaptureExistingObject(rc.objectManager, resultReference.Value),
 					),
-				).Build())
+				).Build()).
+				SetExitCode(exitCode)
 		}),
 		rc.referenceFormat,
 		rc.entryEncoder,

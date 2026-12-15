@@ -209,6 +209,13 @@ var commonFlags = []flag{
 		description: "The name of the operating system of the workers that are used to execute commands as part of module extensions and repository rules, as announced via repository_os.name. This should match the value of the \"os.name\" Java property converted to lower case (e.g., \"linux\", \"mac os x\", \"windows 10\").",
 		flagType:    stringFlagType{},
 	},
+	{
+		longName:    "rerun_cached_failures",
+		description: "If true, actions are executed again if the action cache records that their command ran to completion with a non-zero exit code, as opposed to returning the recorded failure. If the action succeeds, its result replaces the failure. By default, recorded failures of tests are executed again, while recorded failures of other actions (e.g., compilation errors) are returned. Results of repository_ctx.execute() and similar calls are always returned, as their exit code is not a failure.",
+		flagType: boolFlagType{
+			defaultValue: false,
+		},
+	},
 }
 
 var commands = map[string]command{

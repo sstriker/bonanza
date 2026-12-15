@@ -53,6 +53,7 @@ type ComputerFactory[TReference any, TMetadata model_core.ReferenceMetadata] int
 		objectExporter model_core.ObjectExporter[TReference, object.LocalReference],
 		chunkingParameters chunking.Parameters,
 		actionCache model_executewithstorage.ActionCache[TReference],
+		cachedFailures model_evaluation_pb.Action_CachedFailuresView,
 	) Computer[TReference, TMetadata]
 }
 
@@ -351,6 +352,14 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 					objectExporter,
 					chunkingParameters,
 					actionCache,
+					// Like keep_going, this is not
+					// part of actionTagKeyData. It only
+					// chooses between returning a
+					// failure recorded in the action
+					// cache and running the action,
+					// while failures are never written
+					// to the evaluation cache.
+					actionMessage.Message.GetCachedFailures(),
 				),
 				e.registry,
 				referenceFormat,
