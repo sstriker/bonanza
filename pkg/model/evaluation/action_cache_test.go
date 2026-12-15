@@ -196,29 +196,36 @@ func TestActionCacheIndependentOfGraphShape(t *testing.T) {
 		a, b                   uint32
 		expectEvaluationHit    bool
 		expectActionExecutions map[uint32]int
+		// The number of storage operations performed by the
+		// build. These are pinned, so that changes to how
+		// results of actions are cached can be shown not to
+		// add storage operations to builds without failures.
+		expectStorageCounts cacheTestStorageCounts
 	}{
 		// Initial build. All actions need to be executed.
-		{shape: shapeA, a: 7, b: 1, expectEvaluationHit: false, expectActionExecutions: map[uint32]int{1: 1, 2: 1, 3: 1}},
+		{shape: shapeA, a: 7, b: 1, expectEvaluationHit: false, expectActionExecutions: map[uint32]int{1: 1, 2: 1, 3: 1}, expectStorageCounts: cacheTestStorageCounts{CapturedObjects: 17, ReadObjects: 10, ResolvedTags: 15, UpdatedTags: 17}},
 		// Different chunking parameters. All
 		// keys are evaluated again, but no actions are executed.
-		{shape: shapeB, a: 7, b: 1, expectEvaluationHit: false, expectActionExecutions: map[uint32]int{1: 1, 2: 1, 3: 1}},
+		{shape: shapeB, a: 7, b: 1, expectEvaluationHit: false, expectActionExecutions: map[uint32]int{1: 1, 2: 1, 3: 1}, expectStorageCounts: cacheTestStorageCounts{CapturedObjects: 14, ReadObjects: 10, ResolvedTags: 15, UpdatedTags: 14}},
 		// Repeating either build yields hits in the evaluation
 		// cache, including the graphlets that were written by
 		// the build that obtained action results from the cache.
-		{shape: shapeB, a: 7, b: 1, expectEvaluationHit: true, expectActionExecutions: map[uint32]int{1: 1, 2: 1, 3: 1}},
-		{shape: shapeA, a: 7, b: 1, expectEvaluationHit: true, expectActionExecutions: map[uint32]int{1: 1, 2: 1, 3: 1}},
+		{shape: shapeB, a: 7, b: 1, expectEvaluationHit: true, expectActionExecutions: map[uint32]int{1: 1, 2: 1, 3: 1}, expectStorageCounts: cacheTestStorageCounts{CapturedObjects: 2, ReadObjects: 3, ResolvedTags: 4, UpdatedTags: 2}},
+		{shape: shapeA, a: 7, b: 1, expectEvaluationHit: true, expectActionExecutions: map[uint32]int{1: 1, 2: 1, 3: 1}, expectStorageCounts: cacheTestStorageCounts{CapturedObjects: 2, ReadObjects: 3, ResolvedTags: 4, UpdatedTags: 2}},
 		// Changing a key that the actions depend on causes them
 		// to be executed again.
-		{shape: shapeB, a: 8, b: 1, expectEvaluationHit: false, expectActionExecutions: map[uint32]int{1: 2, 2: 2, 3: 2}},
-		{shape: shapeA, a: 8, b: 1, expectEvaluationHit: false, expectActionExecutions: map[uint32]int{1: 2, 2: 2, 3: 2}},
+		{shape: shapeB, a: 8, b: 1, expectEvaluationHit: false, expectActionExecutions: map[uint32]int{1: 2, 2: 2, 3: 2}, expectStorageCounts: cacheTestStorageCounts{CapturedObjects: 12, ReadObjects: 20, ResolvedTags: 25, UpdatedTags: 12}},
+		{shape: shapeA, a: 8, b: 1, expectEvaluationHit: false, expectActionExecutions: map[uint32]int{1: 2, 2: 2, 3: 2}, expectStorageCounts: cacheTestStorageCounts{CapturedObjects: 9, ReadObjects: 20, ResolvedTags: 25, UpdatedTags: 9}},
 		// Changing a key that no action depends on causes keys
 		// above the actions to be evaluated again, but no
 		// actions to be executed.
-		{shape: shapeA, a: 8, b: 2, expectEvaluationHit: false, expectActionExecutions: map[uint32]int{1: 2, 2: 2, 3: 2}},
+		{shape: shapeA, a: 8, b: 2, expectEvaluationHit: false, expectActionExecutions: map[uint32]int{1: 2, 2: 2, 3: 2}, expectStorageCounts: cacheTestStorageCounts{CapturedObjects: 4, ReadObjects: 13, ResolvedTags: 12, UpdatedTags: 4}},
 	} {
 		h.chunkingParameters = step.shape.chunkingParameters
 		h.actionTagKeyReference = step.shape.actionTagKeyReference
+		h.storage.takeCounts()
 		value, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyA: step.a, keyB: step.b}, keyRoot)
+		require.Equal(t, step.expectStorageCounts, h.storage.takeCounts(), "step %d", i)
 		require.Equal(t, 6000+3*step.a+step.b, value, "step %d", i)
 		if step.expectEvaluationHit {
 			require.Zero(t, evaluations[keyRoot], "step %d", i)

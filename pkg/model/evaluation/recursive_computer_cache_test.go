@@ -41,6 +41,29 @@ type cacheTestStorage struct {
 	lock    sync.Mutex
 	objects map[object.LocalReference]*object.Contents
 	tags    map[[sha256.Size]byte]object.LocalReference
+
+	// Number of calls to each method. These allow tests to check
+	// that changes don't cause additional storage operations.
+	counts cacheTestStorageCounts
+}
+
+// cacheTestStorageCounts contains the number of operations that were
+// performed against cacheTestStorage.
+type cacheTestStorageCounts struct {
+	CapturedObjects int
+	ReadObjects     int
+	ResolvedTags    int
+	UpdatedTags     int
+}
+
+// takeCounts returns the number of operations performed since the
+// previous call, and resets them.
+func (s *cacheTestStorage) takeCounts() cacheTestStorageCounts {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	counts := s.counts
+	s.counts = cacheTestStorageCounts{}
+	return counts
 }
 
 func newCacheTestStorage() *cacheTestStorage {
@@ -57,6 +80,7 @@ func (cacheTestMetadata) Discard() {}
 func (s *cacheTestStorage) CaptureCreatedObject(ctx context.Context, createdObject model_core.CreatedObject[model_core.ReferenceMetadata]) (model_core.ReferenceMetadata, error) {
 	s.lock.Lock()
 	s.objects[createdObject.Contents.GetLocalReference()] = createdObject.Contents
+	s.counts.CapturedObjects++
 	s.lock.Unlock()
 	return cacheTestMetadata{}, nil
 }
@@ -72,6 +96,7 @@ func (*cacheTestStorage) ReferenceObject(capturedObject model_core.MetadataEntry
 func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.LocalReference) (model_core.Message[[]byte, object.LocalReference], error) {
 	s.lock.Lock()
 	contents, ok := s.objects[reference]
+	s.counts.ReadObjects++
 	s.lock.Unlock()
 	if !ok {
 		return model_core.Message[[]byte, object.LocalReference]{}, status.Error(codes.NotFound, "Object not found")
@@ -82,6 +107,7 @@ func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.Loca
 func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]byte) (object.LocalReference, error) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
+	s.counts.ResolvedTags++
 	reference, ok := s.tags[keyHash]
 	if !ok {
 		return object.LocalReference{}, status.Error(codes.NotFound, "Tag not found")
@@ -92,6 +118,7 @@ func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]
 func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) error {
 	s.lock.Lock()
 	s.tags[keyHash] = reference
+	s.counts.UpdatedTags++
 	s.lock.Unlock()
 	return nil
 }

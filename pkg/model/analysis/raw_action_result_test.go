@@ -217,6 +217,32 @@ func TestComputeRawActionResultValue(t *testing.T) {
 		require.Equal(t, int64(1), readResult(t, value2).Message.GetExitCode())
 	})
 
+	t.Run("FailuresAreValues", func(t *testing.T) {
+		// Results of actions are values, regardless of their
+		// outcome, including results whose status indicates
+		// that the command did not run to completion (e.g., a
+		// timeout, or a failure to download inputs or to start
+		// the command). As values are written to the
+		// evaluation cache, subsequent builds obtain such
+		// results from the cache without running the action.
+		for name, tc := range map[string]struct {
+			workerResult     model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]
+			expectedCode     codes.Code
+			expectedExitCode int64
+		}{
+			"NonZeroExitCode": {newTestWorkerResult(1, outputs, "1", time.Second), codes.OK, 1},
+			"Timeout":         {newTestFailedWorkerResult(status.New(codes.DeadlineExceeded, "Command execution timed out"), outputs), codes.DeadlineExceeded, 0},
+			"InputsMissing":   {newTestFailedWorkerResult(status.New(codes.NotFound, "Failed to read action"), outputs), codes.NotFound, 0},
+			"StartFailure":    {newTestFailedWorkerResult(status.New(codes.InvalidArgument, "Failed to run command: Executable not found"), outputs), codes.InvalidArgument, 0},
+		} {
+			t.Run(name, func(t *testing.T) {
+				result := readResult(t, computeWithWorkerResult(t, tc.workerResult))
+				require.Equal(t, tc.expectedCode, status.FromProto(result.Message.GetStatus().ToProto()).Code())
+				require.Equal(t, tc.expectedExitCode, result.Message.GetExitCode())
+			})
+		}
+	})
+
 	t.Run("ActionCache", func(t *testing.T) {
 		// When an action cache is used, the result that is
 		// stored in the cache should also only contain the
