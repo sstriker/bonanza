@@ -35,11 +35,12 @@ func TestParse(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, &arguments.BuildCommand{
 			CommonFlags: arguments.CommonFlags{
-				Color:                  arguments.Color_Auto,
-				LockfileMode:           arguments.LockfileMode_Update,
-				MessageFormat:          arguments.MessageFormat_Pretty,
-				RemoteCacheCompression: true,
-				RerunCachedFailures:    arguments.RerunCachedFailures_Auto,
+				Color:                      arguments.Color_Auto,
+				LockfileMode:               arguments.LockfileMode_Update,
+				MessageFormat:              arguments.MessageFormat_Pretty,
+				RemoteCacheCompression:     true,
+				RerunCachedFailures:        arguments.RerunCachedFailures_Auto,
+				RetrySupersededEvaluations: true,
 			},
 			BuildFlags: arguments.BuildFlags{
 				HostPlatform: "@platforms//host",
