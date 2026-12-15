@@ -168,4 +168,21 @@ message ApplicationConfiguration {
   //
   // Recommended value: 64
   uint32 maximum_hoisted_dependencies_count = 25;
+
+  // Builders only write cache entries that are derived from values
+  // that are known to be the ones stored in the cache. If the cache
+  // reports that another build stored a different value for a key
+  // first, that key and all keys that consumed its value are evaluated
+  // again, using the value stored by the other build.
+  //
+  // This option limits the number of keys that may be evaluated again
+  // during a single build, as a ratio of the number of keys that were
+  // created by the build. If the limit is exceeded, the build fails
+  // with code ABORTED, and the client retries it.
+  //
+  // If unset, a ratio of 1 is used, meaning that a build performs at
+  // most about twice the amount of evaluation work. This value is a
+  // conservative default, and should be revised once measurements of
+  // real workloads are available.
+  double maximum_restarted_keys_ratio = 26;
 }
