@@ -12,6 +12,7 @@ go_library(
         "graphlet.go",
         "invariants.go",
         "key_message_types.go",
+        "key_type_names.go",
         "leak_checking_computer.go",
         "message_description.go",
         "recursive_computer.go",

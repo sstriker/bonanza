@@ -428,6 +428,8 @@ type cacheTestHarness struct {
 	// If set, the name of the probe key of the next build, as
 	// opposed to one that is unique to every build.
 	probeName string
+	// If set, whether keys are queued last in, first out.
+	depthFirstAdmission *bool
 }
 
 const cacheTestIndirectionMaximumAge = time.Hour
@@ -588,6 +590,9 @@ func (h *cacheTestHarness) build(
 		h.maximumRestartedKeysRatio,
 	)
 	recursiveComputer.SetFrontier(h.frontier)
+	if h.depthFirstAdmission != nil {
+		recursiveComputer.SetDepthFirstAdmission(*h.depthFirstAdmission)
+	}
 
 	for key, value := range overrides {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))
