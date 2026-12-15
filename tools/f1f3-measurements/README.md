@@ -98,3 +98,38 @@ builder's and frontend's metrics (`metrics.tar.gz`).
 One run per variant. Only a source edit whose binary does not change.
 Two storage replicas, so absolute numbers differ from those of 12-11,
 which used one.
+
+## F1 and F3 on first-value-wins
+
+A second gate compared first-value-wins on #92 with F1 and F3 on top
+of it, with their adaptations:
+
+| variant | branch | commit |
+|---|---|---|
+| fvw92 | `sstriker/20261215-fvw92-8-replacement` | `97f50502` |
+| f1f3fvw | `sstriker/20261215-f1f3-fvw92` | `20de1965` (measured); now `403d3eaf`, which only changes when a metric of the tag cache is incremented |
+
+Both ran with `writeEvaluationCacheResults: true` added to the copied
+`bonanza_builder.jsonnet`, so that graphlets and values are written as
+results; f1f3fvw also ran with `BONANZA_PROTO_F3=1`. The procedure is
+the same as above. Output of `summarize.py` is in
+`results/summary-fvw92.txt`.
+
+| step | variant | wall s | CPU-s builder / frontend / shards (build) | resolves | tag writes |
+|---|---|---|---|---|---|
+| cold | fvw92 | 707 | 330 / 636 / 888 | 403,068 | 606,627 |
+| cold | f1f3fvw | 787 | 388 / 795 / 1,075 | 604,602 | 807,956 |
+| edit1 | fvw92 | 107 | 72 / 139 / 166 | 370,946 | 161 |
+| edit1 | f1f3fvw | 68 | 54 / 84 / 102 | 186,294 | 236 |
+| edit2 | fvw92 | 82 | 57 / 111 / 134 | 370,940 | 159 |
+| edit2 | f1f3fvw | 12 | 19 / 5 / 9; 48 / 72 / 96 incl. background | 367 + 185,924 in the background | 234 |
+| no-op | fvw92 | 94 | 66 / 125 / 154 | 370,780 | 0 |
+| no-op | f1f3fvw | 12.6 | 21 / 4 / 8; 50 / 70 / 92 incl. background | 70 + 185,920 in the background | 0 |
+
+- Cold builds pay for adding graphlet hits to the index after the cache
+  confirms them: 200,899 updates were stored (635 skipped because the
+  initial lookup result had changed), each costing one resolve that
+  bypasses the tag cache and one more write of the initial lookup
+  result.
+- On edits, F1's index serves 184,727 graphlets (70 misses), and 75
+  index updates are stored per edit.
