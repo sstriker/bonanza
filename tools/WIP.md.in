@@ -12,7 +12,8 @@ and to read or build the combined state.
   component changes. **Never base work on it, and never use it as a
   pull request base.** Use the source branch or PR listed below.
 - **Base:** upstream `main` (github.com/bonanzabuild/bonanza) at
-  `@BASE@`.
+  `@BASE@`, pinned with `BASE=` (`tools/rebuild-wip.sh`): main has
+  moved on since, and moving to it is left to the next rebuild.
 - **Generated on:** @DATE@.
 - Each component is one merge commit, "Merge <component> (<source> @
   <sha>) into wip", with the component's head as second parent. So
@@ -234,8 +235,11 @@ commit of the component named (`tools/fixups/<component>.patch`):
 - **F1 and fan-out:** fan-out's `TestFanOutStoredTagsEdit/WritesOnlyWhatChanged`
   fails, because F1 rewrites initial lookup results to add entries to
   its graphlet hit index after hits in an edit build, which a cold build
-  never writes (4 extra tags in the test). With F1's index disabled the
-  test passes.
+  never writes (4 extra tags in the test). These are F1's hit-index
+  entries, not result tags. With `maximumGraphletHitsCount` set to 0 the
+  test passes. Whether "writes only what changed" should cover F1's
+  index tags is decided on the F1 or fan-out branch for the next wip;
+  the test is not changed here.
 - C3's verification modes don't apply to the frontend's streaming
   resolver (C4), which always verifies.
 - Tag records on disk change format (C3's checksum plus FVW's epoch, 201
