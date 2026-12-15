@@ -2,6 +2,7 @@ package analysis_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math/big"
@@ -63,6 +64,47 @@ func getTargetLabels(t *testing.T, targetLabels protorecord.RepeatedMessage[mode
 
 func newQueryExpansionValue(labels ...string) model_core.Message[*model_analysis_pb.QueryExpansion_ValueBuilder, model_core.CreatedObjectTree] {
 	return model_core.NewSimpleMessage[model_core.CreatedObjectTree](setTestMessages(&model_analysis_pb.QueryExpansion_ValueBuilder{}, newTargetLabels(labels...), (*model_analysis_pb.QueryExpansion_ValueBuilder).SetTargetLabels))
+}
+
+// newQueryExpansionValueWithErrors is identical to
+// newQueryExpansionValue(), except that the value contains errors that
+// were tolerated, provided as pairs of subjects and messages.
+func newQueryExpansionValueWithErrors(labels []string, errs ...[2]string) model_core.Message[*model_analysis_pb.QueryExpansion_ValueBuilder, model_core.CreatedObjectTree] {
+	value := newQueryExpansionValue(labels...)
+	value.Message.SetErrors(newQueryErrors(errs...))
+	return value
+}
+
+func newQueryErrors(errs ...[2]string) protorecord.Built[protorecord.RepeatedMessage[model_analysis_pb.QueryErrorView]] {
+	elements := make([]protorecord.Built[model_analysis_pb.QueryErrorView], 0, len(errs))
+	for _, err := range errs {
+		elements = append(elements, (&model_analysis_pb.QueryErrorBuilder{}).
+			SetSubject(err[0]).
+			SetMessage(err[1]).
+			Build())
+	}
+	return protorecord.BuildRepeatedMessage(elements...)
+}
+
+// getQueryErrors returns the errors contained in the value of
+// QueryExpansion or QueryResult as pairs of subjects and messages.
+func getQueryErrors(errs protorecord.RepeatedMessage[model_analysis_pb.QueryErrorView]) [][2]string {
+	var result [][2]string
+	for err := range errs.Values() {
+		result = append(result, [2]string{err.GetSubject(), err.GetMessage()})
+	}
+	return result
+}
+
+// expectKeepGoing sets the expectations for calls to TolerateError(),
+// either accepting all errors or rejecting them.
+func expectKeepGoing(e *MockQueryExpansionEnvironmentForTesting, keepGoing bool) {
+	e.EXPECT().TolerateError(gomock.Any()).DoAndReturn(func(err error) error {
+		if keepGoing {
+			return nil
+		}
+		return err
+	}).AnyTimes()
 }
 
 func newSourceFileTargetDefinition() *model_starlark_pb.Target_DefinitionBuilder {
@@ -133,11 +175,11 @@ func TestQueryExpansion(t *testing.T) {
 				elements = append(elements, (&model_analysis_pb.TargetDependenciesListBuilder{}).
 					SetLeaf(packageTargets[targetName].Build()).Build())
 			}
-			e.EXPECT().GetPackageDependenciesValue(
+			e.EXPECT().GetPackageDependenciesValueTolerantly(
 				eqKey((&model_analysis_pb.PackageDependencies_KeyBuilder{}).SetPackage(canonicalPackage)),
 			).Return(testMessageBuilderView[model_analysis_pb.PackageDependencies_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](
 				(&model_analysis_pb.PackageDependencies_ValueBuilder{}).SetTargets(protorecord.BuildRepeatedMessage(elements...)),
-			))).AnyTimes()
+			)), nil).AnyTimes()
 		}
 	}
 	expectDirectDependencies := func(e *MockQueryExpansionEnvironmentForTesting, dependencies map[string][]string) {
@@ -163,9 +205,9 @@ func TestQueryExpansion(t *testing.T) {
 				SetLeaf(target.Build()).Build())
 		}
 		value := (&model_analysis_pb.PackageTargets_ValueBuilder{}).SetTargets(protorecord.BuildRepeatedMessage(elements...))
-		e.EXPECT().GetPackageTargetsValue(
+		e.EXPECT().GetPackageTargetsValueTolerantly(
 			eqKey((&model_analysis_pb.PackageTargets_KeyBuilder{}).SetPackage(canonicalPackage)),
-		).Return(testMessageBuilderView[model_analysis_pb.PackageTargets_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](value))).AnyTimes()
+		).Return(testMessageBuilderView[model_analysis_pb.PackageTargets_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](value)), nil).AnyTimes()
 	}
 	ruleTargetDefinition := func(tags ...string) *model_starlark_pb.Target_DefinitionBuilder {
 		return (&model_starlark_pb.Target_DefinitionBuilder{}).
@@ -561,9 +603,9 @@ func TestQueryExpansion(t *testing.T) {
 			e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
 			e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
 			e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
-			e.EXPECT().GetPackageTargetsValue(
+			e.EXPECT().GetPackageTargetsValueTolerantly(
 				eqKey((&model_analysis_pb.PackageTargets_KeyBuilder{}).SetPackage("@@main+//foo")),
-			).Return(model_core.Message[model_analysis_pb.PackageTargets_ValueView, model_core.CreatedObjectTree]{})
+			).Return(model_core.Message[model_analysis_pb.PackageTargets_ValueView, model_core.CreatedObjectTree]{}, nil)
 
 			_, err := computeQueryExpansion(e, "rules(siblings(@@main+//foo:*))")
 			require.ErrorIs(t, err, evaluation.ErrMissingDependency)
@@ -1302,9 +1344,9 @@ func TestQueryExpansion(t *testing.T) {
 		expectDirectDependencies(e, map[string][]string{
 			"@@main+//p:a": {"@@main+//q:b"},
 		})
-		e.EXPECT().GetPackageDependenciesValue(
+		e.EXPECT().GetPackageDependenciesValueTolerantly(
 			eqKey((&model_analysis_pb.PackageDependencies_KeyBuilder{}).SetPackage("@@main+//q")),
-		).Return(model_core.Message[model_analysis_pb.PackageDependencies_ValueView, model_core.CreatedObjectTree]{})
+		).Return(model_core.Message[model_analysis_pb.PackageDependencies_ValueView, model_core.CreatedObjectTree]{}, nil)
 
 		_, err := computeQueryExpansion(e, "deps(set(@@main+//p:a @@main+//q:b))")
 		require.ErrorIs(t, err, evaluation.ErrMissingDependency)
@@ -1319,9 +1361,99 @@ func TestQueryExpansion(t *testing.T) {
 		expectDirectDependencies(e, map[string][]string{
 			"@@main+//:a": {"@@main+//:b"},
 		})
+		expectKeepGoing(e, false)
 
 		_, err := computeQueryExpansion(e, "deps(@@main+//:a)")
 		require.EqualError(t, err, "target \"@@main+//:b\" does not exist")
+	})
+
+	t.Run("DepsKeepGoing", func(t *testing.T) {
+		// With keep_going, targets in packages that fail to
+		// load and targets that don't exist are left out.
+		// Labels that cannot be made canonical only cause the
+		// edge to be left out.
+		e := NewMockQueryExpansionEnvironmentForTesting(ctrl)
+		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+		expectQueryExpansion(e, "@@main+//:a", newQueryExpansionValueWithErrors([]string{"@@main+//:a"}, [2]string{"@@main+//:z", "operand error"})).AnyTimes()
+		expectPackageDependencies(e, map[string]*model_analysis_pb.TargetDependenciesBuilder{
+			"@@main+//:a": (&model_analysis_pb.TargetDependenciesBuilder{}).
+				SetExplicitDependencies(protorecord.BuildRepeatedString("@@main+//:b", "@@main+//:c", "@@main+//broken:d")),
+			"@@main+//:b": (&model_analysis_pb.TargetDependenciesBuilder{}).
+				SetExplicitDependencies(protorecord.BuildRepeatedString("@@main+//:e")).
+				SetUnresolvedDependencies(protorecord.BuildRepeatedMessage((&model_analysis_pb.TargetDependencies_UnresolvedDependencyBuilder{}).
+					SetLabel("@@[unknown repo 'go_sys' requested from @@main+]//unix").
+					SetMessage("invalid label: unknown repo").Build())),
+			"@@main+//:e": {},
+		})
+		e.EXPECT().GetPackageDependenciesValueTolerantly(
+			eqKey((&model_analysis_pb.PackageDependencies_KeyBuilder{}).SetPackage("@@main+//broken")),
+		).Return(model_core.Message[model_analysis_pb.PackageDependencies_ValueView, model_core.CreatedObjectTree]{}, errors.New("alias() got unexpected keyword argument")).AnyTimes()
+		expectKeepGoing(e, true)
+
+		value, err := bct.computer.ComputeQueryExpansionValue(ctx, testBuilderView[model_analysis_pb.QueryExpansion_KeyView]((&model_analysis_pb.QueryExpansion_KeyBuilder{}).SetQuery(normalizeCanonicalQuery("deps(@@main+//:a)"))), e)
+		require.NoError(t, err)
+		valueView := testBuilderView[model_analysis_pb.QueryExpansion_ValueView](value.Message)
+		require.Equal(t, []string{"@@main+//:a", "@@main+//:b", "@@main+//:e"}, getTargetLabels(t, valueView.GetTargetLabels()))
+		require.Equal(t, [][2]string{
+			{"@@main+//:b", "failed to obtain direct dependencies of target \"@@main+//:b\": invalid label: unknown repo"},
+			{"@@main+//:c", "target \"@@main+//:c\" does not exist"},
+			{"@@main+//:z", "operand error"},
+			{"@@main+//broken", "alias() got unexpected keyword argument"},
+		}, getQueryErrors(valueView.GetErrors()))
+	})
+
+	t.Run("SetOperationErrors", func(t *testing.T) {
+		// Set operations yield the union of the errors of
+		// their operands, regardless of whether the failed
+		// elements could have affected the result.
+		for _, query := range []string{
+			"@@main+//a:* + @@main+//b:*",
+			"@@main+//a:* - @@main+//b:*",
+			"@@main+//a:* ^ @@main+//b:*",
+		} {
+			e := NewMockQueryExpansionEnvironmentForTesting(ctrl)
+			e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+			e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+			e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+			expectQueryExpansion(e, "@@main+//a:*", newQueryExpansionValueWithErrors(
+				[]string{"@@main+//a:x"},
+				[2]string{"@@main+//p", "error in p"},
+				[2]string{"@@main+//q", "error in q"},
+			))
+			expectQueryExpansion(e, "@@main+//b:*", newQueryExpansionValueWithErrors(
+				[]string{"@@main+//b:y"},
+				[2]string{"@@main+//p", "error in p"},
+				[2]string{"@@main+//o", "error in o"},
+			))
+
+			value, err := bct.computer.ComputeQueryExpansionValue(ctx, testBuilderView[model_analysis_pb.QueryExpansion_KeyView]((&model_analysis_pb.QueryExpansion_KeyBuilder{}).SetQuery(normalizeCanonicalQuery(query))), e)
+			require.NoError(t, err, query)
+			require.Equal(t, [][2]string{
+				{"@@main+//o", "error in o"},
+				{"@@main+//p", "error in p"},
+				{"@@main+//q", "error in q"},
+			}, getQueryErrors(testBuilderView[model_analysis_pb.QueryExpansion_ValueView](value.Message).GetErrors()), query)
+		}
+	})
+
+	t.Run("PatternKeepGoing", func(t *testing.T) {
+		// Packages that fail to load contribute no targets to
+		// target patterns. Siblings are still expanded.
+		e := NewMockQueryExpansionEnvironmentForTesting(ctrl)
+		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+		e.EXPECT().GetPackageTargetsValueTolerantly(
+			eqKey((&model_analysis_pb.PackageTargets_KeyBuilder{}).SetPackage("@@main+//broken")),
+		).Return(model_core.Message[model_analysis_pb.PackageTargets_ValueView, model_core.CreatedObjectTree]{}, errors.New("fail() called")).AnyTimes()
+
+		value, err := bct.computer.ComputeQueryExpansionValue(ctx, testBuilderView[model_analysis_pb.QueryExpansion_KeyView]((&model_analysis_pb.QueryExpansion_KeyBuilder{}).SetQuery(normalizeCanonicalQuery("@@main+//broken:all"))), e)
+		require.NoError(t, err)
+		valueView := testBuilderView[model_analysis_pb.QueryExpansion_ValueView](value.Message)
+		require.Empty(t, getTargetLabels(t, valueView.GetTargetLabels()))
+		require.Equal(t, [][2]string{{"@@main+//broken", "fail() called"}}, getQueryErrors(valueView.GetErrors()))
 	})
 
 	t.Run("DepsCycle", func(t *testing.T) {
@@ -1371,6 +1503,7 @@ func TestQueryExpansion(t *testing.T) {
 					SetLabel("@@[unknown repo 'bar' requested from @@main+]//:y").
 					SetMessage("attr \"deps\": invalid label \"@@[unknown repo 'bar' requested from @@main+]//:y\": unknown repo").Build())),
 		})
+		expectKeepGoing(e, false)
 		computeWithImplicitDeps := func(query string, includeImplicitDeps bool) ([]string, error) {
 			value, err := bct.computer.ComputeQueryExpansionValue(ctx, testBuilderView[model_analysis_pb.QueryExpansion_KeyView]((&model_analysis_pb.QueryExpansion_KeyBuilder{}).
 				SetQuery(normalizeCanonicalQuery(query)).
@@ -2062,9 +2195,9 @@ func TestQueryExpansion(t *testing.T) {
 						SetLeaf(target.Build()).Build())
 				}
 				value := (&model_analysis_pb.PackageTargets_ValueBuilder{}).SetTargets(protorecord.BuildRepeatedMessage(elements...))
-				e.EXPECT().GetPackageTargetsValue(
+				e.EXPECT().GetPackageTargetsValueTolerantly(
 					eqKey((&model_analysis_pb.PackageTargets_KeyBuilder{}).SetPackage(canonicalPackage)),
-				).Return(testMessageBuilderView[model_analysis_pb.PackageTargets_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](value)))
+				).Return(testMessageBuilderView[model_analysis_pb.PackageTargets_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](value)), nil)
 			}
 
 			labels, _ := computeSetOperation(t, e, "siblings(deps(@@main+//:x))")

@@ -538,7 +538,8 @@
             "QueryExpansion",
             "StarlarkValueEncoders",
             "TestSuiteTests"
-         ]
+         ],
+         "toleratesFailures": true
       },
       "QueryResult": {
          "dependsOn": [
