@@ -37,3 +37,14 @@ Step 7 (scale), `docs/query-scale-results.md`:
   `profile_share.py` gives the share of a CPU profile under `QueryExpansion`.
 - Without `$Q/venv` (no mitmproxy), `run_cluster.sh` starts the cluster with the
   sandbox's own proxy. The worker needs `/bin/fusermount` (package `fuse`).
+
+Step 8 (closure nodes), `docs/query-closure-results.md`:
+
+- `make_cycle_workspace.sh` writes the workspace whose targets form cycles.
+- `step8.sh` runs the control (step 1 + #92) and the candidate (closure
+  nodes + #92) on bb-storage and on a workspace whose targets form
+  cycles, and the candidate at 10^6 with `scale.sh`. `step8_rerun.sh`
+  runs the candidate again after a change ("cand2").
+- `buildgate.sh` builds `//cmd/bb_storage` cold, again and after the edit,
+  for both trees.
+- `step8/` holds the per-run summaries.
