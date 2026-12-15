@@ -14,6 +14,10 @@
 package main
 
 var enumTypes = map[string][]string{
+	"CacheTestResults": {
+		"auto",
+		"yes",
+	},
 	"Color": {
 		"yes",
 		"no",
@@ -368,6 +372,14 @@ var commands = map[string]command{
 	"test": {
 		ancestor: "build",
 		flags: []flag{
+			{
+				longName:    "cache_test_results",
+				description: "Whether failures of tests that are recorded in the action cache are returned. With 'auto', tests whose failure is recorded are executed again, and if they pass, their result replaces the failure. With 'yes', recorded failures are returned without executing the test. Tests that passed are never executed again. Unlike Bazel, failures of tests are recorded in a cache that is shared between users, and timeouts are never recorded. 'no' is not supported yet.",
+				flagType: enumFlagType{
+					enumType:     "CacheTestResults",
+					defaultValue: "auto",
+				},
+			},
 			{
 				longName:    "test_output",
 				description: "Specifies desired output mode. Valid values are 'summary' to output only test status summary, 'errors' to also print test logs for failed tests, 'all' to print logs for all tests and 'streamed' to output logs for all tests in real time.",

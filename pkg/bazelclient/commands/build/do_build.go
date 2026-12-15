@@ -293,7 +293,7 @@ func DoBuild(args *arguments.BuildCommand, workspacePath path.Parser) {
 	logger := logging.NewLoggerFromFlags(&args.CommonFlags)
 	commands.ValidateInsideWorkspace(logger, "build", workspacePath)
 
-	evaluation := Evaluate(logger, &args.CommonFlags, workspacePath, "build", func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView {
+	evaluation := Evaluate(logger, &args.CommonFlags /* acceptCachedTestFailures = */, false, workspacePath, "build", func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView {
 		return []model_core_pb.TopLevelAnyView{
 			model_core.PackAny(
 				(model_analysis_pb.BuildResult_KeyView{}).Type(),
@@ -445,7 +445,7 @@ const (
 // target patterns. All keys are evaluated as part of the same
 // evaluation, meaning that work they have in common is only performed
 // once.
-func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspacePath path.Parser, commandName string, getRequestedKeys func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView) *Evaluation {
+func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, acceptCachedTestFailures bool, workspacePath path.Parser, commandName string, getRequestedKeys func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView) *Evaluation {
 	remoteCacheClient, err := newGRPCClient(commonFlags.RemoteCache, commonFlags)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create gRPC client for --remote_cache=%#v: %s", commonFlags.RemoteCache, err))
@@ -934,12 +934,7 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	// How failures recorded in the action cache are handled. This
 	// is not part of any cache key, meaning that it can be changed
 	// without causing anything to be evaluated again.
-	cachedFailures := &model_evaluation_pb.Action_CachedFailuresBuilder{}
-	if commonFlags.RerunCachedFailures {
-		cachedFailures.
-			SetTests(model_evaluation_pb.Action_CachedFailures_RERUN).
-			SetOtherActions(model_evaluation_pb.Action_CachedFailures_RERUN)
-	}
+	cachedFailures := newCachedFailures(commonFlags.RerunCachedFailures, acceptCachedTestFailures)
 
 	// Construct an Action message.
 	actionMessage, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) (protorecord.PayloadBuilder, error) {
@@ -1434,4 +1429,23 @@ func getAbbreviatedTypeName(typeName string) string {
 		return typeName[dot+1:]
 	}
 	return typeName
+}
+
+// newCachedFailures determines how failures of actions that are
+// recorded in the action cache are handled, based on the flags provided
+// by the user. --rerun_cached_failures causes recorded failures of all
+// actions to be run again, while --cache_test_results=yes causes
+// recorded failures of tests to be returned. The latter takes
+// precedence for tests, as it is specific to them.
+func newCachedFailures(rerunCachedFailures, acceptCachedTestFailures bool) *model_evaluation_pb.Action_CachedFailuresBuilder {
+	cachedFailures := &model_evaluation_pb.Action_CachedFailuresBuilder{}
+	if rerunCachedFailures {
+		cachedFailures.
+			SetTests(model_evaluation_pb.Action_CachedFailures_RERUN).
+			SetOtherActions(model_evaluation_pb.Action_CachedFailures_RERUN)
+	}
+	if acceptCachedTestFailures {
+		cachedFailures.SetTests(model_evaluation_pb.Action_CachedFailures_ACCEPT)
+	}
+	return cachedFailures
 }
