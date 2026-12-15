@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"testing"
 
+	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	model_core "bonanza.build/pkg/model/core"
 	model_evaluation "bonanza.build/pkg/model/evaluation"
 	model_tag "bonanza.build/pkg/model/tag"
@@ -300,4 +301,117 @@ func TestRecursiveComputerReplacement(t *testing.T) {
 			requireConsistentEntries(t, h)
 		})
 	}
+}
+
+// cacheTestFailureBit is set in values of keys that record a failure,
+// as determined by classifyCacheTestValue().
+const cacheTestFailureBit = 0x80000000
+
+// classifyCacheTestValue is a ValueClassifier for values of keys of the
+// test harness. Values having the highest bit set record failures.
+func classifyCacheTestValue(keyTypeName string, value model_core.TopLevelMessage[[]byte, object.LocalReference]) (model_evaluation.ValueClass, error) {
+	message, err := uint32ValueUnmarshaler.Unmarshal(value.Message, value.OutgoingReferences.GetDegree())
+	if err != nil {
+		return model_evaluation.ValueClassUnknown, nil
+	}
+	uint32Value, ok := message.(wellknown.UInt32ValueView)
+	if !ok {
+		return model_evaluation.ValueClassUnknown, nil
+	}
+	if uint32Value.GetValue()&cacheTestFailureBit != 0 {
+		return model_evaluation.ValueClassFailure, nil
+	}
+	return model_evaluation.ValueClassSuccess, nil
+}
+
+// TestRecursiveComputerFailurePolicy checks that successes are
+// preferred over failures stored in the cache by other builds, and
+// that both directions are reported as flakes.
+func TestRecursiveComputerFailurePolicy(t *testing.T) {
+	ctx := context.Background()
+
+	// O is overridden. S is the result of an action, and A
+	// depends on it.
+	const keyO, keyS, keyA = 1, 2, 3
+	newFunctions := func(sourceValue uint32) map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool) {
+		return map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+			keyS: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				if _, ok := get(keyO); !ok {
+					return 0, false
+				}
+				return sourceValue, true
+			},
+			keyA: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				s, okS := get(keyS)
+				return s &^ cacheTestFailureBit, okS
+			},
+		}
+	}
+	overrides := map[uint32]uint32{keyO: 1}
+
+	// runBuilds performs a build that stores the first value of S
+	// in the cache. It then performs a build that computes the
+	// second value of S, while the first build's cache entries
+	// reappear right before writes are answered.
+	runBuilds := func(t *testing.T, first, second uint32) (*cacheTestHarness, uint32, uint64) {
+		h := newRestartTestHarness()
+		h.valueClassifier = classifyCacheTestValue
+		_, _, _, err := h.buildConcurrently(ctx, newFunctions(first), overrides, keyA)
+		require.NoError(t, err)
+		require.Empty(t, h.lastFlakes)
+		firstTags := h.storage.hideTags()
+		h.storage.interceptResultTag = func(keyHash [sha256.Size]byte, reference object.LocalReference, answer func(), done func(model_tag.ResultTagOutcome[object.LocalReference])) {
+			if existing, ok := firstTags[keyHash]; ok {
+				h.storage.restoreTag(keyHash, existing)
+			}
+			answer()
+		}
+		rootValue, _, restartedKeysCount, err := h.buildConcurrently(ctx, newFunctions(second), overrides, keyA)
+		require.NoError(t, err)
+		return h, rootValue, restartedKeysCount
+	}
+
+	t.Run("StoredFailureNewSuccess", func(t *testing.T) {
+		// The success replaces the failure in the cache.
+		h, rootValue, restartedKeysCount := runBuilds(t, cacheTestFailureBit|0x51, 0x52)
+		require.Equal(t, uint32(0x52), rootValue)
+		require.Zero(t, restartedKeysCount)
+		require.Empty(t, h.lastCacheConflicts)
+		require.Len(t, h.lastFlakes, 1)
+		require.True(t, h.lastFlakes[0].FailureThenSuccess)
+		require.Contains(t, h.storage.resultTagModes, model_tag.ResultTagModeReplacement)
+		require.True(t, h.storage.tagsReachObjectContaining(marshaledCacheTestValue(0x52)))
+		require.False(t, h.storage.tagsReachObjectContaining(marshaledCacheTestValue(cacheTestFailureBit|0x51)))
+	})
+
+	t.Run("StoredSuccessNewFailure", func(t *testing.T) {
+		// The build adopts the success stored in the cache,
+		// instead of its own failure.
+		h, rootValue, restartedKeysCount := runBuilds(t, 0x51, cacheTestFailureBit|0x52)
+		require.Equal(t, uint32(0x51), rootValue)
+		require.NotZero(t, restartedKeysCount)
+		require.Empty(t, h.lastCacheConflicts)
+		require.Len(t, h.lastFlakes, 1)
+		require.False(t, h.lastFlakes[0].FailureThenSuccess)
+		require.NotContains(t, h.storage.resultTagModes, model_tag.ResultTagModeReplacement)
+		require.False(t, h.storage.tagsReachObjectContaining(marshaledCacheTestValue(cacheTestFailureBit|0x52)))
+	})
+
+	t.Run("StoredFailureNewFailure", func(t *testing.T) {
+		// Different failures are treated like any other
+		// difference: the value stored first is adopted.
+		h, rootValue, _ := runBuilds(t, cacheTestFailureBit|0x51, cacheTestFailureBit|0x52)
+		require.Equal(t, uint32(0x51), rootValue)
+		require.Len(t, h.lastCacheConflicts, 1)
+		require.Empty(t, h.lastFlakes)
+	})
+
+	t.Run("StoredSuccessNewSuccess", func(t *testing.T) {
+		// Different successes are treated like any other
+		// difference: the value stored first is adopted.
+		h, rootValue, _ := runBuilds(t, 0x51, 0x52)
+		require.Equal(t, uint32(0x51), rootValue)
+		require.Len(t, h.lastCacheConflicts, 1)
+		require.Empty(t, h.lastFlakes)
+	})
 }
