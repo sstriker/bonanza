@@ -149,6 +149,20 @@ message Action {
   // may want to keep these stable, so that results of separate
   // evaluations can be compared.
   bonanza.model.chunking.Parameters chunking_parameters = 3;
+
+  // If set, evaluation functions that request the value of a key
+  // through a tolerant request are told that the key failed, instead
+  // of failing themselves, and errors that evaluation functions report
+  // about their input are tolerated. Failures of storage, of the
+  // scheduler and of the evaluator itself are never tolerated.
+  //
+  // Keys whose evaluation function was told that a key failed, and
+  // keys that depend on them, are not written to the cache, as their
+  // values do not merely depend on the values of their dependencies.
+  // This field therefore has no effect on cache tags, meaning that
+  // results of evaluations without failures are shared between
+  // actions with and without this field set.
+  bool keep_going = 4;
 }
 
 message Progress {

@@ -346,6 +346,11 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			e.clock,
 			e.cacheLookupResultIndirectionMaximumAge,
 			int(e.maximumHoistedDependenciesCount),
+			// keep_going is deliberately not part of
+			// actionTagKeyData. Keys whose values depend on
+			// it are tainted, and are not written to the
+			// cache.
+			actionMessage.Message.GetKeepGoing(),
 		)
 
 		// Create KeyState for keys for which overrides are present.
