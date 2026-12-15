@@ -797,7 +797,7 @@ func runFanOutBatch[TReference object.BasicReference, TMetadata model_core.Refer
 				return FanOutBatchResult[TReference]{Failure: NestedError[TReference, TMetadata]{KeyState: ks, Err: err}}, nil
 			}
 
-			waitingKeys := rc.GetWaitingKeys()
+			waitingKeys := rc.GetWaitingKeysReachableFrom(keyStates)
 			resumed := false
 			for _, ksWaiting := range waitingKeys {
 				if err, ok := failedKeys[ksWaiting.keyReference]; ok {

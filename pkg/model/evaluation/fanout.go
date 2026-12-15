@@ -157,6 +157,67 @@ func (rc *RecursiveComputer[TReference, TMetadata]) IsStalled() bool {
 	return rc.stalled
 }
 
+// isStalledOnLocked returns whether a key that has not been evaluated
+// cannot make progress, because it depends on keys that are waiting
+// to be evaluated by another builder. If the RecursiveComputer is
+// stalled, but the key does not depend on any waiting key, the key is
+// blocked on a cycle. The cycle is broken, after which the key may
+// make progress, or may have been evaluated.
+func (rc *RecursiveComputer[TReference, TMetadata]) isStalledOnLocked(ks *KeyState[TReference, TMetadata]) bool {
+	for rc.stalled && !ks.valueState.isEvaluated() {
+		if len(rc.getWaitingKeysReachableLocked([]*KeyState[TReference, TMetadata]{ks}, true)) > 0 {
+			return true
+		}
+		if !rc.breakCyclesLocked() {
+			panic("no cyclic blocked keys found")
+		}
+	}
+	return false
+}
+
+// getWaitingKeysReachableLocked returns the keys that are waiting to
+// be evaluated by another builder on which the provided keys depend,
+// directly or through keys that are blocked. If firstOnly is set, at
+// most one key is returned.
+func (rc *RecursiveComputer[TReference, TMetadata]) getWaitingKeysReachableLocked(keyStates []*KeyState[TReference, TMetadata], firstOnly bool) []*KeyState[TReference, TMetadata] {
+	var waitingKeys []*KeyState[TReference, TMetadata]
+	seen := map[*KeyState[TReference, TMetadata]]struct{}{}
+	stack := append([]*KeyState[TReference, TMetadata](nil), keyStates...)
+	for len(stack) > 0 {
+		ks := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if _, ok := seen[ks]; ok {
+			continue
+		}
+		seen[ks] = struct{}{}
+		if ks.valueState.isEvaluated() {
+			continue
+		}
+		if _, ok := ks.valueState.(*waitingValueState[TReference, TMetadata]); ok {
+			waitingKeys = append(waitingKeys, ks)
+			if firstOnly {
+				break
+			}
+			continue
+		}
+		if ks.blockedCount > 0 {
+			stack = append(stack, ks.blockedOn...)
+		}
+	}
+	return waitingKeys
+}
+
+// GetWaitingKeysReachableFrom returns the keys that are waiting to be
+// evaluated by another builder on which the provided keys depend,
+// directly or through keys that are blocked. Unlike GetWaitingKeys(),
+// its cost does not depend on the number of keys that are blocked or
+// waiting for the sake of other keys.
+func (rc *RecursiveComputer[TReference, TMetadata]) GetWaitingKeysReachableFrom(keyStates []*KeyState[TReference, TMetadata]) []*KeyState[TReference, TMetadata] {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	return rc.getWaitingKeysReachableLocked(keyStates, false)
+}
+
 // GetWaitingKeys returns the keys that are waiting to be evaluated by
 // another builder, in the order in which they started waiting.
 func (rc *RecursiveComputer[TReference, TMetadata]) GetWaitingKeys() []*KeyState[TReference, TMetadata] {

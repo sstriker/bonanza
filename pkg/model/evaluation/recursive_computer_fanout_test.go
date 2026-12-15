@@ -8,6 +8,7 @@ import (
 	model_evaluation "bonanza.build/pkg/model/evaluation"
 	"bonanza.build/pkg/storage/object"
 
+	"github.com/buildbarn/bb-storage/pkg/program"
 	"github.com/stretchr/testify/require"
 
 	"google.golang.org/grpc/codes"
@@ -126,6 +127,44 @@ func TestRecursiveComputerWaitingKeys(t *testing.T) {
 
 		b.recursiveComputer.FailWaitingKey(waitingKeys[0], status.Error(codes.Internal, "Child failed"))
 		require.ErrorContains(t, b.evaluate(ctx), "Child failed")
+	})
+
+	t.Run("CycleWhileWaiting", func(t *testing.T) {
+		// While H is waiting, a key that depends on a cycle,
+		// and not on H, is still reported as cyclic. Only the
+		// keys that depend on H report that evaluation is
+		// stalled, and only H is needed by the root.
+		const keyC1, keyC2 = 200, 201
+		functions := fanOutTestFunctions()
+		functions[keyC1] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			return get(keyC2)
+		}
+		functions[keyC2] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			return get(keyC1)
+		}
+		h := newCacheTestHarness(t)
+		h.frontier = fanOutTestFrontier
+		h.fanOutRouter = fanOutTestRouter{cacheTestKeyReference(fanOutTestH): true}
+		b := h.startBuild(t, functions, overrides, fanOutTestRoot)
+		require.Equal(t, model_evaluation.ErrStalled, b.evaluate(ctx))
+
+		rc := b.recursiveComputer
+		waitForEvaluation := func(ks *model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]) error {
+			return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+				b.queues.ProcessAllEvaluatableKeys(dependenciesGroup, rc)
+				return rc.WaitForEvaluation(ctx, ks)
+			})
+		}
+		ksC1, err := rc.GetOrCreateKeyState(cacheTestKey(keyC1))
+		require.NoError(t, err)
+		require.ErrorContains(t, waitForEvaluation(ksC1), "cyclic dependency detected")
+		require.Empty(t, rc.GetWaitingKeysReachableFrom([]*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{ksC1}))
+
+		ksRoot, err := rc.GetOrCreateKeyState(cacheTestKey(fanOutTestRoot))
+		require.NoError(t, err)
+		require.Equal(t, model_evaluation.ErrStalled, waitForEvaluation(ksRoot))
+		require.Equal(t, rc.GetWaitingKeys(), rc.GetWaitingKeysReachableFrom([]*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{ksRoot}))
+		require.Len(t, rc.GetWaitingKeys(), 1)
 	})
 
 	t.Run("NotDelegatedWithoutDeepEntries", func(t *testing.T) {
