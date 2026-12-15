@@ -8,6 +8,7 @@ go_library(
         "environment.go",
         "executor.go",
         "frontier.go",
+        "frontier_deep.go",
         "graphlet.go",
         "key_message_types.go",
         "leak_checking_computer.go",
@@ -36,6 +37,7 @@ go_library(
         "//pkg/proto/encoding/protorecord/list",
         "//pkg/proto/encoding/protorecord/messagetype",
         "//pkg/proto/model/core",
+        "//pkg/proto/model/core/btree",
         "//pkg/proto/model/core/spill",
         "//pkg/proto/model/evaluation",
         "//pkg/proto/model/evaluation/cache",
@@ -54,6 +56,7 @@ go_library(
         "@com_github_buildbarn_bb_storage//pkg/program",
         "@com_github_buildbarn_bb_storage//pkg/proto/configuration/eviction",
         "@com_github_buildbarn_bb_storage//pkg/util",
+        "@com_github_prometheus_client_golang//prometheus",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
         "@org_golang_x_sync//errgroup",
@@ -63,6 +66,7 @@ go_library(
 go_test(
     name = "evaluation_test",
     srcs = [
+        "export_test.go",
         "graphlet_test.go",
         "key_message_types_test.go",
         "message_description_test.go",
