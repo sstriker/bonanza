@@ -2442,6 +2442,8 @@ func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			outcome = "missing_dependency"
 		} else if err != nil {
 			outcome = "failed"
+		} else if e.tainted {
+			outcome = "ok_tainted"
 		}
 		countComputation(key.Message.GetType().String(), outcome, time.Since(computeStart))
 	}
