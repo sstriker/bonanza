@@ -349,6 +349,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	maximumRestartedKeysRatio float64,
 ) *RecursiveComputer[TReference, TMetadata] {
 	registerRecursiveComputerPrometheusMetrics()
+	registerStatisticsMetrics()
 	rc := &RecursiveComputer[TReference, TMetadata]{
 		base:                      base,
 		evaluationQueuePicker:     evaluationQueuePicker,
@@ -1412,6 +1413,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 			cacheLookupQueue: rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
 		}
 		rc.keys[keyReference] = ks
+		countKeyCreated(keyTypeName)
 		rc.enqueueForEvaluation(ks)
 	} else if ks.keyMessageFetcher == nil {
 		// Key for which an override was created, but the key
@@ -2744,6 +2746,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesCompu
 type keyStateList[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	head  KeyState[TReference, TMetadata]
 	count uint64
+	// PROTOTYPE: the highest value count has had.
+	peakCount uint64
 }
 
 func (ksl *keyStateList[TReference, TMetadata]) init() {
@@ -2772,6 +2776,7 @@ func (ksl *keyStateList[TReference, TMetadata]) pushLast(ks *KeyState[TReference
 	ks.nextKey.previousKey = ks
 	ks.list = ksl
 	ksl.count++
+	ksl.peakCount = max(ksl.peakCount, ksl.count)
 }
 
 func (ksl *keyStateList[TReference, TMetadata]) remove(ks *KeyState[TReference, TMetadata]) {
