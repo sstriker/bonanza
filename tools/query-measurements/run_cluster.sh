@@ -5,6 +5,9 @@ set -eu
 D=$(cd "$(dirname "$0")" && pwd)
 B=$1; Q=${QM_DIR:-/home/user/qm}; SH=$Q/selfhost
 mkdir -p $SH
+# Without the mitmproxy virtualenv (generated workspaces of step 7 fetch nothing from github.com), the
+# fetcher uses the sandbox's proxy directly.
+if [ ! -x $Q/venv/bin/mitmdump ]; then export RUNFILES_DIR=$B/demo.runfiles; exec $B/demo; fi
 if ! pgrep -f "mitmdump.*41400" >/dev/null; then
   (cd $SH && nohup $Q/venv/bin/mitmdump -q --listen-host 127.0.0.1 --listen-port 41400 --mode upstream:$HTTPS_PROXY \
     --set ssl_verify_upstream_trusted_ca=/root/.ccr/ca-bundle.crt --set confdir=$SH/mitmconf \

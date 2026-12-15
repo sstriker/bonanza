@@ -741,6 +741,9 @@ func (c *baseComputer[TReference, TMetadata]) queryDeps(ctx context.Context, e P
 	for ; len(frontier) > 0 && (maximumDepth == nil || depth < *maximumDepth); depth++ {
 		dependencies, err := c.getQueryDirectDependencies(ctx, e, analysisReaders, frontier, includeImplicitDeps)
 		if err != nil {
+			if errors.Is(err, evaluation.ErrMissingDependency) { // MEASUREMENT ONLY.
+				log.Printf("MEASUREMENT ONLY: deps search restarts: %d labels, level %d", len(seen), depth)
+			}
 			return nil, err
 		}
 		var newFrontier []label.CanonicalLabel
