@@ -1239,7 +1239,21 @@ func (rc *RecursiveComputer[TReference, TMetadata]) checkLostResultTag(w *tagWri
 		return
 	}
 	if !sameKind {
-		rc.confirmResultTag(w.unsettled)
+		if w.replacing {
+			// The cache entry was replaced by one of a
+			// different kind once more. Don't keep
+			// replacing it.
+			rc.confirmResultTag(w.unsettled)
+			return
+		}
+		// The cache contains an entry of a different kind
+		// (e.g., a list of dependencies) for which the last
+		// value written is kept. It can only be replaced by
+		// writing a replacement.
+		w.replacing = true
+		if err := rc.writeTag(w); err != nil {
+			rc.abort(util.StatusWrap(err, "Failed to write cached evaluation result"))
+		}
 		return
 	}
 
