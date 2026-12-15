@@ -45,3 +45,13 @@ func CacheControlFromContext(ctx context.Context) *CacheControl {
 type StorageStateChecker interface {
 	CheckStorageState(ctx context.Context) error
 }
+
+// CacheInvalidator is implemented by resolvers that cache results, and
+// need to be told when a tag is written by the same process, so that
+// they don't serve the value that it replaced.
+type CacheInvalidator[TNamespace any] interface {
+	// ForgetTag removes a tag from the cache. Results of
+	// resolutions of the tag that were started before the call are
+	// not stored in the cache.
+	ForgetTag(namespace TNamespace, key Key)
+}

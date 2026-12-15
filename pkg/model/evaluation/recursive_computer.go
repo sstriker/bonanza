@@ -1190,7 +1190,21 @@ func (w *tagWrite[TReference, TMetadata]) ReceiveResultTagOutcome(outcome model_
 			// Graphlets are written after the key is
 			// settled, so there is nothing to confirm.
 			if w.graphletPhase {
-				rc.releasePendingGraphlet()
+				if keptOwnReference && w.graphletHitIndexUpdate != nil {
+					// The cache kept the graphlet
+					// that was written. Add it to
+					// the index of graphlet hits
+					// before announcing that the
+					// graphlet is written, so that
+					// the update is flushed along
+					// with the other tags.
+					go func() {
+						rc.updateGraphletHitIndex(w)
+						rc.releasePendingGraphlet()
+					}()
+				} else {
+					rc.releasePendingGraphlet()
+				}
 			} else {
 				rc.confirmResultTag(us)
 			}
@@ -1882,6 +1896,10 @@ type tagWrite[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// written once the key is settled, meaning that the cache
 	// confirmed that it kept the value of the key.
 	graphletPhase bool
+	// If set, the tag contains the graphlet hit of the key, which
+	// is added to the index of graphlet hits in the initial lookup
+	// result once the cache confirms that it kept it.
+	graphletHitIndexUpdate *graphletHitIndexUpdate[TReference, TMetadata]
 }
 
 // writeTags writes the tags of a key that were collected while
@@ -4058,6 +4076,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 	// indirection does not continue to grow over time.
 	graphletInitialDependencies, valueInitialDependencies := graphletVariableDependencies, valueVariableDependencies
 	containsIndirectionSince := model_core.NewSimplePatchedMessage[TMetadata](protorecord.Built[wellknown.TimestampView]{})
+	var containsIndirectionSinceTime time.Time
 	rootNeedsUpdate := true
 	var graphletHits []graphletHit[TReference]
 	if found {
@@ -4090,6 +4109,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 					return badReference, err
 				}
 				containsIndirectionSince = model_core.Patch(rc.objectManager, model_core.Nested(initial, since))
+				containsIndirectionSinceTime = sinceTime
 				rootNeedsUpdate = graphletChanged || valueChanged
 				if !graphletChanged {
 					// Existing index entries were stored
@@ -4141,9 +4161,34 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 	// index of graphlet hits. This allows subsequent lookups
 	// yielding the same dependencies hash to skip resolving the
 	// tag of the hit.
+	//
+	// If the tag leading to the graphlet is only written once the
+	// cache confirms that it kept the value of the key, the entry
+	// is only added once the cache confirms that it kept the
+	// graphlet as well. Adding it now would let lookups follow the
+	// index to a graphlet containing a value that may lose.
 	graphletHitsChanged := false
+	var deferredIndexUpdate *graphletHitIndexUpdate[TReference, TMetadata]
 	if len(graphletInitialDependencies) == len(graphletVariableDependencies) {
+		u := &graphletHitIndexUpdate[TReference, TMetadata]{
+			keyState:                    ks,
+			rootTagKeyHash:              rootTagKeyHash,
+			rootLookupResultFound:       found,
+			rootLookupResultReference:   rootLookupResultReference.Value,
+			graphletInitialDependencies: graphletInitialDependencies,
+			valueInitialDependencies:    valueInitialDependencies,
+			graphletHits:                graphletHits,
+		}
+		if rc.attachGraphletHitIndexUpdate(ctx, ks, u) {
+			deferredIndexUpdate = u
+		}
+	}
+	if len(graphletInitialDependencies) == len(graphletVariableDependencies) && deferredIndexUpdate == nil {
 		rc.lock.RLock()
+		if !ks.isUploadingLocked(ctx) {
+			rc.lock.RUnlock()
+			return badReference, status.Error(codes.Canceled, "Key was invalidated")
+		}
 		dependenciesHash := computeDependenciesHash(graphletVariableDependencies)
 		rc.lock.RUnlock()
 		hitTagKeyHash, err := rc.getCacheLookupTagKeyHash(ks, (&model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookupBuilder{}).SetScope(model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookup_GRAPHLET).SetDependenciesHash(dependenciesHash[:]))
@@ -4157,7 +4202,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 	}
 
 	if (graphletContainsIndirection || valueContainsIndirection) && !containsIndirectionSince.Message.IsSet() {
-		containsIndirectionSince = model_core.NewSimplePatchedMessage[TMetadata](wellknown.NewTimestampBuilderFromTime(rc.clock.Now()).Build())
+		containsIndirectionSinceTime = rc.clock.Now()
+		containsIndirectionSince = model_core.NewSimplePatchedMessage[TMetadata](wellknown.NewTimestampBuilderFromTime(containsIndirectionSinceTime).Build())
 		rootNeedsUpdate = true
 	}
 
@@ -4172,14 +4218,29 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 		// start, as that would discard its changes for the
 		// sake of an optimization. Losing the entry merely
 		// causes lookups of the hit to resolve its tag.
-		currentRootLookupResultReference, err := model_tag.ResolveDecodableTag(ctx, rc.tagStore, rootTagKeyHash)
+		// The tag is resolved against storage, as a tag
+		// resolver that caches results may hold an outdated
+		// value.
+		currentRootLookupResultReference, err := model_tag.ResolveDecodableTag(
+			tag.NewContextWithCacheControl(ctx, &tag.CacheControl{Bypass: true, NoStore: true}),
+			rc.tagStore,
+			rootTagKeyHash,
+		)
 		if err != nil && status.Code(err) != codes.NotFound {
 			return badReference, err
 		}
 		rootNeedsUpdate = err == nil && currentRootLookupResultReference.Value.GetLocalReference() == rootLookupResultReference.Value.GetLocalReference()
 	}
+	if deferredIndexUpdate != nil {
+		// Once the graphlet is confirmed, the index of
+		// graphlet hits is written along with the sets of
+		// dependencies and the indirection timestamp that are
+		// stored now.
+		deferredIndexUpdate.containsIndirectionSince = containsIndirectionSinceTime
+		deferredIndexUpdate.containsIndirectionSinceSet = containsIndirectionSince.Message.IsSet()
+	}
 	if rootNeedsUpdate {
-		if err := rc.storeInitialLookupResult(
+		writtenRootLookupResultReference, err := rc.storeInitialLookupResult(
 			ctx,
 			ks,
 			rootTagKeyHash,
@@ -4187,8 +4248,13 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 			valueInitialDependencies,
 			containsIndirectionSince,
 			graphletHits,
-		); err != nil {
+		)
+		if err != nil {
 			return badReference, err
+		}
+		if deferredIndexUpdate != nil {
+			deferredIndexUpdate.rootLookupResultWritten = true
+			deferredIndexUpdate.writtenRootLookupResultReference = writtenRootLookupResultReference
 		}
 	}
 	return hitGraphletLookupResultReference, nil
@@ -4354,15 +4420,16 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeInitialLookupResult(
 	valueVariableDependencies []*KeyState[TReference, TMetadata],
 	containsIndirectionSince model_core.PatchedMessage[protorecord.Built[wellknown.TimestampView], TMetadata],
 	graphletHits []graphletHit[TReference],
-) error {
+) (TReference, error) {
+	var badReference TReference
 	graphletVariableDependencyKeys, err := rc.getKeysForSortedList(ctx, graphletVariableDependencies)
 	if err != nil {
-		return err
+		return badReference, err
 	}
 	valueVariableDependencyKeys, err := rc.getKeysForSortedList(ctx, valueVariableDependencies)
 	if err != nil {
 		graphletVariableDependencyKeys.Discard()
-		return err
+		return badReference, err
 	}
 	// The index of graphlet hits refers to objects that already
 	// exist in storage. By adding these as outgoing references,
@@ -4398,10 +4465,10 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeInitialLookupResult(
 		),
 	)
 	if err != nil {
-		return err
+		return badReference, err
 	}
 
-	_, err = rc.storeLookupResult(
+	return rc.storeLookupResult(
 		ctx,
 		ks,
 		tagKeyHash,
@@ -4418,7 +4485,6 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeInitialLookupResult(
 		/* graphletPhase = */
 		false,
 	)
-	return err
 }
 
 // storeMissingDependenciesLookupResult stores a LookupResult message

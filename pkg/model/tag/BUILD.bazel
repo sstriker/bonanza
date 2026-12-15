@@ -8,6 +8,7 @@ go_library(
         "bound_store.go",
         "bound_updater.go",
         "decodable_key_hash.go",
+        "forgetting_bound_updater.go",
         "mutable_proto_store.go",
         "object_importing_bound_resolver.go",
         "storage_backed_bound_resolver.go",
@@ -36,6 +37,7 @@ go_library(
 go_test(
     name = "tag_test",
     srcs = [
+        "forgetting_bound_updater_test.go",
         "mocks_clock_test.go",
         "mocks_encoding_test.go",
         "mocks_model_tag_test.go",
