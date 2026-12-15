@@ -26,6 +26,17 @@ message ActionTagKeyData {
   // of the objects that are written to the cache, actions using
   // different chunking parameters should not share cache entries.
   bonanza.model.chunking.Parameters chunking_parameters = 3;
+
+  // Field 4 is not used, so that it remains available for the maximum
+  // number of hoisted dependencies of #92.
+
+  // PROTOTYPE: SHA-256 hash of the key types that are never nested
+  // into graphlets (the global frontier set). As this affects the
+  // shape of graphlets that are written to the cache, actions using
+  // different sets should not share cache entries. Empty if no such
+  // set is used, in which case tag keys are identical to those of
+  // builders without a frontier.
+  bytes never_nested_key_types_hash = 5;
 }
 
 message DependenciesHashRecord {

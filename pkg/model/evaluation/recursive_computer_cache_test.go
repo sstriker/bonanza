@@ -268,7 +268,7 @@ type cacheTestComputer struct {
 func (*cacheTestComputer) getValue(e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata], key uint32) (uint32, bool) {
 	value := e.GetValue(
 		model_core.NewSimplePatchedMessage[model_core.ReferenceMetadata](newTestKey(
-			&wrapperspb.UInt32Value{Value: key},
+			cacheTestKeyMessage(key),
 		)),
 		uint32ValueUnmarshaler,
 	)
@@ -292,7 +292,21 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 		), nil
 	}
 
-	n := decodeTestKey(key).(*wrapperspb.UInt32Value).Value
+	var n uint32
+	switch k := decodeTestKey(key).(type) {
+	case *wrapperspb.UInt32Value:
+		n = k.Value
+	case *wrapperspb.Int64Value:
+		n = uint32(k.Value)
+	case *wrapperspb.UInt64Value:
+		n = uint32(k.Value)
+	case *wrapperspb.Int32Value:
+		n = uint32(k.Value)
+	case *wrapperspb.DoubleValue:
+		n = uint32(k.Value)
+	default:
+		panic("unexpected key type")
+	}
 	c.lock.Lock()
 	c.evaluations[n]++
 	c.lock.Unlock()
@@ -353,6 +367,11 @@ type cacheTestHarness struct {
 	// If set, called by build() after the RecursiveComputer is
 	// created, before keys are evaluated.
 	started func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
+	// The frontier to use during the next build, if any.
+	frontier *model_evaluation.Frontier
+	// If set, called by build() after evaluation completes and
+	// before results are uploaded.
+	inspect func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
 }
 
 const cacheTestIndirectionMaximumAge = time.Hour
@@ -412,11 +431,46 @@ func newCacheTestHarnessWithEncoders(cacheDeterministicEncoder model_encoding.De
 	}
 }
 
+// Key numbers from these bases upward are encoded as other message
+// types than google.protobuf.UInt32Value. This permits tests to declare
+// keys as being part of tiers of a frontier, which is done by key type.
+const (
+	// google.protobuf.Int64Value.
+	cacheTestFrontierKeyBase = 1 << 24
+	// google.protobuf.UInt64Value.
+	cacheTestDeepFrontierKeyBase = 2 << 24
+	// google.protobuf.Int32Value.
+	cacheTestTopKeyBase = 3 << 24
+	// google.protobuf.DoubleValue.
+	cacheTestSourceKeyBase = 4 << 24
+)
+
+// cacheTestFrontier is a frontier consisting of a single tier.
+var cacheTestFrontier = model_evaluation.NewFrontier([]model_evaluation.FrontierTier{{
+	Name:     "test",
+	KeyTypes: []string{"google.protobuf.Int64Value"},
+}})
+
+func cacheTestKeyMessage(n uint32) proto.Message {
+	switch {
+	case n >= cacheTestSourceKeyBase:
+		return &wrapperspb.DoubleValue{Value: float64(n)}
+	case n >= cacheTestTopKeyBase:
+		return &wrapperspb.Int32Value{Value: int32(n)}
+	case n >= cacheTestDeepFrontierKeyBase:
+		return &wrapperspb.UInt64Value{Value: uint64(n)}
+	case n >= cacheTestFrontierKeyBase:
+		return &wrapperspb.Int64Value{Value: int64(n)}
+	default:
+		return &wrapperspb.UInt32Value{Value: n}
+	}
+}
+
 func cacheTestKey(n uint32) model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference] {
 	return util.Must(
 		marshalTestTopLevelAny(
 			model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
-				&wrapperspb.UInt32Value{Value: n},
+				cacheTestKeyMessage(n),
 			),
 		),
 	)
@@ -470,6 +524,7 @@ func (h *cacheTestHarness) build(
 		h.resultTagMode,
 		h.maximumRestartedKeysRatio,
 	)
+	recursiveComputer.SetFrontier(h.frontier)
 
 	for key, value := range overrides {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))
@@ -494,6 +549,9 @@ func (h *cacheTestHarness) build(
 		queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
 		return recursiveComputer.WaitForEvaluation(ctx, probeKeyState)
 	}))
+	if h.inspect != nil {
+		h.inspect(recursiveComputer)
+	}
 
 	// Upload all results into the cache.
 	recursiveComputer.GracefullyStopUploading()

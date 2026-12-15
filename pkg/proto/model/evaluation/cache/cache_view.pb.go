@@ -119,6 +119,15 @@ func (ActionTagKeyDataView) validate(r protorecord.Region, maximumDepth, linkTab
 			if err := protorecord.ValidateMessageField[chunking.ParametersView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.evaluation.cache.ActionTagKeyData", "chunking_parameters", err)
 			}
+		case 5:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return nil
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.cache.ActionTagKeyData", "never_nested_key_types_hash", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -146,6 +155,12 @@ func (v ActionTagKeyDataView) GetChunkingParameters() chunking.ParametersView {
 	return chunking.ParametersView{Message: protorecord.GetRecordMessage(v.Message, 3)}
 }
 
+// GetNeverNestedKeyTypesHash returns the value of field never_nested_key_types_hash.
+func (v ActionTagKeyDataView) GetNeverNestedKeyTypesHash() []byte {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 5)
+	return payload
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ActionTagKeyDataView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -162,7 +177,7 @@ func (v ActionTagKeyDataView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ActionTagKeyDataView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x14, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x5c, 0x14, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return tag.CommonKeyDataView{Message: element}.HasUnknownFields()

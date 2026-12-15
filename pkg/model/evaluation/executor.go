@@ -269,10 +269,17 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			SetSignaturePublicKey(crypto.MarshalPKIXEd25519PublicKey(cacheTagSignaturePublicKey)).
 			SetReferenceFormat(referenceFormat.ToProto()).
 			SetObjectEncoders(protorecord.NewEmbedded(action.Encoders, func(int) *int { panic("binary encoder configurations cannot contain links") }))
+		// PROTOTYPE: the frontier set shapes every graphlet that is
+		// written, so it is part of the tag keys.
+		var frontier *Frontier
+		if frontierProvider, ok := e.computerFactory.(FrontierProvider); ok {
+			frontier = frontierProvider.GetFrontier()
+		}
 		actionTagKeyData := (&model_evaluation_cache_pb.ActionTagKeyDataBuilder{}).
 			SetCommonTagKeyData(commonTagKeyData.Build()).
 			SetKeyReferencesWithOverridesHash(keyReferencesWithOverridesHasher.Sum(nil)).
-			SetChunkingParameters(protorecord.NewEmbedded(actionMessage.Message.GetChunkingParameters(), func(int) *int { panic("action tag key data cannot contain references") }))
+			SetChunkingParameters(protorecord.NewEmbedded(actionMessage.Message.GetChunkingParameters(), func(int) *int { panic("action tag key data cannot contain references") })).
+			SetNeverNestedKeyTypesHash(frontier.GetNeverNestedKeyTypesHash())
 		actionTagKeyReference, err := object.NewLocalReferenceFromData(referenceFormat, object.OutgoingReferencesList[object.LocalReference]{}, util.Must(protorecord.Marshal(actionTagKeyData.Build())))
 		if err != nil {
 			setFailure(status.Convert(err))
@@ -356,6 +363,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 		if e.valueClassifier != nil {
 			recursiveComputer.SetValueClassifier(e.valueClassifier)
 		}
+		recursiveComputer.SetFrontier(frontier)
 
 		// Create KeyState for keys for which overrides are present.
 		var errIterRegisterOverrides error

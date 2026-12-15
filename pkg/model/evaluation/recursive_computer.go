@@ -113,6 +113,8 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// The mode in which tags containing the graphlets and values of
 	// keys are written to the cache.
 	cacheResultTagMode model_tag.ResultTagMode
+	// PROTOTYPE: the global frontier set, if any (frontier.go).
+	frontier *Frontier
 
 	// The maximum number of keys that may be invalidated due to
 	// cache entries of other builds being preferred, as a ratio of
@@ -1286,9 +1288,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 			keyReference:      keyReference,
 			keyMessageFetcher: keyMessageFetcher,
 			isLookup:          rc.base.IsLookup(keyTypeName),
-			valueState:        initialValueState[TReference, TMetadata]{},
-			evaluationQueue:   rc.evaluationQueuePicker.PickQueue(keyTypeName, false),
-			cacheLookupQueue:  rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
+			frontierKeyState: frontierKeyState{
+				tier: rc.frontier.getTier(keyTypeName),
+			},
+			valueState:       initialValueState[TReference, TMetadata]{},
+			evaluationQueue:  rc.evaluationQueuePicker.PickQueue(keyTypeName, false),
+			cacheLookupQueue: rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
 		}
 		rc.keys[keyReference] = ks
 		rc.enqueueForEvaluation(ks)
@@ -1366,6 +1371,9 @@ func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReferenc
 		ks := &KeyState[TReference, TMetadata]{
 			keyReference: keyReference,
 			isLookup:     true,
+			frontierKeyState: frontierKeyState{
+				tier: -1,
+			},
 			valueState: &overriddenValueState[TReference, TMetadata]{
 				variableDependencyValueState: variableDependencyValueState[TReference, TMetadata]{
 					dependenciesHashRecordReference: dependenciesHashRecordReference,
@@ -2334,11 +2342,16 @@ func (g *variableDependenciesGatherer[TReference, TMetadata]) gatherDependencies
 				g.hoistedVariableDependencies[ksDep] = struct{}{}
 			}
 		} else if cmp > 0 {
-			if ksDep.isLookup {
+			if ksDep.isLookup || ksDep.isNeverNested() {
 				// Keys that only have acyclic dependencies
 				// and only look up data within their parents
 				// are better hoisted, as they mostly just
 				// cause churn.
+				//
+				// PROTOTYPE: keys that are part of the
+				// frontier are never nested, so that their
+				// parents depend on them only through their
+				// key and value.
 				if g.hoistedVariableDependencies != nil {
 					g.hoistedVariableDependencies[ksDep] = struct{}{}
 				}
@@ -2483,6 +2496,8 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// before any code that reads it can obtain the KeyState.
 	keyMessageFetcher messageFetcher[TReference, TMetadata]
 	isLookup          bool
+	// PROTOTYPE: properties of the key that pertain to the frontier.
+	frontierKeyState
 
 	// Pointers to siblings in the keyStateList, and the list
 	// itself.
