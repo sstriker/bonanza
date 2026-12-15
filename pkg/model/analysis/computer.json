@@ -547,6 +547,7 @@
             "PackageTargets",
             "PackagesAtAndBelow",
             "QueryExpansion",
+            "QueryReverseDependencies",
             "StarlarkValueEncoders",
             "TestSuiteTests"
          ]
@@ -562,6 +563,17 @@
             "QueryExpansion",
             "QueryTargets",
             "RootModule"
+         ]
+      },
+      "QueryReverseDependencies": {
+         "dependsOn": [
+            "AnalysisEncoders",
+            "CompiledBzlFileGlobal",
+            "FileAccessParameters",
+            "FileCreationParameters",
+            "PackageDependencies",
+            "QueryExpansion",
+            "StarlarkValueEncoders"
          ]
       },
       "QueryTargets": {

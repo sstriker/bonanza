@@ -16157,6 +16157,357 @@ func (b *QueryTargetBuilder) Build() protorecord.Built[QueryTargetView] {
 	return protorecord.BuildPayload[QueryTargetView](b)
 }
 
+// QueryReverseDependenciesBuilder constructs message bonanza.model.analysis.QueryReverseDependencies.
+type QueryReverseDependenciesBuilder struct {
+}
+
+var _ protorecord.PayloadBuilder = (*QueryReverseDependenciesBuilder)(nil)
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *QueryReverseDependenciesBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *QueryReverseDependenciesBuilder) AppendTo(dst []byte) []byte {
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *QueryReverseDependenciesBuilder) Build() protorecord.Built[QueryReverseDependenciesView] {
+	if b == nil {
+		return protorecord.Built[QueryReverseDependenciesView]{}
+	}
+	return protorecord.BuildPayload[QueryReverseDependenciesView](b)
+}
+
+// QueryReverseDependencies_KeyBuilder constructs message bonanza.model.analysis.QueryReverseDependencies.Key.
+type QueryReverseDependencies_KeyBuilder struct {
+	f1    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*QueryReverseDependencies_KeyBuilder)(nil)
+
+// SetUniverse sets field universe.
+func (b *QueryReverseDependencies_KeyBuilder) SetUniverse(value string) *QueryReverseDependencies_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetIncludeImplicitDeps sets field include_implicit_deps.
+func (b *QueryReverseDependencies_KeyBuilder) SetIncludeImplicitDeps(value bool) *QueryReverseDependencies_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x8
+	} else {
+		b.state &^= 0x8
+	}
+	return b
+}
+
+// GetUniverse returns the value of field universe.
+func (b *QueryReverseDependencies_KeyBuilder) GetUniverse() string {
+	return b.f1
+}
+
+// GetIncludeImplicitDeps returns the value of field include_implicit_deps.
+func (b *QueryReverseDependencies_KeyBuilder) GetIncludeImplicitDeps() bool {
+	return (b.state&0x8 != 0)
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *QueryReverseDependencies_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if b.state&0x8 != 0 {
+		mask |= 0x8
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x8 != 0)))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *QueryReverseDependencies_KeyBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if b.state&0x8 != 0 {
+		mask |= 0x8
+		sizes[n] = protorecord.SizeBool((b.state&0x8 != 0))
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x8 != 0))
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *QueryReverseDependencies_KeyBuilder) Build() protorecord.Built[QueryReverseDependencies_KeyView] {
+	if b == nil {
+		return protorecord.Built[QueryReverseDependencies_KeyView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[QueryReverseDependencies_KeyView](b)
+}
+
+// QueryReverseDependencies_ValueBuilder constructs message bonanza.model.analysis.QueryReverseDependencies.Value.
+type QueryReverseDependencies_ValueBuilder struct {
+	f1    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[ReverseDependenciesView, ReverseDependenciesListSummaryView]]]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*QueryReverseDependencies_ValueBuilder)(nil)
+
+// SetTargets sets repeated field targets. Providing an
+// unset value clears the field.
+func (b *QueryReverseDependencies_ValueBuilder) SetTargets(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[ReverseDependenciesView, ReverseDependenciesListSummaryView]]]) *QueryReverseDependencies_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *QueryReverseDependencies_ValueBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		elementsSize, _ := b.f1.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f1.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *QueryReverseDependencies_ValueBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		size, layout := b.f1.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *QueryReverseDependencies_ValueBuilder) Build() protorecord.Built[QueryReverseDependencies_ValueView] {
+	if b == nil {
+		return protorecord.Built[QueryReverseDependencies_ValueView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[QueryReverseDependencies_ValueView](b)
+}
+
+// ReverseDependenciesBuilder constructs message bonanza.model.analysis.ReverseDependencies.
+type ReverseDependenciesBuilder struct {
+	f1    string
+	f2    protorecord.Built[protorecord.RepeatedString]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*ReverseDependenciesBuilder)(nil)
+
+// SetLabel sets field label.
+func (b *ReverseDependenciesBuilder) SetLabel(value string) *ReverseDependenciesBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetReverseDependencies sets repeated field reverse_dependencies. Providing an
+// unset value clears the field.
+func (b *ReverseDependenciesBuilder) SetReverseDependencies(value protorecord.Built[protorecord.RepeatedString]) *ReverseDependenciesBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// GetLabel returns the value of field label.
+func (b *ReverseDependenciesBuilder) GetLabel() string {
+	return b.f1
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *ReverseDependenciesBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		elementsSize, _ := b.f2.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f2.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *ReverseDependenciesBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		size, layout := b.f2.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *ReverseDependenciesBuilder) Build() protorecord.Built[ReverseDependenciesView] {
+	if b == nil {
+		return protorecord.Built[ReverseDependenciesView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[ReverseDependenciesView](b)
+}
+
+// ReverseDependenciesListSummaryBuilder constructs message bonanza.model.analysis.ReverseDependenciesListSummary.
+type ReverseDependenciesListSummaryBuilder struct {
+	f1    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*ReverseDependenciesListSummaryBuilder)(nil)
+
+// SetFirstLabel sets field first_label.
+func (b *ReverseDependenciesListSummaryBuilder) SetFirstLabel(value string) *ReverseDependenciesListSummaryBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// GetFirstLabel returns the value of field first_label.
+func (b *ReverseDependenciesListSummaryBuilder) GetFirstLabel() string {
+	return b.f1
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *ReverseDependenciesListSummaryBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *ReverseDependenciesListSummaryBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *ReverseDependenciesListSummaryBuilder) Build() protorecord.Built[ReverseDependenciesListSummaryView] {
+	if b == nil {
+		return protorecord.Built[ReverseDependenciesListSummaryView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[ReverseDependenciesListSummaryView](b)
+}
+
 // QueryTargetsBuilder constructs message bonanza.model.analysis.QueryTargets.
 type QueryTargetsBuilder struct {
 }
@@ -23907,6 +24258,12 @@ type QueryTargetListBuilder = btree.NodeBuilder[QueryTargetView, wellknown.Empty
 
 // QueryTargetList_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.QueryTarget,google.protobuf.Empty>.Parent.
 type QueryTargetList_ParentBuilder = btree.Node_ParentBuilder[QueryTargetView, wellknown.EmptyView]
+
+// ReverseDependenciesListBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.ReverseDependencies,bonanza.model.analysis.ReverseDependenciesListSummary>.
+type ReverseDependenciesListBuilder = btree.NodeBuilder[ReverseDependenciesView, ReverseDependenciesListSummaryView]
+
+// ReverseDependenciesList_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.ReverseDependencies,bonanza.model.analysis.ReverseDependenciesListSummary>.Parent.
+type ReverseDependenciesList_ParentBuilder = btree.Node_ParentBuilder[ReverseDependenciesView, ReverseDependenciesListSummaryView]
 
 // RegisteredToolchainNodeBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.RegisteredToolchain,google.protobuf.Empty>.
 type RegisteredToolchainNodeBuilder = btree.NodeBuilder[RegisteredToolchainView, wellknown.EmptyView]

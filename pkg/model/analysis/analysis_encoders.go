@@ -41,6 +41,7 @@ type Readers[TReference any] struct {
 	PackageValueTarget                     model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.TargetListView]]
 	RegisteredToolchain                    model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.RegisteredToolchainNodeView]]
 	RegisteredToolchainsValueToolchainType model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.RegisteredToolchains_Value_ToolchainTypeNodeView]]
+	ReverseDependencies                    model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.ReverseDependenciesListView]]
 	TargetActionDefinition                 model_parser.MessageObjectReader[TReference, model_analysis_pb.TargetActionDefinitionView]
 	TargetDependencies                     model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.TargetDependenciesListView]]
 	TargetLabel                            model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.TargetLabelListView]]
@@ -170,6 +171,13 @@ func (c *baseComputer[TReference, TMetadata]) ComputeAnalysisEncodersObject(valu
 				model_parser.NewChainedObjectParser(
 					encodedObjectParser,
 					model_parser.NewProtoObjectParser[TReference, list_pb.ListView[model_analysis_pb.RegisteredToolchains_Value_ToolchainTypeNodeView]](),
+				),
+			),
+			ReverseDependencies: model_parser.LookupParsedObjectReader(
+				c.parsedObjectPoolIngester,
+				model_parser.NewChainedObjectParser(
+					encodedObjectParser,
+					model_parser.NewProtoObjectParser[TReference, list_pb.ListView[model_analysis_pb.ReverseDependenciesListView]](),
 				),
 			),
 			TargetActionDefinition: model_parser.LookupParsedObjectReader(

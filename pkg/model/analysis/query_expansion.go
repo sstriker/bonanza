@@ -767,36 +767,61 @@ func (c *baseComputer[TReference, TMetadata]) queryDeps(ctx context.Context, e P
 // search depth. Targets that are not in the closure of the universe are
 // not yielded. This implements rdeps(), and allpaths() when the
 // universe consists of the start targets.
-func (c *baseComputer[TReference, TMetadata]) queryReverseDeps(ctx context.Context, e PackageDependenciesValueGetter[TReference], analysisReaders *Readers[TReference], universe, targets []label.CanonicalLabel, maximumDepth *uint32, includeImplicitDeps bool) (labelSet, error) {
-	// The search visits every target in the universe once,
-	// meaning that the reverse dependencies can be collected while
-	// searching.
-	reverseDependencies := map[label.CanonicalLabel][]label.CanonicalLabel{}
-	universeSet, err := c.queryDeps(ctx, e, analysisReaders, universe, nil, includeImplicitDeps, func(l label.CanonicalLabel, dependencies []label.CanonicalLabel) {
-		for _, dependency := range dependencies {
-			reverseDependencies[dependency] = append(reverseDependencies[dependency], l)
-		}
-	})
+//
+// The reverse dependencies are obtained from the value of
+// QueryReverseDependencies of the universe, so that only the entries
+// of the targets that are visited need to be read, and expressions
+// with the same universe share the search of the universe.
+func (c *baseComputer[TReference, TMetadata]) queryReverseDeps(ctx context.Context, e QueryExpansionEnvironment[TReference, TMetadata], analysisReaders *Readers[TReference], query label.Query[label.CanonicalTargetPattern], universe, targets int, maximumDepth *uint32, includeImplicitDeps bool) (labelSet, error) {
+	reverseDependencies := e.GetQueryReverseDependenciesValue(newQueryReverseDependenciesKey(query.GetSubquery(universe), includeImplicitDeps))
+	targetLabels, err := c.getQueryLabels(ctx, e, analysisReaders, query.GetSubquery(targets), includeImplicitDeps)
 	if err != nil {
 		return nil, err
 	}
+	if !reverseDependencies.IsSet() {
+		return nil, evaluation.ErrMissingDependency
+	}
 
 	seen := labelSet{}
-	var frontier []label.CanonicalLabel
-	for _, l := range targets {
-		if _, ok := universeSet[l]; ok {
+	var frontier []model_core.Message[model_analysis_pb.ReverseDependenciesView, TReference]
+	for _, l := range targetLabels {
+		if _, ok := seen[l]; ok {
+			continue
+		}
+		entry, err := lookupReverseDependencies(ctx, analysisReaders, reverseDependencies, l)
+		if err != nil {
+			return nil, fmt.Errorf("failed to obtain reverse dependencies of target %#v: %w", l.String(), err)
+		}
+		if entry.IsSet() {
 			seen[l] = struct{}{}
-			frontier = append(frontier, l)
+			frontier = append(frontier, entry)
 		}
 	}
 	for depth := uint32(0); len(frontier) > 0 && (maximumDepth == nil || depth < *maximumDepth); depth++ {
-		var newFrontier []label.CanonicalLabel
-		for _, l := range frontier {
-			for _, reverseDependency := range reverseDependencies[l] {
-				if _, ok := seen[reverseDependency]; !ok {
-					seen[reverseDependency] = struct{}{}
-					newFrontier = append(newFrontier, reverseDependency)
+		var newFrontier []model_core.Message[model_analysis_pb.ReverseDependenciesView, TReference]
+		for _, entry := range frontier {
+			for reverseDependencyStr := range entry.Message.GetReverseDependencies().Values() {
+				reverseDependency, err := label.NewCanonicalLabel(reverseDependencyStr)
+				if err != nil {
+					return nil, fmt.Errorf("invalid reverse dependency %#v of target %#v: %w", reverseDependencyStr, entry.Message.GetLabel(), err)
 				}
+				if _, ok := seen[reverseDependency]; ok {
+					continue
+				}
+				seen[reverseDependency] = struct{}{}
+				if maximumDepth != nil && depth+1 >= *maximumDepth {
+					// The reverse dependencies of
+					// this target are not needed.
+					continue
+				}
+				reverseDependencyEntry, err := lookupReverseDependencies(ctx, analysisReaders, reverseDependencies, reverseDependency)
+				if err != nil {
+					return nil, fmt.Errorf("failed to obtain reverse dependencies of target %#v: %w", reverseDependencyStr, err)
+				}
+				if !reverseDependencyEntry.IsSet() {
+					return nil, fmt.Errorf("reverse dependency %#v of target %#v is not part of the universe", reverseDependencyStr, entry.Message.GetLabel())
+				}
+				newFrontier = append(newFrontier, reverseDependencyEntry)
 			}
 		}
 		frontier = newFrontier
@@ -1585,11 +1610,7 @@ func (c *baseComputer[TReference, TMetadata]) evaluateQuery(ctx context.Context,
 		return c.queryDeps(ctx, e, analysisReaders, labels, expression.MaximumDepth, includeImplicitDeps, nil)
 
 	case *label.QueryReverseDeps[label.CanonicalTargetPattern]:
-		operands, err := c.getQueryLabelsOfOperands(ctx, e, analysisReaders, query, includeImplicitDeps, expression.Universe, expression.Expression)
-		if err != nil {
-			return nil, err
-		}
-		return c.queryReverseDeps(ctx, e, analysisReaders, operands[0], operands[1], expression.MaximumDepth, includeImplicitDeps)
+		return c.queryReverseDeps(ctx, e, analysisReaders, query, expression.Universe, expression.Expression, expression.MaximumDepth, includeImplicitDeps)
 
 	case *label.QueryLabels[label.CanonicalTargetPattern]:
 		labels, err := getOperand(expression.Expression)
@@ -1626,11 +1647,7 @@ func (c *baseComputer[TReference, TMetadata]) evaluateQuery(ctx context.Context,
 		// The targets on paths from the start targets to the
 		// end targets are the targets in the closure of the
 		// start targets that depend on the end targets.
-		operands, err := c.getQueryLabelsOfOperands(ctx, e, analysisReaders, query, includeImplicitDeps, expression.Start, expression.End)
-		if err != nil {
-			return nil, err
-		}
-		return c.queryReverseDeps(ctx, e, analysisReaders, operands[0], operands[1], nil, includeImplicitDeps)
+		return c.queryReverseDeps(ctx, e, analysisReaders, query, expression.Start, expression.End, nil, includeImplicitDeps)
 
 	case *label.QuerySamePackageDirectReverseDeps[label.CanonicalTargetPattern]:
 		labels, err := getOperand(expression.Expression)

@@ -148,6 +148,22 @@ func TestQueryExpansion(t *testing.T) {
 		}
 		expectPackageDependencies(e, targets)
 	}
+	// expectReverseDependencies lets the mock provide values of
+	// QueryReverseDependencies by computing them, using the values
+	// of QueryExpansion and PackageDependencies that the test
+	// provides.
+	expectReverseDependencies := func(t *testing.T, e *MockQueryExpansionEnvironmentForTesting) {
+		e.EXPECT().GetQueryReverseDependenciesValue(gomock.Any()).
+			DoAndReturn(func(key *model_analysis_pb.QueryReverseDependencies_KeyBuilder) model_core.Message[model_analysis_pb.QueryReverseDependencies_ValueView, model_core.CreatedObjectTree] {
+				value, err := bct.computer.ComputeQueryReverseDependenciesValue(ctx, testBuilderView[model_analysis_pb.QueryReverseDependencies_KeyView](key), e)
+				if err != nil {
+					require.ErrorIs(t, err, evaluation.ErrMissingDependency)
+					return model_core.Message[model_analysis_pb.QueryReverseDependencies_ValueView, model_core.CreatedObjectTree]{}
+				}
+				return testMessageBuilderView[model_analysis_pb.QueryReverseDependencies_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](value.Message))
+			}).
+			AnyTimes()
+	}
 	computeQueryExpansion := func(e *MockQueryExpansionEnvironmentForTesting, query string) ([]string, error) {
 		value, err := bct.computer.ComputeQueryExpansionValue(ctx, testBuilderView[model_analysis_pb.QueryExpansion_KeyView]((&model_analysis_pb.QueryExpansion_KeyBuilder{}).SetQuery(normalizeCanonicalQuery(query))), e)
 		if err != nil {
@@ -1272,6 +1288,7 @@ func TestQueryExpansion(t *testing.T) {
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
 		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
 		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+		expectReverseDependencies(t, e)
 		expectQueryExpansion(e, "@@main+//...", newQueryExpansionValue("@@main+//:a", "@@main+//:x")).Times(2)
 		expectQueryExpansion(e, "@@main+//:c", newQueryExpansionValue("@@main+//:c")).Times(2)
 		expectDirectDependencies(e, map[string][]string{
@@ -1330,6 +1347,7 @@ func TestQueryExpansion(t *testing.T) {
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
 		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
 		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+		expectReverseDependencies(t, e)
 		expectQueryExpansion(e, "@@main+//:a", newQueryExpansionValue("@@main+//:a")).AnyTimes()
 		expectQueryExpansion(e, "@@main+//...", newQueryExpansionValue("@@main+//:a", "@@main+//:x")).AnyTimes()
 		expectDirectDependencies(e, map[string][]string{
@@ -1401,6 +1419,7 @@ func TestQueryExpansion(t *testing.T) {
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
 		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
 		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+		expectReverseDependencies(t, e)
 		expectQueryExpansion(e, "@@main+//:a", newQueryExpansionValue("@@main+//:a")).AnyTimes()
 		expectQueryExpansion(e, "@@main+//:c", newQueryExpansionValue("@@main+//:c")).AnyTimes()
 		expectQueryExpansion(e, "set(@@main+//:a @@main+//:x)", newQueryExpansionValue("@@main+//:a", "@@main+//:x")).AnyTimes()

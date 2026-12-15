@@ -2412,6 +2412,56 @@ message QueryTarget {
   repeated string public_attr_names = 3;
 }
 
+// QueryReverseDependencies returns, for every target in the
+// transitive closure of a set of targets (the universe), the targets
+// in that closure that depend on it directly. It is used by the query
+// functions rdeps() and allpaths(), so that expressions with the same
+// universe only need to search the universe once.
+message QueryReverseDependencies {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining reverse dependencies within {universe}"
+    };
+    // The query expression that yields the universe, in normal form.
+    // All target patterns contained in the query expression MUST be
+    // canonical.
+    string universe = 1;
+
+    // Whether to follow dependencies on targets that are not
+    // explicitly declared in BUILD files.
+    bool include_implicit_deps = 2;
+  }
+
+  message Value {
+    // The targets in the transitive closure of the universe, sorted
+    // by label in lexicographical order.
+    repeated ReverseDependenciesList targets = 1;
+  }
+}
+
+// The targets within the transitive closure of a universe that depend
+// on a target directly, as stored in the value of
+// QueryReverseDependencies.
+message ReverseDependencies {
+  // The canonical label of the target.
+  string label = 1;
+
+  // Canonical labels of the targets that depend on the target
+  // directly, sorted in lexicographical order.
+  repeated string reverse_dependencies = 2;
+}
+
+// Summary of the targets contained in parent nodes of
+// ReverseDependenciesList.
+message ReverseDependenciesListSummary {
+  // The label of the first target contained in this B-tree.
+  string first_label = 1;
+}
+
+// Reverse dependencies of targets, sorted by label in lexicographical
+// order and stored as a B-tree.
+alias ReverseDependenciesList = bonanza.model.core.btree.Node<ReverseDependencies, ReverseDependenciesListSummary>;
+
 // QueryTargets obtains the definitions of the targets contained in an
 // object of a B-tree of labels, as returned by QueryExpansion. Labels
 // contained in child objects are processed by requesting QueryTargets
