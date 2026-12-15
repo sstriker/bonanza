@@ -1082,6 +1082,7 @@ func (c *baseComputer[TReference, TMetadata]) computeRuleTargetValue(
 			actionEncoder:               actionEncoders.Encoder,
 			directoryCreationParameters: directoryCreationParameters,
 			fileCreationParameters:      fileCreationParameters,
+			tagsDeclareNonHermetic:      declaresNonHermetic(ruleTarget.Message.GetTags().Values()),
 		},
 		ruleIdentifier: ruleIdentifier,
 		ruleDefinition: ruleDefinition,
@@ -1635,6 +1636,37 @@ type targetContext[TReference object.BasicReference, TMetadata model_core.Refere
 	directoryCreationParameters *model_filesystem.DirectoryCreationParameters
 	fileCreationParameters      *model_filesystem.FileCreationParameters
 	actions                     model_core.PatchedMessageList[*model_analysis_pb.ConfiguredTarget_Value_ActionBuilder, TMetadata]
+
+	// Whether the tags of the target contain an execution
+	// requirement indicating that its actions are not hermetic.
+	// Like Bazel, these are propagated to all actions of the
+	// target.
+	tagsDeclareNonHermetic bool
+}
+
+// nonHermeticExecutionRequirements contains the execution requirements
+// that indicate that an action is not hermetic, or that its results
+// must not be cached. These may either be provided as keys of the
+// execution_requirements of ctx.actions.run(), or as tags of the rule
+// target.
+var nonHermeticExecutionRequirements = map[string]struct{}{
+	"external":         {},
+	"local":            {},
+	"no-cache":         {},
+	"no-remote":        {},
+	"no-remote-cache":  {},
+	"requires-network": {},
+}
+
+// declaresNonHermetic returns true if any of the provided execution
+// requirements indicates that an action is not hermetic.
+func declaresNonHermetic(executionRequirements iter.Seq[string]) bool {
+	for executionRequirement := range executionRequirements {
+		if _, ok := nonHermeticExecutionRequirements[executionRequirement]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // ruleContext is the ctx object that is provided to the
@@ -2481,7 +2513,8 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 		model_core.NewSimplePatchedMessage[TMetadata](
 			(&model_analysis_pb.TargetActionDefinitionBuilder{}).
 				SetPlatformPkixPublicKey(rc.execGroups[execGroupIndex].platformPkixPublicKey).
-				SetUseDefaultShellEnv(useDefaultShellEnv),
+				SetUseDefaultShellEnv(useDefaultShellEnv).
+				SetNonHermetic(rc.tagsDeclareNonHermetic || declaresNonHermetic(maps.Keys(executionRequirements))),
 		),
 		spill.NewListField(
 			(*model_analysis_pb.TargetActionDefinitionBuilder).SetInputs,

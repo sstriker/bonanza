@@ -4344,6 +4344,17 @@ func (b *TargetActionDefinitionBuilder) SetUseDefaultShellEnv(value bool) *Targe
 	return b
 }
 
+// SetNonHermetic sets field non_hermetic.
+func (b *TargetActionDefinitionBuilder) SetNonHermetic(value bool) *TargetActionDefinitionBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x400
+	} else {
+		b.state &^= 0x400
+	}
+	return b
+}
+
 // HasInputs returns whether field inputs is set.
 func (b *TargetActionDefinitionBuilder) HasInputs() bool {
 	return b.f1.IsSet()
@@ -4382,6 +4393,11 @@ func (b *TargetActionDefinitionBuilder) HasEnv() bool {
 // GetUseDefaultShellEnv returns the value of field use_default_shell_env.
 func (b *TargetActionDefinitionBuilder) GetUseDefaultShellEnv() bool {
 	return (b.state&0x200 != 0)
+}
+
+// GetNonHermetic returns the value of field non_hermetic.
+func (b *TargetActionDefinitionBuilder) GetNonHermetic() bool {
+	return (b.state&0x400 != 0)
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -4428,14 +4444,18 @@ func (b *TargetActionDefinitionBuilder) ComputeSize() (uint32, protorecord.Paylo
 		mask |= 0x200
 		payloadsSize += uint64(protorecord.SizeBool((b.state&0x200 != 0)))
 	}
+	if b.state&0x400 != 0 {
+		mask |= 0x400
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x400 != 0)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *TargetActionDefinitionBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [8]int
-	var layouts [8]protorecord.FieldLayout
+	var sizes [9]int
+	var layouts [9]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -4495,6 +4515,11 @@ func (b *TargetActionDefinitionBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = protorecord.SizeBool((b.state&0x200 != 0))
 		n++
 	}
+	if b.state&0x400 != 0 {
+		mask |= 0x400
+		sizes[n] = protorecord.SizeBool((b.state&0x400 != 0))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -4522,6 +4547,9 @@ func (b *TargetActionDefinitionBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x200 != 0 {
 		dst = protorecord.AppendBool(dst, (b.state&0x200 != 0))
+	}
+	if mask&0x400 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x400 != 0))
 	}
 	return dst
 }
