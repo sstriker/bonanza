@@ -48,6 +48,7 @@ go_test(
         "//pkg/model/core",
         "//pkg/model/encoding",
         "//pkg/model/parser",
+        "//pkg/model/tag",
         "//pkg/proto/encoding/protorecord/messagetype",
         "//pkg/proto/encryptedaction",
         "//pkg/proto/model/encoding",

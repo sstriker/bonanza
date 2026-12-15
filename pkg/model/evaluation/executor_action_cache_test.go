@@ -212,6 +212,7 @@ func TestExecutorActionCache(t *testing.T) {
 			/* uploadConcurrency = */ 1,
 			/* cacheLookupResultIndirectionMaximumAge = */ time.Hour,
 			/* maximumHoistedDependenciesCount = */ math.MaxUint32,
+			/* maximumRestartedKeysRatio = */ 1,
 			binaryEncoderFactory,
 			clock.SystemClock,
 			analysisRegistry,
