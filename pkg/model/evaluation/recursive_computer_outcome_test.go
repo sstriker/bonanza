@@ -225,6 +225,48 @@ func TestRecursiveComputerReplacement(t *testing.T) {
 		}
 	}
 
+	t.Run("ChangeOfKind", func(t *testing.T) {
+		// If storage reports that it kept an entry of a
+		// different kind (e.g., a list of dependencies, for
+		// which the last value written is kept), the result is
+		// written once more as a replacement.
+		h := newRestartTestHarness()
+		_, _, _, err := h.buildConcurrently(ctx, newFunctions(0x51), overrides, root)
+		require.NoError(t, err)
+		var indexEntry object.LocalReference
+		for _, reference := range h.storage.hideTags() {
+			if getLookupResultCase(t, h, reference) == model_evaluation_cache_pb.LookupResult_Initial_case.String() {
+				indexEntry = reference
+				break
+			}
+		}
+		require.NotEqual(t, object.LocalReference{}, indexEntry)
+
+		reportedIndexEntry := false
+		h.storage.interceptResultTag = func(keyHash [sha256.Size]byte, reference object.LocalReference, answer func(), done func(model_tag.ResultTagOutcome[object.LocalReference])) {
+			h.storage.lock.Lock()
+			report := !reportedIndexEntry
+			reportedIndexEntry = true
+			h.storage.lock.Unlock()
+			if report {
+				done(model_tag.ResultTagOutcome[object.LocalReference]{
+					Kept:     indexEntry,
+					Complete: true,
+					Reported: true,
+				})
+				return
+			}
+			answer()
+		}
+		metricsBefore := model_evaluation.GetMetricsForTesting()
+		_, _, restartedKeysCount, err := h.buildConcurrently(ctx, newFunctions(0x51), overrides, root)
+		require.NoError(t, err)
+		require.Zero(t, restartedKeysCount)
+		require.Empty(t, h.lastCacheConflicts)
+		require.Equal(t, 1.0, getMetricsDelta(metricsBefore)["result_updates_replaced"])
+		require.Contains(t, h.storage.resultTagModes, model_tag.ResultTagModeReplacement)
+	})
+
 	for _, lostCase := range []string{
 		model_evaluation_cache_pb.LookupResult_HitValue_case.String(),
 		model_evaluation_cache_pb.LookupResult_HitGraphlet_case.String(),
