@@ -14,7 +14,7 @@ import (
 )
 
 const rawEvaluationFileDescriptor = "" +
-	"\x1e\xb0\x1b\xf4\x1b\x16\x00\x9a\x00v\x01P\x02\xd8\x02n\x03\xfc\x05\xf8\a$\t\xb0\vV\f\f\r" +
+	"\x1e\xe0\x1f$ \x1c\x00\x9a\x00v\x01P\x02\xd8\x02n\x03\x1c\x06\xb6\x06J\aF\tr\n*\r\xd0\r\x86\x0e\"\x0f" +
 	"\f\xa2\x00bonanza.model.evaluation.ProgressCounter\x04\x18," +
 	"\x1c\x1c current\x01\a" +
 	"\x1c\x14\x18total\x02\a" +
@@ -42,7 +42,7 @@ const rawEvaluationFileDescriptor = "" +
 	"\f\x96\x00bonanza.model.evaluation.EvaluatedKey\x02\"" +
 	"\x1c04keyReference\x01\v" +
 	"\x9c\x01 $(graphlet\x02\r\x02" +
-	"\f~\x00bonanza.model.evaluation.Action\x04\x00\xcc\x01\f\x02" +
+	"\f~\x00bonanza.model.evaluation.Action\x06\x00\xcc\x01\f\x02>\x02" +
 	"\xdc\x03H\x00L\x00P\x00T\x00X\x00overridesReference\x01\r\x04\x01" +
 	"\fx\x00bonanza.model.core.object_type\f\x84\x00bonanza.encoding.protorecord" +
 	".list\f\x10\x00List\f`\x00bonanza.model.core.btree\f\x12\x00Node\x02N\f`bonanza.model." +
@@ -52,10 +52,17 @@ const rawEvaluationFileDescriptor = "" +
 	"\f\x04\x04\x04" +
 	"\x04\x06" +
 	"\\HLPchunkingParameters\x03\r\x02" +
+	"\x9c\x01\x18\x1c fanOut\x05\r\x06" +
+	"\f~\x00bonanza.model.evaluation.FanOut\x02(" +
+	"\xbc\x01(,04failedKeys\x01\r\x01\a" +
+	"\xfc\x01$(,04localKeys\x02\r\x01\x04\x04" +
+	"\f\xa6\x00bonanza.model.evaluation.FanOut.FailedKey\x02\x1a" +
+	"\xdc\x01\f\x10\x14\x18key\x01\r\x04\x04" +
+	"\x9c\x01\x1c $failure\x02\r\v" +
 	"\f\x86\x00bonanza.model.evaluation.Progress\x0e\x00*\x00\\\x00\x98\x00\xdc\x00\n\x018\x01f\x01" +
 	"\x1c@DblockedKeysCount\x01\a" +
 	"\x1cPTevaluatableKeysCount\x02\a" +
-	"\xbc\x01PTX\\oldestEvaluatingKeys\x03\r\x01\a" +
+	"\xbc\x01PTX\\oldestEvaluatingKeys\x03\r\x01\t" +
 	"\x1ctxadditionalEvaluatingKeysCount\x04\a" +
 	"\x1cHLevaluatedKeysCount\x05\a" +
 	"\x1cHLuploadingKeysCount\x06\a" +
@@ -67,15 +74,16 @@ const rawEvaluationFileDescriptor = "" +
 	"\\X\\`currentEvaluationStart\x03\r\a" +
 	"\x1c $restarts\x04\x06" +
 	"\x1c $progress\x05\v" +
-	"\f~\x00bonanza.model.evaluation.Result\x06\x00\x1e\x00\xe8\x01\x18\x02" +
-	"\x9c\x01\x1c $failure\x01\r\t" +
+	"\f~\x00bonanza.model.evaluation.Result\b\x00\x1e\x00\xe8\x01\x18\x028\x02" +
+	"\x9c\x01\x1c $failure\x01\r\v" +
 	"\xdc\x03D\x00H\x00L\x00P\x00T\x00outcomesReference\x02\r\x04\x01" +
 	"\fx\x00bonanza.model.core.object_type\f\x84\x00bonanza.encoding.protorecord" +
 	".list\f\x10\x00List\f`\x00bonanza.model.core.btree\f\x12\x00Node\x02N\f`bonanza.model." +
 	"evaluation\x04EvaluatedKey\f`bonanza.model.evaluation\x04EvaluationsSum" +
 	"mary" +
-	"\xbc\x018<@DcacheConflicts\x03\r\x01\n" +
-	"\xbc\x01\x18\x1c $flakes\x04\r\x01\v" +
+	"\xbc\x018<@DcacheConflicts\x03\r\x01\f" +
+	"\xbc\x01\x18\x1c $flakes\x04\r\x01\r" +
+	"\xbc\x01(,04neededKeys\x05\r\x01\x0e" +
 	"\f\x9e\x00bonanza.model.evaluation.Result.Failure\x024" +
 	"\xfc\x018<@DHstackTraceKeys\x01\r\x01\x04\x04" +
 	"\\\x18\x1c status\x02\r\b" +
@@ -85,6 +93,9 @@ const rawEvaluationFileDescriptor = "" +
 	"\f\x96\x00bonanza.model.evaluation.Result.Flake\x02\x1a" +
 	"\xdc\x01\f\x10\x14\x18key\x01\r\x04\x04" +
 	"\x1cHLfailureThenSuccess\x02\x01" +
+	"\f\xa6\x00bonanza.model.evaluation.Result.NeededKey\x02\x1a" +
+	"\xdc\x01\f\x10\x14\x18key\x01\r\x04\x04" +
+	"\x1c$(routeHash\x02\a" +
 	"\x06\x02\f" +
 	"\x04ITEMS" +
 	"\f\x14BYTES\x01bonanza.model.evaluation"
