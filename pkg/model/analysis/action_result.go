@@ -38,7 +38,7 @@ func (baseComputer[TReference, TMetadata]) ComputeActionResultValue(ctx context.
 	outputsReference := model_core.Patch(e, model_core.Nested(result, result.Message.GetOutputsReference()))
 	return model_core.NewPatchedMessage(
 		(&model_analysis_pb.ActionResult_ValueBuilder{}).
-			SetExitCode(result.Message.GetExitCode()).
+			SetExitCode(rawActionResultValue.Message.GetExitCode()).
 			SetOutputsReference(outputsReference.Message),
 		outputsReference.Patcher,
 	), nil
