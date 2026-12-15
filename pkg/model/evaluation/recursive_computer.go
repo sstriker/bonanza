@@ -5,7 +5,9 @@ import (
 	"container/heap"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"log"
 	"maps"
 	"slices"
 	"sort"
@@ -169,6 +171,126 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 
 	// Keys for which another build stored a different value first.
 	cacheConflicts []CacheConflict[TReference, TMetadata]
+
+	// If set, used to determine whether values of keys record a
+	// success or a failure. Successes are preferred over failures
+	// stored by other builds.
+	valueClassifier ValueClassifier[TReference]
+
+	// Keys for which both a success and a failure were observed.
+	flakes []Flake[TReference, TMetadata]
+}
+
+// ValueClass indicates whether the value of a key records a success or
+// a failure (e.g., an action that exited with a non-zero exit code).
+type ValueClass uint8
+
+const (
+	// ValueClassUnknown indicates that the value is neither a
+	// success nor a failure.
+	ValueClassUnknown ValueClass = iota
+	// ValueClassSuccess indicates that the value records a success.
+	ValueClassSuccess
+	// ValueClassFailure indicates that the value records a
+	// failure. Failures may not be reproducible, meaning that they
+	// are replaced by successes stored in the cache.
+	ValueClassFailure
+)
+
+// ValueClassifier determines whether the value of a key of a given type
+// records a success or a failure.
+type ValueClassifier[TReference any] func(keyTypeName string, value model_core.TopLevelMessage[[]byte, TReference]) (ValueClass, error)
+
+// Flake describes a key for which both a success and a failure were
+// observed, as this build and another build computed different values.
+type Flake[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	KeyState *KeyState[TReference, TMetadata]
+	// If set, a failure was stored in the cache first, and this
+	// build replaced it with a success. If not set, a success was
+	// stored first, and this build adopted it instead of its
+	// failure.
+	FailureThenSuccess bool
+}
+
+// SetValueClassifier sets the function that is used to determine
+// whether values of keys record a success or a failure. Cache entries
+// containing failures are replaced by successes. Builds that computed
+// a failure adopt any success that is stored in the cache.
+func (rc *RecursiveComputer[TReference, TMetadata]) SetValueClassifier(valueClassifier ValueClassifier[TReference]) {
+	rc.valueClassifier = valueClassifier
+}
+
+// classifyValue determines whether the value of a key records a
+// success or a failure.
+func (rc *RecursiveComputer[TReference, TMetadata]) classifyValue(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], value model_core.TopLevelMessage[[]byte, TReference]) ValueClass {
+	if rc.valueClassifier == nil {
+		return ValueClassUnknown
+	}
+	valueClass, err := rc.valueClassifier(key.Message.GetType().String(), value)
+	if err != nil {
+		return ValueClassUnknown
+	}
+	return valueClass
+}
+
+// classifyLookupResultValue determines whether the value contained in
+// a cache entry of a key records a success or a failure. The name of
+// the key's type is returned as well.
+func (rc *RecursiveComputer[TReference, TMetadata]) classifyLookupResultValue(ctx context.Context, ks *KeyState[TReference, TMetadata], lookupResult model_core.Message[model_evaluation_cache_pb.LookupResultView, TReference]) (ValueClass, string) {
+	key, err := ks.keyMessageFetcher.getAny(ctx, rc)
+	if err != nil {
+		return ValueClassUnknown, ""
+	}
+	keyTypeName := key.Message.GetType().String()
+	var value model_core.TopLevelMessage[[]byte, TReference]
+	switch lookupResult.Message.WhichResult() {
+	case model_evaluation_cache_pb.LookupResult_HitValue_case:
+		value, err = model_core.FlattenOpaque(model_core.Nested(lookupResult, lookupResult.Message.GetHitValue()))
+	case model_evaluation_cache_pb.LookupResult_HitGraphlet_case:
+		var evaluation model_core.Message[model_evaluation_pb.EvaluationView, TReference]
+		evaluation, err = GraphletGetEvaluation(ctx, rc.graphletReader, model_core.Nested(lookupResult, lookupResult.Message.GetHitGraphlet()))
+		if err == nil {
+			value, err = model_core.FlattenOpaque(model_core.Nested(evaluation, evaluation.Message.GetValue()))
+		}
+	default:
+		return ValueClassUnknown, keyTypeName
+	}
+	if err != nil {
+		return ValueClassUnknown, keyTypeName
+	}
+	return rc.classifyValue(key, value), keyTypeName
+}
+
+// recordFlake records that both a success and a failure were observed
+// for a key.
+func (rc *RecursiveComputer[TReference, TMetadata]) recordFlake(ks *KeyState[TReference, TMetadata], keyTypeName string, failureThenSuccess bool, own, kept TReference) {
+	direction, failure, success := "success_then_failure", own, kept
+	if failureThenSuccess {
+		direction, failure, success = "failure_then_success", kept, own
+	}
+	evaluationFlakesTotal.WithLabelValues(direction, keyTypeName).Inc()
+	log.Printf(
+		"Flake: direction=%s key_type=%s key=%s failure_result=%s success_result=%s",
+		direction,
+		keyTypeName,
+		ks.keyReference,
+		hex.EncodeToString(failure.GetRawReference()),
+		hex.EncodeToString(success.GetRawReference()),
+	)
+	rc.lock.Lock()
+	rc.flakes = append(rc.flakes, Flake[TReference, TMetadata]{
+		KeyState:           ks,
+		FailureThenSuccess: failureThenSuccess,
+	})
+	rc.lock.Unlock()
+}
+
+// GetFlakes returns the keys for which both a success and a failure
+// were observed.
+func (rc *RecursiveComputer[TReference, TMetadata]) GetFlakes() []Flake[TReference, TMetadata] {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	return slices.Clone(rc.flakes)
 }
 
 // CacheConflict describes a key for which another build stored a
@@ -663,6 +785,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) evaluatedKeyState(ks *KeySta
 	var us *keyUnsettledState[TReference, TMetadata]
 	if !valueIsStored {
 		us = newKeyUnsettledState(rc, ks, generation, valueIsStored)
+		us.valueClass = getComputedValueClass(ks.valueState)
 	}
 	for _, consumed := range ks.consumedDependencies {
 		ksDep := consumed.keyState
@@ -726,6 +849,18 @@ func (us *keyUnsettledState[TReference, TMetadata]) claimLoss() bool {
 	return true
 }
 
+// claimFlake returns true the first time a flake is observed for this
+// generation of the key, which is the one that is recorded.
+func (us *keyUnsettledState[TReference, TMetadata]) claimFlake() bool {
+	us.lock.Lock()
+	defer us.lock.Unlock()
+	if us.flakeRecorded {
+		return false
+	}
+	us.flakeRecorded = true
+	return true
+}
+
 // isCurrent returns whether the generation of the key has not been
 // invalidated.
 func (us *keyUnsettledState[TReference, TMetadata]) isCurrent() bool {
@@ -754,6 +889,19 @@ func newKeyUnsettledState[TReference object.BasicReference, TMetadata model_core
 // not need to be stored. This is the case for values obtained from the
 // cache and for failures. Values that are computed are only known to be
 // stored after the cache has confirmed that it kept them.
+// getComputedValueClass returns whether the value of a key that was
+// computed records a success or a failure.
+func getComputedValueClass[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](vs valueState[TReference, TMetadata]) ValueClass {
+	switch vs := vs.(type) {
+	case *noDependenciesComputedValueState[TReference, TMetadata]:
+		return vs.valueClass
+	case *variableDependenciesComputedValueState[TReference, TMetadata]:
+		return vs.valueClass
+	default:
+		return ValueClassUnknown
+	}
+}
+
 func isValueStoredOnEvaluation[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](vs valueState[TReference, TMetadata]) bool {
 	switch vs := vs.(type) {
 	case *noDependenciesComputedValueState[TReference, TMetadata]:
@@ -1090,6 +1238,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) checkLostResultTag(w *tagWri
 	us := w.unsettled
 	ctx := keyGenerationTagContext[TReference, TMetadata]{uploadContext: &us.uploadContext}
 	sameKind := true
+	keptValueClass := ValueClassUnknown
+	keyTypeName := ""
 	if lookupResult, err := rc.lookupResultReader.ReadObject(ctx, model_core.CopyDecodable(w.tagKeyHash, kept)); err == nil {
 		switch w.kind {
 		case lookupResultKindHitValue:
@@ -1097,7 +1247,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) checkLostResultTag(w *tagWri
 		case lookupResultKindHitGraphlet:
 			sameKind = lookupResult.Message.GetHitGraphlet().IsSet()
 		}
+		if sameKind && !w.graphletPhase && us.valueClass != ValueClassUnknown {
+			keptValueClass, keyTypeName = rc.classifyLookupResultValue(ctx, us.keyState, lookupResult)
+		}
 	}
+
 	if w.graphletPhase {
 		// Graphlets are only written once the cache confirmed
 		// that it kept the value of the key, meaning that the
@@ -1118,10 +1272,36 @@ func (rc *RecursiveComputer[TReference, TMetadata]) checkLostResultTag(w *tagWri
 		rc.releasePendingGraphlet()
 		return
 	}
+	// Successes are preferred over failures, regardless of which
+	// one was stored first, as failures may not be reproducible.
+	if !us.isCurrent() {
+		// The key was invalidated.
+		return
+	}
+	if us.valueClass == ValueClassSuccess && keptValueClass == ValueClassFailure {
+		if !w.replacing {
+			if us.claimFlake() {
+				rc.recordFlake(us.keyState, keyTypeName, true, w.reference, kept)
+			}
+			w.replacing = true
+			if err := rc.writeTag(w); err != nil {
+				rc.abort(util.StatusWrap(err, "Failed to write cached evaluation result"))
+			}
+			return
+		}
+		// Another build replaced the success once more. Treat
+		// this as a regular conflict.
+	}
+	isFlake := us.valueClass == ValueClassFailure && keptValueClass == ValueClassSuccess
 	if sameKind && !us.claimLoss() {
 		// Another result tag of this generation of the key
 		// was lost already, causing it to be invalidated.
 		return
+	}
+	if isFlake && us.claimFlake() {
+		// Adopt the success that is stored in the cache, as
+		// opposed to the failure computed by this build.
+		rc.recordFlake(us.keyState, keyTypeName, false, w.reference, kept)
 	}
 	if !sameKind {
 		if w.replacing {
@@ -1148,10 +1328,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) checkLostResultTag(w *tagWri
 	if ks.generation.Load() != w.unsettled.generation {
 		return
 	}
-	rc.cacheConflicts = append(rc.cacheConflicts, CacheConflict[TReference, TMetadata]{
-		KeyState:                ks,
-		HasVariableDependencies: ks.valueState.isVariableDependency(),
-	})
+	if !isFlake {
+		rc.cacheConflicts = append(rc.cacheConflicts, CacheConflict[TReference, TMetadata]{
+			KeyState:                ks,
+			HasVariableDependencies: ks.valueState.isVariableDependency(),
+		})
+	}
 	if ks.adopted {
 		// The key already adopted a value stored by another
 		// build, and that value has been replaced since.
@@ -2797,6 +2979,8 @@ type keyUnsettledState[TReference object.BasicReference, TMetadata model_core.Re
 	// is only settled after its tags are written, and the cache has
 	// confirmed that it kept them.
 	valueIsStored bool
+	// Whether the value of the key records a success or a failure.
+	valueClass ValueClass
 
 	// The number of keys whose values were consumed that are not
 	// settled. Tags of the key are written once it reaches zero.
@@ -2818,6 +3002,9 @@ type keyUnsettledState[TReference object.BasicReference, TMetadata model_core.Re
 	// been handled. A key may lose multiple result tags, but only
 	// adopts the value of another build once.
 	lossHandled bool
+	// Whether a flake has been recorded for this generation of the
+	// key.
+	flakeRecorded bool
 	// Keys that consumed the value of this key while it was not
 	// settled. They are counted down once this key is settled, and
 	// are invalidated if this key is invalidated.
@@ -3686,14 +3873,18 @@ func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 		panic("evaluation function returned a value, even though one or more of its dependencies were missing or failed")
 	}
 	marshaledValue := model_core.UnpatchPayload(rc.objectManager, value)
+	valueClass := rc.classifyValue(key, marshaledValue)
 	if len(e.directVariableDependencies) == 0 {
 		return &noDependenciesComputedValueState[TReference, TMetadata]{
 			computedValueState: computedValueState[TReference, TMetadata]{
-				value: marshaledValue,
+				value:      marshaledValue,
+				valueClass: valueClass,
 			},
 		}, nil
 	}
-	return e.getVariableDependenciesComputedValueState(ks, marshaledValue), nil
+	newValueState := e.getVariableDependenciesComputedValueState(ks, marshaledValue)
+	newValueState.valueClass = valueClass
+	return newValueState, nil
 }
 
 func (vs *computingValueState[TReference, TMetadata]) getGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
@@ -3706,6 +3897,9 @@ func (vs *computingValueState[TReference, TMetadata]) getGraphlet(ctx context.Co
 
 type computedValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	value model_core.TopLevelMessage[[]byte, TReference]
+	// Whether the value records a success or a failure, as
+	// determined by the ValueClassifier.
+	valueClass ValueClass
 }
 
 func (vs *computedValueState[TReference, TMetadata]) getValue(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata]) (model_core.TopLevelMessage[[]byte, TReference], error) {
