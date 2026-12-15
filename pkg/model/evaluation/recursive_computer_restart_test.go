@@ -73,9 +73,10 @@ func (h *cacheTestHarness) runBuild(
 	root uint32,
 ) buildOutcome {
 	computer := &cacheTestComputer{
-		functions:   functions,
-		root:        root,
-		evaluations: map[uint32]int{},
+		functions:    functions,
+		root:         root,
+		reportFlakes: h.reportFlakes,
+		evaluations:  map[uint32]int{},
 	}
 	queues := model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](4).NewQueues()
 	recursiveComputer := model_evaluation.NewRecursiveComputer(

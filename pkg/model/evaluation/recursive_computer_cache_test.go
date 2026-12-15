@@ -290,6 +290,10 @@ func (c *cacheTestClock) Now() time.Time {
 type cacheTestComputer struct {
 	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool)
 	root      uint32
+	// Keys whose evaluation reports a flake to the environment,
+	// as done by keys that obtain results from a cache that is
+	// separate from the evaluation cache.
+	reportFlakes map[uint32]bool
 
 	lock        sync.Mutex
 	evaluations map[uint32]int
@@ -334,6 +338,13 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 	if !ok {
 		return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, model_evaluation.ErrMissingDependency
 	}
+	if c.reportFlakes[n] {
+		e.ReportFlake(
+			true,
+			object.MustNewSHA256V1LocalReference("6666666666666666666666666666666666666666666666666666666666666666", 100, 0, 0, 0),
+			object.MustNewSHA256V1LocalReference("7777777777777777777777777777777777777777777777777777777777777777", 100, 0, 0, 0),
+		)
+	}
 	return protoValue(
 		&wrapperspb.UInt32Value{Value: v},
 	), nil
@@ -372,6 +383,9 @@ type cacheTestHarness struct {
 	// Keys for which the last build performed by
 	// buildConcurrently() observed both a success and a failure.
 	lastFlakes []model_evaluation.Flake[object.LocalReference, model_core.ReferenceMetadata]
+	// Keys whose evaluation reports a flake to the environment
+	// during builds performed by buildConcurrently().
+	reportFlakes map[uint32]bool
 	// If set, used by buildConcurrently() to determine whether
 	// values record a success or a failure.
 	valueClassifier model_evaluation.ValueClassifier[object.LocalReference]

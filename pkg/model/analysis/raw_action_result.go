@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"slices"
 
@@ -129,13 +128,11 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 				return outcomeOnlyResultReference, outcome, nil
 			},
 			commandFailurePolicy,
-			func(failureResultReference, successResultReference *model_core.Decodable[TReference]) {
-				log.Printf(
-					"Flake: direction=failure_then_success key_type=RawActionResult action=%s failure_result=%s success_result=%s",
-					model_core.DecodableLocalReferenceToString(actionReference),
-					model_core.DecodableLocalReferenceToString(*failureResultReference),
-					model_core.DecodableLocalReferenceToString(*successResultReference),
-				)
+			// Report flakes of the action as flakes of
+			// this key, so that they are recorded like
+			// those observed through the evaluation cache.
+			func(failureThenSuccess bool, failureResultReference, successResultReference *model_core.Decodable[TReference]) {
+				e.ReportFlake(failureThenSuccess, failureResultReference.Value, successResultReference.Value)
 			},
 			util.DefaultErrorLogger,
 		)

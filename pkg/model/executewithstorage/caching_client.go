@@ -22,7 +22,7 @@ var (
 			Namespace: "bonanza",
 			Subsystem: "action_cache",
 			Name:      "flakes_total",
-			Help:      "Number of actions whose result in the action cache indicated that their command failed, while executing them again yielded a different outcome.",
+			Help:      "Number of actions for which both a success and a failure of their command were observed, either because a cached failure was executed again and succeeded, or because another build stored a success while the action failed.",
 		},
 		[]string{"direction"})
 )
@@ -37,6 +37,12 @@ var (
 // that the cache key needs to cover everything that is sent to the
 // worker: the platform, the action (including its encoders and type)
 // and its execution timeout.
+//
+// UpdateActionResult() is told whether the result is of a command that
+// ran to completion with a non-zero exit code. Implementations should
+// prefer results of commands that succeeded over such failures,
+// regardless of the order in which they are stored, as failures may not
+// be reproducible.
 type ActionCache[TReference any] interface {
 	GetActionResult(
 		ctx context.Context,
@@ -50,6 +56,7 @@ type ActionCache[TReference any] interface {
 		action *Action[TReference],
 		actionAdditionalData *encryptedaction_pb.Action_AdditionalData,
 		resultReference *model_core.Decodable[TReference],
+		commandFailed bool,
 	) error
 }
 
@@ -118,10 +125,12 @@ const (
 )
 
 // FlakeReporter is called by the client returned by NewCachingClient()
-// if an action is run again because the cache contained a result
-// indicating that its command failed, while running it again
-// succeeded.
-type FlakeReporter[TReference any] func(failureResultReference, successResultReference *model_core.Decodable[TReference])
+// if both a success and a failure of the command of an action were
+// observed. If failureThenSuccess is set, the action was run again
+// because the cache contained a failure, while running it again
+// succeeded. If not set, the action failed, while another build stored
+// a success in the cache in the meantime.
+type FlakeReporter[TReference any] func(failureThenSuccess bool, failureResultReference, successResultReference *model_core.Decodable[TReference])
 
 type cachingClient[TReference any] struct {
 	base                 remoteexecution.Client[*Action[TReference], *model_core.Decodable[TReference], *model_core.Decodable[TReference]]
@@ -154,8 +163,14 @@ type cachingClient[TReference any] struct {
 // results of actions that are run to completion are considered to be
 // successful.
 //
+// Successes are preferred over failures. Failures are stored such that
+// they never replace a success. If running an action fails while
+// another build stored a success in the meantime, the success is
+// returned instead.
+//
 // If a cached failure is not returned and the action is run again,
-// while the outcome of running it again is a success, the action is
+// while the outcome of running it again is a success, or if the success
+// of another build is returned instead of a failure, the action is
 // counted as being flaky, and reported to flakeReporter if not nil.
 //
 // The cache is used on a best-effort basis. Failures to look up or
@@ -295,16 +310,64 @@ func (c *cachingClient[TReference]) RunAction(
 		*resultReferenceOut = preparedResultReference
 		*errOut = nil
 		if cachedFailureReference != nil && outcome == ResultOutcomeSucceeded {
-			cachingClientFlakesTotal.WithLabelValues("failure_then_success").Inc()
-			if c.flakeReporter != nil {
-				c.flakeReporter(cachedFailureReference, preparedResultReference)
-			}
+			c.reportFlake(true, cachedFailureReference, preparedResultReference)
 		}
 		if !c.mayStore(outcome) {
 			return
 		}
-		if err := c.cache.UpdateActionResult(ctx, platformECDHPublicKey, action, actionAdditionalData, preparedResultReference); err != nil {
+		commandFailed := outcome == ResultOutcomeCommandFailed
+		if commandFailed {
+			// Another build may have stored a success while
+			// this action ran. Prefer it over the failure.
+			if successResultReference := c.getCachedSuccess(ctx, platformECDHPublicKey, action, actionAdditionalData); successResultReference != nil {
+				c.reportFlake(false, preparedResultReference, successResultReference)
+				*resultReferenceOut = successResultReference
+				return
+			}
+		}
+		if err := c.cache.UpdateActionResult(ctx, platformECDHPublicKey, action, actionAdditionalData, preparedResultReference, commandFailed); err != nil {
 			c.errorLogger.Log(util.StatusWrap(err, "Failed to store action result in cache"))
 		}
 	}
+}
+
+// reportFlake records that both a success and a failure of the command
+// of an action were observed.
+func (c *cachingClient[TReference]) reportFlake(failureThenSuccess bool, failureResultReference, successResultReference *model_core.Decodable[TReference]) {
+	direction := "success_then_failure"
+	if failureThenSuccess {
+		direction = "failure_then_success"
+	}
+	cachingClientFlakesTotal.WithLabelValues(direction).Inc()
+	if c.flakeReporter != nil {
+		c.flakeReporter(failureThenSuccess, failureResultReference, successResultReference)
+	}
+}
+
+// getCachedSuccess returns the result that is stored in the cache for
+// an action if it records a success. Failures to look up or prepare
+// the result are logged.
+func (c *cachingClient[TReference]) getCachedSuccess(
+	ctx context.Context,
+	platformECDHPublicKey *ecdh.PublicKey,
+	action *Action[TReference],
+	actionAdditionalData *encryptedaction_pb.Action_AdditionalData,
+) *model_core.Decodable[TReference] {
+	cachedResultReference, found, err := c.cache.GetActionResult(ctx, platformECDHPublicKey, action, actionAdditionalData)
+	if err != nil {
+		c.errorLogger.Log(util.StatusWrap(err, "Failed to look up cached action result"))
+		return nil
+	}
+	if !found {
+		return nil
+	}
+	preparedResultReference, outcome, err := c.prepareResult(ctx, cachedResultReference)
+	if err != nil {
+		c.errorLogger.Log(util.StatusWrap(err, "Failed to prepare cached action result"))
+		return nil
+	}
+	if outcome != ResultOutcomeSucceeded {
+		return nil
+	}
+	return preparedResultReference
 }

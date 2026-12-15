@@ -147,3 +147,7 @@ func (e *leakCheckingEnvironment[TReference, TMetadata]) GetObject(key model_cor
 func (e *leakCheckingEnvironment[TReference, TMetadata]) ReportProgress(progress protorecord.PayloadBuilder) {
 	e.environment.ReportProgress(progress)
 }
+
+func (e *leakCheckingEnvironment[TReference, TMetadata]) ReportFlake(failureThenSuccess bool, failureReference, successReference TReference) {
+	e.environment.ReportFlake(failureThenSuccess, failureReference, successReference)
+}

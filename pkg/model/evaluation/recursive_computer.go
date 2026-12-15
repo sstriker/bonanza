@@ -2247,6 +2247,22 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) ReferenceObject
 	return e.computer.objectManager.ReferenceObject(capturedObject)
 }
 
+// ReportFlake records that both a success and a failure were observed
+// for the key that is being evaluated, in the same way as flakes that
+// are observed through the evaluation cache.
+func (e *recursivelyComputingEnvironment[TReference, TMetadata]) ReportFlake(failureThenSuccess bool, failureReference, successReference TReference) {
+	rc := e.computer
+	keyTypeName := ""
+	if key, err := e.keyState.keyMessageFetcher.getAny(e.context, rc); err == nil {
+		keyTypeName = key.Message.GetType().String()
+	}
+	own, kept := failureReference, successReference
+	if failureThenSuccess {
+		own, kept = successReference, failureReference
+	}
+	rc.recordFlake(e.keyState, keyTypeName, failureThenSuccess, own, kept)
+}
+
 // getValueState returns the key state and value state of a key on which
 // the current key depends. The type URL of the key is returned as well.
 func (e *recursivelyComputingEnvironment[TReference, TMetadata]) ReportProgress(progress protorecord.PayloadBuilder) {

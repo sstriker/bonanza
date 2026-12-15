@@ -33,4 +33,21 @@ type Environment[TReference any, TMetadata model_core.ReferenceMetadata] interfa
 	// meaning that its type must be implied by the type of the key.
 	// The message may not contain any references to objects.
 	ReportProgress(progress protorecord.PayloadBuilder)
+
+	FlakeReporter[TReference]
+}
+
+// FlakeReporter is implemented by Environment, and is used by
+// implementations of Computer to report that both a success and a
+// failure were observed for the key that is being evaluated, in ways
+// that are not visible to the evaluation cache (e.g., because an
+// action cache contained a failure of an action, while executing the
+// action again succeeded). The key is reported as a flake in the same
+// way as keys for which the evaluation cache contained a value
+// recording a different outcome.
+type FlakeReporter[TReference any] interface {
+	// ReportFlake reports that both a success and a failure were
+	// observed. If failureThenSuccess is set, the failure was
+	// observed first. The references of both results are logged.
+	ReportFlake(failureThenSuccess bool, failureReference, successReference TReference)
 }

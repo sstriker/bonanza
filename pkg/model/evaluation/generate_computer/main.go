@@ -23,6 +23,10 @@ type functionDefinition struct {
 	// Whether the function reports progress while evaluating keys,
 	// using a message named ${functionName}.Progress.
 	HasProgress bool `json:"hasProgress"`
+	// Whether the function can report that both a success and a
+	// failure were observed for keys, using
+	// evaluation.FlakeReporter.
+	ReportsFlakes bool `json:"reportsFlakes"`
 }
 
 func getMessageName(s string) string {
@@ -237,6 +241,9 @@ func main() {
 		functionDefinition := computerDefinition.Functions[functionName]
 		if functionDefinition.HasProgress {
 			fmt.Printf("\t%sProgressReporter\n", functionName)
+		}
+		if functionDefinition.ReportsFlakes {
+			fmt.Printf("\tevaluation.FlakeReporter[TReference]\n")
 		}
 		for _, dependencyName := range slices.Sorted(slices.Values(functionDefinition.DependsOn)) {
 			dependencyDefinition := computerDefinition.Functions[dependencyName]

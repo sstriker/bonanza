@@ -136,7 +136,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 	switch result.Message.WhichOutcome() {
 	case model_fetch_pb.Result_Success_case:
 		if useActionCache {
-			if err := c.actionCache.UpdateActionResult(ctx, fetchPlatformECDHPublicKey, action, actionAdditionalData, resultReference); err != nil {
+			if err := c.actionCache.UpdateActionResult(ctx, fetchPlatformECDHPublicKey, action, actionAdditionalData, resultReference /* commandFailed = */, false); err != nil {
 				util.DefaultErrorLogger.Log(util.StatusWrap(err, "Failed to store fetch result in cache"))
 			}
 		}

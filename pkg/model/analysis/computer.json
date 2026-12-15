@@ -547,6 +547,7 @@
             "ActionEncoders"
          ],
          "hasProgress": true,
+         "reportsFlakes": true,
          "keyContainsReferences": true
       },
       "RegisteredExecutionPlatforms": {

@@ -468,3 +468,40 @@ func TestRecursiveComputerFailurePolicy(t *testing.T) {
 		require.Empty(t, h.lastFlakes)
 	})
 }
+
+func TestRecursiveComputerReportedFlakes(t *testing.T) {
+	// Evaluation functions may observe both a success and a failure
+	// for the key they evaluate in ways that are not visible to the
+	// evaluation cache (e.g., an action cache containing a failure,
+	// while executing the action again succeeds). These should be
+	// reported as flakes of the key, like those observed through
+	// the evaluation cache.
+	ctx := context.Background()
+	const keyO, keyS, keyA = 1, 2, 3
+	functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+		keyS: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			return 0x51, true
+		},
+		keyA: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			s, okS := get(keyS)
+			o, okO := get(keyO)
+			return s + o, okS && okO
+		},
+	}
+	overrides := map[uint32]uint32{keyO: 1}
+
+	h := newRestartTestHarness()
+	rootValue, _, _, err := h.buildConcurrently(ctx, functions, overrides, keyA)
+	require.NoError(t, err)
+	require.Equal(t, uint32(0x52), rootValue)
+	require.Empty(t, h.lastFlakes)
+
+	h = newRestartTestHarness()
+	h.reportFlakes = map[uint32]bool{keyS: true}
+	rootValue, _, _, err = h.buildConcurrently(ctx, functions, overrides, keyA)
+	require.NoError(t, err)
+	require.Equal(t, uint32(0x52), rootValue)
+	require.Len(t, h.lastFlakes, 1)
+	require.True(t, h.lastFlakes[0].FailureThenSuccess)
+	require.Empty(t, h.lastCacheConflicts)
+}

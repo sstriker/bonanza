@@ -124,6 +124,8 @@ func TestComputeRawActionResultValue(t *testing.T) {
 	// the provided BaseComputer. If workerResult is not nil, the
 	// action is expected to run, completing with the provided
 	// Result.
+	// Flakes reported to the environment, by direction.
+	var flakes []bool
 	computeWithKey := func(t *testing.T, bct *baseComputerTester, key model_core.Message[model_analysis_pb.RawActionResult_KeyView, model_core.CreatedObjectTree], workerResult *model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]) model_core.Message[model_analysis_pb.RawActionResult_ValueView, model_core.CreatedObjectTree] {
 		e := NewMockRawActionResultEnvironmentForTesting(ctrl)
 		e.EXPECT().GetActionEncodersValue(eqKey(&model_analysis_pb.ActionEncoders_KeyBuilder{})).
@@ -138,6 +140,10 @@ func TestComputeRawActionResultValue(t *testing.T) {
 		e.EXPECT().ReferenceObject(gomock.Any()).
 			DoAndReturn(capturer.ReferenceObject).AnyTimes()
 		e.EXPECT().ReportRawActionResultProgress(gomock.Any()).AnyTimes()
+		e.EXPECT().ReportFlake(gomock.Any(), gomock.Any(), gomock.Any()).
+			Do(func(failureThenSuccess bool, failureReference, successReference model_core.CreatedObjectTree) {
+				flakes = append(flakes, failureThenSuccess)
+			}).AnyTimes()
 
 		if workerResult != nil {
 			bct.executionClient.EXPECT().RunAction(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
@@ -344,7 +350,11 @@ func TestComputeRawActionResultValue(t *testing.T) {
 			valueFailure := computeWithKey(t, bctWithCache, key, &failure)
 			require.Equal(t, []object.LocalReference{getReference(t, valueFailure)}, getCachedReferences(actionCache))
 
+			// Executing the action again and succeeding
+			// should be reported as a flake of the key.
+			flakes = nil
 			valueSuccess := computeWithKey(t, bctWithCache, key, &success)
+			require.Equal(t, []bool{true}, flakes)
 			require.Equal(t, int64(0), readResult(t, valueSuccess).Message.GetExitCode())
 			require.Equal(t, []object.LocalReference{getReference(t, valueSuccess)}, getCachedReferences(actionCache))
 
@@ -368,7 +378,7 @@ func (ac *fakeActionCache) GetActionResult(ctx context.Context, platformECDHPubl
 	return &resultReference, true, nil
 }
 
-func (ac *fakeActionCache) UpdateActionResult(ctx context.Context, platformECDHPublicKey *ecdh.PublicKey, action *model_executewithstorage.Action[model_core.CreatedObjectTree], actionAdditionalData *encryptedaction_pb.Action_AdditionalData, resultReference *model_core.Decodable[model_core.CreatedObjectTree]) error {
+func (ac *fakeActionCache) UpdateActionResult(ctx context.Context, platformECDHPublicKey *ecdh.PublicKey, action *model_executewithstorage.Action[model_core.CreatedObjectTree], actionAdditionalData *encryptedaction_pb.Action_AdditionalData, resultReference *model_core.Decodable[model_core.CreatedObjectTree], commandFailed bool) error {
 	if ac.results == nil {
 		ac.results = map[object.LocalReference]model_core.Decodable[model_core.CreatedObjectTree]{}
 	}

@@ -142,6 +142,7 @@ func (rc *tagBackedActionCache[TReference, TMetadata]) UpdateActionResult(
 	action *Action[TReference],
 	actionAdditionalData *encryptedaction_pb.Action_AdditionalData,
 	resultReference *model_core.Decodable[TReference],
+	commandFailed bool,
 ) error {
 	// As objects cannot be empty, there is no way to store an
 	// entry for an action that yielded an empty result. Such
@@ -174,5 +175,30 @@ func (rc *tagBackedActionCache[TReference, TMetadata]) UpdateActionResult(
 	if err != nil {
 		return util.StatusWrap(err, "Failed to capture cache entry")
 	}
-	return rc.tagStore.UpdateTag(ctx, tagKeyHash.Value, rc.objectManager.ReferenceObject(capturedEntry))
+	entryReference := rc.objectManager.ReferenceObject(capturedEntry)
+	if !commandFailed {
+		// Successes are written without an epoch, meaning that
+		// storage keeps the value written last. This lets them
+		// replace failures, which are written with epoch zero.
+		return rc.tagStore.UpdateTag(ctx, tagKeyHash.Value, entryReference)
+	}
+
+	// Write failures as results, meaning that they have epoch zero.
+	// Storage prefers values having a higher epoch, and values
+	// without an epoch use their timestamp as one. Failures can
+	// therefore never replace a success, and of multiple failures,
+	// the one written first is kept. The write is not dropped if
+	// the evaluation of the action completes before it is sent.
+	return rc.tagStore.UpdateResultTag(context.WithoutCancel(ctx), tagKeyHash.Value, entryReference, model_tag.ResultTagModeResult, actionCacheResultTagOutcomeLogger[TReference]{})
+}
+
+// actionCacheResultTagOutcomeLogger logs failures to write tags of
+// action cache entries. As the action cache is used on a best-effort
+// basis, these failures are not propagated.
+type actionCacheResultTagOutcomeLogger[TReference any] struct{}
+
+func (actionCacheResultTagOutcomeLogger[TReference]) ReceiveResultTagOutcome(outcome model_tag.ResultTagOutcome[TReference]) {
+	if outcome.Err != nil {
+		util.DefaultErrorLogger.Log(util.StatusWrap(outcome.Err, "Failed to store action result in cache"))
+	}
 }
