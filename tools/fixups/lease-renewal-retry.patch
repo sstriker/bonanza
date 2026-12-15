@@ -1,5 +1,5 @@
 diff --git a/pkg/proto/storage/object/object.proto b/pkg/proto/storage/object/object.proto
-index 02923cea..0eabf994 100644
+index c8e7f5f3..d417539c 100644
 --- a/pkg/proto/storage/object/object.proto
 +++ b/pkg/proto/storage/object/object.proto
 @@ -2,6 +2,7 @@ edition = "2024";

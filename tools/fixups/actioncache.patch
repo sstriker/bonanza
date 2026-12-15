@@ -1,5 +1,98 @@
+diff --git a/pkg/model/analysis/http_file_contents.go b/pkg/model/analysis/http_file_contents.go
+index 9608c670..045576de 100644
+--- a/pkg/model/analysis/http_file_contents.go
++++ b/pkg/model/analysis/http_file_contents.go
+@@ -198,7 +198,7 @@ func (c *baseComputer[TReference, TMetadata]) runFetch(
+ 	fetchPlatformECDHPublicKey *ecdh.PublicKey,
+ 	action *model_executewithstorage.Action[TReference],
+ 	actionAdditionalData *encryptedaction_pb.Action_AdditionalData,
+-	actionEncoders *ActionEncoders[TReference],
++	actionEncoders *ActionEncoders[TReference, TMetadata],
+ 	e HTTPFileContentsEnvironment[TReference, TMetadata],
+ ) (*model_core.Decodable[TReference], error) {
+ 	var resultReference *model_core.Decodable[TReference]
+diff --git a/pkg/model/analysis/raw_action_result.go b/pkg/model/analysis/raw_action_result.go
+index c766ae56..8e380e0b 100644
+--- a/pkg/model/analysis/raw_action_result.go
++++ b/pkg/model/analysis/raw_action_result.go
+@@ -175,7 +175,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
+ func storeOutcomeOnlyResult[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+ 	ctx context.Context,
+ 	referenceFormat object.ReferenceFormat,
+-	actionEncoders *ActionEncoders[TReference],
++	actionEncoders *ActionEncoders[TReference, TMetadata],
+ 	objectManager model_core.ObjectManager[TReference, TMetadata],
+ 	resultReference model_core.Decodable[TReference],
+ ) (model_core.Decodable[TReference], bool, error) {
+diff --git a/pkg/model/analysis/raw_action_result_test.go b/pkg/model/analysis/raw_action_result_test.go
+index d0378174..5ae3eeb9 100644
+--- a/pkg/model/analysis/raw_action_result_test.go
++++ b/pkg/model/analysis/raw_action_result_test.go
+@@ -44,7 +44,7 @@ func newTestWorkerResult(
+ 	thread string,
+ 	userTime time.Duration,
+ ) model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]] {
+-	return newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
++	return newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[model_command_pb.ResultView] {
+ 		return (&model_command_pb.ResultBuilder{}).
+ 			SetExitCode(exitCode).
+ 			SetOutputsReference(attachObject(patcher, outputs).Build()).
+@@ -61,7 +61,7 @@ func newTestWorkerResult(
+ 				(&model_command_pb.LogTimingBuilder{}).
+ 					SetTotalDelay(wellknown.NewDurationBuilderFromProto(durationpb.New(userTime)).Build()).
+ 					Build(),
+-			))
++			)).Build()
+ 	})
+ }
+ 
+@@ -71,10 +71,10 @@ func newTestFailedWorkerResult(
+ 	s *status.Status,
+ 	outputs model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]],
+ ) model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]] {
+-	return newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
++	return newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[model_command_pb.ResultView] {
+ 		return (&model_command_pb.ResultBuilder{}).
+ 			SetStatus(wellknown.NewStatusBuilderFromProto(s.Proto()).Build()).
+-			SetOutputsReference(attachObject(patcher, outputs).Build())
++			SetOutputsReference(attachObject(patcher, outputs).Build()).Build()
+ 	})
+ }
+ 
+@@ -94,13 +94,13 @@ func TestComputeRawActionResultValue(t *testing.T) {
+ 	actionEncoders, err := bct.computer.ComputeActionEncodersObject(actionEncodersValue)
+ 	require.NoError(t, err)
+ 
+-	command := newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
+-		return (&model_command_pb.CommandBuilder{}).SetWorkingDirectory("work")
++	command := newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[model_command_pb.CommandView] {
++		return (&model_command_pb.CommandBuilder{}).SetWorkingDirectory("work").Build()
+ 	})
+-	action := newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
++	action := newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[model_command_pb.ActionView] {
+ 		return (&model_command_pb.ActionBuilder{}).
+ 			SetCommandReference(attachObject(patcher, command).Build()).
+-			SetInputRootReference((&model_filesystem_pb.DirectoryReferenceBuilder{}).Build())
++			SetInputRootReference((&model_filesystem_pb.DirectoryReferenceBuilder{}).Build()).Build()
+ 	})
+ 	key := newBuilderView[model_analysis_pb.RawActionResult_KeyView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RawActionResult_KeyBuilder {
+ 		return (&model_analysis_pb.RawActionResult_KeyBuilder{}).
+@@ -110,11 +110,11 @@ func TestComputeRawActionResultValue(t *testing.T) {
+ 				Build())
+ 	})
+ 
+-	outputs := newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
++	outputs := newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[model_command_pb.OutputsView] {
+ 		return (&model_command_pb.OutputsBuilder{}).
+ 			SetLogs(protorecord.BuildRepeatedMessage(
+ 				(&model_command_pb.LogBuilder{}).SetName("stdout").Build(),
+-			))
++			)).Build()
+ 	})
+ 
+ 	// computeWithTester runs ComputeRawActionResultValue() against
 diff --git a/pkg/model/evaluation/executor_action_cache_test.go b/pkg/model/evaluation/executor_action_cache_test.go
-index 7e4abd6c..5e4a7ab1 100644
+index 44fb8452..9262e4e0 100644
 --- a/pkg/model/evaluation/executor_action_cache_test.go
 +++ b/pkg/model/evaluation/executor_action_cache_test.go
 @@ -118,6 +118,7 @@ func (f *executorTestComputerFactory) NewComputer(
@@ -10,11 +103,32 @@ index 7e4abd6c..5e4a7ab1 100644
  	actionCache model_executewithstorage.ActionCache[buffered.Reference],
  ) evaluation.Computer[buffered.Reference, *model_core.LeakCheckingReferenceMetadata[buffered.ReferenceMetadata]] {
  	if actionCache == nil {
-@@ -214,6 +215,7 @@ func TestExecutorActionCache(t *testing.T) {
- 			binaryEncoderFactory,
- 			clock.SystemClock,
- 			analysisRegistry,
-+			/* fanOutClient = */ nil,
- 		)
- 		_, _, resultCode, err := executor.Execute(ctx, action, time.Minute, make(chan *model_core.Decodable[object.LocalReference], 10))
- 		require.NoError(t, err)
+diff --git a/pkg/model/executewithstorage/tag_backed_action_cache.go b/pkg/model/executewithstorage/tag_backed_action_cache.go
+index d070b16f..0a52f08b 100644
+--- a/pkg/model/executewithstorage/tag_backed_action_cache.go
++++ b/pkg/model/executewithstorage/tag_backed_action_cache.go
+@@ -153,8 +153,11 @@ func (rc *tagBackedActionCache[TReference, TMetadata]) UpdateActionResult(
+ 	if err != nil {
+ 		return err
+ 	}
+-	createdEntry, err := model_core.MarshalAndEncodeKeyed(
+-		model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_executewithstorage_pb.ActionResultCacheEntryBuilder {
++	createdEntry, err := model_core.NewKeyedMessageObjectWriter[TMetadata, model_executewithstorage_pb.ActionResultCacheEntryView](
++		rc.referenceFormat,
++		rc.entryEncoder,
++	).EncodeObject(
++		model_core.BuildPatched(model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_executewithstorage_pb.ActionResultCacheEntryBuilder {
+ 			return (&model_executewithstorage_pb.ActionResultCacheEntryBuilder{}).
+ 				SetResultReference(patcher.AddDecodableReference(
+ 					model_core.CopyDecodable(
+@@ -162,9 +165,7 @@ func (rc *tagBackedActionCache[TReference, TMetadata]) UpdateActionResult(
+ 						model_core.CaptureExistingObject(rc.objectManager, resultReference.Value),
+ 					),
+ 				).Build())
+-		}),
+-		rc.referenceFormat,
+-		rc.entryEncoder,
++		})),
+ 		tagKeyHash.GetDecodingParameters(),
+ 	)
+ 	if err != nil {

@@ -1,0 +1,42 @@
+load("@protobuf//bazel:proto_library.bzl", "proto_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//proto:def.bzl", "go_proto_library")
+
+proto_library(
+    name = "tag_proto",
+    srcs = ["tag.proto"],
+    import_prefix = "bonanza.build",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkg/proto/storage/object:object_proto",
+<<<<<<<
+=======
+        "@googleapis//google/rpc:status_proto",
+        "@protobuf//:duration_proto",
+        "@protobuf//:empty_proto",
+>>>>>>>
+        "@protobuf//:timestamp_proto",
+    ],
+)
+
+go_proto_library(
+    name = "tag_go_proto",
+    compilers = [
+        "@rules_go//proto:go_proto",
+        "@rules_go//proto:go_grpc_v2",
+    ],
+    importpath = "bonanza.build/pkg/proto/storage/tag",
+    proto = ":tag_proto",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkg/proto/storage/object",
+        "@org_golang_google_genproto_googleapis_rpc//status",
+    ],
+)
+
+go_library(
+    name = "tag",
+    embed = [":tag_go_proto"],
+    importpath = "bonanza.build/pkg/proto/storage/tag",
+    visibility = ["//visibility:public"],
+)

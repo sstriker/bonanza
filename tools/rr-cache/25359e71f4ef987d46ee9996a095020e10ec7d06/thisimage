@@ -105,7 +105,6 @@ type baseComputer[TReference object.BasicReference, TMetadata model_core.Referen
 	chunkingParameters       chunking.Parameters
 	filePool                 pool.FilePool
 	executionClient          remoteexecution.Client[*model_executewithstorage.Action[TReference], *model_core.Decodable[TReference], *model_core.Decodable[TReference]]
-	commandExecutionClient   remoteexecution.Client[*model_executewithstorage.Action[TReference], *model_core.Decodable[TReference], *model_core.Decodable[TReference]]
 	actionCache              model_executewithstorage.ActionCache[TReference]
 	bzlFileBuiltins          map[string]eval.Value
 	buildFileBuiltins        map[string]eval.Value
@@ -121,6 +120,7 @@ type baseComputer[TReference object.BasicReference, TMetadata model_core.Referen
 	// Public keys of credential services whose statements of which
 	// hosts a build may obtain credentials for are trusted.
 	credentialAuthorizationPublicKeys []ed25519.PublicKey
+	actionAffinityKeys                *actionAffinityKeys
 }
 
 // NewBaseComputer constructs a computer that is capable of performing
@@ -148,17 +148,12 @@ func NewBaseComputer[TReference object.BasicReference, TMetadata model_core.Refe
 	credentialGrant []byte,
 	credentialAuthorizationPublicKeys []ed25519.PublicKey,
 ) Computer[TReference, TMetadata] {
-	commandExecutionClient := executionClient
-	if actionCache != nil {
-		commandExecutionClient = model_executewithstorage.NewCachingClient(executionClient, actionCache)
-	}
 	return &baseComputer[TReference, TMetadata]{
 		parsedObjectPoolIngester: parsedObjectPoolIngester,
 		referenceFormat:          referenceFormat,
 		chunkingParameters:       chunkingParameters,
 		filePool:                 filePool,
 		executionClient:          executionClient,
-		commandExecutionClient:   commandExecutionClient,
 		actionCache:              actionCache,
 		bzlFileBuiltins:          bzlFileBuiltins,
 		buildFileBuiltins:        buildFileBuiltins,
@@ -168,6 +163,7 @@ func NewBaseComputer[TReference object.BasicReference, TMetadata model_core.Refe
 		credentialGrant:          credentialGrant,
 
 		credentialAuthorizationPublicKeys: credentialAuthorizationPublicKeys,
+		actionAffinityKeys:                newActionAffinityKeys(),
 	}
 }
 
@@ -220,12 +216,7 @@ func (c *baseComputer[TReference, TMetadata]) newValueEncodingOptionsFactory(e v
 	// using the same parameters as files, so that they can share
 	// data with files.
 	fileCreationParameters, ok := e.GetFileCreationParametersObject(&model_analysis_pb.FileCreationParameters_KeyBuilder{})
-	if !ok || starlarkValueEncoders == nil {
-		// Callers obtain the Starlark value encoders before
-		// calling this function, and pass nil if they are not
-		// available yet. They may become available
-		// independently of the file creation parameters, e.g.
-		// when evaluation is fanned out across builders.
+	if !ok {
 		return nil, evaluation.ErrMissingDependency
 	}
 	return &valueEncodingOptionsFactory[TReference, TMetadata]{

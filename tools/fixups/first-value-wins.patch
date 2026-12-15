@@ -1,0 +1,162 @@
+diff --git a/pkg/model/evaluation/executor_action_cache_test.go b/pkg/model/evaluation/executor_action_cache_test.go
+index 9262e4e0..8ebd775f 100644
+--- a/pkg/model/evaluation/executor_action_cache_test.go
++++ b/pkg/model/evaluation/executor_action_cache_test.go
+@@ -17,6 +17,7 @@ import (
+ 	"bonanza.build/pkg/model/evaluation"
+ 	model_executewithstorage "bonanza.build/pkg/model/executewithstorage"
+ 	model_parser "bonanza.build/pkg/model/parser"
++	model_tag "bonanza.build/pkg/model/tag"
+ 	encryptedaction_pb "bonanza.build/pkg/proto/encryptedaction"
+ 	model_chunking_pb "bonanza.build/pkg/proto/model/chunking"
+ 	model_encoding_pb "bonanza.build/pkg/proto/model/encoding"
+@@ -211,6 +212,9 @@ func TestExecutorActionCache(t *testing.T) {
+ 			ed25519.NewKeyFromSeed(bytes.Repeat([]byte{signatureSeed}, ed25519.SeedSize)),
+ 			/* uploadConcurrency = */ 1,
+ 			/* cacheLookupResultIndirectionMaximumAge = */ time.Hour,
++			/* maximumRestartedKeysRatio = */ 1,
++			model_tag.ResultTagModeMutable,
++			/* valueClassifier = */ nil,
+ 			binaryEncoderFactory,
+ 			clock.SystemClock,
+ 			analysisRegistry,
+diff --git a/pkg/model/executewithstorage/caching_client_test.go b/pkg/model/executewithstorage/caching_client_test.go
+index f47da680..fc5c6837 100644
+--- a/pkg/model/executewithstorage/caching_client_test.go
++++ b/pkg/model/executewithstorage/caching_client_test.go
+@@ -17,6 +17,7 @@ import (
+ 	model_encoding "bonanza.build/pkg/model/encoding"
+ 	"bonanza.build/pkg/model/executewithstorage"
+ 	model_parser "bonanza.build/pkg/model/parser"
++	model_tag "bonanza.build/pkg/model/tag"
+ 	messagetype_pb "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
+ 	encryptedaction_pb "bonanza.build/pkg/proto/encryptedaction"
+ 	model_encoding_pb "bonanza.build/pkg/proto/model/encoding"
+@@ -85,6 +86,20 @@ func (s *cachingClientTestStorage) UpdateTag(ctx context.Context, keyHash [sha25
+ 	return nil
+ }
+ 
++func (s *cachingClientTestStorage) UpdateResultTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference, mode model_tag.ResultTagMode, receiver model_tag.ResultTagOutcomeReceiver[object.LocalReference]) error {
++	// The action cache does not write result tags.
++	if err := s.UpdateTag(ctx, keyHash, reference); err != nil {
++		return err
++	}
++	receiver.ReceiveResultTagOutcome(model_tag.ResultTagOutcome[object.LocalReference]{
++		Kept:     reference,
++		Complete: true,
++		Own:      true,
++		Reported: true,
++	})
++	return nil
++}
++
+ // cachingClientTestBaseClient is a fake remote execution client that
+ // counts the number of actions that it runs, and returns a result
+ // whose decoding parameters are non-empty, so that tests can validate
+diff --git a/pkg/proto/storage/tag/BUILD.bazel b/pkg/proto/storage/tag/BUILD.bazel
+index 7cde4ade..1ec11fd1 100644
+--- a/pkg/proto/storage/tag/BUILD.bazel
++++ b/pkg/proto/storage/tag/BUILD.bazel
+@@ -9,6 +9,7 @@ proto_library(
+     visibility = ["//visibility:public"],
+     deps = [
+         "//pkg/proto/storage/object:object_proto",
++        "@protobuf//:empty_proto",
+         "@protobuf//:timestamp_proto",
+     ],
+ )
+diff --git a/pkg/proto/storage/tag/tag.proto b/pkg/proto/storage/tag/tag.proto
+index 1454c1e9..8c3f0c05 100644
+--- a/pkg/proto/storage/tag/tag.proto
++++ b/pkg/proto/storage/tag/tag.proto
+@@ -3,6 +3,7 @@ edition = "2024";
+ package bonanza.storage.tag;
+ 
+ import "bonanza.build/pkg/proto/storage/object/object.proto";
++import "google/protobuf/empty.proto";
+ import "google/protobuf/timestamp.proto";
+ 
+ option features.field_presence = IMPLICIT;
+diff --git a/pkg/storage/tag/grpc/BUILD.bazel b/pkg/storage/tag/grpc/BUILD.bazel
+index 5d391312..cd13677f 100644
+--- a/pkg/storage/tag/grpc/BUILD.bazel
++++ b/pkg/storage/tag/grpc/BUILD.bazel
+@@ -39,6 +39,7 @@ go_test(
+         "@org_golang_google_grpc//:grpc",  # keep
+         "@org_golang_google_grpc//codes",
+         "@org_golang_google_grpc//status",
++        "@org_golang_google_protobuf//types/known/emptypb",  # keep
+         "@org_golang_google_protobuf//types/known/timestamppb",
+         "@org_uber_go_mock//gomock",
+     ],
+diff --git a/pkg/storage/tag/keyfilter/shard_filter.go b/pkg/storage/tag/keyfilter/shard_filter.go
+index bdb8542b..f9333cb5 100644
+--- a/pkg/storage/tag/keyfilter/shard_filter.go
++++ b/pkg/storage/tag/keyfilter/shard_filter.go
+@@ -181,10 +181,11 @@ func NewFilteringUpdater[TLease any](base tag.Updater[object.Namespace, TLease],
+ 	}
+ }
+ 
+-func (u *filteringUpdater[TLease]) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease TLease) error {
+-	if err := u.base.UpdateTag(ctx, namespace, key, value, lease); err != nil {
+-		return err
++func (u *filteringUpdater[TLease]) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease TLease) (tag.SignedValue, bool, error) {
++	kept, complete, err := u.base.UpdateTag(ctx, namespace, key, value, lease)
++	if err != nil {
++		return tag.SignedValue{}, false, err
+ 	}
+ 	u.filter.Add(key)
+-	return nil
++	return kept, complete, nil
+ }
+diff --git a/pkg/storage/tag/keyfilter/shard_filter_test.go b/pkg/storage/tag/keyfilter/shard_filter_test.go
+index 0bb0b00a..6f66228b 100644
+--- a/pkg/storage/tag/keyfilter/shard_filter_test.go
++++ b/pkg/storage/tag/keyfilter/shard_filter_test.go
+@@ -44,8 +44,8 @@ func (r *countingResolver) ResolveTag(ctx context.Context, namespace object.Name
+ 
+ type nopUpdater struct{}
+ 
+-func (nopUpdater) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease []byte) error {
+-	return nil
++func (nopUpdater) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease []byte) (tag.SignedValue, bool, error) {
++	return value, false, nil
+ }
+ 
+ func TestShardFilter(t *testing.T) {
+@@ -68,7 +68,8 @@ func TestShardFilter(t *testing.T) {
+ 
+ 		// A key written before the first refresh is retained.
+ 		written := newKey(3)
+-		require.NoError(t, updater.UpdateTag(ctx, namespace, written, tag.SignedValue{}, nil))
++		_, _, err = updater.UpdateTag(ctx, namespace, written, tag.SignedValue{}, nil)
++		require.NoError(t, err)
+ 
+ 		require.NoError(t, sf.Refresh(ctx))
+ 		_, _, err = resolver.ResolveTag(ctx, namespace, newKey(2), nil)
+@@ -83,7 +84,8 @@ func TestShardFilter(t *testing.T) {
+ 		// Keys written after the refresh are visible
+ 		// immediately, and survive subsequent refreshes.
+ 		later := newKey(4)
+-		require.NoError(t, updater.UpdateTag(ctx, namespace, later, tag.SignedValue{}, nil))
++		_, _, err = updater.UpdateTag(ctx, namespace, later, tag.SignedValue{}, nil)
++		require.NoError(t, err)
+ 		require.NoError(t, sf.Refresh(ctx))
+ 		require.True(t, sf.MayContain(later))
+ 	})
+diff --git a/pkg/storage/tag/updater_server_test.go b/pkg/storage/tag/updater_server_test.go
+index 626ad5bc..5c347c48 100644
+--- a/pkg/storage/tag/updater_server_test.go
++++ b/pkg/storage/tag/updater_server_test.go
+@@ -26,9 +26,9 @@ type recordingUpdater struct {
+ 	values []tag.SignedValue
+ }
+ 
+-func (u *recordingUpdater) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease []byte) error {
++func (u *recordingUpdater) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease []byte) (tag.SignedValue, bool, error) {
+ 	u.values = append(u.values, value)
+-	return nil
++	return value, false, nil
+ }
+ 
+ func TestUpdaterServer(t *testing.T) {

@@ -1,0 +1,56 @@
+diff --git a/pkg/model/analysis/base_computer_test.go b/pkg/model/analysis/base_computer_test.go
+index 0007224c..4373aef3 100644
+--- a/pkg/model/analysis/base_computer_test.go
++++ b/pkg/model/analysis/base_computer_test.go
+@@ -185,7 +185,7 @@ func (bct *baseComputerTester) newFileReader() *model_filesystem.FileReader[mode
+ // newActionEncoders creates the object that analysis functions obtain
+ // from ActionEncoders, which tests can return when the analysis
+ // function requests it.
+-func (bct *baseComputerTester) newActionEncoders() *model_analysis.ActionEncoders[model_core.CreatedObjectTree] {
++func (bct *baseComputerTester) newActionEncoders() *model_analysis.ActionEncoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree] {
+ 	return util.Must(bct.computer.ComputeActionEncodersObject(
+ 		model_core.NewSimpleMessage[model_core.CreatedObjectTree](
+ 			testBuilderView[model_analysis_pb.ActionEncoders_ValueView](&model_analysis_pb.ActionEncoders_ValueBuilder{}),
+diff --git a/pkg/model/analysis/module_or_repository_context_internal_test.go b/pkg/model/analysis/module_or_repository_context_internal_test.go
+index c96a43cc..00a69dde 100644
+--- a/pkg/model/analysis/module_or_repository_context_internal_test.go
++++ b/pkg/model/analysis/module_or_repository_context_internal_test.go
+@@ -225,7 +225,7 @@ func (e *repoPlatformTestEnvironment) GetStableInputRootPathObject(key *model_an
+ 	return e.stableInputRootPath, e.stableInputRootPath != nil
+ }
+ 
+-func (e *repoPlatformTestEnvironment) GetActionEncodersObject(key *model_analysis_pb.ActionEncoders_KeyBuilder) (*ActionEncoders[model_core.CreatedObjectTree], bool) {
++func (e *repoPlatformTestEnvironment) GetActionEncodersObject(key *model_analysis_pb.ActionEncoders_KeyBuilder) (*ActionEncoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree], bool) {
+ 	e.requests = append(e.requests, "ActionEncoders")
+ 	return nil, false
+ }
+diff --git a/pkg/model/analysis/repo_environment_variable_test.go b/pkg/model/analysis/repo_environment_variable_test.go
+index dc2e3a34..292051a6 100644
+--- a/pkg/model/analysis/repo_environment_variable_test.go
++++ b/pkg/model/analysis/repo_environment_variable_test.go
+@@ -40,8 +40,8 @@ func TestRepoEnvironmentVariable(t *testing.T) {
+ 		}
+ 		return (&model_command_pb.EnvironmentVariableListBuilder{}).
+ 			SetParent((&model_command_pb.EnvironmentVariableList_ParentBuilder{}).
+-				SetReference(attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
+-					return (&list_pb.ListBuilder[model_command_pb.EnvironmentVariableListView]{}).SetElements(protorecord.BuildAll[model_command_pb.EnvironmentVariableListView](children))
++				SetReference(attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[list_pb.ListView[model_command_pb.EnvironmentVariableListView]] {
++					return (&list_pb.ListBuilder[model_command_pb.EnvironmentVariableListView]{}).SetElements(protorecord.BuildAll[model_command_pb.EnvironmentVariableListView](children)).Build()
+ 				})).Build()).
+ 				SetSummary((&model_command_pb.EnvironmentVariableListSummaryBuilder{}).SetFirstName(environmentVariables[0].GetName()).Build()).Build())
+ 	}
+diff --git a/pkg/model/analysis/repository_os_internal_test.go b/pkg/model/analysis/repository_os_internal_test.go
+index 22e4509c..7392c8c4 100644
+--- a/pkg/model/analysis/repository_os_internal_test.go
++++ b/pkg/model/analysis/repository_os_internal_test.go
+@@ -84,8 +84,8 @@ type repositoryOSAllVariablesTestEnvironment struct {
+ // GetActionEncodersObject returns action encoders without any readers,
+ // as the environment variables are stored in the value of
+ // RepoEnvironmentVariables itself.
+-func (*repositoryOSAllVariablesTestEnvironment) GetActionEncodersObject(key *model_analysis_pb.ActionEncoders_KeyBuilder) (*ActionEncoders[model_core.CreatedObjectTree], bool) {
+-	return &ActionEncoders[model_core.CreatedObjectTree]{}, true
++func (*repositoryOSAllVariablesTestEnvironment) GetActionEncodersObject(key *model_analysis_pb.ActionEncoders_KeyBuilder) (*ActionEncoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree], bool) {
++	return &ActionEncoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{}, true
+ }
+ 
+ func (e *repositoryOSAllVariablesTestEnvironment) GetRepoEnvironmentVariablesValue(key *model_analysis_pb.RepoEnvironmentVariables_KeyBuilder) model_core.Message[model_analysis_pb.RepoEnvironmentVariables_ValueView, model_core.CreatedObjectTree] {

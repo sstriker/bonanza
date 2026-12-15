@@ -1,8 +1,8 @@
 diff --git a/pkg/model/analysis/test_result.go b/pkg/model/analysis/test_result.go
-index e56d6f3d..521506b8 100644
+index 2ccceb4b..23086c4a 100644
 --- a/pkg/model/analysis/test_result.go
 +++ b/pkg/model/analysis/test_result.go
-@@ -311,16 +311,12 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTestResultValue(ctx context
+@@ -304,16 +304,12 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTestResultValue(ctx context
  	if err != nil {
  		return PatchedTestResultValue[TMetadata]{}, err
  	}
@@ -21,7 +21,7 @@ index e56d6f3d..521506b8 100644
  		commandReference, err := patcher.CaptureAndAddDecodableReference(ctx, createdCommand, e)
  		if err != nil {
  			return nil, err
-@@ -336,7 +332,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTestResultValue(ctx context
+@@ -329,7 +325,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTestResultValue(ctx context
  	if err != nil {
  		return PatchedTestResultValue[TMetadata]{}, fmt.Errorf("failed to create action: %w", err)
  	}
