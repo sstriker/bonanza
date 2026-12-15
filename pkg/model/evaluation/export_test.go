@@ -19,6 +19,7 @@ func GetMetricsForTesting() map[string]float64 {
 		"result_updates_kept_same_reference":      testutil.ToFloat64(resultTagUpdatesKeptSameReference),
 		"result_updates_kept_different_reference": testutil.ToFloat64(resultTagUpdatesKeptDifferentReference),
 		"result_updates_not_reported":             testutil.ToFloat64(resultTagUpdatesNotReported),
+		"result_updates_replaced":                 testutil.ToFloat64(resultTagUpdatesReplaced),
 		"adoptions_evaluation_cache":              testutil.ToFloat64(evaluationAdoptionsEvaluationCache),
 		"restarted_keys":                          testutil.ToFloat64(evaluationRestartedKeysTotal),
 		"restart_aborts_adopted_twice":            testutil.ToFloat64(evaluationRestartAbortsAdoptedTwice),

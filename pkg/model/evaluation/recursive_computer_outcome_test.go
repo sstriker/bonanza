@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"testing"
 
+	model_core "bonanza.build/pkg/model/core"
 	model_evaluation "bonanza.build/pkg/model/evaluation"
 	model_tag "bonanza.build/pkg/model/tag"
+	model_evaluation_cache_pb "bonanza.build/pkg/proto/model/evaluation/cache"
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/stretchr/testify/require"
@@ -154,4 +156,148 @@ func TestRecursiveComputerResultTagOutcomes(t *testing.T) {
 		require.Equal(t, codes.FailedPrecondition, status.Code(unwrapNestedErrors(err)))
 		require.NotZero(t, getMetricsDelta(metricsBefore)["result_updates_not_reported"])
 	})
+}
+
+// getLookupResultCase returns which kind of LookupResult message is
+// stored in an object. Cache entries written by the restart test
+// harness are not encrypted, meaning they can be read without
+// decoding parameters.
+func getLookupResultCase(t *testing.T, h *cacheTestHarness, reference object.LocalReference) string {
+	decodableReference, err := model_core.NewDecodable(reference, nil)
+	require.NoError(t, err)
+	lookupResult, err := h.lookupResultReader.ReadObject(context.Background(), decodableReference)
+	require.NoError(t, err)
+	return lookupResult.Message.WhichResult().String()
+}
+
+// TestRecursiveComputerReplacement checks that cache entries are
+// written as replacements in the cases where results that were stored
+// first must not be kept.
+func TestRecursiveComputerReplacement(t *testing.T) {
+	ctx := context.Background()
+
+	// O is overridden. Keys 10 to 29 are sources that yield a
+	// different value for every build. Each of them depends on an
+	// intermediate key in the range 40 to 59, which depends on O.
+	// Depending on the order of the references of the keys, sources
+	// either store their graphlets only, or both their graphlets and
+	// their values. Key 30 is requested, and depends on all sources.
+	const keyO, firstSource, sourcesCount, firstIntermediate = 1, 10, 20, 40
+	const root = firstSource + sourcesCount
+	sourceValue := func(build, i uint32) uint32 {
+		return build<<24 | (firstSource+i)<<8 | (2 + i)
+	}
+	newFunctions := func(build uint32) map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool) {
+		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){}
+		for i := uint32(0); i < sourcesCount; i++ {
+			functions[firstIntermediate+i] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				o, ok := get(keyO)
+				return o + 1 + i, ok
+			}
+			functions[firstSource+i] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				v, ok := get(firstIntermediate + i)
+				return build<<24 | (firstSource+i)<<8 | (v & 0xff), ok
+			}
+		}
+		functions[root] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			v, ok := uint32(0), true
+			for i := uint32(0); i < sourcesCount; i++ {
+				w, okSource := get(firstSource + i)
+				v += w
+				ok = ok && okSource
+			}
+			return v, ok
+		}
+		return functions
+	}
+	overrides := map[uint32]uint32{keyO: 1}
+	// requireConsistentEntries checks that the cache entries of
+	// sources don't contain the values of both builds.
+	requireConsistentEntries := func(t *testing.T, h *cacheTestHarness) {
+		for i := uint32(0); i < sourcesCount; i++ {
+			require.False(
+				t,
+				h.storage.tagsReachObjectContaining(marshaledCacheTestValue(sourceValue(0x51, i))) &&
+					h.storage.tagsReachObjectContaining(marshaledCacheTestValue(sourceValue(0x52, i))),
+				"Cache entries contain values of key %d computed by both builds",
+				firstSource+i,
+			)
+		}
+	}
+
+	t.Run("ChangeOfKind", func(t *testing.T) {
+		// If storage reports that it kept an entry of a
+		// different kind (e.g., a list of dependencies, for
+		// which the last value written is kept), the result is
+		// written once more as a replacement.
+		h := newRestartTestHarness()
+		_, _, _, err := h.buildConcurrently(ctx, newFunctions(0x51), overrides, root)
+		require.NoError(t, err)
+		var indexEntry object.LocalReference
+		for _, reference := range h.storage.hideTags() {
+			if getLookupResultCase(t, h, reference) == model_evaluation_cache_pb.LookupResult_Initial_case.String() {
+				indexEntry = reference
+				break
+			}
+		}
+		require.NotEqual(t, object.LocalReference{}, indexEntry)
+
+		reportedIndexEntry := false
+		h.storage.interceptResultTag = func(keyHash [sha256.Size]byte, reference object.LocalReference, answer func(), done func(model_tag.ResultTagOutcome[object.LocalReference])) {
+			h.storage.lock.Lock()
+			report := !reportedIndexEntry
+			reportedIndexEntry = true
+			h.storage.lock.Unlock()
+			if report {
+				done(model_tag.ResultTagOutcome[object.LocalReference]{
+					Kept:     indexEntry,
+					Complete: true,
+					Reported: true,
+				})
+				return
+			}
+			answer()
+		}
+		metricsBefore := model_evaluation.GetMetricsForTesting()
+		_, _, restartedKeysCount, err := h.buildConcurrently(ctx, newFunctions(0x51), overrides, root)
+		require.NoError(t, err)
+		require.Zero(t, restartedKeysCount)
+		require.Empty(t, h.lastCacheConflicts)
+		require.Equal(t, 1.0, getMetricsDelta(metricsBefore)["result_updates_replaced"])
+		require.Contains(t, h.storage.resultTagModes, model_tag.ResultTagModeReplacement)
+	})
+
+	for _, lostCase := range []string{
+		model_evaluation_cache_pb.LookupResult_HitValue_case.String(),
+		model_evaluation_cache_pb.LookupResult_HitGraphlet_case.String(),
+	} {
+		t.Run(lostCase, func(t *testing.T) {
+			// Sources write their graphlets and values
+			// separately. If storage keeps the one written by
+			// the first build for the one, but the one written
+			// by the second build for the other, the second
+			// build must adopt the value of the first build,
+			// and replace the entry that it wrote itself.
+			h := newRestartTestHarness()
+			_, _, _, err := h.buildConcurrently(ctx, newFunctions(0x51), overrides, root)
+			require.NoError(t, err)
+			firstTags := h.storage.hideTags()
+
+			h.storage.interceptResultTag = func(keyHash [sha256.Size]byte, reference object.LocalReference, answer func(), done func(model_tag.ResultTagOutcome[object.LocalReference])) {
+				if existing, ok := firstTags[keyHash]; ok && existing != reference && getLookupResultCase(t, h, reference) == lostCase {
+					h.storage.restoreTag(keyHash, existing)
+				}
+				answer()
+			}
+			metricsBefore := model_evaluation.GetMetricsForTesting()
+			_, _, _, err = h.buildConcurrently(ctx, newFunctions(0x52), overrides, root)
+			require.NoError(t, err)
+
+			metricsDelta := getMetricsDelta(metricsBefore)
+			require.NotZero(t, metricsDelta["adoptions_evaluation_cache"])
+			require.NotZero(t, metricsDelta["result_updates_replaced"])
+			require.Zero(t, metricsDelta["restart_aborts_adopted_twice"])
+			requireConsistentEntries(t, h)
+		})
+	}
 }
