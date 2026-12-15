@@ -51,6 +51,7 @@ type buildOutcome struct {
 	evaluations        map[uint32]int
 	restartedKeysCount uint64
 	err                error
+	cacheConflicts     []model_evaluation.CacheConflict[object.LocalReference, model_core.ReferenceMetadata]
 	// If collectTopLevelKeys is set, key references of the
 	// evaluations that are returned at the top level for the root
 	// key: the root key and the keys that it hoists, as opposed to
@@ -151,8 +152,9 @@ func (h *cacheTestHarness) runBuild(
 	})
 
 	outcome := buildOutcome{
-		err:          errBuild,
-		topLevelKeys: map[object.LocalReference]struct{}{},
+		err:            errBuild,
+		cacheConflicts: recursiveComputer.GetCacheConflicts(),
+		topLevelKeys:   map[object.LocalReference]struct{}{},
 	}
 	progress, err := recursiveComputer.GetProgress(context.Background())
 	if err != nil {
@@ -180,7 +182,8 @@ func (h *cacheTestHarness) runBuild(
 	return outcome
 }
 
-// buildConcurrently performs a build using runBuild().
+// buildConcurrently performs a build using runBuild(), and records the
+// cache conflicts of the build in the harness.
 func (h *cacheTestHarness) buildConcurrently(
 	ctx context.Context,
 	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
@@ -188,6 +191,7 @@ func (h *cacheTestHarness) buildConcurrently(
 	root uint32,
 ) (uint32, map[uint32]int, uint64, error) {
 	outcome := h.runBuild(ctx, functions, overrides, root)
+	h.lastCacheConflicts = outcome.cacheConflicts
 	return outcome.rootValue, outcome.evaluations, outcome.restartedKeysCount, outcome.err
 }
 
@@ -358,6 +362,11 @@ func TestRecursiveComputerRestart(t *testing.T) {
 		require.Equal(t, firstEvaluations, evaluations)
 		require.Equal(t, uint64(5), restartedKeysCount)
 
+		// S is reported as a conflict. As it consumed the value
+		// of O, it is reported as having variable dependencies.
+		require.Len(t, h.lastCacheConflicts, 1)
+		require.True(t, h.lastCacheConflicts[0].HasVariableDependencies)
+
 		// None of the cache entries may refer to the value of S
 		// computed by the second build. Entries written after S
 		// was settled (e.g., the ones of the probe key, which
@@ -485,6 +494,7 @@ func TestRecursiveComputerRestart(t *testing.T) {
 
 		sourceValue := uint32(secondSourceValue)
 		var sourceLock sync.Mutex
+		metricsBefore := model_evaluation.GetMetricsForTesting()
 		_, _, _, err := h.buildConcurrently(
 			ctx,
 			newFunctions(func() uint32 {
@@ -498,6 +508,10 @@ func TestRecursiveComputerRestart(t *testing.T) {
 		)
 		require.Equal(t, codes.Aborted, status.Code(unwrapNestedErrors(err)))
 		require.Zero(t, countNewWrites(h.storage.getWrites(), writesBefore, known))
+		metricsDelta := getMetricsDelta(metricsBefore)
+		require.Equal(t, 1.0, metricsDelta["adoptions_evaluation_cache"])
+		require.Equal(t, 1.0, metricsDelta["restart_aborts_adopted_twice"])
+		require.Len(t, h.lastCacheConflicts, 2)
 	})
 
 	t.Run("TooManyRestartedKeys", func(t *testing.T) {
@@ -512,8 +526,10 @@ func TestRecursiveComputerRestart(t *testing.T) {
 			}
 			answer()
 		}
+		metricsBefore := model_evaluation.GetMetricsForTesting()
 		_, _, _, err := h.buildConcurrently(ctx, newFunctions(func() uint32 { return secondSourceValue }, true, nil), overrides, keyR)
 		require.Equal(t, codes.Aborted, status.Code(unwrapNestedErrors(err)))
+		require.Equal(t, 1.0, getMetricsDelta(metricsBefore)["restart_aborts_restart_limit"])
 	})
 
 	t.Run("CompletionWaitsForAnswers", func(t *testing.T) {

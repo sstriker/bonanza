@@ -244,4 +244,27 @@ message Result {
   // outcomes can be obtained by requesting them in a separate build.
   bonanza.model.core.DecodableReference outcomes_reference = 2
       [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.evaluation.Evaluations>];
+
+  message CacheConflict {
+    // The key for which another build stored a different value in
+    // the cache first.
+    bonanza.model.core.Any key = 1;
+
+    // Whether the value of the key was computed from the values of
+    // other keys. These values were the ones stored in the cache, as
+    // values are only written to the cache once the values they
+    // consumed are settled. A difference therefore indicates that the
+    // evaluation function of the key is not deterministic. If not set,
+    // the key obtains its value from a source outside the build (e.g.,
+    // by executing an action), for which a difference indicates that
+    // the source is not reproducible.
+    bool has_variable_dependencies = 2;
+  }
+
+  // Keys for which this build computed a value that differs from the
+  // one another build stored in the cache first. This build adopted
+  // the values stored by the other builds. Conflicts are only
+  // detected if the builder writes results to the cache as values of
+  // which the first one is kept.
+  repeated CacheConflict cache_conflicts = 3;
 }

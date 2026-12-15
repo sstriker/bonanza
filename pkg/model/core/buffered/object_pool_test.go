@@ -681,6 +681,7 @@ func TestObjectPool(t *testing.T) {
 		require.NoError(t, outcome.Err)
 		require.True(t, outcome.Reported)
 		require.True(t, outcome.Complete)
+		require.True(t, outcome.Own)
 		require.Equal(t, leaf1.LocalReference, outcome.Kept.LocalReference)
 		require.NoError(t, h.pool.FlushTags(context.Background()))
 		select {
@@ -728,12 +729,54 @@ func TestObjectPool(t *testing.T) {
 		outcome := <-outcomes
 		require.NoError(t, outcome.Err)
 		require.True(t, outcome.Reported)
+		require.False(t, outcome.Own)
 		require.Equal(t, leaf2.LocalReference, outcome.Kept.LocalReference)
 
 		// A different value with an invalid signature must be
 		// rejected.
 		outcome = <-outcomes
 		require.Error(t, outcome.Err)
+		h.close()
+	})
+
+	t.Run("UpdateResultTagKeptSameReference", func(t *testing.T) {
+		// If storage kept a value with the same reference that
+		// was written by another writer, the outcome should
+		// indicate that the value is not our own.
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 10, nil)
+		privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		tagUpdater := buffered.NewTagBoundUpdater(h.pool, privateKey, clock.SystemClock)
+		var keyHash [32]byte
+		keyHash[0] = 8
+		epoch := time.Unix(0, 0)
+		otherValue, err := (&tag.Value{
+			Reference: leaf1.LocalReference,
+			Timestamp: time.Unix(1000, 0),
+			Epoch:     &epoch,
+		}).Sign(privateKey, keyHash)
+		require.NoError(t, err)
+
+		outcomes := make(outcomeReceiver, 10)
+		require.NoError(t, tagUpdater.UpdateResultTag(context.Background(), keyHash, buffered.Reference{
+			LocalReference: leaf1.LocalReference,
+		}, model_tag.ResultTagModeResult, outcomeReceiver(outcomes)))
+		require.NotNil(t, h.expectRequest().GetInitiateDag())
+		h.finalizeObject(0, 0, nil)
+		h.respond(dag_pb.UploadDagsResponse_builder{
+			FinalizeTag: dag_pb.UploadDagsResponse_FinalizeTag_builder{
+				RootReferenceIndex: 0,
+				SignedValue: tag_pb.SignedValue_builder{
+					Value:     otherValue.Value.ToProto(),
+					Signature: otherValue.Signature[:],
+				}.Build(),
+			}.Build(),
+		}.Build())
+
+		outcome := <-outcomes
+		require.NoError(t, outcome.Err)
+		require.True(t, outcome.Reported)
+		require.False(t, outcome.Own)
+		require.Equal(t, leaf1.LocalReference, outcome.Kept.LocalReference)
 		h.close()
 	})
 

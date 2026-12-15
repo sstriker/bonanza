@@ -443,6 +443,18 @@ func main() {
 	}
 	fmt.Printf("}\n")
 
+	// Key types of functions that are not pure.
+	fmt.Printf("// ImpureKeyTypes contains the key types of functions whose values\n")
+	fmt.Printf("// do not only depend on their keys and the values of their\n")
+	fmt.Printf("// dependencies.\n")
+	fmt.Printf("var ImpureKeyTypes = []string{\n")
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		if computerDefinition.Functions[functionName].Impure != "" {
+			fmt.Printf("\tkeyMessageName%s,\n", functionName)
+		}
+	}
+	fmt.Printf("}\n")
+
 	fmt.Printf("type typedComputer[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {\n")
 	fmt.Printf("\tbase Computer[TReference, TMetadata]\n")
 	fmt.Printf("}\n")
