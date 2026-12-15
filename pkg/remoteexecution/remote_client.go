@@ -69,7 +69,8 @@ func (c *remoteClient) RunAction(ctx context.Context, platformECDHPublicKey *ecd
 		ctxWithCancel, cancel := context.WithCancel(ctx)
 		defer cancel()
 		client, err := c.executionClient.Execute(ctxWithCancel, remoteexecution_pb.ExecuteRequest_builder{
-			Action: action,
+			Action:      action,
+			AffinityKey: AffinityKeyFromContext(ctx),
 			// TODO: Priority.
 		}.Build())
 		if err != nil {

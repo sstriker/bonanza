@@ -22,11 +22,12 @@ const (
 )
 
 type ExecuteRequest struct {
-	state               protoimpl.MessageState  `protogen:"opaque.v1"`
-	xxx_hidden_Action   *encryptedaction.Action `protobuf:"bytes,1,opt,name=action"`
-	xxx_hidden_Priority int32                   `protobuf:"varint,2,opt,name=priority"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state                  protoimpl.MessageState  `protogen:"opaque.v1"`
+	xxx_hidden_Action      *encryptedaction.Action `protobuf:"bytes,1,opt,name=action"`
+	xxx_hidden_Priority    int32                   `protobuf:"varint,2,opt,name=priority"`
+	xxx_hidden_AffinityKey []byte                  `protobuf:"bytes,3,opt,name=affinity_key,json=affinityKey"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *ExecuteRequest) Reset() {
@@ -68,12 +69,26 @@ func (x *ExecuteRequest) GetPriority() int32 {
 	return 0
 }
 
+func (x *ExecuteRequest) GetAffinityKey() []byte {
+	if x != nil {
+		return x.xxx_hidden_AffinityKey
+	}
+	return nil
+}
+
 func (x *ExecuteRequest) SetAction(v *encryptedaction.Action) {
 	x.xxx_hidden_Action = v
 }
 
 func (x *ExecuteRequest) SetPriority(v int32) {
 	x.xxx_hidden_Priority = v
+}
+
+func (x *ExecuteRequest) SetAffinityKey(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_AffinityKey = v
 }
 
 func (x *ExecuteRequest) HasAction() bool {
@@ -90,8 +105,9 @@ func (x *ExecuteRequest) ClearAction() {
 type ExecuteRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Action   *encryptedaction.Action
-	Priority int32
+	Action      *encryptedaction.Action
+	Priority    int32
+	AffinityKey []byte
 }
 
 func (b0 ExecuteRequest_builder) Build() *ExecuteRequest {
@@ -100,6 +116,7 @@ func (b0 ExecuteRequest_builder) Build() *ExecuteRequest {
 	_, _ = b, x
 	x.xxx_hidden_Action = b.Action
 	x.xxx_hidden_Priority = b.Priority
+	x.xxx_hidden_AffinityKey = b.AffinityKey
 	return m0
 }
 
@@ -572,10 +589,11 @@ var File_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto protorefl
 
 const file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_rawDesc = "" +
 	"\n" +
-	"=bonanza.build/pkg/proto/remoteexecution/remoteexecution.proto\x12\x17bonanza.remoteexecution\x1a=bonanza.build/pkg/proto/encryptedaction/encryptedaction.proto\"e\n" +
+	"=bonanza.build/pkg/proto/remoteexecution/remoteexecution.proto\x12\x17bonanza.remoteexecution\x1a=bonanza.build/pkg/proto/encryptedaction/encryptedaction.proto\"\x88\x01\n" +
 	"\x0eExecuteRequest\x127\n" +
 	"\x06action\x18\x01 \x01(\v2\x1f.bonanza.encryptedaction.ActionR\x06action\x12\x1a\n" +
-	"\bpriority\x18\x02 \x01(\x05R\bpriority\"*\n" +
+	"\bpriority\x18\x02 \x01(\x05R\bpriority\x12!\n" +
+	"\faffinity_key\x18\x03 \x01(\fR\vaffinityKey\"*\n" +
 	"\x14WaitExecutionRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"\xcf\x03\n" +
 	"\x0fExecuteResponse\x12\x12\n" +

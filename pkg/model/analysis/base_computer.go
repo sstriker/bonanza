@@ -113,6 +113,7 @@ type baseComputer[TReference object.BasicReference, TMetadata model_core.Referen
 	// Public keys of credential services whose statements of which
 	// hosts a build may obtain credentials for are trusted.
 	credentialAuthorizationPublicKeys []ed25519.PublicKey
+	actionAffinityKeys                *actionAffinityKeys
 }
 
 // NewBaseComputer constructs a computer that is capable of performing
@@ -144,6 +145,7 @@ func NewBaseComputer[TReference object.BasicReference, TMetadata model_core.Refe
 		credentialGrant:          credentialGrant,
 
 		credentialAuthorizationPublicKeys: credentialAuthorizationPublicKeys,
+		actionAffinityKeys:                newActionAffinityKeys(),
 	}
 }
 

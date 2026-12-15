@@ -53,6 +53,10 @@ func MapExecutionUpdateEvent[TFrom, TTo any](update ExecutionUpdate[TFrom], mapp
 // be provided. While the action is queued or executing, updates on its
 // stage and any execution events are provided through an iterator.
 // Upon completion, a single result is returned.
+//
+// The context provided to RunAction() may carry an affinity key that
+// was attached using ContextWithAffinityKey(), which implementations
+// that submit actions to a scheduler forward as a scheduling hint.
 type Client[TAction, TEvent, TResult any] interface {
 	RunAction(ctx context.Context, platformECDHPublicKey *ecdh.PublicKey, action TAction, actionAdditionalData *encryptedaction_pb.Action_AdditionalData, result *TResult, errOut *error) iter.Seq[ExecutionUpdate[TEvent]]
 }
