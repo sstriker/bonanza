@@ -56,11 +56,18 @@ var frontierTiers = []evaluation.FrontierTier{
 		},
 	},
 	{
+		// PackageDependencies is the table of dependencies of
+		// the targets of a package that queries walk
+		// (query-design.md §4.0). It is a function of the
+		// package's value, so it is part of the same tier
+		// (query-design.md §5.1). Query keys that merge, such as
+		// QueryExpansion and QueryTargets, are not units (QD8).
 		Name:         "loading",
 		DeepStopSets: [][]string{{"source", "repo"}},
 		KeyTypes: []string{
 			"bonanza.model.analysis.Package.Key",
 			"bonanza.model.analysis.CompiledBzlFile.Key",
+			"bonanza.model.analysis.PackageDependencies.Key",
 		},
 	},
 	{
