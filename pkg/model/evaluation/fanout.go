@@ -64,7 +64,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) shouldDelegate(ctx context.C
 	router := rc.fanOutRouter
 	eligible := router != nil &&
 		rc.isDelegatableUnit(ks) &&
-		!ks.evaluateLocally
+		!(ks.evaluateLocally && ks.localRun == rc.run)
 	rc.lock.RUnlock()
 	if !eligible {
 		return false
@@ -94,6 +94,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) isDelegatableUnit(ks *KeySta
 func (rc *RecursiveComputer[TReference, TMetadata]) EvaluateLocally(ks *KeyState[TReference, TMetadata]) {
 	rc.lock.Lock()
 	ks.evaluateLocally = true
+	ks.localRun = rc.run
 	rc.lock.Unlock()
 }
 
@@ -182,6 +183,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ResumeWaitingKey(ks *KeyStat
 	}
 	rc.waitingKeys.remove(ks)
 	ks.evaluateLocally = true
+	ks.localRun = rc.run
 	ks.valueState = initialValueState[TReference, TMetadata]{}
 	rc.enqueueForEvaluation(ks)
 }

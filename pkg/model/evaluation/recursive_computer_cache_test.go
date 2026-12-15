@@ -287,6 +287,9 @@ type cacheTestHarness struct {
 	// as they complete, so that memory use does not grow with the
 	// number of task runs.
 	mergeStoredResults bool
+	// SCRATCH: "", "affine" or "any".
+	reuseMode               string
+	reuseMaximumSessionKeys uint64
 }
 
 const cacheTestIndirectionMaximumAge = time.Hour

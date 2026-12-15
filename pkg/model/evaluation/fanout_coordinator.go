@@ -703,12 +703,15 @@ type InProcessFanOutBatchRunner[TReference object.BasicReference, TMetadata mode
 	// If set, called after a task completes, with the
 	// RecursiveComputer that evaluated it.
 	OnCompletion func(rc *RecursiveComputer[TReference, TMetadata])
+	// SCRATCH: called after every run.
+	OnRun func(info FanOutRunInfo)
 }
 
 // RunBatch evaluates a batch of units in a new RecursiveComputer. Units
 // it depends on that are not in the batch are not evaluated, but
 // returned as needed keys.
 func (r *InProcessFanOutBatchRunner[TReference, TMetadata]) RunBatch(ctx context.Context, batch FanOutBatch[TReference]) (FanOutBatchResult[TReference], error) {
+	scratchStart := time.Now()
 	rc, queues, err := r.NewRecursiveComputer()
 	if err != nil {
 		return FanOutBatchResult[TReference]{}, err
@@ -760,6 +763,17 @@ func (r *InProcessFanOutBatchRunner[TReference, TMetadata]) RunBatch(ctx context
 	}
 	if r.OnCompletion != nil {
 		r.OnCompletion(rc)
+	}
+	if r.OnRun != nil {
+		keys := rc.GetStatistics().Keys
+		r.OnRun(FanOutRunInfo{
+			Units:       len(batch.Keys),
+			NeededKeys:  len(result.NeededKeys),
+			Failed:      result.Failure != nil,
+			Seconds:     time.Since(scratchStart).Seconds(),
+			KeysCreated: keys,
+			KeysAtEnd:   keys,
+		})
 	}
 	return result, nil
 }

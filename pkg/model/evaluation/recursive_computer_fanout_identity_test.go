@@ -3,6 +3,8 @@ package evaluation_test
 import (
 	"context"
 	"fmt"
+	"os"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -98,6 +100,14 @@ type fanOutBuildOutcome struct {
 	// and the largest height of a deep entry written.
 	uncoveredDeepEntryReferences uint64
 	maximumDeepEntryHeight       int
+
+	// SCRATCH
+	breakdown         map[string]uint64
+	runs              []model_evaluation.FanOutRunInfo
+	sessionKeys       []uint64
+	sessionsDropped   int
+	retainedHeapBytes uint64
+	resolvesByKind    map[string]int
 }
 
 // addStoredResults records what a RecursiveComputer stored.
@@ -142,26 +152,60 @@ func (h *cacheTestHarness) fanOutBuild(
 	}
 	var lock sync.Mutex
 	var computers []*cacheTestComputer
-	runner := &model_evaluation.InProcessFanOutBatchRunner[object.LocalReference, model_core.ReferenceMetadata]{
-		NewRecursiveComputer: func() (*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata], error) {
-			computer := &cacheTestComputer{
-				functions:   functions,
-				evaluations: map[uint32]int{},
-			}
-			lock.Lock()
-			computers = append(computers, computer)
-			lock.Unlock()
-			rc, queues := h.newRecursiveComputer(t, computer, overrides)
-			return rc, queues, nil
-		},
-		UploadConcurrency: 2,
-		OnCompletion: func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
-			lock.Lock()
-			outcome.addStoredResults(rc.GetStoredResults(ctx))
-			outcome.taskKeyStates += rc.GetStatistics().Keys
-			outcome.addStatistics(rc.GetDeepEntryStatistics())
-			lock.Unlock()
-		},
+	newRecursiveComputer := func() (*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata], error) {
+		computer := &cacheTestComputer{
+			functions:   functions,
+			evaluations: map[uint32]int{},
+		}
+		lock.Lock()
+		computers = append(computers, computer)
+		lock.Unlock()
+		rc, queues := h.newRecursiveComputer(t, computer, overrides)
+		return rc, queues, nil
+	}
+	outcome.breakdown = map[string]uint64{}
+	if v := os.Getenv("BONANZA_SCRATCH_REUSE"); v != "" && h.reuseMode == "" {
+		h.reuseMode = v
+	}
+	onEnd := func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+		lock.Lock()
+		outcome.addStoredResults(rc.GetStoredResults(ctx))
+		keys := rc.GetStatistics().Keys
+		outcome.taskKeyStates += keys
+		outcome.addStatistics(rc.GetDeepEntryStatistics())
+		for k, v := range rc.GetKeyStateBreakdown() {
+			outcome.breakdown[k] += v
+		}
+		if h.reuseMode != "" {
+			outcome.sessionKeys = append(outcome.sessionKeys, keys)
+		}
+		lock.Unlock()
+	}
+	onRun := func(info model_evaluation.FanOutRunInfo) {
+		lock.Lock()
+		outcome.runs = append(outcome.runs, info)
+		lock.Unlock()
+	}
+	var runner model_evaluation.FanOutBatchRunner[object.LocalReference]
+	var reusingRunner *model_evaluation.ReusingInProcessFanOutBatchRunner[object.LocalReference, model_core.ReferenceMetadata]
+	if h.reuseMode != "" {
+		reusingRunner = &model_evaluation.ReusingInProcessFanOutBatchRunner[object.LocalReference, model_core.ReferenceMetadata]{
+			NewRecursiveComputer: newRecursiveComputer,
+			UploadConcurrency:    2,
+			Sessions:             concurrency,
+			Affine:               h.reuseMode == "affine",
+			MaximumSessionKeys:   h.reuseMaximumSessionKeys,
+			OnRun:                onRun,
+			OnSessionEnd:         onEnd,
+		}
+		runner = reusingRunner
+	} else {
+		runner = &model_evaluation.InProcessFanOutBatchRunner[object.LocalReference, model_core.ReferenceMetadata]{
+			NewRecursiveComputer: newRecursiveComputer,
+			UploadConcurrency:    2,
+			OnCompletion:         onEnd,
+			OnRun:                onRun,
+		}
 	}
 
 	h.fanOutRouter = router
@@ -185,6 +229,24 @@ func (h *cacheTestHarness) fanOutBuild(
 			return coordinator.WaitForEvaluation(ctx, []*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{b.probeKeyState})
 		})
 	}))
+	outcome.statistics = coordinator.GetStatistics()
+	if reusingRunner != nil {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		before := m.HeapAlloc
+		reusingRunner.Close()
+		outcome.sessionsDropped = reusingRunner.Dropped
+		reusingRunner, runner, coordinator = nil, nil, nil
+		computers2 := computers
+		computers = nil
+		runtime.GC()
+		runtime.ReadMemStats(&m)
+		if before > m.HeapAlloc {
+			outcome.retainedHeapBytes = before - m.HeapAlloc
+		}
+		computers = computers2
+	}
 	h.afterUpload = func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
 		outcome.addStoredResults(rc.GetStoredResults(ctx))
 		outcome.keys = rc.GetStatistics().Keys
@@ -208,7 +270,6 @@ func (h *cacheTestHarness) fanOutBuild(
 			outcome.computeCompletions += count
 		}
 	}
-	outcome.statistics = coordinator.GetStatistics()
 	if outcome.merged != nil {
 		outcome.storedResults = []map[object.LocalReference]model_evaluation.StoredResult{outcome.merged}
 		outcome.merged = nil

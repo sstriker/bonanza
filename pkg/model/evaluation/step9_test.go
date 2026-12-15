@@ -9,6 +9,8 @@ import (
 	"os"
 	"runtime"
 	"runtime/pprof"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -195,6 +197,19 @@ type step9ModeResult struct {
 	NoOpTagResolvesFound         int
 	NoOpTagResolves              int
 	NoOpEvaluations              int
+
+	// SCRATCH
+	Breakdown            map[string]uint64
+	RunsDone             int
+	RunsNeeds            int
+	SecondsDone          float64
+	SecondsNeeds         float64
+	KeysCreatedPerRunP50 uint64
+	KeysCreatedPerRunMax uint64
+	UnitRunsDone         int
+	SessionKeys          []uint64
+	SessionsDropped      int
+	RetainedHeapBytes    uint64
 }
 
 // sampleHeap samples the heap until stopped, returning the peak.
@@ -266,6 +281,7 @@ func TestStep9FanOut(t *testing.T) {
 				outcome.storedResults = append(outcome.storedResults, rc.GetStoredResults(ctx))
 				outcome.keys = rc.GetStatistics().Keys
 				outcome.addStatistics(rc.GetDeepEntryStatistics())
+				outcome.breakdown = rc.GetKeyStateBreakdown()
 			}
 			b := h.startBuild(t, functions, overrides, root)
 			require.NoError(t, b.evaluate(ctx))
@@ -281,6 +297,27 @@ func TestStep9FanOut(t *testing.T) {
 			outcome = h.fanOutBuild(ctx, t, functions, overrides, root, model_evaluation.NewEscalatingFanOutRouter(2), 2, 64)
 		case "force":
 			outcome = h.fanOutBuild(ctx, t, functions, overrides, root, forceRouter(), 2, 64)
+		case "escalate", "escalate-reuse":
+			// Collapsed at first; escalates after a given time,
+			// after which the coordinator keeps one in two
+			// units.
+			after, err := time.ParseDuration(os.Getenv("BONANZA_STEP9_ESCALATE_AFTER"))
+			require.NoError(t, err)
+			router := model_evaluation.NewEscalatingFanOutRouter(2)
+			timer := time.AfterFunc(after, func() { router.Escalate("test") })
+			if mode == "escalate-reuse" {
+				h.reuseMode = "any"
+			}
+			outcome = h.fanOutBuild(ctx, t, functions, overrides, root, router, 2, 64)
+			timer.Stop()
+		case "reuse-affine", "reuse-any", "reuse-any-cap":
+			h.reuseMode = strings.TrimPrefix(strings.TrimSuffix(mode, "-cap"), "reuse-")
+			if strings.HasSuffix(mode, "-cap") {
+				v, err := strconv.ParseUint(os.Getenv("BONANZA_STEP9_SESSION_KEYS"), 10, 64)
+				require.NoError(t, err)
+				h.reuseMaximumSessionKeys = v
+			}
+			outcome = h.fanOutBuild(ctx, t, functions, overrides, root, forceRouter(), 2, 64)
 		default:
 			t.Fatalf("unknown mode %#v", mode)
 		}
@@ -289,6 +326,29 @@ func TestStep9FanOut(t *testing.T) {
 			result.PeakHeapAboveStartBytes = peak - heapAtStart
 		}
 		result.Value = outcome.value
+		result.Breakdown = outcome.breakdown
+		result.SessionKeys = outcome.sessionKeys
+		result.SessionsDropped = outcome.sessionsDropped
+		result.RetainedHeapBytes = outcome.retainedHeapBytes
+		{
+			var created []uint64
+			for _, run := range outcome.runs {
+				created = append(created, run.KeysCreated)
+				if run.NeededKeys == 0 {
+					result.RunsDone++
+					result.SecondsDone += run.Seconds
+					result.UnitRunsDone += run.Units
+				} else {
+					result.RunsNeeds++
+					result.SecondsNeeds += run.Seconds
+				}
+			}
+			if len(created) > 0 {
+				slices.Sort(created)
+				result.KeysCreatedPerRunP50 = created[len(created)/2]
+				result.KeysCreatedPerRunMax = created[len(created)-1]
+			}
+		}
 		result.CoordinatorKeys = outcome.keys
 		result.TaskKeyStates = outcome.taskKeyStates
 		result.ComputeCompletions = outcome.computeCompletions
@@ -320,7 +380,7 @@ func TestStep9FanOut(t *testing.T) {
 		}
 		result.DuplicationFactor = float64(result.ComputeCompletions) / float64(single.ComputeCompletions)
 
-		if mode == "off" {
+		if mode == "off" && os.Getenv("BONANZA_STEP9_NOOP") != "0" {
 			// Build again: only the whole-build entry of the
 			// root is resolved successfully.
 			resolves, resolvesFound := h.storage.tagResolves, h.storage.tagResolvesFound

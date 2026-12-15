@@ -162,8 +162,14 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// is stalled, and stalledWait is closed.
 	fanOutRouter FanOutRouter
 	waitingKeys  keyStateList[TReference, TMetadata]
-	stalled      bool
-	stalledWait  chan struct{}
+	// SCRATCH: the number of the current run of a session.
+	run           uint64
+	sessionMode   bool
+	noRecheck     bool
+	cycleCheck    bool
+	parkLeftovers bool
+	stalled       bool
+	stalledWait   chan struct{}
 }
 
 // depthFirstAdmission is the default value of
@@ -258,7 +264,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 			break
 		}
 
-		if rc.evaluatableKeysCount == 0 && rc.evaluatingKeys.empty() && rc.blockedKeys.empty() && !rc.waitingKeys.empty() {
+		if rc.evaluatableKeysCount == 0 && rc.evaluatingKeys.empty() && (rc.blockedKeys.empty() || (rc.sessionMode && !rc.cycleCheck)) && !rc.waitingKeys.empty() {
 			// PROTOTYPE: no keys are blocked, but some are
 			// waiting to be evaluated by another builder.
 			rc.setStalledLocked()
@@ -305,7 +311,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 					// are blocked on keys that are
 					// waiting to be evaluated by
 					// another builder.
-					if rc.waitingKeys.empty() {
+					if rc.waitingKeys.empty() && !rc.sessionMode {
 						panic("no cyclic blocked keys found")
 					}
 					rc.setStalledLocked()
@@ -408,6 +414,14 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 	if ks.restarts == 0 {
 		ks.firstEvaluationStart = ks.currentEvaluationStart
 	}
+	if rc.sessionMode && ks.blockedOnKeys != nil {
+		if ks.blockedRun != rc.run && !rc.noRecheck {
+			if _, ok := ks.valueState.(*computingValueState[TReference, TMetadata]); ok {
+				ks.valueState = initialValueState[TReference, TMetadata]{}
+			}
+		}
+		ks.blockedOnKeys = nil
+	}
 	valueState := ks.valueState
 	rc.lock.Unlock()
 
@@ -422,6 +436,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 			// PROTOTYPE: the key is evaluated by another
 			// builder.
 			rc.waitingKeys.pushLast(ks)
+			ks.blockedRun = rc.run
 		} else if len(missingDependencies) == 0 && !newValueState.isEvaluated() {
 			// A cache lookup yielded a miss. Move the key
 			// to its regular queue to evaluate it.
@@ -435,8 +450,15 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 			}
 			ks.restarts++
 			restartImmediately := true
+			if rc.sessionMode {
+				ks.blockedRun = rc.run
+				ks.blockedOnKeys = missingDependencies
+			}
 			for _, ksDep := range missingDependencies {
 				if !ksDep.valueState.isEvaluated() {
+					if rc.sessionMode && rc.parkLeftovers {
+						rc.demandLocked(ksDep)
+					}
 					ksDep.blocking = append(ksDep.blocking, ks)
 					if ks.blockedCount == 0 {
 						rc.blockedKeys.pushLast(ks)
@@ -523,7 +545,13 @@ func (rc *RecursiveComputer[TReference, TMetadata]) evaluatedKeyState(ks *KeySta
 		ksBlocked.blockedCount--
 		if ksBlocked.blockedCount == 0 {
 			rc.blockedKeys.remove(ksBlocked)
-			rc.enqueueForEvaluation(ksBlocked)
+			if rc.sessionMode && rc.parkLeftovers && ksBlocked.blockedRun != rc.run && ksBlocked.demandRun != rc.run {
+				// SCRATCH: state of earlier runs stays passive
+				// until the current run demands it.
+				ksBlocked.parked = true
+			} else {
+				rc.enqueueForEvaluation(ksBlocked)
+			}
 		}
 	}
 	ks.blocking = nil
@@ -1707,6 +1735,15 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// RecursiveComputer, even if it is a unit of fan-out that the
 	// FanOutRouter would delegate.
 	evaluateLocally bool
+	// SCRATCH: the run in which evaluateLocally was set, and whether
+	// the key was suspended across runs, so that the cache is
+	// looked up again before it is evaluated.
+	localRun      uint64
+	recheckCache  bool
+	blockedRun    uint64
+	demandRun     uint64
+	parked        bool
+	blockedOnKeys []*KeyState[TReference, TMetadata]
 
 	// The object derived from the value, if requested. It is
 	// stored here instead of in valueState, as the value state is
