@@ -83,6 +83,7 @@ go_test(
     name = "build_test",
     srcs = [
         "browser_linker_internal_test.go",
+        "cached_failures_internal_test.go",
         "embedded_directory_test.go",
         "encryption_keys_internal_test.go",
         "ignored_directories_test.go",
@@ -104,6 +105,7 @@ go_test(
         "//pkg/proto/encoding/protorecord/list",
         "//pkg/proto/model/analysis",
         "//pkg/proto/model/encoding",
+        "//pkg/proto/model/evaluation",
         "@com_github_buildbarn_bb_storage//pkg/filesystem",
         "@com_github_buildbarn_bb_storage//pkg/filesystem/path",
         "@com_github_buildbarn_bb_storage//pkg/testutil",
