@@ -123,7 +123,8 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoPlatformHostPathValue(c
 			SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
 				SetPlatformPkixPublicKey(repoPlatform.Message.GetRepoPlatform().GetExecPkixPublicKey()).
 				SetActionReference(actionReference.Build()).
-				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(600).Build()).Build()), nil
+				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(600).Build()).Build()).
+			SetFailureDeclaration(model_analysis_pb.FailureDeclaration_FAILURE_IS_ERROR), nil
 	})
 	if err != nil {
 		return PatchedRepoPlatformHostPathValue[TMetadata]{}, fmt.Errorf("failed to create action result key: %w", err)

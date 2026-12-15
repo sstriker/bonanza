@@ -42,6 +42,15 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 		return PatchedRawActionResultValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
+	// Every requester declares how it treats failures of the
+	// action.
+	failureDeclaration := key.Message.GetFailureDeclaration()
+	switch failureDeclaration {
+	case model_analysis_pb.FailureDeclaration_FAILURE_IS_ERROR, model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA, model_analysis_pb.FailureDeclaration_TEST:
+	default:
+		return PatchedRawActionResultValue[TMetadata]{}, fmt.Errorf("invalid failure declaration %d", failureDeclaration)
+	}
+
 	// Obtain the public key of the target platform, which is used
 	// to route the request to the right worker and to encrypt the
 	// action.
@@ -159,8 +168,20 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 	// the action. Return them to the caller, but don't let them be
 	// written to the evaluation cache, so that subsequent builds run
 	// the action again.
-	if outcome == model_executewithstorage.ResultOutcomeNotCompleted {
+	//
+	// Results of actions whose command ran to completion with a
+	// non-zero exit code are only written to the evaluation cache if
+	// the requester treats the exit code as data. If it treats it as
+	// a failure (e.g., a compilation error or a failed test), the
+	// failure may need to be retried, which a lookup at the top of
+	// the evaluation graph would prevent.
+	switch outcome {
+	case model_executewithstorage.ResultOutcomeNotCompleted:
 		e.TaintValue()
+	case model_executewithstorage.ResultOutcomeCommandFailed:
+		if failureDeclaration != model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA {
+			e.TaintValue()
+		}
 	}
 
 	return model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_analysis_pb.RawActionResult_ValueBuilder {

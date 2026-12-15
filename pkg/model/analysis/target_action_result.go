@@ -82,7 +82,8 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetActionResultValue(ctx
 			SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
 				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(3600).Build()).
 				SetActionReference(actionReference.Build()).
-				SetPlatformPkixPublicKey(actionDefinition.GetPlatformPkixPublicKey()).Build()), nil
+				SetPlatformPkixPublicKey(actionDefinition.GetPlatformPkixPublicKey()).Build()).
+			SetFailureDeclaration(model_analysis_pb.FailureDeclaration_FAILURE_IS_ERROR), nil
 	})
 	if err != nil {
 		return PatchedTargetActionResultValue[TMetadata]{}, fmt.Errorf("failed to create action result key: %w", err)

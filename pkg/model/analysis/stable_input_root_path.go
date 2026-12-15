@@ -96,7 +96,8 @@ func (c *baseComputer[TReference, TMetadata]) ComputeStableInputRootPathValue(ct
 			SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
 				SetPlatformPkixPublicKey(repoPlatform.Message.GetRepoPlatform().GetExecPkixPublicKey()).
 				SetActionReference(actionReference.Build()).
-				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(60).Build()).Build()), nil
+				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(60).Build()).Build()).
+			SetFailureDeclaration(model_analysis_pb.FailureDeclaration_FAILURE_IS_ERROR), nil
 	})
 	if err != nil {
 		return PatchedStableInputRootPathValue[TMetadata]{}, fmt.Errorf("failed to create action result key: %w", err)

@@ -14,7 +14,8 @@ func (baseComputer[TReference, TMetadata]) ComputeSuccessfulActionResultValue(ct
 	actionResult := e.GetActionResultValue(
 		model_core.NewPatchedMessage(
 			(&model_analysis_pb.ActionResult_KeyBuilder{}).
-				SetExecuteRequest(patchedExecuteRequest.Message),
+				SetExecuteRequest(patchedExecuteRequest.Message).
+				SetFailureDeclaration(key.Message.GetFailureDeclaration()),
 			patchedExecuteRequest.Patcher,
 		),
 	)

@@ -102,13 +102,17 @@ func TestComputeRawActionResultValue(t *testing.T) {
 			SetCommandReference(attachObject(patcher, command).Build()).
 			SetInputRootReference((&model_filesystem_pb.DirectoryReferenceBuilder{}).Build())
 	})
-	key := newBuilderView[model_analysis_pb.RawActionResult_KeyView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RawActionResult_KeyBuilder {
-		return (&model_analysis_pb.RawActionResult_KeyBuilder{}).
-			SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
-				SetPlatformPkixPublicKey(platformPKIXPublicKey).
-				SetActionReference(attachObject(patcher, action).Build()).
-				Build())
-	})
+	newKey := func(failureDeclaration model_analysis_pb.FailureDeclaration) model_core.Message[model_analysis_pb.RawActionResult_KeyView, model_core.CreatedObjectTree] {
+		return newBuilderView[model_analysis_pb.RawActionResult_KeyView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RawActionResult_KeyBuilder {
+			return (&model_analysis_pb.RawActionResult_KeyBuilder{}).
+				SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
+					SetPlatformPkixPublicKey(platformPKIXPublicKey).
+					SetActionReference(attachObject(patcher, action).Build()).
+					Build()).
+				SetFailureDeclaration(failureDeclaration)
+		})
+	}
+	key := newKey(model_analysis_pb.FailureDeclaration_FAILURE_IS_ERROR)
 
 	outputs := newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
 		return (&model_command_pb.OutputsBuilder{}).
@@ -124,7 +128,7 @@ func TestComputeRawActionResultValue(t *testing.T) {
 	// The number of times the last call to computeWithTester()
 	// tainted the value of the key.
 	var taints int
-	computeWithTester := func(t *testing.T, bct *baseComputerTester, workerResult *model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]) model_core.Message[model_analysis_pb.RawActionResult_ValueView, model_core.CreatedObjectTree] {
+	computeWithKey := func(t *testing.T, bct *baseComputerTester, key model_core.Message[model_analysis_pb.RawActionResult_KeyView, model_core.CreatedObjectTree], workerResult *model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]) model_core.Message[model_analysis_pb.RawActionResult_ValueView, model_core.CreatedObjectTree] {
 		e := NewMockRawActionResultEnvironmentForTesting(ctrl)
 		e.EXPECT().GetActionEncodersValue(eqKey(&model_analysis_pb.ActionEncoders_KeyBuilder{})).
 			Return(actionEncodersValue).AnyTimes()
@@ -161,6 +165,9 @@ func TestComputeRawActionResultValue(t *testing.T) {
 		value, err := bct.computer.ComputeRawActionResultValue(ctx, key, e)
 		require.NoError(t, err)
 		return model_core.Unpatch(capturer, model_core.BuildPatched(value)).Decay()
+	}
+	computeWithTester := func(t *testing.T, bct *baseComputerTester, workerResult *model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]) model_core.Message[model_analysis_pb.RawActionResult_ValueView, model_core.CreatedObjectTree] {
+		return computeWithKey(t, bct, key, workerResult)
 	}
 
 	// computeWithWorkerResult runs ComputeRawActionResultValue()
@@ -222,6 +229,43 @@ func TestComputeRawActionResultValue(t *testing.T) {
 		require.Equal(t, int64(1), readResult(t, value2).Message.GetExitCode())
 	})
 
+	t.Run("FailureDeclarations", func(t *testing.T) {
+		// Results of commands that ran to completion with a
+		// non-zero exit code are only written to the evaluation
+		// cache if the requester treats the exit code as data.
+		failure := newTestWorkerResult(1, outputs, "1", time.Second)
+		success := newTestWorkerResult(0, outputs, "1", time.Second)
+		for _, tc := range []struct {
+			failureDeclaration    model_analysis_pb.FailureDeclaration
+			expectedFailureTaints int
+		}{
+			{model_analysis_pb.FailureDeclaration_FAILURE_IS_ERROR, 1},
+			{model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA, 0},
+			{model_analysis_pb.FailureDeclaration_TEST, 1},
+		} {
+			t.Run(tc.failureDeclaration.String(), func(t *testing.T) {
+				result := readResult(t, computeWithKey(t, bct, newKey(tc.failureDeclaration), &failure))
+				require.Equal(t, int64(1), result.Message.GetExitCode())
+				require.Equal(t, tc.expectedFailureTaints, taints)
+
+				computeWithKey(t, bct, newKey(tc.failureDeclaration), &success)
+				require.Zero(t, taints)
+			})
+		}
+
+		t.Run("Unspecified", func(t *testing.T) {
+			// Every requester must declare how it treats
+			// failures.
+			e := NewMockRawActionResultEnvironmentForTesting(ctrl)
+			e.EXPECT().GetActionEncodersValue(eqKey(&model_analysis_pb.ActionEncoders_KeyBuilder{})).
+				Return(actionEncodersValue).AnyTimes()
+			e.EXPECT().GetActionEncodersObject(eqKey(&model_analysis_pb.ActionEncoders_KeyBuilder{})).
+				Return(actionEncoders, true).AnyTimes()
+			_, err := bct.computer.ComputeRawActionResultValue(ctx, newKey(model_analysis_pb.FailureDeclaration_FAILURE_DECLARATION_UNSPECIFIED), e)
+			require.EqualError(t, err, "invalid failure declaration 0")
+		})
+	})
+
 	t.Run("FailuresAreValues", func(t *testing.T) {
 		// Results of actions are values, regardless of their
 		// outcome. Results whose status indicates that the
@@ -229,8 +273,9 @@ func TestComputeRawActionResultValue(t *testing.T) {
 		// or a failure to download inputs or to start the
 		// command) are tainted, so that they are not written to
 		// the evaluation cache, and subsequent builds run the
-		// action again. Results of commands that ran to
-		// completion are not tainted.
+		// action again, regardless of the failure declaration.
+		// This key declares that failures are errors, meaning
+		// that non-zero exit codes are tainted as well.
 		for name, tc := range map[string]struct {
 			workerResult     model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]
 			expectedCode     codes.Code
@@ -238,7 +283,7 @@ func TestComputeRawActionResultValue(t *testing.T) {
 			expectedTaints   int
 		}{
 			"Success":         {newTestWorkerResult(0, outputs, "1", time.Second), codes.OK, 0, 0},
-			"NonZeroExitCode": {newTestWorkerResult(1, outputs, "1", time.Second), codes.OK, 1, 0},
+			"NonZeroExitCode": {newTestWorkerResult(1, outputs, "1", time.Second), codes.OK, 1, 1},
 			"Timeout":         {newTestFailedWorkerResult(status.New(codes.DeadlineExceeded, "Command execution timed out"), outputs), codes.DeadlineExceeded, 0, 1},
 			"InputsMissing":   {newTestFailedWorkerResult(status.New(codes.NotFound, "Failed to read action"), outputs), codes.NotFound, 0, 1},
 			"StartFailure":    {newTestFailedWorkerResult(status.New(codes.InvalidArgument, "Failed to run command: Executable not found"), outputs), codes.InvalidArgument, 0, 1},
