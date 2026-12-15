@@ -20,6 +20,7 @@ go_library(
         "@com_github_buildbarn_bb_storage//pkg/clock",
         "@com_github_buildbarn_bb_storage//pkg/lossymap",
         "@com_github_buildbarn_bb_storage//pkg/util",
+        "@com_github_prometheus_client_golang//prometheus",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
     ],
@@ -30,6 +31,8 @@ go_test(
     srcs = [
         "block_device_backed_tag_record_array_test.go",
         "filtering_tag_record_array_factory_test.go",
+        "store_benchmark_test.go",
+        "store_order_test.go",
         "store_test.go",
     ],
     deps = [
@@ -38,8 +41,13 @@ go_test(
         "//pkg/storage/object/flatbacked",
         "//pkg/storage/tag",
         "//pkg/storage/tag/keyfilter",
+        "@com_github_buildbarn_bb_storage//pkg/blockdevice",
         "@com_github_buildbarn_bb_storage//pkg/clock",
         "@com_github_buildbarn_bb_storage//pkg/lossymap",
+        "@com_github_buildbarn_bb_storage//pkg/testutil",
+        "@com_github_prometheus_client_golang//prometheus",
         "@com_github_stretchr_testify//require",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
     ],
 )

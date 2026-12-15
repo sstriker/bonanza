@@ -44,8 +44,8 @@ func (r *countingResolver) ResolveTag(ctx context.Context, namespace object.Name
 
 type nopUpdater struct{}
 
-func (nopUpdater) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease []byte) error {
-	return nil
+func (nopUpdater) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease []byte) (tag.SignedValue, bool, error) {
+	return value, false, nil
 }
 
 func TestShardFilter(t *testing.T) {
@@ -68,7 +68,8 @@ func TestShardFilter(t *testing.T) {
 
 		// A key written before the first refresh is retained.
 		written := newKey(3)
-		require.NoError(t, updater.UpdateTag(ctx, namespace, written, tag.SignedValue{}, nil))
+		_, _, err = updater.UpdateTag(ctx, namespace, written, tag.SignedValue{}, nil)
+		require.NoError(t, err)
 
 		require.NoError(t, sf.Refresh(ctx))
 		_, _, err = resolver.ResolveTag(ctx, namespace, newKey(2), nil)
@@ -83,7 +84,8 @@ func TestShardFilter(t *testing.T) {
 		// Keys written after the refresh are visible
 		// immediately, and survive subsequent refreshes.
 		later := newKey(4)
-		require.NoError(t, updater.UpdateTag(ctx, namespace, later, tag.SignedValue{}, nil))
+		_, _, err = updater.UpdateTag(ctx, namespace, later, tag.SignedValue{}, nil)
+		require.NoError(t, err)
 		require.NoError(t, sf.Refresh(ctx))
 		require.True(t, sf.MayContain(later))
 	})

@@ -26,9 +26,9 @@ type recordingUpdater struct {
 	values []tag.SignedValue
 }
 
-func (u *recordingUpdater) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease []byte) error {
+func (u *recordingUpdater) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease []byte) (tag.SignedValue, bool, error) {
 	u.values = append(u.values, value)
-	return nil
+	return value, false, nil
 }
 
 func TestUpdaterServer(t *testing.T) {

@@ -36,9 +36,12 @@ go_test(
     embed = [":buffered"],
     deps = [
         "//pkg/model/core",
+        "//pkg/model/tag",
         "//pkg/proto/storage/dag",
         "//pkg/proto/storage/object",
+        "//pkg/proto/storage/tag",
         "//pkg/storage/object",
+        "//pkg/storage/tag",
         "@com_github_buildbarn_bb_storage//pkg/clock",
         "@com_github_buildbarn_bb_storage//pkg/eviction",
         "@com_github_buildbarn_bb_storage//pkg/testutil",

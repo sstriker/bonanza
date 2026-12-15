@@ -25,9 +25,17 @@ option go_package = "bonanza.build/pkg/proto/storage/tag";
 // private key is necessary for creating new tags or updating existing
 // tags.
 //
-// Tags contain a creation timestamp. A server implementation may use
-// this timestamp to ensure clients who are only in the possession of
-// the public key are unable to overwrite keys with older values.
+// If multiple values are written for the same tag, servers keep the
+// preferred value, as described in the documentation of Value. As
+// values are signed, clients who are only in the possession of the
+// public key are unable to overwrite tags with other values.
+//
+// Servers apply the same order to all values, regardless of the order
+// in which they are received. This means that replicas of a tag that
+// receive the same values converge to the same value, even if they
+// receive them in different orders. As the order is also applied when
+// leases of tags are renewed, replicas that temporarily disagree are
+// repaired by resolving the tag.
 
 service Resolver {
   // Resolve the reference of an object that's associated with a given
@@ -54,8 +62,10 @@ service Resolver {
 }
 
 service Updater {
-  // Store a tag, or update a tag to refer to another object.
-  rpc UpdateTag(UpdateTagRequest) returns (google.protobuf.Empty);
+  // Store a tag, or update a tag to refer to another object. The
+  // server keeps the preferred value out of the existing and the
+  // provided value (see Value), and returns the value it kept.
+  rpc UpdateTag(UpdateTagRequest) returns (UpdateTagResponse);
 }
 
 message Key {
@@ -80,10 +90,35 @@ message Value {
   // The object that is referenced by this tag.
   bytes reference = 1;
 
-  // The point in time at which the tag was created. If an attempt is
-  // made to overwrite an existing tag, the server should prefer
-  // preserving the value with the highest timestamp.
+  // The point in time at which the value was created.
   google.protobuf.Timestamp timestamp = 2;
+
+  // Determines which value is kept if multiple values are written for
+  // the same tag. If unset, the epoch is equal to the timestamp.
+  //
+  // Servers prefer values whose lease is valid over values whose lease
+  // is not, regardless of epoch and timestamp. Among values whose
+  // leases are both valid or both invalid, servers prefer the value
+  // having the highest epoch. Among values having the same epoch, they
+  // prefer the one having the lowest timestamp. Remaining ties are
+  // broken by preferring the lowest reference, followed by the lowest
+  // signature.
+  //
+  // - Tags that should always refer to the most recently written value
+  //   leave this field unset.
+  // - Tags that should keep referring to the first value written
+  //   (e.g., results of computations that are expected to be
+  //   deterministic) set this field to the Unix epoch (zero seconds,
+  //   zero nanoseconds).
+  // - A value that should replace all values written before it sets
+  //   this field to the current time.
+  //
+  // Servers reject values whose timestamp or epoch lies in the future.
+  //
+  // As this field is part of the value, it is covered by the
+  // signature. Servers that do not support this field therefore reject
+  // values that have it set, instead of ignoring it.
+  google.protobuf.Timestamp epoch = 3;
 }
 
 message SignedValue {
@@ -175,9 +210,8 @@ message UpdateTagRequest {
   // The key of the tag that should be updated.
   Key key = 2;
 
-  // The value to assign to the tag. The server may ignore the request
-  // if the timestamp contained in the value is older than the currently
-  // stored value.
+  // The value to assign to the tag. The server ignores the request if
+  // it prefers the currently stored value. See Value.
   SignedValue signed_value = 3;
 
   // The lease of the object referenced by the tag.
@@ -198,4 +232,16 @@ message KeyFilter {
   // The number of bits that are set for every key. Clients must not
   // use filters with a hash count they do not support.
   uint32 hash_count = 2;
+}
+
+message UpdateTagResponse {
+  // The value that is associated with the tag after the request was
+  // processed. This is either the value that was provided, or an
+  // existing value that the server preferred over it.
+  SignedValue signed_value = 1;
+
+  // If set, the lease of the object referenced by signed_value is
+  // valid, meaning that it and all transitively referenced objects are
+  // known to be present.
+  bool complete = 2;
 }

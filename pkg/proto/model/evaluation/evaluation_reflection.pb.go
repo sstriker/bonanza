@@ -14,7 +14,7 @@ import (
 )
 
 const rawEvaluationFileDescriptor = "" +
-	"\x1e\xe8\x17,\x18\x12\x00\x9a\x00v\x01P\x02\xd8\x02n\x03\xfc\x05\xc6\a\xf2\b&\v" +
+	"\x1e\xb0\x1b\xf4\x1b\x16\x00\x9a\x00v\x01P\x02\xd8\x02n\x03\xfc\x05\xf8\a$\t\xb0\vV\f\f\r" +
 	"\f\xa2\x00bonanza.model.evaluation.ProgressCounter\x04\x18," +
 	"\x1c\x1c current\x01\a" +
 	"\x1c\x14\x18total\x02\a" +
@@ -52,7 +52,7 @@ const rawEvaluationFileDescriptor = "" +
 	"\f\x04\x04\x04" +
 	"\x04\x06" +
 	"\\HLPchunkingParameters\x03\r\x02" +
-	"\f\x86\x00bonanza.model.evaluation.Progress\f\x00*\x00\\\x00\x98\x00\xdc\x00\n\x018\x01" +
+	"\f\x86\x00bonanza.model.evaluation.Progress\x0e\x00*\x00\\\x00\x98\x00\xdc\x00\n\x018\x01f\x01" +
 	"\x1c@DblockedKeysCount\x01\a" +
 	"\x1cPTevaluatableKeysCount\x02\a" +
 	"\xbc\x01PTX\\oldestEvaluatingKeys\x03\r\x01\a" +
@@ -60,22 +60,31 @@ const rawEvaluationFileDescriptor = "" +
 	"\x1cHLevaluatedKeysCount\x05\a" +
 	"\x1cHLuploadingKeysCount\x06\a" +
 	"\x1cHLcompletedKeysCount\a\a" +
+	"\x1cHLrestartedKeysCount\b\a" +
 	"\f\xbe\x00bonanza.model.evaluation.Progress.EvaluatingKey\b\x1aP\x8a\xa4" +
 	"\xdc\x01\f\x10\x14\x18key\x01\r\x04\x04" +
 	"\\PTXfirstEvaluationStart\x02\r\a" +
 	"\\X\\`currentEvaluationStart\x03\r\a" +
 	"\x1c $restarts\x04\x06" +
 	"\x1c $progress\x05\v" +
-	"\f~\x00bonanza.model.evaluation.Result\x02\x00\x1e\x00" +
+	"\f~\x00bonanza.model.evaluation.Result\x06\x00\x1e\x00\xe8\x01\x18\x02" +
 	"\x9c\x01\x1c $failure\x01\r\t" +
 	"\xdc\x03D\x00H\x00L\x00P\x00T\x00outcomesReference\x02\r\x04\x01" +
 	"\fx\x00bonanza.model.core.object_type\f\x84\x00bonanza.encoding.protorecord" +
 	".list\f\x10\x00List\f`\x00bonanza.model.core.btree\f\x12\x00Node\x02N\f`bonanza.model." +
 	"evaluation\x04EvaluatedKey\f`bonanza.model.evaluation\x04EvaluationsSum" +
 	"mary" +
+	"\xbc\x018<@DcacheConflicts\x03\r\x01\n" +
+	"\xbc\x01\x18\x1c $flakes\x04\r\x01\v" +
 	"\f\x9e\x00bonanza.model.evaluation.Result.Failure\x024" +
 	"\xfc\x018<@DHstackTraceKeys\x01\r\x01\x04\x04" +
 	"\\\x18\x1c status\x02\r\b" +
+	"\f\xb6\x00bonanza.model.evaluation.Result.CacheConflict\x02\x1a" +
+	"\xdc\x01\f\x10\x14\x18key\x01\r\x04\x04" +
+	"\x1c\\`hasVariableDependencies\x02\x01" +
+	"\f\x96\x00bonanza.model.evaluation.Result.Flake\x02\x1a" +
+	"\xdc\x01\f\x10\x14\x18key\x01\r\x04\x04" +
+	"\x1cHLfailureThenSuccess\x02\x01" +
 	"\x06\x02\f" +
 	"\x04ITEMS" +
 	"\f\x14BYTES\x01bonanza.model.evaluation"

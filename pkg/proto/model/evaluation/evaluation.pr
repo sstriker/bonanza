@@ -209,6 +209,12 @@ message Progress {
   // The number of keys for which evaluation and uploading has
   // completed.
   uint64 completed_keys_count = 7;
+
+  // The number of times keys were evaluated again, because another
+  // build stored a different value in the cache for a key whose value
+  // they consumed. Such keys are evaluated again using the value that
+  // was stored by the other build.
+  uint64 restarted_keys_count = 8;
 }
 
 message Result {
@@ -233,4 +239,44 @@ message Result {
   // they depend on keys for which overrides are provided).
   bonanza.model.core.DecodableReference outcomes_reference = 2
       [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.evaluation.Evaluations>];
+
+  message CacheConflict {
+    // The key for which another build stored a different value in
+    // the cache first.
+    bonanza.model.core.Any key = 1;
+
+    // Whether the value of the key was computed from the values of
+    // other keys. These values were the ones stored in the cache, as
+    // values are only written to the cache once the values they
+    // consumed are settled. A difference therefore indicates that the
+    // evaluation function of the key is not deterministic. If not set,
+    // the key obtains its value from a source outside the build (e.g.,
+    // by executing an action), for which a difference indicates that
+    // the source is not reproducible.
+    bool has_variable_dependencies = 2;
+  }
+
+  // Keys for which this build computed a value that differs from the
+  // one another build stored in the cache first. This build adopted
+  // the values stored by the other builds. Conflicts are only
+  // detected if the builder writes results to the cache as values of
+  // which the first one is kept.
+  repeated CacheConflict cache_conflicts = 3;
+
+  message Flake {
+    // The key for which both a success and a failure were observed.
+    bonanza.model.core.Any key = 1;
+
+    // If set, another build stored a failure in the cache first, which
+    // this build replaced with its success. If not set, another build
+    // stored a success in the cache first, which this build adopted
+    // instead of its failure.
+    bool failure_then_success = 2;
+  }
+
+  // Keys for which this build and another build computed different
+  // values, of which one records a success and the other a failure
+  // (e.g., actions that exited with different exit codes). Successes
+  // are preferred over failures, as failures may not be reproducible.
+  repeated Flake flakes = 4;
 }

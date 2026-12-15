@@ -144,6 +144,10 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 	if resultReference == nil {
 		return PatchedRawActionResultValue[TMetadata]{}, errors.New("worker did not return a result")
 	}
+	result, err := actionEncoders.Readers.CommandResult.ReadObject(ctx, *resultReference)
+	if err != nil {
+		return PatchedRawActionResultValue[TMetadata]{}, fmt.Errorf("failed to read completion event: %w", err)
+	}
 
 	if outcomeOnlyResultReference == nil {
 		// The result was obtained from the cache, or no cache
@@ -158,12 +162,14 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 	}
 
 	return model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_analysis_pb.RawActionResult_ValueBuilder {
-		return (&model_analysis_pb.RawActionResult_ValueBuilder{}).SetResultReference(patcher.AddDecodableReference(
-			model_core.CopyDecodable(
-				*outcomeOnlyResultReference,
-				model_core.CaptureExistingObject(e, outcomeOnlyResultReference.Value),
-			),
-		).Build())
+		return (&model_analysis_pb.RawActionResult_ValueBuilder{}).
+			SetResultReference(patcher.AddDecodableReference(
+				model_core.CopyDecodable(
+					*outcomeOnlyResultReference,
+					model_core.CaptureExistingObject(e, outcomeOnlyResultReference.Value),
+				),
+			).Build()).
+			SetExitCode(result.Message.GetExitCode())
 	}), nil
 }
 

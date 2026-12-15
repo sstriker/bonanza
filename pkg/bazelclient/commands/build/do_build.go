@@ -1204,8 +1204,6 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	}
 
 	logger.Info(formatted.Join(formatted.Text("Performing "+commandName+" "), actionLink))
-	var resultReference *model_core.Decodable[object.LocalReference]
-	var errBuild error
 	namespace := object.Namespace{
 		InstanceName:    instanceName,
 		ReferenceFormat: referenceFormat,
@@ -1217,124 +1215,6 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 			model_parser.NewProtoObjectParser[object.LocalReference, model_evaluation_pb.ProgressView](),
 		),
 	)
-	progressLinesWritten := 0
-	for update := range builderClient.RunAction(
-		context.Background(),
-		builderECDHPublicKey,
-		&model_executewithstorage.Action[object.LocalReference]{
-			Reference: &decodableActionReference,
-			Encoders:  evaluationEncoders,
-			Type:      util.Must(protorecord.NewKey(evaluationActionType)),
-
-			CredentialGrant: credentialGrant.GetGrant(),
-		},
-		encryptedaction_pb.Action_AdditionalData_builder{
-			ExecutionTimeout: durationpb.New(buildExecutionTimeout),
-		}.Build(),
-		&resultReference,
-		&errBuild,
-	) {
-		if !update.HasEvent {
-			continue
-		}
-
-		// The builder does not provide a progress reference if the
-		// progress message is empty.
-		progressReference := update.Event
-		progress := model_core.NewSimpleMessage[object.LocalReference](model_evaluation_pb.ProgressView{})
-		if progressReference != nil {
-			var err error
-			progress, err = progressReader.ReadObject(context.Background(), *progressReference)
-			if err != nil {
-				logger.Fatal(formatted.Textf("Failed to read progress message: %s", err))
-			}
-		}
-		logger.RemovePreviousLines(progressLinesWritten)
-		progressLinesWritten = 0
-
-		logger.Info(formatted.Textf(
-			"🚧 %d   🚦 %d   🚗💨 %d   🏁 %d   📤 %d   🌍 %d",
-			progress.Message.GetBlockedKeysCount(),
-			progress.Message.GetEvaluatableKeysCount(),
-			uint64(progress.Message.GetOldestEvaluatingKeys().Len())+progress.Message.GetAdditionalEvaluatingKeysCount(),
-			progress.Message.GetEvaluatedKeysCount(),
-			progress.Message.GetUploadingKeysCount(),
-			progress.Message.GetCompletedKeysCount(),
-		))
-		progressLinesWritten++
-
-		// Determine how many currently evaluating keys we want
-		// to display in the terminal. If we can't display all
-		// of them (or if the server wasn't able to fit all of
-		// them in the progress event), we'll display the number
-		// not shown at the bottom of the screen.
-		evaluatingKeysToDisplay := progress.Message.GetOldestEvaluatingKeys()
-		additionalEvaluatingKeysCount := progress.Message.GetAdditionalEvaluatingKeysCount()
-		// Progress messages are written to stderr, prefixed
-		// with the logger's prefix for informational messages.
-		// Prevent lines from wrapping, as that would cause
-		// them to be removed incorrectly.
-		terminalColumns, terminalLines, err := term.GetSize(int(os.Stderr.Fd()))
-		if err != nil {
-			terminalColumns, terminalLines = 80, 24
-		}
-		messageColumns := max(terminalColumns-utf8.RuneCountInString(logging.InfoPrefix), 0)
-		maximumEvaluatingKeysToDisplay := terminalLines - progressLinesWritten - 1
-		if additionalEvaluatingKeysCount > 0 || evaluatingKeysToDisplay.Len() > maximumEvaluatingKeysToDisplay {
-			maximumEvaluatingKeysToDisplay--
-		}
-		if maximumEvaluatingKeysToDisplay < 0 {
-			maximumEvaluatingKeysToDisplay = 0
-		}
-		evaluatingKeysToDisplayCount := evaluatingKeysToDisplay.Len()
-		if evaluatingKeysToDisplayCount > maximumEvaluatingKeysToDisplay {
-			additionalEvaluatingKeysCount += uint64(evaluatingKeysToDisplayCount) - uint64(maximumEvaluatingKeysToDisplay)
-			evaluatingKeysToDisplayCount = maximumEvaluatingKeysToDisplay
-		}
-
-		longestType := 0
-		for evaluatingKey := range progress.Message.GetOldestEvaluatingKeys().Values() {
-			if l := len(getAbbreviatedTypeName(evaluatingKey.GetKey().GetValue().GetType().String())); longestType < l {
-				longestType = l
-			}
-		}
-
-		for i, evaluatingKey := range evaluatingKeysToDisplay.All() {
-			if i >= evaluatingKeysToDisplayCount {
-				break
-			}
-			logger.Info(
-				formatted.Truncate(
-					messageColumns,
-					formatEvaluatingKeyProgress(
-						formatKey(
-							namespace,
-							model_core.Nested(progress, evaluatingKey.GetKey()),
-							&messageFormatter,
-							browser,
-							/* outcomesReference = */ nil,
-							longestType,
-						),
-						evaluatingKey.GetKey().GetValue().GetType().String(),
-						evaluatingKey.GetProgress(),
-						&messageFormatter,
-						messageColumns,
-					),
-				),
-			)
-			progressLinesWritten++
-		}
-
-		if additionalEvaluatingKeysCount > 0 {
-			logger.Info(formatted.Textf("  ... and %d more", additionalEvaluatingKeysCount))
-			progressLinesWritten++
-		}
-	}
-	if errBuild != nil {
-		logger.Fatal(formatted.Textf("Failed to perform %s: %s", commandName, errBuild))
-	}
-	logger.RemovePreviousLines(progressLinesWritten)
-
 	resultReader := model_parser.LookupParsedObjectReader(
 		parsedObjectPoolIngester,
 		model_parser.NewChainedObjectParser(
@@ -1343,29 +1223,181 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		),
 	)
 
-	// The builder does not return a result reference if the result
-	// message is empty.
-	result := model_core.NewSimpleMessage[object.LocalReference](model_evaluation_pb.ResultView{})
-	if resultReference != nil {
-		var err error
-		result, err = resultReader.ReadObject(context.Background(), *resultReference)
-		if err != nil {
-			logger.Fatal(formatted.Textf("Failed to read result message: %s", err))
-		}
-	}
-
+	// If the builder reports that results of the build were
+	// superseded by values that other builds stored in the cache,
+	// perform the evaluation once more. The second evaluation
+	// obtains the values stored by the other builds from the cache.
+	var result model_core.Message[model_evaluation_pb.ResultView, object.LocalReference]
 	var outcomesReference *model_core.Decodable[object.LocalReference]
-	if rm := result.Message.GetOutcomesReference(); rm.IsSet() {
-		r, err := model_core.FlattenDecodableReference(model_core.Nested(result, rm))
-		if err != nil {
-			logger.Fatal(formatted.Textf("Invalid evaluations reference: %s", err))
-		}
-		outcomesReference = &r
-	}
+	for attempt := 1; ; attempt++ {
+		var resultReference *model_core.Decodable[object.LocalReference]
+		var errBuild error
+		var restartedKeysCount uint64
+		progressLinesWritten := 0
+		for update := range builderClient.RunAction(
+			context.Background(),
+			builderECDHPublicKey,
+			&model_executewithstorage.Action[object.LocalReference]{
+				Reference: &decodableActionReference,
+				Encoders:  evaluationEncoders,
+				Type:      util.Must(protorecord.NewKey(evaluationActionType)),
 
-	if f := result.Message.GetFailure(); f.IsSet() {
-		printStackTrace(namespace, model_core.Nested(result, f.GetStackTraceKeys()), logger, &messageFormatter, browser, outcomesReference)
-		logger.Fatal(formatted.Textf("Failed to perform %s: %s", commandName, status.FromProto(f.GetStatus().ToProto())))
+				CredentialGrant: credentialGrant.GetGrant(),
+			},
+			encryptedaction_pb.Action_AdditionalData_builder{
+				ExecutionTimeout: durationpb.New(buildExecutionTimeout),
+			}.Build(),
+			&resultReference,
+			&errBuild,
+		) {
+			if !update.HasEvent {
+				continue
+			}
+
+			// The builder does not provide a progress reference if the
+			// progress message is empty.
+			progressReference := update.Event
+			progress := model_core.NewSimpleMessage[object.LocalReference](model_evaluation_pb.ProgressView{})
+			if progressReference != nil {
+				var err error
+				progress, err = progressReader.ReadObject(context.Background(), *progressReference)
+				if err != nil {
+					logger.Fatal(formatted.Textf("Failed to read progress message: %s", err))
+				}
+			}
+			logger.RemovePreviousLines(progressLinesWritten)
+			progressLinesWritten = 0
+
+			progressLine := formatted.Textf(
+				"🚧 %d   🚦 %d   🚗💨 %d   🏁 %d   📤 %d   🌍 %d",
+				progress.Message.GetBlockedKeysCount(),
+				progress.Message.GetEvaluatableKeysCount(),
+				uint64(progress.Message.GetOldestEvaluatingKeys().Len())+progress.Message.GetAdditionalEvaluatingKeysCount(),
+				progress.Message.GetEvaluatedKeysCount(),
+				progress.Message.GetUploadingKeysCount(),
+				progress.Message.GetCompletedKeysCount(),
+			)
+			restartedKeysCount = progress.Message.GetRestartedKeysCount()
+			if restartedKeysCount > 0 {
+				progressLine = formatted.Join(progressLine, formatted.Textf("   🔁 %d", restartedKeysCount))
+			}
+			logger.Info(progressLine)
+			progressLinesWritten++
+
+			// Determine how many currently evaluating keys we want
+			// to display in the terminal. If we can't display all
+			// of them (or if the server wasn't able to fit all of
+			// them in the progress event), we'll display the number
+			// not shown at the bottom of the screen.
+			evaluatingKeysToDisplay := progress.Message.GetOldestEvaluatingKeys()
+			additionalEvaluatingKeysCount := progress.Message.GetAdditionalEvaluatingKeysCount()
+			// Progress messages are written to stderr, prefixed
+			// with the logger's prefix for informational messages.
+			// Prevent lines from wrapping, as that would cause
+			// them to be removed incorrectly.
+			terminalColumns, terminalLines, err := term.GetSize(int(os.Stderr.Fd()))
+			if err != nil {
+				terminalColumns, terminalLines = 80, 24
+			}
+			messageColumns := max(terminalColumns-utf8.RuneCountInString(logging.InfoPrefix), 0)
+			maximumEvaluatingKeysToDisplay := terminalLines - progressLinesWritten - 1
+			if additionalEvaluatingKeysCount > 0 || evaluatingKeysToDisplay.Len() > maximumEvaluatingKeysToDisplay {
+				maximumEvaluatingKeysToDisplay--
+			}
+			if maximumEvaluatingKeysToDisplay < 0 {
+				maximumEvaluatingKeysToDisplay = 0
+			}
+			evaluatingKeysToDisplayCount := evaluatingKeysToDisplay.Len()
+			if evaluatingKeysToDisplayCount > maximumEvaluatingKeysToDisplay {
+				additionalEvaluatingKeysCount += uint64(evaluatingKeysToDisplayCount) - uint64(maximumEvaluatingKeysToDisplay)
+				evaluatingKeysToDisplayCount = maximumEvaluatingKeysToDisplay
+			}
+
+			longestType := 0
+			for evaluatingKey := range progress.Message.GetOldestEvaluatingKeys().Values() {
+				if l := len(getAbbreviatedTypeName(evaluatingKey.GetKey().GetValue().GetType().String())); longestType < l {
+					longestType = l
+				}
+			}
+
+			for i, evaluatingKey := range evaluatingKeysToDisplay.All() {
+				if i >= evaluatingKeysToDisplayCount {
+					break
+				}
+				logger.Info(
+					formatted.Truncate(
+						messageColumns,
+						formatEvaluatingKeyProgress(
+							formatKey(
+								namespace,
+								model_core.Nested(progress, evaluatingKey.GetKey()),
+								&messageFormatter,
+								browser,
+								/* outcomesReference = */ nil,
+								longestType,
+							),
+							evaluatingKey.GetKey().GetValue().GetType().String(),
+							evaluatingKey.GetProgress(),
+							&messageFormatter,
+							messageColumns,
+						),
+					),
+				)
+				progressLinesWritten++
+			}
+
+			if additionalEvaluatingKeysCount > 0 {
+				logger.Info(formatted.Textf("  ... and %d more", additionalEvaluatingKeysCount))
+				progressLinesWritten++
+			}
+		}
+		if errBuild != nil {
+			logger.Fatal(formatted.Textf("Failed to perform %s: %s", commandName, errBuild))
+		}
+		logger.RemovePreviousLines(progressLinesWritten)
+
+		// The builder does not return a result reference if the result
+		// message is empty.
+		result = model_core.NewSimpleMessage[object.LocalReference](model_evaluation_pb.ResultView{})
+		if resultReference != nil {
+			var err error
+			result, err = resultReader.ReadObject(context.Background(), *resultReference)
+			if err != nil {
+				logger.Fatal(formatted.Textf("Failed to read result message: %s", err))
+			}
+		}
+
+		outcomesReference = nil
+		if rm := result.Message.GetOutcomesReference(); rm.IsSet() {
+			r, err := model_core.FlattenDecodableReference(model_core.Nested(result, rm))
+			if err != nil {
+				logger.Fatal(formatted.Textf("Invalid evaluations reference: %s", err))
+			}
+			outcomesReference = &r
+		}
+
+		printCacheConflicts(namespace, model_core.Nested(result, result.Message.GetCacheConflicts()), logger, &messageFormatter, browser, outcomesReference)
+		printFlakes(namespace, model_core.Nested(result, result.Message.GetFlakes()), logger, &messageFormatter, browser, outcomesReference)
+
+		if f := result.Message.GetFailure(); f.IsSet() {
+			failureStatus := status.FromProto(f.GetStatus().ToProto())
+			stackTraceKeys := model_core.Nested(result, f.GetStackTraceKeys())
+			switch getSupersededEvaluationAction(failureStatus, attempt, commonFlags.RetrySupersededEvaluations) {
+			case supersededEvaluationRetry:
+				printStackTrace(namespace, stackTraceKeys, logger, &messageFormatter, browser, outcomesReference)
+				logger.Info(formatted.Textf("Results of this %s were superseded by another build (%s). Retrying.", commandName, failureStatus.Message()))
+				continue
+			case supersededEvaluationFail:
+				printStackTrace(namespace, stackTraceKeys, logger, &messageFormatter, browser, outcomesReference)
+				logger.Fatal(formatted.Textf("Failed to perform %s: results of the key above keep changing between builds (%s). Retrying is safe.", commandName, failureStatus.Message()))
+			}
+			printStackTrace(namespace, stackTraceKeys, logger, &messageFormatter, browser, outcomesReference)
+			logger.Fatal(formatted.Textf("Failed to perform %s: %s", commandName, failureStatus))
+		}
+		if restartedKeysCount > 0 {
+			logger.Info(formatted.Textf("Re-evaluated %d keys, because other builds stored different results for keys they consumed first", restartedKeysCount))
+		}
+		break
 	}
 
 	return &Evaluation{
@@ -1532,10 +1564,107 @@ func printStackTrace(namespace object.Namespace, stackTraceKeys model_core.Messa
 	}
 }
 
+// printCacheConflicts prints the keys for which other builds stored
+// different values in the cache first.
+func printCacheConflicts(namespace object.Namespace, cacheConflicts model_core.Message[protorecord.RepeatedMessage[model_evaluation_pb.Result_CacheConflictView], object.LocalReference], logger logging.Logger, messageFormatter *messageFormatter, browser *browserLinker, outcomesReference *model_core.Decodable[object.LocalReference]) {
+	if cacheConflicts.Message.IsEmpty() {
+		return
+	}
+	logger.Info(formatted.Text("Other builds stored different results for the keys below first, which this build adopted. For keys marked as nondeterministic, the keys whose values they consumed had the same values, meaning that their evaluation functions are not deterministic. The other keys obtained their values from sources that are not reproducible."))
+
+	longestType := 0
+	for cacheConflict := range cacheConflicts.Message.Values() {
+		if l := len(getAbbreviatedTypeName(cacheConflict.GetKey().GetValue().GetType().String())); longestType < l {
+			longestType = l
+		}
+	}
+	for cacheConflict := range cacheConflicts.Message.Values() {
+		line := formatKey(
+			namespace,
+			model_core.Nested(cacheConflicts, cacheConflict.GetKey()),
+			messageFormatter,
+			browser,
+			outcomesReference,
+			longestType,
+		)
+		if cacheConflict.GetHasVariableDependencies() {
+			line = formatted.Join(line, formatted.Text(" (nondeterministic)"))
+		}
+		logger.Info(line)
+	}
+}
+
+// printFlakes prints the keys for which both a success and a failure
+// were observed.
+func printFlakes(namespace object.Namespace, flakes model_core.Message[protorecord.RepeatedMessage[model_evaluation_pb.Result_FlakeView], object.LocalReference], logger logging.Logger, messageFormatter *messageFormatter, browser *browserLinker, outcomesReference *model_core.Decodable[object.LocalReference]) {
+	if flakes.Message.IsEmpty() {
+		return
+	}
+	logger.Info(formatted.Text("The keys below yielded a success in one build and a failure in another. The success was used."))
+
+	longestType := 0
+	for flake := range flakes.Message.Values() {
+		if l := len(getAbbreviatedTypeName(flake.GetKey().GetValue().GetType().String())); longestType < l {
+			longestType = l
+		}
+	}
+	for flake := range flakes.Message.Values() {
+		line := formatKey(
+			namespace,
+			model_core.Nested(flakes, flake.GetKey()),
+			messageFormatter,
+			browser,
+			outcomesReference,
+			longestType,
+		)
+		if flake.GetFailureThenSuccess() {
+			line = formatted.Join(line, formatted.Text(" (failed in another build, succeeded in this build)"))
+		} else {
+			line = formatted.Join(line, formatted.Text(" (succeeded in another build, failed in this build)"))
+		}
+		logger.Info(line)
+	}
+}
+
 func getAbbreviatedTypeName(typeName string) string {
 	typeName = strings.TrimSuffix(typeName, ".Key")
 	if dot := strings.LastIndexByte(typeName, '.'); dot >= 0 {
 		return typeName[dot+1:]
 	}
 	return typeName
+}
+
+// supersededEvaluationAction is returned by
+// getSupersededEvaluationAction() to indicate what needs to be done
+// with a failed evaluation.
+type supersededEvaluationAction int
+
+const (
+	// The failure is not caused by results being superseded by
+	// other builds. Report it as is.
+	supersededEvaluationReport supersededEvaluationAction = iota
+	// Results of the build were superseded by other builds.
+	// Perform the evaluation once more.
+	supersededEvaluationRetry
+	// Results of the build were superseded by other builds, and
+	// it should not be retried (anymore).
+	supersededEvaluationFail
+)
+
+// getSupersededEvaluationAction determines whether an evaluation that
+// failed should be retried. The builder fails evaluations with code
+// ABORTED if results of the build were superseded by values that other
+// builds stored in the cache, and it was unable to adopt them. Such
+// evaluations are retried once, as the next evaluation obtains the
+// values stored by the other builds from the cache. Evaluations that
+// keep failing this way are reported, as that indicates that the
+// values of keys keep changing.
+func getSupersededEvaluationAction(failureStatus *status.Status, attempt int, retryEnabled bool) supersededEvaluationAction {
+	if failureStatus.Code() != codes.Aborted {
+		return supersededEvaluationReport
+	}
+	if retryEnabled && attempt == 1 {
+		return supersededEvaluationRetry
+	}
+	return supersededEvaluationFail
 }

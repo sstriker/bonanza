@@ -17,6 +17,7 @@ import (
 	"bonanza.build/pkg/model/evaluation"
 	model_executewithstorage "bonanza.build/pkg/model/executewithstorage"
 	model_parser "bonanza.build/pkg/model/parser"
+	model_tag "bonanza.build/pkg/model/tag"
 	encryptedaction_pb "bonanza.build/pkg/proto/encryptedaction"
 	model_chunking_pb "bonanza.build/pkg/proto/model/chunking"
 	model_encoding_pb "bonanza.build/pkg/proto/model/encoding"
@@ -212,6 +213,9 @@ func TestExecutorActionCache(t *testing.T) {
 			/* uploadConcurrency = */ 1,
 			/* cacheLookupResultIndirectionMaximumAge = */ time.Hour,
 			/* maximumHoistedDependenciesCount = */ 64,
+			/* maximumRestartedKeysRatio = */ 1,
+			model_tag.ResultTagModeMutable,
+			/* valueClassifier = */ nil,
 			binaryEncoderFactory,
 			clock.SystemClock,
 			analysisRegistry,

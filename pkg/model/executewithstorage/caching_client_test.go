@@ -17,6 +17,7 @@ import (
 	model_encoding "bonanza.build/pkg/model/encoding"
 	"bonanza.build/pkg/model/executewithstorage"
 	model_parser "bonanza.build/pkg/model/parser"
+	model_tag "bonanza.build/pkg/model/tag"
 	messagetype_pb "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	encryptedaction_pb "bonanza.build/pkg/proto/encryptedaction"
 	model_encoding_pb "bonanza.build/pkg/proto/model/encoding"
@@ -82,6 +83,20 @@ func (s *cachingClientTestStorage) UpdateTag(ctx context.Context, keyHash [sha25
 	s.lock.Lock()
 	s.tags[keyHash] = reference
 	s.lock.Unlock()
+	return nil
+}
+
+func (s *cachingClientTestStorage) UpdateResultTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference, mode model_tag.ResultTagMode, receiver model_tag.ResultTagOutcomeReceiver[object.LocalReference]) error {
+	// The action cache does not write result tags.
+	if err := s.UpdateTag(ctx, keyHash, reference); err != nil {
+		return err
+	}
+	receiver.ReceiveResultTagOutcome(model_tag.ResultTagOutcome[object.LocalReference]{
+		Kept:     reference,
+		Complete: true,
+		Own:      true,
+		Reported: true,
+	})
 	return nil
 }
 

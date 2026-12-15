@@ -263,6 +263,13 @@ var commonFlags = []flag{
 		description: "Specifies the repo platform on which module extensions and repository rules are evaluated, in the form of [<rule>=]<platform>. <rule> is either the name of a module extension or repository rule (e.g., \"git_repository\"), or its canonical Starlark identifier (e.g., \"@@bazel_tools+//tools/build_defs/repo:git.bzl%git_repository\"), which takes precedence over the name. The identifier needs to be the one of the global to which the result of module_extension() or repository_rule() was assigned. Without <rule>, the repo platform applies to everything for which no other value is provided, which is \"default\" if not specified. <platform> is the name of a repo platform that is named by one of the --repo_platform* flags, \"default\" or \"none\". Like Bazel's --strategy, values are split at the first \"=\", this flag may be provided multiple times, and if it is provided multiple times for the same rule, the last one wins. Unlike --strategy, a value without <rule> sets the default: Bazel stores such a value under an empty mnemonic that no action has, and takes its default from a separate flag, --spawn_strategy. Unlike Bazel, in which module extensions and repository rules always observe the host on which Bazel runs, the repo platform \"none\" has no workers and no properties: repository_os.arch and repository_os.name are empty strings, and no environment variables are provided, not even those of --repo_env. On it, and on any other repo platform without a PKIX public key, paths outside the input root don't exist, which() returns None, and running a command, reading or listing such a path, or leaving a symbolic link to it in a repo fails. Results obtained on \"none\" don't depend on any worker.",
 		flagType:    stringListFlagType{},
 	},
+	{
+		longName:    "retry_superseded_evaluations",
+		description: "If true, retry an evaluation once if the builder reports that its results were superseded by results that other builds stored in the cache first, and it was unable to adopt them. The retried evaluation obtains the results stored by the other builds from the cache.",
+		flagType: boolFlagType{
+			defaultValue: true,
+		},
+	},
 }
 
 var commands = map[string]command{

@@ -448,6 +448,7 @@ func (r *dagReceiver[TLease]) processIncomingMessages() error {
 						Value: tag_pb.Value_builder{
 							Reference: rootReference.GetRawReference(),
 							Timestamp: rootTagMessage.GetTimestamp(),
+							Epoch:     rootTagMessage.GetEpoch(),
 						}.Build(),
 						Signature: rootTagMessage.GetSignature(),
 					}.Build(),
@@ -661,7 +662,7 @@ func (r *dagReceiver[TLease]) queueFinalizeObjectLocked(o *objectState[TLease], 
 
 // queueFinalizeTagLocked queues a FinalizeTag message for transmission
 // back to the client.
-func (r *dagReceiver[TLease]) queueFinalizeTagLocked(rootReferenceIndex uint64, status *statuspb.Status) {
+func (r *dagReceiver[TLease]) queueFinalizeTagLocked(rootReferenceIndex uint64, status *statuspb.Status) *finalizedTagState {
 	t := &finalizedTagState{}
 	t.finalization.SetRootReferenceIndex(rootReferenceIndex)
 	t.finalization.SetStatus(status)
@@ -669,6 +670,7 @@ func (r *dagReceiver[TLease]) queueFinalizeTagLocked(rootReferenceIndex uint64, 
 	*r.lastFinalizedTag = t
 	r.lastFinalizedTag = &t.nextFinalizedTag
 	r.outgoingMessagesWakeup.Broadcast()
+	return t
 }
 
 // getPendingObject returns the next object that needs to be checked for
@@ -936,7 +938,7 @@ func (r *dagReceiver[TLease]) finalizeParentLocked(o *objectState[TLease], hasUn
 // FinalizeTag messages back to the client.
 func (r *dagReceiver[TLease]) updateAndFinalizeTag(rootReference object.LocalReference, rootLease TLease, rootTag *unfinalizedTagState) {
 	r.group.Go(func() error {
-		err := r.server.tagUpdater.UpdateTag(
+		kept, complete, err := r.server.tagUpdater.UpdateTag(
 			r.context,
 			r.namespace,
 			rootTag.key,
@@ -945,7 +947,11 @@ func (r *dagReceiver[TLease]) updateAndFinalizeTag(rootReference object.LocalRef
 		)
 
 		r.lock.Lock()
-		r.queueFinalizeTagLocked(rootTag.rootReferenceIndex, status.Convert(err).Proto())
+		t := r.queueFinalizeTagLocked(rootTag.rootReferenceIndex, status.Convert(err).Proto())
+		if err == nil && kept.IsSet() {
+			t.finalization.SetSignedValue(kept.ToProto())
+			t.finalization.SetSignedValueComplete(complete)
+		}
 		r.lock.Unlock()
 		return nil
 	})

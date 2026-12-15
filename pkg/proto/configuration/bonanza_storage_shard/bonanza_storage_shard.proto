@@ -126,7 +126,7 @@ message ApplicationConfiguration {
   // client.
   //
   // Recommended value: 100
-  uint32 maximum_concurrent_uploads_per_stream = 9;
+  uint32 maximum_concurrent_uploads_per_stream = 10;
 
   // If nonzero, maintain a Bloom filter of the keys of all tags stored
   // in the tags map, of this size in bytes, and expose it through the
@@ -137,5 +137,22 @@ message ApplicationConfiguration {
   //
   // About 10 bits per entry of the tags map yield a false positive
   // rate of about 1%.
-  uint64 tag_key_filter_size_bytes = 10;
+  uint64 tag_key_filter_size_bytes = 11;
+
+  // Tag values contain the time at which they were created, as
+  // reported by the clock of the client that created them, and
+  // optionally an epoch. If a tag is written multiple times, the value
+  // having the highest epoch is preserved. Values without an epoch use
+  // their timestamp as the epoch. A value whose timestamp or epoch lies
+  // in the future would therefore prevent the tag from being updated
+  // until the current time catches up with it.
+  //
+  // Requests to update tags are rejected if the timestamp or epoch of
+  // the provided value lies further in the future than this amount of
+  // time, according to the clock of the storage shard. It should be
+  // set to the maximum clock skew that is permitted between storage
+  // shards and their clients.
+  //
+  // Recommended value: '60s'
+  google.protobuf.Duration maximum_tag_timestamp_skew = 9;
 }

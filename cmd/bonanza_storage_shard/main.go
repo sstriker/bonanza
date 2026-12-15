@@ -73,6 +73,11 @@ func main() {
 			return status.Error(codes.InvalidArgument, "Maximum number of concurrent uploads per stream must be positive")
 		}
 
+		maximumTagTimestampSkew := configuration.GetMaximumTagTimestampSkew()
+		if err := maximumTagTimestampSkew.CheckValid(); err != nil {
+			return util.StatusWrap(err, "Invalid maximum tag timestamp skew")
+		}
+
 		var localObjectStore object_local.Store
 		var clusterWatermark *object.Watermark
 		getWatermark := func() time.Time {
@@ -149,8 +154,9 @@ func main() {
 				}
 				return (h ^ uint64(k.Attempt)) * 1099511628211
 			},
-			/* valueComparator = */ tag_local.CompareValuesWithLease,
+			/* valueComparator = */ tag_local.CompareValuesForEviction,
 			/* persistent = */ true,
+			lossymap.WithSameKeyReplacer(tag_local.ReplaceExistingValue),
 		)
 		if err != nil {
 			return util.StatusWrap(err, "Failed to create tags map")
@@ -221,7 +227,9 @@ func main() {
 		tagStore := tag_local.NewStore(
 			tagsMap,
 			clock.SystemClock,
+			getWatermark,
 			getLeaseRenewalCutoff,
+			maximumTagTimestampSkew.AsDuration(),
 		)
 
 		// Expose all storage backends via gRPC.

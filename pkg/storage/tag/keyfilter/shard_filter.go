@@ -181,10 +181,11 @@ func NewFilteringUpdater[TLease any](base tag.Updater[object.Namespace, TLease],
 	}
 }
 
-func (u *filteringUpdater[TLease]) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease TLease) error {
-	if err := u.base.UpdateTag(ctx, namespace, key, value, lease); err != nil {
-		return err
+func (u *filteringUpdater[TLease]) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease TLease) (tag.SignedValue, bool, error) {
+	kept, complete, err := u.base.UpdateTag(ctx, namespace, key, value, lease)
+	if err != nil {
+		return tag.SignedValue{}, false, err
 	}
 	u.filter.Add(key)
-	return nil
+	return kept, complete, nil
 }
