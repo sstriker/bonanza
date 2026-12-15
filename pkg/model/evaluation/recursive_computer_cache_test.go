@@ -349,6 +349,10 @@ type cacheTestHarness struct {
 	// Queues to use for the next build. If unset, build() creates
 	// its own.
 	queues model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata]
+
+	// If set, called by build() after the RecursiveComputer is
+	// created, before keys are evaluated.
+	started func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
 }
 
 const cacheTestIndirectionMaximumAge = time.Hour
@@ -469,6 +473,9 @@ func (h *cacheTestHarness) build(
 
 	for key, value := range overrides {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))
+	}
+	if h.started != nil {
+		h.started(recursiveComputer)
 	}
 
 	h.builds++
