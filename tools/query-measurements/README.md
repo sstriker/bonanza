@@ -23,3 +23,4 @@ deployment's two storage replicas are taken into account.
 
 The gate in `docs/query-tables-results.md` ran as `step1.sh` does, with
 all phases per run. Control run 1 also ran phase D, for step 0.
+- `kg.sh`, `kgate.sh` and `kgate.py` are the gate of step K3 of `docs/query-keep-going.md`; results in `docs/query-keep-going-results.md`.
