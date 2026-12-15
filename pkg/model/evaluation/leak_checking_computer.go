@@ -147,3 +147,7 @@ func (e *leakCheckingEnvironment[TReference, TMetadata]) GetObject(key model_cor
 func (e *leakCheckingEnvironment[TReference, TMetadata]) ReportProgress(progress protorecord.PayloadBuilder) {
 	e.environment.ReportProgress(progress)
 }
+
+func (e *leakCheckingEnvironment[TReference, TMetadata]) ToleratingCyclicDependencies(f func()) bool {
+	return e.environment.ToleratingCyclicDependencies(f)
+}

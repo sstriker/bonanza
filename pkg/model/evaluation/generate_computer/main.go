@@ -24,6 +24,9 @@ type functionDefinition struct {
 	// Whether the function reports progress while evaluating keys,
 	// using a message named ${functionName}.Progress.
 	HasProgress bool `json:"hasProgress"`
+	// Whether the function may handle dependencies on keys that
+	// take part in a cycle, as opposed to failing along with them.
+	ToleratesCyclicDependencies bool `json:"toleratesCyclicDependencies"`
 }
 
 func getMessageName(s string) string {
@@ -290,6 +293,9 @@ func main() {
 				_, objectTypeArguments := dependencyDefinition.getObjectGetterTypeParameters(dependencyName)
 				fmt.Printf("\t%sObjectGetter%s\n", dependencyName, objectTypeArguments)
 			}
+		}
+		if functionDefinition.ToleratesCyclicDependencies {
+			fmt.Printf("\tevaluation.CyclicDependencyTolerator\n")
 		}
 		fmt.Printf("\tmodel_core.ObjectManager[TReference, TMetadata]\n")
 		fmt.Printf("}\n")

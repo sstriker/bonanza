@@ -280,7 +280,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 				// with ksCyclic.
 				errCycle := NestedError[TReference, TMetadata]{
 					KeyState: ksCyclic,
-					Err:      errors.New("cyclic dependency detected"),
+					Err:      errCyclicDependency,
 				}
 				for i := len(path) - 1; i >= 0; i-- {
 					errCycle = NestedError[TReference, TMetadata]{
@@ -304,7 +304,19 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 				for _, ksBlocked := range ksBlockedList {
 					rc.forceUnblockKeyState(ksBlocked, blockedOn[ksBlocked])
 				}
+				onCycle := make(map[*KeyState[TReference, TMetadata]]struct{}, len(path))
+				for _, ksOnCycle := range path {
+					onCycle[ksOnCycle] = struct{}{}
+				}
 				for _, ksBlocked := range ksBlockedList {
+					if _, ok := onCycle[ksBlocked]; !ok && ksBlocked.toleratesCyclicDependencies {
+						// The key may be able to handle
+						// the failure. Evaluate it again
+						// once the keys on the cycle
+						// have failed.
+						rc.enqueueForEvaluation(ksBlocked)
+						continue
+					}
 					ksBlocked.valueState = ksBlocked.valueState.gotFailedDependency(
 						errCycle,
 					)
@@ -993,6 +1005,39 @@ type recursivelyComputingEnvironment[TReference object.BasicReference, TMetadata
 	err                        error
 	missingDependencies        map[*KeyState[TReference, TMetadata]]struct{}
 	directVariableDependencies map[*KeyState[TReference, TMetadata]]struct{}
+
+	toleratingCyclicDependencies bool
+	gotCyclicDependency          bool
+}
+
+// errCyclicDependency is the error with which keys fail that take part
+// in a cycle.
+var errCyclicDependency = errors.New("cyclic dependency detected")
+
+// isCyclicDependencyError returns whether a key failed because it takes
+// part in a cycle, or because one of its dependencies did.
+func isCyclicDependencyError[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](err error) bool {
+	for {
+		if err == errCyclicDependency {
+			return true
+		}
+		nestedErr, ok := err.(NestedError[TReference, TMetadata])
+		if !ok {
+			return false
+		}
+		err = nestedErr.Err
+	}
+}
+
+func (e *recursivelyComputingEnvironment[TReference, TMetadata]) ToleratingCyclicDependencies(f func()) bool {
+	if e.toleratingCyclicDependencies {
+		panic("calls to ToleratingCyclicDependencies() cannot be nested")
+	}
+	e.toleratingCyclicDependencies = true
+	e.gotCyclicDependency = false
+	f()
+	e.toleratingCyclicDependencies = false
+	return e.gotCyclicDependency
 }
 
 func (e *recursivelyComputingEnvironment[TReference, TMetadata]) setError(err error) {
@@ -1055,9 +1100,18 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getValueState(p
 	ks := rc.getOrCreateKeyStateLocked(keyReference, keyMessageFetcher, key.Message.GetType().String())
 	if !ks.valueState.isEvaluated() {
 		e.missingDependencies[ks] = struct{}{}
+		if e.toleratingCyclicDependencies {
+			e.keyState.toleratesCyclicDependencies = true
+		}
 		return nil, nil, ""
 	}
 	if err := ks.valueState.getError(); err != nil {
+		if e.toleratingCyclicDependencies && isCyclicDependencyError[TReference, TMetadata](err) {
+			// The caller handles the cycle. As the value of
+			// the key is not used, don't depend on it.
+			e.gotCyclicDependency = true
+			return nil, nil, ""
+		}
 		// In case of failures we always assume that the
 		// dependency is variable. This is done to ensure that
 		// the evaluation results always contain all keys
@@ -1307,6 +1361,12 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// before any code that reads it can obtain the KeyState.
 	keyMessageFetcher messageFetcher[TReference, TMetadata]
 	isLookup          bool
+
+	// Whether the evaluation function has requested dependencies
+	// while tolerating cyclic dependencies. If so, the key is
+	// evaluated again instead of failing when it is blocked on a
+	// key that takes part in a cycle.
+	toleratesCyclicDependencies bool
 
 	// Pointers to siblings in the keyStateList.
 	previousKey *KeyState[TReference, TMetadata]
