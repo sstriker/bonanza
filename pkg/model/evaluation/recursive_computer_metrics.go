@@ -22,6 +22,7 @@ var (
 	resultTagUpdatesKeptSameReference      = resultTagUpdatesTotal.WithLabelValues("kept_same_reference")
 	resultTagUpdatesKeptDifferentReference = resultTagUpdatesTotal.WithLabelValues("kept_different_reference")
 	resultTagUpdatesNotReported            = resultTagUpdatesTotal.WithLabelValues("not_reported")
+	resultTagUpdatesReplaced               = resultTagUpdatesTotal.WithLabelValues("replaced")
 
 	evaluationAdoptionsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{

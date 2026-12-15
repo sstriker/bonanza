@@ -948,12 +948,6 @@ const (
 // it was the last tag of the key for which an answer was outstanding.
 func (w *tagWrite[TReference, TMetadata]) ReceiveResultTagOutcome(outcome model_tag.ResultTagOutcome[TReference]) {
 	us := w.unsettled
-	if us.valueIsStored {
-		// The value of the key was obtained from the cache.
-		// There is nothing to confirm, even if the cache kept
-		// another cache entry that yields the same value.
-		return
-	}
 	rc, ks := us.computer, us.keyState
 	keptOwnReference := false
 	if outcome.Err == nil {
@@ -961,14 +955,26 @@ func (w *tagWrite[TReference, TMetadata]) ReceiveResultTagOutcome(outcome model_
 			resultTagUpdatesNotReported.Inc()
 		} else if bytes.Equal(outcome.Kept.GetRawReference(), w.reference.GetRawReference()) {
 			keptOwnReference = true
-			if outcome.Own {
+			atomic.StoreUint32(&w.outcome, tagWriteOutcomeKeptOwn)
+			if w.replacing {
+				resultTagUpdatesReplaced.Inc()
+			} else if outcome.Own {
 				resultTagUpdatesStored.Inc()
 			} else {
 				resultTagUpdatesKeptSameReference.Inc()
 			}
 		} else {
+			atomic.StoreUint32(&w.outcome, tagWriteOutcomeLost)
 			resultTagUpdatesKeptDifferentReference.Inc()
 		}
+	}
+	if us.valueIsStored {
+		// The value of the key was obtained from the cache.
+		// There is nothing to confirm, even if the cache kept
+		// another cache entry that yields the same value.
+		return
+	}
+	if outcome.Err == nil {
 		if keptOwnReference || rc.cacheResultTagMode == model_tag.ResultTagModeMutable {
 			// Either the value of the key is the one stored
 			// in the cache, or the cache keeps the value
@@ -1026,7 +1032,21 @@ func (rc *RecursiveComputer[TReference, TMetadata]) checkLostResultTag(w *tagWri
 		}
 	}
 	if !sameKind {
-		rc.confirmResultTag(w.unsettled)
+		if w.replacing {
+			// The cache entry was replaced by one of a
+			// different kind once more. Don't keep
+			// replacing it.
+			rc.confirmResultTag(w.unsettled)
+			return
+		}
+		// The cache contains an entry of a different kind
+		// (e.g., a list of dependencies) for which the last
+		// value written is kept. It can only be replaced by
+		// writing a replacement.
+		w.replacing = true
+		if err := rc.writeTag(w); err != nil {
+			rc.abort(util.StatusWrap(err, "Failed to write cached evaluation result"))
+		}
 		return
 	}
 
@@ -1052,6 +1072,24 @@ func (rc *RecursiveComputer[TReference, TMetadata]) checkLostResultTag(w *tagWri
 	}
 	ks.adopted = true
 	evaluationAdoptionsEvaluationCache.Inc()
+
+	// A key with variable dependencies writes its graphlet and its
+	// value separately. If storage kept the one but not the other,
+	// the one that was kept needs to be replaced once the key has
+	// adopted the value of the other build.
+	var ownResultTags []ownResultTag[TReference]
+	for i := range w.unsettled.tagWrites {
+		if wOther := &w.unsettled.tagWrites[i]; wOther != w && wOther.isResult && atomic.LoadUint32(&wOther.outcome) != tagWriteOutcomeLost {
+			ownResultTags = append(ownResultTags, ownResultTag[TReference]{
+				tagKeyHash: wOther.tagKeyHash,
+				reference:  wOther.reference,
+				kind:       wOther.kind,
+			})
+		}
+	}
+	if len(ownResultTags) > 0 {
+		ks.ownResultTags.Store(&ownResultTags)
+	}
 	rc.invalidateKeyStateLocked(ks)
 	if float64(rc.restartedKeysCount) > rc.maximumRestartedKeysRatio*float64(len(rc.keys)) {
 		evaluationRestartAbortsRestartLimit.Inc()
@@ -1525,6 +1563,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeLookupResultWithTag(ctx
 		if !isResult {
 			return lookupResultReference, rc.tagStore.UpdateTag(ctx, tagKeyHash.Value, lookupResultReference)
 		}
+		if ks.shouldReplaceOwnResultTag(tagKeyHash, lookupResultReference) {
+			return lookupResultReference, rc.tagStore.UpdateResultTag(ctx, tagKeyHash.Value, lookupResultReference, model_tag.ResultTagModeReplacement, &replacementResultTagOutcomeReceiver[TReference]{
+				reference: lookupResultReference,
+			})
+		}
 		return lookupResultReference, rc.tagStore.UpdateResultTag(ctx, tagKeyHash.Value, lookupResultReference, rc.cacheResultTagMode, discardingResultTagOutcomeReceiver[TReference]{})
 	}
 
@@ -1542,6 +1585,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeLookupResultWithTag(ctx
 		reference:  lookupResultReference,
 		isResult:   isResult,
 		kind:       kind,
+		replacing:  isResult && ks.shouldReplaceOwnResultTag(tagKeyHash, lookupResultReference),
 	})
 	us.lock.Unlock()
 	return lookupResultReference, nil
@@ -1566,6 +1610,56 @@ type tagWrite[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	reference  TReference
 	isResult   bool
 	kind       lookupResultKind
+	// If set, the tag is written as a replacement, meaning that it
+	// replaces any value that was written before.
+	replacing bool
+	// The outcome of writing the tag, which is one of the
+	// tagWriteOutcome* constants. Accessed atomically.
+	outcome uint32
+}
+
+const (
+	tagWriteOutcomeUnanswered uint32 = iota
+	tagWriteOutcomeKeptOwn
+	tagWriteOutcomeLost
+)
+
+// ownResultTag is a graphlet or value of a key that was written by a
+// generation of the key that was invalidated.
+type ownResultTag[TReference any] struct {
+	tagKeyHash model_tag.DecodableKeyHash
+	reference  TReference
+	kind       lookupResultKind
+}
+
+// shouldReplaceOwnResultTag returns whether a tag needs to be written
+// as a replacement, because it replaces a graphlet or value that was
+// written for the key by a generation that was invalidated, and which
+// contains a value that the key no longer has.
+func (ks *KeyState[TReference, TMetadata]) shouldReplaceOwnResultTag(tagKeyHash model_tag.DecodableKeyHash, reference TReference) bool {
+	if ownResultTags := ks.ownResultTags.Load(); ownResultTags != nil {
+		for _, ownResultTag := range *ownResultTags {
+			if ownResultTag.tagKeyHash.Value == tagKeyHash.Value {
+				return !bytes.Equal(ownResultTag.reference.GetRawReference(), reference.GetRawReference())
+			}
+		}
+	}
+	return false
+}
+
+// isOwnResultTag returns whether a cache entry was written for the key
+// by a generation that was invalidated. Such entries must not be used
+// to obtain the value of the key, as it adopted the value of another
+// build.
+func (ks *KeyState[TReference, TMetadata]) isOwnResultTag(kind lookupResultKind, reference TReference) bool {
+	if ownResultTags := ks.ownResultTags.Load(); ownResultTags != nil {
+		for _, ownResultTag := range *ownResultTags {
+			if ownResultTag.kind == kind && bytes.Equal(ownResultTag.reference.GetRawReference(), reference.GetRawReference()) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // writeTags writes the tags of a key that were collected while
@@ -1609,7 +1703,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) writeTag(w *tagWrite[TRefere
 	if !w.isResult {
 		return rc.tagStore.UpdateTag(ctx, w.tagKeyHash.Value, w.reference)
 	}
-	return rc.tagStore.UpdateResultTag(ctx, w.tagKeyHash.Value, w.reference, rc.cacheResultTagMode, w)
+	mode := rc.cacheResultTagMode
+	if w.replacing {
+		mode = model_tag.ResultTagModeReplacement
+	}
+	return rc.tagStore.UpdateResultTag(ctx, w.tagKeyHash.Value, w.reference, mode, w)
 }
 
 // discardingResultTagOutcomeReceiver is used to write result tags of
@@ -1618,6 +1716,25 @@ func (rc *RecursiveComputer[TReference, TMetadata]) writeTag(w *tagWrite[TRefere
 type discardingResultTagOutcomeReceiver[TReference any] struct{}
 
 func (discardingResultTagOutcomeReceiver[TReference]) ReceiveResultTagOutcome(model_tag.ResultTagOutcome[TReference]) {
+}
+
+// replacementResultTagOutcomeReceiver is used to write replacements of
+// graphlets and values of keys whose values are known to be stored. It
+// only counts the outcome.
+type replacementResultTagOutcomeReceiver[TReference object.BasicReference] struct {
+	reference TReference
+}
+
+func (r *replacementResultTagOutcomeReceiver[TReference]) ReceiveResultTagOutcome(outcome model_tag.ResultTagOutcome[TReference]) {
+	if outcome.Err == nil {
+		if !outcome.Reported {
+			resultTagUpdatesNotReported.Inc()
+		} else if bytes.Equal(outcome.Kept.GetRawReference(), r.reference.GetRawReference()) {
+			resultTagUpdatesReplaced.Inc()
+		} else {
+			resultTagUpdatesKeptDifferentReference.Inc()
+		}
+	}
 }
 
 // keyGenerationContext is the context that is used to write the tags of
@@ -2433,6 +2550,12 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// Whether the key was invalidated during this build, because
 	// another build stored a different value for it in the cache.
 	adopted bool
+	// Graphlets and values that were written for the key by the
+	// generation that was invalidated, which storage did not
+	// report as lost. These cache entries contain the value of
+	// this build, while the key adopted the value of another
+	// build. They are replaced once the key is uploaded again.
+	ownResultTags atomic.Pointer[[]ownResultTag[TReference]]
 	// State that is only tracked while the key has been evaluated,
 	// but is not settled yet.
 	unsettled atomic.Pointer[keyUnsettledState[TReference, TMetadata]]
@@ -3136,7 +3259,11 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 
 		switch lookupResult.Message.WhichResult() {
 		case model_evaluation_cache_pb.LookupResult_HitGraphlet_case:
-			if vs.scope != model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookup_GRAPHLET {
+			if vs.scope != model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookup_GRAPHLET || ks.isOwnResultTag(lookupResultKindHitGraphlet, lookupResultReference.Value) {
+				// Either the lookup is for the value, or
+				// the graphlet was written by this build
+				// before the key adopted the value of
+				// another build.
 				return vs.fallBackToValueLookup(ctx, rc, ks)
 			}
 			evaluation, err := GraphletGetEvaluation(ctx, rc.graphletReader, model_core.Nested(lookupResult, lookupResult.Message.GetHitGraphlet()))
@@ -3862,6 +3989,39 @@ type variableDependenciesUploadedValueState[TReference object.BasicReference, TM
 }
 
 func (vs *variableDependenciesUploadedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], error) {
+	// The graphlet was obtained from the cache. If this build
+	// wrote a value for the key before adopting the graphlet of
+	// another build, replace it with the value contained in the
+	// graphlet.
+	if ownResultTags := ks.ownResultTags.Load(); ownResultTags != nil {
+		for _, ownResultTag := range *ownResultTags {
+			if ownResultTag.kind != lookupResultKindHitValue {
+				continue
+			}
+			hitGraphletLookupResult, err := rc.lookupResultReader.ReadObject(ctx, vs.hitGraphletLookupResultReference)
+			if err != nil {
+				return vs, err
+			}
+			evaluation, err := GraphletGetEvaluation(ctx, rc.graphletReader, model_core.Nested(hitGraphletLookupResult, hitGraphletLookupResult.Message.GetHitGraphlet()))
+			if err != nil {
+				return vs, err
+			}
+			if _, err := rc.storeHitLookupResult(
+				ctx,
+				ks,
+				ownResultTag.tagKeyHash,
+				lookupResultKindHitValue,
+				model_core.MustBuildPatchedMessage(
+					func(patcher *model_core.ReferencePatcher[TMetadata]) *model_evaluation_cache_pb.LookupResultBuilder {
+						return (&model_evaluation_cache_pb.LookupResultBuilder{}).
+							SetHitValue(model_core.Patch(rc.objectManager, model_core.Nested(evaluation, evaluation.Message.GetValue())).Merge(patcher))
+					},
+				),
+			); err != nil {
+				return vs, err
+			}
+		}
+	}
 	return vs, nil
 }
 
