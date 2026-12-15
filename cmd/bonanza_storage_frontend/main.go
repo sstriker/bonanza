@@ -129,6 +129,7 @@ func serve[TLease any](
 		objectUploader,
 		objectStoreSemaphore,
 		maximumUnfinalizedParentsLimit,
+		clock.SystemClock,
 	)
 	dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 		for tagResolver.ProcessSingleObject(ctx) {
