@@ -89,7 +89,7 @@ func TestParseCommandAndArguments(t *testing.T) {
 				},
 			)
 			require.NoError(t, err)
-			require.True(t, command.(*arguments.BuildCommand).BuildFlags.KeepGoing)
+			require.True(t, command.(*arguments.BuildCommand).CommonFlags.KeepGoing)
 		})
 
 		t.Run("KeepGoingLong0", func(t *testing.T) {
@@ -103,7 +103,7 @@ func TestParseCommandAndArguments(t *testing.T) {
 				},
 			)
 			require.NoError(t, err)
-			require.False(t, command.(*arguments.BuildCommand).BuildFlags.KeepGoing)
+			require.False(t, command.(*arguments.BuildCommand).CommonFlags.KeepGoing)
 		})
 
 		t.Run("KeepGoingLong1", func(t *testing.T) {
@@ -117,7 +117,7 @@ func TestParseCommandAndArguments(t *testing.T) {
 				},
 			)
 			require.NoError(t, err)
-			require.True(t, command.(*arguments.BuildCommand).BuildFlags.KeepGoing)
+			require.True(t, command.(*arguments.BuildCommand).CommonFlags.KeepGoing)
 		})
 
 		t.Run("KeepGoingLongFalse", func(t *testing.T) {
@@ -131,7 +131,7 @@ func TestParseCommandAndArguments(t *testing.T) {
 				},
 			)
 			require.NoError(t, err)
-			require.False(t, command.(*arguments.BuildCommand).BuildFlags.KeepGoing)
+			require.False(t, command.(*arguments.BuildCommand).CommonFlags.KeepGoing)
 		})
 
 		t.Run("KeepGoingLongTrue", func(t *testing.T) {
@@ -145,7 +145,7 @@ func TestParseCommandAndArguments(t *testing.T) {
 				},
 			)
 			require.NoError(t, err)
-			require.True(t, command.(*arguments.BuildCommand).BuildFlags.KeepGoing)
+			require.True(t, command.(*arguments.BuildCommand).CommonFlags.KeepGoing)
 		})
 
 		t.Run("KeepGoingLongNo", func(t *testing.T) {
@@ -159,7 +159,7 @@ func TestParseCommandAndArguments(t *testing.T) {
 				},
 			)
 			require.NoError(t, err)
-			require.False(t, command.(*arguments.BuildCommand).BuildFlags.KeepGoing)
+			require.False(t, command.(*arguments.BuildCommand).CommonFlags.KeepGoing)
 		})
 
 		t.Run("KeepGoingLongYes", func(t *testing.T) {
@@ -173,7 +173,7 @@ func TestParseCommandAndArguments(t *testing.T) {
 				},
 			)
 			require.NoError(t, err)
-			require.True(t, command.(*arguments.BuildCommand).BuildFlags.KeepGoing)
+			require.True(t, command.(*arguments.BuildCommand).CommonFlags.KeepGoing)
 		})
 
 		t.Run("KeepGoingLongOther", func(t *testing.T) {
@@ -200,7 +200,7 @@ func TestParseCommandAndArguments(t *testing.T) {
 				},
 			)
 			require.NoError(t, err)
-			require.True(t, command.(*arguments.BuildCommand).BuildFlags.KeepGoing)
+			require.True(t, command.(*arguments.BuildCommand).CommonFlags.KeepGoing)
 		})
 
 		t.Run("NoKeepGoingLong", func(t *testing.T) {
@@ -215,7 +215,7 @@ func TestParseCommandAndArguments(t *testing.T) {
 				},
 			)
 			require.NoError(t, err)
-			require.False(t, command.(*arguments.BuildCommand).BuildFlags.KeepGoing)
+			require.False(t, command.(*arguments.BuildCommand).CommonFlags.KeepGoing)
 		})
 
 		t.Run("NoKeepGoingShort", func(t *testing.T) {
@@ -230,7 +230,7 @@ func TestParseCommandAndArguments(t *testing.T) {
 				},
 			)
 			require.NoError(t, err)
-			require.False(t, command.(*arguments.BuildCommand).BuildFlags.KeepGoing)
+			require.False(t, command.(*arguments.BuildCommand).CommonFlags.KeepGoing)
 		})
 
 		t.Run("NoKeepGoingUnexpectedValue", func(t *testing.T) {
