@@ -702,31 +702,43 @@ func (*baseComputer[TReference, TMetadata]) getQueryDirectDependencies(ctx conte
 
 	dependencies := make(map[label.CanonicalLabel][]label.CanonicalLabel, len(labels))
 	for _, l := range labels {
-		targetDependencies, err := lookupTargetDependencies(ctx, analysisReaders, packageDependencies[l.GetCanonicalPackage()], l.GetTargetName())
+		targetLabels, err := lookupQueryDirectDependencies(ctx, analysisReaders, packageDependencies[l.GetCanonicalPackage()], l, includeImplicitDeps)
 		if err != nil {
-			return nil, fmt.Errorf("failed to obtain direct dependencies of target %#v: %w", l.String(), err)
-		}
-		if !targetDependencies.IsSet() {
-			return nil, fmt.Errorf("target %#v does not exist", l.String())
-		}
-		for unresolvedDependency := range targetDependencies.Message.GetUnresolvedDependencies().Values() {
-			if includeImplicitDeps || !unresolvedDependency.GetIsImplicit() {
-				return nil, fmt.Errorf("failed to obtain direct dependencies of target %#v: %s", l.String(), unresolvedDependency.GetMessage())
-			}
-		}
-		targetLabels, err := appendQueryLabels(nil, targetDependencies.Message.GetExplicitDependencies())
-		if err != nil {
-			return nil, fmt.Errorf("failed to obtain direct dependencies of target %#v: %w", l.String(), err)
-		}
-		if includeImplicitDeps {
-			targetLabels, err = appendQueryLabels(targetLabels, targetDependencies.Message.GetImplicitDependencies())
-			if err != nil {
-				return nil, fmt.Errorf("failed to obtain direct dependencies of target %#v: %w", l.String(), err)
-			}
+			return nil, err
 		}
 		dependencies[l] = targetLabels
 	}
 	return dependencies, nil
+}
+
+// lookupQueryDirectDependencies returns the direct dependencies of a
+// target, as stored in the PackageDependencies value of its package.
+// It fails if the target does not exist, or if it depends on a label
+// that cannot be made canonical and that is followed.
+func lookupQueryDirectDependencies[TReference any](ctx context.Context, analysisReaders *Readers[TReference], packageDependencies model_core.Message[model_analysis_pb.PackageDependencies_ValueView, TReference], l label.CanonicalLabel, includeImplicitDeps bool) ([]label.CanonicalLabel, error) {
+	targetDependencies, err := lookupTargetDependencies(ctx, analysisReaders, packageDependencies, l.GetTargetName())
+	if err != nil {
+		return nil, fmt.Errorf("failed to obtain direct dependencies of target %#v: %w", l.String(), err)
+	}
+	if !targetDependencies.IsSet() {
+		return nil, fmt.Errorf("target %#v does not exist", l.String())
+	}
+	for unresolvedDependency := range targetDependencies.Message.GetUnresolvedDependencies().Values() {
+		if includeImplicitDeps || !unresolvedDependency.GetIsImplicit() {
+			return nil, fmt.Errorf("failed to obtain direct dependencies of target %#v: %s", l.String(), unresolvedDependency.GetMessage())
+		}
+	}
+	targetLabels, err := appendQueryLabels(nil, targetDependencies.Message.GetExplicitDependencies())
+	if err != nil {
+		return nil, fmt.Errorf("failed to obtain direct dependencies of target %#v: %w", l.String(), err)
+	}
+	if includeImplicitDeps {
+		targetLabels, err = appendQueryLabels(targetLabels, targetDependencies.Message.GetImplicitDependencies())
+		if err != nil {
+			return nil, fmt.Errorf("failed to obtain direct dependencies of target %#v: %w", l.String(), err)
+		}
+	}
+	return targetLabels, nil
 }
 
 // queryDeps computes the transitive closure of the dependencies of a
