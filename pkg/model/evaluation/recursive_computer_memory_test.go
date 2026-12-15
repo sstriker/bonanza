@@ -122,3 +122,55 @@ func TestRecursiveComputerKeyStateMemory(t *testing.T) {
 	require.Equal(t, uint64(memoryTestKeysCount+10+1), warmStatistics.Keys)
 	t.Logf("warm: %.0f bytes per key, %d keys, peak blocked keys %d", warmBytesPerKey, warmStatistics.Keys, warmStatistics.PeakBlockedKeys)
 }
+
+// TestRecursiveComputerDepthFirstAdmission checks that queueing keys
+// last in, first out bounds the number of keys that are blocked at the
+// same time on a wide graph: a root depending on many keys, each of
+// which depends on its own set of keys. First in, first out blocks
+// every key of the middle layer at once.
+func TestRecursiveComputerDepthFirstAdmission(t *testing.T) {
+	ctx := context.Background()
+	const middleCount, childrenCount = 1000, 10
+	const root, firstMiddle, firstChild = 100, 1000, 100000
+	functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+		root: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			sum, ok := uint32(0), true
+			for i := uint32(0); i < middleCount; i++ {
+				v, okDependency := get(firstMiddle + i)
+				sum += v
+				ok = ok && okDependency
+			}
+			return sum, ok
+		},
+	}
+	for i := uint32(0); i < middleCount; i++ {
+		functions[firstMiddle+i] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			sum, ok := uint32(0), true
+			for j := uint32(0); j < childrenCount; j++ {
+				v, okDependency := get(firstChild + i*childrenCount + j)
+				sum += v
+				ok = ok && okDependency
+			}
+			return sum, ok
+		}
+		for j := uint32(0); j < childrenCount; j++ {
+			functions[firstChild+i*childrenCount+j] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				return get(1)
+			}
+		}
+	}
+
+	peakBlockedKeys := map[bool]uint64{}
+	for _, depthFirst := range []bool{false, true} {
+		h := newCacheTestHarness(t)
+		h.depthFirstAdmission = &depthFirst
+		h.afterUpload = func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+			peakBlockedKeys[depthFirst] = rc.GetStatistics().PeakBlockedKeys
+		}
+		value, _ := h.build(ctx, t, functions, map[uint32]uint32{1: 1}, root)
+		require.Equal(t, uint32(middleCount*childrenCount), value)
+	}
+	t.Logf("peak blocked keys: first in, first out %d; depth first %d", peakBlockedKeys[false], peakBlockedKeys[true])
+	require.Greater(t, peakBlockedKeys[false], uint64(middleCount/2))
+	require.Less(t, peakBlockedKeys[true], peakBlockedKeys[false]/4)
+}

@@ -11,6 +11,7 @@ go_library(
         "frontier_deep.go",
         "graphlet.go",
         "key_message_types.go",
+        "key_type_names.go",
         "leak_checking_computer.go",
         "message_description.go",
         "recursive_computer.go",
