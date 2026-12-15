@@ -40,11 +40,19 @@ var enumTypes = map[string][]string{
 		"all",
 		"streamed",
 	},
+	"OrderOutput": {
+		"auto",
+		"deps",
+		"full",
+		"no",
+	},
 	"QueryOutput": {
 		"build",
 		"label",
 		"label_kind",
 		"package",
+		"proto",
+		"streamed_proto",
 	},
 }
 
@@ -377,8 +385,16 @@ var commands = map[string]command{
 				},
 			},
 			{
+				longName:    "order_output",
+				description: "Output the results unordered (no), dependency-ordered (deps), or fully ordered (full). The default is 'auto', meaning that results are output in lexicographical order, except for somepath(), whose results are output dependency-ordered. Unlike Bazel, 'deps' yields the same order as 'full'.",
+				flagType: enumFlagType{
+					enumType:     "OrderOutput",
+					defaultValue: "auto",
+				},
+			},
+			{
 				longName:    "output",
-				description: "The format in which the query results should be printed. Allowed values for query are: build, label, label_kind and package.",
+				description: "The format in which the query results should be printed. Allowed values for query are: build, label, label_kind, package, proto and streamed_proto.",
 				flagType: enumFlagType{
 					enumType:     "QueryOutput",
 					defaultValue: "label",
