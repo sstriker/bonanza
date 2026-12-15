@@ -197,6 +197,7 @@ func main() {
 						cacheLookupResultIndirectionMaximumAge.AsDuration(),
 						maximumRestartedKeysRatio,
 						cacheResultTagMode,
+						model_analysis.ClassifyValue[buffered.Reference],
 						binaryEncoderFactory,
 						clock.SystemClock,
 						keyRegistry,

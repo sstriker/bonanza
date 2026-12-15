@@ -68,6 +68,7 @@ type executor struct {
 	cacheLookupResultIndirectionMaximumAge time.Duration
 	maximumRestartedKeysRatio              float64
 	cacheResultTagMode                     model_tag.ResultTagMode
+	valueClassifier                        ValueClassifier[buffered.Reference]
 	binaryEncoderFactory                   model_encoding.BinaryEncoderFactory
 	clock                                  clock.Clock
 	registry                               *reflection.Registry
@@ -89,6 +90,7 @@ func NewExecutor(
 	cacheLookupResultIndirectionMaximumAge time.Duration,
 	maximumRestartedKeysRatio float64,
 	cacheResultTagMode model_tag.ResultTagMode,
+	valueClassifier ValueClassifier[buffered.Reference],
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
 	clock clock.Clock,
 	registry *reflection.Registry,
@@ -107,6 +109,7 @@ func NewExecutor(
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
 		maximumRestartedKeysRatio:              maximumRestartedKeysRatio,
 		cacheResultTagMode:                     cacheResultTagMode,
+		valueClassifier:                        valueClassifier,
 		binaryEncoderFactory:                   binaryEncoderFactory,
 		clock:                                  clock,
 		registry:                               registry,
@@ -350,6 +353,9 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			e.cacheResultTagMode,
 			e.maximumRestartedKeysRatio,
 		)
+		if e.valueClassifier != nil {
+			recursiveComputer.SetValueClassifier(e.valueClassifier)
+		}
 
 		// Create KeyState for keys for which overrides are present.
 		var errIterRegisterOverrides error
@@ -547,6 +553,21 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 					Build())
 			}
 			result.SetCacheConflicts(protorecord.BuildRepeatedMessage(builtCacheConflicts...))
+		}
+		if flakes := recursiveComputer.GetFlakes(); len(flakes) > 0 {
+			builtFlakes := make([]protorecord.Built[model_evaluation_pb.Result_FlakeView], 0, len(flakes))
+			for _, flake := range flakes {
+				key, err := recursiveComputer.GetKeyStateKeyMessage(ctx, flake.KeyState)
+				if err != nil {
+					setFailure(status.Convert(err))
+					return result
+				}
+				builtFlakes = append(builtFlakes, (&model_evaluation_pb.Result_FlakeBuilder{}).
+					SetKey(model_core.EmbedTopLevelAny(resultPatcher, objectManager, key).Build()).
+					SetFailureThenSuccess(flake.FailureThenSuccess).
+					Build())
+			}
+			result.SetFlakes(protorecord.BuildRepeatedMessage(builtFlakes...))
 		}
 
 		outcomes, err := recursiveComputer.GetEvaluations(ctx, requestedKeyStates)

@@ -49,6 +49,7 @@ type buildOutcome struct {
 	restartedKeysCount uint64
 	err                error
 	cacheConflicts     []model_evaluation.CacheConflict[object.LocalReference, model_core.ReferenceMetadata]
+	flakes             []model_evaluation.Flake[object.LocalReference, model_core.ReferenceMetadata]
 	// If collectTopLevelKeys is set, key references of the
 	// evaluations that are returned at the top level for the root
 	// key: the root key and the keys that it hoists, as opposed to
@@ -96,6 +97,9 @@ func (h *cacheTestHarness) runBuild(
 		h.resultTagMode,
 		h.maximumRestartedKeysRatio,
 	)
+	if h.valueClassifier != nil {
+		recursiveComputer.SetValueClassifier(h.valueClassifier)
+	}
 	for key, value := range overrides {
 		if err := recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)); err != nil {
 			return buildOutcome{err: err}
@@ -147,6 +151,7 @@ func (h *cacheTestHarness) runBuild(
 	outcome := buildOutcome{
 		err:            errBuild,
 		cacheConflicts: recursiveComputer.GetCacheConflicts(),
+		flakes:         recursiveComputer.GetFlakes(),
 		topLevelKeys:   map[object.LocalReference]struct{}{},
 	}
 	progress, err := recursiveComputer.GetProgress(context.Background())
@@ -176,7 +181,7 @@ func (h *cacheTestHarness) runBuild(
 }
 
 // buildConcurrently performs a build using runBuild(), and records the
-// cache conflicts of the build in the harness.
+// cache conflicts and flakes of the build in the harness.
 func (h *cacheTestHarness) buildConcurrently(
 	ctx context.Context,
 	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
@@ -185,6 +190,7 @@ func (h *cacheTestHarness) buildConcurrently(
 ) (uint32, map[uint32]int, uint64, error) {
 	outcome := h.runBuild(ctx, functions, overrides, root)
 	h.lastCacheConflicts = outcome.cacheConflicts
+	h.lastFlakes = outcome.flakes
 	return outcome.rootValue, outcome.evaluations, outcome.restartedKeysCount, outcome.err
 }
 
