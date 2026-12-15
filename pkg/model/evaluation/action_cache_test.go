@@ -117,7 +117,9 @@ func TestActionCacheIndependentOfGraphShape(t *testing.T) {
 				),
 			),
 		),
-		/* prepareResult = */ nil,
+		/* resultPreparer = */ nil,
+		model_executewithstorage.CommandFailuresNotCached,
+		/* flakeReporter = */ nil,
 		util.DefaultErrorLogger,
 	)
 

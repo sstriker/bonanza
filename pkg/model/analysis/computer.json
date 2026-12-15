@@ -782,6 +782,7 @@
       "TargetActionResult": {
          "dependsOn": [
             "ActionEncoders",
+            "BuildSpecification",
             "DirectoryAccessParameters",
             "SuccessfulActionResult",
             "TargetAction",

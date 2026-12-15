@@ -58,6 +58,44 @@ func (x DirectoryLayout) String() string {
 	return strconv.Itoa(int(x))
 }
 
+type ExecuteRequest_CommandFailures int32
+
+const (
+	ExecuteRequest_NOT_CACHED ExecuteRequest_CommandFailures = 0
+	ExecuteRequest_RETURNED   ExecuteRequest_CommandFailures = 1
+	ExecuteRequest_RERUN      ExecuteRequest_CommandFailures = 2
+)
+
+// Enum value maps for ExecuteRequest_CommandFailures.
+var (
+	ExecuteRequest_CommandFailures_name = map[int32]string{
+		0: "NOT_CACHED",
+		1: "RETURNED",
+		2: "RERUN",
+	}
+	ExecuteRequest_CommandFailures_value = map[string]int32{
+		"NOT_CACHED": 0,
+		"RETURNED":   1,
+		"RERUN":      2,
+	}
+)
+
+// Enum returns a pointer to a copy of the enum value.
+func (x ExecuteRequest_CommandFailures) Enum() *ExecuteRequest_CommandFailures {
+	p := new(ExecuteRequest_CommandFailures)
+	*p = x
+	return p
+}
+
+// String returns the name of the enum value, or its number if it
+// does not have a name.
+func (x ExecuteRequest_CommandFailures) String() string {
+	if name, ok := ExecuteRequest_CommandFailures_name[int32(x)]; ok {
+		return name
+	}
+	return strconv.Itoa(int(x))
+}
+
 type ExtractOptions_Format int32
 
 const (
@@ -103,6 +141,44 @@ func (x ExtractOptions_Format) Enum() *ExtractOptions_Format {
 // does not have a name.
 func (x ExtractOptions_Format) String() string {
 	if name, ok := ExtractOptions_Format_name[int32(x)]; ok {
+		return name
+	}
+	return strconv.Itoa(int(x))
+}
+
+type BuildSpecification_Value_RerunCachedFailures int32
+
+const (
+	BuildSpecification_Value_AUTO   BuildSpecification_Value_RerunCachedFailures = 0
+	BuildSpecification_Value_ALWAYS BuildSpecification_Value_RerunCachedFailures = 1
+	BuildSpecification_Value_NEVER  BuildSpecification_Value_RerunCachedFailures = 2
+)
+
+// Enum value maps for BuildSpecification_Value_RerunCachedFailures.
+var (
+	BuildSpecification_Value_RerunCachedFailures_name = map[int32]string{
+		0: "AUTO",
+		1: "ALWAYS",
+		2: "NEVER",
+	}
+	BuildSpecification_Value_RerunCachedFailures_value = map[string]int32{
+		"AUTO":   0,
+		"ALWAYS": 1,
+		"NEVER":  2,
+	}
+)
+
+// Enum returns a pointer to a copy of the enum value.
+func (x BuildSpecification_Value_RerunCachedFailures) Enum() *BuildSpecification_Value_RerunCachedFailures {
+	p := new(BuildSpecification_Value_RerunCachedFailures)
+	*p = x
+	return p
+}
+
+// String returns the name of the enum value, or its number if it
+// does not have a name.
+func (x BuildSpecification_Value_RerunCachedFailures) String() string {
+	if name, ok := BuildSpecification_Value_RerunCachedFailures_name[int32(x)]; ok {
 		return name
 	}
 	return strconv.Itoa(int(x))
@@ -529,6 +605,15 @@ func (ExecuteRequestView) validate(r protorecord.Region, maximumDepth, linkTable
 			if err := protorecord.ValidateMessageField[wellknown.DurationView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.ExecuteRequest", "execution_timeout", err)
 			}
+		case 4:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateInt(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedInt(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ExecuteRequest", "command_failures", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -556,6 +641,12 @@ func (v ExecuteRequestView) GetExecutionTimeout() wellknown.DurationView {
 	return wellknown.DurationView{Message: protorecord.GetRecordMessage(v.Message, 3)}
 }
 
+// GetCommandFailures returns the value of field command_failures.
+func (v ExecuteRequestView) GetCommandFailures() ExecuteRequest_CommandFailures {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 4)
+	return ExecuteRequest_CommandFailures(protorecord.DecodeInt(payload))
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ExecuteRequestView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -572,7 +663,7 @@ func (v ExecuteRequestView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ExecuteRequestView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x18, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0x18, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
@@ -1984,6 +2075,15 @@ func (BuildSpecification_ValueView) validate(r protorecord.Region, maximumDepth,
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value", "fetch_platform_pkix_public_key", err)
 			}
+		case 19:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateInt(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedInt(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value", "rerun_cached_failures", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -2081,6 +2181,12 @@ func (v BuildSpecification_ValueView) GetFetchPlatformPkixPublicKey() []byte {
 	return payload
 }
 
+// GetRerunCachedFailures returns the value of field rerun_cached_failures.
+func (v BuildSpecification_ValueView) GetRerunCachedFailures() BuildSpecification_Value_RerunCachedFailures {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 19)
+	return BuildSpecification_Value_RerunCachedFailures(protorecord.DecodeInt(payload))
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v BuildSpecification_ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -2097,7 +2203,7 @@ func (v BuildSpecification_ValueView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v BuildSpecification_ValueView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xfdfec, 0x618e4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1fdfec, 0x618e4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return BuildSpecification_Value_ModuleView{Message: element}.HasUnknownFields()

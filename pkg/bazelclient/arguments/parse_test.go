@@ -39,6 +39,7 @@ func TestParse(t *testing.T) {
 				LockfileMode:           arguments.LockfileMode_Update,
 				MessageFormat:          arguments.MessageFormat_Pretty,
 				RemoteCacheCompression: true,
+				RerunCachedFailures:    arguments.RerunCachedFailures_Auto,
 			},
 			BuildFlags: arguments.BuildFlags{
 				HostPlatform: "@platforms//host",

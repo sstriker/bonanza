@@ -4,12 +4,27 @@ import (
 	"context"
 	"crypto/ecdh"
 	"iter"
+	"sync"
 
 	model_core "bonanza.build/pkg/model/core"
 	encryptedaction_pb "bonanza.build/pkg/proto/encryptedaction"
 	"bonanza.build/pkg/remoteexecution"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/prometheus/client_golang/prometheus"
+)
+
+var (
+	cachingClientPrometheusMetrics sync.Once
+
+	cachingClientFlakesTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "action_cache",
+			Name:      "flakes_total",
+			Help:      "Number of actions whose result in the action cache indicated that their command failed, while executing them again yielded a different outcome.",
+		},
+		[]string{"direction"})
 )
 
 // ActionCache stores results of actions that have been executed
@@ -77,18 +92,51 @@ const (
 // obtained from the cache may be returned.
 type ResultPreparer[TReference any] func(ctx context.Context, resultReference *model_core.Decodable[TReference]) (preparedResultReference *model_core.Decodable[TReference], outcome ResultOutcome, err error)
 
+// CommandFailurePolicy determines how the client returned by
+// NewCachingClient() handles results of actions whose command ran to
+// completion with a non-zero exit code.
+type CommandFailurePolicy int
+
+const (
+	// CommandFailuresNotCached causes such results to neither be
+	// stored in the cache, nor be returned from it. This should be
+	// used for actions whose results depend on state that is not
+	// captured by the action, as their failures may not be
+	// reproducible.
+	CommandFailuresNotCached CommandFailurePolicy = iota
+	// CommandFailuresReturned causes such results to be stored in
+	// the cache, and be returned from it. This should be used for
+	// actions that are expected to fail deterministically (e.g.,
+	// compilation errors).
+	CommandFailuresReturned
+	// CommandFailuresRerun causes such results to be stored in the
+	// cache, but not be returned from it. Instead, the action is
+	// run again, and its result replaces the one in the cache. This
+	// should be used for actions whose failures are often not
+	// reproducible (e.g., tests).
+	CommandFailuresRerun
+)
+
+// FlakeReporter is called by the client returned by NewCachingClient()
+// if an action is run again because the cache contained a result
+// indicating that its command failed, while running it again
+// succeeded.
+type FlakeReporter[TReference any] func(failureResultReference, successResultReference *model_core.Decodable[TReference])
+
 type cachingClient[TReference any] struct {
-	base           remoteexecution.Client[*Action[TReference], *model_core.Decodable[TReference], *model_core.Decodable[TReference]]
-	cache          ActionCache[TReference]
-	resultPreparer ResultPreparer[TReference]
-	errorLogger    util.ErrorLogger
+	base                 remoteexecution.Client[*Action[TReference], *model_core.Decodable[TReference], *model_core.Decodable[TReference]]
+	cache                ActionCache[TReference]
+	resultPreparer       ResultPreparer[TReference]
+	commandFailurePolicy CommandFailurePolicy
+	flakeReporter        FlakeReporter[TReference]
+	errorLogger          util.ErrorLogger
 }
 
 // NewCachingClient creates a decorator for the remote execution client
 // that looks up results of actions in a cache before running them. If
 // a result is present, the action is not run, and no execution events
-// are yielded. Results of actions that are run to completion
-// successfully are written to the cache.
+// are yielded. Results of actions that are run to completion are
+// written to the cache.
 //
 // This decorator should only be used for actions whose results are
 // fully determined by the action. Notably, it should not be used for
@@ -96,10 +144,19 @@ type cachingClient[TReference any] struct {
 // cause clients to observe stale data.
 //
 // If resultPreparer is not nil, it is applied to all results, and
-// determines their outcome. Only results of actions that succeeded are
-// stored in the cache, and returned from it. If resultPreparer is nil,
-// all results of actions that are run to completion are considered to
-// be successful.
+// determines their outcome. Results of actions that succeeded are
+// stored in the cache, and returned from it. Results of actions whose
+// command ran to completion with a non-zero exit code are handled as
+// specified by commandFailurePolicy. Results of actions whose command
+// did not run to completion (e.g., because it timed out) are never
+// stored in the cache, nor returned from it, as these say more about
+// the worker than about the action. If resultPreparer is nil, all
+// results of actions that are run to completion are considered to be
+// successful.
+//
+// If a cached failure is not returned and the action is run again,
+// while the outcome of running it again is a success, the action is
+// counted as being flaky, and reported to flakeReporter if not nil.
 //
 // The cache is used on a best-effort basis. Failures to look up or
 // prepare cached results cause the action to be run, while failures to
@@ -112,13 +169,47 @@ func NewCachingClient[TReference any](
 	base remoteexecution.Client[*Action[TReference], *model_core.Decodable[TReference], *model_core.Decodable[TReference]],
 	cache ActionCache[TReference],
 	resultPreparer ResultPreparer[TReference],
+	commandFailurePolicy CommandFailurePolicy,
+	flakeReporter FlakeReporter[TReference],
 	errorLogger util.ErrorLogger,
 ) remoteexecution.Client[*Action[TReference], *model_core.Decodable[TReference], *model_core.Decodable[TReference]] {
+	cachingClientPrometheusMetrics.Do(func() {
+		prometheus.MustRegister(cachingClientFlakesTotal)
+	})
+
 	return &cachingClient[TReference]{
-		base:           base,
-		cache:          cache,
-		resultPreparer: resultPreparer,
-		errorLogger:    errorLogger,
+		base:                 base,
+		cache:                cache,
+		resultPreparer:       resultPreparer,
+		commandFailurePolicy: commandFailurePolicy,
+		flakeReporter:        flakeReporter,
+		errorLogger:          errorLogger,
+	}
+}
+
+// mayStore returns true if a result having a given outcome may be
+// stored in the cache.
+func (c *cachingClient[TReference]) mayStore(outcome ResultOutcome) bool {
+	switch outcome {
+	case ResultOutcomeSucceeded:
+		return true
+	case ResultOutcomeCommandFailed:
+		return c.commandFailurePolicy != CommandFailuresNotCached
+	default:
+		return false
+	}
+}
+
+// mayReturnCached returns true if a result having a given outcome may
+// be returned from the cache.
+func (c *cachingClient[TReference]) mayReturnCached(outcome ResultOutcome) bool {
+	switch outcome {
+	case ResultOutcomeSucceeded:
+		return true
+	case ResultOutcomeCommandFailed:
+		return c.commandFailurePolicy == CommandFailuresReturned
+	default:
+		return false
 	}
 }
 
@@ -140,16 +231,22 @@ func (c *cachingClient[TReference]) RunAction(
 	errOut *error,
 ) iter.Seq[remoteexecution.ExecutionUpdate[*model_core.Decodable[TReference]]] {
 	noUpdates := func(yield func(remoteexecution.ExecutionUpdate[*model_core.Decodable[TReference]]) bool) {}
+	// If the cache contains a failure that may not be returned,
+	// keep track of it, so that the action can be reported as
+	// flaky if running it again succeeds.
+	var cachedFailureReference *model_core.Decodable[TReference]
 	if cachedResultReference, found, err := c.cache.GetActionResult(ctx, platformECDHPublicKey, action, actionAdditionalData); err != nil {
 		c.errorLogger.Log(util.StatusWrap(err, "Failed to look up cached action result"))
 	} else if found {
 		preparedResultReference, outcome, err := c.prepareResult(ctx, cachedResultReference)
 		if err != nil {
 			c.errorLogger.Log(util.StatusWrap(err, "Failed to prepare cached action result"))
-		} else if outcome == ResultOutcomeSucceeded {
+		} else if c.mayReturnCached(outcome) {
 			*resultReferenceOut = preparedResultReference
 			*errOut = nil
 			return noUpdates
+		} else if outcome == ResultOutcomeCommandFailed {
+			cachedFailureReference = preparedResultReference
 		}
 		// The cached result may not be returned. Run the
 		// action, so that its result replaces it.
@@ -197,7 +294,13 @@ func (c *cachingClient[TReference]) RunAction(
 		}
 		*resultReferenceOut = preparedResultReference
 		*errOut = nil
-		if outcome != ResultOutcomeSucceeded {
+		if cachedFailureReference != nil && outcome == ResultOutcomeSucceeded {
+			cachingClientFlakesTotal.WithLabelValues("failure_then_success").Inc()
+			if c.flakeReporter != nil {
+				c.flakeReporter(cachedFailureReference, preparedResultReference)
+			}
+		}
+		if !c.mayStore(outcome) {
 			return
 		}
 		if err := c.cache.UpdateActionResult(ctx, platformECDHPublicKey, action, actionAdditionalData, preparedResultReference); err != nil {

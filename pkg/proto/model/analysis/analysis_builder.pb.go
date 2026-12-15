@@ -154,6 +154,7 @@ type ExecuteRequestBuilder struct {
 	f1    []byte
 	f2    protorecord.Built[core.DecodableReferenceView]
 	f3    protorecord.Built[wellknown.DurationView]
+	f4    ExecuteRequest_CommandFailures
 	state uint8
 }
 
@@ -180,6 +181,13 @@ func (b *ExecuteRequestBuilder) SetExecutionTimeout(value protorecord.Built[well
 	return b
 }
 
+// SetCommandFailures sets field command_failures.
+func (b *ExecuteRequestBuilder) SetCommandFailures(value ExecuteRequest_CommandFailures) *ExecuteRequestBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
+	return b
+}
+
 // GetPlatformPkixPublicKey returns the value of field platform_pkix_public_key.
 func (b *ExecuteRequestBuilder) GetPlatformPkixPublicKey() []byte {
 	return b.f1
@@ -193,6 +201,11 @@ func (b *ExecuteRequestBuilder) HasActionReference() bool {
 // HasExecutionTimeout returns whether field execution_timeout is set.
 func (b *ExecuteRequestBuilder) HasExecutionTimeout() bool {
 	return b.f3.IsSet()
+}
+
+// GetCommandFailures returns the value of field command_failures.
+func (b *ExecuteRequestBuilder) GetCommandFailures() ExecuteRequest_CommandFailures {
+	return b.f4
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -215,14 +228,18 @@ func (b *ExecuteRequestBuilder) ComputeSize() (uint32, protorecord.PayloadFlags)
 		payloadsSize += uint64(b.f3.SizeBytes())
 		flags |= b.f3.Flags()
 	}
+	if !(b.f4 == 0) {
+		mask |= 0x20
+		payloadsSize += uint64(protorecord.SizeInt(int64(b.f4)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ExecuteRequestBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [3]int
-	var layouts [3]protorecord.FieldLayout
+	var sizes [4]int
+	var layouts [4]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
@@ -245,6 +262,11 @@ func (b *ExecuteRequestBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if !(b.f4 == 0) {
+		mask |= 0x20
+		sizes[n] = protorecord.SizeInt(int64(b.f4))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -257,6 +279,9 @@ func (b *ExecuteRequestBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x10 != 0 {
 		dst = b.f3.AppendTo(dst)
+	}
+	if mask&0x20 != 0 {
+		dst = protorecord.AppendInt(dst, int64(b.f4))
 	}
 	return dst
 }
@@ -1141,6 +1166,7 @@ type BuildSpecification_ValueBuilder struct {
 	f14   string
 	f18   string
 	f15   []byte
+	f19   BuildSpecification_Value_RerunCachedFailures
 	state uint16
 }
 
@@ -1268,6 +1294,13 @@ func (b *BuildSpecification_ValueBuilder) SetFetchPlatformPkixPublicKey(value []
 	return b
 }
 
+// SetRerunCachedFailures sets field rerun_cached_failures.
+func (b *BuildSpecification_ValueBuilder) SetRerunCachedFailures(value BuildSpecification_Value_RerunCachedFailures) *BuildSpecification_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f19 = value
+	return b
+}
+
 // GetRootModuleName returns the value of field root_module_name.
 func (b *BuildSpecification_ValueBuilder) GetRootModuleName() string {
 	return b.f2
@@ -1316,6 +1349,11 @@ func (b *BuildSpecification_ValueBuilder) GetAspectImplementationWrapperIdentifi
 // GetFetchPlatformPkixPublicKey returns the value of field fetch_platform_pkix_public_key.
 func (b *BuildSpecification_ValueBuilder) GetFetchPlatformPkixPublicKey() []byte {
 	return b.f15
+}
+
+// GetRerunCachedFailures returns the value of field rerun_cached_failures.
+func (b *BuildSpecification_ValueBuilder) GetRerunCachedFailures() BuildSpecification_Value_RerunCachedFailures {
+	return b.f19
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -1404,14 +1442,18 @@ func (b *BuildSpecification_ValueBuilder) ComputeSize() (uint32, protorecord.Pay
 		mask |= 0x80000
 		payloadsSize += uint64(len(b.f18))
 	}
+	if !(b.f19 == 0) {
+		mask |= 0x100000
+		payloadsSize += uint64(protorecord.SizeInt(int64(b.f19)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [16]int
-	var layouts [16]protorecord.FieldLayout
+	var sizes [17]int
+	var layouts [17]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -1511,6 +1553,11 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = len(b.f18)
 		n++
 	}
+	if !(b.f19 == 0) {
+		mask |= 0x100000
+		sizes[n] = protorecord.SizeInt(int64(b.f19))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -1562,6 +1609,9 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x80000 != 0 {
 		dst = append(dst, b.f18...)
+	}
+	if mask&0x100000 != 0 {
+		dst = protorecord.AppendInt(dst, int64(b.f19))
 	}
 	return dst
 }
