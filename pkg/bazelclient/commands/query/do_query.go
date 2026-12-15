@@ -16,6 +16,7 @@ import (
 	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
+	model_evaluation "bonanza.build/pkg/model/evaluation"
 	model_parser "bonanza.build/pkg/model/parser"
 	"bonanza.build/pkg/model/render"
 	model_starlark "bonanza.build/pkg/model/starlark"
@@ -28,6 +29,8 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 
 	"golang.org/x/term"
+
+	"google.golang.org/grpc/status"
 )
 
 // DoQuery implements the "bazel query" command, which evaluates a query
@@ -61,7 +64,17 @@ func DoQuery(args *arguments.QueryCommand, workspacePath path.Parser) {
 		panic("unknown query output format")
 	}
 
-	evaluation := build.Evaluate(logger, &args.CommonFlags, workspacePath, "query", func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView {
+	keepGoing := args.CommonFlags.KeepGoing
+	evaluation := build.Evaluate(logger, &args.CommonFlags, workspacePath, "query", build.EvaluateOptions{
+		KeepGoing: keepGoing,
+		OnFailure: func(failure *status.Status, isKeyFailure bool) {
+			exitCode := getQueryFailureExitCode(failure, isKeyFailure)
+			if exitCode == exitCodeQueryFailed {
+				logger.Error(formatted.Textf("Evaluation of query \"%s\" failed", queryString))
+			}
+			os.Exit(exitCode)
+		},
+	}, func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView {
 		// Resolve target patterns relative to the current
 		// package.
 		query, err := label.NewQuery(queryString, currentPackage.AppendTargetPattern)
@@ -105,16 +118,79 @@ func DoQuery(args *arguments.QueryCommand, workspacePath path.Parser) {
 	}
 
 	w := bufio.NewWriter(os.Stdout)
-	count, err := printQueryResult(context.Background(), evaluation, output, w, writeFormatted, width)
+	count, queryErrors, err := printQueryResult(context.Background(), evaluation, output, keepGoing, w, writeFormatted, width)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to print query result: %s", err))
 	}
 	if err := w.Flush(); err != nil {
 		logger.Fatal(formatted.Textf("Failed to write query result: %s", err))
 	}
+	if exitCode := reportQueryErrors(logger, queryString, queryErrors, keepGoing); exitCode != 0 {
+		os.Exit(exitCode)
+	}
 	if count == 0 {
 		logger.Info(formatted.Text("Empty results"))
 	}
+}
+
+const (
+	// exitCodePartialSuccess is the exit code of "bazel query" if
+	// --keep_going is set and errors were encountered, meaning that
+	// the results may be incomplete.
+	exitCodePartialSuccess = 3
+	// exitCodeQueryFailed is the exit code of "bazel query" if
+	// evaluation of the query failed.
+	exitCodeQueryFailed = 7
+
+	// maximumReportedQueryErrors is the maximum number of errors
+	// that are printed if a query yields errors.
+	maximumReportedQueryErrors = 100
+)
+
+// getQueryFailureExitCode returns the exit code of "bazel query" if
+// evaluation failed. Failures of keys are failures of the query, unless
+// they have a status code that indicates a failure of storage, the
+// scheduler or the builder. Failures that are not of a key (e.g.,
+// because evaluation was aborted after storage misbehaved) are never
+// caused by the query, whatever their status code.
+func getQueryFailureExitCode(failure *status.Status, isKeyFailure bool) int {
+	if !isKeyFailure || !model_evaluation.IsToleratedCode(failure.Code()) {
+		return 1
+	}
+	return exitCodeQueryFailed
+}
+
+// queryError is an error that was tolerated while evaluating a query,
+// as stored in the value of QueryResult.
+type queryError struct {
+	subject string
+	message string
+}
+
+// reportQueryErrors prints the errors that were tolerated while
+// evaluating a query, and returns the exit code with which the command
+// should terminate. Zero is returned if no errors were encountered.
+//
+// Errors can only be returned if --keep_going is set, or if results of
+// a previous invocation with --keep_going were reused. In the latter
+// case, the query is reported to have failed, like Bazel does without
+// --keep_going.
+func reportQueryErrors(logger logging.Logger, queryString string, queryErrors []queryError, keepGoing bool) int {
+	if len(queryErrors) == 0 {
+		return 0
+	}
+	for _, queryError := range queryErrors[:min(len(queryErrors), maximumReportedQueryErrors)] {
+		logger.Error(formatted.Textf("%s: %s", queryError.subject, queryError.message))
+	}
+	if len(queryErrors) > maximumReportedQueryErrors {
+		logger.Error(formatted.Textf("%d errors in total, of which the first %d are shown", len(queryErrors), maximumReportedQueryErrors))
+	}
+	if !keepGoing {
+		logger.Error(formatted.Textf("Evaluation of query \"%s\" failed", queryString))
+		return exitCodeQueryFailed
+	}
+	logger.Warning(formatted.Text("--keep_going specified, ignoring errors. Results may be inaccurate"))
+	return exitCodePartialSuccess
 }
 
 // defaultBuildOutputWidth is the maximum width of lines written when
@@ -127,17 +203,35 @@ const defaultBuildOutputWidth = 80
 // QueryResult to a writer, using the requested output format. Targets
 // are written in the order in which they are stored, which is the
 // order defined by label.CanonicalLabel.Compare(). It returns the
-// number of targets written.
-func printQueryResult(ctx context.Context, evaluation *build.Evaluation, output arguments.QueryOutput, w *bufio.Writer, writeFormatted func(formatted.Node, io.StringWriter) (int, error), width int) (int, error) {
+// number of targets written, and the errors that were tolerated while
+// evaluating the query. If errors were encountered and keepGoing is not
+// set, no targets are written, as the results are incomplete.
+func printQueryResult(ctx context.Context, evaluation *build.Evaluation, output arguments.QueryOutput, keepGoing bool, w *bufio.Writer, writeFormatted func(formatted.Node, io.StringWriter) (int, error), width int) (int, []queryError, error) {
 	opaqueValue, err := evaluation.GetRequestedValue(ctx)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	queryResult, err := model_core.UnmarshalOpaque(opaqueValue, model_core.NewViewUnmarshaler[model_analysis_pb.QueryResult_ValueView]())
 	if err != nil {
-		return 0, fmt.Errorf("failed to unmarshal value: %w", err)
+		return 0, nil, fmt.Errorf("failed to unmarshal value: %w", err)
 	}
+	var queryErrors []queryError
+	for err := range queryResult.Message.GetErrors().Values() {
+		queryErrors = append(queryErrors, queryError{
+			subject: err.GetSubject(),
+			message: err.GetMessage(),
+		})
+	}
+	if len(queryErrors) > 0 && !keepGoing {
+		return 0, queryErrors, nil
+	}
+	count, err := printQueryTargets(ctx, evaluation, queryResult, output, w, writeFormatted, width)
+	return count, queryErrors, err
+}
 
+// printQueryTargets writes the targets contained in the value of a
+// QueryResult to a writer, using the requested output format.
+func printQueryTargets(ctx context.Context, evaluation *build.Evaluation, queryResult model_core.TopLevelMessage[model_analysis_pb.QueryResult_ValueView, object.LocalReference], output arguments.QueryOutput, w *bufio.Writer, writeFormatted func(formatted.Node, io.StringWriter) (int, error), width int) (int, error) {
 	// Objects containing parents of the B-tree of targets and
 	// Starlark values are created by the analysis functions, using
 	// the encoders that were provided in the BuildSpecification.

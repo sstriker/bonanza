@@ -117,6 +117,14 @@ var commonFlags = []flag{
 		flagType:    stringFlagType{},
 	},
 	{
+		longName:    "keep_going",
+		shortName:   "k",
+		description: "Continue as much as possible after an error. While the target that failed and those that depend on it cannot be analyzed, other prerequisites of these targets can be. Only supported by \"bazel query\".",
+		flagType: boolFlagType{
+			defaultValue: false,
+		},
+	},
+	{
 		longName:    "lockfile_mode",
 		description: "Specifies how and whether or not to use the lockfile. Valid values are `update` to use the lockfile and update it if there are changes, `refresh` to additionally refresh mutable information (yanked versions and previously missing modules) from remote registries from time to time, `error` to use the lockfile but throw an error if it's not up-to-date, or `off` to neither read from or write to the lockfile.",
 		flagType: enumFlagType{
@@ -252,14 +260,6 @@ var commands = map[string]command{
 			{
 				longName:    "incompatible_fail_on_unknown_output_groups",
 				description: "If true, building explicitly requested output groups that are not present on any top-level target or aspect fails the build.",
-				flagType: boolFlagType{
-					defaultValue: false,
-				},
-			},
-			{
-				longName:    "keep_going",
-				shortName:   "k",
-				description: "Continue as much as possible after an error. While the target that failed and those that depend on it cannot be analyzed, other prerequisites of these targets can be.",
 				flagType: boolFlagType{
 					defaultValue: false,
 				},

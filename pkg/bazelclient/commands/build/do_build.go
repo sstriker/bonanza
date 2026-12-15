@@ -287,13 +287,30 @@ func getOutputSelection(outputGroupsArguments, extraDefaultOutputGroupsArguments
 	return selection, slices.Sorted(maps.Keys(explicit))
 }
 
+// EvaluateOptions contains parameters of Evaluate() that only some
+// commands need.
+type EvaluateOptions struct {
+	// If set, evaluation functions may tolerate failures of the
+	// keys they depend on, as done by "bazel query --keep_going".
+	KeepGoing bool
+
+	// If set, called after the keys leading up to a failure are
+	// printed. It is provided the status of the failure, and
+	// whether the failure is one of a key, as opposed to one of the
+	// evaluation as a whole (e.g., because it was aborted after
+	// storage misbehaved). It must terminate the process.
+	OnFailure func(failure *status.Status, isKeyFailure bool)
+}
+
 // DoBuild implements the "bazel build" command, which builds a
 // specified set of targets in the current workspace.
 func DoBuild(args *arguments.BuildCommand, workspacePath path.Parser) {
 	logger := logging.NewLoggerFromFlags(&args.CommonFlags)
 	commands.ValidateInsideWorkspace(logger, "build", workspacePath)
 
-	evaluation := Evaluate(logger, &args.CommonFlags, workspacePath, "build", func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView {
+	// --keep_going is not supported by builds yet. Failures of
+	// targets are therefore never tolerated.
+	evaluation := Evaluate(logger, &args.CommonFlags, workspacePath, "build", EvaluateOptions{}, func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView {
 		// Convert the target patterns and tag filters to a
 		// query. This allows target patterns prefixed with "-"
 		// to exclude targets (e.g., "bazel build -- //...
@@ -422,7 +439,12 @@ const (
 // provided the canonical package corresponding to the current working
 // directory. It can be used to resolve relative labels and target
 // patterns.
-func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspacePath path.Parser, commandName string, getRequestedKey func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView) *Evaluation {
+//
+// If evaluation fails, the keys leading up to the failure are printed.
+// If onFailure is not nil, it is called with the status of the failure,
+// and must terminate the process. Otherwise the process terminates with
+// exit code 1.
+func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspacePath path.Parser, commandName string, options EvaluateOptions, getRequestedKey func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView) *Evaluation {
 	remoteCacheClient, err := newGRPCClient(commonFlags.RemoteCache, commonFlags)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create gRPC client for --remote_cache=%#v: %s", commonFlags.RemoteCache, err))
@@ -914,7 +936,8 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 			SetRequestedKeys(protorecord.BuildRepeatedMessage((&model_evaluation_pb.KeysBuilder{}).
 				SetLeaf((&model_core_pb.AnyBuilder{}).
 					SetValue(protorecord.NewEmbedded(requestedKeyAny.Message, noLinks)).Build()).Build())).
-			SetChunkingParameters(chunkingParameters.ToProto()), nil
+			SetChunkingParameters(chunkingParameters.ToProto()).
+			SetKeepGoing(options.KeepGoing), nil
 	})
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create action message: %s", err))
@@ -1247,6 +1270,10 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 				logger.Fatal(formatted.Textf("Failed to perform %s: results of the key above keep changing between builds (%s). Retrying is safe.", commandName, failureStatus.Message()))
 			}
 			printStackTrace(namespace, stackTraceKeys, logger, &messageFormatter, browser, outcomesReference)
+			if options.OnFailure != nil {
+				logger.Error(formatted.Textf("Failed to perform %s: %s", commandName, failureStatus))
+				options.OnFailure(failureStatus, stackTraceKeys.Message.Len() > 0)
+			}
 			logger.Fatal(formatted.Textf("Failed to perform %s: %s", commandName, failureStatus))
 		}
 		if restartedKeysCount > 0 {

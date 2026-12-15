@@ -36,6 +36,7 @@ func TestParse(t *testing.T) {
 		require.Equal(t, &arguments.BuildCommand{
 			CommonFlags: arguments.CommonFlags{
 				Color:                      arguments.Color_Auto,
+				KeepGoing:                  true,
 				LockfileMode:               arguments.LockfileMode_Update,
 				MessageFormat:              arguments.MessageFormat_Pretty,
 				RemoteCacheCompression:     true,
@@ -43,7 +44,6 @@ func TestParse(t *testing.T) {
 			},
 			BuildFlags: arguments.BuildFlags{
 				HostPlatform: "@platforms//host",
-				KeepGoing:    true,
 			},
 			Arguments: []string{"//..."},
 		}, command)
