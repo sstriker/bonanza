@@ -21,6 +21,7 @@ type ActionTagKeyDataBuilder struct {
 	f1    protorecord.Built[tag.CommonKeyDataView]
 	f2    []byte
 	f3    protorecord.Built[chunking.ParametersView]
+	f4    uint32
 	state uint8
 }
 
@@ -47,6 +48,13 @@ func (b *ActionTagKeyDataBuilder) SetChunkingParameters(value protorecord.Built[
 	return b
 }
 
+// SetMaximumHoistedDependenciesCount sets field maximum_hoisted_dependencies_count.
+func (b *ActionTagKeyDataBuilder) SetMaximumHoistedDependenciesCount(value uint32) *ActionTagKeyDataBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
+	return b
+}
+
 // HasCommonTagKeyData returns whether field common_tag_key_data is set.
 func (b *ActionTagKeyDataBuilder) HasCommonTagKeyData() bool {
 	return b.f1.IsSet()
@@ -60,6 +68,11 @@ func (b *ActionTagKeyDataBuilder) GetKeyReferencesWithOverridesHash() []byte {
 // HasChunkingParameters returns whether field chunking_parameters is set.
 func (b *ActionTagKeyDataBuilder) HasChunkingParameters() bool {
 	return b.f3.IsSet()
+}
+
+// GetMaximumHoistedDependenciesCount returns the value of field maximum_hoisted_dependencies_count.
+func (b *ActionTagKeyDataBuilder) GetMaximumHoistedDependenciesCount() uint32 {
+	return b.f4
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -82,14 +95,18 @@ func (b *ActionTagKeyDataBuilder) ComputeSize() (uint32, protorecord.PayloadFlag
 		payloadsSize += uint64(b.f3.SizeBytes())
 		flags |= b.f3.Flags()
 	}
+	if !(b.f4 == 0) {
+		mask |= 0x20
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f4)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ActionTagKeyDataBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [3]int
-	var layouts [3]protorecord.FieldLayout
+	var sizes [4]int
+	var layouts [4]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -112,6 +129,11 @@ func (b *ActionTagKeyDataBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if !(b.f4 == 0) {
+		mask |= 0x20
+		sizes[n] = protorecord.SizeUint(uint64(b.f4))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -124,6 +146,9 @@ func (b *ActionTagKeyDataBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x10 != 0 {
 		dst = b.f3.AppendTo(dst)
+	}
+	if mask&0x20 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f4))
 	}
 	return dst
 }
@@ -143,19 +168,15 @@ func (b *ActionTagKeyDataBuilder) Build() protorecord.Built[ActionTagKeyDataView
 
 // DependenciesHashRecordBuilder constructs message bonanza.model.evaluation.cache.DependenciesHashRecord.
 type DependenciesHashRecordBuilder struct {
-	f1    *core.Reference
+	f1    []byte
 	f2    protorecord.Built[core.OpaqueView]
 	state uint8
 }
 
 var _ protorecord.PayloadBuilder = (*DependenciesHashRecordBuilder)(nil)
 
-// SetKeyReference sets field key_reference. Providing nil clears the field.
-// The index is not copied, as it is only read when the message is
-// marshaled. This permits it to be assigned after the field is set,
-// but also means that modifying it afterwards, even after Build() has
-// been called, affects the marshaled message.
-func (b *DependenciesHashRecordBuilder) SetKeyReference(value *core.Reference) *DependenciesHashRecordBuilder {
+// SetKeyReference sets field key_reference.
+func (b *DependenciesHashRecordBuilder) SetKeyReference(value []byte) *DependenciesHashRecordBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f1 = value
 	return b
@@ -168,9 +189,9 @@ func (b *DependenciesHashRecordBuilder) SetValue(value protorecord.Built[core.Op
 	return b
 }
 
-// HasKeyReference returns whether field key_reference is set.
-func (b *DependenciesHashRecordBuilder) HasKeyReference() bool {
-	return b.f1 != nil
+// GetKeyReference returns the value of field key_reference.
+func (b *DependenciesHashRecordBuilder) GetKeyReference() []byte {
+	return b.f1
 }
 
 // HasValue returns whether field value is set.
@@ -184,10 +205,9 @@ func (b *DependenciesHashRecordBuilder) ComputeSize() (uint32, protorecord.Paylo
 	var mask uint64
 	var payloadsSize uint64
 	var flags protorecord.PayloadFlags
-	if b.f1 != nil {
+	if !(len(b.f1) == 0) {
 		mask |= 0x4
-		payloadsSize += protorecord.LinkSizeBytes
-		flags |= protorecord.LinkFlags
+		payloadsSize += uint64(len(b.f1))
 	}
 	if b.f2.IsSet() {
 		mask |= 0x8
@@ -203,9 +223,9 @@ func (b *DependenciesHashRecordBuilder) AppendTo(dst []byte) []byte {
 	var sizes [2]int
 	var layouts [2]protorecord.FieldLayout
 	n := 0
-	if b.f1 != nil {
+	if !(len(b.f1) == 0) {
 		mask |= 0x4
-		sizes[n], layouts[n] = protorecord.LinkSizeBytes, protorecord.FieldLayoutLinkOrMessageWithLinks
+		sizes[n] = len(b.f1)
 		n++
 	}
 	if b.f2.IsSet() {
@@ -221,7 +241,7 @@ func (b *DependenciesHashRecordBuilder) AppendTo(dst []byte) []byte {
 	}
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
 	if mask&0x4 != 0 {
-		dst = protorecord.AppendLink(dst, int(*b.f1))
+		dst = append(dst, b.f1...)
 	}
 	if mask&0x8 != 0 {
 		dst = b.f2.AppendTo(dst)

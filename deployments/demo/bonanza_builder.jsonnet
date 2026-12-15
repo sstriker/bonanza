@@ -84,6 +84,7 @@ local statePath = std.extVar('STATE_PATH');
   // which hosts a build may obtain credentials for are trusted.
   credentialAuthorizationPkixPublicKeys: ['MCowBQYDK2VwAyEAsxT1tU8LeU6wnvDG4mdh34MCBYJNM12XgYyw3VXk+mY='],
 
+  maximumHoistedDependenciesCount: 64,
   cacheTagSignaturePrivateKey: |||
     -----BEGIN PRIVATE KEY-----
     MC4CAQAwBQYDK2VwBCIEIB02dlibU4cQ7kQaoTg3f4VeXtrM0aM5q6VYslB+1UNE

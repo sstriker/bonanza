@@ -26,11 +26,31 @@ message ActionTagKeyData {
   // of the objects that are written to the cache, actions using
   // different chunking parameters should not share cache entries.
   bonanza.model.chunking.Parameters chunking_parameters = 3;
+
+  // The number of hoisted dependencies up to which dependencies are
+  // nested into graphlets. As this affects the shape of graphlets that
+  // are written to the cache, actions using different values should
+  // not share cache entries.
+  uint32 maximum_hoisted_dependencies_count = 4;
 }
 
+// DependenciesHashRecord is a message for which a reference is computed
+// for every key that has been evaluated. These references are used for
+// two purposes:
+//
+// - Hashes of the references of all hoisted dependencies of a key are
+//   used to look up the key's graphlet or value in the cache.
+//
+// - References are compared against each other to determine whether a
+//   dependency is hoisted or nested into the graphlet of a key.
+//
+// As the reference of the key is stored as plain bytes, as opposed to
+// being an outgoing reference of the object, the height, degree and
+// maximum total parents size of the resulting reference are those of
+// the value.
 message DependenciesHashRecord {
   // Reference of the key for which evaluation was performed.
-  bonanza.model.core.Reference key_reference = 1;
+  bytes key_reference = 1;
 
   // The value that was computed for the key.
   bonanza.model.core.Opaque value = 2;

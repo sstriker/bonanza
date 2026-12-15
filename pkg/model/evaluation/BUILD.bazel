@@ -18,6 +18,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//pkg/crypto",
+        "//pkg/ds",
         "//pkg/encoding/protorecord",
         "//pkg/encoding/protorecord/reflection",
         "//pkg/encoding/protorecord/wellknown",
