@@ -23,3 +23,16 @@ deployment's two storage replicas are taken into account.
 
 The gate in `docs/query-tables-results.md` ran as `step1.sh` does, with
 all phases per run. Control run 1 also ran phase D, for step 0.
+
+Step 7 (scale), `docs/query-scale-results.md`:
+
+- `wsgen.py` writes a workspace from a template of the graph generator
+  (`generator/lib/<name>.h1000.lib.npz` on `sstriker/20261213-graph-generator`):
+  one package per `Package` key, one target per `Target` key, the edges between
+  targets that the template holds, and a stratum per copy of the project tier.
+- `scale.sh` runs `deps` and `rdeps` over the top-level targets of every stratum:
+  cold, repeated, as a new query (with a CPU profile of the builder) and after an
+  edit of one `BUILD` file.
+- `scale_table.py` turns `summary.json` (from `analyze.py`) into the tables.
+- Without `$Q/venv` (no mitmproxy), `run_cluster.sh` starts the cluster with the
+  sandbox's own proxy. The worker needs `/bin/fusermount` (package `fuse`).
