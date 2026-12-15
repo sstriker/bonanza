@@ -134,6 +134,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
 			/* maximumRestartedKeysRatio = */ 1,
+			/* keepGoing = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -256,6 +257,7 @@ func TestRecursiveComputer(t *testing.T) {
 					/* maximumHoistedDependenciesCount = */ math.MaxInt,
 					/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
 					/* maximumRestartedKeysRatio = */ 1,
+					/* keepGoing = */ false,
 				)
 
 				keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -352,6 +354,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
 			/* maximumRestartedKeysRatio = */ 1,
+			/* keepGoing = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -424,6 +427,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
 			/* maximumRestartedKeysRatio = */ 1,
+			/* keepGoing = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -502,6 +506,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
 			/* maximumRestartedKeysRatio = */ 1,
+			/* keepGoing = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -581,6 +586,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
 			/* maximumRestartedKeysRatio = */ 1,
+			/* keepGoing = */ false,
 		)
 
 		keyState2, err := recursiveComputer.GetOrCreateKeyState(
@@ -710,6 +716,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
 			/* maximumRestartedKeysRatio = */ 1,
+			/* keepGoing = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -792,6 +799,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
 			/* maximumRestartedKeysRatio = */ 1,
+			/* keepGoing = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -887,6 +895,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
 			/* maximumRestartedKeysRatio = */ 1,
+			/* keepGoing = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -984,6 +993,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
 			/* maximumRestartedKeysRatio = */ 1,
+			/* keepGoing = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -1077,6 +1087,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
 			/* maximumRestartedKeysRatio = */ 1,
+			/* keepGoing = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(18))
@@ -1176,6 +1187,7 @@ func TestRecursiveComputerObject(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
 			/* maximumRestartedKeysRatio = */ 1,
+			/* keepGoing = */ false,
 		), queues
 	}
 	computeValue := func(onObject func(any)) func(context.Context, model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {

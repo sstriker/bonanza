@@ -33,7 +33,11 @@ func TestQueryResult(t *testing.T) {
 		SetToCanonicalRepo("foo+")))).AnyTimes()
 	e.EXPECT().GetQueryExpansionValue(
 		eqKey((&model_analysis_pb.QueryExpansion_KeyBuilder{}).SetQuery("let v0 = deps(@@foo+//:x) in $v0 - $v0").SetIncludeImplicitDeps(true)),
-	).Return(testMessageBuilderView[model_analysis_pb.QueryExpansion_ValueView](newQueryExpansionValue("@@foo+//:x")))
+	).Return(testMessageBuilderView[model_analysis_pb.QueryExpansion_ValueView](newQueryExpansionValueWithErrors(
+		[]string{"@@foo+//:x"},
+		// Errors that were tolerated are passed on.
+		[2]string{"@@foo+//broken", "fail() called"},
+	)))
 	targetDefinitions.addValue("@@foo+//:x", newSourceFileTargetValue())
 
 	value, err := bct.computer.ComputeQueryResultValue(ctx, testMessageBuilderView[model_analysis_pb.QueryResult_KeyView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.QueryResult_KeyBuilder{}).
@@ -46,7 +50,8 @@ func TestQueryResult(t *testing.T) {
 			SetLeaf((&model_analysis_pb.QueryTargetBuilder{}).
 				SetLabel("@@foo+//:x").
 				SetDefinition((&model_starlark_pb.Target_DefinitionBuilder{}).
-					SetSourceFileTarget((&model_starlark_pb.SourceFileTargetBuilder{}).Build()).Build()).Build()).Build())), value.Message)
+					SetSourceFileTarget((&model_starlark_pb.SourceFileTargetBuilder{}).Build()).Build()).Build()).Build())).
+		SetErrors(newQueryErrors([2]string{"@@foo+//broken", "fail() called"})), value.Message)
 }
 
 func TestQueryResultDependencyOrder(t *testing.T) {

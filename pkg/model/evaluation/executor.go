@@ -429,6 +429,11 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			int(e.maximumHoistedDependenciesCount),
 			e.cacheResultTagMode,
 			e.maximumRestartedKeysRatio,
+			// keep_going is deliberately not part of
+			// actionTagKeyData. Keys whose values depend on
+			// it are tainted, and are not written to the
+			// cache.
+			actionMessage.Message.GetKeepGoing(),
 		)
 		if e.valueClassifier != nil {
 			recursiveComputer.SetValueClassifier(e.valueClassifier)

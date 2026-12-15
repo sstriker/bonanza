@@ -16511,6 +16511,7 @@ func (b *QueryExpansion_KeyBuilder) Build() protorecord.Built[QueryExpansion_Key
 // QueryExpansion_ValueBuilder constructs message bonanza.model.analysis.QueryExpansion.Value.
 type QueryExpansion_ValueBuilder struct {
 	f1    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[wellknown.StringValueView, TargetLabelListSummaryView]]]
+	f2    protorecord.Built[protorecord.RepeatedMessage[QueryErrorView]]
 	state uint8
 }
 
@@ -16521,6 +16522,14 @@ var _ protorecord.PayloadBuilder = (*QueryExpansion_ValueBuilder)(nil)
 func (b *QueryExpansion_ValueBuilder) SetTargetLabels(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[wellknown.StringValueView, TargetLabelListSummaryView]]]) *QueryExpansion_ValueBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f1 = value
+	return b
+}
+
+// SetErrors sets repeated field errors. Providing an
+// unset value clears the field.
+func (b *QueryExpansion_ValueBuilder) SetErrors(value protorecord.Built[protorecord.RepeatedMessage[QueryErrorView]]) *QueryExpansion_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
 	return b
 }
 
@@ -16536,18 +16545,30 @@ func (b *QueryExpansion_ValueBuilder) ComputeSize() (uint32, protorecord.Payload
 		payloadsSize += uint64(elementsSize)
 		flags |= b.f1.Flags()
 	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		elementsSize, _ := b.f2.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f2.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *QueryExpansion_ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [1]int
-	var layouts [1]protorecord.FieldLayout
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
 		size, layout := b.f1.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		size, layout := b.f2.FieldSize()
 		sizes[n], layouts[n] = int(size), layout
 		n++
 	}
@@ -16557,6 +16578,9 @@ func (b *QueryExpansion_ValueBuilder) AppendTo(dst []byte) []byte {
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
 	if mask&0x4 != 0 {
 		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
 	}
 	return dst
 }
@@ -16754,6 +16778,7 @@ func (b *QueryResult_KeyBuilder) Build() protorecord.Built[QueryResult_KeyView] 
 // QueryResult_ValueBuilder constructs message bonanza.model.analysis.QueryResult.Value.
 type QueryResult_ValueBuilder struct {
 	f1    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[QueryTargetView, wellknown.EmptyView]]]
+	f2    protorecord.Built[protorecord.RepeatedMessage[QueryErrorView]]
 	state uint8
 }
 
@@ -16764,6 +16789,14 @@ var _ protorecord.PayloadBuilder = (*QueryResult_ValueBuilder)(nil)
 func (b *QueryResult_ValueBuilder) SetTargets(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[QueryTargetView, wellknown.EmptyView]]]) *QueryResult_ValueBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f1 = value
+	return b
+}
+
+// SetErrors sets repeated field errors. Providing an
+// unset value clears the field.
+func (b *QueryResult_ValueBuilder) SetErrors(value protorecord.Built[protorecord.RepeatedMessage[QueryErrorView]]) *QueryResult_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
 	return b
 }
 
@@ -16779,18 +16812,30 @@ func (b *QueryResult_ValueBuilder) ComputeSize() (uint32, protorecord.PayloadFla
 		payloadsSize += uint64(elementsSize)
 		flags |= b.f1.Flags()
 	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		elementsSize, _ := b.f2.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f2.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *QueryResult_ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [1]int
-	var layouts [1]protorecord.FieldLayout
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
 		size, layout := b.f1.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		size, layout := b.f2.FieldSize()
 		sizes[n], layouts[n] = int(size), layout
 		n++
 	}
@@ -16800,6 +16845,9 @@ func (b *QueryResult_ValueBuilder) AppendTo(dst []byte) []byte {
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
 	if mask&0x4 != 0 {
 		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
 	}
 	return dst
 }
@@ -16815,6 +16863,98 @@ func (b *QueryResult_ValueBuilder) Build() protorecord.Built[QueryResult_ValueVi
 	}
 	b.state |= 0x1
 	return protorecord.BuildPayload[QueryResult_ValueView](b)
+}
+
+// QueryErrorBuilder constructs message bonanza.model.analysis.QueryError.
+type QueryErrorBuilder struct {
+	f1    string
+	f2    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*QueryErrorBuilder)(nil)
+
+// SetSubject sets field subject.
+func (b *QueryErrorBuilder) SetSubject(value string) *QueryErrorBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetMessage sets field message.
+func (b *QueryErrorBuilder) SetMessage(value string) *QueryErrorBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// GetSubject returns the value of field subject.
+func (b *QueryErrorBuilder) GetSubject() string {
+	return b.f1
+}
+
+// GetMessage returns the value of field message.
+func (b *QueryErrorBuilder) GetMessage() string {
+	return b.f2
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *QueryErrorBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(len(b.f2))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *QueryErrorBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		sizes[n] = len(b.f2)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = append(dst, b.f2...)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *QueryErrorBuilder) Build() protorecord.Built[QueryErrorView] {
+	if b == nil {
+		return protorecord.Built[QueryErrorView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[QueryErrorView](b)
 }
 
 // QueryTargetBuilder constructs message bonanza.model.analysis.QueryTarget.

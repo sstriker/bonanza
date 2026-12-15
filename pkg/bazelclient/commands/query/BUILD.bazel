@@ -17,6 +17,7 @@ go_library(
         "//pkg/label",
         "//pkg/model/core",
         "//pkg/model/core/btree",
+        "//pkg/model/evaluation",
         "//pkg/model/parser",
         "//pkg/model/render",
         "//pkg/model/starlark",
@@ -28,6 +29,7 @@ go_library(
         "//pkg/storage/object",
         "@com_github_bazelbuild_buildtools//build_proto",
         "@com_github_buildbarn_bb_storage//pkg/filesystem/path",
+        "@org_golang_google_grpc//status",
         "@org_golang_google_protobuf//encoding/protodelim",
         "@org_golang_google_protobuf//proto",
         "@org_golang_x_term//:term",
@@ -36,10 +38,14 @@ go_library(
 
 go_test(
     name = "query_test",
-    srcs = ["proto_output_test.go"],
+    srcs = [
+        "do_query_internal_test.go",
+        "proto_output_test.go",
+    ],
     embed = [":query"],
     deps = [
         "//pkg/bazelclient/arguments",
+        "//pkg/bazelclient/formatted",
         "//pkg/encoding/protorecord",
         "//pkg/encoding/protorecord/wellknown",
         "//pkg/label",
@@ -53,6 +59,8 @@ go_test(
         "@com_github_buildbarn_bb_storage//pkg/testutil",
         "@com_github_buildbarn_bb_storage//pkg/util",
         "@com_github_stretchr_testify//require",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
         "@org_golang_google_protobuf//proto",
     ],
 )

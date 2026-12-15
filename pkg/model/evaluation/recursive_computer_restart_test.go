@@ -97,6 +97,7 @@ func (h *cacheTestHarness) runBuild(
 		h.maximumHoistedDependenciesCount,
 		h.resultTagMode,
 		h.maximumRestartedKeysRatio,
+		/* keepGoing = */ false,
 	)
 	if h.valueClassifier != nil {
 		recursiveComputer.SetValueClassifier(h.valueClassifier)

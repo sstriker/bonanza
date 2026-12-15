@@ -66,6 +66,12 @@ func (c *baseComputer[TReference, TMetadata]) ComputeQueryResultValue(ctx contex
 		return PatchedQueryResultValue[TMetadata]{}, err
 	}
 	value := (&model_analysis_pb.QueryResult_ValueBuilder{}).SetTargets(btree.BuildAll(targets.Message))
+	if errs := queryExpansion.Message.GetErrors(); errs.Len() > 0 {
+		// Errors are sorted and free of duplicates already.
+		queryErrors := queryErrors{}
+		queryErrors.addAll(errs)
+		value.SetErrors(queryErrors.build())
+	}
 	return model_core.NewPatchedMessage(value, targets.Patcher), nil
 }
 
@@ -85,7 +91,7 @@ func getRootModuleRepo[TReference any](e labelResolverEnvironment[TReference]) (
 // be resolved or if the set contains labels of targets that don't
 // exist, as these don't affect the order of the set.
 func getQueryDependenciesWithinSet[TReference any](ctx context.Context, e PackageDependenciesValueGetter[TReference], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, includeImplicitDeps bool) (map[label.CanonicalLabel][]label.CanonicalLabel, error) {
-	packageDependencies, err := getQueryPackageDependencies(e, labels)
+	packageDependencies, err := getQueryPackageDependencies(strictQueryDependenciesEnvironment[TReference]{e}, labels)
 	if err != nil {
 		return nil, err
 	}
@@ -196,3 +202,23 @@ func orderQueryLabelsByDependencies(labels []label.CanonicalLabel, dependencies 
 // QueryResultEnvironmentForTesting is used to generate mocks for
 // testing ComputeQueryResultValue().
 type QueryResultEnvironmentForTesting QueryResultEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
+
+// strictQueryDependenciesEnvironment provides the environment that is
+// needed by getQueryPackageDependencies() on top of an environment
+// that does not tolerate failures of keys. Failures are never
+// tolerated, and are returned as is.
+type strictQueryDependenciesEnvironment[TReference any] struct {
+	PackageDependenciesValueGetter[TReference]
+}
+
+func (e strictQueryDependenciesEnvironment[TReference]) GetPackageDependenciesValueTolerantly(key *model_analysis_pb.PackageDependencies_KeyBuilder) (model_core.Message[model_analysis_pb.PackageDependencies_ValueView, TReference], error) {
+	return e.GetPackageDependenciesValue(key), nil
+}
+
+func (strictQueryDependenciesEnvironment[TReference]) reportQueryFailure(subject string, err error) {
+	panic("failures of keys are never tolerated")
+}
+
+func (strictQueryDependenciesEnvironment[TReference]) tolerateQueryError(subject string, err error) error {
+	return err
+}

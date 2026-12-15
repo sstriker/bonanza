@@ -295,13 +295,30 @@ func getOutputSelection(outputGroupsArguments, extraDefaultOutputGroupsArguments
 	return selection, slices.Sorted(maps.Keys(explicit))
 }
 
+// EvaluateOptions contains parameters of Evaluate() that only some
+// commands need.
+type EvaluateOptions struct {
+	// If set, evaluation functions may tolerate failures of the
+	// keys they depend on, as done by "bazel query --keep_going".
+	KeepGoing bool
+
+	// If set, called after the keys leading up to a failure are
+	// printed. It is provided the status of the failure, and
+	// whether the failure is one of a key, as opposed to one of the
+	// evaluation as a whole (e.g., because it was aborted after
+	// storage misbehaved). It must terminate the process.
+	OnFailure func(failure *status.Status, isKeyFailure bool)
+}
+
 // DoBuild implements the "bazel build" command, which builds a
 // specified set of targets in the current workspace.
 func DoBuild(args *arguments.BuildCommand, workspacePath path.Parser) {
 	logger := logging.NewLoggerFromFlags(&args.CommonFlags)
 	commands.ValidateInsideWorkspace(logger, "build", workspacePath)
 
-	evaluation := Evaluate(logger, &args.CommonFlags, workspacePath, "build", func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView {
+	// --keep_going is not supported by builds yet. Failures of
+	// targets are therefore never tolerated.
+	evaluation := Evaluate(logger, &args.CommonFlags, workspacePath, "build", EvaluateOptions{}, func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView {
 		return []model_core_pb.TopLevelAnyView{
 			model_core.PackAny(
 				(model_analysis_pb.BuildResult_KeyView{}).Type(),
@@ -453,7 +470,12 @@ const (
 // target patterns. All keys are evaluated as part of the same
 // evaluation, meaning that work they have in common is only performed
 // once.
-func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspacePath path.Parser, commandName string, getRequestedKeys func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView) *Evaluation {
+//
+// If evaluation fails, the keys leading up to the failure are printed.
+// If onFailure is not nil, it is called with the status of the failure,
+// and must terminate the process. Otherwise the process terminates with
+// exit code 1.
+func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspacePath path.Parser, commandName string, options EvaluateOptions, getRequestedKeys func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView) *Evaluation {
 	workspaceBuilder, scopeWalker := path.EmptyBuilder.Join(path.VoidScopeWalker)
 	if err := path.Resolve(workspacePath, scopeWalker); err != nil {
 		logger.Fatal(formatted.Textf("Failed to resolve workspace path: %s", err))
@@ -1054,7 +1076,8 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		return (&model_evaluation_pb.ActionBuilder{}).
 			SetOverridesReference(patcher.AddDecodableReference(model_core.CopyDecodable(createdOverrides, capturedOverrides)).Build()).
 			SetRequestedKeys(protorecord.BuildRepeatedMessage(requestedKeyNodes...)).
-			SetChunkingParameters(chunkingParameters.ToProto()), nil
+			SetChunkingParameters(chunkingParameters.ToProto()).
+			SetKeepGoing(options.KeepGoing), nil
 	})
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create action message: %s", err))
@@ -1392,6 +1415,10 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 				logger.Fatal(formatted.Textf("Failed to perform %s: results of the key above keep changing between builds (%s). Retrying is safe.", commandName, failureStatus.Message()))
 			}
 			printStackTrace(namespace, stackTraceKeys, logger, &messageFormatter, browser, outcomesReference)
+			if options.OnFailure != nil {
+				logger.Error(formatted.Textf("Failed to perform %s: %s", commandName, failureStatus))
+				options.OnFailure(failureStatus, stackTraceKeys.Message.Len() > 0)
+			}
 			logger.Fatal(formatted.Textf("Failed to perform %s: %s", commandName, failureStatus))
 		}
 		if restartedKeysCount > 0 {

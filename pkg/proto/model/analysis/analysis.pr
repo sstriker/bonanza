@@ -2462,6 +2462,13 @@ message QueryExpansion {
   message Value {
     // Canonical labels of the targets yielded by the query expression.
     repeated TargetLabelList target_labels = 1;
+
+    // Errors that were tolerated while evaluating the query
+    // expression or its operands, because the action had keep_going
+    // set. The targets named by them are not part of target_labels.
+    // Sorted by subject and message, without duplicates. Empty if
+    // the query expression was evaluated without errors.
+    repeated QueryError errors = 2;
   }
 }
 
@@ -2526,7 +2533,28 @@ message QueryResult {
   message Value {
     // Targets yielded by the query expression, in the requested order.
     repeated QueryTargetList targets = 1;
+
+    // Errors that were tolerated while evaluating the query
+    // expression, as stored in the value of QueryExpansion. If
+    // non-empty, the targets are incomplete. Clients that did not
+    // request keep_going should report a failure instead of
+    // displaying the targets.
+    repeated QueryError errors = 2;
   }
+}
+
+// QueryError is an error that was tolerated while evaluating a query
+// expression, because the action had keep_going set, as done by
+// "bazel query --keep_going". Errors are only stored in values if
+// they follow from the values of the keys that were read (e.g., a
+// label of a target that does not exist). Values that are computed
+// after a requested key failed are not stored.
+message QueryError {
+  // The package or the label of the target that was left out.
+  string subject = 1;
+
+  // Why the subject was left out.
+  string message = 2;
 }
 
 // The targets yielded by a query expression, stored as a B-tree.

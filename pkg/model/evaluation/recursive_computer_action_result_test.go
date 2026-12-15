@@ -142,6 +142,7 @@ func (h *cacheTestHarness) runActionBuild(ctx context.Context, results map[int64
 		h.maximumHoistedDependenciesCount,
 		h.resultTagMode,
 		h.maximumRestartedKeysRatio,
+		/* keepGoing = */ false,
 	)
 	recursiveComputer.SetValueClassifier(model_analysis.ClassifyValue[object.LocalReference])
 	actionEncodersKeyReference := util.Must(model_core.ComputeTopLevelMessageReference(
