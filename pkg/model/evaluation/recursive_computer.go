@@ -164,6 +164,19 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// WaitForSettled().
 	abortErr error
 	aborted  atomic.Bool
+
+	// Keys for which another build stored a different value first.
+	cacheConflicts []CacheConflict[TReference, TMetadata]
+}
+
+// CacheConflict describes a key for which another build stored a
+// different value in the cache first, which the build adopted.
+type CacheConflict[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	KeyState *KeyState[TReference, TMetadata]
+	// Whether the value of the key was computed from the values of
+	// other keys, as opposed to being a constant or obtained from
+	// a source outside the build.
+	HasVariableDependencies bool
 }
 
 // NewRecursiveComputer creates a new RecursiveComputer that is in the
@@ -197,6 +210,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	cacheResultTagMode model_tag.ResultTagMode,
 	maximumRestartedKeysRatio float64,
 ) *RecursiveComputer[TReference, TMetadata] {
+	registerRecursiveComputerPrometheusMetrics()
 	rc := &RecursiveComputer[TReference, TMetadata]{
 		base:                      base,
 		evaluationQueuePicker:     evaluationQueuePicker,
@@ -920,6 +934,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) invalidateKeyStateLocked(ks 
 		// in which losses are processed.
 		ks.invalidated = true
 		rc.restartedKeysCount++
+		evaluationRestartedKeysTotal.Inc()
 	}
 	ks.list.remove(ks)
 	// Tags that were not written yet are dropped. Tags that are
@@ -993,9 +1008,20 @@ func (w *tagWrite[TReference, TMetadata]) ReceiveResultTagOutcome(outcome model_
 	us := w.unsettled
 	rc, ks := us.computer, us.keyState
 	keptOwnReference := false
-	if outcome.Err == nil && outcome.Reported {
-		if outcome.Kept.GetLocalReference() == w.reference.GetLocalReference() {
+	if outcome.Err == nil {
+		if !outcome.Reported {
+			resultTagUpdatesNotReported.Inc()
+		} else if outcome.Kept.GetLocalReference() == w.reference.GetLocalReference() {
 			keptOwnReference = true
+			if w.replacing {
+				resultTagUpdatesReplaced.Inc()
+			} else if outcome.Own {
+				resultTagUpdatesStored.Inc()
+			} else {
+				resultTagUpdatesKeptSameReference.Inc()
+			}
+		} else {
+			resultTagUpdatesKeptDifferentReference.Inc()
 		}
 	}
 	if us.valueIsStored {
@@ -1004,18 +1030,21 @@ func (w *tagWrite[TReference, TMetadata]) ReceiveResultTagOutcome(outcome model_
 		// another cache entry that yields the same value.
 		return
 	}
-	if outcome.Err == nil && (keptOwnReference || rc.cacheResultTagMode == model_tag.ResultTagModeMutable) {
-		// Either the value of the key is the one stored in the
-		// cache, or the cache keeps the value that was written
-		// last, meaning that values written by other builds are
-		// not adopted. Graphlets are written after the key is
-		// settled, so there is nothing to confirm.
-		if w.graphletPhase {
-			rc.releasePendingGraphlet()
-		} else {
-			rc.confirmResultTag(us)
+	if outcome.Err == nil {
+		if keptOwnReference || rc.cacheResultTagMode == model_tag.ResultTagModeMutable {
+			// Either the value of the key is the one stored
+			// in the cache, or the cache keeps the value
+			// that was written last, meaning that values
+			// written by other builds are not adopted.
+			// Graphlets are written after the key is
+			// settled, so there is nothing to confirm.
+			if w.graphletPhase {
+				rc.releasePendingGraphlet()
+			} else {
+				rc.confirmResultTag(us)
+			}
+			return
 		}
-		return
 	}
 
 	rc.lock.Lock()
@@ -1102,9 +1131,14 @@ func (rc *RecursiveComputer[TReference, TMetadata]) checkLostResultTag(w *tagWri
 	if ks.generation.Load() != w.unsettled.generation {
 		return
 	}
+	rc.cacheConflicts = append(rc.cacheConflicts, CacheConflict[TReference, TMetadata]{
+		KeyState:                ks,
+		HasVariableDependencies: ks.valueState.isVariableDependency(),
+	})
 	if ks.adopted {
 		// The key already adopted a value stored by another
 		// build, and that value has been replaced since.
+		evaluationRestartAbortsAdoptedTwice.Inc()
 		rc.abortLocked(NestedError[TReference, TMetadata]{
 			KeyState: ks,
 			Err:      status.Error(codes.Aborted, "Results of this key keep changing between builds"),
@@ -1112,8 +1146,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) checkLostResultTag(w *tagWri
 		return
 	}
 	ks.adopted = true
+	evaluationAdoptionsEvaluationCache.Inc()
+
 	rc.invalidateKeyStateLocked(ks)
 	if float64(rc.restartedKeysCount) > rc.maximumRestartedKeysRatio*float64(len(rc.keys)) {
+		evaluationRestartAbortsRestartLimit.Inc()
 		rc.abortLocked(NestedError[TReference, TMetadata]{
 			KeyState: ks,
 			Err:      status.Errorf(codes.Aborted, "Results of this build were superseded by another build, causing %d keys to be evaluated again, which exceeds the limit", rc.restartedKeysCount),
@@ -1180,6 +1217,15 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetOrCreateKeyState(key mode
 	ks := rc.getOrCreateKeyStateLocked(keyReference, keyMessageFetcher, key.Message.GetType().String())
 	rc.lock.Unlock()
 	return ks, nil
+}
+
+// GetCacheConflicts returns the keys for which another build stored a
+// different value in the cache first. These keys adopted the values
+// stored by the other builds.
+func (rc *RecursiveComputer[TReference, TMetadata]) GetCacheConflicts() []CacheConflict[TReference, TMetadata] {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	return slices.Clone(rc.cacheConflicts)
 }
 
 // GetKeyStateKeyMessage returns the message of the key that is
