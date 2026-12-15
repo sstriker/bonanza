@@ -377,19 +377,20 @@ func TestCachingClient(t *testing.T) {
 		// If a ResultPreparer is provided, it should be applied
 		// to the result of the action before it is stored. Both
 		// the run that stores the result and subsequent cache
-		// hits should return the prepared result.
+		// hits should return the prepared result. Cached results
+		// are prepared as well, so that entries written before
+		// results were prepared yield the same result.
 		preparedResultReference := util.Must(model_core.NewDecodable(
 			object.MustNewSHA256V1LocalReference("4444444444444444444444444444444444444444444444444444444444444444", 100, 0, 0, 0),
 			[]byte("result params 02"),
 		))
-		preparations := 0
+		var preparedReferences []*model_core.Decodable[object.LocalReference]
 		preparingClient := executewithstorage.NewCachingClient(
 			baseClient,
 			newCache([]byte("preparing signature public key"), newEncoders(false)),
-			func(ctx context.Context, resultReference *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], bool, error) {
-				require.Equal(t, &cachingClientTestResultReference, resultReference)
-				preparations++
-				return &preparedResultReference, true, nil
+			func(ctx context.Context, resultReference *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], executewithstorage.ResultOutcome, error) {
+				preparedReferences = append(preparedReferences, resultReference)
+				return &preparedResultReference, executewithstorage.ResultOutcomeSucceeded, nil
 			},
 			util.DefaultErrorLogger,
 		)
@@ -419,7 +420,10 @@ func TestCachingClient(t *testing.T) {
 		require.Equal(t, &preparedResultReference, runPreparing())
 		require.Equal(t, &preparedResultReference, runPreparing())
 		require.Equal(t, executionsBefore+1, baseClient.executions)
-		require.Equal(t, 1, preparations)
+		require.Equal(t, []*model_core.Decodable[object.LocalReference]{
+			&cachingClientTestResultReference,
+			&preparedResultReference,
+		}, preparedReferences)
 	})
 
 	t.Run("RejectedResultsAreNotStored", func(t *testing.T) {
@@ -434,8 +438,8 @@ func TestCachingClient(t *testing.T) {
 		rejectingClient := executewithstorage.NewCachingClient(
 			baseClient,
 			newCache([]byte("rejecting signature public key"), newEncoders(false)),
-			func(ctx context.Context, resultReference *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], bool, error) {
-				return &preparedResultReference, false, nil
+			func(ctx context.Context, resultReference *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], executewithstorage.ResultOutcome, error) {
+				return &preparedResultReference, executewithstorage.ResultOutcomeCommandFailed, nil
 			},
 			util.DefaultErrorLogger,
 		)
@@ -472,8 +476,8 @@ func TestCachingClient(t *testing.T) {
 		failingClient := executewithstorage.NewCachingClient(
 			baseClient,
 			newCache([]byte("failing signature public key"), newEncoders(false)),
-			func(ctx context.Context, resultReference *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], bool, error) {
-				return nil, false, status.Error(codes.Internal, "Cannot read result")
+			func(ctx context.Context, resultReference *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], executewithstorage.ResultOutcome, error) {
+				return nil, 0, status.Error(codes.Internal, "Cannot read result")
 			},
 			errorLogger,
 		)
