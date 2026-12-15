@@ -636,6 +636,11 @@ func (ActionView) validate(r protorecord.Region, maximumDepth, linkTableSize int
 			if err := protorecord.ValidateMessageField[chunking.ParametersView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.evaluation.Action", "chunking_parameters", err)
 			}
+		case 4:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.Action", "keep_going", err)
+			}
 		case 5:
 			if err := protorecord.ValidateMessageField[FanOutView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.evaluation.Action", "fan_out", err)
@@ -666,6 +671,12 @@ func (v ActionView) GetChunkingParameters() chunking.ParametersView {
 	return chunking.ParametersView{Message: protorecord.GetRecordMessage(v.Message, 3)}
 }
 
+// GetKeepGoing returns the value of field keep_going.
+func (v ActionView) GetKeepGoing() bool {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 4)
+	return protorecord.DecodeLastBool(payload)
+}
+
 // GetFanOut returns the value of field fan_out.
 func (v ActionView) GetFanOut() FanOutView {
 	return FanOutView{Message: protorecord.GetRecordMessage(v.Message, 5)}
@@ -687,7 +698,7 @@ func (v ActionView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ActionView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x5c, 0x5c, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x7c, 0x5c, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()

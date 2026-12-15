@@ -526,6 +526,17 @@ func (b *ActionBuilder) SetChunkingParameters(value protorecord.Built[chunking.P
 	return b
 }
 
+// SetKeepGoing sets field keep_going.
+func (b *ActionBuilder) SetKeepGoing(value bool) *ActionBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x20
+	} else {
+		b.state &^= 0x20
+	}
+	return b
+}
+
 // SetFanOut sets field fan_out. Providing an unset value clears the field.
 func (b *ActionBuilder) SetFanOut(value protorecord.Built[FanOutView]) *ActionBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
@@ -541,6 +552,11 @@ func (b *ActionBuilder) HasOverridesReference() bool {
 // HasChunkingParameters returns whether field chunking_parameters is set.
 func (b *ActionBuilder) HasChunkingParameters() bool {
 	return b.f3.IsSet()
+}
+
+// GetKeepGoing returns the value of field keep_going.
+func (b *ActionBuilder) GetKeepGoing() bool {
+	return (b.state&0x20 != 0)
 }
 
 // HasFanOut returns whether field fan_out is set.
@@ -570,6 +586,10 @@ func (b *ActionBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		payloadsSize += uint64(b.f3.SizeBytes())
 		flags |= b.f3.Flags()
 	}
+	if b.state&0x20 != 0 {
+		mask |= 0x20
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x20 != 0)))
+	}
 	if b.f5.IsSet() {
 		mask |= 0x40
 		payloadsSize += uint64(b.f5.SizeBytes())
@@ -581,8 +601,8 @@ func (b *ActionBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 // AppendTo appends the marshaled message to a buffer.
 func (b *ActionBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [4]int
-	var layouts [4]protorecord.FieldLayout
+	var sizes [5]int
+	var layouts [5]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -606,6 +626,11 @@ func (b *ActionBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if b.state&0x20 != 0 {
+		mask |= 0x20
+		sizes[n] = protorecord.SizeBool((b.state&0x20 != 0))
+		n++
+	}
 	if b.f5.IsSet() {
 		mask |= 0x40
 		sizes[n] = int(b.f5.SizeBytes())
@@ -626,6 +651,9 @@ func (b *ActionBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x10 != 0 {
 		dst = b.f3.AppendTo(dst)
+	}
+	if mask&0x20 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x20 != 0))
 	}
 	if mask&0x40 != 0 {
 		dst = b.f5.AppendTo(dst)
