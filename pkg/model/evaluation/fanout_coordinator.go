@@ -3,17 +3,24 @@ package evaluation
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"maps"
+	"os"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
+	"bonanza.build/pkg/crypto"
 	model_core "bonanza.build/pkg/model/core"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	"bonanza.build/pkg/storage/object"
 
+	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/program"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -800,4 +807,105 @@ func runFanOutBatch[TReference object.BasicReference, TMetadata model_core.Refer
 		}
 	}
 	return FanOutBatchResult[TReference]{}, nil
+}
+
+// FanOutMode is the mode in which builders evaluate builds, as set
+// through BONANZA_PROTO_FANOUT.
+type FanOutMode int
+
+const (
+	// FanOutOff causes builds to be evaluated as before fan-out was
+	// added. Actions containing fan_out are evaluated as if it were
+	// absent.
+	FanOutOff FanOutMode = iota
+	// FanOutCollapsed causes the builder that receives the client's
+	// action to be the coordinator and the only evaluator, until it
+	// escalates under memory pressure or unused parallelism. Then
+	// it delegates units to tasks (fanout-design.md §4.5).
+	FanOutCollapsed
+	// FanOutForce causes the coordinator to delegate every unit
+	// from the start. This is intended for testing.
+	FanOutForce
+)
+
+// FanOutConfiguration contains the settings of fan-out, obtained from
+// the builder's environment:
+//
+//   - BONANZA_PROTO_FANOUT: "collapsed" or "force". Fan-out is off if
+//     unset or set to any other value.
+//   - BONANZA_PROTO_FANOUT_EVALUATORS: the number of tasks that a
+//     coordinator runs at the same time (default 2), and the number of
+//     shares into which units are routed after escalation.
+//   - BONANZA_PROTO_FANOUT_BATCH_SIZE: the maximum number of units per
+//     task (default 64).
+//   - BONANZA_PROTO_FANOUT_BUILDER_PKIX_PUBLIC_KEY: the public key of
+//     the builder platform, base64 encoded. If set, tasks are submitted
+//     to builders through the scheduler. Otherwise, they are evaluated
+//     in the coordinator's process.
+//   - BONANZA_PROTO_FANOUT_HEAP_BUDGET: in collapsed mode, escalate
+//     once the heap occupied by objects reaches this number of bytes
+//     (default: never).
+//   - BONANZA_PROTO_FANOUT_ESCALATE_AFTER: in collapsed mode, escalate
+//     once the build has run for this duration while more keys are
+//     queued than are being evaluated (e.g., "30s"; default: never).
+type FanOutConfiguration struct {
+	Mode             FanOutMode
+	Evaluators       int
+	MaximumBatchSize int
+	HeapBudget       uint64
+	EscalateAfter    time.Duration
+	BuilderPublicKey *ecdh.PublicKey
+}
+
+// GetFanOutConfigurationFromEnvironment obtains the settings of
+// fan-out from the environment.
+func GetFanOutConfigurationFromEnvironment() FanOutConfiguration {
+	configuration := FanOutConfiguration{Evaluators: 2, MaximumBatchSize: 64}
+	switch os.Getenv("BONANZA_PROTO_FANOUT") {
+	case "collapsed":
+		configuration.Mode = FanOutCollapsed
+	case "force":
+		configuration.Mode = FanOutForce
+	}
+	if v, err := strconv.Atoi(os.Getenv("BONANZA_PROTO_FANOUT_EVALUATORS")); err == nil && v > 0 {
+		configuration.Evaluators = v
+	}
+	if v, err := strconv.Atoi(os.Getenv("BONANZA_PROTO_FANOUT_BATCH_SIZE")); err == nil && v > 0 {
+		configuration.MaximumBatchSize = v
+	}
+	if v, err := base64.StdEncoding.DecodeString(os.Getenv("BONANZA_PROTO_FANOUT_BUILDER_PKIX_PUBLIC_KEY")); err == nil && len(v) > 0 {
+		if publicKey, err := crypto.ParsePKIXECDHPublicKey(v); err == nil {
+			configuration.BuilderPublicKey = publicKey
+		}
+	}
+	if v, err := strconv.ParseUint(os.Getenv("BONANZA_PROTO_FANOUT_HEAP_BUDGET"), 10, 64); err == nil {
+		configuration.HeapBudget = v
+	}
+	if v, err := time.ParseDuration(os.Getenv("BONANZA_PROTO_FANOUT_ESCALATE_AFTER")); err == nil {
+		configuration.EscalateAfter = v
+	}
+	return configuration
+}
+
+// monitorEscalation causes a coordinator in collapsed mode to escalate
+// once, when the heap reaches the budget, or when parallelism is left
+// unused for longer than a threshold (fanout-design.md §4.5).
+func monitorEscalation(ctx context.Context, clock clock.Clock, configuration FanOutConfiguration, rc statisticsSource, router *EscalatingFanOutRouter) {
+	start := clock.Now()
+	for !router.IsEscalated() {
+		t, tChan := clock.NewTimer(time.Second)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-tChan:
+		}
+		if configuration.HeapBudget > 0 && readHeapObjectsBytes() >= configuration.HeapBudget {
+			router.Escalate("HeapBudget")
+		} else if configuration.EscalateAfter > 0 && clock.Now().Sub(start) >= configuration.EscalateAfter {
+			if statistics := rc.GetStatistics(); statistics.EvaluatingKeys > 0 && statistics.EvaluatableKeys > statistics.EvaluatingKeys {
+				router.Escalate("UnusedParallelism")
+			}
+		}
+	}
 }
