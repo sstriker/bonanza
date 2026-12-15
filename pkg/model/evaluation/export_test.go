@@ -25,3 +25,9 @@ func GraphletDependenciesHashForTesting(rc *RecursiveComputer[object.LocalRefere
 	}
 	return computeDependenciesHash(dependencies), true
 }
+
+// SetCheckInvariantsForTesting enables checks of the invariants of
+// publication order and settlement, causing violations to panic.
+func SetCheckInvariantsForTesting(enabled bool) {
+	checkInvariants = enabled
+}
