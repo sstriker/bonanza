@@ -121,7 +121,9 @@ func main() {
 
 		// Create storage for tags. Tags can be used to assign
 		// arbitrary identifiers to objects.
-		tagRecordArrayFactory := tag_local.TagRecordArrayFactory
+		tagRecordArrayFactory := tag_local.NewTagRecordArrayFactory(
+			/* verifySignaturesOnRead = */ tag.GetPrototypeVerificationMode().VerifySignaturesOnShardRead(),
+		)
 		var getTagKeyFilter func() *tag_pb.KeyFilter
 		if sizeBytes := configuration.GetTagKeyFilterSizeBytes(); sizeBytes > 0 {
 			tagKeyFilter := tag_keyfilter.New(int(sizeBytes))

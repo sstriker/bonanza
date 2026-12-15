@@ -263,9 +263,10 @@ func createShardsForReplica(grpcClientFactory bb_grpc.ClientFactory, replicaName
 			clock.SystemClock,
 			backend,
 		))
-		var tagResolver tag.Resolver[object.Namespace] = tag_grpc.NewResolver(
+		var tagResolver tag.Resolver[object.Namespace] = tag_grpc.NewStorageShardResolver(
 			tag_pb.NewResolverClient(grpcClient),
 			replicaWatermark.GetLeaseValidationContextSource(i),
+			/* verifySignatures = */ tag.GetPrototypeVerificationMode().VerifySignaturesInFrontend(),
 		)
 		var tagUpdater tag.Updater[object.Namespace, []byte] = tag_grpc.NewUpdater(
 			tag_pb.NewUpdaterClient(grpcClient),

@@ -22,6 +22,10 @@ type updaterServer struct {
 //
 // Requests are required to contain a lease validation context, which
 // is processed by clusterWatermark.
+//
+// The signatures of values are always verified before they are stored.
+// Storage shards may trust the records they wrote on that basis, so
+// this must not be made optional.
 func NewUpdaterServer(updater Updater[object.Namespace, []byte], clusterWatermark *object.Watermark) tag.UpdaterServer {
 	return &updaterServer{
 		updater:          updater,
