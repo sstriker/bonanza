@@ -57,6 +57,10 @@ type cacheTestStorage struct {
 
 	// Hashes of all tags that were written, in order.
 	writes [][sha256.Size]byte
+	// The number of tags written through UpdateTag(), and the
+	// modes of the tags written through UpdateResultTag().
+	mutableWritesCount int
+	resultTagModes     []model_tag.ResultTagMode
 }
 
 // hideTags removes all tags from storage, returning them. Objects are
@@ -217,6 +221,7 @@ func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]b
 	s.tags[keyHash] = reference
 	delete(s.resultTags, keyHash)
 	s.writes = append(s.writes, keyHash)
+	s.mutableWritesCount++
 	s.lock.Unlock()
 	return nil
 }
@@ -230,7 +235,8 @@ func (s *cacheTestStorage) UpdateResultTag(ctx context.Context, keyHash [sha256.
 		}
 		s.lock.Lock()
 		existing, ok := s.tags[keyHash]
-		if !ok || mode != model_tag.ResultTagModeResult {
+		own := !ok || mode != model_tag.ResultTagModeResult
+		if own {
 			s.tags[keyHash] = reference
 			if mode == model_tag.ResultTagModeResult {
 				s.resultTags[keyHash] = true
@@ -243,12 +249,14 @@ func (s *cacheTestStorage) UpdateResultTag(ctx context.Context, keyHash [sha256.
 		done(model_tag.ResultTagOutcome[object.LocalReference]{
 			Kept:     existing,
 			Complete: true,
+			Own:      own,
 			Reported: true,
 		})
 	}
 	s.lock.Lock()
 	intercept := s.interceptResultTag
 	s.writes = append(s.writes, keyHash)
+	s.resultTagModes = append(s.resultTagModes, mode)
 	s.lock.Unlock()
 	if intercept == nil {
 		answer()
@@ -360,6 +368,10 @@ type cacheTestHarness struct {
 	// of the build has been created, so that tests can wait for
 	// keys to be evaluated.
 	buildStarted func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], probeKeyState *model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata])
+
+	// Keys for which the last build performed by
+	// buildConcurrently() adopted values stored by other builds.
+	lastCacheConflicts []model_evaluation.CacheConflict[object.LocalReference, model_core.ReferenceMetadata]
 
 	// Queues to use for the next build. If unset, build() creates
 	// its own.
