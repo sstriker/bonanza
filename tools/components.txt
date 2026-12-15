@@ -17,11 +17,10 @@ deterministic-action-results|origin|sstriker/20261212-deterministic-action-resul
 tag-bloom-filter|upstream|sstriker/tag-bloom-filter|d2b57617|upstream sstriker/tag-bloom-filter|tip:1
 actioncache|origin|sstriker/20261215-actioncache|b644810a|sstriker/20261215-actioncache
 proto-c3|origin|sstriker/20261215-proto-c3|25b2d599|sstriker/20261215-proto-c3
-proto-c4|origin|sstriker/20261215-proto-c4|39864469|sstriker/20261215-proto-c4|tip:6
 cryptography-overview-exposure|origin|sstriker/20261213-cryptography-overview-exposure|fe650795|sstriker/20261213-cryptography-overview-exposure
 query-design|origin|sstriker/20261212-query-design|ed0fe193|sstriker/20261212-query-design|pick:32c437c5 f8e65702 890a8ab4 417687e5 61968a22 278f8a81 5f2af86f fa8ffc24 78e0ad35 c184773c 34c4299a d2fd711b 3bb1d5bb da1dd3e7 c75cdbd0 eb9b9304 ed0fe193
 query-measurements|origin|sstriker/20261212-query-measurements|a2fa71b6|sstriker/20261212-query-measurements|pick:ace49725 ba53123c
 fanout-design-review|origin|sstriker/20261212-fanout-design-review|6a570014|sstriker/20261212-fanout-design-review|pick:5b7148d5 d49bf0a4 6a570014
 storage-exposure-review|origin|sstriker/20261212-storage-exposure-review|7220361a|sstriker/20261212-storage-exposure-review|pick:d55f1518
 reproducibility|origin|sstriker/20261212-reproducibility|29d1f7e6|sstriker/20261212-reproducibility|pick:876acbc4 29d1f7e6
-# First-value-wins (sstriker/20261215-fvw-*, top finished step): to be added here.
+first-value-wins|origin|sstriker/20261215-fvw-8-replacement|8dd33b02|sstriker/20261215-fvw-8-replacement

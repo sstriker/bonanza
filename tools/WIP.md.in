@@ -42,22 +42,20 @@ and to read or build the combined state.
 | 16 | Storage | Storage frontends answer lookups of absent tags from Bloom filters of shard keys | upstream `sstriker/tag-bloom-filter` (tip commit only) | `d2b57617` | no PR, kept PR-less on purpose |
 | 17 | Performance | Action cache: results of actions stored in the tag store under keys that only cover what is sent to the worker; best-effort use, only successful commands cached, outcome-only results | `sstriker/20261215-actioncache` | `b644810a` | prototype |
 | 18 | Performance / security | C3: tag records with checksums; `BONANZA_PROTO_C3` selects where tag signatures are verified; shards always verify before storing; `NewResolver` always verifies | `sstriker/20261215-proto-c3` | `25b2d599` | prototype |
-| 19 | Performance | C4: `ResolveTags`/`UpdateTags` streams for tag operations (builder → frontend → shard), bounded unsent results, deadlines propagated | `sstriker/20261215-proto-c4` (its six C4 commits only) | `39864469` | prototype |
-| 20 | Docs | Cryptography overview: what storage and the scheduler can observe | `sstriker/20261213-cryptography-overview-exposure` | `fe650795` | design doc |
-| 21 | Docs | Query design (fanned-out, streamed query evaluation) and `--keep_going` for query | `sstriker/20261212-query-design` (document commits only) | `ed0fe193` | design doc |
-| 22 | Docs | Cost of `bazel query` on bb-storage (measurement document only) | `sstriker/20261212-query-measurements` (document commits only) | `a2fa71b6` | design doc |
-| 23 | Docs | Review of the fan-out follow-up design | `sstriker/20261212-fanout-design-review` (document commits only) | `6a570014` | design doc |
-| 24 | Docs | What the read-path changes expose to storage | `sstriker/20261212-storage-exposure-review` (document commit only) | `7220361a` | design doc |
-| 25 | Docs | Why two builds of bb-storage store different results | `sstriker/20261212-reproducibility` (document commits only) | `29d1f7e6` | design doc |
+| 19 | Docs | Cryptography overview: what storage and the scheduler can observe | `sstriker/20261213-cryptography-overview-exposure` | `fe650795` | design doc |
+| 20 | Docs | Query design (fanned-out, streamed query evaluation) and `--keep_going` for query | `sstriker/20261212-query-design` (document commits only) | `ed0fe193` | design doc |
+| 21 | Docs | Cost of `bazel query` on bb-storage (measurement document only) | `sstriker/20261212-query-measurements` (document commits only) | `a2fa71b6` | design doc |
+| 22 | Docs | Review of the fan-out follow-up design | `sstriker/20261212-fanout-design-review` (document commits only) | `6a570014` | design doc |
+| 23 | Docs | What the read-path changes expose to storage | `sstriker/20261212-storage-exposure-review` (document commit only) | `7220361a` | design doc |
+| 24 | Docs | Why two builds of bb-storage store different results | `sstriker/20261212-reproducibility` (document commits only) | `29d1f7e6` | design doc |
+| 25 | Storage / evaluation | First value wins: tag values carry an epoch and storage keeps the preferred value; `UpdateTag()` returns the kept value; builders write graphlets and values as result tags, adopt values other builds stored first and evaluate dependents again (`--retry_superseded_evaluations`); a bb-storage patch decides same-key replacements; values with future timestamps rejected | `sstriker/20261215-fvw-8-replacement` (steps 1–8) | `8dd33b02` | prototype |
 
-Order: components are merged in the order of this table. First-value-wins
-(`sstriker/20261215-fvw-*`) is still in progress and will be added after
-row 25.
+Order: components are merged in the order of this table.
 
 All components except the design documents are based on upstream `main`.
-Rows 16 and 19 apply only their own commits (a merge commit with the
-branch as second parent): their other commits are copies of #77. The
-design documents (21–25) are stacked on the perf-base/fan-out code of
+Row 16 applies only its tip commit (a merge commit with the branch as
+second parent): its other commits are a pre-version of #77. The design
+documents (20–24) are stacked on the perf-base/fan-out code of
 the excluded `sstriker/20261211_perf_int`, so only their document
 commits are applied. Commits that only edit `docs/proto-fanout.md`
 (perf_int's document, not included) are left out, as is
@@ -66,151 +64,125 @@ measurement-only commit.
 
 ## Conflict resolutions
 
-Resolutions favour the newer version of a component. perf_int contains
-older versions of #77, #78, #86 and #87; the PR heads merged before it
-are newer. Generated files (`*.pb.go`) were never merged by hand: one
-side was taken and everything was regenerated in the final "Regenerate
-code after merging" commit.
+Resolutions favour the newer version of a component, and the structure
+of upstream `main`. Generated files (`*.pb.go`) were never merged by
+hand: one side was taken and everything was regenerated in the final
+"Regenerate code after merging" commit.
 
 Merge-time resolutions (recorded with `git rerere`, in `tools/rr-cache`
 on `sstriker/wip-tools`):
 
-- **#89 into #78** — `pkg/bazelclient/commands/build/do_build.go`: #89's
-  two overrides (BuildSpecification and CredentialAuthorization), with
-  #78's typed `*list_pb.ListBuilder[EvaluationsView]` callback and
-  MessageObjectWriter encoding. `pkg/model/fetch/{BUILD.bazel,local_executor.go}`:
-  union of #87's and #89's imports.
-- **#87 into #53** — #53 now creates `actionEncoder` early in
-  `Evaluate()`; #87's rewritten repo-platform block no longer creates its
-  own.
-- **#91 into #53** — `Evaluate()` keeps #53's multi-key signature
-  (`getRequestedKeys`) with #91's credential-helper setup.
+- **#87, #89, #91** — `pkg/bazelclient/commands/build/do_build.go`,
+  `pkg/model/fetch/{BUILD.bazel,local_executor.go}`: both sides (#78's
+  typed writers, #53's multi-key `Evaluate()`, #87's repo platforms,
+  #89's overrides and #91's credential-helper setup).
+- **affinity-hint** — `pkg/model/analysis/base_computer.go` and
+  `module_or_repository_context.go`: both sides (the credential grant
+  and public keys of #89, #87's kind/identifier/repo platform name, and
+  the affinity keys).
 - **lease-renewal-retry into #77** — `pkg/storage/object/grpc/watermark_poller.go`:
-  the branch's restructured poller (results published once per poll,
-  view times, incarnations-hash announcement), with #77's `d2a487c4`
-  "Return the same lease validation context until it changes"
-  re-applied on top: a per-shard cache of LeaseValidationContext
-  messages, cleared when a poll's results are published. The test keeps
-  the branch's expectations plus #77's `require.Same` check.
+  the branch's restructured poller, with #77's "Return the same lease
+  validation context until it changes" re-applied on top.
   `cmd/bonanza_storage_frontend/main.go` keeps #77's `serve()`, with the
-  clock argument that the retry adds to `tag_leaserenewing.NewResolver()`.
-- **deterministic-action-results** — `raw_action_result.go`: kept #87's
-  `convertDictToEnvironmentVariableList` next to the new
-  `newOutcomeOnlyResult`, with the encoding adapted to #78's writers.
-  (Superseded by actioncache below.)
-- **tag-bloom-filter** — only the tip commit `3b40a820` is applied (a
-  merge commit with the branch as second parent); its parents are a
-  Dec 9 pre-version of #77. Adapted to #77: the frontend keeps #77's
-  metrics-wrapped uploaders and replica names and wraps the tag
-  resolver/updater with the key filter; the new config fields are
-  renumbered after #77's; the demo only gains
-  `tagKeyFilterRefreshInterval`/`tagKeyFilterSizeBytes`.
-- **perf_int**:
-  - MODULE.bazel and `patches/bazel_lib`: the newer #86
-    (`write_source_file.diff`); perf_int's older `to_label.diff` is
-    dropped.
-  - Credentials (#89) vs the action cache: `ComputerFactory.NewComputer()`
-    takes both `credentialGrant` and `actionCache`; the executor passes
-    `action.CredentialGrant` into perf_int's `newRecursiveComputer()`;
-    `http_file_contents.go` uses perf_int's action-cache/`runFetch()`
-    structure, with #89's `CredentialGrant` set on the fetch Action.
-  - `bonanza_builder.proto`: both; #89's field renumbered 25 → 27.
-  - Bloom filter vs perf_int's tag prototypes: `tag.proto` has
-    `GetKeyFilter`, `GetStorageState` and `ResolveTags`/`UpdateTags`;
-    `NewResolverServer()` keeps the `getKeyFilter` argument (perf_int's
-    streaming tests pass `nil`), frontends use
-    `NewResolverServerWithStorageState()`; the frontend wraps perf_int's
-    streaming resolver/updater with the key filter; the shard wraps
-    perf_int's `NewTagRecordArrayFactory()` with the filtering factory.
-  - `pkg/storage/tag/local/store_test.go`: upstream main's version (#95
-    as merged).
-  - `demo.sh`, `bonanza_builder.jsonnet`: union (credential helper and
-    key; F3 switch, hoisting and tag cache settings).
-- **proto-f1, proto-f3** — tests, test helpers and BUILD files: union with
-  perf_int's newer tests.
-- **proto-c3** — applied to perf_int's streaming code:
-  `updaterServer.updateTag()` (shared by `UpdateTag` and `UpdateTags`)
-  always verifies signatures; the shard uses the one-argument
-  `NewTagRecordArrayFactory()` inside the bloom filter wrapper; the
-  builder and frontend keep perf_int's streaming resolver.
-- **actioncache vs deterministic-action-results** — actioncache contains
-  `7fcc9558`, the same "Store only the outcome of an action in
-  RawActionResult values" change rebased onto perf-base, which is newer
-  than `48ed9ff3`. Its `raw_action_result.go` and test are used.
-- **Generated code** — `*.pb.go` conflicts took one side and were
-  regenerated in "Regenerate code after merging".
+  clock argument that the retry adds.
+- **deterministic-action-results** — `raw_action_result.go`: #87's
+  environment-variable helpers next to the new `newOutcomeOnlyResult`,
+  with the encoding adapted to #78's writers.
+- **tag-bloom-filter** — only the tip commit is applied; its parents are
+  a pre-version of #77. The frontend keeps #77's metrics-wrapped
+  uploaders and wraps the tag resolver/updater with the key filter; the
+  new config fields follow #77's.
+- **actioncache** — `raw_action_result.go`: the version with #87's
+  helpers and the affinity key, plus the branch's caching client and
+  `storeOutcomeOnlyResult()` (encoded through #78's
+  `MessageObjectWriter`). Its first commit is the same change as
+  deterministic-action-results. `raw_action_result_test.go`: the
+  branch's version (a superset). `ComputerFactory.NewComputer()` takes
+  both `credentialGrant` (#89) and `actionCache`. `object_pool.go`: #78's
+  per-kind metrics and the best-effort tag counter.
+- **proto-c3** — the frontend uses `NewStorageShardResolver()` with the
+  prototype's verification mode, wrapped by the bloom filter's
+  key filter; the shard wraps `NewTagRecordArrayFactory()` (with the
+  prototype's read verification) with the bloom filter's factory.
+- **first-value-wins**:
+  - `object_pool.go`: FVW's tag requests and result-tag outcomes, with
+    the action cache's best-effort tags kept: a failed tag without a
+    result receiver and with an error logger is counted and logged
+    instead of failing the upload. `object_pool_test.go`: both sides'
+    tests.
+  - `recursive_computer.go`: FVW's deferred/result tag writes, with
+    `createLookupResult()` writing through #78's `lookupResultWriter`.
+  - `do_build.go`: FVW's retry loop, with #89's `CredentialGrant` and
+    #53's `buildExecutionTimeout` re-applied to its `RunAction()` call.
+  - `block_device_backed_tag_record_array.go`: FVW's layout (epoch) and
+    cache of verified records, plus C3's checksum after the probing
+    attempt (records are 201 bytes) and C3's `verifySignaturesOnRead`
+    (when unset, records whose checksum matches are trusted). Tests of
+    both, with C3's renamed `TestBlockDeviceBackedTagRecordArrayChecksum`.
+  - Configuration: see the renumbered fields under Known caveats.
 
 Semantic fixes that are not textual conflicts, amended into the merge
 commit of the component named (`tools/fixups/<component>.patch`):
 
 - **#53** — `test_result.go` called `MarshalAndEncodeDeterministic()`,
   which #78 unexports; it now uses `ActionEncoders.Writers`.
-- **#100** — its new `visible_target_test.go` helper used the untyped
-  `newObject()` callback; adapted to #78's typed one.
+- **#87** — its tests use `ActionEncoders` and `newObject()` without #78's
+  type parameters; adapted.
 - **lease-renewal-retry** — it drops the `google/protobuf/empty.proto` and
-  `emptypb` imports, which #77 still uses (`object.proto`,
-  `uploader_server.go`, its test and BUILD file); restored. Its new
-  announcement test passes #77's `maximumConcurrentUploadsPerStream`.
-- **perf_int** — closes the bloom filter's `KeyFilter` message in
-  `tag.proto`; removes `patches/bazel_lib/to_label.diff`; passes `nil`
-  key filters in perf_int's streaming tests.
-- **proto-c3** — perf_int's C4 `streaming_test.go` no longer passes the
-  `verifySignatures` flag that C3 removes from `NewUpdaterServer()`.
-- **actioncache** — its new `executor_action_cache_test.go` takes #89's
-  `credentialGrant` in its ComputerFactory, and passes a `nil` fan-out
-  client to `NewExecutor()`.
+  `emptypb` imports, which #77 still uses; restored. Its new test passes
+  #77's `maximumConcurrentUploadsPerStream`.
+- **deterministic-action-results** — its test's `newObject()` callbacks
+  adapted to #78's typed form.
+- **actioncache** — `ActionEncoders` and `newObject()` adapted to #78;
+  `tag_backed_action_cache.go` writes entries through
+  `KeyedMessageObjectWriter` (#78 removes `MarshalAndEncodeKeyed()`);
+  its executor test's ComputerFactory takes #89's `credentialGrant`.
+- **first-value-wins** — `tag.proto` imports `google/protobuf/empty.proto`
+  again (FVW drops it, the bloom filter's `GetKeyFilter()` uses it).
 
 ## Not included
 
-- Merged PRs #97, #98, #99, #101 and #103, and branches already on main.
+- Merged PRs (among them #100 and #105, now on `main`), and branches
+  already on main.
+- `sstriker/20261211_perf_int`, `sstriker/20261211-proto-f1` and
+  `sstriker/20261211-proto-f3`: they depend on Ed's #92, which is closed.
+  The design documents that were stacked on perf_int only bring their
+  documents (see above).
+- `sstriker/20261215-proto-c4` (C4, streams for tag operations): it does
+  not reconcile with first-value-wins. FVW makes `UpdateTag` return the
+  value the storage kept and whether it is complete; C4's `UpdateTags`
+  stream only returns an error per operation, so its protocol and
+  streaming client would need to be redesigned. Its other commits are
+  copies of #77.
 - `sstriker/20261213-graph-generator` and `claude/refgraph-*`: a separate
   tool tree.
-- `sstriker/proto-toolchain-resolution` and `claude/action-cache-proto`:
-  superseded.
-- The `-v2`, `-rebased` and `-review` copies of branches.
-- `sstriker/20261211-proto-actioncache` (`089cb613`): contained in
-  `sstriker/20261211-actioncache`, which is merged.
+- The `-v2`, `-rebased` and `-review` copies of branches, and the
+  individual `sstriker/20261215-fvw-*` steps (the top one is merged).
 - From `sstriker/20261212-query-measurements`: `409a431b` "MEASUREMENT
   ONLY: count ComputeValue calls per key type; query scripts"
-  (instrumentation, not meant to land) and `c6ca585c` (the same fix is
-  on main as `27a504e1`).
-- From `sstriker/tag-bloom-filter`: its five parent commits, a Dec 9
-  pre-version of #77 (including a `BatchingUploader` and a
-  single-replica demo), superseded by #77.
+  (instrumentation, not meant to land), its README cleanup `8e383c6c`,
+  and `c6ca585c` (the same fix is on main as `27a504e1`).
+- From the design document branches: their commits that only edit
+  perf_int's `docs/proto-fanout.md`.
+- From `sstriker/tag-bloom-filter`: its five parent commits, a
+  pre-version of #77, superseded by #77.
 
 ## Known caveats
 
 - **Git ≥ 2.49** is required on workers by
   `sstriker/20261212-git-repository-repro` (`git clone --revision`).
-- **Frontier and fan-out depend on Ed's #92**, which is CLOSED
-  unmerged. It is his work, included through perf_int's perf-base
-  (`fe4a2665`, #92 @ `c6639cec`), closed in favour of training weights files that choose which nodes to hoist.
 - **The prototypes have not been gated together in this exact
-  combination** (perf_int plus the newer follow-ups plus the credential
-  stack and the bloom filter). Results measured on perf_int don't
-  necessarily carry over.
-- C3's follow-up restricts the `verifySignatures` flag to
-  `NewStorageShardResolver`; perf_int's `NewStreamingResolver` (C4),
-  which frontends use here, still takes such a flag.
+  combination** (action cache, C3, bloom filter, first-value-wins).
+- Tag records on disk change format (C3's checksum plus FVW's epoch, 201
+  bytes). Records written by other versions read as absent.
 - Config field numbers that differ from the source branches, because
   two components added fields with the same number:
-  `bonanza_builder.credential_authorization_pkix_public_keys` is 27
-  (25 in #89), `bonanza_storage_frontend.tag_key_filter_refresh_interval`
-  is 10 (11 on the bloom filter branch) and
-  `bonanza_storage_shard.tag_key_filter_size_bytes` is 10 (9 there).
-  Jsonnet configurations are unaffected.
+  `bonanza_builder.maximum_restarted_keys_ratio` is 26 and
+  `write_evaluation_cache_results` is 27 (25 and 26 on FVW; #89 has 25);
+  `bonanza_storage_shard.maximum_tag_timestamp_skew` is 11 (9 on FVW;
+  #77 has 9, the bloom filter 10). Jsonnet configurations are
+  unaffected.
 
 ## Verification
 
-Run with Bazel on the tree of this branch (before WIP.md):
-
-- **`bazel test //...`:** all 66 test targets pass. The sandbox it ran
-  in replaces bb-storage with a local checkout that lacks APIs bonanza
-  uses (12 test targets don't build against it, on upstream main too),
-  so the run used `--override_module` with bb-storage at the commit
-  MODULE.bazel pins, with bonanza's `pr.diff` patch applied. Analysis of
-  a few non-test container-image targets fails in that sandbox because
-  of its `aspect_bazel_lib` override; no test depends on them.
-- **Reformat tool:** run through `tools/regenerate.sh`, which produced
-  the "Regenerate code after merging" commit. Running it again on the
-  result changes nothing.
+@VERIFICATION@
