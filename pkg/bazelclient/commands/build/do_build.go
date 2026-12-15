@@ -694,6 +694,16 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	default:
 		panic("unknown lockfile mode")
 	}
+	switch commonFlags.RerunCachedFailures {
+	case arguments.RerunCachedFailures_Auto:
+		buildSpecification.SetRerunCachedFailures(model_analysis_pb.BuildSpecification_Value_AUTO)
+	case arguments.RerunCachedFailures_Always:
+		buildSpecification.SetRerunCachedFailures(model_analysis_pb.BuildSpecification_Value_ALWAYS)
+	case arguments.RerunCachedFailures_Never:
+		buildSpecification.SetRerunCachedFailures(model_analysis_pb.BuildSpecification_Value_NEVER)
+	default:
+		panic("unknown rerun cached failures mode")
+	}
 	if len(commonFlags.Registry) > 0 {
 		buildSpecification.SetModuleRegistryUrls(protorecord.BuildRepeatedString(commonFlags.Registry...))
 	} else {

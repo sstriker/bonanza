@@ -161,7 +161,9 @@ func TestCachingClient(t *testing.T) {
 	client := executewithstorage.NewCachingClient(
 		baseClient,
 		newCache([]byte("signature public key"), newEncoders(false)),
-		/* prepareResult = */ nil,
+		/* resultPreparer = */ nil,
+		executewithstorage.CommandFailuresNotCached,
+		/* flakeReporter = */ nil,
 		util.DefaultErrorLogger,
 	)
 
@@ -349,7 +351,7 @@ func TestCachingClient(t *testing.T) {
 			newCache([]byte("other signature public key"), newEncoders(false)),
 			newCache([]byte("signature public key"), newEncoders(true)),
 		} {
-			otherClient := executewithstorage.NewCachingClient(baseClient, cache /* prepareResult = */, nil, util.DefaultErrorLogger)
+			otherClient := executewithstorage.NewCachingClient(baseClient, cache /* resultPreparer = */, nil, executewithstorage.CommandFailuresNotCached /* flakeReporter = */, nil, util.DefaultErrorLogger)
 			executionsBefore := baseClient.executions
 			var resultReference *model_core.Decodable[object.LocalReference]
 			var errRun error
@@ -392,6 +394,8 @@ func TestCachingClient(t *testing.T) {
 				preparedReferences = append(preparedReferences, resultReference)
 				return &preparedResultReference, executewithstorage.ResultOutcomeSucceeded, nil
 			},
+			executewithstorage.CommandFailuresNotCached,
+			/* flakeReporter = */ nil,
 			util.DefaultErrorLogger,
 		)
 		runPreparing := func() *model_core.Decodable[object.LocalReference] {
@@ -441,6 +445,8 @@ func TestCachingClient(t *testing.T) {
 			func(ctx context.Context, resultReference *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], executewithstorage.ResultOutcome, error) {
 				return &preparedResultReference, executewithstorage.ResultOutcomeCommandFailed, nil
 			},
+			executewithstorage.CommandFailuresNotCached,
+			/* flakeReporter = */ nil,
 			util.DefaultErrorLogger,
 		)
 		executionsBefore := baseClient.executions
@@ -479,6 +485,8 @@ func TestCachingClient(t *testing.T) {
 			func(ctx context.Context, resultReference *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], executewithstorage.ResultOutcome, error) {
 				return nil, 0, status.Error(codes.Internal, "Cannot read result")
 			},
+			executewithstorage.CommandFailuresNotCached,
+			/* flakeReporter = */ nil,
 			errorLogger,
 		)
 		executionsBefore := baseClient.executions
@@ -509,7 +517,7 @@ func TestCachingClient(t *testing.T) {
 		// cannot be accessed, the action should be run and its
 		// result returned.
 		errorLogger := &cachingClientTestErrorLogger{}
-		brokenClient := executewithstorage.NewCachingClient(baseClient, brokenActionCache{} /* prepareResult = */, nil, errorLogger)
+		brokenClient := executewithstorage.NewCachingClient(baseClient, brokenActionCache{} /* resultPreparer = */, nil, executewithstorage.CommandFailuresNotCached /* flakeReporter = */, nil, errorLogger)
 		var resultReference *model_core.Decodable[object.LocalReference]
 		var errRun error
 		executionsBefore := baseClient.executions

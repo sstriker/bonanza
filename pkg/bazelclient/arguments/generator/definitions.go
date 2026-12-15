@@ -40,6 +40,11 @@ var enumTypes = map[string][]string{
 		"label_kind",
 		"package",
 	},
+	"RerunCachedFailures": {
+		"auto",
+		"always",
+		"never",
+	},
 }
 
 var startupFlags = []flag{
@@ -208,6 +213,14 @@ var commonFlags = []flag{
 		longName:    "repo_platform_os_name",
 		description: "The name of the operating system of the workers that are used to execute commands as part of module extensions and repository rules, as announced via repository_os.name. This should match the value of the \"os.name\" Java property converted to lower case (e.g., \"linux\", \"mac os x\", \"windows 10\").",
 		flagType:    stringFlagType{},
+	},
+	{
+		longName:    "rerun_cached_failures",
+		description: "Whether actions are executed again if the action cache contains a result indicating that the command of the action ran to completion with a non-zero exit code. Valid values are `auto` to execute tests again, but return cached failures of other actions (e.g., compilation errors), `always` to execute all such actions again, or `never` to return all cached failures, including those of tests. Failures of actions that declare that they are not hermetic (e.g., through tags \"no-cache\", \"no-remote-cache\", \"no-remote\", \"requires-network\", \"local\" or \"external\") are never returned from the cache. Results of actions that did not run to completion (e.g., because they timed out) are never cached.",
+		flagType: enumFlagType{
+			enumType:     "RerunCachedFailures",
+			defaultValue: "auto",
+		},
 	},
 }
 

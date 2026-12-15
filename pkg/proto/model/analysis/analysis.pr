@@ -42,6 +42,35 @@ message ExecuteRequest {
   // The timeout that the worker needs to enforce when executing the
   // action.
   google.protobuf.Duration execution_timeout = 3;
+
+  enum CommandFailures {
+    // Results of actions whose command ran to completion with a
+    // non-zero exit code are neither stored in the action cache, nor
+    // returned from it. This is used for actions whose results depend
+    // on state that is not captured by the action (e.g., actions of
+    // repository rules, and actions that declare that they are not
+    // hermetic), as their failures may not be reproducible.
+    NOT_CACHED = 0;
+
+    // Such results are stored in the action cache, and returned from
+    // it. This is used for actions that are expected to fail
+    // deterministically (e.g., compilation errors).
+    RETURNED = 1;
+
+    // Such results are stored in the action cache, but are not
+    // returned from it. Instead, the action is executed again, and its
+    // result replaces the one in the cache. This is used for actions
+    // whose failures are often not reproducible (e.g., tests).
+    RERUN = 2;
+  }
+
+  // How results of actions whose command ran to completion with a
+  // non-zero exit code are handled by the action cache. Results of
+  // actions whose command did not run to completion (e.g., because it
+  // timed out, or the worker failed to download its inputs) are never
+  // stored in the action cache, as these say more about the worker
+  // than about the action.
+  CommandFailures command_failures = 4;
 }
 
 message AnalysisEncoders {
@@ -292,6 +321,28 @@ message BuildSpecification {
     // sources, and through repository_ctx.download() in PKIX, ASN.1 DER
     // form.
     bytes fetch_platform_pkix_public_key = 15;
+
+    enum RerunCachedFailures {
+      // Cached failures of actions that run tests are not returned,
+      // causing the test to be executed again. Cached failures of
+      // other actions (e.g., compilation errors) are returned.
+      AUTO = 0;
+
+      // Cached failures of all actions are not returned, causing
+      // the actions to be executed again.
+      ALWAYS = 1;
+
+      // Cached failures of all actions are returned, including
+      // those of tests.
+      NEVER = 2;
+    }
+
+    // Whether actions whose result in the action cache indicates that
+    // their command ran to completion with a non-zero exit code are
+    // executed again, as opposed to returning the cached result.
+    // Failures of actions that declare that they are not hermetic are
+    // never returned from the cache, regardless of this option.
+    RerunCachedFailures rerun_cached_failures = 19;
   }
 }
 
@@ -725,7 +776,7 @@ message TargetActionDefinition {
   // requirements "no-cache", "no-remote-cache", "no-remote",
   // "requires-network", "local" or "external", either in the
   // execution_requirements of ctx.actions.run() or in the tags of the
-  // rule target.
+  // rule target. Failures of such actions are not cached.
   bool non_hermetic = 9;
 }
 

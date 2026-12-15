@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"slices"
 
@@ -76,22 +77,43 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 	// that differ between runs, so that results obtained from the
 	// cache are identical to those of actions that are run.
 	//
-	// Only results of actions that succeeded (i.e., that have
-	// status OK and exit code zero) are stored, which matches the
-	// default behavior of Bazel's remote cache. Failures may be
-	// transient (e.g., timeouts, or the worker failing to download
-	// inputs), and non-zero exit codes are often caused by flaky
-	// tests. Not storing these ensures that they are retried by
-	// subsequent builds.
+	// Results of actions whose command ran to completion with
+	// status OK and exit code zero are always stored. Results of
+	// actions whose command did not run to completion (e.g., due to
+	// timeouts, or the worker failing to download inputs) are never
+	// stored, as these say more about the worker than about the
+	// action.
+	//
+	// Results of actions whose command ran to completion with a
+	// non-zero exit code are handled as requested by the caller.
+	// Unlike Bazel's remote cache, these may be stored, so that
+	// deterministic failures (e.g., compilation errors) don't need
+	// to be reproduced by every build. Callers request that cached
+	// failures are not returned for actions whose failures are often
+	// not reproducible (e.g., tests), causing them to be executed
+	// again. Their result then replaces the cached failure. Failures
+	// of actions that depend on state that is not captured by the
+	// action (e.g., repository_ctx.execute() and
+	// repository_ctx.which(), probes for paths on the host, and
+	// actions that declare that they are not hermetic) are not
+	// stored at all.
 	//
 	// Successful results are stored regardless of whether the
 	// action depends on state of the worker that is not captured by
-	// the action (e.g., repository_ctx.execute() and
-	// repository_ctx.which(), or probes for paths on the host).
-	// These results were already stored as part of the evaluation
-	// cache through values of RawActionResult, under keys that also
-	// only depend on the action. Failed probes (e.g., a tool that is
-	// not installed yet) are no longer stored.
+	// the action. These results were already stored as part of the
+	// evaluation cache through values of RawActionResult, under keys
+	// that also only depend on the action.
+	var commandFailurePolicy model_executewithstorage.CommandFailurePolicy
+	switch commandFailures := executeRequest.Message.GetCommandFailures(); commandFailures {
+	case model_analysis_pb.ExecuteRequest_NOT_CACHED:
+		commandFailurePolicy = model_executewithstorage.CommandFailuresNotCached
+	case model_analysis_pb.ExecuteRequest_RETURNED:
+		commandFailurePolicy = model_executewithstorage.CommandFailuresReturned
+	case model_analysis_pb.ExecuteRequest_RERUN:
+		commandFailurePolicy = model_executewithstorage.CommandFailuresRerun
+	default:
+		return PatchedRawActionResultValue[TMetadata]{}, fmt.Errorf("unknown command failures policy %d", commandFailures)
+	}
 	executionClient := c.executionClient
 	var outcomeOnlyResultReference *model_core.Decodable[TReference]
 	if c.actionCache != nil {
@@ -105,6 +127,15 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 				}
 				outcomeOnlyResultReference = &r
 				return outcomeOnlyResultReference, outcome, nil
+			},
+			commandFailurePolicy,
+			func(failureResultReference, successResultReference *model_core.Decodable[TReference]) {
+				log.Printf(
+					"Flake: direction=failure_then_success key_type=RawActionResult action=%s failure_result=%s success_result=%s",
+					model_core.DecodableLocalReferenceToString(actionReference),
+					model_core.DecodableLocalReferenceToString(*failureResultReference),
+					model_core.DecodableLocalReferenceToString(*successResultReference),
+				)
 			},
 			util.DefaultErrorLogger,
 		)
@@ -372,4 +403,32 @@ func newArgumentsBuilder[TMetadata model_core.ReferenceMetadata](ctx context.Con
 		newActionBTreeOptions(actionEncoder, referenceFormat, objectCapturer),
 		btree.Summarizer[model_command_pb.StringTemplateView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_command_pb.StringTemplateView]{}),
 	)
+}
+
+// getCommandFailures determines how results of an action are handled
+// by the action cache if its command ran to completion with a non-zero
+// exit code.
+//
+// Failures of actions that declare that they are not hermetic are not
+// cached, as they may not be reproducible. Otherwise, cached failures
+// of tests are executed again by default, as these are often caused by
+// flakiness, while cached failures of other actions (e.g., compilation
+// errors) are returned. The client may override this.
+func getCommandFailures(rerunCachedFailures model_analysis_pb.BuildSpecification_Value_RerunCachedFailures, runsTest, nonHermetic bool) (model_analysis_pb.ExecuteRequest_CommandFailures, error) {
+	if nonHermetic {
+		return model_analysis_pb.ExecuteRequest_NOT_CACHED, nil
+	}
+	switch rerunCachedFailures {
+	case model_analysis_pb.BuildSpecification_Value_AUTO:
+		if runsTest {
+			return model_analysis_pb.ExecuteRequest_RERUN, nil
+		}
+		return model_analysis_pb.ExecuteRequest_RETURNED, nil
+	case model_analysis_pb.BuildSpecification_Value_ALWAYS:
+		return model_analysis_pb.ExecuteRequest_RERUN, nil
+	case model_analysis_pb.BuildSpecification_Value_NEVER:
+		return model_analysis_pb.ExecuteRequest_RETURNED, nil
+	default:
+		return 0, fmt.Errorf("unknown rerun cached failures mode %d", rerunCachedFailures)
+	}
 }

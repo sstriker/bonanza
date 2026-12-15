@@ -36,6 +36,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetActionResultValue(ctx
 		),
 	)
 	actionEncoders, gotActionEncoders := e.GetActionEncodersObject(&model_analysis_pb.ActionEncoders_KeyBuilder{})
+	buildSpecification := e.GetBuildSpecificationValue(&model_analysis_pb.BuildSpecification_KeyBuilder{})
 	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
 	patchedID3 := model_core.Patch(e, id)
 	inputRoot := e.GetTargetActionInputRootValue(
@@ -45,13 +46,23 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetActionResultValue(ctx
 			patchedID3.Patcher,
 		),
 	)
-	if !action.IsSet() || !command.IsSet() || !gotActionEncoders || !gotDirectoryReaders || !inputRoot.IsSet() {
+	if !action.IsSet() || !command.IsSet() || !gotActionEncoders || !buildSpecification.IsSet() || !gotDirectoryReaders || !inputRoot.IsSet() {
 		return PatchedTargetActionResultValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
 	actionDefinition := action.Message.GetDefinition()
 	if !actionDefinition.IsSet() {
 		return PatchedTargetActionResultValue[TMetadata]{}, errors.New("action definition missing")
+	}
+
+	// Target actions are part of builds, and don't run tests.
+	commandFailures, err := getCommandFailures(
+		buildSpecification.Message.GetRerunCachedFailures(),
+		/* runsTest = */ false,
+		actionDefinition.GetNonHermetic(),
+	)
+	if err != nil {
+		return PatchedTargetActionResultValue[TMetadata]{}, err
 	}
 
 	referenceFormat := c.referenceFormat
@@ -82,7 +93,8 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetActionResultValue(ctx
 			SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
 				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(3600).Build()).
 				SetActionReference(actionReference.Build()).
-				SetPlatformPkixPublicKey(actionDefinition.GetPlatformPkixPublicKey()).Build()), nil
+				SetPlatformPkixPublicKey(actionDefinition.GetPlatformPkixPublicKey()).
+				SetCommandFailures(commandFailures).Build()), nil
 	})
 	if err != nil {
 		return PatchedTargetActionResultValue[TMetadata]{}, fmt.Errorf("failed to create action result key: %w", err)
