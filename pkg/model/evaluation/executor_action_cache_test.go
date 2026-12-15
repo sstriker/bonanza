@@ -111,6 +111,10 @@ func (*executorTestUploadDagsClient) CloseSend() error {
 type executorTestComputerFactory struct {
 	platformECDHPublicKey *ecdh.PublicKey
 	actionEncoders        protorecord.RepeatedMessage[model_encoding_pb.BinaryEncoderView]
+
+	// The policy for failures recorded in the action cache that
+	// was provided to the last computer that was created.
+	lastCachedFailures model_evaluation_pb.Action_CachedFailuresView
 }
 
 func (f *executorTestComputerFactory) NewComputer(
@@ -119,11 +123,13 @@ func (f *executorTestComputerFactory) NewComputer(
 	objectExporter model_core.ObjectExporter[buffered.Reference, object.LocalReference],
 	chunkingParameters chunking.Parameters,
 	actionCache model_executewithstorage.ActionCache[buffered.Reference],
+	cachedFailures model_evaluation_pb.Action_CachedFailuresView,
 ) evaluation.Computer[buffered.Reference, *model_core.LeakCheckingReferenceMetadata[buffered.ReferenceMetadata]] {
 	if actionCache == nil {
 		panic("executor did not provide an action cache")
 	}
-	if _, found, err := actionCache.GetActionResult(
+	f.lastCachedFailures = cachedFailures
+	if _, _, found, err := actionCache.GetActionResult(
 		context.Background(),
 		f.platformECDHPublicKey,
 		&model_executewithstorage.Action[buffered.Reference]{
@@ -156,7 +162,7 @@ func TestExecutorActionCache(t *testing.T) {
 	downloader := &executorTestDownloader{
 		objects: map[object.LocalReference]*object.Contents{},
 	}
-	newEvaluationAction := func(minimumSizeBytes uint32) *model_executewithstorage.NamespacedAction {
+	newEvaluationActionWithCachedFailures := func(minimumSizeBytes uint32, cachedFailures *model_evaluation_pb.Action_CachedFailuresBuilder) *model_executewithstorage.NamespacedAction {
 		data := util.Must(protorecord.Marshal(
 			(&model_evaluation_pb.ActionBuilder{}).
 				SetChunkingParameters(
@@ -165,6 +171,7 @@ func TestExecutorActionCache(t *testing.T) {
 						SetHorizonSizeBytes(4 * minimumSizeBytes).
 						Build(),
 				).
+				SetCachedFailures(cachedFailures.Build()).
 				Build(),
 		))
 		encodedData, decodingParameters, err := deterministicEncoder.EncodeBinary(data, 0)
@@ -185,6 +192,9 @@ func TestExecutorActionCache(t *testing.T) {
 				Type:      util.Must(protorecord.NewKey(model_evaluation_pb.ActionView{}.Type())),
 			},
 		}
+	}
+	newEvaluationAction := func(minimumSizeBytes uint32) *model_executewithstorage.NamespacedAction {
+		return newEvaluationActionWithCachedFailures(minimumSizeBytes, &model_evaluation_pb.Action_CachedFailuresBuilder{})
 	}
 
 	platformPrivateKey, err := ecdh.X25519().NewPrivateKey(make([]byte, 32))
@@ -224,6 +234,19 @@ func TestExecutorActionCache(t *testing.T) {
 	key := execute(t, 1, newEvaluationAction(1024))
 	t.Run("DifferentChunkingParameters", func(t *testing.T) {
 		require.Equal(t, key, execute(t, 1, newEvaluationAction(2048)))
+	})
+	t.Run("DifferentCachedFailures", func(t *testing.T) {
+		// The client's choice of how failures recorded in the
+		// action cache are handled is provided to the computer,
+		// but is not part of any cache key.
+		require.Equal(t, key, execute(t, 1, newEvaluationActionWithCachedFailures(
+			1024,
+			(&model_evaluation_pb.Action_CachedFailuresBuilder{}).
+				SetTests(model_evaluation_pb.Action_CachedFailures_ACCEPT).
+				SetOtherActions(model_evaluation_pb.Action_CachedFailures_RERUN),
+		)))
+		require.Equal(t, model_evaluation_pb.Action_CachedFailures_ACCEPT, computerFactory.lastCachedFailures.GetTests())
+		require.Equal(t, model_evaluation_pb.Action_CachedFailures_RERUN, computerFactory.lastCachedFailures.GetOtherActions())
 	})
 	t.Run("DifferentSignatureKey", func(t *testing.T) {
 		// The signature public key is not only stored in the

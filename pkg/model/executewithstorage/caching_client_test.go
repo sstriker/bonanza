@@ -161,7 +161,9 @@ func TestCachingClient(t *testing.T) {
 	client := executewithstorage.NewCachingClient(
 		baseClient,
 		newCache([]byte("signature public key"), newEncoders(false)),
-		/* prepareResult = */ nil,
+		/* resultPreparer = */ nil,
+		executewithstorage.CachedFailuresAccepted,
+		/* flakeReporter = */ nil,
 		util.DefaultErrorLogger,
 	)
 
@@ -349,7 +351,7 @@ func TestCachingClient(t *testing.T) {
 			newCache([]byte("other signature public key"), newEncoders(false)),
 			newCache([]byte("signature public key"), newEncoders(true)),
 		} {
-			otherClient := executewithstorage.NewCachingClient(baseClient, cache /* prepareResult = */, nil, util.DefaultErrorLogger)
+			otherClient := executewithstorage.NewCachingClient(baseClient, cache /* resultPreparer = */, nil, executewithstorage.CachedFailuresAccepted /* flakeReporter = */, nil, util.DefaultErrorLogger)
 			executionsBefore := baseClient.executions
 			var resultReference *model_core.Decodable[object.LocalReference]
 			var errRun error
@@ -388,10 +390,12 @@ func TestCachingClient(t *testing.T) {
 		preparingClient := executewithstorage.NewCachingClient(
 			baseClient,
 			newCache([]byte("preparing signature public key"), newEncoders(false)),
-			func(ctx context.Context, resultReference *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], executewithstorage.ResultOutcome, error) {
+			func(ctx context.Context, resultReference *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], executewithstorage.ResultOutcome, int64, error) {
 				preparedReferences = append(preparedReferences, resultReference)
-				return &preparedResultReference, executewithstorage.ResultOutcomeSucceeded, nil
+				return &preparedResultReference, executewithstorage.ResultOutcomeSucceeded, 0, nil
 			},
+			executewithstorage.CachedFailuresAccepted,
+			/* flakeReporter = */ nil,
 			util.DefaultErrorLogger,
 		)
 		runPreparing := func() *model_core.Decodable[object.LocalReference] {
@@ -428,7 +432,7 @@ func TestCachingClient(t *testing.T) {
 
 	t.Run("RejectedResultsAreNotStored", func(t *testing.T) {
 		// If the ResultPreparer indicates that a result may
-		// not be stored (e.g., because the action failed), the
+		// not be stored (e.g., because it did not run to completion), the
 		// prepared result should be returned, but not stored.
 		// Running the action again should execute it once more.
 		preparedResultReference := util.Must(model_core.NewDecodable(
@@ -438,9 +442,11 @@ func TestCachingClient(t *testing.T) {
 		rejectingClient := executewithstorage.NewCachingClient(
 			baseClient,
 			newCache([]byte("rejecting signature public key"), newEncoders(false)),
-			func(ctx context.Context, resultReference *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], executewithstorage.ResultOutcome, error) {
-				return &preparedResultReference, executewithstorage.ResultOutcomeCommandFailed, nil
+			func(ctx context.Context, resultReference *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], executewithstorage.ResultOutcome, int64, error) {
+				return &preparedResultReference, executewithstorage.ResultOutcomeNotCompleted, 0, nil
 			},
+			executewithstorage.CachedFailuresAccepted,
+			/* flakeReporter = */ nil,
 			util.DefaultErrorLogger,
 		)
 		executionsBefore := baseClient.executions
@@ -476,9 +482,11 @@ func TestCachingClient(t *testing.T) {
 		failingClient := executewithstorage.NewCachingClient(
 			baseClient,
 			newCache([]byte("failing signature public key"), newEncoders(false)),
-			func(ctx context.Context, resultReference *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], executewithstorage.ResultOutcome, error) {
-				return nil, 0, status.Error(codes.Internal, "Cannot read result")
+			func(ctx context.Context, resultReference *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], executewithstorage.ResultOutcome, int64, error) {
+				return nil, 0, 0, status.Error(codes.Internal, "Cannot read result")
 			},
+			executewithstorage.CachedFailuresAccepted,
+			/* flakeReporter = */ nil,
 			errorLogger,
 		)
 		executionsBefore := baseClient.executions
@@ -509,7 +517,7 @@ func TestCachingClient(t *testing.T) {
 		// cannot be accessed, the action should be run and its
 		// result returned.
 		errorLogger := &cachingClientTestErrorLogger{}
-		brokenClient := executewithstorage.NewCachingClient(baseClient, brokenActionCache{} /* prepareResult = */, nil, errorLogger)
+		brokenClient := executewithstorage.NewCachingClient(baseClient, brokenActionCache{} /* resultPreparer = */, nil, executewithstorage.CachedFailuresAccepted /* flakeReporter = */, nil, errorLogger)
 		var resultReference *model_core.Decodable[object.LocalReference]
 		var errRun error
 		executionsBefore := baseClient.executions
@@ -590,6 +598,7 @@ func TestTagBackedActionCacheKey(t *testing.T) {
 			ExecutionTimeout:  &durationpb.Duration{Seconds: 60},
 		}.Build(),
 		&cachingClientTestResultReference,
+		/* exitCode = */ 0,
 	))
 
 	require.Len(t, storage.tags, 1)
@@ -600,10 +609,322 @@ func TestTagBackedActionCacheKey(t *testing.T) {
 
 type brokenActionCache struct{}
 
-func (brokenActionCache) GetActionResult(ctx context.Context, platformECDHPublicKey *ecdh.PublicKey, action *executewithstorage.Action[object.LocalReference], actionAdditionalData *encryptedaction_pb.Action_AdditionalData) (*model_core.Decodable[object.LocalReference], bool, error) {
-	return nil, false, status.Error(codes.Unavailable, "Storage offline")
+func (brokenActionCache) GetActionResult(ctx context.Context, platformECDHPublicKey *ecdh.PublicKey, action *executewithstorage.Action[object.LocalReference], actionAdditionalData *encryptedaction_pb.Action_AdditionalData) (*model_core.Decodable[object.LocalReference], int64, bool, error) {
+	return nil, 0, false, status.Error(codes.Unavailable, "Storage offline")
 }
 
-func (brokenActionCache) UpdateActionResult(ctx context.Context, platformECDHPublicKey *ecdh.PublicKey, action *executewithstorage.Action[object.LocalReference], actionAdditionalData *encryptedaction_pb.Action_AdditionalData, resultReference *model_core.Decodable[object.LocalReference]) error {
+func (brokenActionCache) UpdateActionResult(ctx context.Context, platformECDHPublicKey *ecdh.PublicKey, action *executewithstorage.Action[object.LocalReference], actionAdditionalData *encryptedaction_pb.Action_AdditionalData, resultReference *model_core.Decodable[object.LocalReference], exitCode int64) error {
 	return status.Error(codes.Unavailable, "Storage offline")
+}
+
+func TestCachingClientCachedFailures(t *testing.T) {
+	ctx := context.Background()
+	keyedEncoder := util.Must(model_encoding.NewEncryptingKeyedBinaryEncoder(bytes.Repeat([]byte{0x43}, 32), nil))
+	encoders := model_core.MustBuildRepeatedMessage[model_encoding_pb.BinaryEncoderView, *model_encoding_pb.BinaryEncoderBuilder]()
+	platformPrivateKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	actionReference := util.Must(model_core.NewDecodable(
+		object.MustNewSHA256V1LocalReference("1111111111111111111111111111111111111111111111111111111111111111", 100, 0, 0, 0),
+		[]byte("action params 01"),
+	))
+	failureResultReference := util.Must(model_core.NewDecodable(
+		object.MustNewSHA256V1LocalReference("6666666666666666666666666666666666666666666666666666666666666666", 100, 0, 0, 0),
+		[]byte("failure params"),
+	))
+	successResultReference := util.Must(model_core.NewDecodable(
+		object.MustNewSHA256V1LocalReference("7777777777777777777777777777777777777777777777777777777777777777", 100, 0, 0, 0),
+		[]byte("success params"),
+	))
+	otherFailureResultReference := util.Must(model_core.NewDecodable(
+		object.MustNewSHA256V1LocalReference("9999999999999999999999999999999999999999999999999999999999999999", 100, 0, 0, 0),
+		[]byte("other failure"),
+	))
+	notCompletedResultReference := util.Must(model_core.NewDecodable(
+		object.MustNewSHA256V1LocalReference("8888888888888888888888888888888888888888888888888888888888888888", 100, 0, 0, 0),
+		[]byte("timeout params"),
+	))
+
+	// cachingClientTestHarness runs a single action against a
+	// cache that is shared by all clients of the harness. The
+	// outcome of running the action can be changed between runs.
+	type cachingClientTestHarness struct {
+		storage    *cachingClientTestStorage
+		cache      executewithstorage.ActionCache[object.LocalReference]
+		baseClient *cachingClientTestBaseClient
+		outcome    executewithstorage.ResultOutcome
+		// If set, failures have a different result than
+		// usual (e.g., because their logs contain times).
+		otherFailure bool
+		// The number of results that were prepared.
+		preparations int
+		flakes       [][2]*model_core.Decodable[object.LocalReference]
+	}
+	newHarness := func() *cachingClientTestHarness {
+		storage := &cachingClientTestStorage{
+			objects: map[object.LocalReference]*object.Contents{},
+			tags:    map[[sha256.Size]byte]object.LocalReference{},
+		}
+		return &cachingClientTestHarness{
+			storage: storage,
+			cache: executewithstorage.NewTagBackedActionCache[object.LocalReference, model_core.ReferenceMetadata](
+				storage,
+				storage,
+				object.SHA256V1ReferenceFormat,
+				[]byte("signature public key"),
+				encoders,
+				keyedEncoder,
+				model_parser.NewParsedObjectReader(
+					storage,
+					model_parser.NewChainedObjectParser(
+						model_parser.NewEncodedObjectParser[object.LocalReference](keyedEncoder),
+						model_parser.NewProtoObjectParser[object.LocalReference, model_executewithstorage_pb.ActionResultCacheEntryView](),
+					),
+				),
+			),
+			baseClient: &cachingClientTestBaseClient{},
+		}
+	}
+	// run runs the action with a given policy. The ResultPreparer
+	// maps the result of running the action to a result whose
+	// reference identifies the outcome that is configured in the
+	// harness. Results obtained from the cache are left intact.
+	run := func(t *testing.T, h *cachingClientTestHarness, policy executewithstorage.CachedFailurePolicy) (*model_core.Decodable[object.LocalReference], bool) {
+		client := executewithstorage.NewCachingClient(
+			h.baseClient,
+			h.cache,
+			func(ctx context.Context, resultReference *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], executewithstorage.ResultOutcome, int64, error) {
+				h.preparations++
+				switch resultReference.Value {
+				case cachingClientTestResultReference.Value:
+					switch h.outcome {
+					case executewithstorage.ResultOutcomeSucceeded:
+						return &successResultReference, h.outcome, 0, nil
+					case executewithstorage.ResultOutcomeCommandFailed:
+						if h.otherFailure {
+							return &otherFailureResultReference, h.outcome, 2, nil
+						}
+						return &failureResultReference, h.outcome, 1, nil
+					default:
+						return &notCompletedResultReference, h.outcome, 0, nil
+					}
+				case successResultReference.Value:
+					return resultReference, executewithstorage.ResultOutcomeSucceeded, 0, nil
+				case failureResultReference.Value:
+					return resultReference, executewithstorage.ResultOutcomeCommandFailed, 1, nil
+				case otherFailureResultReference.Value:
+					return resultReference, executewithstorage.ResultOutcomeCommandFailed, 2, nil
+				case notCompletedResultReference.Value:
+					return resultReference, executewithstorage.ResultOutcomeNotCompleted, 0, nil
+				default:
+					panic("unexpected result")
+				}
+			},
+			policy,
+			func(failureResultReference, successResultReference *model_core.Decodable[object.LocalReference]) {
+				h.flakes = append(h.flakes, [2]*model_core.Decodable[object.LocalReference]{failureResultReference, successResultReference})
+			},
+			util.DefaultErrorLogger,
+		)
+		executionsBefore := h.baseClient.executions
+		var resultReference *model_core.Decodable[object.LocalReference]
+		var errRun error
+		for range client.RunAction(
+			ctx,
+			platformPrivateKey.PublicKey(),
+			&executewithstorage.Action[object.LocalReference]{
+				Reference: &actionReference,
+				Encoders:  encoders,
+				Type:      util.Must(protorecord.NewKey(messagetype_pb.NewType("foo", messagetype_pb.NewMessage("Action")))),
+			},
+			encryptedaction_pb.Action_AdditionalData_builder{
+				ExecutionTimeout: &durationpb.Duration{Seconds: 60},
+			}.Build(),
+			&resultReference,
+			&errRun,
+		) {
+		}
+		require.NoError(t, errRun)
+		return resultReference, h.baseClient.executions != executionsBefore
+	}
+	// getCached returns the result that is stored in the cache.
+	getCached := func(t *testing.T, h *cachingClientTestHarness) *model_core.Decodable[object.LocalReference] {
+		resultReference, _, found, err := h.cache.GetActionResult(
+			ctx,
+			platformPrivateKey.PublicKey(),
+			&executewithstorage.Action[object.LocalReference]{
+				Reference: &actionReference,
+				Encoders:  encoders,
+				Type:      util.Must(protorecord.NewKey(messagetype_pb.NewType("foo", messagetype_pb.NewMessage("Action")))),
+			},
+			encryptedaction_pb.Action_AdditionalData_builder{
+				ExecutionTimeout: &durationpb.Duration{Seconds: 60},
+			}.Build(),
+		)
+		require.NoError(t, err)
+		if !found {
+			return nil
+		}
+		return resultReference
+	}
+
+	t.Run("ReturnedFailureIsNotExecutedAgain", func(t *testing.T) {
+		// Failures of actions that are expected to fail
+		// deterministically (e.g., compilation errors) are
+		// stored, and returned without executing the action.
+		h := newHarness()
+		h.outcome = executewithstorage.ResultOutcomeCommandFailed
+		resultReference, executed := run(t, h, executewithstorage.CachedFailuresAccepted)
+		require.Equal(t, &failureResultReference, resultReference)
+		require.True(t, executed)
+		require.Equal(t, &failureResultReference, getCached(t, h))
+
+		resultReference, executed = run(t, h, executewithstorage.CachedFailuresAccepted)
+		require.Equal(t, &failureResultReference, resultReference)
+		require.False(t, executed)
+		require.Empty(t, h.flakes)
+	})
+
+	t.Run("RerunFailureIsReplacedBySuccess", func(t *testing.T) {
+		// Failures of actions that are often not reproducible
+		// (e.g., tests) are stored, but cause the action to be
+		// executed again. Its success replaces the failure, and
+		// is reported as a flake. Subsequent runs obtain the
+		// success from the cache.
+		h := newHarness()
+		h.outcome = executewithstorage.ResultOutcomeCommandFailed
+		resultReference, executed := run(t, h, executewithstorage.CachedFailuresRerun)
+		require.Equal(t, &failureResultReference, resultReference)
+		require.True(t, executed)
+		require.Equal(t, &failureResultReference, getCached(t, h))
+
+		// A failure that is reproduced is not a flake.
+		resultReference, executed = run(t, h, executewithstorage.CachedFailuresRerun)
+		require.Equal(t, &failureResultReference, resultReference)
+		require.True(t, executed)
+		require.Empty(t, h.flakes)
+
+		h.outcome = executewithstorage.ResultOutcomeSucceeded
+		resultReference, executed = run(t, h, executewithstorage.CachedFailuresRerun)
+		require.Equal(t, &successResultReference, resultReference)
+		require.True(t, executed)
+		require.Equal(t, &successResultReference, getCached(t, h))
+		require.Equal(t, [][2]*model_core.Decodable[object.LocalReference]{
+			{&failureResultReference, &successResultReference},
+		}, h.flakes)
+
+		// Successes are always returned from the cache. If
+		// executing the action would now fail, the success is
+		// still returned.
+		h.outcome = executewithstorage.ResultOutcomeCommandFailed
+		resultReference, executed = run(t, h, executewithstorage.CachedFailuresRerun)
+		require.Equal(t, &successResultReference, resultReference)
+		require.False(t, executed)
+		require.Len(t, h.flakes, 1)
+	})
+
+	t.Run("NotCompletedIsNeverCached", func(t *testing.T) {
+		// Results of actions whose command did not run to
+		// completion say more about the worker than about the
+		// action. They are never stored, regardless of the
+		// policy. They also don't replace a cached failure.
+		for _, policy := range []executewithstorage.CachedFailurePolicy{
+			executewithstorage.CachedFailuresAccepted,
+			executewithstorage.CachedFailuresRerun,
+		} {
+			h := newHarness()
+			h.outcome = executewithstorage.ResultOutcomeNotCompleted
+			for i := 0; i < 2; i++ {
+				resultReference, executed := run(t, h, policy)
+				require.Equal(t, &notCompletedResultReference, resultReference)
+				require.True(t, executed)
+				require.Nil(t, getCached(t, h))
+			}
+		}
+
+		h := newHarness()
+		h.outcome = executewithstorage.ResultOutcomeCommandFailed
+		run(t, h, executewithstorage.CachedFailuresRerun)
+		h.outcome = executewithstorage.ResultOutcomeNotCompleted
+		resultReference, executed := run(t, h, executewithstorage.CachedFailuresRerun)
+		require.Equal(t, &notCompletedResultReference, resultReference)
+		require.True(t, executed)
+		require.Equal(t, &failureResultReference, getCached(t, h))
+		require.Empty(t, h.flakes)
+	})
+
+	t.Run("CachedNotCompletedIsNotReturned", func(t *testing.T) {
+		// Entries written before results were classified may
+		// contain results of actions that did not run to
+		// completion. These are never returned.
+		for _, policy := range []executewithstorage.CachedFailurePolicy{
+			executewithstorage.CachedFailuresAccepted,
+			executewithstorage.CachedFailuresRerun,
+		} {
+			h := newHarness()
+			require.NoError(t, h.cache.UpdateActionResult(
+				ctx,
+				platformPrivateKey.PublicKey(),
+				&executewithstorage.Action[object.LocalReference]{
+					Reference: &actionReference,
+					Encoders:  encoders,
+					Type:      util.Must(protorecord.NewKey(messagetype_pb.NewType("foo", messagetype_pb.NewMessage("Action")))),
+				},
+				encryptedaction_pb.Action_AdditionalData_builder{
+					ExecutionTimeout: &durationpb.Duration{Seconds: 60},
+				}.Build(),
+				&notCompletedResultReference,
+				/* exitCode = */ 0,
+			))
+			h.outcome = executewithstorage.ResultOutcomeSucceeded
+			resultReference, executed := run(t, h, policy)
+			require.Equal(t, &successResultReference, resultReference)
+			require.True(t, executed)
+			require.Equal(t, &successResultReference, getCached(t, h))
+			require.Empty(t, h.flakes)
+		}
+	})
+
+	t.Run("DifferentFailureKeepsFirst", func(t *testing.T) {
+		// If the action is run again and fails differently
+		// (e.g., because its logs contain times), nothing is
+		// written. The failure that was stored first is kept,
+		// and no flake is reported.
+		h := newHarness()
+		h.outcome = executewithstorage.ResultOutcomeCommandFailed
+		run(t, h, executewithstorage.CachedFailuresRerun)
+		h.otherFailure = true
+		resultReference, executed := run(t, h, executewithstorage.CachedFailuresRerun)
+		require.Equal(t, &otherFailureResultReference, resultReference)
+		require.True(t, executed)
+		require.Equal(t, &failureResultReference, getCached(t, h))
+		require.Empty(t, h.flakes)
+	})
+
+	t.Run("RecordedFailureIsNotRead", func(t *testing.T) {
+		// The exit code is stored in the entry, so that a
+		// failure that is not returned does not need to be
+		// read.
+		h := newHarness()
+		h.outcome = executewithstorage.ResultOutcomeCommandFailed
+		run(t, h, executewithstorage.CachedFailuresRerun)
+		h.preparations = 0
+		run(t, h, executewithstorage.CachedFailuresRerun)
+		// Only the result of running the action is prepared.
+		require.Equal(t, 1, h.preparations)
+	})
+
+	t.Run("PoliciesShareEntries", func(t *testing.T) {
+		// The policy is not part of the key of the cache, as
+		// it is not sent to the worker. A failure stored by a
+		// requester that accepts it is run again by one that
+		// requests that, and vice versa.
+		h := newHarness()
+		h.outcome = executewithstorage.ResultOutcomeCommandFailed
+		_, executed := run(t, h, executewithstorage.CachedFailuresAccepted)
+		require.True(t, executed)
+		_, executed = run(t, h, executewithstorage.CachedFailuresRerun)
+		require.True(t, executed)
+		_, executed = run(t, h, executewithstorage.CachedFailuresAccepted)
+		require.False(t, executed)
+	})
 }

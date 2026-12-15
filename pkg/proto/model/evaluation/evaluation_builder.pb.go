@@ -498,6 +498,7 @@ type ActionBuilder struct {
 	f1    protorecord.Built[core.DecodableReferenceView]
 	f2    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[core.AnyView, wellknown.EmptyView]]]
 	f3    protorecord.Built[chunking.ParametersView]
+	f6    protorecord.Built[Action_CachedFailuresView]
 	state uint8
 }
 
@@ -536,6 +537,13 @@ func (b *ActionBuilder) SetKeepGoing(value bool) *ActionBuilder {
 	return b
 }
 
+// SetCachedFailures sets field cached_failures. Providing an unset value clears the field.
+func (b *ActionBuilder) SetCachedFailures(value protorecord.Built[Action_CachedFailuresView]) *ActionBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f6 = value
+	return b
+}
+
 // HasOverridesReference returns whether field overrides_reference is set.
 func (b *ActionBuilder) HasOverridesReference() bool {
 	return b.f1.IsSet()
@@ -549,6 +557,11 @@ func (b *ActionBuilder) HasChunkingParameters() bool {
 // GetKeepGoing returns the value of field keep_going.
 func (b *ActionBuilder) GetKeepGoing() bool {
 	return (b.state&0x20 != 0)
+}
+
+// HasCachedFailures returns whether field cached_failures is set.
+func (b *ActionBuilder) HasCachedFailures() bool {
+	return b.f6.IsSet()
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -577,14 +590,19 @@ func (b *ActionBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		mask |= 0x20
 		payloadsSize += uint64(protorecord.SizeBool((b.state&0x20 != 0)))
 	}
+	if b.f6.IsSet() {
+		mask |= 0x80
+		payloadsSize += uint64(b.f6.SizeBytes())
+		flags |= b.f6.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ActionBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [4]int
-	var layouts [4]protorecord.FieldLayout
+	var sizes [5]int
+	var layouts [5]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -613,6 +631,14 @@ func (b *ActionBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = protorecord.SizeBool((b.state&0x20 != 0))
 		n++
 	}
+	if b.f6.IsSet() {
+		mask |= 0x80
+		sizes[n] = int(b.f6.SizeBytes())
+		if b.f6.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -629,6 +655,9 @@ func (b *ActionBuilder) AppendTo(dst []byte) []byte {
 	if mask&0x20 != 0 {
 		dst = protorecord.AppendBool(dst, (b.state&0x20 != 0))
 	}
+	if mask&0x80 != 0 {
+		dst = b.f6.AppendTo(dst)
+	}
 	return dst
 }
 
@@ -643,6 +672,98 @@ func (b *ActionBuilder) Build() protorecord.Built[ActionView] {
 	}
 	b.state |= 0x1
 	return protorecord.BuildPayload[ActionView](b)
+}
+
+// Action_CachedFailuresBuilder constructs message bonanza.model.evaluation.Action.CachedFailures.
+type Action_CachedFailuresBuilder struct {
+	f1    Action_CachedFailures_Policy
+	f2    Action_CachedFailures_Policy
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*Action_CachedFailuresBuilder)(nil)
+
+// SetTests sets field tests.
+func (b *Action_CachedFailuresBuilder) SetTests(value Action_CachedFailures_Policy) *Action_CachedFailuresBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetOtherActions sets field other_actions.
+func (b *Action_CachedFailuresBuilder) SetOtherActions(value Action_CachedFailures_Policy) *Action_CachedFailuresBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// GetTests returns the value of field tests.
+func (b *Action_CachedFailuresBuilder) GetTests() Action_CachedFailures_Policy {
+	return b.f1
+}
+
+// GetOtherActions returns the value of field other_actions.
+func (b *Action_CachedFailuresBuilder) GetOtherActions() Action_CachedFailures_Policy {
+	return b.f2
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *Action_CachedFailuresBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(b.f1 == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(protorecord.SizeInt(int64(b.f1)))
+	}
+	if !(b.f2 == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(protorecord.SizeInt(int64(b.f2)))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *Action_CachedFailuresBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if !(b.f1 == 0) {
+		mask |= 0x4
+		sizes[n] = protorecord.SizeInt(int64(b.f1))
+		n++
+	}
+	if !(b.f2 == 0) {
+		mask |= 0x8
+		sizes[n] = protorecord.SizeInt(int64(b.f2))
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = protorecord.AppendInt(dst, int64(b.f1))
+	}
+	if mask&0x8 != 0 {
+		dst = protorecord.AppendInt(dst, int64(b.f2))
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *Action_CachedFailuresBuilder) Build() protorecord.Built[Action_CachedFailuresView] {
+	if b == nil {
+		return protorecord.Built[Action_CachedFailuresView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[Action_CachedFailuresView](b)
 }
 
 // ProgressBuilder constructs message bonanza.model.evaluation.Progress.

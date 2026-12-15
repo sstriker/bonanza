@@ -100,4 +100,12 @@ message ActionResultCacheEntry {
   // Reference to an object in storage containing the result that the
   // worker returned. If not set, the result message is empty.
   bonanza.model.core.DecodableReference result_reference = 1;
+
+  // The exit code of the command, if it ran to completion with a
+  // non-zero exit code. This allows lookups to determine whether the
+  // entry records a failure without reading the result. Entries of
+  // commands that succeeded leave it unset, meaning that they are
+  // identical to those written before this field was added. Results
+  // of commands that did not run to completion are never stored.
+  int64 exit_code = 2;
 }

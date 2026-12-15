@@ -20,6 +20,7 @@ import (
 	model_parser "bonanza.build/pkg/model/parser"
 	model_starlark "bonanza.build/pkg/model/starlark"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
+	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/remoteexecution"
 	"bonanza.build/pkg/starlark/compile"
@@ -63,7 +64,7 @@ func NewBaseComputerFactory[TReference object.BasicReference, TMetadata model_co
 	}
 }
 
-func (cf *baseComputerFactory[TReference, TMetadata]) NewComputer(namespace object.Namespace, parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[TReference], objectExporter model_core.ObjectExporter[TReference, object.LocalReference], chunkingParameters chunking.Parameters, actionCache model_executewithstorage.ActionCache[TReference]) evaluation.Computer[TReference, TMetadata] {
+func (cf *baseComputerFactory[TReference, TMetadata]) NewComputer(namespace object.Namespace, parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[TReference], objectExporter model_core.ObjectExporter[TReference, object.LocalReference], chunkingParameters chunking.Parameters, actionCache model_executewithstorage.ActionCache[TReference], cachedFailures model_evaluation_pb.Action_CachedFailuresView) evaluation.Computer[TReference, TMetadata] {
 	executionClient := model_executewithstorage.NewObjectExportingClient(
 		model_executewithstorage.NewNamespaceAddingClient(
 			cf.executionClient,
@@ -79,6 +80,7 @@ func (cf *baseComputerFactory[TReference, TMetadata]) NewComputer(namespace obje
 			cf.filePool,
 			executionClient,
 			actionCache,
+			cachedFailures,
 			cf.bzlFileBuiltins,
 			cf.buildFileBuiltins,
 			cf.objectStoreSemaphore,
@@ -94,6 +96,7 @@ type baseComputer[TReference object.BasicReference, TMetadata model_core.Referen
 	filePool                 pool.FilePool
 	executionClient          remoteexecution.Client[*model_executewithstorage.Action[TReference], *model_core.Decodable[TReference], *model_core.Decodable[TReference]]
 	actionCache              model_executewithstorage.ActionCache[TReference]
+	cachedFailures           model_evaluation_pb.Action_CachedFailuresView
 	bzlFileBuiltins          map[string]eval.Value
 	buildFileBuiltins        map[string]eval.Value
 	discardingObjectCapturer model_core.ObjectCapturer[TReference, model_core.NoopReferenceMetadata]
@@ -111,7 +114,9 @@ type baseComputer[TReference object.BasicReference, TMetadata model_core.Referen
 // not the execution of actions. The results of all commands are
 // cached. The results of fetches are only cached if they succeeded and
 // an integrity was provided, as the results of other fetches depend on
-// external state.
+// external state. cachedFailures contains the client's choice of
+// whether failures recorded in the action cache are returned, or the
+// actions are run again.
 func NewBaseComputer[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
 	parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[TReference],
 	referenceFormat object.ReferenceFormat,
@@ -119,6 +124,7 @@ func NewBaseComputer[TReference object.BasicReference, TMetadata model_core.Refe
 	filePool pool.FilePool,
 	executionClient remoteexecution.Client[*model_executewithstorage.Action[TReference], *model_core.Decodable[TReference], *model_core.Decodable[TReference]],
 	actionCache model_executewithstorage.ActionCache[TReference],
+	cachedFailures model_evaluation_pb.Action_CachedFailuresView,
 	bzlFileBuiltins map[string]eval.Value,
 	buildFileBuiltins map[string]eval.Value,
 	objectStoreSemaphore *semaphore.Weighted,
@@ -131,6 +137,7 @@ func NewBaseComputer[TReference object.BasicReference, TMetadata model_core.Refe
 		filePool:                 filePool,
 		executionClient:          executionClient,
 		actionCache:              actionCache,
+		cachedFailures:           cachedFailures,
 		bzlFileBuiltins:          bzlFileBuiltins,
 		buildFileBuiltins:        buildFileBuiltins,
 		discardingObjectCapturer: model_core.NewDiscardingObjectCapturer[TReference](),

@@ -24,6 +24,7 @@ import (
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_chunking_pb "bonanza.build/pkg/proto/model/chunking"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
+	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	object_pb "bonanza.build/pkg/proto/storage/object"
@@ -64,6 +65,14 @@ func newBaseComputerTester(ctrl *gomock.Controller) *baseComputerTester {
 // newBaseComputerTester(), except that the resulting BaseComputer uses
 // an action cache.
 func newBaseComputerTesterWithActionCache(ctrl *gomock.Controller, actionCache model_executewithstorage.ActionCache[model_core.CreatedObjectTree]) *baseComputerTester {
+	return newBaseComputerTesterWithCachedFailures(ctrl, actionCache, model_evaluation_pb.Action_CachedFailuresView{})
+}
+
+// newBaseComputerTesterWithCachedFailures is identical to
+// newBaseComputerTesterWithActionCache(), except that the client's
+// choice of how failures recorded in the action cache are handled can
+// be provided.
+func newBaseComputerTesterWithCachedFailures(ctrl *gomock.Controller, actionCache model_executewithstorage.ActionCache[model_core.CreatedObjectTree], cachedFailures model_evaluation_pb.Action_CachedFailuresView) *baseComputerTester {
 	buildSpecificationEncoder := NewMockDeterministicBinaryEncoder(ctrl)
 	buildSpecificationEncoder.EXPECT().GetDecodingParametersSizeBytes().Return(16).AnyTimes()
 	executionClient := NewMockExecutionClientForTesting(ctrl)
@@ -83,6 +92,7 @@ func newBaseComputerTesterWithActionCache(ctrl *gomock.Controller, actionCache m
 			filePool,
 			executionClient,
 			actionCache,
+			cachedFailures,
 			bzlFileBuiltins,
 			buildFileBuiltins,
 			semaphore.NewWeighted(1),

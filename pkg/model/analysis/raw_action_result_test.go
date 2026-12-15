@@ -19,6 +19,7 @@ import (
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_command_pb "bonanza.build/pkg/proto/model/command"
 	model_encoding_pb "bonanza.build/pkg/proto/model/encoding"
+	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	"bonanza.build/pkg/remoteexecution"
 	"bonanza.build/pkg/storage/object"
@@ -330,34 +331,103 @@ func TestComputeRawActionResultValue(t *testing.T) {
 		}
 	})
 
-	t.Run("ActionCacheOnlyStoresSuccesses", func(t *testing.T) {
-		// Only results of actions that completed with status
-		// OK and exit code zero should be stored in the action
-		// cache. Results of actions that failed should be
-		// returned to the caller, but running the action again
-		// should cause it to be executed once more, as the
-		// failure may have been transient.
+	t.Run("ActionCacheNeverStoresIncompleteResults", func(t *testing.T) {
+		// Results of actions that did not run to completion
+		// say more about the worker than about the action.
+		// They should be returned to the caller, but not be
+		// stored in the action cache, so that running the
+		// action again executes it once more.
 		for name, tc := range map[string]struct {
-			workerResult     model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]
-			expectedCode     codes.Code
-			expectedExitCode int64
+			workerResult model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]
+			expectedCode codes.Code
 		}{
-			"NonZeroExitCode": {newTestWorkerResult(1, outputs, "1", time.Second), codes.OK, 1},
-			"Timeout":         {newTestFailedWorkerResult(status.New(codes.DeadlineExceeded, "Command execution timed out"), outputs), codes.DeadlineExceeded, 0},
-			"InputsMissing":   {newTestFailedWorkerResult(status.New(codes.NotFound, "Failed to read action"), outputs), codes.NotFound, 0},
+			"Timeout":       {newTestFailedWorkerResult(status.New(codes.DeadlineExceeded, "Command execution timed out"), outputs), codes.DeadlineExceeded},
+			"InputsMissing": {newTestFailedWorkerResult(status.New(codes.NotFound, "Failed to read action"), outputs), codes.NotFound},
+			"StartFailure":  {newTestFailedWorkerResult(status.New(codes.InvalidArgument, "Failed to run command: Executable not found"), outputs), codes.InvalidArgument},
 		} {
-			t.Run(name, func(t *testing.T) {
-				actionCache := &fakeActionCache{}
-				bctWithCache := newBaseComputerTesterWithActionCache(ctrl, actionCache)
-				value1 := computeWithTester(t, bctWithCache, &tc.workerResult)
-				require.Empty(t, actionCache.results)
-				value2 := computeWithTester(t, bctWithCache, &tc.workerResult)
-				require.Empty(t, actionCache.results)
-				require.Equal(t, value1.Message.Raw(), value2.Message.Raw())
+			for _, failureDeclaration := range []model_analysis_pb.FailureDeclaration{
+				model_analysis_pb.FailureDeclaration_FAILURE_IS_ERROR,
+				model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA,
+				model_analysis_pb.FailureDeclaration_TEST,
+			} {
+				t.Run(name+"/"+failureDeclaration.String(), func(t *testing.T) {
+					actionCache := &fakeActionCache{}
+					bctWithCache := newBaseComputerTesterWithActionCache(ctrl, actionCache)
+					key := newKey(failureDeclaration)
+					value1 := computeWithKey(t, bctWithCache, key, &tc.workerResult)
+					require.Empty(t, actionCache.results)
+					value2 := computeWithKey(t, bctWithCache, key, &tc.workerResult)
+					require.Empty(t, actionCache.results)
+					require.Equal(t, value1.Message.Raw(), value2.Message.Raw())
+					require.Equal(t, tc.expectedCode, status.FromProto(readResult(t, value1).Message.GetStatus().ToProto()).Code())
+				})
+			}
+		}
+	})
 
-				result := readResult(t, value1)
-				require.Equal(t, tc.expectedCode, status.FromProto(result.Message.GetStatus().ToProto()).Code())
-				require.Equal(t, tc.expectedExitCode, result.Message.GetExitCode())
+	t.Run("ActionCacheCommandFailures", func(t *testing.T) {
+		// Results of commands that ran to completion with a
+		// non-zero exit code are stored in the action cache,
+		// together with the exit code. Whether a recorded
+		// failure is returned or the action is run again
+		// depends on the failure declaration and on what the
+		// client requested.
+		failure := newTestWorkerResult(1, outputs, "1", time.Second)
+		success := newTestWorkerResult(0, outputs, "2", 2*time.Second)
+		getCachedExitCodes := func(actionCache *fakeActionCache) []int64 {
+			var exitCodes []int64
+			for _, exitCode := range actionCache.exitCodes {
+				exitCodes = append(exitCodes, exitCode)
+			}
+			return exitCodes
+		}
+		for _, tc := range []struct {
+			name               string
+			failureDeclaration model_analysis_pb.FailureDeclaration
+			cachedFailures     *model_evaluation_pb.Action_CachedFailuresBuilder
+			expectRerun        bool
+		}{
+			// By default, failures of build actions (e.g.,
+			// compilation errors) are returned, while
+			// failures of tests are run again.
+			{"BuildActionDefault", model_analysis_pb.FailureDeclaration_FAILURE_IS_ERROR, &model_evaluation_pb.Action_CachedFailuresBuilder{}, false},
+			{"TestDefault", model_analysis_pb.FailureDeclaration_TEST, &model_evaluation_pb.Action_CachedFailuresBuilder{}, true},
+			// The client may override this.
+			{"BuildActionRerun", model_analysis_pb.FailureDeclaration_FAILURE_IS_ERROR, (&model_evaluation_pb.Action_CachedFailuresBuilder{}).SetOtherActions(model_evaluation_pb.Action_CachedFailures_RERUN), true},
+			{"TestAccept", model_analysis_pb.FailureDeclaration_TEST, (&model_evaluation_pb.Action_CachedFailuresBuilder{}).SetTests(model_evaluation_pb.Action_CachedFailures_ACCEPT), false},
+			// Overrides apply to their own kind only.
+			{"BuildActionTestsRerun", model_analysis_pb.FailureDeclaration_FAILURE_IS_ERROR, (&model_evaluation_pb.Action_CachedFailuresBuilder{}).SetTests(model_evaluation_pb.Action_CachedFailures_RERUN), false},
+			{"TestOtherActionsAccept", model_analysis_pb.FailureDeclaration_TEST, (&model_evaluation_pb.Action_CachedFailuresBuilder{}).SetOtherActions(model_evaluation_pb.Action_CachedFailures_ACCEPT), true},
+			// A non-zero exit code is data for these, and is
+			// always returned.
+			{"ExitCodeIsData", model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA, (&model_evaluation_pb.Action_CachedFailuresBuilder{}).SetTests(model_evaluation_pb.Action_CachedFailures_RERUN).SetOtherActions(model_evaluation_pb.Action_CachedFailures_RERUN), false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				actionCache := &fakeActionCache{}
+				bctWithCache := newBaseComputerTesterWithCachedFailures(ctrl, actionCache, protorecord.ToView(tc.cachedFailures.Build()))
+				key := newKey(tc.failureDeclaration)
+				valueFailure := computeWithKey(t, bctWithCache, key, &failure)
+				require.Equal(t, []int64{1}, getCachedExitCodes(actionCache))
+
+				if !tc.expectRerun {
+					// The recorded failure is returned
+					// without running the action.
+					valueHit := computeWithKey(t, bctWithCache, key, nil)
+					require.Equal(t, valueFailure.Message.Raw(), valueHit.Message.Raw())
+					return
+				}
+
+				// The action is run again. A failure does not
+				// replace the recorded one, while a success
+				// does. Subsequent runs then obtain the
+				// success from the cache.
+				computeWithKey(t, bctWithCache, key, &failure)
+				require.Equal(t, []int64{1}, getCachedExitCodes(actionCache))
+				valueSuccess := computeWithKey(t, bctWithCache, key, &success)
+				require.Equal(t, int64(0), readResult(t, valueSuccess).Message.GetExitCode())
+				require.Equal(t, []int64{0}, getCachedExitCodes(actionCache))
+				valueHit := computeWithKey(t, bctWithCache, key, nil)
+				require.Equal(t, valueSuccess.Message.Raw(), valueHit.Message.Raw())
 			})
 		}
 	})
@@ -366,22 +436,25 @@ func TestComputeRawActionResultValue(t *testing.T) {
 // fakeActionCache is a simple in-memory implementation of ActionCache,
 // keyed by the reference of the action.
 type fakeActionCache struct {
-	results map[object.LocalReference]model_core.Decodable[model_core.CreatedObjectTree]
+	results   map[object.LocalReference]model_core.Decodable[model_core.CreatedObjectTree]
+	exitCodes map[object.LocalReference]int64
 }
 
-func (ac *fakeActionCache) GetActionResult(ctx context.Context, platformECDHPublicKey *ecdh.PublicKey, action *model_executewithstorage.Action[model_core.CreatedObjectTree], actionAdditionalData *encryptedaction_pb.Action_AdditionalData) (*model_core.Decodable[model_core.CreatedObjectTree], bool, error) {
+func (ac *fakeActionCache) GetActionResult(ctx context.Context, platformECDHPublicKey *ecdh.PublicKey, action *model_executewithstorage.Action[model_core.CreatedObjectTree], actionAdditionalData *encryptedaction_pb.Action_AdditionalData) (*model_core.Decodable[model_core.CreatedObjectTree], int64, bool, error) {
 	resultReference, ok := ac.results[action.Reference.Value.GetLocalReference()]
 	if !ok {
-		return nil, false, nil
+		return nil, 0, false, nil
 	}
-	return &resultReference, true, nil
+	return &resultReference, ac.exitCodes[action.Reference.Value.GetLocalReference()], true, nil
 }
 
-func (ac *fakeActionCache) UpdateActionResult(ctx context.Context, platformECDHPublicKey *ecdh.PublicKey, action *model_executewithstorage.Action[model_core.CreatedObjectTree], actionAdditionalData *encryptedaction_pb.Action_AdditionalData, resultReference *model_core.Decodable[model_core.CreatedObjectTree]) error {
+func (ac *fakeActionCache) UpdateActionResult(ctx context.Context, platformECDHPublicKey *ecdh.PublicKey, action *model_executewithstorage.Action[model_core.CreatedObjectTree], actionAdditionalData *encryptedaction_pb.Action_AdditionalData, resultReference *model_core.Decodable[model_core.CreatedObjectTree], exitCode int64) error {
 	if ac.results == nil {
 		ac.results = map[object.LocalReference]model_core.Decodable[model_core.CreatedObjectTree]{}
+		ac.exitCodes = map[object.LocalReference]int64{}
 	}
 	ac.results[action.Reference.Value.GetLocalReference()] = *resultReference
+	ac.exitCodes[action.Reference.Value.GetLocalReference()] = exitCode
 	return nil
 }
 
