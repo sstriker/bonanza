@@ -63,6 +63,7 @@ var (
 	resolverEntriesDroppedStateChanged     = resolverEntriesDropped.WithLabelValues("StateChanged")
 	resolverEntriesDroppedWatermark        = resolverEntriesDropped.WithLabelValues("Watermark")
 	resolverEntriesDroppedCapacity         = resolverEntriesDropped.WithLabelValues("Capacity")
+	resolverEntriesDroppedForgotten        = resolverEntriesDropped.WithLabelValues("Forgotten")
 )
 
 // StorageStateGetter is called to obtain the state of storage that
@@ -83,6 +84,12 @@ type entry struct {
 	// last resolved against storage, meaning that it is part of
 	// the dirty set.
 	dirty bool
+	// Whether the tag was forgotten by ForgetTag(). The entry
+	// holds no value, and is never served. It only records the
+	// time at which the tag was forgotten in resolvedAt, so that
+	// results of resolutions that were started before then are
+	// discarded.
+	forgotten bool
 }
 
 // Resolver is a decorator for tag.Resolver that keeps the results of
@@ -147,8 +154,9 @@ func (r *Resolver[TNamespace]) startResolution() resolution {
 }
 
 var (
-	_ tag.Resolver[struct{}]  = (*Resolver[struct{}])(nil)
-	_ tag.StorageStateChecker = (*Resolver[struct{}])(nil)
+	_ tag.Resolver[struct{}]         = (*Resolver[struct{}])(nil)
+	_ tag.StorageStateChecker        = (*Resolver[struct{}])(nil)
+	_ tag.CacheInvalidator[struct{}] = (*Resolver[struct{}])(nil)
 )
 
 // NewResolver creates a Resolver that caches results of a base
@@ -202,7 +210,9 @@ func (r *Resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamesp
 		resolverResolvesBypassed.Inc()
 	} else {
 		now := res.startedAt
-		if e, ok := r.entries[k]; ok {
+		if e, ok := r.entries[k]; ok && e.forgotten {
+			resolverResolvesMiss.Inc()
+		} else if ok {
 			if now.Sub(e.resolvedAt) < r.maximumAge {
 				if !e.dirty {
 					e.dirty = true
@@ -235,6 +245,46 @@ func (r *Resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamesp
 	return signedValue, complete, err
 }
 
+// ForgetTag removes a tag from the cache, because the caller is about to
+// write it, or storage reported that it kept a value for it. The tag
+// is resolved against storage the next time it is requested. Results
+// of resolutions of the tag that were started before this call are
+// discarded, as they may contain the value that was replaced.
+func (r *Resolver[TNamespace]) ForgetTag(namespace TNamespace, key tag.Key) {
+	k := cacheKey[TNamespace]{namespace: namespace, key: key}
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	now := r.clock.Now()
+	if e, ok := r.entries[k]; ok {
+		if !e.forgotten {
+			resolverEntriesDroppedForgotten.Inc()
+		}
+		*e = entry{
+			resolvedAt: now,
+			forgotten:  true,
+		}
+		return
+	}
+	r.evictForCapacityLocked()
+	r.entries[k] = &entry{
+		resolvedAt: now,
+		forgotten:  true,
+	}
+}
+
+// evictForCapacityLocked drops an arbitrary entry if the cache is
+// full. This does not affect results, as the entry is resolved against
+// storage when needed again.
+func (r *Resolver[TNamespace]) evictForCapacityLocked() {
+	if len(r.entries) >= r.maximumEntries {
+		for kOther := range r.entries {
+			delete(r.entries, kOther)
+			resolverEntriesDroppedCapacity.Inc()
+			break
+		}
+	}
+}
+
 // processResult updates the cache with the result of resolving a tag
 // against storage. It returns whether an existing entry was left
 // unchanged, replaced by a different value, or removed.
@@ -254,6 +304,19 @@ func (r *Resolver[TNamespace]) processResult(k cacheKey[TNamespace], res resolut
 			// resolution was performed.
 			return false, false
 		}
+		if hasEntry && e.forgotten {
+			if !res.startedAt.After(e.resolvedAt) {
+				// The resolution may have been
+				// started before the tag was
+				// written, meaning that the value is
+				// the one that was replaced.
+				return false, false
+			}
+			e.signedValue = signedValue
+			e.resolvedAt = res.startedAt
+			e.forgotten = false
+			return false, false
+		}
 		if hasEntry {
 			if res.startedAt.Before(e.resolvedAt) {
 				// The entry is based on a more recent
@@ -268,17 +331,7 @@ func (r *Resolver[TNamespace]) processResult(k cacheKey[TNamespace], res resolut
 		if !mayInsert {
 			return false, false
 		}
-		if len(r.entries) >= r.maximumEntries {
-			// The cache is full. Drop an arbitrary entry.
-			// This does not affect results, as the entry
-			// is resolved against storage when needed
-			// again.
-			for kOther := range r.entries {
-				delete(r.entries, kOther)
-				resolverEntriesDroppedCapacity.Inc()
-				break
-			}
-		}
+		r.evictForCapacityLocked()
 		r.entries[k] = &entry{
 			signedValue: signedValue,
 			resolvedAt:  res.startedAt,
@@ -393,7 +446,7 @@ func (r *Resolver[TNamespace]) RefreshDirtyTags(ctx context.Context) {
 				// this persists.
 				resolverBackgroundResolvesFailed.Inc()
 				r.lock.Lock()
-				if e, ok := r.entries[k]; ok && !e.dirty {
+				if e, ok := r.entries[k]; ok && !e.dirty && !e.forgotten {
 					e.dirty = true
 					r.dirty = append(r.dirty, k)
 				}

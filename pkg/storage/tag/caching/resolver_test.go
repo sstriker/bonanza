@@ -325,6 +325,98 @@ func TestResolver(t *testing.T) {
 		require.Equal(t, calls+1, base.getCalls())
 	})
 
+	t.Run("ForgottenTagsAreNotServed", func(t *testing.T) {
+		// A tag that is written by the same process (e.g., a
+		// replacement) must not be served with the value it
+		// replaced. Once forgotten, the tag is resolved
+		// against storage, and the new value is cached.
+		base, clock, _, resolver := newResolver()
+		for i := 0; i < 2; i++ {
+			signedValue, _, err := resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+			require.NoError(t, err)
+			require.Equal(t, value1, signedValue)
+		}
+
+		resolver.ForgetTag(struct{}{}, key1)
+		base.lock.Lock()
+		base.results[key1] = fakeResult{signedValue: value2, complete: true}
+		base.lock.Unlock()
+		clock.now = clock.now.Add(time.Second)
+
+		calls := base.getCalls()
+		cacheControl := tag.CacheControl{}
+		signedValue, _, err := resolver.ResolveTag(tag.NewContextWithCacheControl(ctx, &cacheControl), struct{}{}, key1, nil)
+		require.NoError(t, err)
+		require.Equal(t, value2, signedValue)
+		require.False(t, cacheControl.ServedFromCache)
+		require.Equal(t, calls+1, base.getCalls())
+
+		signedValue, _, err = resolver.ResolveTag(tag.NewContextWithCacheControl(ctx, &cacheControl), struct{}{}, key1, nil)
+		require.NoError(t, err)
+		require.Equal(t, value2, signedValue)
+		require.True(t, cacheControl.ServedFromCache)
+		require.Equal(t, calls+1, base.getCalls())
+	})
+
+	t.Run("InFlightResultsDoNotSurviveForgetTag", func(t *testing.T) {
+		// A resolution that was in flight while the tag was
+		// forgotten may contain the replaced value. It must
+		// not be inserted into the cache.
+		base, clock, _, resolver := newResolver()
+		started, release := base.blockNextCall()
+		done := make(chan struct{})
+		go func() {
+			signedValue, _, err := resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+			require.NoError(t, err)
+			require.Equal(t, value1, signedValue)
+			close(done)
+		}()
+		<-started
+		clock.now = clock.now.Add(time.Second)
+		resolver.ForgetTag(struct{}{}, key1)
+		base.lock.Lock()
+		base.results[key1] = fakeResult{signedValue: value2, complete: true}
+		base.lock.Unlock()
+		release()
+		<-done
+
+		clock.now = clock.now.Add(time.Second)
+		calls := base.getCalls()
+		signedValue, _, err := resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+		require.NoError(t, err)
+		require.Equal(t, value2, signedValue)
+		require.Equal(t, calls+1, base.getCalls())
+	})
+
+	t.Run("ForgottenTagsAreNotRefreshed", func(t *testing.T) {
+		// A background refresh that was started before a tag
+		// was forgotten must not reinstate the replaced value.
+		base, clock, _, resolver := newResolver()
+		for i := 0; i < 2; i++ {
+			_, _, err := resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+			require.NoError(t, err)
+		}
+		started, release := base.blockNextCall()
+		done := make(chan struct{})
+		go func() {
+			resolver.RefreshDirtyTags(ctx)
+			close(done)
+		}()
+		<-started
+		clock.now = clock.now.Add(time.Second)
+		resolver.ForgetTag(struct{}{}, key1)
+		base.lock.Lock()
+		base.results[key1] = fakeResult{signedValue: value2, complete: true}
+		base.lock.Unlock()
+		release()
+		<-done
+
+		clock.now = clock.now.Add(time.Second)
+		signedValue, _, err := resolver.ResolveTag(ctx, struct{}{}, key1, nil)
+		require.NoError(t, err)
+		require.Equal(t, value2, signedValue)
+	})
+
 	t.Run("DroppedEntriesAreNotRefreshed", func(t *testing.T) {
 		// Tags whose entries were dropped after being served
 		// from the cache must not be inserted by the refresh.
