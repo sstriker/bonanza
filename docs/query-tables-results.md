@@ -1,4 +1,4 @@
-# Query tables: results of steps 0 and 1 (2026-12-14)
+# Query tables: results of steps 0 to 6 (2026-12-14, 2026-12-15)
 
 MEASUREMENT ONLY. Results of steps 0 and 1 of `docs/query-design.md` §9
 (branch `sstriker/20261212-query-design`), measured as in
@@ -220,3 +220,361 @@ file, and `ComputeTargetValue()` (21,174 computations) calls the lookup it
 used to contain. Both are hot in builds. The build gate above shows no
 change beyond noise: wall and CPU within limits, and keys, resolves and tag
 writes within 0.5%.
+
+
+# Steps 1 (re-run), 2, 3, 4 and 6 on main + #92 (2026-12-15)
+
+MEASUREMENT ONLY. Same machine, cluster, bb-storage tree, Bazel 9.3.3 and
+scripts as above (`tools/query-measurements/`; the schedule is
+`gate6.sh`, the build gate `buildgate.py`, the comparison with Bazel
+`compare.py` and the proto check `protocheck.py`).
+
+## Trees
+
+All trees are upstream `main` (`34b0c6cd`) plus the four commits of
+#92 (`5e19062f`..`1f49d864`, the head of the reopened PR) plus the
+measurement-only commits, then:
+
+| tree | contents | upstreamable branch |
+|---|---|---|
+| c0 | nothing more (control of step 1) | |
+| c1 | step 1 (4 commits) | `sstriker/20261214-query-tables` (`511c369f`) |
+| s2 | c1 + step 2 | `sstriker/20261215-query-2-paths` (`22662a4`) |
+| s3 | s2 + step 3 | `sstriker/20261215-query-3-files` (`cc8dda3`) |
+| s4 | s3 + step 4 | `sstriker/20261215-query-4-reverse-index` (`d4f24be`) |
+| s6 | s4 + step 6 | `sstriker/20261215-query-6-order` (`1922e81`) |
+
+- One conflict applying #92 on `34b0c6cd`: `computer.json`, where
+  `main` renamed `ModuleWithLocalOverrideRootDirectory` to
+  `ModuleWithLocalOverride` (with `isLookup`), and #92 removes
+  `isLookup`. Resolved by keeping `main`'s key and dropping `isLookup`.
+- The measurement-only metrics (keys created, `ComputeValue()` calls and
+  time per key type) are in `measurement_metrics.go`, as `main` has no
+  evaluator statistics. The `bazel_tools` revert of the first section is
+  not needed on this base.
+- s3, s4 and s6 were measured with step 3 as first written. The gate
+  found that `buildfiles()` failed on bb-storage (see step 3); the fix
+  only changes `buildfiles()`, and `buildfiles()` was measured again
+  with the fixed tree (s3fix).
+
+**Why not `sstriker/wip`.** A first run used `sstriker/wip`
+(`5a5ea8e7`). That tree no longer carries #92 (later commits restore
+`isLookup` and the cache schema), and the control's cold build took
+2,911 s, the no-op build 65 s and the edit build 1,363 s (old `wip`
+`f08678b`: 452 s, 0.3 s, 7.5 s). Its data is kept in
+`/home/user/qm/gate6-wip-without-pr92` and not used below.
+
+**What this base lacks.** `main` has no frontier whole-build entries
+and none of the other performance work. A repeated query and a no-op
+build therefore look up every key (Q1 repeat: 14,380 resolves; no-op
+build: 369,234 resolves, 108 s), and the absolute thresholds of §9,
+taken from M1 to M9, do not apply to it. Relative conditions are what
+these gates can check.
+
+Runs: step 1's pair once with every phase (A, B, C); the other trees
+once with phases B (every query) and C (build); phase C three times for
+every tree (c0 and c1 included); Q2 as a new query three times on c1, s3
+and s4. Times are medians, counts are the largest of the runs.
+
+## Step 1, re-run once
+
+Query rows: one run each (`gate.py`, thresholds unchanged).
+
+| condition | candidate | control | threshold | result |
+|---|---|---|---|---|
+| Q1 new query: keys | 7194 (7194) | 16281 | 7000 | FAIL |
+| Q1 new query: resolves | 14388 (14388) | 32562 | 14000 | FAIL |
+| Q1 new query: wall s (median) | 4.89 (4.89) | 9.1 | 2.5 | FAIL |
+| Q1 after the edit: keys | 7197 (7197) | 16284 | 7200 | PASS |
+| Q1 after the edit: resolves | 14510 (14510) | 32710 | 14500 | FAIL |
+| Q1 after the edit: wall s (median) | 4.5 (4.5) | 7.76 | 2.8 | FAIL |
+| Q1 after the edit: tag writes | 67 (67) | 80 | 210 | PASS |
+| QU new query: keys | 8163 (8163) | 22915 | 8300 | PASS |
+| QU new query: wall s (median) | 5.33 (5.33) | 11.37 | 3.5 | FAIL |
+| Q3 new query: keys | 7173 (7173) | 16252 | 7000 | FAIL |
+| Q2 new query: wall s (median) | 5.34 (5.34) | 12.39 | 3.5 | FAIL |
+| Q4 new query: keys | 1292 (1292) | 1285 | 1060 | FAIL |
+| Q1 after a build: ComputeValue calls | 3088 (3088) | 11741 | 2000 | FAIL |
+| Q1 after a build: tag writes | 3333 (3333) | 11918 | 4500 | PASS |
+| Q1 after a build: wall s (median) | 8.78 (8.78) | 16.38 | 5 | FAIL |
+| Q1 cold: wall s (median) | 168.98 (168.98) | 164.36 | 144 | FAIL |
+| Q1 cold: builder CPU s (median) | 52.39 (52.39) | 51.7 | 45.5 | FAIL |
+| Q1 cold: tag writes | 24328 (24328) | 43115 | 41904 | PASS |
+| Repeat: resolves | 14380 (14380) | 32554 | 1 | FAIL |
+| No Target/TargetDirectDependencies key from any query | none |  | 0 | PASS |
+| Q1 (implicit) after QU (not): tables computed, run 1 | 121 |  | = 121 | PASS |
+
+The query rows that fail on an absolute threshold improve on the
+control by about the same factor as on `wip` (keys and resolves of Q1,
+QU, Q3 and Q2 as new queries: 44% of the control's; wall 47% to 54%).
+"Repeat: 1 resolve" and "no-op build at 1 resolve" need the frontier
+work, which this base does not have; the control misses them by more.
+Q1 cold does not improve, as on `wip`: it is dominated by fetching and
+loading.
+
+Build gate, three runs each:
+
+| c1 vs c0 | candidate | control | limit | result |
+|---|---|---|---|---|
+| C.build.cold wall (n=3/3) | 653.11 | 637.16 | <= 701.88 | PASS |
+| C.build.cold builder CPU (n=3/3) | 315.77 | 312.84 | <= 345.12 | PASS |
+| C.build.cold frontend CPU (n=3/3) | 472.38 | 464.50 | <= 511.95 | PASS |
+| C.build.cold shards CPU (n=3/3) | 743.04 | 735.94 | <= 810.53 | PASS |
+| C.build.cold worker+runner CPU (n=3/3) | 633.63 | 612.69 | <= 674.96 | PASS |
+| C.build.cold keys (n=3/3) | 200760.00 | 201534.00 | 200526..202542 | PASS |
+| C.build.cold resolves (n=3/3) | 403546.00 | 405094.00 | 403069..407119 | PASS |
+| C.build.cold tag writes (n=3/3) | 464980.00 | 467190.00 | 464854..469526 | PASS |
+| C.build.noop wall (n=3/3) | 110.49 | 106.94 | <= 113.29 | PASS |
+| C.build.noop builder CPU (n=3/3) | 74.74 | 73.65 | <= 78.33 | PASS |
+| C.build.noop frontend CPU (n=3/3) | 144.29 | 140.78 | <= 148.82 | PASS |
+| C.build.noop shards CPU (n=3/3) | 168.39 | 163.25 | <= 172.41 | PASS |
+| C.build.noop worker+runner CPU (n=3/3) | 0.07 | 0.07 | <= 1.07 | PASS |
+| C.build.noop keys (n=3/3) | 184617.00 | 185390.00 | 184463..186317 | PASS |
+| C.build.noop resolves (n=3/3) | 369234.00 | 370780.00 | 368926..372634 | PASS |
+| C.build.noop tag writes (n=3/3) | 0.00 | 0.00 | 0..0 | PASS |
+| C.build.edit wall (n=3/3) | 89.38 | 86.70 | <= 92.04 | PASS |
+| C.build.edit builder CPU (n=3/3) | 58.21 | 59.34 | <= 63.31 | PASS |
+| C.build.edit frontend CPU (n=3/3) | 117.00 | 116.45 | <= 123.27 | PASS |
+| C.build.edit shards CPU (n=3/3) | 138.09 | 136.77 | <= 144.61 | PASS |
+| C.build.edit worker+runner CPU (n=3/3) | 0.19 | 0.20 | <= 1.21 | PASS |
+| C.build.edit keys (n=3/3) | 184624.00 | 185397.00 | 184470..186324 | PASS |
+| C.build.edit resolves (n=3/3) | 369488.00 | 371034.00 | 369179..372889 | PASS |
+| C.build.edit tag writes (n=3/3) | 129.00 | 129.00 | 128..130 | PASS |
+
+0 failed
+
+## Step 2: allpaths, somepath, same_pkg_direct_rdeps
+
+| condition | result | |
+|---|---|---|
+| `allpaths(//cmd/bb_storage, //pkg/blobstore:blobstore)` = `rdeps(deps(a), b)` | equal (16 targets) | PASS |
+| `allpaths(//cmd/bb_storage, //pkg/util:util)` = `rdeps(deps(a), b)` | equal (39 targets) | PASS |
+| `allpaths` = Bazel 9.3.3 (first pair) | equal | |
+| `somepath` equal over 10 runs (each a new query) | 10 identical outputs | PASS |
+| `allpaths` as a new query: keys at most `deps(a)` + 50 | 7,160 vs 7,439 + 50 | PASS |
+| `somepath` as a new query: keys at most `deps(a)` + 50 | 1,308 vs 7,439 + 50 | PASS |
+| `same_pkg_direct_rdeps(//pkg/util:util)` as a new query: keys at most `deps(x)` + 50 | 1,188 vs 2,573 + 50 | PASS |
+| Output of every query of phase B identical to c1's (44 runs) | identical | PASS |
+
+Build gate:
+
+| s2 vs c1 | candidate | control | limit | result |
+|---|---|---|---|---|
+| C.build.cold wall (n=3/3) | 693.34 | 653.11 | <= 719.42 | PASS |
+| C.build.cold builder CPU (n=3/3) | 308.88 | 315.77 | <= 348.35 | PASS |
+| C.build.cold frontend CPU (n=3/3) | 467.53 | 472.38 | <= 520.62 | PASS |
+| C.build.cold shards CPU (n=3/3) | 741.07 | 743.04 | <= 818.34 | PASS |
+| C.build.cold worker+runner CPU (n=3/3) | 669.26 | 633.63 | <= 697.99 | PASS |
+| C.build.cold keys (n=3/3) | 200760.00 | 200760.00 | 199756..201764 | PASS |
+| C.build.cold resolves (n=3/3) | 403546.00 | 403546.00 | 401528..405564 | PASS |
+| C.build.cold tag writes (n=3/3) | 464980.00 | 464980.00 | 462655..467305 | PASS |
+| C.build.noop wall (n=3/3) | 121.89 | 110.49 | <= 117.01 | FAIL |
+| C.build.noop builder CPU (n=3/3) | 77.08 | 74.74 | <= 79.48 | PASS |
+| C.build.noop frontend CPU (n=3/3) | 148.77 | 144.29 | <= 152.50 | PASS |
+| C.build.noop shards CPU (n=3/3) | 173.59 | 168.39 | <= 177.81 | PASS |
+| C.build.noop worker+runner CPU (n=3/3) | 0.18 | 0.07 | <= 1.07 | PASS |
+| C.build.noop keys (n=3/3) | 184617.00 | 184617.00 | 183694..185540 | PASS |
+| C.build.noop resolves (n=3/3) | 369234.00 | 369234.00 | 367388..371080 | PASS |
+| C.build.noop tag writes (n=3/3) | 0.00 | 0.00 | 0..0 | PASS |
+| C.build.edit wall (n=3/3) | 87.54 | 89.38 | <= 94.85 | PASS |
+| C.build.edit builder CPU (n=3/3) | 57.79 | 58.21 | <= 62.12 | PASS |
+| C.build.edit frontend CPU (n=3/3) | 115.39 | 117.00 | <= 123.85 | PASS |
+| C.build.edit shards CPU (n=3/3) | 136.34 | 138.09 | <= 145.99 | PASS |
+| C.build.edit worker+runner CPU (n=3/3) | 0.25 | 0.19 | <= 1.20 | PASS |
+| C.build.edit keys (n=3/3) | 184624.00 | 184624.00 | 183701..185547 | PASS |
+| C.build.edit resolves (n=3/3) | 369488.00 | 369488.00 | 367641..371335 | PASS |
+| C.build.edit tag writes (n=3/3) | 129.00 | 129.00 | 128..130 | PASS |
+
+1 failed
+
+## Step 3: loadfiles, buildfiles
+
+| target | `loadfiles` vs Bazel 9.3.3 | `buildfiles` vs Bazel 9.3.3 |
+|---|---|---|
+| `//cmd/bb_storage` | equal (201) | 248 vs 249 |
+| `//pkg/blobstore:blobstore` | equal (93) | 117 vs 118 |
+| `//pkg/util:util` | equal (93) | 117 vs 118 |
+
+- **First run: FAIL (correctness).** `buildfiles()` failed on all three
+  targets: "package `@@bazel_tools+//tools/build_defs/repo` does not
+  have a BUILD file". The `.bzl` files that bb-storage loads from that
+  directory exist in Bonanza's embedded `bazel_tools`, but the directory
+  has no BUILD file. Fixed in the step-3 commit: the BUILD files of the
+  packages of loaded `.bzl` files skip directories without one (unlike
+  Bazel, which requires the package to exist). Unit test extended.
+- **With the fix:** the only difference is
+  `@@bazel_tools+//tools/build_defs/repo:BUILD`, which Bazel's
+  `bazel_tools` has and Bonanza's embedded `bazel_tools` does not. This
+  is a difference between the two `bazel_tools`, not in the query.
+- New unit types: none (`FileTransitiveLoads` is an ordinary key).
+- Output of every query of phase B identical to s2's (44 runs): PASS.
+
+Build gate:
+
+| s3 vs s2 | candidate | control | limit | result |
+|---|---|---|---|---|
+| C.build.cold wall (n=3/3) | 647.56 | 693.34 | <= 763.67 | PASS |
+| C.build.cold builder CPU (n=3/3) | 299.78 | 308.88 | <= 340.77 | PASS |
+| C.build.cold frontend CPU (n=3/3) | 449.25 | 467.53 | <= 515.28 | PASS |
+| C.build.cold shards CPU (n=3/3) | 714.05 | 741.07 | <= 816.18 | PASS |
+| C.build.cold worker+runner CPU (n=3/3) | 609.89 | 669.26 | <= 737.19 | PASS |
+| C.build.cold keys (n=3/3) | 200760.00 | 200760.00 | 199756..201764 | PASS |
+| C.build.cold resolves (n=3/3) | 403546.00 | 403546.00 | 401528..405564 | PASS |
+| C.build.cold tag writes (n=3/3) | 464980.00 | 464980.00 | 462655..467305 | PASS |
+| C.build.noop wall (n=3/3) | 121.44 | 121.89 | <= 128.98 | PASS |
+| C.build.noop builder CPU (n=3/3) | 76.91 | 77.08 | <= 81.93 | PASS |
+| C.build.noop frontend CPU (n=3/3) | 147.75 | 148.77 | <= 157.21 | PASS |
+| C.build.noop shards CPU (n=3/3) | 176.33 | 173.59 | <= 183.27 | PASS |
+| C.build.noop worker+runner CPU (n=3/3) | 0.09 | 0.18 | <= 1.19 | PASS |
+| C.build.noop keys (n=3/3) | 184617.00 | 184617.00 | 183694..185540 | PASS |
+| C.build.noop resolves (n=3/3) | 369234.00 | 369234.00 | 367388..371080 | PASS |
+| C.build.noop tag writes (n=3/3) | 0.00 | 0.00 | 0..0 | PASS |
+| C.build.edit wall (n=3/3) | 95.77 | 87.54 | <= 92.92 | FAIL |
+| C.build.edit builder CPU (n=3/3) | 64.95 | 57.79 | <= 61.68 | FAIL |
+| C.build.edit frontend CPU (n=3/3) | 129.38 | 115.39 | <= 122.16 | FAIL |
+| C.build.edit shards CPU (n=3/3) | 152.92 | 136.34 | <= 144.16 | FAIL |
+| C.build.edit worker+runner CPU (n=3/3) | 0.37 | 0.25 | <= 1.26 | PASS |
+| C.build.edit keys (n=3/3) | 184624.00 | 184624.00 | 183701..185547 | PASS |
+| C.build.edit resolves (n=3/3) | 369488.00 | 369488.00 | 367641..371335 | PASS |
+| C.build.edit tag writes (n=3/3) | 129.00 | 129.00 | 128..130 | PASS |
+
+4 failed
+
+## Step 4: reverse index
+
+Condition for building it, Q2 as a new query: `QueryExpansion` function
+time as a share of builder CPU. On `wip` (`f08678b`, step 1's
+candidate runs of the first section) it was 22%, 26% and 21%, so step 4
+was built. **On main + #92 it is 15.7%** (0.62 s of 3.95 s, median of 3
+runs), below the 20% of the condition.
+
+| Q2 as a new query (3 runs) | c1 (step 1) | s3 | s4 (step 4) | limit | result |
+|---|---|---|---|---|---|
+| `QueryExpansion` function time s (median) | 0.62 | 0.62 | 0.008 | 0.155 | PASS |
+| `QueryReverseDependencies` function time s | — | — | 0.70 | | |
+| keys | 8,104 | 8,104 | 8,105 | 8,114 | PASS |
+| resolves | 16,208 | 16,208 | 16,210 | 16,218 | PASS |
+| wall s (median) | 6.10 | 5.91 | 6.88 | | |
+| builder CPU s (median) | 3.95 | 3.94 | 4.61 | | |
+
+The gate passes as written, but the work moves rather than shrinks: in
+a new query the index of the universe is built first (0.70 s), and the
+query is 0.8 s slower in wall time and 17% higher in builder CPU. The
+index only pays off when queries share a universe. Output of every
+query of phase B identical to s3's (44 runs): PASS.
+
+Build gate:
+
+| s4 vs s3 | candidate | control | limit | result |
+|---|---|---|---|---|
+| C.build.cold wall (n=3/3) | 667.93 | 647.56 | <= 713.32 | PASS |
+| C.build.cold builder CPU (n=3/3) | 319.67 | 299.78 | <= 330.76 | PASS |
+| C.build.cold frontend CPU (n=3/3) | 484.54 | 449.25 | <= 495.18 | PASS |
+| C.build.cold shards CPU (n=3/3) | 765.98 | 714.05 | <= 786.46 | PASS |
+| C.build.cold worker+runner CPU (n=3/3) | 649.41 | 609.89 | <= 671.88 | PASS |
+| C.build.cold keys (n=3/3) | 200760.00 | 200760.00 | 199756..201764 | PASS |
+| C.build.cold resolves (n=3/3) | 403546.00 | 403546.00 | 401528..405564 | PASS |
+| C.build.cold tag writes (n=3/3) | 464980.00 | 464980.00 | 462655..467305 | PASS |
+| C.build.noop wall (n=3/3) | 107.26 | 121.44 | <= 128.51 | PASS |
+| C.build.noop builder CPU (n=3/3) | 72.24 | 76.91 | <= 81.76 | PASS |
+| C.build.noop frontend CPU (n=3/3) | 139.84 | 147.75 | <= 156.14 | PASS |
+| C.build.noop shards CPU (n=3/3) | 163.37 | 176.33 | <= 186.15 | PASS |
+| C.build.noop worker+runner CPU (n=3/3) | 0.11 | 0.09 | <= 1.09 | PASS |
+| C.build.noop keys (n=3/3) | 184617.00 | 184617.00 | 183694..185540 | PASS |
+| C.build.noop resolves (n=3/3) | 369234.00 | 369234.00 | 367388..371080 | PASS |
+| C.build.noop tag writes (n=3/3) | 0.00 | 0.00 | 0..0 | PASS |
+| C.build.edit wall (n=3/3) | 93.09 | 95.77 | <= 101.56 | PASS |
+| C.build.edit builder CPU (n=3/3) | 62.02 | 64.95 | <= 69.20 | PASS |
+| C.build.edit frontend CPU (n=3/3) | 123.94 | 129.38 | <= 136.85 | PASS |
+| C.build.edit shards CPU (n=3/3) | 147.27 | 152.92 | <= 161.57 | PASS |
+| C.build.edit worker+runner CPU (n=3/3) | 0.20 | 0.37 | <= 1.39 | PASS |
+| C.build.edit keys (n=3/3) | 184624.00 | 184624.00 | 183701..185547 | PASS |
+| C.build.edit resolves (n=3/3) | 369488.00 | 369488.00 | 367641..371335 | PASS |
+| C.build.edit tag writes (n=3/3) | 129.00 | 129.00 | 128..130 | PASS |
+
+0 failed
+
+## Step 5: not built
+
+Step 0 found at most 18% of warm wall time after the expansion is done,
+below the 30% of the condition.
+
+## Step 6: --order_output, proto output
+
+| condition | result | |
+|---|---|---|
+| `--order_output=full` of Q1 equal over 10 runs (each a new query) | 10 identical outputs, same 5,055 labels as `--output=label` | PASS |
+| Equal to Bazel 9.3.3 `--order_output=full`, Q1 with `--noimplicit_deps` | 4,700 lines equal in order, after removing `@@bazel_tools+//command_line_option:enable_runfiles` (Bonanza only, see below) | PASS |
+| Equal to Bazel 9.3.3 `--order_output=full`, Q1 with implicit deps | the label sets differ (7 only in Bonanza, 14 only in Bazel), so the orders differ | FAIL, not caused by step 6 |
+| Equal to Bazel 9.3.3, cycle graph: `deps(//qmcycle:a)`, `deps(//qmcycle/...)` | equal in order (7 and 8 lines) | PASS |
+| `somepath` in path order by default, = Bazel | equal in order (bb-storage and cycle graph) | PASS |
+| `streamed_proto` parses with Bazel 9.3.3's `build.proto` | 5,055 targets, all initialized, names = `--output=label` | PASS |
+| `proto` parses with Bazel 9.3.3's `build.proto` | same | PASS |
+| Output of every query of phase B identical to s4's (44 runs) | identical | PASS |
+
+- Labels were compared after making them canonical on both sides
+  (Bazel with `--consistent_labels`): Bonanza names repos of module
+  extensions with a hash of the extension (`gazelle++uqlklj+go_deps+x`,
+  Bazel `gazelle++go_deps+x`), repos of `use_repo_rule()`
+  `<module>+++<name>` (Bazel `<module>++http_archive+<name>`), and
+  `bazel_tools` and `platforms` with a trailing `+`.
+- The implicit-deps difference predates step 6: Bonanza's implicit
+  dependencies include `//command_line_option:` flags, `fragments` and
+  `host_xcodes` targets; Bazel's include toolchain types. Step 1's output
+  of Q1 is the same as before step 1.
+- Bazel needed `--override_module=cel-spec=/root/deps/cel-spec`
+  (v0.25.3 for v0.25.1): its archive is not in the distdir and the
+  network refuses it. No `cel-spec` target is in Q1.
+
+Build gate:
+
+| s6 vs s4 | candidate | control | limit | result |
+|---|---|---|---|---|
+| C.build.cold wall (n=3/3) | 680.47 | 667.93 | <= 735.72 | PASS |
+| C.build.cold builder CPU (n=3/3) | 327.63 | 319.67 | <= 352.64 | PASS |
+| C.build.cold frontend CPU (n=3/3) | 493.12 | 484.54 | <= 533.99 | PASS |
+| C.build.cold shards CPU (n=3/3) | 781.81 | 765.98 | <= 843.58 | PASS |
+| C.build.cold worker+runner CPU (n=3/3) | 663.15 | 649.41 | <= 715.35 | PASS |
+| C.build.cold keys (n=3/3) | 200760.00 | 200760.00 | 199756..201764 | PASS |
+| C.build.cold resolves (n=3/3) | 403546.00 | 403546.00 | 401528..405564 | PASS |
+| C.build.cold tag writes (n=3/3) | 464980.00 | 464980.00 | 462655..467305 | PASS |
+| C.build.noop wall (n=3/3) | 116.44 | 107.26 | <= 113.62 | FAIL |
+| C.build.noop builder CPU (n=3/3) | 77.06 | 72.24 | <= 76.85 | FAIL |
+| C.build.noop frontend CPU (n=3/3) | 147.78 | 139.84 | <= 147.83 | PASS |
+| C.build.noop shards CPU (n=3/3) | 174.39 | 163.37 | <= 172.54 | FAIL |
+| C.build.noop worker+runner CPU (n=3/3) | 0.07 | 0.11 | <= 1.12 | PASS |
+| C.build.noop keys (n=3/3) | 184617.00 | 184617.00 | 183694..185540 | PASS |
+| C.build.noop resolves (n=3/3) | 369234.00 | 369234.00 | 367388..371080 | PASS |
+| C.build.noop tag writes (n=3/3) | 0.00 | 0.00 | 0..0 | PASS |
+| C.build.edit wall (n=3/3) | 100.69 | 93.09 | <= 98.74 | FAIL |
+| C.build.edit builder CPU (n=3/3) | 67.98 | 62.02 | <= 66.12 | FAIL |
+| C.build.edit frontend CPU (n=3/3) | 135.53 | 123.94 | <= 131.14 | FAIL |
+| C.build.edit shards CPU (n=3/3) | 162.23 | 147.27 | <= 155.63 | FAIL |
+| C.build.edit worker+runner CPU (n=3/3) | 0.22 | 0.20 | <= 1.21 | PASS |
+| C.build.edit keys (n=3/3) | 184624.00 | 184624.00 | 183701..185547 | PASS |
+| C.build.edit resolves (n=3/3) | 369488.00 | 369488.00 | 367641..371335 | PASS |
+| C.build.edit tag writes (n=3/3) | 129.00 | 129.00 | 128..130 | PASS |
+
+7 failed
+
+## Diagnosis of the failed build-gate rows
+
+Steps 2 to 6 change no key that a build evaluates: keys, resolves and tag
+writes of every build are identical from c1 to s6 (184,617 keys for a
+no-op build). The rows that fail are wall and CPU of the no-op and edit
+builds, and the spread within one tree is larger than the differences
+between trees:
+
+| tree | no-op wall s (runs 1, 2, 3) | edit wall s (runs 1, 2, 3) |
+|---|---|---|
+| c0 | 117.7, 106.8, 106.9 | 86.7, 88.4, 83.8 |
+| c1 | 119.4, 110.5, 108.4 | 102.7, 89.4, 86.4 |
+| s2 | 146.9, 121.9, 117.3 | 100.5, 87.5, 85.5 |
+| s3 | 119.8, 121.4, 145.9 | 86.7, 95.8, 123.4 |
+| s4 | 130.8, 106.8, 107.3 | 110.3, 84.6, 93.1 |
+| s6 | 108.7, 116.4, 117.1 | 86.1, 101.2, 100.7 |
+
+s4 contains all of s3's code and passes against it, and s3 fails
+against s2. With three runs, the `x 1.05 + 1` limit is below this
+machine's noise for builds of 85 to 150 s. Recorded as FAIL, diagnosed as
+noise; not a reason to change the threshold.
