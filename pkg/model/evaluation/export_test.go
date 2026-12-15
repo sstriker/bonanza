@@ -1,6 +1,7 @@
 package evaluation
 
 import (
+	"context"
 	"crypto/sha256"
 
 	model_core "bonanza.build/pkg/model/core"
@@ -58,4 +59,48 @@ func SetCoverDeepEntriesOfUnitsForTesting(cover bool) bool {
 	previous := coverDeepEntriesOfUnits
 	coverDeepEntriesOfUnits = cover
 	return previous
+}
+
+// InitialLookupTagKeyHashForTesting returns the key hash of the tag
+// under which the initial lookup result of a key is stored.
+func InitialLookupTagKeyHashForTesting(rc *RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], keyReference object.LocalReference) ([sha256.Size]byte, bool) {
+	rc.lock.RLock()
+	ks, ok := rc.keys[keyReference]
+	rc.lock.RUnlock()
+	if !ok {
+		return [sha256.Size]byte{}, false
+	}
+	tagKeyHash, err := rc.getCacheLookupTagKeyHash(ks, nil)
+	if err != nil {
+		panic(err)
+	}
+	return tagKeyHash.Value, true
+}
+
+// ValueReferencesForTesting returns the references of the values of
+// all keys that have been evaluated successfully and are not
+// overridden, keyed by the reference of the key.
+func ValueReferencesForTesting(ctx context.Context, rc *RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) (map[object.LocalReference]object.LocalReference, error) {
+	rc.lock.RLock()
+	valueStates := map[object.LocalReference]valueState[object.LocalReference, model_core.ReferenceMetadata]{}
+	for keyReference, ks := range rc.keys {
+		if vs := ks.valueState; vs.isEvaluated() && !vs.isOverridden() && vs.getError() == nil {
+			valueStates[keyReference] = vs
+		}
+	}
+	rc.lock.RUnlock()
+
+	references := make(map[object.LocalReference]object.LocalReference, len(valueStates))
+	for keyReference, vs := range valueStates {
+		value, err := vs.getValue(ctx, rc)
+		if err != nil {
+			return nil, err
+		}
+		reference, err := object.NewLocalReferenceFromData(rc.referenceFormat, value.OutgoingReferences, value.Message)
+		if err != nil {
+			return nil, err
+		}
+		references[keyReference] = reference
+	}
+	return references, nil
 }

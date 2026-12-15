@@ -117,6 +117,9 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	maximumHoistedDependenciesCount        int
 	// PROTOTYPE: the global frontier set, if any (frontier.go).
 	frontier *Frontier
+	// Key types that are never stored in the evaluation cache
+	// (never_cached.go).
+	neverCached *NeverCachedKeyTypes
 
 	// The mode in which tags containing the graphlets and values of
 	// keys are written to the cache.
@@ -736,12 +739,21 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextUploadableKey(ctx
 	}
 	rc.lock.Unlock()
 
-	newValueState, err := valueState.upload(uploadContext, rc, ks)
-	if err == nil {
-		// PROTOTYPE: store deep entries of the key. Their tags
-		// lead to the graphlet of the key, so they are held
-		// with its other tags of the graphlet phase.
-		err = rc.uploadDeepEntries(uploadContext, ks, newValueState)
+	// Keys that are never cached are not uploaded. Their values are
+	// retained in memory, so that parents can consume them and nest
+	// them into their graphlets.
+	newValueState, err := valueState, error(nil)
+	if ks.isNeverCached() {
+		evaluationNeverCachedKeysTotal.Inc()
+	} else {
+		newValueState, err = valueState.upload(uploadContext, rc, ks)
+		if err == nil {
+			// PROTOTYPE: store deep entries of the key. Their
+			// tags lead to the graphlet of the key, so they
+			// are held with its other tags of the graphlet
+			// phase.
+			err = rc.uploadDeepEntries(uploadContext, ks, newValueState)
+		}
 	}
 
 	rc.lock.Lock()
@@ -871,7 +883,10 @@ func (rc *RecursiveComputer[TReference, TMetadata]) evaluatedKeyState(ks *KeySta
 	// derived from values that lose a race against values written
 	// by other builds. Register the key as a consumer of each of
 	// them, so that they count down the key once they settle.
-	valueIsStored := isValueStoredOnEvaluation(ks.valueState)
+	// Keys that are never cached don't write any tags. Like
+	// failures, they are settled once the keys whose values they
+	// consumed are settled.
+	valueIsStored := ks.isNeverCached() || isValueStoredOnEvaluation(ks.valueState)
 	generation := ks.generation.Load()
 	var us *keyUnsettledState[TReference, TMetadata]
 	if !valueIsStored {
@@ -1190,7 +1205,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) invalidateKeyStateLocked(ks 
 	// context that was used to write them refers to the previous
 	// generation of the key.
 	ks.unsettled.Store(nil)
-	ks.valueState = initialValueState[TReference, TMetadata]{}
+	ks.valueState = newInitialValueState(ks)
 	ks.object.Store(nil)
 	// PROTOTYPE: deep entries that were recorded belong to the
 	// invalidated generation. Wake up walks of parents, which
@@ -1502,10 +1517,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 			frontierKeyState: frontierKeyState[TReference, TMetadata]{
 				tier: rc.frontier.getTier(keyTypeName),
 			},
-			valueState:       initialValueState[TReference, TMetadata]{},
-			evaluationQueue:  rc.evaluationQueuePicker.PickQueue(keyTypeName, false),
-			cacheLookupQueue: rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
+			neverCachedPlacement: rc.neverCached.getPlacement(keyTypeName),
+			evaluationQueue:      rc.evaluationQueuePicker.PickQueue(keyTypeName, false),
+			cacheLookupQueue:     rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
 		}
+		ks.valueState = newInitialValueState(ks)
 		rc.keys[keyReference] = ks
 		countKeyCreated(keyTypeName)
 		rc.enqueueForEvaluation(ks)
@@ -2800,11 +2816,12 @@ func computeSettledDependencies[TReference object.BasicReference, TMetadata mode
 		case c < 0:
 			settledVariableDependencies[ksDep] = struct{}{}
 		case c > 0:
-			if ksDep.valueState.isOverridden() || ksDep.isNeverNested() {
+			if ksDep.valueState.isOverridden() || ksDep.isAlwaysHoisted() {
 				// PROTOTYPE: keys that are part of the
-				// frontier are treated like overridden
-				// keys. They are never replaced by
-				// their settled dependencies.
+				// frontier, or that are never cached and
+				// placed hoisted, are treated like
+				// overridden keys. They are never
+				// replaced by their settled dependencies.
 				return nil
 			}
 			settledDependencies := ksDep.valueState.getSettledDependencies()
@@ -2932,12 +2949,19 @@ func (g *variableDependenciesGatherer[TReference, TMetadata]) hoistDependency(ks
 		g.dependencyInvalidated = true
 		return
 	}
-	if !ksDep.valueState.isOverridden() &&
-		!ksDep.isNeverNested() &&
-		ksDep.valueState.getDependenciesHashRecordReference().CompareByHeight(g.dependenciesHashRecordReference) > 0 &&
-		ksDep.valueState.getSettledDependencies() != nil {
+	if ksDep.isAlwaysNested() ||
+		(!ksDep.valueState.isOverridden() &&
+			!ksDep.isAlwaysHoisted() &&
+			ksDep.valueState.getDependenciesHashRecordReference().CompareByHeight(g.dependenciesHashRecordReference) > 0 &&
+			ksDep.valueState.getSettledDependencies() != nil) {
 		heap.Push(&g.nestableVariableDependencies, ksDep)
 	}
+}
+
+// isHoisted returns whether a dependency is currently hoisted.
+func (g *variableDependenciesGatherer[TReference, TMetadata]) isHoisted(ksDep *KeyState[TReference, TMetadata]) bool {
+	_, ok := g.hoistedVariableDependencies[ksDep]
+	return ok
 }
 
 // nestDependency nests a hoisted dependency, replacing it by its
@@ -2958,7 +2982,15 @@ func (g *variableDependenciesGatherer[TReference, TMetadata]) nestDependency(ksD
 				// not occur. Check it nonetheless, so
 				// that the frontier does not depend on
 				// the settling rules.
-				if ksHoisted.valueState.isEvaluated() && compareKeyStatesByHeight(ksHoisted, ksDep) > 0 && !ksHoisted.isNeverNested() {
+				//
+				// Keys that are never cached and placed
+				// nested are always nested, even if they
+				// cannot be settled. Their dependencies
+				// are then walked in turn, but keys that
+				// are overridden are never nested.
+				if ksHoisted.valueState.isEvaluated() &&
+					!ksHoisted.valueState.isOverridden() &&
+					(ksHoisted.isAlwaysNested() || (compareKeyStatesByHeight(ksHoisted, ksDep) > 0 && !ksHoisted.isAlwaysHoisted())) {
 					g.nestedVariableDependencies[ksHoisted] = struct{}{}
 					pendingVariableDependencies = append(pendingVariableDependencies, ksHoisted)
 				} else {
@@ -2981,6 +3013,17 @@ func (g *variableDependenciesGatherer[TReference, TMetadata]) gatherDependencies
 	}
 	for g.nestableVariableDependencies.Len() > 0 {
 		ksDep := heap.Pop(&g.nestableVariableDependencies).(*KeyState[TReference, TMetadata])
+		if ksDep.isAlwaysNested() {
+			// Keys that are never cached have no cache
+			// entries of their own. Nest them regardless of
+			// the number of hoisted dependencies, so that
+			// lookups of the graphlet never need their
+			// values.
+			if g.isHoisted(ksDep) {
+				g.nestDependency(ksDep)
+			}
+			continue
+		}
 
 		// Determine how many hoisted dependencies the graphlet
 		// would have if the dependency were nested. This may be
@@ -3141,6 +3184,9 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	keyMessageFetcher messageFetcher[TReference, TMetadata]
 	// PROTOTYPE: properties of the key that pertain to the frontier.
 	frontierKeyState[TReference, TMetadata]
+	// How the key is placed in the graphlets of its parents if its
+	// type is never cached, or NeverCachedDisabled if it is cached.
+	neverCachedPlacement NeverCachedPlacement
 
 	// Pointers to siblings in the keyStateList, and the list
 	// itself.
@@ -3814,6 +3860,16 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) getSet
 
 type initialValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	unevaluatedValueState[TReference, TMetadata]
+}
+
+// newInitialValueState returns the value state of a key that has not
+// been evaluated yet. Keys that are never cached are computed without
+// performing any cache lookups.
+func newInitialValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ks *KeyState[TReference, TMetadata]) valueState[TReference, TMetadata] {
+	if ks.isNeverCached() {
+		return &computingValueState[TReference, TMetadata]{}
+	}
+	return initialValueState[TReference, TMetadata]{}
 }
 
 func (initialValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {

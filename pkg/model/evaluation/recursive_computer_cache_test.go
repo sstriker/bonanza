@@ -449,6 +449,8 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 		n = uint32(k.Value)
 	case *wrapperspb.DoubleValue:
 		n = uint32(k.Value)
+	case *wrapperspb.BytesValue:
+		n = binary.BigEndian.Uint32(k.Value)
 	default:
 		panic("unexpected key type")
 	}
@@ -523,6 +525,9 @@ type cacheTestHarness struct {
 	started func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
 	// The frontier to use during the next build, if any.
 	frontier *model_evaluation.Frontier
+	// The key types that are never cached during the next build, if
+	// any.
+	neverCached *model_evaluation.NeverCachedKeyTypes
 	// If set, called by build() after evaluation completes and
 	// before results are uploaded.
 	inspect func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
@@ -635,6 +640,8 @@ const (
 	cacheTestTopKeyBase = 3 << 24
 	// google.protobuf.DoubleValue.
 	cacheTestSourceKeyBase = 4 << 24
+	// google.protobuf.BytesValue.
+	cacheTestNeverCachedKeyBase = 5 << 24
 )
 
 // cacheTestFrontier is a frontier consisting of a single tier.
@@ -645,6 +652,8 @@ var cacheTestFrontier = model_evaluation.NewFrontier([]model_evaluation.Frontier
 
 func cacheTestKeyMessage(n uint32) proto.Message {
 	switch {
+	case n >= cacheTestNeverCachedKeyBase:
+		return &wrapperspb.BytesValue{Value: binary.BigEndian.AppendUint32(nil, n)}
 	case n >= cacheTestSourceKeyBase:
 		return &wrapperspb.DoubleValue{Value: float64(n)}
 	case n >= cacheTestTopKeyBase:
@@ -774,6 +783,7 @@ func (h *cacheTestHarness) newRecursiveComputer(
 		/* keepGoing = */ false,
 	)
 	recursiveComputer.SetFrontier(h.frontier)
+	recursiveComputer.SetNeverCachedKeyTypes(h.neverCached)
 	if h.depthFirstAdmission != nil {
 		recursiveComputer.SetDepthFirstAdmission(*h.depthFirstAdmission)
 	}

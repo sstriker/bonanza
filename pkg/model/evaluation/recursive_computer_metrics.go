@@ -45,6 +45,15 @@ var (
 		[]string{"direction", "key_type"},
 	)
 
+	evaluationNeverCachedKeysTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "evaluation",
+			Name:      "never_cached_keys_total",
+			Help:      "Number of evaluated keys whose types are never cached, for which no cache entries were written.",
+		},
+	)
+
 	evaluationRestartedKeysTotal = prometheus.NewCounter(
 		prometheus.CounterOpts{
 			Namespace: "bonanza",
@@ -73,6 +82,7 @@ func registerRecursiveComputerPrometheusMetrics() {
 		prometheus.MustRegister(evaluationAdoptionsTotal)
 		prometheus.MustRegister(evaluationFlakesTotal)
 		prometheus.MustRegister(evaluationRestartedKeysTotal)
+		prometheus.MustRegister(evaluationNeverCachedKeysTotal)
 		prometheus.MustRegister(evaluationRestartAbortsTotal)
 	})
 }
