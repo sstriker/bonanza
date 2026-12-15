@@ -209,6 +209,12 @@ message Progress {
   // The number of keys for which evaluation and uploading has
   // completed.
   uint64 completed_keys_count = 7;
+
+  // The number of times keys were evaluated again, because another
+  // build stored a different value in the cache for a key whose value
+  // they consumed. Such keys are evaluated again using the value that
+  // was stored by the other build.
+  uint64 restarted_keys_count = 8;
 }
 
 message Result {

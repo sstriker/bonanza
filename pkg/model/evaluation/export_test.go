@@ -95,3 +95,9 @@ func InitialLookupTagKeyHashForTesting[TReference object.BasicReference, TMetada
 	}
 	return tagKeyHash.Value, nil
 }
+
+// SetCheckInvariantsForTesting enables checks of the invariants of
+// publication order and settlement, causing violations to panic.
+func SetCheckInvariantsForTesting(enabled bool) {
+	checkInvariants = enabled
+}

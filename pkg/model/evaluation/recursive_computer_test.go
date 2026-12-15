@@ -15,6 +15,7 @@ import (
 	model_core "bonanza.build/pkg/model/core"
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_evaluation "bonanza.build/pkg/model/evaluation"
+	model_tag "bonanza.build/pkg/model/tag"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	messagetype_pb "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
@@ -133,6 +134,9 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* frontier = */ nil,
 			/* neverCached = */ nil,
+			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
+			/* impureKeyTypes = */ nil,
+			/* maximumRestartedKeysRatio = */ 1,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -255,6 +259,9 @@ func TestRecursiveComputer(t *testing.T) {
 					/* maximumHoistedDependenciesCount = */ math.MaxInt,
 					/* frontier = */ nil,
 					/* neverCached = */ nil,
+					/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
+					/* impureKeyTypes = */ nil,
+					/* maximumRestartedKeysRatio = */ 1,
 				)
 
 				keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -351,6 +358,9 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* frontier = */ nil,
 			/* neverCached = */ nil,
+			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
+			/* impureKeyTypes = */ nil,
+			/* maximumRestartedKeysRatio = */ 1,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -423,6 +433,9 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* frontier = */ nil,
 			/* neverCached = */ nil,
+			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
+			/* impureKeyTypes = */ nil,
+			/* maximumRestartedKeysRatio = */ 1,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -501,6 +514,9 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* frontier = */ nil,
 			/* neverCached = */ nil,
+			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
+			/* impureKeyTypes = */ nil,
+			/* maximumRestartedKeysRatio = */ 1,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -580,6 +596,9 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* frontier = */ nil,
 			/* neverCached = */ nil,
+			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
+			/* impureKeyTypes = */ nil,
+			/* maximumRestartedKeysRatio = */ 1,
 		)
 
 		keyState2, err := recursiveComputer.GetOrCreateKeyState(
@@ -709,6 +728,9 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* frontier = */ nil,
 			/* neverCached = */ nil,
+			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
+			/* impureKeyTypes = */ nil,
+			/* maximumRestartedKeysRatio = */ 1,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -791,6 +813,9 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* frontier = */ nil,
 			/* neverCached = */ nil,
+			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
+			/* impureKeyTypes = */ nil,
+			/* maximumRestartedKeysRatio = */ 1,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -886,6 +911,9 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* frontier = */ nil,
 			/* neverCached = */ nil,
+			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
+			/* impureKeyTypes = */ nil,
+			/* maximumRestartedKeysRatio = */ 1,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -983,6 +1011,9 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* frontier = */ nil,
 			/* neverCached = */ nil,
+			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
+			/* impureKeyTypes = */ nil,
+			/* maximumRestartedKeysRatio = */ 1,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -1076,6 +1107,9 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* frontier = */ nil,
 			/* neverCached = */ nil,
+			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
+			/* impureKeyTypes = */ nil,
+			/* maximumRestartedKeysRatio = */ 1,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(18))
@@ -1175,6 +1209,9 @@ func TestRecursiveComputerObject(t *testing.T) {
 			/* maximumHoistedDependenciesCount = */ math.MaxInt,
 			/* frontier = */ nil,
 			/* neverCached = */ nil,
+			/* cacheResultTagMode = */ model_tag.ResultTagModeMutable,
+			/* impureKeyTypes = */ nil,
+			/* maximumRestartedKeysRatio = */ 1,
 		), queues
 	}
 	computeValue := func(onObject func(any)) func(context.Context, model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {

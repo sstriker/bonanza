@@ -19,6 +19,7 @@ import (
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_evaluation "bonanza.build/pkg/model/evaluation"
 	model_parser "bonanza.build/pkg/model/parser"
+	model_tag "bonanza.build/pkg/model/tag"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
@@ -39,6 +40,10 @@ import (
 // cacheTestStorage is a simple in-memory implementation of an object
 // store and tag store. It is used to test that results uploaded into
 // the cache by one build can be used by subsequent builds.
+//
+// Tags written through UpdateResultTag() follow the order of
+// bonanza.storage.tag.Value.epoch, assuming all values are live: values
+// written as results only replace tags that have no value.
 type cacheTestStorage struct {
 	lock    sync.Mutex
 	objects map[object.LocalReference]*object.Contents
@@ -58,6 +63,112 @@ type cacheTestStorage struct {
 	// the keyed encoder, indexed by the SHA-256 hash of their
 	// encoded payload (see recordingKeyedEncoder).
 	keyedDecodingParameters map[[sha256.Size]byte][]byte
+	resultTags              map[[sha256.Size]byte]bool
+
+	// If set, called when a result tag is written. The outcome is
+	// only reported once answer is called, allowing tests to delay
+	// it. Tests may also call done directly to report a different
+	// outcome. If unset, the outcome is reported immediately.
+	interceptResultTag func(keyHash [sha256.Size]byte, reference object.LocalReference, answer func(), done func(model_tag.ResultTagOutcome[object.LocalReference]))
+}
+
+// hideTags removes all tags from storage, returning them. Objects are
+// retained. This can be used to let a build miss on entries written by
+// a previous build, while they can still be restored afterwards.
+func (s *cacheTestStorage) hideTags() map[[sha256.Size]byte]object.LocalReference {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	tags := s.tags
+	s.tags = map[[sha256.Size]byte]object.LocalReference{}
+	s.resultTags = map[[sha256.Size]byte]bool{}
+	return tags
+}
+
+// restoreTags writes tags that were previously hidden, as if they were
+// written by another build. Tags written as results are not
+// overwritten, as the restored tags are assumed to have been written
+// first.
+func (s *cacheTestStorage) restoreTags(tags map[[sha256.Size]byte]object.LocalReference) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	for keyHash, reference := range tags {
+		s.tags[keyHash] = reference
+		s.resultTags[keyHash] = true
+	}
+}
+
+// restoreTag writes a single tag that was previously hidden, as if it
+// was written by another build, unless the tag already has a value.
+func (s *cacheTestStorage) restoreTag(keyHash [sha256.Size]byte, reference object.LocalReference) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if _, ok := s.tags[keyHash]; !ok {
+		s.tags[keyHash] = reference
+		s.resultTags[keyHash] = true
+	}
+}
+
+// tagsReachObjectContaining returns whether any of the tags in storage
+// refers to an object, directly or indirectly, whose contents contain
+// a given byte sequence.
+// objectReachesObjectContaining returns whether an object, or any of
+// the objects it references, contains a given byte sequence.
+func (s *cacheTestStorage) objectReachesObjectContaining(reference object.LocalReference, needle []byte) bool {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	return s.objectReachesObjectContainingLocked(reference, needle, map[object.LocalReference]bool{})
+}
+
+func (s *cacheTestStorage) objectReachesObjectContainingLocked(reference object.LocalReference, needle []byte, seen map[object.LocalReference]bool) bool {
+	if seen[reference] {
+		return false
+	}
+	seen[reference] = true
+	contents, ok := s.objects[reference]
+	if !ok {
+		return false
+	}
+	if bytes.Contains(contents.GetPayload(), needle) {
+		return true
+	}
+	for i := range contents.GetDegree() {
+		if s.objectReachesObjectContainingLocked(contents.GetOutgoingReference(i), needle, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *cacheTestStorage) tagsReachObjectContaining(needle []byte) bool {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	seen := map[object.LocalReference]bool{}
+	var visit func(reference object.LocalReference) bool
+	visit = func(reference object.LocalReference) bool {
+		if seen[reference] {
+			return false
+		}
+		seen[reference] = true
+		contents, ok := s.objects[reference]
+		if !ok {
+			return false
+		}
+		if bytes.Contains(contents.GetPayload(), needle) {
+			return true
+		}
+		for i := range contents.GetDegree() {
+			if visit(contents.GetOutgoingReference(i)) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, reference := range s.tags {
+		if visit(reference) {
+			return true
+		}
+	}
+	return false
 }
 
 func newCacheTestStorage() *cacheTestStorage {
@@ -66,6 +177,7 @@ func newCacheTestStorage() *cacheTestStorage {
 		tags:                    map[[sha256.Size]byte]object.LocalReference{},
 		resolvedTags:            map[[sha256.Size]byte]struct{}{},
 		keyedDecodingParameters: map[[sha256.Size]byte][]byte{},
+		resultTags:              map[[sha256.Size]byte]bool{},
 	}
 }
 
@@ -114,6 +226,7 @@ func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]
 func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) error {
 	s.lock.Lock()
 	s.tags[keyHash] = reference
+	delete(s.resultTags, keyHash)
 	s.writes = append(s.writes, keyHash)
 	s.lock.Unlock()
 	return nil
@@ -124,6 +237,43 @@ func (s *cacheTestStorage) getWrites() [][sha256.Size]byte {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 	return slices.Clone(s.writes)
+}
+
+func (s *cacheTestStorage) UpdateResultTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference, mode model_tag.ResultTagMode, receiver model_tag.ResultTagOutcomeReceiver[object.LocalReference]) error {
+	done := receiver.ReceiveResultTagOutcome
+	answer := func() {
+		if err := ctx.Err(); err != nil {
+			done(model_tag.ResultTagOutcome[object.LocalReference]{Err: err})
+			return
+		}
+		s.lock.Lock()
+		existing, ok := s.tags[keyHash]
+		if !ok || mode != model_tag.ResultTagModeResult {
+			s.tags[keyHash] = reference
+			if mode == model_tag.ResultTagModeResult {
+				s.resultTags[keyHash] = true
+			} else {
+				delete(s.resultTags, keyHash)
+			}
+			existing = reference
+		}
+		s.lock.Unlock()
+		done(model_tag.ResultTagOutcome[object.LocalReference]{
+			Kept:     existing,
+			Complete: true,
+			Reported: true,
+		})
+	}
+	s.lock.Lock()
+	intercept := s.interceptResultTag
+	s.writes = append(s.writes, keyHash)
+	s.lock.Unlock()
+	if intercept == nil {
+		answer()
+	} else {
+		intercept(keyHash, reference, answer, done)
+	}
+	return nil
 }
 
 // cacheTestClock is a clock whose time can be adjusted by tests.
@@ -231,6 +381,22 @@ type cacheTestHarness struct {
 	cacheKeyedEncoder         model_encoding.KeyedBinaryEncoder
 	builds                    int
 
+	// The mode in which builds write graphlets and values of keys
+	// into the cache.
+	resultTagMode model_tag.ResultTagMode
+	// Key types whose keys belong to functions that are not pure.
+	impureKeyTypes []string
+	// The maximum number of keys that may be invalidated during a
+	// build, as a ratio of the number of keys created.
+	maximumRestartedKeysRatio float64
+	// If set, runBuild() reports which evaluations are returned at
+	// the top level for the root key.
+	collectTopLevelKeys bool
+	// If set, runBuild() calls this function once the probe key
+	// of the build has been created, so that tests can wait for
+	// keys to be evaluated.
+	buildStarted func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], probeKeyState *model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata])
+
 	// Queues to use for the next build. If unset, build() creates
 	// its own.
 	queues model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata]
@@ -262,25 +428,49 @@ type cacheTestHarness struct {
 const cacheTestIndirectionMaximumAge = time.Hour
 
 func newCacheTestHarness(t *testing.T) *cacheTestHarness {
-	return newCacheTestHarnessWithStorage(newCacheTestStorage())
+	return newCacheTestHarnessWithStorageAndEncoders(
+		newCacheTestStorage(),
+		util.Must(model_encoding.NewEncryptingDeterministicBinaryEncoder(
+			bytes.Repeat([]byte{0x42}, 32),
+			nil,
+		)),
+		util.Must(model_encoding.NewEncryptingKeyedBinaryEncoder(
+			bytes.Repeat([]byte{0x43}, 32),
+			nil,
+		)),
+	)
 }
 
 // newCacheTestHarnessWithStorage creates a harness that uses existing
 // storage, so that builds of multiple harnesses can share a cache.
 func newCacheTestHarnessWithStorage(storage *cacheTestStorage) *cacheTestHarness {
-	cacheDeterministicEncoder := util.Must(model_encoding.NewEncryptingDeterministicBinaryEncoder(
-		bytes.Repeat([]byte{0x42}, 32),
-		nil,
-	))
-	var cacheKeyedEncoder model_encoding.KeyedBinaryEncoder = recordingKeyedEncoder{
-		KeyedBinaryEncoder: util.Must(model_encoding.NewEncryptingKeyedBinaryEncoder(
+	return newCacheTestHarnessWithStorageAndEncoders(
+		storage,
+		util.Must(model_encoding.NewEncryptingDeterministicBinaryEncoder(
+			bytes.Repeat([]byte{0x42}, 32),
+			nil,
+		)),
+		util.Must(model_encoding.NewEncryptingKeyedBinaryEncoder(
 			bytes.Repeat([]byte{0x43}, 32),
 			nil,
 		)),
-		storage: storage,
+	)
+}
+
+// newCacheTestHarnessWithEncoders creates a harness that uses the
+// provided encoders for cache entries.
+func newCacheTestHarnessWithEncoders(cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder, cacheKeyedEncoder model_encoding.KeyedBinaryEncoder) *cacheTestHarness {
+	return newCacheTestHarnessWithStorageAndEncoders(newCacheTestStorage(), cacheDeterministicEncoder, cacheKeyedEncoder)
+}
+
+func newCacheTestHarnessWithStorageAndEncoders(storage *cacheTestStorage, cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder, keyedEncoder model_encoding.KeyedBinaryEncoder) *cacheTestHarness {
+	var cacheKeyedEncoder model_encoding.KeyedBinaryEncoder = recordingKeyedEncoder{
+		KeyedBinaryEncoder: keyedEncoder,
+		storage:            storage,
 	}
 	return &cacheTestHarness{
 		maximumHoistedDependenciesCount: math.MaxInt,
+		maximumRestartedKeysRatio:       1,
 
 		storage: storage,
 		clock: &cacheTestClock{
@@ -420,6 +610,9 @@ func (h *cacheTestHarness) build(
 		h.maximumHoistedDependenciesCount,
 		h.frontier,
 		h.neverCached,
+		h.resultTagMode,
+		h.impureKeyTypes,
+		h.maximumRestartedKeysRatio,
 	)
 
 	for key, value := range overrides {
@@ -1309,6 +1502,9 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		/* maximumHoistedDependenciesCount = */ math.MaxInt,
 		/* frontier = */ nil,
 		/* neverCached = */ nil,
+		h.resultTagMode,
+		h.impureKeyTypes,
+		h.maximumRestartedKeysRatio,
 	)
 	for key := uint32(1); key <= overriddenKeys; key++ {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(key)))

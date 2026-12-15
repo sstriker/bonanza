@@ -10,9 +10,12 @@ import (
 
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/buffered"
+	model_tag "bonanza.build/pkg/model/tag"
 	dag_pb "bonanza.build/pkg/proto/storage/dag"
 	object_pb "bonanza.build/pkg/proto/storage/object"
+	tag_pb "bonanza.build/pkg/proto/storage/tag"
 	"bonanza.build/pkg/storage/object"
+	"bonanza.build/pkg/storage/tag"
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/eviction"
@@ -638,4 +641,221 @@ func TestObjectPool(t *testing.T) {
 			LocalReference: leaf1.LocalReference,
 		})))
 	})
+
+	t.Run("UpdateResultTag", func(t *testing.T) {
+		// Result tags should be written with epoch zero. The
+		// value that storage kept should be reported. If it is
+		// the value that was written, its signature should not
+		// be validated.
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 10, nil)
+		privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		tagUpdater := buffered.NewTagBoundUpdater(h.pool, privateKey, clock.SystemClock)
+
+		outcomes := make(outcomeReceiver, 10)
+		var keyHash [32]byte
+		require.NoError(t, tagUpdater.UpdateResultTag(context.Background(), keyHash, buffered.Reference{
+			LocalReference: leaf1.LocalReference,
+		}, model_tag.ResultTagModeResult, outcomeReceiver(outcomes)))
+		rootTag := h.expectRequest().GetInitiateDag().GetRootTag()
+		require.True(t, rootTag.HasEpoch())
+		require.Equal(t, int64(0), rootTag.GetEpoch().GetSeconds())
+
+		h.finalizeObject(0, 0, nil)
+		h.respond(dag_pb.UploadDagsResponse_builder{
+			FinalizeTag: dag_pb.UploadDagsResponse_FinalizeTag_builder{
+				RootReferenceIndex: 0,
+				SignedValue: tag_pb.SignedValue_builder{
+					Value: tag_pb.Value_builder{
+						Reference: leaf1.LocalReference.GetRawReference(),
+						Timestamp: rootTag.GetTimestamp(),
+						Epoch:     rootTag.GetEpoch(),
+					}.Build(),
+					// Bogus signature, which should not be
+					// validated.
+					Signature: make([]byte, ed25519.SignatureSize),
+				}.Build(),
+				SignedValueComplete: true,
+			}.Build(),
+		}.Build())
+		outcome := <-outcomes
+		require.NoError(t, outcome.Err)
+		require.True(t, outcome.Reported)
+		require.True(t, outcome.Complete)
+		require.Equal(t, leaf1.LocalReference, outcome.Kept.LocalReference)
+		require.NoError(t, h.pool.FlushTags(context.Background()))
+		select {
+		case outcome := <-outcomes:
+			t.Fatalf("Callback was invoked twice: %v", outcome)
+		default:
+		}
+		h.close()
+	})
+
+	t.Run("UpdateResultTagKeptOther", func(t *testing.T) {
+		// If storage kept a different value, it should be
+		// validated and reported.
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 10, nil)
+		privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		tagUpdater := buffered.NewTagBoundUpdater(h.pool, privateKey, clock.SystemClock)
+		var keyHash [32]byte
+		keyHash[0] = 7
+		otherValue, err := (&tag.Value{
+			Reference: leaf2.LocalReference,
+			Timestamp: time.Unix(1000, 0),
+		}).Sign(privateKey, keyHash)
+		require.NoError(t, err)
+
+		outcomes := make(outcomeReceiver, 10)
+		for i, signature := range [][]byte{otherValue.Signature[:], make([]byte, ed25519.SignatureSize)} {
+			require.NoError(t, tagUpdater.UpdateResultTag(context.Background(), keyHash, buffered.Reference{
+				LocalReference: leaf1.LocalReference,
+			}, model_tag.ResultTagModeResult, outcomeReceiver(outcomes)))
+			require.NotNil(t, h.expectRequest().GetInitiateDag())
+			if i == 0 {
+				h.finalizeObject(0, 0, nil)
+			}
+			h.respond(dag_pb.UploadDagsResponse_builder{
+				FinalizeTag: dag_pb.UploadDagsResponse_FinalizeTag_builder{
+					RootReferenceIndex: uint64(i),
+					SignedValue: tag_pb.SignedValue_builder{
+						Value:     otherValue.Value.ToProto(),
+						Signature: signature,
+					}.Build(),
+				}.Build(),
+			}.Build())
+		}
+
+		outcome := <-outcomes
+		require.NoError(t, outcome.Err)
+		require.True(t, outcome.Reported)
+		require.Equal(t, leaf2.LocalReference, outcome.Kept.LocalReference)
+
+		// A different value with an invalid signature must be
+		// rejected.
+		outcome = <-outcomes
+		require.Error(t, outcome.Err)
+		h.close()
+	})
+
+	t.Run("FailedUpdateResultTag", func(t *testing.T) {
+		// Failures to write result tags should be reported to
+		// the callback, without terminating the stream.
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 10, nil)
+		privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		tagUpdater := buffered.NewTagBoundUpdater(h.pool, privateKey, clock.SystemClock)
+
+		outcomes := make(outcomeReceiver, 10)
+		require.NoError(t, tagUpdater.UpdateResultTag(context.Background(), [32]byte{}, buffered.Reference{
+			LocalReference: leaf1.LocalReference,
+		}, model_tag.ResultTagModeMutable, outcomeReceiver(outcomes)))
+		require.False(t, h.expectRequest().GetInitiateDag().GetRootTag().HasEpoch())
+		h.finalizeObject(0, 0, nil)
+		h.respond(dag_pb.UploadDagsResponse_builder{
+			FinalizeTag: dag_pb.UploadDagsResponse_FinalizeTag_builder{
+				RootReferenceIndex: 0,
+				Status:             grpc_status.New(codes.PermissionDenied, "Invalid signature").Proto(),
+			}.Build(),
+		}.Build())
+		require.Equal(t, codes.PermissionDenied, grpc_status.Code((<-outcomes).Err))
+		require.NoError(t, h.pool.FlushTags(context.Background()))
+		h.close()
+	})
+
+	t.Run("CancelledUpdateResultTag", func(t *testing.T) {
+		// Result tags whose context is cancelled before they
+		// are sent should be dropped. FlushTags() should not
+		// wait for them.
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 1, nil)
+		privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		tagUpdater := buffered.NewTagBoundUpdater(h.pool, privateKey, clock.SystemClock)
+
+		// Occupy the only DAG that may be in flight.
+		require.NoError(t, tagUpdater.UpdateTag(context.Background(), [32]byte{}, buffered.Reference{
+			LocalReference: leaf1.LocalReference,
+		}))
+		require.NotNil(t, h.expectRequest().GetInitiateDag())
+
+		outcomes := make(outcomeReceiver, 10)
+		ctx, cancel := context.WithCancel(context.Background())
+		require.NoError(t, tagUpdater.UpdateResultTag(ctx, [32]byte{1}, buffered.Reference{
+			LocalReference: leaf2.LocalReference,
+		}, model_tag.ResultTagModeResult, outcomeReceiver(outcomes)))
+		cancel()
+
+		h.finalizeObject(0, 0, nil)
+		h.respond(dag_pb.UploadDagsResponse_builder{
+			FinalizeTag: dag_pb.UploadDagsResponse_FinalizeTag_builder{
+				RootReferenceIndex: 0,
+			}.Build(),
+		}.Build())
+		require.Equal(t, codes.Canceled, grpc_status.Code(util.StatusFromContext(ctx)))
+		require.ErrorIs(t, (<-outcomes).Err, context.Canceled)
+		h.expectNoRequest()
+		require.NoError(t, h.pool.FlushTags(context.Background()))
+		h.close()
+	})
+
+	t.Run("TagWrittenByReceiver", func(t *testing.T) {
+		// Receivers may write tags in response to an outcome
+		// (e.g., tags that are only written once a result is
+		// kept). FlushTags() should wait for those as well.
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 10, nil)
+		privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		tagUpdater := buffered.NewTagBoundUpdater(h.pool, privateKey, clock.SystemClock)
+
+		written := make(chan error, 1)
+		require.NoError(t, tagUpdater.UpdateResultTag(context.Background(), [32]byte{1}, buffered.Reference{
+			LocalReference: leaf1.LocalReference,
+		}, model_tag.ResultTagModeResult, outcomeFunc(func(outcome model_tag.ResultTagOutcome[buffered.Reference]) {
+			// Give FlushTags() the opportunity to return
+			// before the tag is written.
+			time.Sleep(50 * time.Millisecond)
+			written <- tagUpdater.UpdateTag(context.Background(), [32]byte{2}, buffered.Reference{
+				LocalReference: leaf2.LocalReference,
+			})
+		})))
+		require.NotNil(t, h.expectRequest().GetInitiateDag())
+
+		errChan := make(chan error, 1)
+		go func() {
+			errChan <- h.pool.FlushTags(context.Background())
+		}()
+		h.finalizeObject(0, 0, nil)
+		h.respond(dag_pb.UploadDagsResponse_builder{
+			FinalizeTag: dag_pb.UploadDagsResponse_FinalizeTag_builder{
+				RootReferenceIndex: 0,
+			}.Build(),
+		}.Build())
+		require.NoError(t, <-written)
+		require.NotNil(t, h.expectRequest().GetInitiateDag())
+		select {
+		case err := <-errChan:
+			t.Fatalf("FlushTags() returned before the tag written by the receiver was finalized: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+
+		h.finalizeObject(1, 0, nil)
+		h.respond(dag_pb.UploadDagsResponse_builder{
+			FinalizeTag: dag_pb.UploadDagsResponse_FinalizeTag_builder{
+				RootReferenceIndex: 1,
+			}.Build(),
+		}.Build())
+		require.NoError(t, <-errChan)
+		h.close()
+	})
+}
+
+// outcomeReceiver forwards outcomes of writing result tags to a
+// channel.
+type outcomeReceiver chan model_tag.ResultTagOutcome[buffered.Reference]
+
+func (r outcomeReceiver) ReceiveResultTagOutcome(outcome model_tag.ResultTagOutcome[buffered.Reference]) {
+	r <- outcome
+}
+
+// outcomeFunc calls a function with outcomes of writing result tags.
+type outcomeFunc func(outcome model_tag.ResultTagOutcome[buffered.Reference])
+
+func (f outcomeFunc) ReceiveResultTagOutcome(outcome model_tag.ResultTagOutcome[buffered.Reference]) {
+	f(outcome)
 }

@@ -116,6 +116,18 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	frontier *Frontier
 	// Key types whose values are never stored in the cache, if any.
 	neverCached *NeverCachedKeyTypes
+	// The mode in which tags containing the graphlets and values of
+	// keys are written to the cache.
+	cacheResultTagMode model_tag.ResultTagMode
+	// Key types of functions that are not pure, meaning that
+	// builds may compute different values for their keys, even if
+	// the values of their dependencies are identical.
+	impureKeyTypes map[string]struct{}
+
+	// The maximum number of keys that may be invalidated due to
+	// cache entries of other builds being preferred, as a ratio of
+	// the number of keys that were created by the build.
+	maximumRestartedKeysRatio float64
 
 	lock sync.RWMutex
 
@@ -133,6 +145,19 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// Total number of keys for which evaluation should be attempted.
 	evaluatableKeysCount uint64
 
+	// The number of keys that have been uploaded, but whose tags
+	// have not been written yet, as they consumed the values of
+	// keys that are not settled yet. Their tags are written by
+	// whichever goroutine settles the last of these keys.
+	heldKeysCount atomic.Int64
+	// The number of graphlets of keys that have been settled, for
+	// which the cache has not answered yet. Uploading only
+	// completes once they are answered, so that the executor
+	// waits for them as well.
+	pendingGraphletsCount atomic.Int64
+	heldKeysLock          sync.Mutex
+	heldKeysWait          bonanza_sync.ConditionVariable
+
 	evaluatedKeys       keyStateList[TReference, TMetadata]
 	shouldStopUploading bool
 	evaluatedKeysWait   bonanza_sync.ConditionVariable
@@ -141,20 +166,43 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 
 	// Broadcast when a key having deep entries has been uploaded,
 	// so that deep entries of keys above can be written once the
-	// deep entries of the keys below them are known. The number of
-	// such keys that have been uploaded lets walks of cuts, which
-	// run while holding the lock for reading, detect whether a key
-	// was uploaded before they started waiting.
+	// deep entries of the keys below them are known. It is also
+	// broadcast when such a key is invalidated, or evaluation is
+	// aborted. The number of times this happened lets walks of
+	// cuts, which run while holding the lock for reading, detect
+	// whether it happened before they started waiting.
 	uploadedKeysWait  bonanza_sync.ConditionVariable
 	uploadedKeysCount uint64
 
 	// Keys for which overrides are present. These form the cut of
 	// deep entries for the empty stop set.
 	overriddenKeys map[*KeyState[TReference, TMetadata]]struct{}
+	// The number of keys that were invalidated, because another
+	// build stored a different value for a key that they consumed.
+	restartedKeysCount uint64
+
+	// If set, evaluation cannot complete, because values stored by
+	// other builds keep changing. This error is returned by
+	// WaitForSettled().
+	abortErr error
+	aborted  atomic.Bool
 }
 
 // NewRecursiveComputer creates a new RecursiveComputer that is in the
 // initial state (i.e., having no queued or evaluated keys).
+//
+// Graphlets and values of keys are written to the cache in the
+// provided mode. Keys are only uploaded once all keys whose values
+// they consumed are settled, meaning that the cache confirmed that it
+// kept their values. If the cache reports that another build stored a
+// different value for a key first, the key and all keys that consumed
+// it are evaluated again, causing the value of the other build to be
+// adopted. The number of keys that may be evaluated again is limited
+// to maximumRestartedKeysRatio times the number of keys of the build.
+//
+// When writing results, the cache decides between builds on the values
+// of keys whose types are part of impureKeyTypes, and on the graphlets
+// of all other keys.
 func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
 	base Computer[TReference, TMetadata],
 	evaluationQueuePicker RecursiveComputerEvaluationQueuePicker[TReference, TMetadata],
@@ -174,6 +222,9 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	maximumHoistedDependenciesCount int,
 	frontier *Frontier,
 	neverCached *NeverCachedKeyTypes,
+	cacheResultTagMode model_tag.ResultTagMode,
+	impureKeyTypes []string,
+	maximumRestartedKeysRatio float64,
 ) *RecursiveComputer[TReference, TMetadata] {
 	rc := &RecursiveComputer[TReference, TMetadata]{
 		base:                      base,
@@ -194,6 +245,9 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		maximumHoistedDependenciesCount:        maximumHoistedDependenciesCount,
 		frontier:                               frontier,
 		neverCached:                            neverCached,
+		cacheResultTagMode:                     cacheResultTagMode,
+		impureKeyTypes:                         make(map[string]struct{}, len(impureKeyTypes)),
+		maximumRestartedKeysRatio:              maximumRestartedKeysRatio,
 
 		btreeOptions: btree.Options[TMetadata]{
 			Capturer:           objectManager,
@@ -221,7 +275,17 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	rc.evaluatedKeys.init()
 	rc.uploadingKeys.init()
 	rc.completedKeys.init()
+	for _, keyType := range impureKeyTypes {
+		rc.impureKeyTypes[keyType] = struct{}{}
+	}
 	return rc
+}
+
+// isImpureKeyType returns whether keys of a given type belong to a
+// function that is not pure.
+func (rc *RecursiveComputer[TReference, TMetadata]) isImpureKeyType(keyTypeName string) bool {
+	_, ok := rc.impureKeyTypes[keyTypeName]
+	return ok
 }
 
 // ProcessNextEvaluatableKey blocks until one or more keys are queued for
@@ -369,6 +433,9 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 		ks.firstEvaluationStart = ks.currentEvaluationStart
 	}
 	valueState := ks.valueState
+	if !ks.consumedDependenciesCarried {
+		ks.consumedDependencies = ks.consumedDependencies[:0]
+	}
 	rc.lock.Unlock()
 
 	newValueState, missingDependencies := valueState.evaluate(ctx, rc, ks)
@@ -377,6 +444,37 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 	rc.evaluatingKeys.remove(ks)
 	ks.progress = nil
 	if oldValueState := ks.valueState; !oldValueState.isEvaluated() {
+		if !rc.consumedDependenciesAreCurrentLocked(ks) {
+			// One or more of the keys whose values were
+			// consumed were invalidated while evaluation was
+			// in progress. Discard the outcome and evaluate
+			// the key again, using their current values.
+			ks.consumedDependencies = ks.consumedDependencies[:0]
+			ks.consumedDependenciesCarried = false
+			// Deep entries that were obtained through a hit
+			// may have been derived from the invalidated
+			// values as well.
+			ks.deep = nil
+			ks.restarts++
+			rc.enqueueForEvaluation(ks)
+			rc.lock.Unlock()
+			return true
+		}
+		if len(missingDependencies) == 0 && !newValueState.isEvaluated() {
+			// A cache lookup yielded a miss. The values that
+			// were hashed by the lookup determined that the
+			// value needs to be computed. Carry them over, so
+			// that the computed value is discarded if any of
+			// them is invalidated. Otherwise the value
+			// computed after the miss could be published,
+			// even though a lookup with the current values
+			// would have yielded a hit.
+			ks.consumedDependenciesCarried = true
+		} else if len(missingDependencies) != 0 && !ks.consumedDependenciesCarried {
+			// The values that were consumed by this attempt
+			// were not used to produce a value.
+			ks.consumedDependencies = ks.consumedDependencies[:0]
+		}
 		ks.valueState = newValueState
 		if len(missingDependencies) == 0 && !newValueState.isEvaluated() {
 			// A cache lookup yielded a miss. Move the key
@@ -413,16 +511,33 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 // ProcessNextUploadableKey processes one of the recently evaluated keys
 // and uploads its results into storage, so that subsequent builds can
 // reuse cached results.
+//
+// Tags of a key are only written once all keys whose values it
+// consumed are settled, meaning that their values are known to be the
+// ones that are stored in the cache. This ensures that no cache entries
+// are published that are derived from values that may later turn out
+// to have lost a race against values written by other builds. Objects
+// referenced by the tags are created and written to storage
+// immediately.
 func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextUploadableKey(ctx context.Context) (bool, error) {
 	rc.lock.Lock()
 	for {
+		if rc.abortErr != nil {
+			// Evaluation cannot complete. Stop uploading, as
+			// held keys may never be released.
+			rc.lock.Unlock()
+			return false, nil
+		}
 		if !rc.evaluatedKeys.empty() {
 			// One or more keys are available for uploading.
 			break
 		}
 		if rc.shouldStopUploading {
+			// All keys have been uploaded. Wait for the
+			// tags of held keys to be written, so that
+			// the caller can flush them afterwards.
 			rc.lock.Unlock()
-			return false, nil
+			return false, rc.waitForHeldKeys(ctx)
 		}
 
 		if err := rc.evaluatedKeysWait.Wait(ctx, &rc.lock); err != nil {
@@ -433,31 +548,58 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextUploadableKey(ctx
 	ks := rc.evaluatedKeys.popFirst()
 	rc.uploadingKeys.pushLast(ks)
 	valueState := ks.valueState
+	generation := ks.generation.Load()
+	uploadContext := ctx
+	us := ks.unsettled.Load()
+	if us != nil {
+		// Tags of the key are collected while it is being
+		// uploaded, and written afterwards. Tags that have not
+		// been sent to storage are dropped if the key is
+		// invalidated. The state is attached to the context of
+		// the upload, as an upload of an invalidated generation
+		// may still be running when the next one starts.
+		us.uploadContext = keyGenerationContext[TReference, TMetadata]{
+			Context:   ctx,
+			unsettled: us,
+		}
+		uploadContext = &us.uploadContext
+	}
 	rc.lock.Unlock()
 
 	// Keys whose types are never cached are not uploaded. Their
 	// values are retained in memory.
 	newValueState := valueState
+	var err error
 	if ks.neverCached {
 		neverCachedKeysTotal.Inc()
 	} else {
-		var err error
-		newValueState, err = valueState.upload(ctx, rc, ks)
-		if err != nil {
-			return false, err
-		}
+		newValueState, err = valueState.upload(uploadContext, rc, ks)
 	}
 	hasDeepEntries := len(rc.getDeepStopSets(ks)) > 0
-	if hasDeepEntries {
-		if err := rc.uploadDeepEntries(ctx, ks, newValueState); err != nil {
-			return false, err
-		}
-		if beforeDeepEntriesUploadedHook != nil {
+	if err == nil && hasDeepEntries {
+		err = rc.uploadDeepEntries(uploadContext, ks, newValueState)
+		if err == nil && beforeDeepEntriesUploadedHook != nil {
 			beforeDeepEntriesUploadedHook(ks.keyReference)
 		}
 	}
 
 	rc.lock.Lock()
+	if ks.generation.Load() != generation {
+		// The key was invalidated while it was being uploaded.
+		// It has already been removed from uploadingKeys.
+		rc.lock.Unlock()
+		return true, nil
+	}
+	if rc.abortErr != nil {
+		// Evaluation cannot complete. Errors caused by it
+		// are reported by WaitForSettled().
+		rc.lock.Unlock()
+		return false, nil
+	}
+	if err != nil {
+		rc.lock.Unlock()
+		return false, err
+	}
 	ks.valueState = newValueState
 	rc.uploadingKeys.remove(ks)
 	rc.completedKeys.pushLast(ks)
@@ -467,7 +609,74 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextUploadableKey(ctx
 		rc.uploadedKeysWait.Broadcast()
 	}
 	rc.lock.Unlock()
-	return true, nil
+	if us == nil {
+		return true, nil
+	}
+
+	var resultTagsCount int64
+	for i := range us.tagWrites {
+		if us.tagWrites[i].isResult && !us.tagWrites[i].whenSettled {
+			resultTagsCount++
+		}
+	}
+	us.pendingResultTagsCount.Add(resultTagsCount)
+	us.lock.Lock()
+	us.uploadFinished = true
+	if us.dead {
+		// The key was invalidated after the upload completed.
+		// Its tags must not be written.
+		us.lock.Unlock()
+		return true, nil
+	}
+	if !us.settled && len(us.tagWrites) > 0 && us.unsettledDependenciesCount.Load() > 0 {
+		// Keys whose values were consumed are not settled yet.
+		// Hold the key until they are. The goroutine that
+		// settles the last of them writes the tags.
+		us.held = true
+		rc.heldKeysCount.Add(1)
+		us.lock.Unlock()
+		return true, nil
+	}
+	us.lock.Unlock()
+	return true, rc.writeTags(us)
+}
+
+// waitForHeldKeys blocks until the tags of all keys that are held have
+// been written.
+func (rc *RecursiveComputer[TReference, TMetadata]) waitForHeldKeys(ctx context.Context) error {
+	rc.heldKeysLock.Lock()
+	for (rc.heldKeysCount.Load() > 0 || rc.pendingGraphletsCount.Load() > 0) && !rc.aborted.Load() {
+		if err := rc.heldKeysWait.Wait(ctx, &rc.heldKeysLock); err != nil {
+			return err
+		}
+	}
+	rc.heldKeysLock.Unlock()
+	return nil
+}
+
+// releaseHeldKey is called when the tags of a held key have been
+// written, or when the key was invalidated.
+func (rc *RecursiveComputer[TReference, TMetadata]) releaseHeldKey() {
+	if remaining := rc.heldKeysCount.Add(-1); remaining < 0 {
+		panic("held key released multiple times")
+	} else if remaining == 0 {
+		rc.heldKeysLock.Lock()
+		rc.heldKeysWait.Broadcast()
+		rc.heldKeysLock.Unlock()
+	}
+}
+
+// releasePendingGraphlet is called when the cache has answered the
+// write of the graphlet of a key that was settled, and no further
+// writes of it are needed.
+func (rc *RecursiveComputer[TReference, TMetadata]) releasePendingGraphlet() {
+	if remaining := rc.pendingGraphletsCount.Add(-1); remaining < 0 {
+		panic("pending graphlet released multiple times")
+	} else if remaining == 0 {
+		rc.heldKeysLock.Lock()
+		rc.heldKeysWait.Broadcast()
+		rc.heldKeysLock.Unlock()
+	}
 }
 
 // GracefullyStopUploading can be used to ensure that calls to
@@ -505,8 +714,529 @@ func (rc *RecursiveComputer[TReference, TMetadata]) evaluatedKeyState(ks *KeySta
 		ks.evaluatedWait = nil
 	}
 
+	// Determine which of the keys whose values were consumed are
+	// not settled yet. Tags of the key are only written once they
+	// are, so that no cache entries are published that may be
+	// derived from values that lose a race against values written
+	// by other builds. Register the key as a consumer of each of
+	// them, so that they count down the key once they settle.
+	valueIsStored := isValueStoredOnEvaluation(ks)
+	generation := ks.generation.Load()
+	var us *keyUnsettledState[TReference, TMetadata]
+	if !valueIsStored {
+		us = newKeyUnsettledState(rc, ks, generation, valueIsStored)
+	}
+	for _, consumed := range ks.consumedDependencies {
+		ksDep := consumed.keyState
+		if ksDep.settled.Load() {
+			continue
+		}
+		if us == nil {
+			us = newKeyUnsettledState(rc, ks, generation, valueIsStored)
+		}
+		dus := ksDep.unsettled.Load()
+		if dus == nil {
+			// Settled concurrently.
+			continue
+		}
+		dus.lock.Lock()
+		if !dus.settled && !dus.dead {
+			// Skip registering the same generation of the key
+			// multiple times if the value was consumed
+			// repeatedly. Compare the state of the generation,
+			// as a previous generation of the key may also be
+			// registered.
+			if n := len(dus.consumers); n == 0 || dus.consumers[n-1] != us {
+				dus.consumers = append(dus.consumers, us)
+				us.unsettledDependenciesCount.Add(1)
+				if checkInvariants {
+					recordConsumedForChecks(us, dus)
+				}
+			}
+		}
+		dus.lock.Unlock()
+	}
+	ks.consumedDependencies = ks.consumedDependencies[:0]
+	ks.consumedDependenciesCarried = false
+
+	if us == nil {
+		// The value is known to be stored, and all keys whose
+		// values were consumed are settled.
+		ks.settled.Store(true)
+	} else {
+		ks.unsettled.Store(us)
+		// Drop the guard that prevented the count from
+		// reaching zero while registering.
+		if us.unsettledDependenciesCount.Add(-1) == 0 {
+			rc.dependenciesSettled(us)
+		}
+	}
 	rc.evaluatedKeys.pushLast(ks)
 	rc.evaluatedKeysWait.Broadcast()
+}
+
+// claimLoss returns true for the first loss of a result tag of this
+// generation of the key, which is the one that is reported, and causes
+// the key to adopt the value of another build.
+func (us *keyUnsettledState[TReference, TMetadata]) claimLoss() bool {
+	us.lock.Lock()
+	defer us.lock.Unlock()
+	if us.lossHandled {
+		return false
+	}
+	us.lossHandled = true
+	return true
+}
+
+// isCurrent returns whether the generation of the key has not been
+// invalidated.
+func (us *keyUnsettledState[TReference, TMetadata]) isCurrent() bool {
+	return us.keyState.generation.Load() == us.generation
+}
+
+// newKeyUnsettledState creates the state of a key that has been
+// evaluated, but is not settled. The count of unsettled keys that were
+// consumed is initialized to one, which acts as a guard while the key
+// registers itself as a consumer.
+func newKeyUnsettledState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], generation uint32, valueIsStored bool) *keyUnsettledState[TReference, TMetadata] {
+	us := &keyUnsettledState[TReference, TMetadata]{
+		computer:      rc,
+		keyState:      ks,
+		generation:    generation,
+		valueIsStored: valueIsStored,
+	}
+	us.unsettledDependenciesCount.Store(1)
+	us.consumers = us.consumersStorage[:0]
+	us.tagWrites = us.tagWritesStorage[:0]
+	return us
+}
+
+// isValueStoredOnEvaluation returns whether the value of a key that has
+// been evaluated is known to be the one stored in the cache, or does
+// not need to be stored. This is the case for values obtained from the
+// cache, for failures, and for keys whose types are never cached. The
+// latter are computed by pure functions, meaning that they are settled
+// once the keys whose values they consumed are. Values that are
+// computed are only known to be stored after the cache has confirmed
+// that it kept them.
+func isValueStoredOnEvaluation[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ks *KeyState[TReference, TMetadata]) bool {
+	if ks.neverCached {
+		return true
+	}
+	switch vs := ks.valueState.(type) {
+	case *noDependenciesComputedValueState[TReference, TMetadata]:
+		return false
+	case *variableDependenciesComputedValueState[TReference, TMetadata]:
+		return vs.valueIsCached
+	default:
+		return true
+	}
+}
+
+// recordConsumedDependencyLocked records that the evaluation of a key
+// consumed the value of another key. This only needs to be done if the
+// other key is not settled, as only such keys may be invalidated.
+func (*RecursiveComputer[TReference, TMetadata]) recordConsumedDependencyLocked(ks, ksDep *KeyState[TReference, TMetadata]) {
+	if !ksDep.settled.Load() {
+		// Skip values that were consumed before by the
+		// current evaluation, which is common if a cache
+		// lookup yielded a miss. Only search short lists
+		// entirely, to bound the cost of keys that consume
+		// many values.
+		consumed := ks.consumedDependencies
+		if len(consumed) > 8 {
+			consumed = consumed[len(consumed)-1:]
+		}
+		generation := ksDep.generation.Load()
+		for _, c := range consumed {
+			if c.keyState == ksDep && c.generation == generation {
+				return
+			}
+		}
+		if ks.consumedDependencies == nil {
+			ks.consumedDependencies = ks.consumedDependenciesStorage[:0]
+		}
+		ks.consumedDependencies = append(ks.consumedDependencies, keyStateGeneration[TReference, TMetadata]{
+			keyState:   ksDep,
+			generation: generation,
+		})
+	}
+}
+
+// consumedDependenciesAreCurrentLocked returns whether none of the keys
+// whose values were consumed by the current evaluation of a key have
+// been invalidated in the meantime.
+func (*RecursiveComputer[TReference, TMetadata]) consumedDependenciesAreCurrentLocked(ks *KeyState[TReference, TMetadata]) bool {
+	for _, consumed := range ks.consumedDependencies {
+		if consumed.keyState.generation.Load() != consumed.generation {
+			return false
+		}
+	}
+	return true
+}
+
+// dependenciesSettled is called when all keys whose values were
+// consumed by a key are settled. If the key was held, its tags are
+// written. If the key's value is known to be stored, it is settled.
+//
+// This function, like settleKeyState() and writeTags(), does not
+// acquire the RecursiveComputer's lock. This allows keys to be settled
+// by the goroutines that process answers from storage, without
+// contending with evaluation.
+func (rc *RecursiveComputer[TReference, TMetadata]) dependenciesSettled(us *keyUnsettledState[TReference, TMetadata]) {
+	us.lock.Lock()
+	if us.dead {
+		us.lock.Unlock()
+		return
+	}
+	held := us.held
+	us.held = false
+	us.lock.Unlock()
+
+	// Write the tags of the key before announcing that it is
+	// settled, so that the executor, which flushes tags once the
+	// keys it requested are settled, waits for them.
+	if held {
+		if err := rc.writeTags(us); err != nil {
+			rc.abort(util.StatusWrap(err, "Failed to write cached evaluation results"))
+		}
+	}
+	if us.valueIsStored {
+		rc.settleKeyState(us)
+	}
+	if held {
+		rc.releaseHeldKey()
+	}
+}
+
+// maybeSettleComputedKeyState settles a key whose value was computed,
+// once all of its tags have been written and confirmed.
+func (rc *RecursiveComputer[TReference, TMetadata]) maybeSettleComputedKeyState(us *keyUnsettledState[TReference, TMetadata]) {
+	if !us.valueIsStored && us.unsettledDependenciesCount.Load() == 0 && us.pendingResultTagsCount.Load() == 0 {
+		rc.settleKeyState(us)
+	}
+}
+
+// settleKeyState marks a key as being settled, and counts down all keys
+// that consumed its value. Each key is settled at most once per
+// generation.
+func (rc *RecursiveComputer[TReference, TMetadata]) settleKeyState(us *keyUnsettledState[TReference, TMetadata]) {
+	us.lock.Lock()
+	if us.dead || us.settling {
+		us.lock.Unlock()
+		return
+	}
+	us.settling = true
+	if checkInvariants {
+		checkSettleInvariants(us)
+	}
+	// Account for the graphlets that are written once settled
+	// before they are written, so that uploading does not complete
+	// before they are answered.
+	for i := range us.tagWrites {
+		if w := &us.tagWrites[i]; w.isResult && w.whenSettled {
+			rc.pendingGraphletsCount.Add(1)
+		}
+	}
+	us.lock.Unlock()
+
+	// Now that the cache has confirmed that it kept the value of
+	// the key, write the tags that refer to cache entries
+	// containing it: the tags leading to its graphlet, if its value
+	// was written separately, and its deep entries. Doing so
+	// earlier could cause cache entries containing a value that
+	// lost to be published. They are written before the key is
+	// announced as settled, so that the executor, which flushes
+	// tags once the keys it requested are settled, waits for them.
+	//
+	// The key can no longer be invalidated, as the cache confirmed
+	// all of its results, and all keys whose values it consumed
+	// are settled.
+	if err := rc.writeTagsOfPhase(us, true); err != nil {
+		rc.abort(util.StatusWrap(err, "Failed to write cached evaluation result"))
+	}
+
+	us.lock.Lock()
+	us.settled = true
+	ks := us.keyState
+	ks.settled.Store(true)
+	consumers := us.consumers
+	us.consumers = nil
+	if us.settledWait != nil {
+		close(us.settledWait)
+		us.settledWait = nil
+	}
+	us.lock.Unlock()
+
+	for _, consumer := range consumers {
+		if consumer.unsettledDependenciesCount.Add(-1) == 0 {
+			rc.dependenciesSettled(consumer)
+		}
+	}
+
+	// The state is no longer needed once settled.
+	ks.unsettled.CompareAndSwap(us, nil)
+}
+
+// invalidateKeyStateLocked resets a key that has been evaluated, but is
+// not settled, to its initial state. This is done if another build
+// stored a different value for the key in the cache, or if the key
+// consumed the value of such a key. Keys that consumed the value of
+// the key are invalidated as well. As none of these keys are settled,
+// none of them have written any cache entries that are derived from the
+// invalidated values.
+//
+// Evaluating the key again causes the value stored by the other build
+// to be obtained from the cache.
+//
+// Invalidation is rare. It is performed with the RecursiveComputer's
+// lock held. It marks the state of the current generation of the key as
+// dead, causing any countdowns and answers that are processed
+// concurrently to be ignored.
+func (rc *RecursiveComputer[TReference, TMetadata]) invalidateKeyStateLocked(ks *KeyState[TReference, TMetadata]) {
+	us := ks.unsettled.Load()
+	us.lock.Lock()
+	us.dead = true
+	consumers := us.consumers
+	us.consumers = nil
+	wasHeld := us.held
+	us.held = false
+	if us.settledWait != nil {
+		close(us.settledWait)
+		us.settledWait = nil
+	}
+	us.lock.Unlock()
+	if wasHeld {
+		rc.releaseHeldKey()
+	}
+
+	ks.generation.Add(1)
+	ks.restarts++
+	if !ks.invalidated {
+		// The limit applies to the number of keys that are
+		// evaluated again. A key that consumed the values of
+		// multiple keys that adopted values is invalidated
+		// once for every adoption that happens after it was
+		// evaluated again. Only count it once, so that whether
+		// the limit is exceeded does not depend on the order
+		// in which losses are processed.
+		ks.invalidated = true
+		rc.restartedKeysCount++
+	}
+	ks.list.remove(ks)
+	// Tags that were not written yet are dropped. Tags that are
+	// queued in the object store are dropped as well, as the
+	// context that was used to write them refers to the previous
+	// generation of the key.
+	ks.unsettled.Store(nil)
+	if ks.neverCached {
+		ks.valueState = &computingValueState[TReference, TMetadata]{}
+	} else {
+		ks.valueState = initialValueState[TReference, TMetadata]{}
+	}
+	ks.object.Store(nil)
+	if ks.deep != nil {
+		// The deep entries of the key were derived from the
+		// invalidated generation. Walks of cuts of keys above
+		// that are waiting for the key to be uploaded are woken
+		// up, so that they observe that the keys they belong
+		// to were invalidated as well.
+		ks.deep = nil
+		rc.uploadedKeysCount++
+		rc.uploadedKeysWait.Broadcast()
+	}
+	rc.enqueueForEvaluation(ks)
+
+	for _, consumer := range consumers {
+		if ksConsumer := consumer.keyState; ksConsumer.generation.Load() == consumer.generation {
+			rc.invalidateKeyStateLocked(ksConsumer)
+		}
+	}
+}
+
+// abort causes WaitForSettled() to return an error, as evaluation
+// cannot complete.
+func (rc *RecursiveComputer[TReference, TMetadata]) abort(err error) {
+	rc.lock.Lock()
+	rc.abortLocked(err)
+	rc.lock.Unlock()
+}
+
+func (rc *RecursiveComputer[TReference, TMetadata]) abortLocked(err error) {
+	if rc.abortErr != nil {
+		return
+	}
+	rc.abortErr = err
+	rc.aborted.Store(true)
+	for _, ks := range rc.keys {
+		if ks.evaluatedWait != nil {
+			close(ks.evaluatedWait)
+			ks.evaluatedWait = nil
+		}
+		if us := ks.unsettled.Load(); us != nil {
+			us.lock.Lock()
+			if us.settledWait != nil {
+				close(us.settledWait)
+				us.settledWait = nil
+			}
+			us.lock.Unlock()
+		}
+	}
+	rc.evaluatedKeysWait.Broadcast()
+	rc.uploadedKeysCount++
+	rc.uploadedKeysWait.Broadcast()
+	rc.heldKeysLock.Lock()
+	rc.heldKeysWait.Broadcast()
+	rc.heldKeysLock.Unlock()
+}
+
+// lookupResultKind indicates which kind of hit is stored in a lookup
+// result that is written to the cache as a result tag.
+type lookupResultKind int
+
+const (
+	lookupResultKindHitValue lookupResultKind = iota
+	lookupResultKindHitGraphlet
+)
+
+// ReceiveResultTagOutcome is called when the cache has processed the
+// write of a tag containing the graphlet or value of a key. If the
+// cache kept a value written by another build, the key and all keys
+// that consumed it are invalidated.
+//
+// In the common case the cache kept the value that was written. This
+// is processed without acquiring the RecursiveComputer's lock, unless
+// it was the last tag of the key for which an answer was outstanding.
+func (w *tagWrite[TReference, TMetadata]) ReceiveResultTagOutcome(outcome model_tag.ResultTagOutcome[TReference]) {
+	us := w.unsettled
+	rc, ks := us.computer, us.keyState
+	keptOwnReference := false
+	if outcome.Err == nil && outcome.Reported {
+		if outcome.Kept.GetLocalReference() == w.reference.GetLocalReference() {
+			keptOwnReference = true
+		}
+	}
+	if us.valueIsStored {
+		// The value of the key was obtained from the cache.
+		// There is nothing to confirm, even if the cache kept
+		// another cache entry that yields the same value.
+		return
+	}
+	if outcome.Err == nil && (keptOwnReference || rc.cacheResultTagMode == model_tag.ResultTagModeMutable) {
+		// Either the value of the key is the one stored in the
+		// cache, or the cache keeps the value that was written
+		// last, meaning that values written by other builds are
+		// not adopted. Graphlets are written after the key is
+		// settled, so there is nothing to confirm.
+		if w.whenSettled {
+			rc.releasePendingGraphlet()
+		} else {
+			rc.confirmResultTag(us)
+		}
+		return
+	}
+
+	rc.lock.Lock()
+	defer rc.lock.Unlock()
+	if ks.generation.Load() != us.generation {
+		// The key was invalidated.
+		return
+	}
+	if outcome.Err != nil {
+		rc.abortLocked(util.StatusWrap(outcome.Err, "Failed to write cached evaluation result"))
+		return
+	}
+	if !outcome.Reported {
+		rc.abortLocked(status.Error(codes.FailedPrecondition, "Storage did not report which value it kept for a cached evaluation result, which is required when writing results"))
+		return
+	}
+
+	// Another build stored a different value first. Only treat
+	// this as lost if the cache entry is of the same kind. Read it
+	// to find out.
+	go rc.checkLostResultTag(w, outcome.Kept)
+}
+
+// confirmResultTag is called when the cache confirmed that it kept a
+// result tag of a key, or that the value it kept instead is of another
+// kind. Once all result tags are confirmed, the key is settled.
+func (rc *RecursiveComputer[TReference, TMetadata]) confirmResultTag(us *keyUnsettledState[TReference, TMetadata]) {
+	if us.pendingResultTagsCount.Add(-1) == 0 {
+		rc.maybeSettleComputedKeyState(us)
+	}
+}
+
+// checkLostResultTag is called if the cache kept a value written by
+// another build instead of the value of a key. If the value written by
+// the other build contains a hit of the same kind, the key is
+// invalidated, so that the value of the other build is adopted.
+// Otherwise, the cache entry is of a different kind (e.g., an index of
+// dependencies), and the key is settled.
+func (rc *RecursiveComputer[TReference, TMetadata]) checkLostResultTag(w *tagWrite[TReference, TMetadata], kept TReference) {
+	us := w.unsettled
+	ctx := keyGenerationTagContext[TReference, TMetadata]{uploadContext: &us.uploadContext}
+	sameKind := true
+	if lookupResult, err := rc.lookupResultReader.ReadObject(ctx, model_core.CopyDecodable(w.tagKeyHash, kept)); err == nil {
+		switch w.kind {
+		case lookupResultKindHitValue:
+			sameKind = lookupResult.Message.GetHitValue().IsSet()
+		case lookupResultKindHitGraphlet:
+			sameKind = lookupResult.Message.GetHitGraphlet().IsSet()
+		}
+	}
+	if w.whenSettled {
+		// Graphlets are only written once the cache confirmed
+		// that it kept the value of the key, meaning that the
+		// value of the key is the one stored in the cache. The
+		// graphlet stored by another build is either of a
+		// different kind, or contains a different value whose
+		// value entry has since been displaced (e.g., because
+		// its lease expired). Replace it once.
+		if !w.replacing {
+			w.replacing = true
+			if err := rc.writeTag(w); err != nil {
+				rc.abort(util.StatusWrap(err, "Failed to write cached evaluation result"))
+			}
+			return
+		}
+		// Another build replaced the graphlet once more. Don't
+		// keep replacing it.
+		rc.releasePendingGraphlet()
+		return
+	}
+	if sameKind && !us.claimLoss() {
+		// Another result tag of this generation of the key
+		// was lost already, causing it to be invalidated.
+		return
+	}
+	if !sameKind {
+		rc.confirmResultTag(w.unsettled)
+		return
+	}
+
+	rc.lock.Lock()
+	defer rc.lock.Unlock()
+	ks := w.unsettled.keyState
+	if ks.generation.Load() != w.unsettled.generation {
+		return
+	}
+	if ks.adopted {
+		// The key already adopted a value stored by another
+		// build, and that value has been replaced since.
+		rc.abortLocked(NestedError[TReference, TMetadata]{
+			KeyState: ks,
+			Err:      status.Error(codes.Aborted, "Results of this key keep changing between builds"),
+		})
+		return
+	}
+	ks.adopted = true
+	rc.invalidateKeyStateLocked(ks)
+	if float64(rc.restartedKeysCount) > rc.maximumRestartedKeysRatio*float64(len(rc.keys)) {
+		rc.abortLocked(NestedError[TReference, TMetadata]{
+			KeyState: ks,
+			Err:      status.Errorf(codes.Aborted, "Results of this build were superseded by another build, causing %d keys to be evaluated again, which exceeds the limit", rc.restartedKeysCount),
+		})
+	}
 }
 
 func (rc *RecursiveComputer[TReference, TMetadata]) forceUnblockKeyState(ks *KeyState[TReference, TMetadata], blockedOn []*KeyState[TReference, TMetadata]) {
@@ -531,6 +1261,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 			keyMessageFetcher: keyMessageFetcher,
 			tier:              rc.frontier.getTier(keyTypeName),
 			neverCached:       rc.neverCached.contains(keyTypeName),
+			impure:            rc.isImpureKeyType(keyTypeName),
 			valueState:        initialValueState[TReference, TMetadata]{},
 			evaluationQueue:   rc.evaluationQueuePicker.PickQueue(keyTypeName, false),
 			cacheLookupQueue:  rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
@@ -619,6 +1350,9 @@ func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReferenc
 				value:                        value,
 			},
 		}
+		// Values provided by the client are never replaced by
+		// values stored in the cache.
+		ks.settled.Store(true)
 		rc.keys[keyReference] = ks
 		rc.overriddenKeys[ks] = struct{}{}
 	}
@@ -651,48 +1385,141 @@ func (rc *RecursiveComputer[TReference, TMetadata]) WaitForEvaluation(ctx contex
 	return valueState.getError()
 }
 
+// WaitForSettled blocks until a given key is settled. Keys are settled
+// once their values are known to be the ones that are stored in the
+// cache, and all keys whose values they consumed are settled as well.
+// Results derived from the values of settled keys can therefore be
+// returned to the client, as they will not be invalidated.
+//
+// Once settled, any errors evaluating the key are returned. If
+// evaluation cannot complete because values stored by other builds
+// keep changing, an error with code ABORTED is returned.
+func (rc *RecursiveComputer[TReference, TMetadata]) WaitForSettled(ctx context.Context, ks *KeyState[TReference, TMetadata]) error {
+	for {
+		rc.lock.Lock()
+		if err := rc.abortErr; err != nil {
+			rc.lock.Unlock()
+			return AbortedError{Err: err}
+		}
+		if ks.settled.Load() {
+			valueState := ks.valueState
+			rc.lock.Unlock()
+			return valueState.getError()
+		}
+
+		// Obtain a channel that is closed when the key is
+		// evaluated, settled, or invalidated.
+		var wait chan struct{}
+		if us := ks.unsettled.Load(); us == nil {
+			if ks.valueState.isEvaluated() {
+				// Settled concurrently.
+				rc.lock.Unlock()
+				continue
+			}
+			if ks.evaluatedWait == nil {
+				ks.evaluatedWait = make(chan struct{})
+			}
+			wait = ks.evaluatedWait
+		} else {
+			us.lock.Lock()
+			if us.settled || us.dead {
+				us.lock.Unlock()
+				rc.lock.Unlock()
+				continue
+			}
+			if us.settledWait == nil {
+				us.settledWait = make(chan struct{})
+			}
+			wait = us.settledWait
+			us.lock.Unlock()
+		}
+		rc.lock.Unlock()
+
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return util.StatusFromContext(ctx)
+		}
+	}
+}
+
+// AbortedError is returned by WaitForSettled() if evaluation cannot
+// complete, regardless of the key that is being waited on. The
+// contained error describes the cause.
+type AbortedError struct {
+	Err error
+}
+
+func (e AbortedError) Error() string {
+	return e.Err.Error()
+}
+
+func (e AbortedError) Unwrap() error {
+	return e.Err
+}
+
 // GetProgress returns a Protobuf message containing counters on the
 // number of keys that have been evaluated, are currently queued, or are
 // currently blocked on other keys. In addition to that, it returns the
 // list of keys that are currently being evaluated. This message can be
 // returned to clients to display progress.
 func (rc *RecursiveComputer[TReference, TMetadata]) GetProgress(ctx context.Context) (model_core.PatchedMessage[*model_evaluation_pb.ProgressBuilder, TMetadata], error) {
-	rc.lock.Lock()
-	evaluatingKeys := make([]*KeyState[TReference, TMetadata], 0, rc.evaluatingKeys.count)
-	evaluatingKeysProgress := make([][]byte, 0, rc.evaluatingKeys.count)
-	for ks := rc.evaluatingKeys.head.nextKey; ks != &rc.evaluatingKeys.head; ks = ks.nextKey {
-		evaluatingKeys = append(evaluatingKeys, ks)
-		evaluatingKeysProgress = append(evaluatingKeysProgress, ks.progress)
+	// Copy all fields that are modified while holding the lock, as
+	// building the message is done without holding it.
+	type evaluatingKey struct {
+		keyState               *KeyState[TReference, TMetadata]
+		progress               []byte
+		firstEvaluationStart   time.Time
+		currentEvaluationStart time.Time
+		restarts               uint32
 	}
+	rc.lock.Lock()
+	evaluatingKeys := make([]evaluatingKey, 0, rc.evaluatingKeys.count)
+	for ks := rc.evaluatingKeys.head.nextKey; ks != &rc.evaluatingKeys.head; ks = ks.nextKey {
+		evaluatingKeys = append(evaluatingKeys, evaluatingKey{
+			keyState:               ks,
+			progress:               ks.progress,
+			firstEvaluationStart:   ks.firstEvaluationStart,
+			currentEvaluationStart: ks.currentEvaluationStart,
+			restarts:               ks.restarts,
+		})
+	}
+	blockedKeysCount := rc.blockedKeys.count
+	evaluatableKeysCount := rc.evaluatableKeysCount
+	evaluatedKeysCount := rc.evaluatedKeys.count
+	uploadingKeysCount := rc.uploadingKeys.count + uint64(rc.heldKeysCount.Load())
+	completedKeysCount := rc.completedKeys.count
+	restartedKeysCount := rc.restartedKeysCount
 	rc.lock.Unlock()
 
 	return model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (*model_evaluation_pb.ProgressBuilder, error) {
 		// TODO: Set additional_evaluating_keys_count if we have
 		// too many keys to fit in a message.
 		oldestEvaluatingKeys := make([]protorecord.Built[model_evaluation_pb.Progress_EvaluatingKeyView], 0, len(evaluatingKeys))
-		for i, ks := range evaluatingKeys {
-			key, err := ks.keyMessageFetcher.getAny(ctx, rc)
+		for _, k := range evaluatingKeys {
+			key, err := k.keyState.keyMessageFetcher.getAny(ctx, rc)
 			if err != nil {
 				return nil, err
 			}
 
 			evaluatingKey := (&model_evaluation_pb.Progress_EvaluatingKeyBuilder{}).
 				SetKey(model_core.EmbedTopLevelAny(patcher, rc.objectManager, key).Build()).
-				SetFirstEvaluationStart(wellknown.NewTimestampBuilderFromTime(ks.firstEvaluationStart).Build()).
-				SetCurrentEvaluationStart(wellknown.NewTimestampBuilderFromTime(ks.currentEvaluationStart).Build()).
-				SetRestarts(ks.restarts)
-			if progress := evaluatingKeysProgress[i]; progress != nil {
-				evaluatingKey.SetProgress(progress)
+				SetFirstEvaluationStart(wellknown.NewTimestampBuilderFromTime(k.firstEvaluationStart).Build()).
+				SetCurrentEvaluationStart(wellknown.NewTimestampBuilderFromTime(k.currentEvaluationStart).Build()).
+				SetRestarts(k.restarts)
+			if k.progress != nil {
+				evaluatingKey.SetProgress(k.progress)
 			}
 			oldestEvaluatingKeys = append(oldestEvaluatingKeys, evaluatingKey.Build())
 		}
 		return (&model_evaluation_pb.ProgressBuilder{}).
 			SetOldestEvaluatingKeys(protorecord.BuildRepeatedMessage(oldestEvaluatingKeys...)).
-			SetBlockedKeysCount(rc.blockedKeys.count).
-			SetEvaluatableKeysCount(rc.evaluatableKeysCount).
-			SetEvaluatedKeysCount(rc.evaluatedKeys.count).
-			SetUploadingKeysCount(rc.uploadingKeys.count).
-			SetCompletedKeysCount(rc.completedKeys.count), nil
+			SetBlockedKeysCount(blockedKeysCount).
+			SetEvaluatableKeysCount(evaluatableKeysCount).
+			SetEvaluatedKeysCount(evaluatedKeysCount).
+			SetUploadingKeysCount(uploadingKeysCount).
+			SetRestartedKeysCount(restartedKeysCount).
+			SetCompletedKeysCount(completedKeysCount), nil
 	})
 }
 
@@ -874,7 +1701,246 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getLookupTagKeyHash(ks *KeyS
 // to the object store and associates a tag with it. The reference of
 // the resulting object is returned, making it possible to read the
 // object's contents without resolving the tag.
-func (rc *RecursiveComputer[TReference, TMetadata]) storeLookupResult(ctx context.Context, tagKeyHash model_tag.DecodableKeyHash, lookupResult model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata]) (TReference, error) {
+//
+// If not all keys whose values were consumed by the key are settled,
+// writing the tag is deferred until they are.
+//
+// If whenSettled is set, the tag refers to a cache entry containing
+// the value of the key that is not the one on which the cache decides
+// between builds (e.g., a deep entry). When writing results, such tags
+// of keys whose values were computed are only written once the cache
+// has confirmed that it kept the value of the key. This ensures that a
+// build whose value loses never publishes such entries, nor redirects
+// lookups to them.
+func (rc *RecursiveComputer[TReference, TMetadata]) storeLookupResult(ctx context.Context, ks *KeyState[TReference, TMetadata], tagKeyHash model_tag.DecodableKeyHash, lookupResult model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata], whenSettled bool) (TReference, error) {
+	return rc.storeLookupResultWithTag(ctx, ks, tagKeyHash, lookupResult, false, lookupResultKindHitValue, whenSettled)
+}
+
+// storeHitLookupResult is identical to storeLookupResult(), except
+// that it is used to store a LookupResult message containing the
+// graphlet or value of a key. The tag is written as a result tag, and
+// the key is only settled once the cache confirms that it kept its
+// value. For keys of functions that are not pure, the cache decides on
+// the entry containing the value, as that is stored under the same tag
+// by every build. Their graphlets are written once they are settled.
+func (rc *RecursiveComputer[TReference, TMetadata]) storeHitLookupResult(ctx context.Context, ks *KeyState[TReference, TMetadata], tagKeyHash model_tag.DecodableKeyHash, kind lookupResultKind, lookupResult model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata]) (TReference, error) {
+	return rc.storeLookupResultWithTag(ctx, ks, tagKeyHash, lookupResult, true, kind, kind == lookupResultKindHitGraphlet && ks.impure)
+}
+
+func (rc *RecursiveComputer[TReference, TMetadata]) storeLookupResultWithTag(ctx context.Context, ks *KeyState[TReference, TMetadata], tagKeyHash model_tag.DecodableKeyHash, lookupResult model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata], isResult bool, kind lookupResultKind, whenSettled bool) (TReference, error) {
+	var badReference TReference
+	lookupResultReference, err := rc.createLookupResult(ctx, tagKeyHash, lookupResult)
+	if err != nil {
+		return badReference, err
+	}
+	uploadContext := getKeyGenerationContext(ctx, ks)
+	if uploadContext == nil {
+		// The key was already settled when uploading started,
+		// meaning that the tag can be written immediately.
+		// The value of the key is known to be stored, so
+		// there is nothing to confirm.
+		// Tags are written even if the upload completes
+		// before they are sent, as the executor waits for them
+		// through FlushTags().
+		ctx := context.WithoutCancel(ctx)
+		if !isResult {
+			return lookupResultReference, rc.tagStore.UpdateTag(ctx, tagKeyHash.Value, lookupResultReference)
+		}
+		return lookupResultReference, rc.tagStore.UpdateResultTag(ctx, tagKeyHash.Value, lookupResultReference, rc.cacheResultTagMode, discardingResultTagOutcomeReceiver[TReference]{})
+	}
+
+	// Collect the tag, so that it can be written after the upload
+	// completes, once all keys whose values were consumed are
+	// settled.
+	if err := uploadContext.Err(); err != nil {
+		return badReference, status.Error(codes.Canceled, "Key was invalidated")
+	}
+	us := uploadContext.unsettled
+	us.lock.Lock()
+	us.tagWrites = append(us.tagWrites, tagWrite[TReference, TMetadata]{
+		unsettled:  us,
+		tagKeyHash: tagKeyHash,
+		reference:  lookupResultReference,
+		isResult:   isResult,
+		kind:       kind,
+		// Only defer tags if the value of the key is written as
+		// a result. Otherwise the key is settled once its tags
+		// are written.
+		whenSettled: whenSettled && !us.valueIsStored && rc.cacheResultTagMode != model_tag.ResultTagModeMutable,
+	})
+	us.lock.Unlock()
+	return lookupResultReference, nil
+}
+
+// isUploadingLocked returns whether the upload of a key is still
+// valid, meaning that the key has not been invalidated since its upload
+// started.
+func (ks *KeyState[TReference, TMetadata]) isUploadingLocked(ctx context.Context) bool {
+	uploadContext := getKeyGenerationContext(ctx, ks)
+	return uploadContext == nil || uploadContext.unsettled.isCurrent()
+}
+
+// tagWrite is a tag of a key that needs to be written to storage. Tags
+// are written once all keys whose values the key consumed are settled.
+// If the tag is a result tag, it also receives the outcome.
+type tagWrite[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	// The state of the generation of the key to which the tag
+	// belongs, which also provides the context for writing it.
+	unsettled  *keyUnsettledState[TReference, TMetadata]
+	tagKeyHash model_tag.DecodableKeyHash
+	reference  TReference
+	isResult   bool
+	kind       lookupResultKind
+	// If set, the tag is written as a replacement, meaning that it
+	// replaces any value that was written before.
+	replacing bool
+	// If set, the tag is only written once the key is settled,
+	// meaning that the cache confirmed that it kept the value of
+	// the key.
+	whenSettled bool
+}
+
+// writeTags writes the tags of a key that were collected while
+// uploading it, after all keys whose values the key consumed were
+// settled.
+func (rc *RecursiveComputer[TReference, TMetadata]) writeTags(us *keyUnsettledState[TReference, TMetadata]) error {
+	if checkInvariants && len(us.tagWrites) > 0 {
+		us.lock.Lock()
+		dead := us.dead
+		us.lock.Unlock()
+		if !dead {
+			checkWriteInvariants(us)
+		}
+	}
+	// Write lists of dependencies and other cache entries that
+	// only contain keys before writing graphlets and values. If
+	// storage reports that another build stored a different
+	// graphlet or value first, the key is invalidated, causing
+	// tags that have not been sent to storage to be dropped. The
+	// key can only adopt the value stored by the other build if the
+	// entries that lead to it are present.
+	//
+	// Tags leading to the graphlet are written once the key is
+	// settled.
+	if err := rc.writeTagsOfPhase(us, false); err != nil {
+		return err
+	}
+	// Keys whose value was computed, but don't have any result
+	// tags, are settled once their tags are written.
+	rc.maybeSettleComputedKeyState(us)
+	return nil
+}
+
+// writeTagsOfPhase writes the tags of a key that are written once all
+// keys whose values it consumed are settled (whenSettled == false), or
+// once the key itself is settled (whenSettled == true). Cache entries
+// that only contain keys are written first.
+func (rc *RecursiveComputer[TReference, TMetadata]) writeTagsOfPhase(us *keyUnsettledState[TReference, TMetadata], whenSettled bool) error {
+	writes := us.tagWrites
+	for _, isResult := range [...]bool{false, true} {
+		for i := range writes {
+			if w := &writes[i]; w.isResult == isResult && w.whenSettled == whenSettled {
+				if err := rc.writeTag(w); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// writeTag writes a single tag of a key to storage.
+func (rc *RecursiveComputer[TReference, TMetadata]) writeTag(w *tagWrite[TReference, TMetadata]) error {
+	ctx := keyGenerationTagContext[TReference, TMetadata]{uploadContext: &w.unsettled.uploadContext}
+	if !w.isResult {
+		return rc.tagStore.UpdateTag(ctx, w.tagKeyHash.Value, w.reference)
+	}
+	mode := rc.cacheResultTagMode
+	if w.replacing {
+		mode = model_tag.ResultTagModeReplacement
+	}
+	return rc.tagStore.UpdateResultTag(ctx, w.tagKeyHash.Value, w.reference, mode, w)
+}
+
+// discardingResultTagOutcomeReceiver is used to write result tags of
+// keys whose values are known to be stored, for which there is nothing
+// to confirm.
+type discardingResultTagOutcomeReceiver[TReference any] struct{}
+
+func (discardingResultTagOutcomeReceiver[TReference]) ReceiveResultTagOutcome(model_tag.ResultTagOutcome[TReference]) {
+}
+
+// keyGenerationContext is the context that is used to write the tags of
+// a key. It is cancelled when the key is invalidated, causing tags that
+// have not been sent to storage to be dropped. Checking the generation
+// of the key is cheaper than creating a context that can be cancelled
+// explicitly for every key that is uploaded.
+type keyGenerationContext[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	context.Context
+	unsettled *keyUnsettledState[TReference, TMetadata]
+}
+
+// keyGenerationTagContext is the context that is used to write the
+// tags of a key that were collected during its upload. Unlike the
+// context of the upload itself, it is only cancelled when the key is
+// invalidated, as tags may be sent to storage after the upload has
+// completed. The executor waits for them through FlushTags(). It
+// contains a single pointer, so that it can be converted to an
+// interface without allocating memory.
+type keyGenerationTagContext[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	uploadContext *keyGenerationContext[TReference, TMetadata]
+}
+
+func (keyGenerationTagContext[TReference, TMetadata]) Deadline() (time.Time, bool) {
+	return time.Time{}, false
+}
+
+func (keyGenerationTagContext[TReference, TMetadata]) Done() <-chan struct{} {
+	return nil
+}
+
+func (ctx keyGenerationTagContext[TReference, TMetadata]) Err() error {
+	if !ctx.uploadContext.unsettled.isCurrent() {
+		return context.Canceled
+	}
+	return nil
+}
+
+func (ctx keyGenerationTagContext[TReference, TMetadata]) Value(key any) any {
+	return ctx.uploadContext.Value(key)
+}
+
+// keyGenerationContextKey is the key under which a keyGenerationContext
+// returns itself from Value(), allowing code running as part of the
+// upload of a key to obtain the state of the generation being uploaded.
+type keyGenerationContextKey struct{}
+
+func (ctx *keyGenerationContext[TReference, TMetadata]) Err() error {
+	if !ctx.unsettled.isCurrent() {
+		return context.Canceled
+	}
+	return ctx.Context.Err()
+}
+
+func (ctx *keyGenerationContext[TReference, TMetadata]) Value(key any) any {
+	if key == (keyGenerationContextKey{}) {
+		return ctx
+	}
+	return ctx.Context.Value(key)
+}
+
+// getKeyGenerationContext returns the keyGenerationContext of the
+// upload of a key, if the key was not settled when its upload started.
+func getKeyGenerationContext[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ctx context.Context, ks *KeyState[TReference, TMetadata]) *keyGenerationContext[TReference, TMetadata] {
+	if uploadContext, ok := ctx.Value(keyGenerationContextKey{}).(*keyGenerationContext[TReference, TMetadata]); ok && uploadContext.unsettled.keyState == ks {
+		return uploadContext
+	}
+	return nil
+}
+
+// createLookupResult writes an object containing a LookupResult
+// message to the object store.
+func (rc *RecursiveComputer[TReference, TMetadata]) createLookupResult(ctx context.Context, tagKeyHash model_tag.DecodableKeyHash, lookupResult model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata]) (TReference, error) {
 	createdLookupResult, err := model_core.MarshalAndEncodeKeyed(
 		lookupResult,
 		rc.referenceFormat,
@@ -890,8 +1956,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeLookupResult(ctx contex
 		var badReference TReference
 		return badReference, err
 	}
-	lookupResultReference := rc.objectManager.ReferenceObject(lookupResultMetadataEntry)
-	return lookupResultReference, rc.tagStore.UpdateTag(ctx, tagKeyHash.Value, lookupResultReference)
+	return rc.objectManager.ReferenceObject(lookupResultMetadataEntry), nil
 }
 
 // readLookupResult resolves a tag and reads the LookupResult message
@@ -1136,6 +2201,7 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getValueState(p
 		e.missingDependencies[ks] = struct{}{}
 		return nil, nil, ""
 	}
+	rc.recordConsumedDependencyLocked(e.keyState, ks)
 	if err := ks.valueState.getError(); err != nil {
 		// In case of failures we always assume that the
 		// dependency is variable. This is done to ensure that
@@ -1287,6 +2353,11 @@ func computeSettledDependencies[TReference object.BasicReference, TMetadata mode
 		if _, ok := replacedVariableDependencies[ksDep]; ok {
 			continue
 		}
+		if !ksDep.valueState.isEvaluated() {
+			// The dependency was invalidated after its value
+			// was consumed. The key is evaluated again.
+			return nil
+		}
 		switch c := ksDep.valueState.getDependenciesHashRecordReference().CompareByHeight(dependenciesHashRecordReference); {
 		case c < 0:
 			settledVariableDependencies[ksDep] = struct{}{}
@@ -1379,6 +2450,9 @@ type variableDependenciesGatherer[TReference object.BasicReference, TMetadata mo
 	hoistedVariableDependencies     map[*KeyState[TReference, TMetadata]]struct{}
 	nestedVariableDependencies      map[*KeyState[TReference, TMetadata]]struct{}
 	nestableVariableDependencies    nestableKeyStatesHeap[TReference, TMetadata]
+	// Set if a dependency was invalidated after its value was
+	// consumed. The outcome of the evaluation is then discarded.
+	dependencyInvalidated bool
 }
 
 // newVariableDependenciesGatherer creates a variableDependenciesGatherer
@@ -1414,6 +2488,12 @@ func (g *variableDependenciesGatherer[TReference, TMetadata]) isNew(ksDep *KeySt
 // nested, and queues it if it is eligible for nesting.
 func (g *variableDependenciesGatherer[TReference, TMetadata]) hoistDependency(ksDep *KeyState[TReference, TMetadata]) {
 	g.hoistedVariableDependencies[ksDep] = struct{}{}
+	if !ksDep.valueState.isEvaluated() {
+		// The dependency was invalidated after its value was
+		// consumed, meaning its value can no longer be compared.
+		g.dependencyInvalidated = true
+		return
+	}
 	if !ksDep.valueState.isOverridden() &&
 		!ksDep.isNeverNested() &&
 		ksDep.valueState.getDependenciesHashRecordReference().CompareByHeight(g.dependenciesHashRecordReference) > 0 &&
@@ -1434,7 +2514,7 @@ func (g *variableDependenciesGatherer[TReference, TMetadata]) nestDependency(ksD
 		pendingVariableDependencies = pendingVariableDependencies[:len(pendingVariableDependencies)-1]
 		for _, ksHoisted := range ksNested.valueState.getHoistedDependencies() {
 			if g.isNew(ksHoisted) {
-				if compareKeyStatesByHeight(ksHoisted, ksDep) > 0 {
+				if ksHoisted.valueState.isEvaluated() && compareKeyStatesByHeight(ksHoisted, ksDep) > 0 {
 					g.nestedVariableDependencies[ksHoisted] = struct{}{}
 					pendingVariableDependencies = append(pendingVariableDependencies, ksHoisted)
 				} else {
@@ -1495,9 +2575,15 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesCompu
 	rc.lock.RLock()
 	gatherer.gatherDependencies(directVariableDependencies)
 	hoistedVariableDependencies := sortedKeyStates(gatherer.hoistedVariableDependencies)
-	settledVariableDependencies := computeSettledDependencies(variableDependencyValueState.dependenciesHashRecordReference, hoistedVariableDependencies, rc.maximumHoistedDependenciesCount)
+	var settledVariableDependencies []*KeyState[TReference, TMetadata]
+	if !gatherer.dependencyInvalidated {
+		settledVariableDependencies = computeSettledDependencies(variableDependencyValueState.dependenciesHashRecordReference, hoistedVariableDependencies, rc.maximumHoistedDependenciesCount)
+	}
 	rc.lock.RUnlock()
-	if len(hoistedVariableDependencies) == 0 {
+	if len(hoistedVariableDependencies) == 0 && !gatherer.dependencyInvalidated {
+		// Keys that consumed the value of an invalidated key
+		// are invalidated as well, causing the evaluation to
+		// be discarded.
 		panic("key does not have any hoisted variable dependencies")
 	}
 
@@ -1541,6 +2627,7 @@ func (ksl *keyStateList[TReference, TMetadata]) pushLast(ks *KeyState[TReference
 	ks.nextKey = &ksl.head
 	ks.previousKey.nextKey = ks
 	ks.nextKey.previousKey = ks
+	ks.list = ksl
 	ksl.count++
 }
 
@@ -1553,6 +2640,7 @@ func (ksl *keyStateList[TReference, TMetadata]) remove(ks *KeyState[TReference, 
 	ks.nextKey.previousKey = ks.previousKey
 	ks.previousKey = nil
 	ks.nextKey = nil
+	ks.list = nil
 	ksl.count--
 }
 
@@ -1595,12 +2683,17 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	tier int8
 	// Whether the key's type is never cached.
 	neverCached bool
+	// Whether the key's type belongs to a function that is not
+	// pure.
+	impure bool
 	// State pertaining to the deep entries of the key, if any.
 	deep *deepKeyState[TReference, TMetadata]
 
-	// Pointers to siblings in the keyStateList.
+	// Pointers to siblings in the keyStateList, and the list
+	// itself.
 	previousKey *KeyState[TReference, TMetadata]
 	nextKey     *KeyState[TReference, TMetadata]
+	list        *keyStateList[TReference, TMetadata]
 
 	// The number of keys on which this key depends that have not
 	// been computed yet. Keys may not be queued if this field is
@@ -1626,6 +2719,40 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	currentEvaluationStart time.Time
 	restarts               uint32
 
+	// Whether the key is settled, meaning that its value is known
+	// to be the one stored in the cache, and all keys whose values
+	// it consumed are settled as well. Settled keys are never
+	// invalidated.
+	settled atomic.Bool
+	// Incremented every time the key is invalidated. This allows
+	// references to the key that were recorded before it was
+	// invalidated to be ignored. It is atomic, so that contexts
+	// used to write tags can be checked without holding the
+	// RecursiveComputer's lock.
+	generation atomic.Uint32
+	// Whether the key was invalidated during this build, because
+	// another build stored a different value for it in the cache.
+	adopted bool
+	// Whether the key was invalidated during this build, either
+	// because it adopted a value or because it consumed the value
+	// of a key that was invalidated.
+	invalidated bool
+	// State that is only tracked while the key has been evaluated,
+	// but is not settled yet.
+	unsettled atomic.Pointer[keyUnsettledState[TReference, TMetadata]]
+	// Keys that are not settled whose values were consumed by the
+	// current evaluation of this key, and their generation at the
+	// time they were consumed. It may contain duplicates.
+	consumedDependencies []keyStateGeneration[TReference, TMetadata]
+	// Whether consumedDependencies contains values hashed by a
+	// cache lookup that yielded a miss, which need to be retained
+	// until the key is evaluated.
+	consumedDependenciesCarried bool
+	// Storage for consumedDependencies, so that keys that consume
+	// few values that are not settled don't need a separate
+	// allocation.
+	consumedDependenciesStorage [2]keyStateGeneration[TReference, TMetadata]
+
 	// The progress that the evaluation function reported most
 	// recently while evaluating the key. This field is cleared when
 	// the evaluation function returns.
@@ -1638,6 +2765,59 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 // that lookups of parents use their values.
 func (ks *KeyState[TReference, TMetadata]) isNeverNested() bool {
 	return ks.tier >= 0 || ks.neverCached
+}
+
+// keyUnsettledState contains the state of a generation of a key that
+// has been evaluated, but is not settled yet.
+type keyUnsettledState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	computer   *RecursiveComputer[TReference, TMetadata]
+	keyState   *KeyState[TReference, TMetadata]
+	generation uint32
+	// If set, the value of the key is known to be stored (e.g.,
+	// because it was obtained from the cache). Otherwise, the key
+	// is only settled after its tags are written, and the cache has
+	// confirmed that it kept them.
+	valueIsStored bool
+
+	// The number of keys whose values were consumed that are not
+	// settled. Tags of the key are written once it reaches zero.
+	unsettledDependenciesCount atomic.Int64
+	// The number of result tags of the key for which the cache has
+	// not confirmed that it kept them.
+	pendingResultTagsCount atomic.Int64
+
+	// The context that is used to write the tags of the key.
+	uploadContext keyGenerationContext[TReference, TMetadata]
+
+	lock sync.Mutex
+	// Fields below are protected by lock.
+	settling       bool
+	settled        bool
+	dead           bool
+	uploadFinished bool
+	held           bool
+	// Whether a loss of one of the result tags of the key has
+	// been handled. A key may lose multiple result tags, but only
+	// adopts the value of another build once.
+	lossHandled bool
+	// Keys that consumed the value of this key while it was not
+	// settled. They are counted down once this key is settled, and
+	// are invalidated if this key is invalidated.
+	consumers   []*keyUnsettledState[TReference, TMetadata]
+	settledWait chan struct{}
+	// Tags of the key that were collected while uploading it.
+	tagWrites []tagWrite[TReference, TMetadata]
+
+	// Storage for the slices above, so that keys having few
+	// consumers or tags don't need separate allocations.
+	consumersStorage [4]*keyUnsettledState[TReference, TMetadata]
+	tagWritesStorage [3]tagWrite[TReference, TMetadata]
+}
+
+// keyStateGeneration is a reference to a specific generation of a key.
+type keyStateGeneration[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	keyState   *KeyState[TReference, TMetadata]
+	generation uint32
 }
 
 func sortedKeyStates[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](keyStates map[*KeyState[TReference, TMetadata]]struct{}) []*KeyState[TReference, TMetadata] {
@@ -2250,6 +3430,9 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 		}
 		if usable && len(unevaluatedDependencies) == 0 {
 			dependenciesHash = computeDependenciesHash(dependencies)
+			for _, ksDep := range dependencies {
+				rc.recordConsumedDependencyLocked(ks, ksDep)
+			}
 		}
 		rc.lock.RUnlock()
 		if !usable {
@@ -2476,9 +3659,11 @@ func (vs *noDependenciesComputedValueState[TReference, TMetadata]) upload(ctx co
 		return vs, err
 	}
 
-	rootLookupResultReference, err := rc.storeLookupResult(
+	rootLookupResultReference, err := rc.storeHitLookupResult(
 		ctx,
+		ks,
 		rootTagKeyHash,
+		lookupResultKindHitValue,
 		model_core.MustBuildPatchedMessage(
 			func(patcher *model_core.ReferencePatcher[TMetadata]) *model_evaluation_cache_pb.LookupResultBuilder {
 				return (&model_evaluation_cache_pb.LookupResultBuilder{}).
@@ -2542,8 +3727,32 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload
 	// lookup result entry having the same dependencies would never
 	// be requested. There is also no need to upload it if the
 	// value was obtained from the cache in the first place.
+	writeHitValue := !slices.Equal(vs.hoistedVariableDependencies, vs.directVariableDependencies)
+	valueVariableDependencies := vs.directVariableDependencies
+	if rc.cacheResultTagMode != model_tag.ResultTagModeMutable {
+		// When writing results, the cache keeps the value
+		// written first. Which dependencies are hoisted depends
+		// on the value of the key, meaning that builds that
+		// computed different values may store their graphlets
+		// under different tags. For keys of functions that are
+		// not pure, always upload the "hit value" lookup
+		// result. It only depends on the direct dependencies,
+		// meaning that such builds store it under the same tag,
+		// causing one of them to adopt the value of the other.
+		//
+		// Keys of pure functions are only uploaded once the
+		// values they consumed are settled, meaning that builds
+		// compute identical values for them, and store their
+		// graphlets under the same tag. The graphlet is the only
+		// result that is written for them, so that the cache
+		// only needs to decide once per key.
+		writeHitValue = ks.impure
+		if !ks.impure {
+			valueVariableDependencies = nil
+		}
+	}
 	var buildHitValue lookupResultBuilder[TMetadata]
-	if !vs.valueIsCached && !slices.Equal(vs.hoistedVariableDependencies, vs.directVariableDependencies) {
+	if !vs.valueIsCached && writeHitValue {
 		buildHitValue = func() (model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata], error) {
 			evaluation, err := GraphletGetEvaluation(ctx, rc.graphletReader, vs.graphlet)
 			if err != nil {
@@ -2562,7 +3771,7 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload
 		ctx,
 		ks,
 		vs.hoistedVariableDependencies,
-		vs.directVariableDependencies,
+		valueVariableDependencies,
 		buildHitGraphlet,
 		buildHitValue,
 	)
@@ -2701,6 +3910,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 	if rootNeedsUpdate {
 		if err := rc.storeInitialLookupResult(
 			ctx,
+			ks,
 			rootTagKeyHash,
 			graphletInitialDependencies,
 			valueInitialDependencies,
@@ -2719,6 +3929,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadVariableDependenciesLo
 // evaluation is returned. The returned boolean indicates whether the
 // resulting list differs from the existing one.
 func (rc *RecursiveComputer[TReference, TMetadata]) intersectCachedKeys(ctx context.Context, existingKeys model_core.Message[protorecord.RepeatedMessage[model_evaluation_pb.KeysView], TReference], dependencies []*KeyState[TReference, TMetadata]) ([]*KeyState[TReference, TMetadata], bool, error) {
+	if len(dependencies) == 0 {
+		// No list is stored for the current evaluation (e.g.,
+		// because no value is written for the key).
+		return nil, !existingKeys.Message.IsEmpty(), nil
+	}
 	existingKeyReferences, ok, err := rc.getCachedKeyReferences(ctx, existingKeys)
 	if err != nil {
 		return nil, false, err
@@ -2783,6 +3998,13 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadLookupResultChain(
 			}
 		}
 		rc.lock.RLock()
+		if !ks.isUploadingLocked(ctx) {
+			// The key was invalidated while it was being
+			// uploaded, meaning that the values of its
+			// dependencies may have been discarded.
+			rc.lock.RUnlock()
+			return badReference, false, status.Error(codes.Canceled, "Key was invalidated")
+		}
 		dependenciesHash := computeDependenciesHash(sortedGatheredDependencies)
 		rc.lock.RUnlock()
 		tagKeyHash, err := rc.getCacheLookupTagKeyHash(ks, (&model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookupBuilder{}).SetScope(scope).SetDependenciesHash(dependenciesHash[:]))
@@ -2797,7 +4019,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadLookupResultChain(
 			if err != nil {
 				return badReference, false, err
 			}
-			lookupResultReference, err := rc.storeLookupResult(ctx, tagKeyHash, lookupResult)
+			kind := lookupResultKindHitValue
+			if scope == model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookup_GRAPHLET {
+				kind = lookupResultKindHitGraphlet
+			}
+			lookupResultReference, err := rc.storeHitLookupResult(ctx, ks, tagKeyHash, kind, lookupResult)
 			if err != nil {
 				return badReference, false, err
 			}
@@ -2839,7 +4065,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadLookupResultChain(
 			}
 		}
 		if needsUpdate {
-			if err := rc.storeMissingDependenciesLookupResult(ctx, tagKeyHash, additionalDependencies); err != nil {
+			if err := rc.storeMissingDependenciesLookupResult(ctx, ks, tagKeyHash, additionalDependencies, scope == model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookup_GRAPHLET && ks.impure); err != nil {
 				return badReference, false, err
 			}
 		}
@@ -2855,6 +4081,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadLookupResultChain(
 // the expected sets of dependencies of a key's graphlet and value.
 func (rc *RecursiveComputer[TReference, TMetadata]) storeInitialLookupResult(
 	ctx context.Context,
+	ks *KeyState[TReference, TMetadata],
 	tagKeyHash model_tag.DecodableKeyHash,
 	graphletVariableDependencies []*KeyState[TReference, TMetadata],
 	valueVariableDependencies []*KeyState[TReference, TMetadata],
@@ -2892,11 +4119,20 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeInitialLookupResult(
 
 	_, err = rc.storeLookupResult(
 		ctx,
+		ks,
 		tagKeyHash,
 		model_core.NewPatchedMessage(
 			(&model_evaluation_cache_pb.LookupResultBuilder{}).SetInitial(lookupResultInitial.Message.Build()),
 			lookupResultInitial.Patcher,
 		),
+		// The initial lookup result is also needed to look up
+		// the value of the key, which a key that loses a race
+		// needs to adopt the value of another build. It only
+		// contains keys, meaning that a build that loses can
+		// at most cause lookups of the graphlet to miss, after
+		// which they fall back to looking up the value.
+		/* whenSettled = */
+		false,
 	)
 	return err
 }
@@ -2910,8 +4146,10 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeInitialLookupResult(
 // the minimum object size, or consists of a single node.
 func (rc *RecursiveComputer[TReference, TMetadata]) storeMissingDependenciesLookupResult(
 	ctx context.Context,
+	ks *KeyState[TReference, TMetadata],
 	tagKeyHash model_tag.DecodableKeyHash,
 	additionalVariableDependencies []*KeyState[TReference, TMetadata],
+	whenSettled bool,
 ) error {
 	keys, err := rc.getKeysForSortedList(ctx, additionalVariableDependencies)
 	if err != nil {
@@ -2919,6 +4157,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeMissingDependenciesLook
 	}
 	_, err = rc.storeLookupResult(
 		ctx,
+		ks,
 		tagKeyHash,
 		model_core.NewPatchedMessage(
 			(&model_evaluation_cache_pb.LookupResultBuilder{}).
@@ -2929,6 +4168,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeMissingDependenciesLook
 				),
 			keys.Patcher,
 		),
+		whenSettled,
 	)
 	return err
 }

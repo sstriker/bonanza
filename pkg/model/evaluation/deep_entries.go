@@ -19,6 +19,9 @@ import (
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // Deep entries of keys of the frontier.
@@ -291,6 +294,12 @@ func (vs *deepLookingUpValueState[TReference, TMetadata]) evaluate(ctx context.C
 		}
 		if usable && len(unevaluatedDependencies) == 0 {
 			dependenciesHash = computeDependenciesHash(cut)
+			// A hit is only settled once the keys whose
+			// values were hashed are settled, and is
+			// invalidated if any of them is.
+			for _, ksDep := range cut {
+				rc.recordConsumedDependencyLocked(ks, ksDep)
+			}
 		}
 		rc.lock.RUnlock()
 		if !usable {
@@ -538,14 +547,23 @@ func (rc *RecursiveComputer[TReference, TMetadata]) computeCut(ctx context.Conte
 		}
 
 		// Only wait if no keys have been uploaded since the
-		// walk was performed.
+		// walk was performed. Stop if the key was invalidated
+		// or evaluation was aborted, as keys below may then
+		// never be uploaded.
 		rc.lock.Lock()
 		if rc.uploadedKeysCount == uploadedKeysCount {
 			if err := rc.uploadedKeysWait.Wait(ctx, &rc.lock); err != nil {
 				return nil, nil, 0, cutUnavailable, err
 			}
 		}
+		aborted := rc.abortErr != nil
 		rc.lock.Unlock()
+		if err := ctx.Err(); err != nil {
+			return nil, nil, 0, cutUnavailable, err
+		}
+		if aborted {
+			return nil, nil, 0, cutUnavailable, status.Error(codes.Aborted, "Evaluation was aborted")
+		}
 	}
 }
 
@@ -645,6 +663,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadDeepEntries(ctx contex
 				}
 				storedCutListReference, err := rc.storeLookupResult(
 					ctx,
+					ks,
 					cutTagKeyHash,
 					model_core.NewPatchedMessage(
 						(&model_evaluation_cache_pb.LookupResultBuilder{}).
@@ -655,6 +674,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadDeepEntries(ctx contex
 							),
 						keys.Patcher,
 					),
+					/* whenSettled = */ true,
 				)
 				if err != nil {
 					return err
@@ -687,6 +707,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadDeepEntries(ctx contex
 		}
 		deepEntryReference, err := rc.storeLookupResult(
 			ctx,
+			ks,
 			tagKeyHash,
 			model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_evaluation_cache_pb.LookupResultBuilder {
 				hitDeep := (&model_evaluation_cache_pb.LookupResult_HitDeepBuilder{}).
@@ -707,6 +728,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadDeepEntries(ctx contex
 				}
 				return (&model_evaluation_cache_pb.LookupResultBuilder{}).SetHitDeep(hitDeep.Build())
 			}),
+			/* whenSettled = */ true,
 		)
 		if err != nil {
 			return err
@@ -724,6 +746,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadDeepEntries(ctx contex
 			reference: model_core.CopyDecodable(tagKeyHash, deepEntryReference),
 		}
 		rc.lock.Lock()
+		if err := ctx.Err(); err != nil {
+			// The key was invalidated while its deep
+			// entries were being written.
+			rc.lock.Unlock()
+			return err
+		}
 		ks.getDeepKeyStateLocked().entries[stopSet] = entry
 		rc.lock.Unlock()
 		finerEntry = &entry
