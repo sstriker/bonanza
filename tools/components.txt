@@ -1,29 +1,27 @@
 # name | remote (origin=fork, upstream) | branch | expected sha prefix or "head" | source label
-pr-78-object-kind-metrics|upstream|refs/pull/78/head|PENDING|#78
-pr-77-storage-batching|upstream|refs/pull/77/head|PENDING|#77
-pr-53-test-command|upstream|refs/pull/53/head|PENDING|#53
-pr-59-config-feature-flag|upstream|refs/pull/59/head|PENDING|#59
-pr-86-bazel-lib-to-label|upstream|refs/pull/86/head|PENDING|#86
-pr-87-host-dependencies|upstream|sstriker/20261210-host-dependencies|PENDING|#87
-pr-89-credentials-prototype|upstream|sstriker/20261210-credentials-prototype|PENDING|#89
-pr-91-credential-identity|upstream|sstriker/20261210-credential-identity|PENDING|#91
-pr-93-credential-endpoint|upstream|sstriker/20261210-credential-endpoint|PENDING|#93
-affinity-hint|origin|sstriker/20261214-affinity-hint|PENDING|sstriker/20261214-affinity-hint
-pr-102-package-after-rule|origin|sstriker/20261213-package-after-rule|PENDING|#102
-query-tables|origin|sstriker/20261214-query-tables|PENDING|sstriker/20261214-query-tables|pick:04857820 3737eed5 a32d03ad 4e5d682b
-git-repository-repro|origin|sstriker/20261212-git-repository-repro|PENDING|sstriker/20261212-git-repository-repro
-lease-renewal-retry|origin|sstriker/20261213-lease-renewal-retry|PENDING|sstriker/20261213-lease-renewal-retry
-deterministic-action-results|origin|sstriker/20261212-deterministic-action-results|PENDING|sstriker/20261212-deterministic-action-results
-tag-bloom-filter|upstream|sstriker/tag-bloom-filter|PENDING|upstream sstriker/tag-bloom-filter|tip:1
-perf-int|origin|sstriker/20261211_perf_int|PENDING|sstriker/20261211_perf_int
-cryptography-overview-exposure|origin|sstriker/20261213-cryptography-overview-exposure|PENDING|sstriker/20261213-cryptography-overview-exposure
-query-design|origin|sstriker/20261212-query-design|PENDING|sstriker/20261212-query-design
-query-measurements|origin|sstriker/20261212-query-measurements|PENDING|sstriker/20261212-query-measurements|pick:ace49725 ba53123c a2fa71b6
-fanout-design-review|origin|sstriker/20261212-fanout-design-review|PENDING|sstriker/20261212-fanout-design-review
-storage-exposure-review|origin|sstriker/20261212-storage-exposure-review|PENDING|sstriker/20261212-storage-exposure-review
-reproducibility|origin|sstriker/20261212-reproducibility|PENDING|sstriker/20261212-reproducibility
-proto-f1|origin|sstriker/20261211-proto-f1|PENDING|sstriker/20261211-proto-f1
-proto-c3|origin|sstriker/20261211-proto-c3|PENDING|sstriker/20261211-proto-c3
-proto-c4|origin|sstriker/20261211-proto-c4|PENDING|sstriker/20261211-proto-c4
-proto-f3|origin|sstriker/20261211-proto-f3|PENDING|sstriker/20261211-proto-f3
-actioncache|origin|sstriker/20261211-actioncache|PENDING|sstriker/20261211-actioncache
+pr-78-object-kind-metrics|upstream|refs/pull/78/head|f4346b9f|#78
+pr-77-storage-batching|upstream|refs/pull/77/head|ac7386b0|#77
+pr-53-test-command|upstream|refs/pull/53/head|c1e04681|#53
+pr-59-config-feature-flag|upstream|refs/pull/59/head|d1fcd379|#59
+pr-86-bazel-lib-to-label|upstream|refs/pull/86/head|752cdafe|#86
+pr-87-host-dependencies|upstream|sstriker/20261210-host-dependencies|d2bf97ad|#87
+pr-89-credentials-prototype|upstream|sstriker/20261210-credentials-prototype|8f556889|#89
+pr-91-credential-identity|upstream|sstriker/20261210-credential-identity|4bd1f84f|#91
+pr-93-credential-endpoint|upstream|sstriker/20261210-credential-endpoint|5deacba0|#93
+affinity-hint|origin|sstriker/20261214-affinity-hint|1a30132f|sstriker/20261214-affinity-hint
+pr-102-package-after-rule|origin|sstriker/20261213-package-after-rule|da42ba5f|#102
+query-tables|origin|sstriker/20261214-query-tables|511c369f|sstriker/20261214-query-tables
+git-repository-repro|origin|sstriker/20261212-git-repository-repro|c0acf26e|sstriker/20261212-git-repository-repro
+lease-renewal-retry|origin|sstriker/20261213-lease-renewal-retry|e081ef1f|sstriker/20261213-lease-renewal-retry
+deterministic-action-results|origin|sstriker/20261212-deterministic-action-results|605d530a|sstriker/20261212-deterministic-action-results
+tag-bloom-filter|upstream|sstriker/tag-bloom-filter|d2b57617|upstream sstriker/tag-bloom-filter|tip:1
+actioncache|origin|sstriker/20261215-actioncache|b644810a|sstriker/20261215-actioncache
+proto-c3|origin|sstriker/20261215-proto-c3|25b2d599|sstriker/20261215-proto-c3
+proto-c4|origin|sstriker/20261215-proto-c4|39864469|sstriker/20261215-proto-c4|tip:6
+cryptography-overview-exposure|origin|sstriker/20261213-cryptography-overview-exposure|fe650795|sstriker/20261213-cryptography-overview-exposure
+query-design|origin|sstriker/20261212-query-design|ed0fe193|sstriker/20261212-query-design|pick:32c437c5 f8e65702 890a8ab4 417687e5 61968a22 278f8a81 5f2af86f fa8ffc24 78e0ad35 c184773c 34c4299a d2fd711b 3bb1d5bb da1dd3e7 c75cdbd0 eb9b9304 ed0fe193
+query-measurements|origin|sstriker/20261212-query-measurements|a2fa71b6|sstriker/20261212-query-measurements|pick:ace49725 ba53123c
+fanout-design-review|origin|sstriker/20261212-fanout-design-review|6a570014|sstriker/20261212-fanout-design-review|pick:5b7148d5 d49bf0a4 6a570014
+storage-exposure-review|origin|sstriker/20261212-storage-exposure-review|7220361a|sstriker/20261212-storage-exposure-review|pick:d55f1518
+reproducibility|origin|sstriker/20261212-reproducibility|29d1f7e6|sstriker/20261212-reproducibility|pick:876acbc4 29d1f7e6
+# First-value-wins (sstriker/20261215-fvw-*, top finished step): to be added here.

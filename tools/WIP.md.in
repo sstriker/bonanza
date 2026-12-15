@@ -24,51 +24,45 @@ and to read or build the combined state.
 
 | # | Area | What it addresses | Source | Head merged | Status |
 |---|------|-------------------|--------|-------------|--------|
-| 1 | Builder / metrics | Object pool metrics by object kind; objects written through typed MessageObjectWriters | [#78](https://github.com/bonanzabuild/bonanza/pull/78) (fork `sstriker/object-kind-metrics`) | `728d0ae8` | open PR |
+| 1 | Builder / metrics | Object pool metrics by object kind; objects written through typed MessageObjectWriters | [#78](https://github.com/bonanzabuild/bonanza/pull/78) (fork `sstriker/object-kind-metrics`) | `f4346b9f` | open PR |
 | 2 | Storage | Batched object uploads: bidirectional `UploadObjects()` stream, bounded unsent results, up/downloader metrics, single-replica frontend option, storage write-path load generator | [#77](https://github.com/bonanzabuild/bonanza/pull/77) (fork `sstriker/storage-batching`) | `ac7386b0` | open PR |
-| 3 | Client / analysis | `bazel test` support (TestResult, TestSummary, `run_tests`; several keys evaluated in one evaluation) | [#53](https://github.com/bonanzabuild/bonanza/pull/53) (fork `claude/test-command`) | `34c8dfbb` | open PR |
+| 3 | Client / analysis | `bazel test` support (TestResult, TestSummary, `run_tests`; several keys evaluated in one evaluation) | [#53](https://github.com/bonanzabuild/bonanza/pull/53) (fork `claude/test-command`) | `c1e04681` | open PR |
 | 4 | Starlark | `config_feature_flag()` | [#59](https://github.com/bonanzabuild/bonanza/pull/59) (fork `claude/config-feature-flag`) | `d1fcd379` | open PR |
 | 5 | Dependencies | Patch bazel_lib's `write_source_file()` to resolve `out_file` correctly | [#86](https://github.com/bonanzabuild/bonanza/pull/86) (fork `claude/bazel-lib-to-label`) | `752cdafe` | open PR |
-| 6 | Repositories | Named repo platforms, `--repo_platform_env`, `--repo_strategy`; per-variable `repository_os.environ`/`getenv()` dependencies | [#87](https://github.com/bonanzabuild/bonanza/pull/87) (upstream `sstriker/20261210-host-dependencies`) | `4566d146` | open PR |
-| 7 | Credentials | `bonanza_credential_service`; fetchers obtain credentials on behalf of a build; results obtained with credentials only reused by builds that may obtain them | [#89](https://github.com/bonanzabuild/bonanza/pull/89) (upstream `sstriker/20261210-credentials-prototype`) | `98152916` | open PR (stack 1/3) |
-| 8 | Credentials | `--credential_helper` for remote services; `--credential_host`; authenticated clients and fetchers | [#91](https://github.com/bonanzabuild/bonanza/pull/91) (upstream `sstriker/20261210-credential-identity`) | `84caf704` | open PR (stack 2/3) |
-| 9 | Credentials | `bonanza_credential_helper`; workers serve credentials to commands of builds that carry a grant | [#93](https://github.com/bonanzabuild/bonanza/pull/93) (upstream `sstriker/20261210-credential-endpoint`) | `056ab1af` | open PR (stack 3/3) |
-| 10 | Analysis | `target_compatible_with` accepted on `alias()`, and enforced inside `VisibleTarget` | [#100](https://github.com/bonanzabuild/bonanza/pull/100) (fork `sstriker/20261213-alias-target-compatible-with`) | `7b416686` | open PR |
-| 11 | Starlark | `package()` permitted after targets have been declared | [#102](https://github.com/bonanzabuild/bonanza/pull/102) (fork `sstriker/20261213-package-after-rule`) | `343115fc` | open PR |
-| 12 | Repositories | Reproducible `git_repository` fetch: single `git clone --revision`, falling back to a full clone if a shallow one fails | `sstriker/20261212-git-repository-repro` | `f8376e1d` | no PR yet: needs Git ≥ 2.49 on workers |
-| 13 | Storage | Lease fixes, in order: don't invalidate leases for incarnations hashes of outdated views (`6cfaeba3`, also `sstriker/20261213-incarnations-hash-alternation`); announce new incarnations hashes before using them (`fe0540b2`, also `sstriker/20261213-lease-startup-race`); retry lease renewal once when the children's leases are rejected (`a87f76be`) | `sstriker/20261213-lease-renewal-retry` | `a87f76be` | no PR yet (UPSTREAMING.md Fixes 1–3) |
-| 14 | Analysis | RawActionResult values only store the outcome of an action (no worker ID, timings, resource usage), so re-running an action doesn't invalidate dependents | `sstriker/20261212-deterministic-action-results` | `48ed9ff3` | no PR yet (superseded in content by the version in row 27); UPSTREAMING.md Fix 4 |
-| 15 | Storage | Storage frontends answer lookups of absent tags from Bloom filters of shard keys | upstream `sstriker/tag-bloom-filter` (tip commit only) | `3b40a820` | no PR, kept PR-less on purpose |
-| 16 | Performance | perf-base (merges of #77, #78, #86, #87, Ed's #92 and #95, plus demo tweaks), prototypes F1 (graphlet hit index), C3 (tag signature verification inside storage), C4 (streams for tag operations), F3 (builder-local tag resolution cache), action cache, frontier, fan-out, deep-cut cache fix | `sstriker/20261211_perf_int` | `32bd73e7` | prototype; depends on closed #92 |
-| 17 | Docs | Cryptography overview: what storage and the scheduler can observe | `sstriker/20261213-cryptography-overview-exposure` | `fe650795` | design doc |
-| 18 | Docs | Query design (fanned-out, streamed query evaluation) and `--keep_going` for query | `sstriker/20261212-query-design` | `c75cdbd0` | design doc |
-| 19 | Docs | Cost of `bazel query` on bb-storage (measurement document only) | `sstriker/20261212-query-measurements` (doc commit only) | `ace49725` | design doc |
-| 20 | Docs | Review of the fan-out follow-up design | `sstriker/20261212-fanout-design-review` | `d49bf0a4` | design doc |
-| 21 | Docs | What the read-path changes expose to storage | `sstriker/20261212-storage-exposure-review` | `d55f1518` | design doc |
-| 22 | Docs | Why two builds of bb-storage store different results | `sstriker/20261212-reproducibility` | `876acbc4` | design doc |
-| 23 | Performance | F1 follow-up: pin what the graphlet hit index exposes to storage | `sstriker/20261211-proto-f1` | `46ec9059` | prototype |
-| 24 | Performance / security | C3 follow-up: shards always verify tag signatures before storing; `NewResolver` always verifies | `sstriker/20261211-proto-c3` | `c96c955e` | prototype |
-| 25 | Performance | C4 follow-up: round timeouts of tag stream operations up to whole seconds | `sstriker/20261211-proto-c4` | `89fa57df` | prototype |
-| 26 | Performance | F3 follow-up: test that `GetStorageState` is subject to the frontend's authentication | `sstriker/20261211-proto-f3` | `072ee13a` | prototype |
-| 27 | Performance | Action cache follow-ups: best-effort use (lookup and store failures, including tag writes, are logged and ignored), only successful commands cached, outcome-only results, more tests (supersedes `proto-actioncache` `089cb613`) | `sstriker/20261211-actioncache` | `bd7b7eb3` | prototype |
-| 28 | Demo | Restore the demo's second storage replica (undo perf_int's benchmark-only `fbe98218`) | commit on wip | — | wip only |
+| 6 | Repositories | Named repo platforms, `--repo_platform_env`, `--repo_strategy`; per-variable `repository_os.environ`/`getenv()` dependencies | [#87](https://github.com/bonanzabuild/bonanza/pull/87) (upstream `sstriker/20261210-host-dependencies`) | `d2bf97ad` | open PR |
+| 7 | Credentials | `bonanza_credential_service`; fetchers obtain credentials on behalf of a build; results obtained with credentials only reused by builds that may obtain them | [#89](https://github.com/bonanzabuild/bonanza/pull/89) (upstream `sstriker/20261210-credentials-prototype`) | `8f556889` | open PR (stack 1/3) |
+| 8 | Credentials | `--credential_helper` for remote services; `--credential_host`; authenticated clients and fetchers | [#91](https://github.com/bonanzabuild/bonanza/pull/91) (upstream `sstriker/20261210-credential-identity`) | `4bd1f84f` | open PR (stack 2/3) |
+| 9 | Credentials | `bonanza_credential_helper`; workers serve credentials to commands of builds that carry a grant | [#93](https://github.com/bonanzabuild/bonanza/pull/93) (upstream `sstriker/20261210-credential-endpoint`) | `5deacba0` | open PR (stack 3/3) |
+| 10 | Scheduling | Affinity key on `ExecuteRequest`; commands of a module extension or repo rule carry one, so the scheduler may run them on the same worker; `InMemoryBuildQueue` retains it | `sstriker/20261214-affinity-hint` | `1a30132f` | no PR yet |
+| 11 | Starlark | `package()` permitted after targets have been declared | [#102](https://github.com/bonanzabuild/bonanza/pull/102) (fork `sstriker/20261213-package-after-rule`) | `da42ba5f` | open PR |
+| 12 | Query | Follow dependencies in queries through one table per package (with three preparatory refactorings) | `sstriker/20261214-query-tables` | `511c369f` | no PR yet |
+| 13 | Repositories | Reproducible `git_repository` fetch: single `git clone --revision`, falling back to a full clone if a shallow one fails | `sstriker/20261212-git-repository-repro` | `c0acf26e` | no PR yet: needs Git ≥ 2.49 on workers |
+| 14 | Storage | Lease fixes, in order: don't invalidate leases for incarnations hashes of outdated views (`ce280579`); announce new incarnations hashes before using them (`465033a6`); retry lease renewal once when the children's leases are rejected (`e081ef1f`) | `sstriker/20261213-lease-renewal-retry` | `e081ef1f` | no PR yet (UPSTREAMING.md Fixes 1–3) |
+| 15 | Analysis | RawActionResult values only store the outcome of an action (no worker ID, timings, resource usage), so re-running an action doesn't invalidate dependents | `sstriker/20261212-deterministic-action-results` | `605d530a` | no PR yet (also the first commit of the action cache, row 17); UPSTREAMING.md Fix 4 |
+| 16 | Storage | Storage frontends answer lookups of absent tags from Bloom filters of shard keys | upstream `sstriker/tag-bloom-filter` (tip commit only) | `d2b57617` | no PR, kept PR-less on purpose |
+| 17 | Performance | Action cache: results of actions stored in the tag store under keys that only cover what is sent to the worker; best-effort use, only successful commands cached, outcome-only results | `sstriker/20261215-actioncache` | `b644810a` | prototype |
+| 18 | Performance / security | C3: tag records with checksums; `BONANZA_PROTO_C3` selects where tag signatures are verified; shards always verify before storing; `NewResolver` always verifies | `sstriker/20261215-proto-c3` | `25b2d599` | prototype |
+| 19 | Performance | C4: `ResolveTags`/`UpdateTags` streams for tag operations (builder → frontend → shard), bounded unsent results, deadlines propagated | `sstriker/20261215-proto-c4` (its six C4 commits only) | `39864469` | prototype |
+| 20 | Docs | Cryptography overview: what storage and the scheduler can observe | `sstriker/20261213-cryptography-overview-exposure` | `fe650795` | design doc |
+| 21 | Docs | Query design (fanned-out, streamed query evaluation) and `--keep_going` for query | `sstriker/20261212-query-design` (document commits only) | `ed0fe193` | design doc |
+| 22 | Docs | Cost of `bazel query` on bb-storage (measurement document only) | `sstriker/20261212-query-measurements` (document commits only) | `a2fa71b6` | design doc |
+| 23 | Docs | Review of the fan-out follow-up design | `sstriker/20261212-fanout-design-review` (document commits only) | `6a570014` | design doc |
+| 24 | Docs | What the read-path changes expose to storage | `sstriker/20261212-storage-exposure-review` (document commit only) | `7220361a` | design doc |
+| 25 | Docs | Why two builds of bb-storage store different results | `sstriker/20261212-reproducibility` (document commits only) | `29d1f7e6` | design doc |
 
-Order: components are merged in the order of this table. The design
-documents (17–22) are merged after perf_int, rather than before it: each
-of them is stacked on perf-base/fan-out code that perf_int contains in a
-newer form, so merged after it they only bring their documents.
+Order: components are merged in the order of this table. First-value-wins
+(`sstriker/20261215-fvw-*`) is still in progress and will be added after
+row 25.
 
-### Demo configuration
-
-- perf_int's `fbe98218` "Run the demo deployment with a single storage
-  replica" is benchmark-only. Row 28 restores the two replicas (only
-  `deployments/demo` configuration; no code changes).
-- perf_int's other demo tweaks are kept:
-  `4d51f158` "Register the demo worker as execution platform for
-  self-hosting" and `6999f7bf` "Declare the demo worker's constraints
-  instead of parenting @platforms//host". The demo also runs several
-  builders (`c4f292d5`, fan-out) and can enable F3 with
-  `BONANZA_PROTO_F3=1`.
+All components except the design documents are based on upstream `main`.
+Rows 16 and 19 apply only their own commits (a merge commit with the
+branch as second parent): their other commits are copies of #77. The
+design documents (21–25) are stacked on the perf-base/fan-out code of
+the excluded `sstriker/20261211_perf_int`, so only their document
+commits are applied. Commits that only edit `docs/proto-fanout.md`
+(perf_int's document, not included) are left out, as is
+`tools/query-measurements/README.md` (`8e383c6c`), which belongs to the
+measurement-only commit.
 
 ## Conflict resolutions
 
