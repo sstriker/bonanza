@@ -1193,14 +1193,10 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getVariableDepe
 	return e.computer.newVariableDependenciesComputedValueState(ks, sortedKeyStates(e.directVariableDependencies), value)
 }
 
-// newVariableDependenciesComputedValueState creates the value state of
-// a key whose value has been obtained, and has a non-empty set of
-// direct variable dependencies. The list of direct variable
-// dependencies must be sorted by key reference.
-func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesComputedValueState(ks *KeyState[TReference, TMetadata], directVariableDependencies []*KeyState[TReference, TMetadata], value model_core.TopLevelMessage[[]byte, TReference]) *variableDependenciesComputedValueState[TReference, TMetadata] {
-	if len(directVariableDependencies) == 0 {
-		panic("key does not have any direct variable dependencies")
-	}
+// getHoistedVariableDependencies returns the variable dependencies that
+// need to be placed above the graphlet of a key, sorted by key
+// reference.
+func (rc *RecursiveComputer[TReference, TMetadata]) getHoistedVariableDependencies(ks *KeyState[TReference, TMetadata], directVariableDependencies []*KeyState[TReference, TMetadata]) []*KeyState[TReference, TMetadata] {
 	// Gathering dependencies requires access to the value states
 	// of other keys, which may be replaced concurrently.
 	gatherer := variableDependenciesGatherer[TReference, TMetadata]{
@@ -1211,7 +1207,18 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesCompu
 	rc.lock.RLock()
 	gatherer.gatherDependencies(directVariableDependencies)
 	rc.lock.RUnlock()
-	hoistedVariableDependencies := sortedKeyStates(gatherer.hoistedVariableDependencies)
+	return sortedKeyStates(gatherer.hoistedVariableDependencies)
+}
+
+// newVariableDependenciesComputedValueState creates the value state of
+// a key whose value has been obtained, and has a non-empty set of
+// direct variable dependencies. The list of direct variable
+// dependencies must be sorted by key reference.
+func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesComputedValueState(ks *KeyState[TReference, TMetadata], directVariableDependencies []*KeyState[TReference, TMetadata], value model_core.TopLevelMessage[[]byte, TReference]) *variableDependenciesComputedValueState[TReference, TMetadata] {
+	if len(directVariableDependencies) == 0 {
+		panic("key does not have any direct variable dependencies")
+	}
+	hoistedVariableDependencies := rc.getHoistedVariableDependencies(ks, directVariableDependencies)
 	if len(hoistedVariableDependencies) == 0 {
 		panic("key does not have any hoisted variable dependencies")
 	}
@@ -1708,29 +1715,37 @@ func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) getHois
 	return vs.hoistedVariableDependencies
 }
 
-func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) buildGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], value model_core.TopLevelMessage[[]byte, TReference]) (variableDependenciesMarshaledValueState[TReference, TMetadata], model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
-	// Attach evaluations of direct and transitive dependencies that
-	// did not get hoisted to the parent.
+// buildGraphletWithNestedDependencies builds the graphlet of a key
+// having a non-empty set of direct variable dependencies. Evaluations of
+// direct and transitive dependencies that are not hoisted to the parent
+// are attached to it.
+func (rc *RecursiveComputer[TReference, TMetadata]) buildGraphletWithNestedDependencies(ctx context.Context, ks *KeyState[TReference, TMetadata], value model_core.TopLevelMessage[[]byte, TReference], directVariableDependencies []*KeyState[TReference, TMetadata]) (model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
 	gatherer := variableDependenciesGatherer[TReference, TMetadata]{
 		keyRawReference:            ks.keyReference.GetRawReference(),
 		nestedVariableDependencies: map[*KeyState[TReference, TMetadata]]struct{}{},
 	}
 	rc.lock.RLock()
-	gatherer.gatherDependencies(vs.directVariableDependencies)
+	gatherer.gatherDependencies(directVariableDependencies)
 	rc.lock.RUnlock()
 	nestedVariableDependencies := sortedKeyStates(gatherer.nestedVariableDependencies)
 
 	dependencyEvaluations, err := rc.getEvaluationsForSortedList(ctx, nestedVariableDependencies)
 	if err != nil {
-		return variableDependenciesMarshaledValueState[TReference, TMetadata]{}, model_core.Message[model_evaluation_pb.GraphletView, TReference]{}, err
+		return model_core.Message[model_evaluation_pb.GraphletView, TReference]{}, err
 	}
 
-	patchedGraphlet, err := rc.buildGraphlet(ctx, value, vs.directVariableDependencies, dependencyEvaluations)
+	patchedGraphlet, err := rc.buildGraphlet(ctx, value, directVariableDependencies, dependencyEvaluations)
+	if err != nil {
+		return model_core.Message[model_evaluation_pb.GraphletView, TReference]{}, err
+	}
+	return model_core.Unpatch(rc.objectManager, model_core.BuildPatched(patchedGraphlet)).Decay(), nil
+}
+
+func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) buildGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], value model_core.TopLevelMessage[[]byte, TReference]) (variableDependenciesMarshaledValueState[TReference, TMetadata], model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
+	graphlet, err := rc.buildGraphletWithNestedDependencies(ctx, ks, value, vs.directVariableDependencies)
 	if err != nil {
 		return variableDependenciesMarshaledValueState[TReference, TMetadata]{}, model_core.Message[model_evaluation_pb.GraphletView, TReference]{}, err
 	}
-
-	graphlet := model_core.Unpatch(rc.objectManager, model_core.BuildPatched(patchedGraphlet)).Decay()
 	return variableDependenciesMarshaledValueState[TReference, TMetadata]{
 		variableDependencyValueState: vs.variableDependencyValueState,
 		graphlet:                     graphlet,
