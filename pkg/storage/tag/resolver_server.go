@@ -18,7 +18,13 @@ type resolverServer struct {
 	resolver         Resolver[object.Namespace]
 	clusterWatermark *object.Watermark
 	getKeyFilter     func() *tag_pb.KeyFilter
+	getStorageState  StorageStateGetter
 }
+
+// StorageStateGetter is called by the resolver server of storage
+// frontends to obtain the state of storage that is returned by
+// GetStorageState().
+type StorageStateGetter func(ctx context.Context) (*tag_pb.GetStorageStateResponse, error)
 
 // NewResolverServer creates a gRPC server that is capable of resolving
 // tags to an object.
@@ -47,6 +53,24 @@ func (s *resolverServer) GetKeyFilter(ctx context.Context, request *emptypb.Empt
 		return nil, status.Error(codes.Unimplemented, "This server does not maintain a key filter")
 	}
 	return s.getKeyFilter(), nil
+}
+
+// NewResolverServerWithStorageState is identical to NewResolverServer,
+// except that the resulting server also provides GetStorageState().
+// This should be used by storage frontends.
+func NewResolverServerWithStorageState(resolver Resolver[object.Namespace], clusterWatermark *object.Watermark, getStorageState StorageStateGetter) tag_pb.ResolverServer {
+	return &resolverServer{
+		resolver:         resolver,
+		clusterWatermark: clusterWatermark,
+		getStorageState:  getStorageState,
+	}
+}
+
+func (s *resolverServer) GetStorageState(ctx context.Context, request *emptypb.Empty) (*tag_pb.GetStorageStateResponse, error) {
+	if s.getStorageState == nil {
+		return nil, status.Error(codes.Unimplemented, "This server is not a storage frontend, and does not provide the state of storage")
+	}
+	return s.getStorageState(ctx)
 }
 
 func (s *resolverServer) ResolveTag(ctx context.Context, request *tag_pb.ResolveTagRequest) (*tag_pb.ResolveTagResponse, error) {

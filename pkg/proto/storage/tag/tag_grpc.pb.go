@@ -20,8 +20,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Resolver_ResolveTag_FullMethodName   = "/bonanza.storage.tag.Resolver/ResolveTag"
-	Resolver_GetKeyFilter_FullMethodName = "/bonanza.storage.tag.Resolver/GetKeyFilter"
+	Resolver_ResolveTag_FullMethodName      = "/bonanza.storage.tag.Resolver/ResolveTag"
+	Resolver_GetStorageState_FullMethodName = "/bonanza.storage.tag.Resolver/GetStorageState"
 )
 
 // ResolverClient is the client API for Resolver service.
@@ -29,7 +29,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type ResolverClient interface {
 	ResolveTag(ctx context.Context, in *ResolveTagRequest, opts ...grpc.CallOption) (*ResolveTagResponse, error)
-	GetKeyFilter(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*KeyFilter, error)
+	GetStorageState(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*GetStorageStateResponse, error)
 }
 
 type resolverClient struct {
@@ -50,10 +50,10 @@ func (c *resolverClient) ResolveTag(ctx context.Context, in *ResolveTagRequest, 
 	return out, nil
 }
 
-func (c *resolverClient) GetKeyFilter(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*KeyFilter, error) {
+func (c *resolverClient) GetStorageState(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*GetStorageStateResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(KeyFilter)
-	err := c.cc.Invoke(ctx, Resolver_GetKeyFilter_FullMethodName, in, out, cOpts...)
+	out := new(GetStorageStateResponse)
+	err := c.cc.Invoke(ctx, Resolver_GetStorageState_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +65,7 @@ func (c *resolverClient) GetKeyFilter(ctx context.Context, in *emptypb.Empty, op
 // for forward compatibility.
 type ResolverServer interface {
 	ResolveTag(context.Context, *ResolveTagRequest) (*ResolveTagResponse, error)
-	GetKeyFilter(context.Context, *emptypb.Empty) (*KeyFilter, error)
+	GetStorageState(context.Context, *emptypb.Empty) (*GetStorageStateResponse, error)
 }
 
 // UnimplementedResolverServer should be embedded to have
@@ -78,8 +78,8 @@ type UnimplementedResolverServer struct{}
 func (UnimplementedResolverServer) ResolveTag(context.Context, *ResolveTagRequest) (*ResolveTagResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveTag not implemented")
 }
-func (UnimplementedResolverServer) GetKeyFilter(context.Context, *emptypb.Empty) (*KeyFilter, error) {
-	return nil, status.Error(codes.Unimplemented, "method GetKeyFilter not implemented")
+func (UnimplementedResolverServer) GetStorageState(context.Context, *emptypb.Empty) (*GetStorageStateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetStorageState not implemented")
 }
 func (UnimplementedResolverServer) testEmbeddedByValue() {}
 
@@ -119,20 +119,20 @@ func _Resolver_ResolveTag_Handler(srv interface{}, ctx context.Context, dec func
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Resolver_GetKeyFilter_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _Resolver_GetStorageState_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(emptypb.Empty)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ResolverServer).GetKeyFilter(ctx, in)
+		return srv.(ResolverServer).GetStorageState(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Resolver_GetKeyFilter_FullMethodName,
+		FullMethod: Resolver_GetStorageState_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ResolverServer).GetKeyFilter(ctx, req.(*emptypb.Empty))
+		return srv.(ResolverServer).GetStorageState(ctx, req.(*emptypb.Empty))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -149,8 +149,8 @@ var Resolver_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Resolver_ResolveTag_Handler,
 		},
 		{
-			MethodName: "GetKeyFilter",
-			Handler:    _Resolver_GetKeyFilter_Handler,
+			MethodName: "GetStorageState",
+			Handler:    _Resolver_GetStorageState_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
