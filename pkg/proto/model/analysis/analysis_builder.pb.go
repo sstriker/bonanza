@@ -21086,6 +21086,413 @@ func (b *TargetCompletion_ValueBuilder) Build() protorecord.Built[TargetCompleti
 	return protorecord.BuildPayload[TargetCompletion_ValueView](b)
 }
 
+// TargetClosureBuilder constructs message bonanza.model.analysis.TargetClosure.
+type TargetClosureBuilder struct {
+}
+
+var _ protorecord.PayloadBuilder = (*TargetClosureBuilder)(nil)
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *TargetClosureBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *TargetClosureBuilder) AppendTo(dst []byte) []byte {
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *TargetClosureBuilder) Build() protorecord.Built[TargetClosureView] {
+	if b == nil {
+		return protorecord.Built[TargetClosureView]{}
+	}
+	return protorecord.BuildPayload[TargetClosureView](b)
+}
+
+// TargetClosure_KeyBuilder constructs message bonanza.model.analysis.TargetClosure.Key.
+type TargetClosure_KeyBuilder struct {
+	f1    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*TargetClosure_KeyBuilder)(nil)
+
+// SetLabel sets field label.
+func (b *TargetClosure_KeyBuilder) SetLabel(value string) *TargetClosure_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetIncludeImplicitDeps sets field include_implicit_deps.
+func (b *TargetClosure_KeyBuilder) SetIncludeImplicitDeps(value bool) *TargetClosure_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x8
+	} else {
+		b.state &^= 0x8
+	}
+	return b
+}
+
+// GetLabel returns the value of field label.
+func (b *TargetClosure_KeyBuilder) GetLabel() string {
+	return b.f1
+}
+
+// GetIncludeImplicitDeps returns the value of field include_implicit_deps.
+func (b *TargetClosure_KeyBuilder) GetIncludeImplicitDeps() bool {
+	return (b.state&0x8 != 0)
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *TargetClosure_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if b.state&0x8 != 0 {
+		mask |= 0x8
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x8 != 0)))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *TargetClosure_KeyBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if b.state&0x8 != 0 {
+		mask |= 0x8
+		sizes[n] = protorecord.SizeBool((b.state&0x8 != 0))
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x8 != 0))
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *TargetClosure_KeyBuilder) Build() protorecord.Built[TargetClosure_KeyView] {
+	if b == nil {
+		return protorecord.Built[TargetClosure_KeyView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[TargetClosure_KeyView](b)
+}
+
+// TargetClosure_ValueBuilder constructs message bonanza.model.analysis.TargetClosure.Value.
+type TargetClosure_ValueBuilder struct {
+	f1    protorecord.Built[core.DecodableReferenceView]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*TargetClosure_ValueBuilder)(nil)
+
+// SetNodeReference sets field node_reference. Providing an unset value clears the field.
+func (b *TargetClosure_ValueBuilder) SetNodeReference(value protorecord.Built[core.DecodableReferenceView]) *TargetClosure_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// HasNodeReference returns whether field node_reference is set.
+func (b *TargetClosure_ValueBuilder) HasNodeReference() bool {
+	return b.f1.IsSet()
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *TargetClosure_ValueBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *TargetClosure_ValueBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *TargetClosure_ValueBuilder) Build() protorecord.Built[TargetClosure_ValueView] {
+	if b == nil {
+		return protorecord.Built[TargetClosure_ValueView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[TargetClosure_ValueView](b)
+}
+
+// TargetClosureNodeBuilder constructs message bonanza.model.analysis.TargetClosureNode.
+type TargetClosureNodeBuilder struct {
+	f1    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[TargetClosureEdgeView, wellknown.EmptyView]]]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*TargetClosureNodeBuilder)(nil)
+
+// SetEdges sets repeated field edges. Providing an
+// unset value clears the field.
+func (b *TargetClosureNodeBuilder) SetEdges(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[TargetClosureEdgeView, wellknown.EmptyView]]]) *TargetClosureNodeBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *TargetClosureNodeBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		elementsSize, _ := b.f1.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f1.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *TargetClosureNodeBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		size, layout := b.f1.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *TargetClosureNodeBuilder) Build() protorecord.Built[TargetClosureNodeView] {
+	if b == nil {
+		return protorecord.Built[TargetClosureNodeView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[TargetClosureNodeView](b)
+}
+
+// TargetClosureEdgeBuilder constructs message bonanza.model.analysis.TargetClosureEdge.
+type TargetClosureEdgeBuilder struct {
+	f1                string
+	oneofChildPayload protorecord.Built[[]byte]
+	state             uint8
+}
+
+var _ protorecord.PayloadBuilder = (*TargetClosureEdgeBuilder)(nil)
+
+// SetLabel sets field label.
+func (b *TargetClosureEdgeBuilder) SetLabel(value string) *TargetClosureEdgeBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetLeaf sets field leaf. Providing an unset value clears the field.
+func (b *TargetClosureEdgeBuilder) SetLeaf(value protorecord.Built[wellknown.EmptyView]) *TargetClosureEdgeBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value.IsSet() {
+		b.oneofChildPayload = value.Untyped()
+		b.state = b.state&^0x38 | 0x8
+	} else {
+		b.state &^= 0x8
+	}
+	return b
+}
+
+// SetNodeReference sets field node_reference. Providing an unset value clears the field.
+func (b *TargetClosureEdgeBuilder) SetNodeReference(value protorecord.Built[core.DecodableReferenceView]) *TargetClosureEdgeBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value.IsSet() {
+		b.oneofChildPayload = value.Untyped()
+		b.state = b.state&^0x38 | 0x10
+	} else {
+		b.state &^= 0x10
+	}
+	return b
+}
+
+// SetCut sets field cut. Providing an unset value clears the field.
+func (b *TargetClosureEdgeBuilder) SetCut(value protorecord.Built[wellknown.EmptyView]) *TargetClosureEdgeBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value.IsSet() {
+		b.oneofChildPayload = value.Untyped()
+		b.state = b.state&^0x38 | 0x20
+	} else {
+		b.state &^= 0x20
+	}
+	return b
+}
+
+// GetLabel returns the value of field label.
+func (b *TargetClosureEdgeBuilder) GetLabel() string {
+	return b.f1
+}
+
+// HasLeaf returns whether field leaf is set.
+func (b *TargetClosureEdgeBuilder) HasLeaf() bool {
+	return b.state&0x8 != 0
+}
+
+// HasNodeReference returns whether field node_reference is set.
+func (b *TargetClosureEdgeBuilder) HasNodeReference() bool {
+	return b.state&0x10 != 0
+}
+
+// HasCut returns whether field cut is set.
+func (b *TargetClosureEdgeBuilder) HasCut() bool {
+	return b.state&0x20 != 0
+}
+
+// WhichChild returns which member of oneof child is set.
+func (b *TargetClosureEdgeBuilder) WhichChild() case_TargetClosureEdge_Child {
+	if members := uint64(b.state & 0x38); members != 0 {
+		return case_TargetClosureEdge_Child(bits.TrailingZeros64(members) - 1)
+	}
+	return 0
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *TargetClosureEdgeBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if members := b.state & 0x38; members != 0 {
+		mask |= uint64(members)
+		payloadsSize += uint64(b.oneofChildPayload.SizeBytes())
+		flags |= b.oneofChildPayload.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *TargetClosureEdgeBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if members := b.state & 0x38; members != 0 {
+		mask |= uint64(members)
+		sizes[n] = int(b.oneofChildPayload.SizeBytes())
+		if b.oneofChildPayload.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x38 != 0 {
+		dst = b.oneofChildPayload.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *TargetClosureEdgeBuilder) Build() protorecord.Built[TargetClosureEdgeView] {
+	if b == nil {
+		return protorecord.Built[TargetClosureEdgeView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[TargetClosureEdgeView](b)
+}
+
 // TargetDependenciesBuilder constructs message bonanza.model.analysis.TargetDependencies.
 type TargetDependenciesBuilder struct {
 	f1    string
@@ -23720,6 +24127,12 @@ type RegisteredToolchainNodeBuilder = btree.NodeBuilder[RegisteredToolchainView,
 
 // RegisteredToolchainNode_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.RegisteredToolchain,google.protobuf.Empty>.Parent.
 type RegisteredToolchainNode_ParentBuilder = btree.Node_ParentBuilder[RegisteredToolchainView, wellknown.EmptyView]
+
+// TargetClosureEdgeListBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.TargetClosureEdge,google.protobuf.Empty>.
+type TargetClosureEdgeListBuilder = btree.NodeBuilder[TargetClosureEdgeView, wellknown.EmptyView]
+
+// TargetClosureEdgeList_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.TargetClosureEdge,google.protobuf.Empty>.Parent.
+type TargetClosureEdgeList_ParentBuilder = btree.Node_ParentBuilder[TargetClosureEdgeView, wellknown.EmptyView]
 
 // TargetDependenciesListBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.TargetDependencies,bonanza.model.analysis.TargetDependenciesListSummary>.
 type TargetDependenciesListBuilder = btree.NodeBuilder[TargetDependenciesView, TargetDependenciesListSummaryView]

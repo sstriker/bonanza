@@ -537,8 +537,10 @@
             "PackagesAtAndBelow",
             "QueryExpansion",
             "StarlarkValueEncoders",
+            "TargetClosure",
             "TestSuiteTests"
-         ]
+         ],
+         "toleratesCyclicDependencies": true
       },
       "QueryResult": {
          "dependsOn": [
@@ -817,6 +819,13 @@
             "TargetActionInputRoot"
          ],
          "keyContainsReferences": true
+      },
+      "TargetClosure": {
+         "dependsOn": [
+            "AnalysisEncoders",
+            "PackageDependencies",
+            "TargetClosure"
+         ]
       },
       "TargetCompletion": {
          "dependsOn": [
