@@ -93,6 +93,8 @@ type fanOutBuildOutcome struct {
 	// and the largest height of a deep entry written.
 	uncoveredDeepEntryReferences uint64
 	maximumDeepEntryHeight       int
+	// Counters on evaluation sessions, if used.
+	sessionStatistics model_evaluation.FanOutSessionStatistics
 }
 
 // addStatistics adds the statistics of a RecursiveComputer that took
@@ -132,13 +134,28 @@ func (h *cacheTestHarness) fanOutBuild(
 			return rc, queues, nil
 		},
 		UploadConcurrency: 2,
-		OnCompletion: func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
-			lock.Lock()
-			outcome.storedResults = append(outcome.storedResults, rc.GetStoredResults(ctx))
-			outcome.taskKeyStates += rc.GetStatistics().Keys
-			outcome.addStatistics(rc.GetDeepEntryStatistics())
-			lock.Unlock()
-		},
+	}
+	onCompletion := func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+		lock.Lock()
+		outcome.storedResults = append(outcome.storedResults, rc.GetStoredResults(ctx))
+		outcome.taskKeyStates += rc.GetStatistics().Keys
+		outcome.addStatistics(rc.GetDeepEntryStatistics())
+		lock.Unlock()
+	}
+	if h.fanOutSessions {
+		// Results are collected when a session ends, as opposed
+		// to after every run.
+		runner.Sessions = concurrency
+		runner.MaximumSessionKeys = h.maximumSessionKeys
+		runner.OnSessionEnd = onCompletion
+		if every := h.dropSessionsEvery; every > 0 {
+			var runs atomic.Uint64
+			runner.ShouldDropSession = func() bool {
+				return runs.Add(1)%every == 0
+			}
+		}
+	} else {
+		runner.OnCompletion = onCompletion
 	}
 
 	h.fanOutRouter = router
@@ -163,6 +180,8 @@ func (h *cacheTestHarness) fanOutBuild(
 			return coordinator.WaitForSettled(ctx, []*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{b.probeKeyState})
 		})
 	}))
+	runner.Close()
+	outcome.sessionStatistics = runner.GetSessionStatistics()
 	h.afterUpload = func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
 		outcome.storedResults = append(outcome.storedResults, rc.GetStoredResults(ctx))
 		outcome.keys = rc.GetStatistics().Keys
@@ -259,40 +278,44 @@ func TestFanOutIdentity(t *testing.T) {
 	t.Run("Force", func(t *testing.T) {
 		// Every unit is delegated, in batches of one unit, or
 		// of up to 64 units that are ready at the same time.
-		for _, configuration := range []struct{ concurrency, maximumBatchSize int }{{2, 1}, {4, 1}, {2, 64}, {4, 64}} {
-			concurrency := configuration.concurrency
-			h := newCacheTestHarness(t)
-			h.frontier = fanOutTestFrontier
-			router := model_evaluation.NewEscalatingFanOutRouter(1)
-			router.Escalate("test")
-			outcome := h.fanOutBuild(ctx, t, functions, overrides, root, router, concurrency, configuration.maximumBatchSize)
-			require.Equal(t, single.value, outcome.value)
+		for _, sessions := range fanOutSessionModes {
+			for _, configuration := range []struct{ concurrency, maximumBatchSize int }{{2, 1}, {4, 1}, {2, 64}, {4, 64}} {
+				concurrency := configuration.concurrency
+				h := newCacheTestHarness(t)
+				h.frontier = fanOutTestFrontier
+				sessions.apply(h)
+				router := model_evaluation.NewEscalatingFanOutRouter(1)
+				router.Escalate("test")
+				outcome := h.fanOutBuild(ctx, t, functions, overrides, root, router, concurrency, configuration.maximumBatchSize)
+				require.Equal(t, single.value, outcome.value)
 
-			mismatches, missing := countStoredResultMismatches(expected, outcome.storedResults)
-			require.Zero(t, mismatches)
-			require.Zero(t, missing)
-			// Every unit is delegated: 30 in the "low"
-			// tier, 20 in the "high" tier and the root.
-			require.Equal(t, uint64(51), outcome.statistics.Tasks)
-			t.Logf(
-				"force, %d evaluators, batches of up to %d units: %d mismatches, duplication factor %.2f (%d/%d evaluations yielding a value; %.2f counting calls that returned missing dependencies, %d/%d), %d task runs (%d unit runs) for %d units, %.0f task runs per 1,000 keys, %d tags stored against %d, %.2f key states of tasks per key of a single build",
-				concurrency,
-				configuration.maximumBatchSize,
-				mismatches,
-				float64(outcome.computeCompletions)/float64(single.computeCompletions),
-				outcome.computeCompletions,
-				single.computeCompletions,
-				float64(outcome.computeCalls)/float64(single.computeCalls),
-				outcome.computeCalls,
-				single.computeCalls,
-				outcome.statistics.TaskRuns,
-				outcome.statistics.UnitRuns,
-				outcome.statistics.Tasks,
-				float64(outcome.statistics.TaskRuns)*1000/float64(single.keys),
-				len(h.storage.tags),
-				len(hSingle.storage.tags),
-				float64(outcome.taskKeyStates)/float64(single.keys),
-			)
+				mismatches, missing := countStoredResultMismatches(expected, outcome.storedResults)
+				require.Zero(t, mismatches)
+				require.Zero(t, missing)
+				// Every unit is delegated: 30 in the "low"
+				// tier, 20 in the "high" tier and the root.
+				require.Equal(t, uint64(51), outcome.statistics.Tasks)
+				t.Logf(
+					"force, %s, %d evaluators, batches of up to %d units: %d mismatches, duplication factor %.2f (%d/%d evaluations yielding a value; %.2f counting calls that returned missing dependencies, %d/%d), %d task runs (%d unit runs) for %d units, %.0f task runs per 1,000 keys, %d tags stored against %d, %.2f key states of tasks per key of a single build",
+					sessions.name,
+					concurrency,
+					configuration.maximumBatchSize,
+					mismatches,
+					float64(outcome.computeCompletions)/float64(single.computeCompletions),
+					outcome.computeCompletions,
+					single.computeCompletions,
+					float64(outcome.computeCalls)/float64(single.computeCalls),
+					outcome.computeCalls,
+					single.computeCalls,
+					outcome.statistics.TaskRuns,
+					outcome.statistics.UnitRuns,
+					outcome.statistics.Tasks,
+					float64(outcome.statistics.TaskRuns)*1000/float64(single.keys),
+					len(h.storage.tags),
+					len(hSingle.storage.tags),
+					float64(outcome.taskKeyStates)/float64(single.keys),
+				)
+			}
 		}
 	})
 
@@ -410,13 +433,36 @@ func TestFanOutStoredTags(t *testing.T) {
 	})
 
 	t.Run("Force", func(t *testing.T) {
-		for _, configuration := range []struct{ concurrency, maximumBatchSize int }{{2, 1}, {4, 1}, {2, 64}, {4, 64}} {
-			h := newHarness()
-			outcome := h.fanOutBuild(ctx, t, functions, overrides, root, forceRouter(), configuration.concurrency, configuration.maximumBatchSize)
-			require.Equal(t, coldValue, outcome.value)
-			requireIdenticalStoredLookupResults(t, cold, h.getStoredLookupResults(ctx, t, nil), "force, %d evaluators, batches of up to %d units", configuration.concurrency, configuration.maximumBatchSize)
+		for _, sessions := range fanOutSessionModes {
+			for _, configuration := range []struct{ concurrency, maximumBatchSize int }{{2, 1}, {4, 1}, {2, 64}, {4, 64}} {
+				h := newHarness()
+				sessions.apply(h)
+				outcome := h.fanOutBuild(ctx, t, functions, overrides, root, forceRouter(), configuration.concurrency, configuration.maximumBatchSize)
+				require.Equal(t, coldValue, outcome.value)
+				requireIdenticalStoredLookupResults(t, cold, h.getStoredLookupResults(ctx, t, nil), "force, %s, %d evaluators, batches of up to %d units", sessions.name, configuration.concurrency, configuration.maximumBatchSize)
+			}
 		}
 	})
+}
+
+// fanOutSessionModes are the ways in which task runs are performed by
+// tests: in a new RecursiveComputer per run, in evaluation sessions,
+// in sessions of which every third is dropped, and in sessions whose
+// budget of key states is small.
+var fanOutSessionModes = []struct {
+	name  string
+	apply func(h *cacheTestHarness)
+}{
+	{"no sessions", func(h *cacheTestHarness) {}},
+	{"sessions", func(h *cacheTestHarness) { h.fanOutSessions = true }},
+	{"sessions dropped every third run", func(h *cacheTestHarness) {
+		h.fanOutSessions = true
+		h.dropSessionsEvery = 3
+	}},
+	{"sessions of at most 20 keys", func(h *cacheTestHarness) {
+		h.fanOutSessions = true
+		h.maximumSessionKeys = 20
+	}},
 }
 
 // forceRouter returns a router that delegates every unit.
@@ -447,54 +493,57 @@ func TestFanOutConvergesOnKeptValues(t *testing.T) {
 		}
 	}
 
-	for _, configuration := range []struct{ concurrency, maximumBatchSize int }{{2, 1}, {3, 64}} {
-		h1 := newRestartTestHarness()
-		h1.frontier = fanOutTestFrontier
-		h1.maximumRestartedKeysRatio = 100
-		h1.probeName = "probe1"
-		h2 := *h1
-		h2.probeName = "probe2"
+	for _, sessions := range fanOutSessionModes {
+		for _, configuration := range []struct{ concurrency, maximumBatchSize int }{{2, 1}, {3, 64}} {
+			h1 := newRestartTestHarness()
+			h1.frontier = fanOutTestFrontier
+			sessions.apply(h1)
+			h1.maximumRestartedKeysRatio = 100
+			h1.probeName = "probe1"
+			h2 := *h1
+			h2.probeName = "probe2"
 
-		var outcomes [2]fanOutBuildOutcome
-		var wg sync.WaitGroup
-		for i, h := range []*cacheTestHarness{h1, &h2} {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				outcomes[i] = h.fanOutBuild(ctx, t, functions, overrides, root, forceRouter(), configuration.concurrency, configuration.maximumBatchSize)
-			}()
-		}
-		wg.Wait()
-		require.Equal(t, outcomes[0].value, outcomes[1].value)
+			var outcomes [2]fanOutBuildOutcome
+			var wg sync.WaitGroup
+			for i, h := range []*cacheTestHarness{h1, &h2} {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					outcomes[i] = h.fanOutBuild(ctx, t, functions, overrides, root, forceRouter(), configuration.concurrency, configuration.maximumBatchSize)
+				}()
+			}
+			wg.Wait()
+			require.Equal(t, outcomes[0].value, outcomes[1].value)
 
-		// All RecursiveComputers agree on the value of every key.
-		fingerprints := map[object.LocalReference]object.LocalReference{}
-		disagreements, unsettled := 0, 0
-		for _, outcome := range outcomes {
-			for _, results := range outcome.storedResults {
-				for keyReference, result := range results {
-					if !result.Settled {
-						unsettled++
-						continue
-					}
-					if fingerprint, ok := fingerprints[keyReference]; !ok {
-						fingerprints[keyReference] = result.ValueFingerprint
-					} else if fingerprint != result.ValueFingerprint {
-						disagreements++
+			// All RecursiveComputers agree on the value of every key.
+			fingerprints := map[object.LocalReference]object.LocalReference{}
+			disagreements, unsettled := 0, 0
+			for _, outcome := range outcomes {
+				for _, results := range outcome.storedResults {
+					for keyReference, result := range results {
+						if !result.Settled {
+							unsettled++
+							continue
+						}
+						if fingerprint, ok := fingerprints[keyReference]; !ok {
+							fingerprints[keyReference] = result.ValueFingerprint
+						} else if fingerprint != result.ValueFingerprint {
+							disagreements++
+						}
 					}
 				}
 			}
-		}
-		t.Logf("%d disagreements, %d unsettled", disagreements, unsettled)
-		require.Zero(t, disagreements)
+			t.Logf("%d disagreements, %d unsettled", disagreements, unsettled)
+			require.Zero(t, disagreements)
 
-		// A build that runs afterwards obtains the root from the
-		// cache, with the same value.
-		h3 := *h1
-		h3.probeName = "probe3"
-		value, evaluations := h3.build(ctx, t, functions, overrides, root)
-		require.Equal(t, outcomes[0].value, value)
-		require.Empty(t, evaluations)
-		t.Logf("%d evaluators, batches of up to %d units: %d keys agreed upon, %d evaluations yielding a value", configuration.concurrency, configuration.maximumBatchSize, len(fingerprints), outcomes[0].computeCompletions+outcomes[1].computeCompletions)
+			// A build that runs afterwards obtains the root from the
+			// cache, with the same value.
+			h3 := *h1
+			h3.probeName = "probe3"
+			value, evaluations := h3.build(ctx, t, functions, overrides, root)
+			require.Equal(t, outcomes[0].value, value)
+			require.Empty(t, evaluations)
+			t.Logf("%s, %d evaluators, batches of up to %d units: %d keys agreed upon, %d evaluations yielding a value", sessions.name, configuration.concurrency, configuration.maximumBatchSize, len(fingerprints), outcomes[0].computeCompletions+outcomes[1].computeCompletions)
+		}
 	}
 }

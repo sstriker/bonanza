@@ -457,6 +457,13 @@ type cacheTestHarness struct {
 	fanOutRouter model_evaluation.FanOutRouter
 	// The number of tag writes that takeUpdatedTags() returned.
 	takenWrites int
+	// If set, fanOutBuild() performs task runs in evaluation
+	// sessions, dropping sessions that hold more key states than
+	// maximumSessionKeys (if non-zero), and dropping a session
+	// after every dropSessionsEvery'th run (if non-zero).
+	fanOutSessions     bool
+	maximumSessionKeys uint64
+	dropSessionsEvery  uint64
 }
 
 const cacheTestIndirectionMaximumAge = time.Hour

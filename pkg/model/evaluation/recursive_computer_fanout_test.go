@@ -6,6 +6,7 @@ import (
 
 	model_core "bonanza.build/pkg/model/core"
 	model_evaluation "bonanza.build/pkg/model/evaluation"
+	model_core_pb "bonanza.build/pkg/proto/model/core"
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/program"
@@ -340,4 +341,81 @@ func TestRecursiveComputerQuiescenceAcrossRuns(t *testing.T) {
 
 	rc.GracefullyStopUploading()
 	require.NoError(t, <-uploadErr)
+}
+
+func TestFanOutSessions(t *testing.T) {
+	// Task runs performed by an InProcessFanOutBatchRunner with
+	// sessions only keep a session if the run ended successfully
+	// (rule S5 of fanout_session.go).
+	overrides := map[uint32]uint32{1: 1, 2: 2}
+	h := newCacheTestHarness(t)
+	h.frontier = fanOutTestFrontier
+	computer := &cacheTestComputer{
+		functions:   fanOutTestFunctions(),
+		evaluations: map[uint32]int{},
+	}
+	runner := &model_evaluation.InProcessFanOutBatchRunner[object.LocalReference, model_core.ReferenceMetadata]{
+		NewRecursiveComputer: func() (*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata], error) {
+			rc, queues := h.newRecursiveComputer(t, computer, overrides)
+			return rc, queues, nil
+		},
+		UploadConcurrency: 1,
+		Sessions:          1,
+	}
+	defer runner.Close()
+	batch := func(n uint32) model_evaluation.FanOutBatch[object.LocalReference] {
+		return model_evaluation.FanOutBatch[object.LocalReference]{
+			Keys: []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]{cacheTestKey(n)},
+		}
+	}
+
+	t.Run("Kept", func(t *testing.T) {
+		// H needs L1 (through M) and L2, which are delegated.
+		// The session is kept, and the next run evaluates L1.
+		result, err := runner.RunBatch(context.Background(), batch(fanOutTestH))
+		require.NoError(t, err)
+		require.Nil(t, result.Failure)
+		require.Len(t, result.NeededKeys, 2)
+
+		result, err = runner.RunBatch(context.Background(), batch(fanOutTestL1))
+		require.NoError(t, err)
+		require.Nil(t, result.Failure)
+		require.Empty(t, result.NeededKeys)
+		statistics := runner.GetSessionStatistics()
+		require.Equal(t, uint64(1), statistics.Created)
+		require.Equal(t, uint64(2), statistics.Runs)
+	})
+
+	t.Run("DroppedOnFailedUnit", func(t *testing.T) {
+		// A run that is given a unit that failed elsewhere
+		// drops its session, so that the failure is not
+		// replayed to later runs.
+		b := batch(fanOutTestH)
+		b.FailedKeys = map[object.LocalReference]model_evaluation.FanOutFailedKey[object.LocalReference]{
+			cacheTestKeyReference(fanOutTestL2): {
+				Key: cacheTestKey(fanOutTestL2),
+				Err: status.Error(codes.Internal, "L2 failed elsewhere"),
+			},
+		}
+		result, err := runner.RunBatch(context.Background(), b)
+		require.NoError(t, err)
+		require.ErrorContains(t, result.Failure, "L2 failed elsewhere")
+		require.Equal(t, uint64(1), runner.GetSessionStatistics().DroppedRun)
+
+		result, err = runner.RunBatch(context.Background(), batch(fanOutTestL2))
+		require.NoError(t, err)
+		require.Nil(t, result.Failure)
+		require.Equal(t, uint64(2), runner.GetSessionStatistics().Created)
+	})
+
+	t.Run("DroppedOnCancellation", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := runner.RunBatch(ctx, batch(fanOutTestRoot))
+		require.Error(t, err)
+
+		_, err = runner.RunBatch(context.Background(), batch(fanOutTestM))
+		require.NoError(t, err)
+		require.Equal(t, uint64(3), runner.GetSessionStatistics().Created)
+	})
 }

@@ -714,14 +714,37 @@ type InProcessFanOutBatchRunner[TReference object.BasicReference, TMetadata mode
 	// RecursiveComputers can resolve them.
 	AfterUpload func(ctx context.Context) error
 	// If set, called after a task completes, with the
-	// RecursiveComputer that evaluated it.
+	// RecursiveComputer that evaluated it. Not called for tasks
+	// that run in a session.
 	OnCompletion func(rc *RecursiveComputer[TReference, TMetadata])
+
+	// If non-zero, the number of evaluation sessions: task runs
+	// are performed in RecursiveComputers that are kept across
+	// runs (see fanout_session.go). This should be equal to the
+	// concurrency of the coordinator.
+	Sessions int
+	// If non-zero, sessions holding more key states than this
+	// at the end of a run are dropped.
+	MaximumSessionKeys uint64
+	// If set, called with the RecursiveComputer of a session when
+	// it is dropped or closed.
+	OnSessionEnd func(rc *RecursiveComputer[TReference, TMetadata])
+	// If set, called at the end of every run of a session that
+	// would otherwise be kept. The session is dropped if it
+	// returns true. This can be used by tests to check that
+	// dropping sessions has no effect on what is stored.
+	ShouldDropSession func() bool
+
+	sessions fanOutSessions[TReference, TMetadata]
 }
 
-// RunBatch evaluates a batch of units in a new RecursiveComputer. Units
-// it depends on that are not in the batch are not evaluated, but
-// returned as needed keys.
+// RunBatch evaluates a batch of units in a new RecursiveComputer, or in
+// a session if sessions are enabled. Units it depends on that are not
+// in the batch are not evaluated, but returned as needed keys.
 func (r *InProcessFanOutBatchRunner[TReference, TMetadata]) RunBatch(ctx context.Context, batch FanOutBatch[TReference]) (FanOutBatchResult[TReference], error) {
+	if r.Sessions > 0 {
+		return r.runBatchInSession(ctx, batch)
+	}
 	rc, queues, err := r.NewRecursiveComputer()
 	if err != nil {
 		return FanOutBatchResult[TReference]{}, err
