@@ -50,6 +50,8 @@ func renderStringTemplate(template model_command_pb.StringTemplateView) Doc {
 		switch part.WhichDirective() {
 		case model_command_pb.StringTemplate_Part_InputRootAbsolutePath_case:
 			docs = append(docs, Styled(RoleCallee, "${input_root_absolute_path}"))
+		case model_command_pb.StringTemplate_Part_TemporaryDirectoryAbsolutePath_case:
+			docs = append(docs, Styled(RoleCallee, "${temporary_directory_absolute_path}"))
 		default:
 			docs = append(docs, errorf("Unknown directive"))
 		}
