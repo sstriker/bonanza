@@ -128,9 +128,17 @@ var frontierTiers = []evaluation.FrontierTier{
 // tag keys and graphlets identical to the ones of builders without
 // this prototype. Setting BONANZA_PROTO_FRONTIER=nodeep only disables
 // deep entries.
+//
+// The cuts of deep entries contain one SourceTree key per non-local
+// repo, as opposed to one per directory (repo_cut.go). Setting
+// BONANZA_PROTO_REPO_CUT=0 restores one key per directory.
 var Frontier = newFrontier()
 
 func newFrontier() *evaluation.Frontier {
+	var repoCut evaluation.RepoCut
+	if os.Getenv("BONANZA_PROTO_REPO_CUT") != "0" {
+		repoCut = sourceTreeRepoCut{}
+	}
 	switch os.Getenv("BONANZA_PROTO_FRONTIER") {
 	case "0":
 		return nil
@@ -141,7 +149,7 @@ func newFrontier() *evaluation.Frontier {
 		}
 		return evaluation.NewFrontier(tiers)
 	default:
-		return evaluation.NewFrontier(frontierTiers)
+		return evaluation.NewFrontierWithRepoCut(frontierTiers, repoCut)
 	}
 }
 
