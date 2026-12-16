@@ -331,6 +331,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 		buildDirectoryName := path.MustNewComponent(buildDirectoryUUID.String())
 		buildDirectoryPath := (*path.Trace)(nil).Append(buildDirectoryName)
 		inputRootDirectory := buildDirectoryPath.Append(inputRootDirectoryComponent).GetUNIXString()
+		temporaryDirectory := buildDirectoryPath.Append(temporaryDirectoryComponent).GetUNIXString()
 
 		// Convert arguments and environment variables stored in B-trees
 		// backed by storage to plain lists, so that they can be sent to
@@ -354,7 +355,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 			argumentsRoot,
 			&errIter,
 		) {
-			runnerArgument, err := newRunnerStringTemplate(argument.Message, inputRootDirectory)
+			runnerArgument, err := newRunnerStringTemplate(argument.Message, inputRootDirectory, temporaryDirectory)
 			if err != nil {
 				setStatus(status.Convert(util.StatusWrapf(err, "Invalid argument at index %d", len(arguments))))
 				return result
@@ -385,7 +386,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 			&errIter,
 		) {
 			name := environmentVariable.Message.GetName()
-			value, err := newRunnerStringTemplate(environmentVariable.Message.GetValue(), inputRootDirectory)
+			value, err := newRunnerStringTemplate(environmentVariable.Message.GetValue(), inputRootDirectory, temporaryDirectory)
 			if err != nil {
 				setStatus(status.Convert(util.StatusWrapf(err, "Invalid value of environment variable %#v", name)))
 				return result
@@ -565,7 +566,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 			StdoutPath:           serverLogsDirectoryPath.Append(stdoutComponent).GetUNIXString(),
 			StderrPath:           serverLogsDirectoryPath.Append(stderrComponent).GetUNIXString(),
 			InputRootDirectory:   inputRootDirectory,
-			TemporaryDirectory:   buildDirectoryPath.Append(temporaryDirectoryComponent).GetUNIXString(),
+			TemporaryDirectory:   temporaryDirectory,
 			ServerLogsDirectory:  serverLogsDirectoryPath.GetUNIXString(),
 		})
 
@@ -985,8 +986,9 @@ func (prepopulatedCapturableFile) Discard() {}
 // newRunnerStringTemplate converts a StringTemplate contained in a
 // Command to one that can be sent to the runner. The runner only
 // provides the absolute path of the build directory, so the absolute
-// path of the input root directory is expressed relative to it.
-func newRunnerStringTemplate(template model_command_pb.StringTemplateView, inputRootDirectory string) (*runner_pb.StringTemplate, error) {
+// paths of the input root directory and the temporary directory are
+// expressed relative to it.
+func newRunnerStringTemplate(template model_command_pb.StringTemplateView, inputRootDirectory, temporaryDirectory string) (*runner_pb.StringTemplate, error) {
 	runnerTemplate := &runner_pb.StringTemplate{Prefix: template.GetPrefix()}
 	for index, part := range template.GetParts().All() {
 		switch part.WhichDirective() {
@@ -999,6 +1001,13 @@ func newRunnerStringTemplate(template model_command_pb.StringTemplateView, input
 					BuildDirectoryAbsolutePath: &emptypb.Empty{},
 				},
 				Suffix: "/" + inputRootDirectory + part.GetSuffix(),
+			})
+		case model_command_pb.StringTemplate_Part_TemporaryDirectoryAbsolutePath_case:
+			runnerTemplate.Parts = append(runnerTemplate.Parts, &runner_pb.StringTemplate_Part{
+				Directive: &runner_pb.StringTemplate_Part_BuildDirectoryAbsolutePath{
+					BuildDirectoryAbsolutePath: &emptypb.Empty{},
+				},
+				Suffix: "/" + temporaryDirectory + part.GetSuffix(),
 			})
 		default:
 			return nil, status.Errorf(codes.InvalidArgument, "Part at index %d does not contain a known directive", index)
