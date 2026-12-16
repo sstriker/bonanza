@@ -42,6 +42,10 @@ type Frontier struct {
 	// that tier, ordered from coarse to fine, or nil if keys in
 	// that tier have no deep entries.
 	tierStopSets [][]*StopSet
+
+	// PROTOTYPE: if set, the walks of cuts pass through keys of
+	// non-local repos (repo_cut.go).
+	repoCut RepoCut
 }
 
 // FrontierTier describes a tier of a Frontier: a group of key types
@@ -89,9 +93,18 @@ func (s *StopSet) isSubsetOf(other *StopSet) bool {
 
 // NewFrontier creates a Frontier, consisting of a list of tiers.
 func NewFrontier(tiers []FrontierTier) *Frontier {
+	return NewFrontierWithRepoCut(tiers, nil)
+}
+
+// NewFrontierWithRepoCut creates a Frontier like NewFrontier(), whose
+// cuts pass through the keys that a RepoCut permits (repo_cut.go). The
+// name of the RepoCut is part of the hashes of the stop sets, as it
+// changes which keys are part of cuts.
+func NewFrontierWithRepoCut(tiers []FrontierTier, repoCut RepoCut) *Frontier {
 	f := &Frontier{
 		tiers:    tiers,
 		keyTypes: map[string]int{},
+		repoCut:  repoCut,
 	}
 	if len(tiers) > 64 {
 		panic("too many tiers")
@@ -196,6 +209,11 @@ func (f *Frontier) newStopSet(tierNames []string) *StopSet {
 		hasher.Write([]byte(keyType))
 		hasher.Write([]byte{0})
 	}
+	if f.repoCut != nil {
+		hasher.Write([]byte("repo cut\x00"))
+		hasher.Write([]byte(f.repoCut.GetName()))
+		hasher.Write([]byte{0})
+	}
 	copy(s.hash[:], hasher.Sum(nil))
 	return s
 }
@@ -235,6 +253,9 @@ func (rc *RecursiveComputer[TReference, TMetadata]) SetFrontier(frontier *Fronti
 	rc.frontier = frontier
 	if frontier != nil {
 		registerFrontierMetrics()
+		if frontier.repoCut != nil {
+			registerRepoCutMetrics()
+		}
 	}
 }
 
@@ -249,6 +270,9 @@ type frontierKeyState[TReference object.BasicReference, TMetadata model_core.Ref
 	// The tier of the key's type, or -1 if the key's type is not
 	// part of the frontier.
 	tier int8
+	// PROTOTYPE: whether the walks of cuts pass through the key,
+	// even though its tier is part of the stop set (repo_cut.go).
+	repoCutPassThrough bool
 }
 
 // deepKeyState contains the state of a key that pertains to its deep

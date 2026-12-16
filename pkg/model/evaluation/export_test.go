@@ -104,3 +104,12 @@ func ValueReferencesForTesting(ctx context.Context, rc *RecursiveComputer[object
 	}
 	return references, nil
 }
+
+// KeyStateExistsForTesting returns whether a RecursiveComputer created
+// a KeyState for a given key.
+func KeyStateExistsForTesting(rc *RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], keyReference object.LocalReference) bool {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	_, ok := rc.keys[keyReference]
+	return ok
+}

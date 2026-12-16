@@ -117,6 +117,9 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	maximumHoistedDependenciesCount        int
 	// PROTOTYPE: the global frontier set, if any (frontier.go).
 	frontier *Frontier
+	// PROTOTYPE: state pertaining to the frontier's RepoCut, if
+	// any (repo_cut.go).
+	repoCut repoCutState
 	// Key types that are never stored in the evaluation cache
 	// (never_cached.go).
 	neverCached *NeverCachedKeyTypes
@@ -1511,11 +1514,13 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 	ks, ok := rc.keys[keyReference]
 	if !ok {
 		// Brand new key.
+		tier := rc.frontier.getTier(keyTypeName)
 		ks = &KeyState[TReference, TMetadata]{
 			keyReference:      keyReference,
 			keyMessageFetcher: keyMessageFetcher,
 			frontierKeyState: frontierKeyState[TReference, TMetadata]{
-				tier: rc.frontier.getTier(keyTypeName),
+				tier:               tier,
+				repoCutPassThrough: rc.isRepoCutPassThroughLocked(keyMessageFetcher, keyTypeName, tier),
 			},
 			neverCachedPlacement: rc.neverCached.getPlacement(keyTypeName),
 			evaluationQueue:      rc.evaluationQueuePicker.PickQueue(keyTypeName, false),

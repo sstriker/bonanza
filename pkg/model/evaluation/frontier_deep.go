@@ -479,6 +479,18 @@ func (rc *RecursiveComputer[TReference, TMetadata]) computeCutLocked(ks *KeyStat
 		}
 		visited[ksDep] = struct{}{}
 		if _, isOverridden := ksDep.valueState.(*overriddenValueState[TReference, TMetadata]); isOverridden || rc.frontier.stopsAt(stopSet, ksDep.tier) {
+			// PROTOTYPE: keys of non-local repos whose
+			// values are a function of their dependencies
+			// in the same repo are passed through, so that
+			// the cut contains the root of the repo instead
+			// (repo_cut.go). Keys whose dependencies are
+			// not known stay part of the cut.
+			if vsDep := ksDep.valueState; !isOverridden && ksDep.repoCutPassThrough && vsDep.isEvaluated() && vsDep.getError() == nil && vsDep.isVariableDependency() {
+				if hoisted := vsDep.getHoistedDependencies(); len(hoisted) > 0 {
+					pending = append(pending, hoisted...)
+					continue
+				}
+			}
 			cut[ksDep] = struct{}{}
 			continue
 		}
