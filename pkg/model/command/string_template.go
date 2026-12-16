@@ -20,6 +20,10 @@ func NewPlainStringTemplate(value string) protorecord.Built[model_command_pb.Str
 // by calling getInputRootAbsolutePath. This function is only called if
 // the StringTemplate contains directives that need it, so that callers
 // can defer obtaining it until it is actually needed.
+//
+// StringTemplates that refer to the temporary directory of an action
+// cannot be expanded, as that directory is created by the worker for
+// each action.
 func ExpandStringTemplate(template model_command_pb.StringTemplateView, getInputRootAbsolutePath func() (string, error)) (string, error) {
 	var sb strings.Builder
 	sb.WriteString(template.GetPrefix())
@@ -31,6 +35,11 @@ func ExpandStringTemplate(template model_command_pb.StringTemplateView, getInput
 				return "", err
 			}
 			sb.WriteString(inputRootAbsolutePath)
+		case model_command_pb.StringTemplate_Part_TemporaryDirectoryAbsolutePath_case:
+			// The temporary directory is created by the worker
+			// for each action, meaning its path is only known
+			// while executing an action.
+			return "", fmt.Errorf("part at index %d refers to the temporary directory of an action, which is only known while the action executes", index)
 		default:
 			return "", fmt.Errorf("part at index %d does not contain a known directive", index)
 		}
