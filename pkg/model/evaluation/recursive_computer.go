@@ -993,6 +993,11 @@ type recursivelyComputingEnvironment[TReference object.BasicReference, TMetadata
 	err                        error
 	missingDependencies        map[*KeyState[TReference, TMetadata]]struct{}
 	directVariableDependencies map[*KeyState[TReference, TMetadata]]struct{}
+
+	// Set if the evaluation function called TaintValue(), or if it
+	// obtained the value of a tainted dependency. The value of the
+	// key then cannot be written to the cache.
+	tainted bool
 }
 
 func (e *recursivelyComputingEnvironment[TReference, TMetadata]) setError(err error) {
@@ -1071,6 +1076,9 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getValueState(p
 	}
 	if ks.valueState.isVariableDependency() {
 		e.directVariableDependencies[ks] = struct{}{}
+		if isTainted(ks.valueState) {
+			e.tainted = true
+		}
 	}
 	return ks, ks.valueState, key.Message.GetType().String()
 }
@@ -1107,6 +1115,10 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) GetValue(patche
 		return model_core.TopLevelMessage[any, TReference]{}
 	}
 	return model_core.NewTopLevelMessage(value, marshaledValue.OutgoingReferences)
+}
+
+func (e *recursivelyComputingEnvironment[TReference, TMetadata]) TaintValue() {
+	e.tainted = true
 }
 
 func (e *recursivelyComputingEnvironment[TReference, TMetadata]) GetObject(patchedKey model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], TMetadata]) (any, bool) {
@@ -1657,6 +1669,65 @@ func (vs *evaluationFailedValueState[TReference, TMetadata]) getHoistedDependenc
 	return vs.directVariableDependencies
 }
 
+// taintedValueState is the value state of a key whose evaluation
+// function called TaintValue(), or that obtained the value of a tainted
+// key. Its value is returned to the keys that depend on it, but neither
+// it nor anything derived from it is written to the cache: no initial
+// lookup result, graphlet or value is uploaded, and no tag is written.
+// It also cannot be used to look up cache entries of keys that depend
+// on it, as subsequent builds would then obtain these entries without
+// evaluating the tainted key.
+type taintedValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	evaluatedValueState[TReference, TMetadata]
+	computedValueState[TReference, TMetadata]
+
+	directVariableDependencies []*KeyState[TReference, TMetadata]
+}
+
+// isTainted returns whether the value of a key is tainted, meaning that
+// it may not be written to the cache, nor be used to look up cache
+// entries of keys that depend on it.
+func isTainted[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](vs valueState[TReference, TMetadata]) bool {
+	_, ok := vs.(*taintedValueState[TReference, TMetadata])
+	return ok
+}
+
+func (vs *taintedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], error) {
+	return vs, nil
+}
+
+func (vs *taintedValueState[TReference, TMetadata]) getGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
+	// The graphlet is only needed to return the value to the
+	// client, as it is never written to the cache. All
+	// dependencies are hoisted, so there is no need to nest any
+	// evaluations.
+	patchedGraphlet, err := rc.buildGraphlet(
+		ctx,
+		vs.value,
+		vs.directVariableDependencies,
+		model_core.PatchedMessage[[]evaluationsNode, TMetadata]{},
+	)
+	if err != nil {
+		return vs, model_core.Message[model_evaluation_pb.GraphletView, TReference]{}, err
+	}
+	return vs, model_core.Unpatch(rc.objectManager, model_core.BuildPatched(patchedGraphlet)).Decay(), nil
+}
+
+func (vs *taintedValueState[TReference, TMetadata]) getHoistedDependencies() []*KeyState[TReference, TMetadata] {
+	// Given that tainted values are never stored in the cache,
+	// there is no point in giving these nodes nested
+	// dependencies. Hoist everything.
+	return vs.directVariableDependencies
+}
+
+func (taintedValueState[TReference, TMetadata]) getDependenciesHashRecordReference() object.LocalReference {
+	panic("tainted keys cannot be used to look up cache entries")
+}
+
+func (taintedValueState[TReference, TMetadata]) isVariableDependency() bool {
+	return true
+}
+
 type noDependenciesValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	evaluatedValueState[TReference, TMetadata]
 }
@@ -1888,7 +1959,11 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 		for _, ksDep := range dependencies {
 			if vsDep := ksDep.valueState; !vsDep.isEvaluated() {
 				unevaluatedDependencies = append(unevaluatedDependencies, ksDep)
-			} else if vsDep.getError() != nil || !vsDep.isVariableDependency() {
+			} else if vsDep.getError() != nil || !vsDep.isVariableDependency() || isTainted(vsDep) {
+				// Tainted dependencies have a value that
+				// may not be used to look up cache
+				// entries. Compute the key, so that it
+				// gets tainted as well.
 				usable = false
 				break
 			}
@@ -2069,6 +2144,14 @@ func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 		panic("evaluation function returned a value, even though one or more of its dependencies were missing or failed")
 	}
 	marshaledValue := model_core.UnpatchPayload(rc.objectManager, value)
+	if e.tainted {
+		return &taintedValueState[TReference, TMetadata]{
+			computedValueState: computedValueState[TReference, TMetadata]{
+				value: marshaledValue,
+			},
+			directVariableDependencies: sortedKeyStates(e.directVariableDependencies),
+		}, nil
+	}
 	if len(e.directVariableDependencies) == 0 {
 		return &noDependenciesComputedValueState[TReference, TMetadata]{
 			computedValueState: computedValueState[TReference, TMetadata]{

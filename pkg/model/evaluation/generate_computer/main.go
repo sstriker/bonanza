@@ -24,6 +24,10 @@ type functionDefinition struct {
 	// Whether the function reports progress while evaluating keys,
 	// using a message named ${functionName}.Progress.
 	HasProgress bool `json:"hasProgress"`
+	// Whether the function may declare that the value it computes
+	// must not be written to the cache. If so, its environment
+	// provides TaintValue().
+	TaintsValue bool `json:"taintsValue"`
 }
 
 func getMessageName(s string) string {
@@ -290,6 +294,9 @@ func main() {
 				_, objectTypeArguments := dependencyDefinition.getObjectGetterTypeParameters(dependencyName)
 				fmt.Printf("\t%sObjectGetter%s\n", dependencyName, objectTypeArguments)
 			}
+		}
+		if functionDefinition.TaintsValue {
+			fmt.Printf("\tevaluation.ValueTainter\n")
 		}
 		fmt.Printf("\tmodel_core.ObjectManager[TReference, TMetadata]\n")
 		fmt.Printf("}\n")
