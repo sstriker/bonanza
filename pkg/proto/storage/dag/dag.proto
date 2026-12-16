@@ -150,6 +150,22 @@ message UploadDagsRequest {
     // This can for example be used to cache the results of a build
     // action, allowing other clients to look them up by action.
     Tag root_tag = 2;
+
+    // If set, the contents of the root object of the DAG. Clients may
+    // set this for small objects that are not expected to be present
+    // in storage, such as objects that were created recently. The
+    // server may then write the object to storage without checking for
+    // its existence and requesting its contents first.
+    //
+    // Children of the object are not assigned reference indices. If
+    // the server determines that any of them are absent, it sends
+    // RequestObjectChildren for the root object, after which the
+    // client assigns reference indices to its children, as described
+    // for ProvideObjectChildren.
+    //
+    // Servers may also ignore this field, in which case the root object
+    // is processed as if this field was not set.
+    bytes root_object_contents = 3;
   }
 
   message ProvideObjectContents {

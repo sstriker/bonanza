@@ -1916,10 +1916,11 @@ func TestUploaderServerKnownStoredObjects(t *testing.T) {
 			}.Build(),
 		}.Build(),
 	}.Build()
-	initiateDAG := func() *dag_pb.UploadDagsRequest {
+	initiateDAG := func(contents []byte) *dag_pb.UploadDagsRequest {
 		return dag_pb.UploadDagsRequest_builder{
 			InitiateDag: dag_pb.UploadDagsRequest_InitiateDag_builder{
-				RootReference: helloWorldContents.GetLocalReference().GetRawReference(),
+				RootReference:      helloWorldContents.GetLocalReference().GetRawReference(),
+				RootObjectContents: contents,
 			}.Build(),
 		}.Build()
 	}
@@ -1963,7 +1964,7 @@ func TestUploaderServerKnownStoredObjects(t *testing.T) {
 			wait3 := make(chan struct{})
 			gomock.InOrder(
 				server.EXPECT().Recv().Return(handshake, nil),
-				server.EXPECT().Recv().Return(initiateDAG(), nil),
+				server.EXPECT().Recv().Return(initiateDAG(nil), nil),
 				server.EXPECT().Recv().
 					Do(func() { <-wait1 }).
 					Return(dag_pb.UploadDagsRequest_builder{
@@ -1979,7 +1980,7 @@ func TestUploaderServerKnownStoredObjects(t *testing.T) {
 							now = now.Add(2 * time.Minute)
 						}
 					}).
-					Return(initiateDAG(), nil),
+					Return(initiateDAG(nil), nil),
 				server.EXPECT().Recv().
 					Do(func() { <-wait3 }).
 					Return(nil, io.EOF),
@@ -2023,4 +2024,201 @@ func TestUploaderServerKnownStoredObjects(t *testing.T) {
 		})
 	}
 
+	t.Run("InlineRootContents", func(t *testing.T) {
+		// If the client provides the contents of the root
+		// object as part of InitiateDag, the object is written
+		// without checking for its existence first.
+		objectUploader := NewMockObjectUploader(ctrl)
+		uploaderServer := dag.NewUploaderServer(
+			objectUploader,
+			/* objectStoreSemaphore = */ semaphore.NewWeighted(1),
+			NewMockTagUpdater(ctrl),
+			/* maximumUnfinalizedDAGsCount = */ 5,
+			object.NewLimit(object_pb.Limit_builder{
+				Count:     10,
+				SizeBytes: 10000,
+			}.Build()),
+			dag.KnownStoredObjectsOptions{},
+		)
+
+		server := NewMockUploader_UploadDagsServer(ctrl)
+		server.EXPECT().Context().Return(ctx).AnyTimes()
+		wait1 := make(chan struct{})
+		gomock.InOrder(
+			server.EXPECT().Recv().Return(handshake, nil),
+			server.EXPECT().Recv().Return(initiateDAG([]byte("Hello world")), nil),
+			server.EXPECT().Recv().
+				Do(func() { <-wait1 }).
+				Return(nil, io.EOF),
+		)
+		gomock.InOrder(
+			server.EXPECT().Send(testutil.EqProto(t, dag_pb.UploadDagsResponse_builder{
+				Handshake: dag_pb.UploadDagsResponse_Handshake_builder{
+					MaximumUnfinalizedDagsCount: 5,
+				}.Build(),
+			}.Build())),
+			server.EXPECT().Send(testutil.EqProto(t, finalizeObject(0))).
+				Do(func(response *dag_pb.UploadDagsResponse) { close(wait1) }),
+		)
+		objectUploader.EXPECT().
+			UploadObject(gomock.Any(), helloWorldReference, gomock.Any(), gomock.Len(0), false).
+			Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete bool) {
+				require.Equal(t, []byte("Hello world"), contents.GetPayload())
+			}).
+			Return(object.UploadObjectComplete[any]{Lease: "Lease"}, nil)
+
+		require.NoError(t, uploaderServer.UploadDags(server))
+	})
+
+	t.Run("InlineRootContentsInvalid", func(t *testing.T) {
+		// Contents that don't match the root reference are
+		// rejected.
+		uploaderServer := dag.NewUploaderServer(
+			NewMockObjectUploader(ctrl),
+			/* objectStoreSemaphore = */ semaphore.NewWeighted(1),
+			NewMockTagUpdater(ctrl),
+			/* maximumUnfinalizedDAGsCount = */ 5,
+			object.NewLimit(object_pb.Limit_builder{
+				Count:     10,
+				SizeBytes: 10000,
+			}.Build()),
+			dag.KnownStoredObjectsOptions{},
+		)
+
+		server := NewMockUploader_UploadDagsServer(ctrl)
+		server.EXPECT().Context().Return(ctx).AnyTimes()
+		gomock.InOrder(
+			server.EXPECT().Recv().Return(handshake, nil),
+			server.EXPECT().Recv().Return(initiateDAG([]byte("Hello World")), nil),
+		)
+		server.EXPECT().Send(gomock.Any())
+
+		require.Equal(t, codes.InvalidArgument, status.Code(uploaderServer.UploadDags(server)))
+	})
+
+	t.Run("InlineRootContentsAbsentChild", func(t *testing.T) {
+		// The children of a root object whose contents are
+		// provided are checked for existence. If any of them is
+		// absent, the client is requested to assign reference
+		// indices to the children. Children that were found to
+		// be present are not checked again.
+		presentChildReference := object.MustNewSHA256V1LocalReference("0000000000000000000000000000000000000000000000000000000000000001", 100, 0, 0, 0)
+		absentChildContents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, []byte("Absent"))
+		children := []object.LocalReference{presentChildReference, absentChildContents.GetLocalReference()}
+		presentChildIndex, absentChildIndex := 0, 1
+		if bytes.Compare(children[0].GetRawReference(), children[1].GetRawReference()) > 0 {
+			children[0], children[1] = children[1], children[0]
+			presentChildIndex, absentChildIndex = 1, 0
+		}
+		rootContents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, children, []byte("Root"))
+		instanceName := util.Must(object.NewInstanceName("hello/world"))
+		presentChildReferenceIndex := uint64(1 + presentChildIndex)
+		absentChildReferenceIndex := uint64(1 + absentChildIndex)
+
+		objectUploader := NewMockObjectUploader(ctrl)
+		uploaderServer := dag.NewUploaderServer(
+			objectUploader,
+			/* objectStoreSemaphore = */ semaphore.NewWeighted(1),
+			NewMockTagUpdater(ctrl),
+			/* maximumUnfinalizedDAGsCount = */ 5,
+			object.NewLimit(object_pb.Limit_builder{
+				Count:     10,
+				SizeBytes: 10000,
+			}.Build()),
+			dag.KnownStoredObjectsOptions{
+				MaximumCount: 10,
+				MaximumAge:   time.Hour,
+			},
+		)
+
+		server := NewMockUploader_UploadDagsServer(ctrl)
+		server.EXPECT().Context().Return(ctx).AnyTimes()
+		wait1 := make(chan struct{})
+		wait2 := make(chan struct{})
+		wait3 := make(chan struct{})
+		gomock.InOrder(
+			server.EXPECT().Recv().Return(handshake, nil),
+			server.EXPECT().Recv().Return(dag_pb.UploadDagsRequest_builder{
+				InitiateDag: dag_pb.UploadDagsRequest_InitiateDag_builder{
+					RootReference:      rootContents.GetLocalReference().GetRawReference(),
+					RootObjectContents: rootContents.GetFullData(),
+				}.Build(),
+			}.Build(), nil),
+			server.EXPECT().Recv().
+				Do(func() { <-wait1 }).
+				Return(dag_pb.UploadDagsRequest_builder{
+					ProvideObjectChildren: dag_pb.UploadDagsRequest_ProvideObjectChildren_builder{
+						LowestReferenceIndex: 0,
+					}.Build(),
+				}.Build(), nil),
+			server.EXPECT().Recv().
+				Do(func() { <-wait2 }).
+				Return(dag_pb.UploadDagsRequest_builder{
+					ProvideObjectContents: dag_pb.UploadDagsRequest_ProvideObjectContents_builder{
+						LowestReferenceIndex: absentChildReferenceIndex,
+						ObjectContents:       []byte("Absent"),
+					}.Build(),
+				}.Build(), nil),
+			server.EXPECT().Recv().
+				Do(func() { <-wait3 }).
+				Return(nil, io.EOF),
+		)
+
+		var remainingFinalizations sync.WaitGroup
+		remainingFinalizations.Add(2)
+		go func() {
+			remainingFinalizations.Wait()
+			close(wait3)
+		}()
+		sendHandshake := server.EXPECT().Send(testutil.EqProto(t, dag_pb.UploadDagsResponse_builder{
+			Handshake: dag_pb.UploadDagsResponse_Handshake_builder{
+				MaximumUnfinalizedDagsCount: 5,
+			}.Build(),
+		}.Build()))
+		sendRequestRootChildren := server.EXPECT().Send(testutil.EqProto(t, dag_pb.UploadDagsResponse_builder{
+			RequestObjectChildren: dag_pb.UploadDagsResponse_RequestObjectChildren_builder{
+				LowestReferenceIndex: 0,
+			}.Build(),
+		}.Build())).After(sendHandshake).Do(func(response *dag_pb.UploadDagsResponse) { close(wait1) })
+		server.EXPECT().Send(testutil.EqProto(t, finalizeObject(presentChildReferenceIndex))).
+			After(sendRequestRootChildren).
+			Do(func(response *dag_pb.UploadDagsResponse) { remainingFinalizations.Done() })
+		sendRequestAbsentChild := server.EXPECT().Send(testutil.EqProto(t, dag_pb.UploadDagsResponse_builder{
+			RequestObjectContents: dag_pb.UploadDagsResponse_RequestObjectContents_builder{
+				LowestReferenceIndex: absentChildReferenceIndex,
+			}.Build(),
+		}.Build())).After(sendRequestRootChildren).Do(func(response *dag_pb.UploadDagsResponse) { close(wait2) })
+		sendFinalizeAbsentChild := server.EXPECT().Send(testutil.EqProto(t, finalizeObject(absentChildReferenceIndex))).
+			After(sendRequestAbsentChild)
+		server.EXPECT().Send(testutil.EqProto(t, finalizeObject(0))).
+			After(sendFinalizeAbsentChild).
+			Do(func(response *dag_pb.UploadDagsResponse) { remainingFinalizations.Done() })
+
+		// Both children are checked once. The root object is
+		// never checked, but written with the leases of both
+		// children.
+		checkPresentChild := objectUploader.EXPECT().
+			UploadObject(gomock.Any(), instanceName.WithLocalReference(presentChildReference), nil, nil, false).
+			Return(object.UploadObjectComplete[any]{Lease: "Present child lease"}, nil)
+		checkAbsentChild := objectUploader.EXPECT().
+			UploadObject(gomock.Any(), instanceName.WithLocalReference(absentChildContents.GetLocalReference()), nil, nil, false).
+			Return(object.UploadObjectMissing[any]{}, nil)
+		putAbsentChild := objectUploader.EXPECT().
+			UploadObject(gomock.Any(), instanceName.WithLocalReference(absentChildContents.GetLocalReference()), gomock.Any(), gomock.Len(0), false).
+			Return(object.UploadObjectComplete[any]{Lease: "Absent child lease"}, nil).
+			After(checkAbsentChild)
+		rootLeases := []any{nil, nil}
+		rootLeases[presentChildIndex] = "Present child lease"
+		rootLeases[absentChildIndex] = "Absent child lease"
+		objectUploader.EXPECT().
+			UploadObject(gomock.Any(), instanceName.WithLocalReference(rootContents.GetLocalReference()), gomock.Any(), rootLeases, false).
+			Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete bool) {
+				require.Equal(t, []byte("Root"), contents.GetPayload())
+			}).
+			Return(object.UploadObjectComplete[any]{Lease: "Root lease"}, nil).
+			After(putAbsentChild).
+			After(checkPresentChild)
+
+		require.NoError(t, uploaderServer.UploadDags(server))
+	})
 }

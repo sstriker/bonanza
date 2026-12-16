@@ -61,6 +61,9 @@ type objectPoolHarness struct {
 // initiated deterministic.
 func newObjectPoolHarness(t *testing.T, ctrl *gomock.Controller, limit object.Limit, maximumUnfinalizedDAGsCount uint32, beforeHandshake func(h *objectPoolHarness)) *objectPoolHarness {
 	pool := buffered.NewObjectPool(limit, eviction.NewLRUSet[object.LocalReference]())
+	// Tests enable providing the contents of root objects as part
+	// of InitiateDag explicitly.
+	pool.SetInlineRootContentsMaximumSizeBytes(0)
 	h := &objectPoolHarness{
 		t:             t,
 		pool:          pool,
@@ -291,6 +294,75 @@ func TestObjectPool(t *testing.T) {
 		h.requireWritten(parentReference)
 
 		// The children should not be uploaded separately.
+		h.expectNoRequest()
+		h.close()
+	})
+
+	t.Run("InlineRootContents", func(t *testing.T) {
+		// Objects that were not sent to the server before have
+		// their contents provided as part of InitiateDag. Their
+		// children are only assigned reference indices if the
+		// server requests so.
+		var leaf1Reference, leaf2Reference, parentReference buffered.Reference
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 1, func(h *objectPoolHarness) {
+			h.pool.SetInlineRootContentsMaximumSizeBytes(len(parent.GetFullData()))
+			leaf1Reference = h.capture(leaf1)
+			leaf2Reference = h.capture(leaf2)
+			parentReference = h.capture(parent)
+		})
+
+		testutil.RequireEqualProto(t, dag_pb.UploadDagsRequest_builder{
+			InitiateDag: dag_pb.UploadDagsRequest_InitiateDag_builder{
+				RootReference:      parent.LocalReference.GetRawReference(),
+				RootObjectContents: parent.GetFullData(),
+			}.Build(),
+		}.Build(), h.expectRequest())
+		h.expectNoRequest()
+
+		// One of the children is absent, causing the server to
+		// request reference indices for the children.
+		h.respond(dag_pb.UploadDagsResponse_builder{
+			RequestObjectChildren: dag_pb.UploadDagsResponse_RequestObjectChildren_builder{
+				LowestReferenceIndex: 0,
+			}.Build(),
+		}.Build())
+		testutil.RequireEqualProto(t, dag_pb.UploadDagsRequest_builder{
+			ProvideObjectChildren: dag_pb.UploadDagsRequest_ProvideObjectChildren_builder{
+				LowestReferenceIndex: 0,
+			}.Build(),
+		}.Build(), h.expectRequest())
+
+		secondChild, secondChildReference := leaf2, leaf2Reference
+		firstChildReference := leaf1Reference
+		if parent.GetOutgoingReference(1) != leaf2.LocalReference {
+			secondChild, secondChildReference = leaf1, leaf1Reference
+			firstChildReference = leaf2Reference
+		}
+		h.finalizeObject(1, 0, nil)
+		h.requestAndExpectContents(2, secondChild)
+		h.finalizeObject(2, 0, nil)
+		h.requireWritten(firstChildReference)
+		h.requireWritten(secondChildReference)
+		h.requireNotWritten(parentReference)
+		h.finalizeObject(0, 0, nil)
+		h.requireWritten(parentReference)
+
+		h.expectNoRequest()
+		h.close()
+	})
+
+	t.Run("InlineRootContentsTooLarge", func(t *testing.T) {
+		// Objects exceeding the maximum size are initiated
+		// without providing their contents.
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 1, func(h *objectPoolHarness) {
+			h.pool.SetInlineRootContentsMaximumSizeBytes(len(leaf1.GetFullData()) - 1)
+			h.capture(leaf1)
+		})
+
+		h.expectInitiateDAG(leaf1.LocalReference)
+		h.requestAndExpectContents(0, leaf1)
+		h.finalizeObject(0, 0, nil)
+
 		h.expectNoRequest()
 		h.close()
 	})

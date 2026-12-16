@@ -43,6 +43,15 @@ var (
 		},
 		[]string{"reason"},
 	)
+	uploaderServerInlineRootContents = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "dag_uploader_server",
+			Name:      "inline_root_contents_total",
+			Help:      "Number of InitiateDag messages that provided the contents of the root object, by whether the contents were used.",
+		},
+		[]string{"outcome"},
+	)
 )
 
 // KnownStoredObjectsOptions controls whether the DAG uploader server
@@ -98,6 +107,7 @@ func NewUploaderServer[TLease any](
 ) dag.UploaderServer {
 	uploaderServerPrometheusMetrics.Do(func() {
 		prometheus.MustRegister(uploaderServerObjectChecksAvoided)
+		prometheus.MustRegister(uploaderServerInlineRootContents)
 	})
 	if knownStoredObjects.Now == nil {
 		knownStoredObjects.Now = time.Now
@@ -503,6 +513,86 @@ func (r *dagReceiver[TLease]) getOrCreateTraversedObjectStateLocked(reference ob
 	return o
 }
 
+// startRootWithContentsLocked processes the root object of a DAG whose
+// contents were provided as part of InitiateDag. Instead of checking for
+// the existence of the root object, its children are checked for
+// existence as if they were traversed into for the purpose of renewing
+// leases, after which the root object is written. If any of the children
+// are absent, RequestObjectChildren is sent for the root object.
+//
+// If the object is already being processed, is known to be stored, or
+// if the limit on unfinalized parents does not permit holding on to its
+// contents, nil is returned. The contents are then ignored, and the
+// object is processed as if they were not provided.
+//
+// If none of the children need to be waited for, the leases of the
+// children are returned, and the caller must write the object to
+// storage after releasing the lock.
+func (r *dagReceiver[TLease]) startRootWithContentsLocked(contents *object.Contents, referenceIndex uint64) (*objectState[TLease], []TLease, bool) {
+	reference := contents.GetLocalReference()
+	if _, ok := r.objectsByReference[reference]; ok {
+		uploaderServerInlineRootContents.WithLabelValues("InProgress").Inc()
+		return nil, nil, false
+	}
+	if _, ok := r.getKnownStoredObjectLocked(reference); ok {
+		uploaderServerInlineRootContents.WithLabelValues("KnownStored").Inc()
+		return nil, nil, false
+	}
+	if !r.remainingUnfinalizedParentsLimit.AcquireParentAndChildren(reference) {
+		uploaderServerInlineRootContents.WithLabelValues("Limited").Inc()
+		return nil, nil, false
+	}
+	uploaderServerInlineRootContents.WithLabelValues("Used").Inc()
+	uploaderServerObjectChecksAvoided.WithLabelValues("InlineRoot").Inc()
+
+	o := r.newUnfinalizedObjectStateLocked(reference, referenceIndex)
+	degree := reference.GetDegree()
+	leases := make([]TLease, degree)
+	unfinalizedChildrenCount := 0
+	childNeedsClient := false
+	for i := 0; i < degree; i++ {
+		oChild := r.getOrCreateTraversedObjectStateLocked(contents.GetOutgoingReference(i))
+		if oChild.unfinalized == nil {
+			leases[i] = oChild.lease
+		} else {
+			oChild.unfinalized.unfinalizedParents = append(
+				oChild.unfinalized.unfinalizedParents,
+				unfinalizedParent[TLease]{
+					object: o,
+					lease:  &leases[i],
+				},
+			)
+			unfinalizedChildrenCount++
+			if oChild.needsClient && oChild.finalizeObject == nil {
+				childNeedsClient = true
+			}
+		}
+	}
+
+	// All children have been enqueued. Release excess capacity,
+	// like is done after receiving the contents of an object.
+	r.remainingUnfinalizedParentsLimit.ReleaseChildren(reference)
+	r.pendingObjectsWakeup.Broadcast()
+
+	if unfinalizedChildrenCount == 0 {
+		return o, leases, true
+	}
+
+	// Retain the outgoing references, so that the client can be
+	// requested to assign reference indices to the children if any
+	// of them turn out to be absent.
+	o.storedOutgoingReferences = contents.DetachOutgoingReferences()
+	o.unfinalized.hasUnfinalizedChildren = &hasUnfinalizedChildrenState[TLease]{
+		contents:                 contents,
+		leases:                   leases,
+		unfinalizedChildrenCount: unfinalizedChildrenCount,
+	}
+	if childNeedsClient {
+		r.markNeedsClientLocked(o)
+	}
+	return o, nil, false
+}
+
 // markNeedsClientLocked is called when an object is determined to be
 // absent, or to have one or more absent objects underneath it. If the
 // object has a reference index, it is requested from the client.
@@ -604,6 +694,16 @@ func (r *dagReceiver[TLease]) processIncomingMessages() error {
 				}
 			}
 
+			// If the client provided the contents of the
+			// root object, validate them.
+			var rootContents *object.Contents
+			if rootObjectContents := initiateDAG.GetRootObjectContents(); len(rootObjectContents) > 0 {
+				rootContents, err = object.NewContentsFromFullData(rootReference, rootObjectContents)
+				if err != nil {
+					return util.StatusWrapf(err, "Invalid root object contents for object with reference %s", rootReference)
+				}
+			}
+
 			// The client should respect the maximum number of
 			// DAGs that the server is willing to process at once.
 			r.lock.Lock()
@@ -613,7 +713,15 @@ func (r *dagReceiver[TLease]) processIncomingMessages() error {
 			}
 			r.unfinalizedDAGsCount++
 
-			o := r.getOrCreateObjectState(rootReference, nextReferenceIndex)
+			var o *objectState[TLease]
+			var rootLeases []TLease
+			putRoot := false
+			if rootContents != nil {
+				o, rootLeases, putRoot = r.startRootWithContentsLocked(rootContents, nextReferenceIndex)
+			}
+			if o == nil {
+				o = r.getOrCreateObjectState(rootReference, nextReferenceIndex)
+			}
 			if rootTag == nil {
 				// Because no tag was provided, we will
 				// not send back FinalizeTag. This means
@@ -632,6 +740,10 @@ func (r *dagReceiver[TLease]) processIncomingMessages() error {
 				o.unfinalized.tags = append(o.unfinalized.tags, rootTag)
 			}
 			r.lock.Unlock()
+
+			if putRoot {
+				r.putObject(o, rootContents, rootLeases)
+			}
 
 			nextReferenceIndex++
 		case dag.UploadDagsRequest_ProvideObjectContents_case:

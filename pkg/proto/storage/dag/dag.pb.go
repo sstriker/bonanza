@@ -680,11 +680,12 @@ func (b0 UploadDagsRequest_Handshake_builder) Build() *UploadDagsRequest_Handsha
 }
 
 type UploadDagsRequest_InitiateDag struct {
-	state                    protoimpl.MessageState             `protogen:"opaque.v1"`
-	xxx_hidden_RootReference []byte                             `protobuf:"bytes,1,opt,name=root_reference,json=rootReference"`
-	xxx_hidden_RootTag       *UploadDagsRequest_InitiateDag_Tag `protobuf:"bytes,2,opt,name=root_tag,json=rootTag"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	state                         protoimpl.MessageState             `protogen:"opaque.v1"`
+	xxx_hidden_RootReference      []byte                             `protobuf:"bytes,1,opt,name=root_reference,json=rootReference"`
+	xxx_hidden_RootTag            *UploadDagsRequest_InitiateDag_Tag `protobuf:"bytes,2,opt,name=root_tag,json=rootTag"`
+	xxx_hidden_RootObjectContents []byte                             `protobuf:"bytes,3,opt,name=root_object_contents,json=rootObjectContents"`
+	unknownFields                 protoimpl.UnknownFields
+	sizeCache                     protoimpl.SizeCache
 }
 
 func (x *UploadDagsRequest_InitiateDag) Reset() {
@@ -726,6 +727,13 @@ func (x *UploadDagsRequest_InitiateDag) GetRootTag() *UploadDagsRequest_Initiate
 	return nil
 }
 
+func (x *UploadDagsRequest_InitiateDag) GetRootObjectContents() []byte {
+	if x != nil {
+		return x.xxx_hidden_RootObjectContents
+	}
+	return nil
+}
+
 func (x *UploadDagsRequest_InitiateDag) SetRootReference(v []byte) {
 	if v == nil {
 		v = []byte{}
@@ -735,6 +743,13 @@ func (x *UploadDagsRequest_InitiateDag) SetRootReference(v []byte) {
 
 func (x *UploadDagsRequest_InitiateDag) SetRootTag(v *UploadDagsRequest_InitiateDag_Tag) {
 	x.xxx_hidden_RootTag = v
+}
+
+func (x *UploadDagsRequest_InitiateDag) SetRootObjectContents(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_RootObjectContents = v
 }
 
 func (x *UploadDagsRequest_InitiateDag) HasRootTag() bool {
@@ -751,8 +766,9 @@ func (x *UploadDagsRequest_InitiateDag) ClearRootTag() {
 type UploadDagsRequest_InitiateDag_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	RootReference []byte
-	RootTag       *UploadDagsRequest_InitiateDag_Tag
+	RootReference      []byte
+	RootTag            *UploadDagsRequest_InitiateDag_Tag
+	RootObjectContents []byte
 }
 
 func (b0 UploadDagsRequest_InitiateDag_builder) Build() *UploadDagsRequest_InitiateDag {
@@ -761,6 +777,7 @@ func (b0 UploadDagsRequest_InitiateDag_builder) Build() *UploadDagsRequest_Initi
 	_, _ = b, x
 	x.xxx_hidden_RootReference = b.RootReference
 	x.xxx_hidden_RootTag = b.RootTag
+	x.xxx_hidden_RootObjectContents = b.RootObjectContents
 	return m0
 }
 
@@ -1436,7 +1453,7 @@ var File_bonanza_build_pkg_proto_storage_dag_dag_proto protoreflect.FileDescript
 
 const file_bonanza_build_pkg_proto_storage_dag_dag_proto_rawDesc = "" +
 	"\n" +
-	"-bonanza.build/pkg/proto/storage/dag/dag.proto\x12\x13bonanza.storage.dag\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1a-bonanza.build/pkg/proto/storage/tag/tag.proto\x1a\x17google/rpc/status.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x96\t\n" +
+	"-bonanza.build/pkg/proto/storage/dag/dag.proto\x12\x13bonanza.storage.dag\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1a-bonanza.build/pkg/proto/storage/tag/tag.proto\x1a\x17google/rpc/status.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc8\t\n" +
 	"\x11UploadDagsRequest\x12P\n" +
 	"\thandshake\x18\x01 \x01(\v20.bonanza.storage.dag.UploadDagsRequest.HandshakeH\x00R\thandshake\x12W\n" +
 	"\finitiate_dag\x18\x02 \x01(\v22.bonanza.storage.dag.UploadDagsRequest.InitiateDagH\x00R\vinitiateDag\x12v\n" +
@@ -1444,10 +1461,11 @@ const file_bonanza_build_pkg_proto_storage_dag_dag_proto_rawDesc = "" +
 	"\x17provide_object_children\x18\x04 \x01(\v2<.bonanza.storage.dag.UploadDagsRequest.ProvideObjectChildrenH\x00R\x15provideObjectChildren\x1a\xb6\x01\n" +
 	"\tHandshake\x12?\n" +
 	"\tnamespace\x18\x01 \x01(\v2!.bonanza.storage.object.NamespaceR\tnamespace\x12h\n" +
-	"!maximum_unfinalized_parents_limit\x18\x02 \x01(\v2\x1d.bonanza.storage.object.LimitR\x1emaximumUnfinalizedParentsLimit\x1a\xc5\x02\n" +
+	"!maximum_unfinalized_parents_limit\x18\x02 \x01(\v2\x1d.bonanza.storage.object.LimitR\x1emaximumUnfinalizedParentsLimit\x1a\xf7\x02\n" +
 	"\vInitiateDag\x12%\n" +
 	"\x0eroot_reference\x18\x01 \x01(\fR\rrootReference\x12Q\n" +
-	"\broot_tag\x18\x02 \x01(\v26.bonanza.storage.dag.UploadDagsRequest.InitiateDag.TagR\arootTag\x1a\xbb\x01\n" +
+	"\broot_tag\x18\x02 \x01(\v26.bonanza.storage.dag.UploadDagsRequest.InitiateDag.TagR\arootTag\x120\n" +
+	"\x14root_object_contents\x18\x03 \x01(\fR\x12rootObjectContents\x1a\xbb\x01\n" +
 	"\x03Tag\x12*\n" +
 	"\x03key\x18\x01 \x01(\v2\x18.bonanza.storage.tag.KeyR\x03key\x128\n" +
 	"\ttimestamp\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\x12\x1c\n" +

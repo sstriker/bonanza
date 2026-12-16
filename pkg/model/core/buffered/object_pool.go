@@ -6,6 +6,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -235,6 +237,11 @@ type ObjectPool struct {
 	// to be reported after processing a message from the server.
 	pendingResultTagOutcomes []pendingResultTagOutcome
 
+	// The maximum size of objects whose contents are provided as
+	// part of InitiateDag, if they have not been sent to the server
+	// before (see inlineRootContentsMaximumSizeBytes).
+	inlineRootContentsMaximumSizeBytes int
+
 	// State of the UploadDags() stream.
 	connected               bool
 	nextReferenceIndex      uint64
@@ -334,6 +341,21 @@ func getObjectMetrics(kind model_core.ObjectKind, contents *object.Contents) *ob
 // have been written to storage are evicted. Objects are touched when
 // they are captured or read, as both operations may be satisfied
 // without issuing any RPCs if the object is still present in the pool.
+// inlineRootContentsMaximumSizeBytes is the default maximum size of
+// objects whose contents are provided as part of InitiateDag when they
+// are used as the root of a DAG for the first time. Such objects were
+// created recently, meaning that they are not expected to be present
+// in storage. Providing their contents saves the server from checking
+// for their existence and requesting their contents. It can be
+// overridden by setting BONANZA_PROTO_DAG_INLINE_ROOT_BYTES; zero
+// disables this.
+var inlineRootContentsMaximumSizeBytes = func() int {
+	if v, err := strconv.Atoi(os.Getenv("BONANZA_PROTO_DAG_INLINE_ROOT_BYTES")); err == nil && v >= 0 {
+		return v
+	}
+	return 16 * 1024
+}()
+
 func NewObjectPool(limit object.Limit, evictionSet eviction.Set[object.LocalReference]) *ObjectPool {
 	objectPoolPrometheusMetrics.Do(func() {
 		prometheus.MustRegister(objectPoolObjectsCaptured)
@@ -346,7 +368,19 @@ func NewObjectPool(limit object.Limit, evictionSet eviction.Set[object.LocalRefe
 		remainingLimit: limit,
 		objects:        map[object.LocalReference]*objectState{},
 		evictionSet:    evictionSet,
+
+		inlineRootContentsMaximumSizeBytes: inlineRootContentsMaximumSizeBytes,
 	}
+}
+
+// SetInlineRootContentsMaximumSizeBytes sets the maximum size of
+// objects whose contents are provided as part of InitiateDag when they
+// are used as the root of a DAG for the first time. Zero disables
+// providing contents this way.
+func (op *ObjectPool) SetInlineRootContentsMaximumSizeBytes(sizeBytes int) {
+	op.lock.Lock()
+	op.inlineRootContentsMaximumSizeBytes = sizeBytes
+	op.lock.Unlock()
 }
 
 // markFinalizedLocked marks a single object as being written to
@@ -453,7 +487,22 @@ func (op *ObjectPool) addReferenceIndexLocked(reference object.LocalReference, r
 
 // initiateDAGLocked creates an InitiateDag message for a DAG having a
 // given root object.
+//
+// If the root object is part of the pool and was not sent to the server
+// before, its contents are provided as part of InitiateDag if they are
+// small enough. The server may then write it without checking for its
+// existence and requesting its contents first. Its children are not
+// assigned reference indices until the server requests so.
 func (op *ObjectPool) initiateDAGLocked(reference object.LocalReference, tr *tagRequest) *dag_pb.UploadDagsRequest {
+	var rootObjectContents []byte
+	if os, ok := op.objects[reference]; ok && os.state == objectStateQueued {
+		if data := os.contents.GetFullData(); len(data) <= op.inlineRootContentsMaximumSizeBytes {
+			rootObjectContents = data
+			os.metrics.provided.Inc()
+			os.metrics.providedBytes.Add(float64(len(data)))
+		}
+	}
+
 	referenceIndex := op.nextReferenceIndex
 	op.nextReferenceIndex++
 	op.addReferenceIndexLocked(reference, referenceIndex)
@@ -461,7 +510,8 @@ func (op *ObjectPool) initiateDAGLocked(reference object.LocalReference, tr *tag
 	op.unfinalizedDAGs++
 
 	initiateDAG := dag_pb.UploadDagsRequest_InitiateDag_builder{
-		RootReference: reference.GetRawReference(),
+		RootReference:      reference.GetRawReference(),
+		RootObjectContents: rootObjectContents,
 	}.Build()
 	if tr != nil {
 		initiateDAG.SetRootTag(tr.tag)
@@ -557,9 +607,9 @@ func (op *ObjectPool) getNextRequestLocked(ctx context.Context) (*dag_pb.UploadD
 				return op.initiateDAGLocked(tr.reference, tr), nil
 			}
 			if op.queuedObjects.Len() > 0 {
-				os := heap.Pop(&op.queuedObjects).(*objectState)
-				os.state = objectStateInFlight
-				return op.initiateDAGLocked(os.contents.LocalReference, nil), nil
+				// initiateDAGLocked() removes the object
+				// from the queue.
+				return op.initiateDAGLocked(op.queuedObjects[0].contents.LocalReference, nil), nil
 			}
 		}
 
