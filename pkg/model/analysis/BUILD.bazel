@@ -188,6 +188,7 @@ go_library(
 go_test(
     name = "analysis_test",
     srcs = [
+        "action_result_test.go",
         "archive_contents_test.go",
         "archive_format_internal_test.go",
         "archive_renamed_files_internal_test.go",
@@ -290,11 +291,14 @@ go_test(
         "@com_github_buildbarn_bb_remote_execution//pkg/filesystem/pool",
         "@com_github_buildbarn_bb_storage//pkg/filesystem",  # keep
         "@com_github_buildbarn_bb_storage//pkg/filesystem/path",  # keep
+        "@com_github_buildbarn_bb_storage//pkg/testutil",
         "@com_github_buildbarn_bb_storage//pkg/util",
         "@com_github_buildbarn_go_cdc//:go-cdc",
         "@com_github_klauspost_compress//zstd",
         "@com_github_stretchr_testify//require",
         "@com_github_ulikunitz_xz//:xz",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
         "@org_golang_google_protobuf//types/known/anypb",
         "@org_golang_google_protobuf//types/known/durationpb",
         "@org_golang_x_sync//semaphore",
@@ -306,6 +310,7 @@ gomock(
     name = "mocks_analysis",
     out = "mocks_analysis_test.go",
     interfaces = [
+        "ActionResultEnvironmentForTesting",
         "ArchiveContentsEnvironmentForTesting",
         "AspectChainEnvironmentForTesting",
         "BuildSettingValueEnvironmentForTesting",
