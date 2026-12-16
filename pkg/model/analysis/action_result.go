@@ -18,7 +18,8 @@ func (baseComputer[TReference, TMetadata]) ComputeActionResultValue(ctx context.
 	rawActionResultValue := e.GetRawActionResultValue(
 		model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_analysis_pb.RawActionResult_KeyBuilder {
 			return (&model_analysis_pb.RawActionResult_KeyBuilder{}).
-				SetExecuteRequest(model_core.Patch(e, model_core.Nested(key, key.Message.GetExecuteRequest())).Merge(patcher))
+				SetExecuteRequest(model_core.Patch(e, model_core.Nested(key, key.Message.GetExecuteRequest())).Merge(patcher)).
+				SetFailureDeclaration(key.Message.GetFailureDeclaration())
 		}),
 	)
 	if !gotActionEncoders || !rawActionResultValue.IsSet() {

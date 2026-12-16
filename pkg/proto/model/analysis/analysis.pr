@@ -44,6 +44,40 @@ message ExecuteRequest {
   google.protobuf.Duration execution_timeout = 3;
 }
 
+// How the requester of the result of an action treats a result whose
+// command ran to completion with a non-zero exit code. This determines
+// whether such results may be written to the evaluation cache. Results
+// whose status is not OK (e.g., timeouts, or failures to download
+// inputs or to start the command) are never written to the evaluation
+// cache, regardless of the declaration.
+//
+// Every key of the evaluation cache has a single entry, which is shared
+// by all requesters of the key. Requesters that make different
+// declarations for the same action therefore request different keys,
+// and run the action separately.
+enum FailureDeclaration {
+  // No declaration was made. Every requester must make one, so this
+  // value is rejected.
+  FAILURE_DECLARATION_UNSPECIFIED = 0;
+
+  // A non-zero exit code is a failure of the build (e.g., a
+  // compilation error). Such results are not written to the
+  // evaluation cache, so that subsequent builds run the action again.
+  FAILURE_IS_ERROR = 1;
+
+  // A non-zero exit code is an answer, not a failure (e.g., the exit
+  // code that repository_ctx.execute() returns, or a probe for a path
+  // that does not exist). Such results are written to the evaluation
+  // cache like any other value.
+  EXIT_CODE_IS_DATA = 2;
+
+  // The action runs a test. A non-zero exit code means that the test
+  // failed. Such results are not written to the evaluation cache, so
+  // that subsequent builds run the test again, like Bazel does with
+  // --cache_test_results=auto.
+  TEST = 3;
+}
+
 message AnalysisEncoders {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
@@ -72,6 +106,10 @@ message ActionResult {
     // point. Other failures to execute the action always yield an
     // error.
     bool allow_timeout = 2;
+
+    // How the requester treats failures of the action. This is not
+    // part of execute_request, as it is not sent to the worker.
+    FailureDeclaration failure_declaration = 3;
   }
 
   message Value {
@@ -2464,6 +2502,10 @@ message RawActionResult {
       template: "Executing action"
     };
     ExecuteRequest execute_request = 1;
+
+    // How the requester treats failures of the action. This is not
+    // part of execute_request, as it is not sent to the worker.
+    FailureDeclaration failure_declaration = 2;
   }
 
   message Progress {

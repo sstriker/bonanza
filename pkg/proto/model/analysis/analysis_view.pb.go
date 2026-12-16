@@ -20,6 +20,47 @@ import (
 	strconv "strconv"
 )
 
+type FailureDeclaration int32
+
+const (
+	FailureDeclaration_FAILURE_DECLARATION_UNSPECIFIED FailureDeclaration = 0
+	FailureDeclaration_FAILURE_IS_ERROR                FailureDeclaration = 1
+	FailureDeclaration_EXIT_CODE_IS_DATA               FailureDeclaration = 2
+	FailureDeclaration_TEST                            FailureDeclaration = 3
+)
+
+// Enum value maps for FailureDeclaration.
+var (
+	FailureDeclaration_name = map[int32]string{
+		0: "FAILURE_DECLARATION_UNSPECIFIED",
+		1: "FAILURE_IS_ERROR",
+		2: "EXIT_CODE_IS_DATA",
+		3: "TEST",
+	}
+	FailureDeclaration_value = map[string]int32{
+		"FAILURE_DECLARATION_UNSPECIFIED": 0,
+		"FAILURE_IS_ERROR":                1,
+		"EXIT_CODE_IS_DATA":               2,
+		"TEST":                            3,
+	}
+)
+
+// Enum returns a pointer to a copy of the enum value.
+func (x FailureDeclaration) Enum() *FailureDeclaration {
+	p := new(FailureDeclaration)
+	*p = x
+	return p
+}
+
+// String returns the name of the enum value, or its number if it
+// does not have a name.
+func (x FailureDeclaration) String() string {
+	if name, ok := FailureDeclaration_name[int32(x)]; ok {
+		return name
+	}
+	return strconv.Itoa(int(x))
+}
+
 type DirectoryLayout int32
 
 const (
@@ -1003,6 +1044,15 @@ func (ActionResult_KeyView) validate(r protorecord.Region, maximumDepth, linkTab
 			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.ActionResult.Key", "allow_timeout", err)
 			}
+		case 3:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateInt(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedInt(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ActionResult.Key", "failure_declaration", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -1025,6 +1075,12 @@ func (v ActionResult_KeyView) GetAllowTimeout() bool {
 	return protorecord.DecodeLastBool(payload)
 }
 
+// GetFailureDeclaration returns the value of field failure_declaration.
+func (v ActionResult_KeyView) GetFailureDeclaration() FailureDeclaration {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 3)
+	return FailureDeclaration(protorecord.DecodeInt(payload))
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ActionResult_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -1041,7 +1097,7 @@ func (v ActionResult_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ActionResult_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return ExecuteRequestView{Message: element}.HasUnknownFields()
@@ -22130,6 +22186,15 @@ func (RawActionResult_KeyView) validate(r protorecord.Region, maximumDepth, link
 			if err := protorecord.ValidateMessageField[ExecuteRequestView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.RawActionResult.Key", "execute_request", err)
 			}
+		case 2:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateInt(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedInt(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RawActionResult.Key", "failure_declaration", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -22144,6 +22209,12 @@ func (RawActionResult_KeyView) validate(r protorecord.Region, maximumDepth, link
 // GetExecuteRequest returns the value of field execute_request.
 func (v RawActionResult_KeyView) GetExecuteRequest() ExecuteRequestView {
 	return ExecuteRequestView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// GetFailureDeclaration returns the value of field failure_declaration.
+func (v RawActionResult_KeyView) GetFailureDeclaration() FailureDeclaration {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 2)
+	return FailureDeclaration(protorecord.DecodeInt(payload))
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -22162,7 +22233,7 @@ func (v RawActionResult_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v RawActionResult_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return ExecuteRequestView{Message: element}.HasUnknownFields()

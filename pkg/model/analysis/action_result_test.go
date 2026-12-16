@@ -34,9 +34,10 @@ func TestActionResult(t *testing.T) {
 			))
 	})
 
-	// newEnvironment returns an environment in which executing the
-	// action yields a result with a given status and exit code.
-	newEnvironment := func(s *status.Status, exitCode int64) *MockActionResultEnvironmentForTesting {
+	// newEnvironmentForRawKey returns an environment in which
+	// executing the action yields a result with a given status and
+	// exit code, if the key of RawActionResult matches.
+	newEnvironmentForRawKey := func(rawKey gomock.Matcher, s *status.Status, exitCode int64) *MockActionResultEnvironmentForTesting {
 		e := NewMockActionResultEnvironmentForTesting(ctrl)
 		e.EXPECT().CaptureExistingObject(gomock.Any()).
 			DoAndReturn(func(reference model_core.CreatedObjectTree) model_core.CreatedObjectTree {
@@ -50,7 +51,7 @@ func TestActionResult(t *testing.T) {
 				SetExitCode(exitCode).
 				SetOutputsReference(attachObject(patcher, outputs).Build())
 		})
-		e.EXPECT().GetRawActionResultValue(gomock.Any()).Return(testMessageBuilderView[model_analysis_pb.RawActionResult_ValueView](
+		e.EXPECT().GetRawActionResultValue(rawKey).Return(testMessageBuilderView[model_analysis_pb.RawActionResult_ValueView](
 			newMessage(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RawActionResult_ValueBuilder {
 				return (&model_analysis_pb.RawActionResult_ValueBuilder{}).
 					SetResultReference(attachObject(patcher, result).Build())
@@ -58,14 +59,18 @@ func TestActionResult(t *testing.T) {
 		))
 		return e
 	}
-	compute := func(e *MockActionResultEnvironmentForTesting, allowTimeout bool) (model_analysis_pb.ActionResult_ValueView, error) {
+	newEnvironment := func(s *status.Status, exitCode int64) *MockActionResultEnvironmentForTesting {
+		return newEnvironmentForRawKey(gomock.Any(), s, exitCode)
+	}
+	computeWithFailureDeclaration := func(e *MockActionResultEnvironmentForTesting, allowTimeout bool, failureDeclaration model_analysis_pb.FailureDeclaration) (model_analysis_pb.ActionResult_ValueView, error) {
 		value, err := bct.computer.ComputeActionResultValue(
 			ctx,
 			testMessageBuilderView[model_analysis_pb.ActionResult_KeyView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](
 				(&model_analysis_pb.ActionResult_KeyBuilder{}).
 					SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
 						SetPlatformPkixPublicKey([]byte("public key")).Build()).
-					SetAllowTimeout(allowTimeout),
+					SetAllowTimeout(allowTimeout).
+					SetFailureDeclaration(failureDeclaration),
 			)),
 			e,
 		)
@@ -73,6 +78,9 @@ func TestActionResult(t *testing.T) {
 			return model_analysis_pb.ActionResult_ValueView{}, err
 		}
 		return model_core.Unpatch(createdObjectTreeCapturer{}, model_core.BuildPatched(value)).Decay().Message, nil
+	}
+	compute := func(e *MockActionResultEnvironmentForTesting, allowTimeout bool) (model_analysis_pb.ActionResult_ValueView, error) {
+		return computeWithFailureDeclaration(e, allowTimeout, model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA)
 	}
 
 	t.Run("Success", func(t *testing.T) {
@@ -115,5 +123,32 @@ func TestActionResult(t *testing.T) {
 		// be suppressed.
 		_, err := compute(newEnvironment(status.New(codes.Internal, "Worker crashed"), 0), true)
 		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Worker crashed"), err)
+	})
+
+	t.Run("FailureDeclaration", func(t *testing.T) {
+		// The failure declaration determines whether
+		// RawActionResult may write results of failed commands
+		// to the evaluation cache. It should be forwarded.
+		for _, failureDeclaration := range []model_analysis_pb.FailureDeclaration{
+			model_analysis_pb.FailureDeclaration_FAILURE_IS_ERROR,
+			model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA,
+			model_analysis_pb.FailureDeclaration_TEST,
+		} {
+			t.Run(failureDeclaration.String(), func(t *testing.T) {
+				e := newEnvironmentForRawKey(
+					eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RawActionResult_KeyBuilder {
+						return (&model_analysis_pb.RawActionResult_KeyBuilder{}).
+							SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
+								SetPlatformPkixPublicKey([]byte("public key")).Build()).
+							SetFailureDeclaration(failureDeclaration)
+					}),
+					status.New(codes.OK, ""),
+					1,
+				)
+				value, err := computeWithFailureDeclaration(e, false, failureDeclaration)
+				require.NoError(t, err)
+				require.Equal(t, int64(1), value.GetExitCode())
+			})
+		}
 	})
 }

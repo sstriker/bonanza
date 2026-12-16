@@ -351,9 +351,10 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTestResultValue(ctx context
 	// tests that time out can be reported as such, as opposed to
 	// causing evaluation to fail.
 	//
-	// TODO: Results of tests that failed or timed out are cached
-	// like those of tests that passed. Add a way to rerun them,
-	// similar to Bazel's --cache_test_results=auto.
+	// Results of tests that failed or timed out are not written to
+	// the evaluation cache, meaning that subsequent builds run them
+	// again. Results of tests that passed are reused. This
+	// corresponds to Bazel's --cache_test_results=auto.
 	actionResultKey, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (*model_analysis_pb.ActionResult_KeyBuilder, error) {
 		actionReference, err := patcher.CaptureAndAddDecodableReference(ctx, createdAction, e)
 		if err != nil {
@@ -364,7 +365,8 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTestResultValue(ctx context
 				SetPlatformPkixPublicKey(test.GetPlatformPkixPublicKey()).
 				SetActionReference(actionReference.Build()).
 				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(timeoutSeconds).Build()).Build()).
-			SetAllowTimeout(true), nil
+			SetAllowTimeout(true).
+			SetFailureDeclaration(model_analysis_pb.FailureDeclaration_TEST), nil
 	})
 	if err != nil {
 		return PatchedTestResultValue[TMetadata]{}, fmt.Errorf("failed to create action result key: %w", err)

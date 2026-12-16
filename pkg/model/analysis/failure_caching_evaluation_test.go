@@ -195,18 +195,21 @@ const (
 
 	// standInExitCodeIsData stands in for requesters to which the
 	// exit code is data, such as repository_ctx.execute() and
-	// probes of repositories. It requests ActionResult, and its
-	// value is the exit code.
+	// probes of repositories. It requests ActionResult with failure
+	// declaration EXIT_CODE_IS_DATA, and its value is the exit code.
 	standInExitCodeIsData = 1 * standInKind
 	// standInMustSucceed stands in for requesters that need the
 	// action to succeed, such as build actions. It requests
 	// SuccessfulActionResult.
 	standInMustSucceed = 2 * standInKind
 	// standInTest stands in for TestResult. It requests ActionResult
-	// with allow_timeout set. Its value is the exit code, or
-	// standInTimedOut if the test timed out.
+	// with failure declaration TEST and allow_timeout set. Its value
+	// is the exit code, or standInTimedOut if the test timed out.
 	standInTest     = 3 * standInKind
 	standInTimedOut = 999
+	// standInUndeclared requests ActionResult without declaring how
+	// it treats failures, which is not permitted.
+	standInUndeclared = 4 * standInKind
 )
 
 var (
@@ -290,15 +293,20 @@ func (c *failureCachingTestComputer) ComputeValue(ctx context.Context, key model
 			).Build()).
 			Build()
 	}
-	switch n / standInKind * standInKind {
-	case standInExitCodeIsData, standInTest:
+	switch kind := n / standInKind * standInKind; kind {
+	case standInExitCodeIsData, standInTest, standInUndeclared:
+		failureDeclaration := map[uint32]model_analysis_pb.FailureDeclaration{
+			standInExitCodeIsData: model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA,
+			standInTest:           model_analysis_pb.FailureDeclaration_TEST,
+		}[kind]
 		actionResult := e.GetValue(
 			model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[model_core.ReferenceMetadata]) protorecord.Built[model_core_pb.TopLevelAnyView] {
 				return model_core.NewTopLevelAny(
 					model_analysis_pb.ActionResult_KeyView{}.Type(),
 					(&model_analysis_pb.ActionResult_KeyBuilder{}).
 						SetExecuteRequest(newExecuteRequest(patcher)).
-						SetAllowTimeout(n/standInKind*standInKind == standInTest),
+						SetAllowTimeout(kind == standInTest).
+						SetFailureDeclaration(failureDeclaration),
 				)
 			}),
 			model_core.EraseUnmarshaler(model_core.NewViewUnmarshaler[model_analysis_pb.ActionResult_ValueView]()),
@@ -555,13 +563,17 @@ func TestFailureCachingAcrossBuilds(t *testing.T) {
 	t.Run("Success", func(t *testing.T) {
 		// Results of actions that succeeded are obtained from
 		// the cache.
-		h := newFailureCachingTestHarness(t, 1)
-		h.worker.setOutcome(h.actions[0], completed(0))
+		h := newFailureCachingTestHarness(t, 3)
+		for _, action := range h.actions {
+			h.worker.setOutcome(action, completed(0))
+		}
 		for i := 0; i < 2; i++ {
-			r := h.build(standInExitCodeIsData, standInMustSucceed)
+			r := h.build(standInExitCodeIsData+0, standInMustSucceed+1, standInTest+2)
 			require.NoError(t, r.err)
-			require.Equal(t, map[uint32]uint32{standInExitCodeIsData: 0, standInMustSucceed: 0}, r.values)
-			require.Equal(t, 1, h.worker.getExecutions(h.actions[0]))
+			require.Equal(t, map[uint32]uint32{standInExitCodeIsData + 0: 0, standInMustSucceed + 1: 0, standInTest + 2: 0}, r.values)
+			for _, action := range h.actions {
+				require.Equal(t, 1, h.worker.getExecutions(action))
+			}
 		}
 	})
 
@@ -580,19 +592,96 @@ func TestFailureCachingAcrossBuilds(t *testing.T) {
 	})
 
 	t.Run("FailedActionThatMustSucceed", func(t *testing.T) {
-		// A build action that fails is not run again by the
-		// next build. SuccessfulActionResult fails, and errors
-		// are not written to the cache. ActionResult and
-		// RawActionResult, which hold the non-zero exit code
-		// as a value, are written, and the next build obtains
-		// them from the cache.
+		// A build action that fails is a failure of the build,
+		// which may need to be retried. SuccessfulActionResult
+		// requests the result with failure declaration
+		// FAILURE_IS_ERROR, meaning RawActionResult taints it.
+		// Neither it nor anything that depends on it is written
+		// to the cache, so that the next build runs the action
+		// again.
 		h := newFailureCachingTestHarness(t, 1)
 		h.worker.setOutcome(h.actions[0], completed(1))
 		for i := 0; i < 2; i++ {
 			r := h.build(standInMustSucceed)
 			require.ErrorContains(t, r.err, "action completed with non-zero exit code 1")
-			require.Equal(t, 1, h.worker.getExecutions(h.actions[0]))
+			require.Equal(t, i+1, h.worker.getExecutions(h.actions[0]))
+			require.Zero(t, r.updatedTags)
 		}
+
+		// Once the action succeeds, its result is written to
+		// the cache, and subsequent builds don't run it again.
+		h.worker.setOutcome(h.actions[0], completed(0))
+		for i := 0; i < 2; i++ {
+			r := h.build(standInMustSucceed)
+			require.NoError(t, r.err)
+			require.Equal(t, 3, h.worker.getExecutions(h.actions[0]))
+		}
+	})
+
+	t.Run("FailedTest", func(t *testing.T) {
+		// A test that failed is reported, but neither it nor
+		// anything that depends on it is written to the cache,
+		// so that the next build runs it again.
+		h := newFailureCachingTestHarness(t, 1)
+		h.worker.setOutcome(h.actions[0], completed(1))
+		for i := 0; i < 2; i++ {
+			r := h.build(standInTest)
+			require.NoError(t, r.err)
+			require.Equal(t, map[uint32]uint32{standInTest: 1}, r.values)
+			require.Equal(t, i+1, h.worker.getExecutions(h.actions[0]))
+			require.NotZero(t, r.evaluations[standInTest])
+			require.Zero(t, r.updatedTags)
+		}
+
+		// Once the test passes, its result is written to the
+		// cache, and subsequent builds don't run it again.
+		h.worker.setOutcome(h.actions[0], completed(0))
+		for i := 0; i < 2; i++ {
+			r := h.build(standInTest)
+			require.NoError(t, r.err)
+			require.Equal(t, map[uint32]uint32{standInTest: 0}, r.values)
+			require.Equal(t, 3, h.worker.getExecutions(h.actions[0]))
+		}
+	})
+
+	t.Run("SameCommandRequestedBothWays", func(t *testing.T) {
+		// Requesters of the same action that make different
+		// failure declarations request different keys. Each of
+		// them runs the action, even if it succeeds.
+		h := newFailureCachingTestHarness(t, 1)
+		h.worker.setOutcome(h.actions[0], completed(0))
+		for i := 0; i < 2; i++ {
+			r := h.build(standInExitCodeIsData, standInMustSucceed)
+			require.NoError(t, r.err)
+			require.Equal(t, map[uint32]uint32{standInExitCodeIsData: 0, standInMustSucceed: 0}, r.values)
+			require.Equal(t, 2, h.worker.getExecutions(h.actions[0]))
+		}
+
+		// If the action fails, subsequent builds only run it
+		// again for the requester that needs it to succeed.
+		h = newFailureCachingTestHarness(t, 1)
+		h.worker.setOutcome(h.actions[0], completed(1))
+		r := h.build(standInExitCodeIsData)
+		require.NoError(t, r.err)
+		require.Equal(t, map[uint32]uint32{standInExitCodeIsData: 1}, r.values)
+		require.Equal(t, 1, h.worker.getExecutions(h.actions[0]))
+		for i := 0; i < 2; i++ {
+			r := h.build(standInExitCodeIsData, standInMustSucceed)
+			require.ErrorContains(t, r.err, "action completed with non-zero exit code 1")
+			require.Equal(t, 2+i, h.worker.getExecutions(h.actions[0]))
+		}
+	})
+
+	t.Run("Undeclared", func(t *testing.T) {
+		// Every requester must declare how it treats failures
+		// of the action, as RawActionResult can't decide whether
+		// to write them to the cache otherwise. The action is
+		// not run.
+		h := newFailureCachingTestHarness(t, 1)
+		h.worker.setOutcome(h.actions[0], completed(0))
+		r := h.build(standInUndeclared)
+		require.ErrorContains(t, r.err, "invalid failure declaration 0")
+		require.Zero(t, h.worker.getExecutions(h.actions[0]))
 	})
 
 	t.Run("TestThatTimedOut", func(t *testing.T) {
