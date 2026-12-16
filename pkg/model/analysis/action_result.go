@@ -9,10 +9,22 @@ import (
 	model_parser "bonanza.build/pkg/model/parser"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
 func (baseComputer[TReference, TMetadata]) ComputeActionResultValue(ctx context.Context, key model_core.Message[model_analysis_pb.ActionResult_KeyView, TReference], e ActionResultEnvironment[TReference, TMetadata]) (PatchedActionResultValue[TMetadata], error) {
+	// Reject requests that don't declare how failures are treated
+	// before executing anything.
+	failureDeclaration := key.Message.GetFailureDeclaration()
+	switch failureDeclaration {
+	case model_analysis_pb.FailureDeclaration_FAILURE_IS_ERROR,
+		model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA,
+		model_analysis_pb.FailureDeclaration_TEST:
+	default:
+		return PatchedActionResultValue[TMetadata]{}, fmt.Errorf("invalid failure declaration %s", failureDeclaration)
+	}
+
 	actionEncoders, gotActionEncoders := e.GetActionEncodersObject(&model_analysis_pb.ActionEncoders_KeyBuilder{})
 	rawActionResultValue := e.GetRawActionResultValue(
 		model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_analysis_pb.RawActionResult_KeyBuilder {
@@ -32,14 +44,25 @@ func (baseComputer[TReference, TMetadata]) ComputeActionResultValue(ctx context.
 	if err != nil {
 		return PatchedActionResultValue[TMetadata]{}, fmt.Errorf("failed to read completion event: %w", err)
 	}
+	// Only report timeouts of tests as values. Other requesters
+	// cannot mistake a timed out action for one that completed.
+	timedOut := false
 	if err := status.ErrorProto(result.Message.GetStatus().ToProto()); err != nil {
-		return PatchedActionResultValue[TMetadata]{}, err
+		if failureDeclaration != model_analysis_pb.FailureDeclaration_TEST || status.Code(err) != codes.DeadlineExceeded {
+			return PatchedActionResultValue[TMetadata]{}, err
+		}
+		timedOut = true
 	}
 	outputsReference := model_core.Patch(e, model_core.Nested(result, result.Message.GetOutputsReference()))
 	return model_core.NewPatchedMessage(
 		(&model_analysis_pb.ActionResult_ValueBuilder{}).
 			SetExitCode(result.Message.GetExitCode()).
-			SetOutputsReference(outputsReference.Message),
+			SetOutputsReference(outputsReference.Message).
+			SetTimedOut(timedOut),
 		outputsReference.Patcher,
 	), nil
 }
+
+// ActionResultEnvironmentForTesting is used to generate mocks for unit
+// testing ComputeActionResultValue().
+type ActionResultEnvironmentForTesting ActionResultEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
