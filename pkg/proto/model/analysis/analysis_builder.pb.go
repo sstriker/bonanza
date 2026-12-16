@@ -439,6 +439,7 @@ func (b *ActionResultBuilder) Build() protorecord.Built[ActionResultView] {
 // ActionResult_KeyBuilder constructs message bonanza.model.analysis.ActionResult.Key.
 type ActionResult_KeyBuilder struct {
 	f1    protorecord.Built[ExecuteRequestView]
+	f2    FailureDeclaration
 	state uint8
 }
 
@@ -451,9 +452,21 @@ func (b *ActionResult_KeyBuilder) SetExecuteRequest(value protorecord.Built[Exec
 	return b
 }
 
+// SetFailureDeclaration sets field failure_declaration.
+func (b *ActionResult_KeyBuilder) SetFailureDeclaration(value FailureDeclaration) *ActionResult_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
 // HasExecuteRequest returns whether field execute_request is set.
 func (b *ActionResult_KeyBuilder) HasExecuteRequest() bool {
 	return b.f1.IsSet()
+}
+
+// GetFailureDeclaration returns the value of field failure_declaration.
+func (b *ActionResult_KeyBuilder) GetFailureDeclaration() FailureDeclaration {
+	return b.f2
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -467,14 +480,18 @@ func (b *ActionResult_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFlag
 		payloadsSize += uint64(b.f1.SizeBytes())
 		flags |= b.f1.Flags()
 	}
+	if !(b.f2 == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(protorecord.SizeInt(int64(b.f2)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ActionResult_KeyBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [1]int
-	var layouts [1]protorecord.FieldLayout
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -484,12 +501,20 @@ func (b *ActionResult_KeyBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if !(b.f2 == 0) {
+		mask |= 0x8
+		sizes[n] = protorecord.SizeInt(int64(b.f2))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
 	if mask&0x4 != 0 {
 		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = protorecord.AppendInt(dst, int64(b.f2))
 	}
 	return dst
 }
@@ -530,6 +555,17 @@ func (b *ActionResult_ValueBuilder) SetOutputsReference(value protorecord.Built[
 	return b
 }
 
+// SetTimedOut sets field timed_out.
+func (b *ActionResult_ValueBuilder) SetTimedOut(value bool) *ActionResult_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x10
+	} else {
+		b.state &^= 0x10
+	}
+	return b
+}
+
 // GetExitCode returns the value of field exit_code.
 func (b *ActionResult_ValueBuilder) GetExitCode() int64 {
 	return b.f1
@@ -538,6 +574,11 @@ func (b *ActionResult_ValueBuilder) GetExitCode() int64 {
 // HasOutputsReference returns whether field outputs_reference is set.
 func (b *ActionResult_ValueBuilder) HasOutputsReference() bool {
 	return b.f2.IsSet()
+}
+
+// GetTimedOut returns the value of field timed_out.
+func (b *ActionResult_ValueBuilder) GetTimedOut() bool {
+	return (b.state&0x10 != 0)
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -555,14 +596,18 @@ func (b *ActionResult_ValueBuilder) ComputeSize() (uint32, protorecord.PayloadFl
 		payloadsSize += uint64(b.f2.SizeBytes())
 		flags |= b.f2.Flags()
 	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x10 != 0)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ActionResult_ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [2]int
-	var layouts [2]protorecord.FieldLayout
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
 	n := 0
 	if !(b.f1 == 0) {
 		mask |= 0x4
@@ -577,6 +622,11 @@ func (b *ActionResult_ValueBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		sizes[n] = protorecord.SizeBool((b.state&0x10 != 0))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -586,6 +636,9 @@ func (b *ActionResult_ValueBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x8 != 0 {
 		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x10 != 0))
 	}
 	return dst
 }
