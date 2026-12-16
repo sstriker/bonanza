@@ -9,6 +9,7 @@ import (
 	model_parser "bonanza.build/pkg/model/parser"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
@@ -32,14 +33,26 @@ func (baseComputer[TReference, TMetadata]) ComputeActionResultValue(ctx context.
 	if err != nil {
 		return PatchedActionResultValue[TMetadata]{}, fmt.Errorf("failed to read completion event: %w", err)
 	}
+	// Only report timeouts if the caller is prepared to handle
+	// them. Callers that don't request this cannot mistake a timed
+	// out action for one that completed.
+	timedOut := false
 	if err := status.ErrorProto(result.Message.GetStatus().ToProto()); err != nil {
-		return PatchedActionResultValue[TMetadata]{}, err
+		if !key.Message.GetAllowTimeout() || status.Code(err) != codes.DeadlineExceeded {
+			return PatchedActionResultValue[TMetadata]{}, err
+		}
+		timedOut = true
 	}
 	outputsReference := model_core.Patch(e, model_core.Nested(result, result.Message.GetOutputsReference()))
 	return model_core.NewPatchedMessage(
 		(&model_analysis_pb.ActionResult_ValueBuilder{}).
 			SetExitCode(result.Message.GetExitCode()).
-			SetOutputsReference(outputsReference.Message),
+			SetOutputsReference(outputsReference.Message).
+			SetTimedOut(timedOut),
 		outputsReference.Patcher,
 	), nil
 }
+
+// ActionResultEnvironmentForTesting is used to generate mocks for unit
+// testing ComputeActionResultValue().
+type ActionResultEnvironmentForTesting ActionResultEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

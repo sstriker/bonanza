@@ -1,0 +1,119 @@
+package analysis_test
+
+import (
+	"testing"
+
+	"bonanza.build/pkg/encoding/protorecord"
+	"bonanza.build/pkg/encoding/protorecord/wellknown"
+	model_core "bonanza.build/pkg/model/core"
+	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
+	model_command_pb "bonanza.build/pkg/proto/model/command"
+
+	"github.com/buildbarn/bb-storage/pkg/testutil"
+	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/stretchr/testify/require"
+
+	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+func TestActionResult(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(t.Context(), t)
+	bct := newBaseComputerTester(ctrl)
+
+	actionEncoders := util.Must(bct.computer.ComputeActionEncodersObject(
+		model_core.NewSimpleMessage[model_core.CreatedObjectTree](
+			testBuilderView[model_analysis_pb.ActionEncoders_ValueView](&model_analysis_pb.ActionEncoders_ValueBuilder{}),
+		),
+	))
+	outputs := newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
+		return (&model_command_pb.OutputsBuilder{}).
+			SetLogs(protorecord.BuildRepeatedMessage(
+				(&model_command_pb.LogBuilder{}).SetName("stdout").Build(),
+			))
+	})
+
+	// newEnvironment returns an environment in which executing the
+	// action yields a result with a given status and exit code.
+	newEnvironment := func(s *status.Status, exitCode int64) *MockActionResultEnvironmentForTesting {
+		e := NewMockActionResultEnvironmentForTesting(ctrl)
+		e.EXPECT().CaptureExistingObject(gomock.Any()).
+			DoAndReturn(func(reference model_core.CreatedObjectTree) model_core.CreatedObjectTree {
+				return reference
+			}).
+			AnyTimes()
+		e.EXPECT().GetActionEncodersObject(gomock.Any()).Return(actionEncoders, true)
+		result := newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
+			return (&model_command_pb.ResultBuilder{}).
+				SetStatus(wellknown.NewStatusBuilderFromProto(s.Proto()).Build()).
+				SetExitCode(exitCode).
+				SetOutputsReference(attachObject(patcher, outputs).Build())
+		})
+		e.EXPECT().GetRawActionResultValue(gomock.Any()).Return(testMessageBuilderView[model_analysis_pb.RawActionResult_ValueView](
+			newMessage(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RawActionResult_ValueBuilder {
+				return (&model_analysis_pb.RawActionResult_ValueBuilder{}).
+					SetResultReference(attachObject(patcher, result).Build())
+			}),
+		))
+		return e
+	}
+	compute := func(e *MockActionResultEnvironmentForTesting, allowTimeout bool) (model_analysis_pb.ActionResult_ValueView, error) {
+		value, err := bct.computer.ComputeActionResultValue(
+			ctx,
+			testMessageBuilderView[model_analysis_pb.ActionResult_KeyView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](
+				(&model_analysis_pb.ActionResult_KeyBuilder{}).
+					SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
+						SetPlatformPkixPublicKey([]byte("public key")).Build()).
+					SetAllowTimeout(allowTimeout),
+			)),
+			e,
+		)
+		if err != nil {
+			return model_analysis_pb.ActionResult_ValueView{}, err
+		}
+		return model_core.Unpatch(createdObjectTreeCapturer{}, model_core.BuildPatched(value)).Decay().Message, nil
+	}
+
+	t.Run("Success", func(t *testing.T) {
+		value, err := compute(newEnvironment(status.New(codes.OK, ""), 0), false)
+		require.NoError(t, err)
+		require.Equal(t, int64(0), value.GetExitCode())
+		require.False(t, value.GetTimedOut())
+		require.True(t, value.GetOutputsReference().IsSet())
+	})
+
+	t.Run("NonZeroExitCode", func(t *testing.T) {
+		// Actions that complete with a non-zero exit code
+		// should yield a value, so that callers can decide
+		// how to handle them.
+		value, err := compute(newEnvironment(status.New(codes.OK, ""), 1), false)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), value.GetExitCode())
+		require.False(t, value.GetTimedOut())
+	})
+
+	t.Run("TimeoutNotAllowed", func(t *testing.T) {
+		// By default, actions that time out should yield an
+		// error, so that callers can't mistake them for actions
+		// that completed.
+		_, err := compute(newEnvironment(status.New(codes.DeadlineExceeded, "Execution timeout reached"), 0), false)
+		testutil.RequireEqualStatus(t, status.Error(codes.DeadlineExceeded, "Execution timeout reached"), err)
+	})
+
+	t.Run("TimeoutAllowed", func(t *testing.T) {
+		// Callers that allow timeouts should get access to the
+		// outputs captured up to that point.
+		value, err := compute(newEnvironment(status.New(codes.DeadlineExceeded, "Execution timeout reached"), 0), true)
+		require.NoError(t, err)
+		require.True(t, value.GetTimedOut())
+		require.True(t, value.GetOutputsReference().IsSet())
+	})
+
+	t.Run("OtherFailureWithTimeoutAllowed", func(t *testing.T) {
+		// Allowing timeouts should not cause other failures to
+		// be suppressed.
+		_, err := compute(newEnvironment(status.New(codes.Internal, "Worker crashed"), 0), true)
+		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Worker crashed"), err)
+	})
+}

@@ -64,6 +64,14 @@ message ActionResult {
       template: "Executing action"
     };
     ExecuteRequest execute_request = 1;
+
+    // If set, an action that does not complete within its execution
+    // timeout yields a value with timed_out set, as opposed to an
+    // error. This permits callers to report timeouts, while still
+    // having access to the logs and outputs captured up to that
+    // point. Other failures to execute the action always yield an
+    // error.
+    bool allow_timeout = 2;
   }
 
   message Value {
@@ -71,6 +79,10 @@ message ActionResult {
 
     bonanza.model.core.DecodableReference outputs_reference = 2
         [(bonanza.model.core.object_type) = .bonanza.model.command.Outputs];
+
+    // Set if the action did not complete within its execution
+    // timeout. Only set if the key has allow_timeout set.
+    bool timed_out = 3;
   }
 }
 
