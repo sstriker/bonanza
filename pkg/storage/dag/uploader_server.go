@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"sync"
+	"time"
 
 	"bonanza.build/pkg/ds"
 	"bonanza.build/pkg/proto/storage/dag"
@@ -14,6 +15,7 @@ import (
 	pg_sync "bonanza.build/pkg/sync"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/semaphore"
@@ -29,12 +31,50 @@ var (
 	statusRootUploadFailure    = status.New(codes.Canceled, "Root object was not uploaded successfully").Proto()
 )
 
+var (
+	uploaderServerPrometheusMetrics sync.Once
+
+	uploaderServerObjectChecksAvoided = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "dag_uploader_server",
+			Name:      "object_checks_avoided_total",
+			Help:      "Number of checks for the existence of objects that the server did not forward to storage, by reason.",
+		},
+		[]string{"reason"},
+	)
+)
+
+// KnownStoredObjectsOptions controls whether the DAG uploader server
+// remembers which objects it wrote to storage, or found to be present,
+// during a call to UploadDags(). Checks for the existence of these
+// objects that the client causes later on during the same call are
+// then answered without forwarding them to storage, using the lease
+// that storage returned.
+//
+// This is only done for a bounded number of objects, during a bounded
+// amount of time. The lease that storage returned is reused, which is
+// as valid as when it was obtained. If it has expired by the time it
+// is passed to storage while writing a parent object or a tag, storage
+// treats it like a lease of a client that took long to upload the
+// children of an object.
+type KnownStoredObjectsOptions struct {
+	// The maximum number of objects that are remembered per call
+	// to UploadDags(). Zero disables this feature.
+	MaximumCount int
+	// The maximum amount of time an object is remembered.
+	MaximumAge time.Duration
+	// Function to obtain the current time. Defaults to time.Now.
+	Now func() time.Time
+}
+
 type uploaderServer[TLease any] struct {
 	objectUploader                 object.Uploader[object.GlobalReference, TLease]
 	objectStoreSemaphore           *semaphore.Weighted
 	tagUpdater                     tag.Updater[object.Namespace, TLease]
 	maximumUnfinalizedDAGsCount    uint32
 	maximumUnfinalizedParentsLimit object.Limit
+	knownStoredObjects             KnownStoredObjectsOptions
 }
 
 // NewUploaderServer creates a gRPC server that is capable of forwarding
@@ -54,13 +94,21 @@ func NewUploaderServer[TLease any](
 	tagUpdater tag.Updater[object.Namespace, TLease],
 	maximumUnfinalizedDAGsCount uint32,
 	maximumUnfinalizedParentsLimit object.Limit,
+	knownStoredObjects KnownStoredObjectsOptions,
 ) dag.UploaderServer {
+	uploaderServerPrometheusMetrics.Do(func() {
+		prometheus.MustRegister(uploaderServerObjectChecksAvoided)
+	})
+	if knownStoredObjects.Now == nil {
+		knownStoredObjects.Now = time.Now
+	}
 	return &uploaderServer[TLease]{
 		objectUploader:                 objectUploader,
 		tagUpdater:                     tagUpdater,
 		objectStoreSemaphore:           objectStoreSemaphore,
 		maximumUnfinalizedDAGsCount:    maximumUnfinalizedDAGsCount,
 		maximumUnfinalizedParentsLimit: maximumUnfinalizedParentsLimit,
+		knownStoredObjects:             knownStoredObjects,
 	}
 }
 
@@ -114,6 +162,7 @@ func (s *uploaderServer[TLease]) UploadDags(stream dag.Uploader_UploadDagsServer
 			remainingUnfinalizedParentsLimit: maximumUnfinalizedParentsLimit,
 			objectsByReference:               map[object.LocalReference]*objectState[TLease]{},
 			requestedObjects:                 map[uint64]*objectState[TLease]{},
+			knownStoredObjects:               map[object.LocalReference]knownStoredObject[TLease]{},
 		}
 		r.lastRequestedObject = &r.firstRequestedObject
 		r.lastFinalizedObject = &r.firstFinalizedObject
@@ -285,6 +334,62 @@ type dagReceiver[TLease any] struct {
 	// Objects for which we have sent RequestObjectContents, but
 	// still need to receive ProvideObjectContents.
 	requestedObjects map[uint64]*objectState[TLease]
+
+	// Objects that were written to storage or found to be present
+	// during this call, and the order in which they were added, so
+	// that the oldest can be removed (see
+	// KnownStoredObjectsOptions).
+	knownStoredObjects     map[object.LocalReference]knownStoredObject[TLease]
+	knownStoredObjectOrder []object.LocalReference
+	knownStoredObjectFirst int
+}
+
+// knownStoredObject is an object that was written to storage or found
+// to be present during a call to UploadDags(), together with the lease
+// that storage returned.
+type knownStoredObject[TLease any] struct {
+	lease    TLease
+	storedAt time.Time
+}
+
+// addKnownStoredObjectLocked records that an object was written to
+// storage or found to be present, so that later checks for its
+// existence during the same call can be answered without forwarding
+// them to storage.
+func (r *dagReceiver[TLease]) addKnownStoredObjectLocked(reference object.LocalReference, lease TLease) {
+	options := &r.server.knownStoredObjects
+	if options.MaximumCount <= 0 {
+		return
+	}
+	if _, ok := r.knownStoredObjects[reference]; !ok {
+		if len(r.knownStoredObjects) >= options.MaximumCount {
+			// Remove the oldest object.
+			oldest := r.knownStoredObjectOrder[r.knownStoredObjectFirst]
+			delete(r.knownStoredObjects, oldest)
+			r.knownStoredObjectOrder[r.knownStoredObjectFirst] = reference
+			r.knownStoredObjectFirst = (r.knownStoredObjectFirst + 1) % len(r.knownStoredObjectOrder)
+		} else {
+			r.knownStoredObjectOrder = append(r.knownStoredObjectOrder, reference)
+		}
+	}
+	// Recording an object again does not change its position in
+	// the order of removal, but it does refresh its lease.
+	r.knownStoredObjects[reference] = knownStoredObject[TLease]{
+		lease:    lease,
+		storedAt: options.Now(),
+	}
+}
+
+// getKnownStoredObjectLocked returns the lease of an object that was
+// written to storage or found to be present during this call, if it
+// was recorded recently enough.
+func (r *dagReceiver[TLease]) getKnownStoredObjectLocked(reference object.LocalReference) (TLease, bool) {
+	options := &r.server.knownStoredObjects
+	if known, ok := r.knownStoredObjects[reference]; ok && options.Now().Sub(known.storedAt) <= options.MaximumAge {
+		return known.lease, true
+	}
+	var lease TLease
+	return lease, false
 }
 
 // getOrCreateObjectState looks up the state that is tracked by
@@ -325,22 +430,45 @@ func (r *dagReceiver[TLease]) getOrCreateObjectState(reference object.LocalRefer
 			// the same time.
 			o.finalizeObject.SetAdditionalReferenceIndices(o.finalizeObject.GetAdditionalReferenceIndices() + 1)
 		}
-	} else {
-		// Object was not seen before, or its state has already
-		// been purged in the meantime.
+	} else if lease, ok := r.getKnownStoredObjectLocked(reference); ok {
+		// Object was written to storage or found to be present
+		// recently during this call. Finalize it without
+		// checking for its existence again.
 		uf := dag.UploadDagsResponse_FinalizeObject_builder{
 			LowestReferenceIndex: referenceIndex,
 		}.Build()
 		o = &objectState[TLease]{
 			reference:      reference,
 			finalizeObject: uf,
-			unfinalized:    &unfinalizedObjectState[TLease]{},
+			lease:          lease,
 		}
 		r.objectsByReference[reference] = o
+		r.queueFinalizeObjectLocked(o, nil)
+		uploaderServerObjectChecksAvoided.WithLabelValues("KnownStored").Inc()
+	} else {
+		// Object was not seen before, or its state has already
+		// been purged in the meantime.
+		o = r.newUnfinalizedObjectStateLocked(reference, referenceIndex)
 		heap.Push(&r.pendingObjects, o)
 		r.requestableObjectCount++
 		r.pendingObjectsWakeup.Broadcast()
 	}
+	return o
+}
+
+// newUnfinalizedObjectStateLocked creates the state of an object that
+// has been assigned a reference index, and is not known to be present
+// in storage.
+func (r *dagReceiver[TLease]) newUnfinalizedObjectStateLocked(reference object.LocalReference, referenceIndex uint64) *objectState[TLease] {
+	uf := dag.UploadDagsResponse_FinalizeObject_builder{
+		LowestReferenceIndex: referenceIndex,
+	}.Build()
+	o := &objectState[TLease]{
+		reference:      reference,
+		finalizeObject: uf,
+		unfinalized:    &unfinalizedObjectState[TLease]{},
+	}
+	r.objectsByReference[reference] = o
 	return o
 }
 
@@ -352,6 +480,17 @@ func (r *dagReceiver[TLease]) getOrCreateObjectState(reference object.LocalRefer
 func (r *dagReceiver[TLease]) getOrCreateTraversedObjectStateLocked(reference object.LocalReference) *objectState[TLease] {
 	o, ok := r.objectsByReference[reference]
 	if !ok {
+		if lease, ok := r.getKnownStoredObjectLocked(reference); ok {
+			// The object was written to storage or found
+			// to be present recently during this call. As
+			// no reference index is assigned to it, no
+			// state needs to be retained.
+			uploaderServerObjectChecksAvoided.WithLabelValues("KnownStored").Inc()
+			return &objectState[TLease]{
+				reference: reference,
+				lease:     lease,
+			}
+		}
 		o = &objectState[TLease]{
 			reference:   reference,
 			unfinalized: &unfinalizedObjectState[TLease]{},
@@ -736,6 +875,7 @@ func (r *dagReceiver[TLease]) processPendingObjects() error {
 				case object.UploadObjectComplete[TLease]:
 					// Object exists. No need to
 					// request its contents.
+					r.addKnownStoredObjectLocked(o.reference, resultType.Lease)
 					r.finalizeObjectLocked(o, resultType.Lease, nil)
 				case object.UploadObjectIncomplete[TLease]:
 					// Object exists, but the leases of
@@ -978,6 +1118,7 @@ func (r *dagReceiver[TLease]) putObject(o *objectState[TLease], contents *object
 			switch resultType := result.(type) {
 			case object.UploadObjectComplete[TLease]:
 				// Successfully uploaded object.
+				r.addKnownStoredObjectLocked(o.reference, resultType.Lease)
 				r.finalizeObjectLocked(o, resultType.Lease, nil)
 			case object.UploadObjectIncomplete[TLease]:
 				// Client took long to upload the

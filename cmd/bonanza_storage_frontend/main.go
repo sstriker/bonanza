@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"strconv"
 	"time"
 
 	"bonanza.build/pkg/proto/configuration/bonanza_storage_frontend"
@@ -160,6 +161,7 @@ func serve[TLease any](
 					tagUpdater,
 					configuration.GetMaximumUnfinalizedDagsCount(),
 					maximumUnfinalizedParentsLimit,
+					getKnownStoredObjectsOptions(),
 				),
 			)
 		},
@@ -306,4 +308,25 @@ func createShardsForReplica(grpcClientFactory bb_grpc.ClientFactory, replicaName
 			),
 			nil
 	}
+}
+
+// getKnownStoredObjectsOptions returns how many objects the DAG
+// uploader server remembers as being stored per call to UploadDags(),
+// and for how long, so that repeated checks for their existence are
+// not forwarded to storage. PROTOTYPE: these can be overridden by
+// setting BONANZA_PROTO_DAG_KNOWN_STORED_COUNT (zero disables this) and
+// BONANZA_PROTO_DAG_KNOWN_STORED_AGE.
+func getKnownStoredObjectsOptions() dag.KnownStoredObjectsOptions {
+	options := dag.KnownStoredObjectsOptions{
+		MaximumCount: 1 << 20,
+		MaximumAge:   5 * time.Minute,
+		Now:          time.Now,
+	}
+	if v, err := strconv.Atoi(os.Getenv("BONANZA_PROTO_DAG_KNOWN_STORED_COUNT")); err == nil && v >= 0 {
+		options.MaximumCount = v
+	}
+	if v, err := time.ParseDuration(os.Getenv("BONANZA_PROTO_DAG_KNOWN_STORED_AGE")); err == nil && v >= 0 {
+		options.MaximumAge = v
+	}
+	return options
 }

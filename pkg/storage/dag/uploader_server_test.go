@@ -41,6 +41,7 @@ func TestUploaderServer(t *testing.T) {
 			Count:     10,
 			SizeBytes: 10000,
 		}.Build()),
+		dag.KnownStoredObjectsOptions{},
 	)
 
 	t.Run("NoInitialMessage", func(t *testing.T) {
@@ -1900,4 +1901,126 @@ func TestUploaderServer(t *testing.T) {
 			uploaderServer.UploadDags(server),
 		)
 	})
+}
+
+func TestUploaderServerKnownStoredObjects(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	helloWorldContents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, []byte("Hello world"))
+	helloWorldReference := object.MustNewSHA256V1GlobalReference("hello/world", "64ec88ca00b268e5ba1a35678a1b5316d212f4f366b2477232534a8aeca37f3c", 11, 0, 0, 0)
+	handshake := dag_pb.UploadDagsRequest_builder{
+		Handshake: dag_pb.UploadDagsRequest_Handshake_builder{
+			Namespace: object_pb.Namespace_builder{
+				InstanceName:    "hello/world",
+				ReferenceFormat: object_pb.ReferenceFormat_SHA256_V1,
+			}.Build(),
+		}.Build(),
+	}.Build()
+	initiateDAG := func() *dag_pb.UploadDagsRequest {
+		return dag_pb.UploadDagsRequest_builder{
+			InitiateDag: dag_pb.UploadDagsRequest_InitiateDag_builder{
+				RootReference: helloWorldContents.GetLocalReference().GetRawReference(),
+			}.Build(),
+		}.Build()
+	}
+	finalizeObject := func(lowestReferenceIndex uint64) *dag_pb.UploadDagsResponse {
+		return dag_pb.UploadDagsResponse_builder{
+			FinalizeObject: dag_pb.UploadDagsResponse_FinalizeObject_builder{
+				LowestReferenceIndex: lowestReferenceIndex,
+			}.Build(),
+		}.Build()
+	}
+
+	for _, expired := range []bool{false, true} {
+		t.Run(map[bool]string{false: "RepeatedObjectNotChecked", true: "ExpiredObjectChecked"}[expired], func(t *testing.T) {
+			// Upload an object that does not exist yet, and
+			// upload it again after it has been finalized.
+			// The second upload is answered without
+			// checking for the object's existence, unless
+			// the object was recorded too long ago.
+			objectUploader := NewMockObjectUploader(ctrl)
+			now := time.Unix(1000, 0)
+			uploaderServer := dag.NewUploaderServer(
+				objectUploader,
+				/* objectStoreSemaphore = */ semaphore.NewWeighted(1),
+				NewMockTagUpdater(ctrl),
+				/* maximumUnfinalizedDAGsCount = */ 5,
+				object.NewLimit(object_pb.Limit_builder{
+					Count:     10,
+					SizeBytes: 10000,
+				}.Build()),
+				dag.KnownStoredObjectsOptions{
+					MaximumCount: 10,
+					MaximumAge:   time.Minute,
+					Now:          func() time.Time { return now },
+				},
+			)
+
+			server := NewMockUploader_UploadDagsServer(ctrl)
+			server.EXPECT().Context().Return(ctx).AnyTimes()
+			wait1 := make(chan struct{})
+			wait2 := make(chan struct{})
+			wait3 := make(chan struct{})
+			gomock.InOrder(
+				server.EXPECT().Recv().Return(handshake, nil),
+				server.EXPECT().Recv().Return(initiateDAG(), nil),
+				server.EXPECT().Recv().
+					Do(func() { <-wait1 }).
+					Return(dag_pb.UploadDagsRequest_builder{
+						ProvideObjectContents: dag_pb.UploadDagsRequest_ProvideObjectContents_builder{
+							LowestReferenceIndex: 0,
+							ObjectContents:       []byte("Hello world"),
+						}.Build(),
+					}.Build(), nil),
+				server.EXPECT().Recv().
+					Do(func() {
+						<-wait2
+						if expired {
+							now = now.Add(2 * time.Minute)
+						}
+					}).
+					Return(initiateDAG(), nil),
+				server.EXPECT().Recv().
+					Do(func() { <-wait3 }).
+					Return(nil, io.EOF),
+			)
+			gomock.InOrder(
+				server.EXPECT().Send(testutil.EqProto(t, dag_pb.UploadDagsResponse_builder{
+					Handshake: dag_pb.UploadDagsResponse_Handshake_builder{
+						MaximumUnfinalizedDagsCount: 5,
+					}.Build(),
+				}.Build())),
+				server.EXPECT().Send(testutil.EqProto(t, dag_pb.UploadDagsResponse_builder{
+					RequestObjectContents: dag_pb.UploadDagsResponse_RequestObjectContents_builder{
+						LowestReferenceIndex: 0,
+					}.Build(),
+				}.Build())).Do(func(response *dag_pb.UploadDagsResponse) { close(wait1) }),
+				server.EXPECT().Send(testutil.EqProto(t, finalizeObject(0))).
+					Do(func(response *dag_pb.UploadDagsResponse) { close(wait2) }),
+				server.EXPECT().Send(testutil.EqProto(t, finalizeObject(1))).
+					Do(func(response *dag_pb.UploadDagsResponse) { close(wait3) }),
+			)
+
+			calls := []any{
+				objectUploader.EXPECT().
+					UploadObject(gomock.Any(), helloWorldReference, nil, nil, false).
+					Return(object.UploadObjectMissing[any]{}, nil),
+				objectUploader.EXPECT().
+					UploadObject(gomock.Any(), helloWorldReference, gomock.Any(), gomock.Len(0), false).
+					Return(object.UploadObjectComplete[any]{Lease: "Lease"}, nil),
+			}
+			if expired {
+				calls = append(
+					calls,
+					objectUploader.EXPECT().
+						UploadObject(gomock.Any(), helloWorldReference, nil, nil, false).
+						Return(object.UploadObjectComplete[any]{Lease: "Lease 2"}, nil),
+				)
+			}
+			gomock.InOrder(calls...)
+
+			require.NoError(t, uploaderServer.UploadDags(server))
+		})
+	}
+
 }
