@@ -1222,6 +1222,11 @@ func TestRendererCommand(t *testing.T) {
 					(&model_command_pb.Command_ArgumentNodeBuilder{}).
 						SetLeaf((&model_command_pb.StringTemplateBuilder{}).SetPrefix(`it's`).Build()).Build(),
 					(&model_command_pb.Command_ArgumentNodeBuilder{}).
+						SetLeaf((&model_command_pb.StringTemplateBuilder{}).
+							SetParts(protorecord.BuildRepeatedMessage((&model_command_pb.StringTemplate_PartBuilder{}).
+								SetTemporaryDirectoryAbsolutePath((&wellknown.EmptyBuilder{}).Build()).
+								SetSuffix("/x").Build())).Build()).Build(),
+					(&model_command_pb.Command_ArgumentNodeBuilder{}).
 						SetParent((&model_command_pb.Command_ArgumentNode_ParentBuilder{}).Build()).Build(),
 				)).Build()).Build()).
 		SetEnvironmentVariables((&model_core_spill_pb.SpillableBuilder[model_command_pb.CommandView, environmentVariableListView]{}).
@@ -1250,6 +1255,7 @@ func TestRendererCommand(t *testing.T) {
         "${input_root_absolute_path}/script.sh" \
         "${input_root_absolute_path} \"\$x\"" \
         'it'\''s' \
+        "${temporary_directory_absolute_path}/x" \
         <more arguments>,
     "environmentVariables": 
         export HOME="--root=${input_root_absolute_path}"
@@ -1286,7 +1292,7 @@ func TestRendererCommand(t *testing.T) {
 	t.Run("JSON", func(t *testing.T) {
 		require.Equal(
 			t,
-			`{"arguments": {"inline": {"elements": [{"leaf": {"prefix": "/bin/sh"}}, {"leaf": {}}, {"leaf": {"parts": [{"inputRootAbsolutePath": {}, "suffix": "/script.sh"}]}}, {"leaf": {"parts": [{"inputRootAbsolutePath": {}, "suffix": " \"$x\""}]}}, {"leaf": {"prefix": "it's"}}, {"parent": {}}]}}, "environmentVariables": {"inline": {"elements": [{"leaf": {"name": "HOME", "value": {"parts": [{"inputRootAbsolutePath": {}}], "prefix": "--root="}}}, {"parent": {"summary": {"firstName": "PATH"}}}]}}, "workingDirectory": "src"}`,
+			`{"arguments": {"inline": {"elements": [{"leaf": {"prefix": "/bin/sh"}}, {"leaf": {}}, {"leaf": {"parts": [{"inputRootAbsolutePath": {}, "suffix": "/script.sh"}]}}, {"leaf": {"parts": [{"inputRootAbsolutePath": {}, "suffix": " \"$x\""}]}}, {"leaf": {"prefix": "it's"}}, {"leaf": {"parts": [{"suffix": "/x", "temporaryDirectoryAbsolutePath": {}}]}}, {"parent": {}}]}}, "environmentVariables": {"inline": {"elements": [{"leaf": {"name": "HOME", "value": {"parts": [{"inputRootAbsolutePath": {}}], "prefix": "--root="}}}, {"parent": {"summary": {"firstName": "PATH"}}}]}}, "workingDirectory": "src"}`,
 			renderMessage(command, false, render.LayoutOptions{SingleLine: true}),
 		)
 	})

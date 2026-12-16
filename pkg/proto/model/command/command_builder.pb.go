@@ -551,9 +551,21 @@ func (b *StringTemplate_PartBuilder) SetInputRootAbsolutePath(value protorecord.
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofDirectivePayload = value.Untyped()
-		b.state = b.state&^0x8 | 0x8
+		b.state = b.state&^0x18 | 0x8
 	} else {
 		b.state &^= 0x8
+	}
+	return b
+}
+
+// SetTemporaryDirectoryAbsolutePath sets field temporary_directory_absolute_path. Providing an unset value clears the field.
+func (b *StringTemplate_PartBuilder) SetTemporaryDirectoryAbsolutePath(value protorecord.Built[wellknown.EmptyView]) *StringTemplate_PartBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value.IsSet() {
+		b.oneofDirectivePayload = value.Untyped()
+		b.state = b.state&^0x18 | 0x10
+	} else {
+		b.state &^= 0x10
 	}
 	return b
 }
@@ -570,6 +582,11 @@ func (b *StringTemplate_PartBuilder) HasInputRootAbsolutePath() bool {
 	return b.state&0x8 != 0
 }
 
+// HasTemporaryDirectoryAbsolutePath returns whether field temporary_directory_absolute_path is set.
+func (b *StringTemplate_PartBuilder) HasTemporaryDirectoryAbsolutePath() bool {
+	return b.state&0x10 != 0
+}
+
 // GetSuffix returns the value of field suffix.
 func (b *StringTemplate_PartBuilder) GetSuffix() string {
 	return b.f1
@@ -577,7 +594,7 @@ func (b *StringTemplate_PartBuilder) GetSuffix() string {
 
 // WhichDirective returns which member of oneof directive is set.
 func (b *StringTemplate_PartBuilder) WhichDirective() case_StringTemplate_Part_Directive {
-	if members := uint64(b.state & 0x8); members != 0 {
+	if members := uint64(b.state & 0x18); members != 0 {
 		return case_StringTemplate_Part_Directive(bits.TrailingZeros64(members) - 1)
 	}
 	return 0
@@ -593,8 +610,8 @@ func (b *StringTemplate_PartBuilder) ComputeSize() (uint32, protorecord.PayloadF
 		mask |= 0x4
 		payloadsSize += uint64(len(b.f1))
 	}
-	if b.state&0x8 != 0 {
-		mask |= 0x8
+	if members := b.state & 0x18; members != 0 {
+		mask |= uint64(members)
 		payloadsSize += uint64(b.oneofDirectivePayload.SizeBytes())
 		flags |= b.oneofDirectivePayload.Flags()
 	}
@@ -612,8 +629,8 @@ func (b *StringTemplate_PartBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = len(b.f1)
 		n++
 	}
-	if b.state&0x8 != 0 {
-		mask |= 0x8
+	if members := b.state & 0x18; members != 0 {
+		mask |= uint64(members)
 		sizes[n] = int(b.oneofDirectivePayload.SizeBytes())
 		if b.oneofDirectivePayload.ContainsLinks() {
 			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
@@ -627,7 +644,7 @@ func (b *StringTemplate_PartBuilder) AppendTo(dst []byte) []byte {
 	if mask&0x4 != 0 {
 		dst = append(dst, b.f1...)
 	}
-	if mask&0x8 != 0 {
+	if mask&0x18 != 0 {
 		dst = b.oneofDirectivePayload.AppendTo(dst)
 	}
 	return dst
