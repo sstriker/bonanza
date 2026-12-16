@@ -175,7 +175,7 @@ func (f *Frontier) WithoutKeyTypes(keyTypes []string) *Frontier {
 	if !removed {
 		return f
 	}
-	return NewFrontier(tiers)
+	return NewFrontierWithRepoCut(tiers, f.repoCut)
 }
 
 // SetNeverCachedKeyTypes sets the key types that are never cached by

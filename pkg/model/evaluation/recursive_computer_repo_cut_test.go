@@ -191,7 +191,13 @@ func TestRepoCut(t *testing.T) {
 			t.Run(fmt.Sprintf("%d/RepoCut=%v", resultTagMode, enabled), func(t *testing.T) {
 				frontier := model_evaluation.NewFrontier(repoCutTestTiers)
 				if enabled {
-					frontier = model_evaluation.NewFrontierWithRepoCut(repoCutTestTiers, repoCutTestRepoCut{})
+					// Builders remove the key types that
+					// are never cached from the frontier,
+					// which must retain the RepoCut.
+					tiers := slices.Clone(repoCutTestTiers)
+					tiers[0].KeyTypes = append(slices.Clone(tiers[0].KeyTypes), "google.protobuf.FloatValue")
+					frontier = model_evaluation.NewFrontierWithRepoCut(tiers, repoCutTestRepoCut{}).
+						WithoutKeyTypes([]string{"google.protobuf.FloatValue"})
 				}
 				newHarness := func(storage *cacheTestStorage) *cacheTestHarness {
 					h := newCacheTestHarnessWithStorage(storage)
