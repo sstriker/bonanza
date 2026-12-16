@@ -1,0 +1,671 @@
+package analysis_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdh"
+	"crypto/sha256"
+	"crypto/x509"
+	"fmt"
+	"iter"
+	"sync"
+	"testing"
+	"time"
+
+	"bonanza.build/pkg/encoding/protorecord"
+	"bonanza.build/pkg/encoding/protorecord/wellknown"
+	"bonanza.build/pkg/model/analysis"
+	"bonanza.build/pkg/model/chunking"
+	model_core "bonanza.build/pkg/model/core"
+	model_encoding "bonanza.build/pkg/model/encoding"
+	"bonanza.build/pkg/model/evaluation"
+	model_executewithstorage "bonanza.build/pkg/model/executewithstorage"
+	model_parser "bonanza.build/pkg/model/parser"
+	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
+	messagetype_pb "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
+	encryptedaction_pb "bonanza.build/pkg/proto/encryptedaction"
+	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
+	model_command_pb "bonanza.build/pkg/proto/model/command"
+	model_core_pb "bonanza.build/pkg/proto/model/core"
+	model_encoding_pb "bonanza.build/pkg/proto/model/encoding"
+	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
+	model_evaluation_cache_pb "bonanza.build/pkg/proto/model/evaluation/cache"
+	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
+	"bonanza.build/pkg/remoteexecution"
+	"bonanza.build/pkg/storage/object"
+
+	"github.com/buildbarn/bb-storage/pkg/clock"
+	"github.com/buildbarn/bb-storage/pkg/program"
+	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/stretchr/testify/require"
+
+	"golang.org/x/sync/semaphore"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// failureCachingTestMetadata is the reference metadata used by
+// failureCachingTestStorage.
+type failureCachingTestMetadata struct{}
+
+func (failureCachingTestMetadata) Discard() {}
+
+// failureCachingTestStorage is an in-memory object and tag store,
+// backing the evaluation cache. It counts the number of operations
+// performed against it.
+type failureCachingTestStorage struct {
+	lock    sync.Mutex
+	objects map[object.LocalReference]*object.Contents
+	tags    map[[sha256.Size]byte]object.LocalReference
+	counts  failureCachingTestStorageCounts
+}
+
+// failureCachingTestStorageCounts contains the number of operations
+// that were performed against failureCachingTestStorage.
+type failureCachingTestStorageCounts struct {
+	CapturedObjects int
+	ReadObjects     int
+	ResolvedTags    int
+	UpdatedTags     int
+}
+
+// takeCounts returns the number of operations performed since the
+// previous call, and resets them.
+func (s *failureCachingTestStorage) takeCounts() failureCachingTestStorageCounts {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	counts := s.counts
+	s.counts = failureCachingTestStorageCounts{}
+	return counts
+}
+
+func (s *failureCachingTestStorage) CaptureCreatedObject(ctx context.Context, createdObject model_core.CreatedObject[model_core.ReferenceMetadata]) (model_core.ReferenceMetadata, error) {
+	s.lock.Lock()
+	s.objects[createdObject.Contents.GetLocalReference()] = createdObject.Contents
+	s.counts.CapturedObjects++
+	s.lock.Unlock()
+	return failureCachingTestMetadata{}, nil
+}
+
+func (*failureCachingTestStorage) CaptureExistingObject(reference object.LocalReference) model_core.ReferenceMetadata {
+	return failureCachingTestMetadata{}
+}
+
+func (*failureCachingTestStorage) ReferenceObject(capturedObject model_core.MetadataEntry[model_core.ReferenceMetadata]) object.LocalReference {
+	return capturedObject.LocalReference
+}
+
+func (s *failureCachingTestStorage) ReadObject(ctx context.Context, reference object.LocalReference) (model_core.Message[[]byte, object.LocalReference], error) {
+	s.lock.Lock()
+	contents, ok := s.objects[reference]
+	s.counts.ReadObjects++
+	s.lock.Unlock()
+	if !ok {
+		return model_core.Message[[]byte, object.LocalReference]{}, status.Error(codes.NotFound, "Object not found")
+	}
+	return model_core.NewRawMessage(contents), nil
+}
+
+func (s *failureCachingTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]byte) (object.LocalReference, error) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.counts.ResolvedTags++
+	reference, ok := s.tags[keyHash]
+	if !ok {
+		return object.LocalReference{}, status.Error(codes.NotFound, "Tag not found")
+	}
+	return reference, nil
+}
+
+func (s *failureCachingTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) error {
+	s.lock.Lock()
+	s.tags[keyHash] = reference
+	s.counts.UpdatedTags++
+	s.lock.Unlock()
+	return nil
+}
+
+// failureCachingTestOutcome is the result that failureCachingTestWorker
+// yields for an action.
+type failureCachingTestOutcome struct {
+	// The status of the result. If not OK, the command did not
+	// run to completion (e.g., it timed out).
+	status   *status.Status
+	exitCode int64
+}
+
+// failureCachingTestWorker is a fake worker that runs actions by
+// returning the outcome that the test configured for the action. It
+// counts the number of times each action is run.
+type failureCachingTestWorker struct {
+	storage *failureCachingTestStorage
+	encoder model_encoding.DeterministicBinaryEncoder
+	outputs model_core.Decodable[object.LocalReference]
+
+	lock       sync.Mutex
+	outcomes   map[object.LocalReference]failureCachingTestOutcome
+	executions map[object.LocalReference]int
+}
+
+func (w *failureCachingTestWorker) RunAction(
+	ctx context.Context,
+	platformECDHPublicKey *ecdh.PublicKey,
+	action *model_executewithstorage.Action[object.LocalReference],
+	actionAdditionalData *encryptedaction_pb.Action_AdditionalData,
+	resultReferenceOut **model_core.Decodable[object.LocalReference],
+	errOut *error,
+) iter.Seq[remoteexecution.ExecutionUpdate[*model_core.Decodable[object.LocalReference]]] {
+	return func(yield func(remoteexecution.ExecutionUpdate[*model_core.Decodable[object.LocalReference]]) bool) {
+		w.lock.Lock()
+		outcome := w.outcomes[action.Reference.Value]
+		w.executions[action.Reference.Value]++
+		w.lock.Unlock()
+
+		resultReference, err := storeFailureCachingTestObject(ctx, w.storage, w.encoder, func(patcher *model_core.ReferencePatcher[model_core.ReferenceMetadata]) protorecord.PayloadBuilder {
+			result := (&model_command_pb.ResultBuilder{}).
+				SetExitCode(outcome.exitCode).
+				SetOutputsReference(patcher.AddDecodableReference(
+					model_core.CopyDecodable(w.outputs, model_core.CaptureExistingObject(w.storage, w.outputs.Value)),
+				).Build())
+			if outcome.status != nil {
+				result.SetStatus(wellknown.NewStatusBuilderFromProto(outcome.status.Proto()).Build())
+			}
+			return result
+		})
+		*resultReferenceOut = &resultReference
+		*errOut = err
+	}
+}
+
+func (w *failureCachingTestWorker) setOutcome(action model_core.Decodable[object.LocalReference], outcome failureCachingTestOutcome) {
+	w.lock.Lock()
+	w.outcomes[action.Value] = outcome
+	w.lock.Unlock()
+}
+
+func (w *failureCachingTestWorker) getExecutions(action model_core.Decodable[object.LocalReference]) int {
+	w.lock.Lock()
+	defer w.lock.Unlock()
+	return w.executions[action.Value]
+}
+
+// storeFailureCachingTestObject creates an object containing a message,
+// and writes it to storage.
+func storeFailureCachingTestObject(ctx context.Context, storage *failureCachingTestStorage, encoder model_encoding.DeterministicBinaryEncoder, build func(patcher *model_core.ReferencePatcher[model_core.ReferenceMetadata]) protorecord.PayloadBuilder) (model_core.Decodable[object.LocalReference], error) {
+	createdObject, err := model_core.MarshalAndEncodeDeterministic(
+		model_core.MustBuildPatchedMessage(build),
+		object.SHA256V1ReferenceFormat,
+		encoder,
+	)
+	if err != nil {
+		return model_core.Decodable[object.LocalReference]{}, err
+	}
+	capturedObject, err := createdObject.Value.Capture(ctx, storage)
+	if err != nil {
+		return model_core.Decodable[object.LocalReference]{}, err
+	}
+	return model_core.CopyDecodable(createdObject, storage.ReferenceObject(capturedObject)), nil
+}
+
+// Stand-in keys for the functions that request results of actions.
+// These are UInt32Value keys, of which the value divided by
+// standInKind determines the kind of requester, and the remainder the
+// index of the action.
+const (
+	standInKind = 1000
+
+	// standInExitCodeIsData stands in for requesters to which the
+	// exit code is data, such as repository_ctx.execute() and
+	// probes of repositories. It requests ActionResult, and its
+	// value is the exit code.
+	standInExitCodeIsData = 1 * standInKind
+	// standInMustSucceed stands in for requesters that need the
+	// action to succeed, such as build actions. It requests
+	// SuccessfulActionResult.
+	standInMustSucceed = 2 * standInKind
+	// standInTest stands in for TestResult. It requests ActionResult
+	// with failure declaration TEST. Its value is the exit code, or
+	// standInTimedOut if the test timed out.
+	standInTest     = 3 * standInKind
+	standInTimedOut = 999
+)
+
+var (
+	uint32ValueKeyTypeName = messagetype_pb.Name(wellknown.UInt32ValueView{}.Type())
+	stringValueKeyTypeName = messagetype_pb.Name(wellknown.StringValueView{}.Type())
+)
+
+// failureCachingTestComputer evaluates keys of RawActionResult,
+// ActionResult, SuccessfulActionResult and ActionEncoders using the
+// analysis computer, and the stand-in keys using functions provided by
+// the test. It counts the number of times each stand-in key is
+// evaluated.
+type failureCachingTestComputer struct {
+	analysis          evaluation.Computer[object.LocalReference, model_core.ReferenceMetadata]
+	actions           []model_core.Decodable[object.LocalReference]
+	platformPublicKey []byte
+	// The stand-in keys requested by the build.
+	requested []uint32
+
+	lock        sync.Mutex
+	evaluations map[uint32]int
+	// The values of the stand-in keys requested by the build.
+	values map[uint32]uint32
+}
+
+func newUInt32Key(n uint32) protorecord.Built[model_core_pb.TopLevelAnyView] {
+	return model_core.NewTopLevelAny(wellknown.UInt32ValueView{}.Type(), (&wellknown.UInt32ValueBuilder{}).SetValue(n))
+}
+
+func newUInt32Value(n uint32) model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata] {
+	return model_core.NewSimplePatchedMessage[model_core.ReferenceMetadata](
+		protorecord.BuildPayload[protorecord.Message]((&wellknown.UInt32ValueBuilder{}).SetValue(n)),
+	)
+}
+
+var uint32ValueUnmarshaler = model_core.EraseUnmarshaler(model_core.NewViewUnmarshaler[wellknown.UInt32ValueView]())
+
+func (c *failureCachingTestComputer) ComputeValue(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], e evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {
+	switch key.Message.GetType().String() {
+	case stringValueKeyTypeName:
+		// The key requested by the build, which differs for
+		// every build. It obtains the values of the requested
+		// stand-in keys.
+		values := map[uint32]uint32{}
+		missing := false
+		for _, n := range c.requested {
+			value := e.GetValue(model_core.NewSimplePatchedMessage[model_core.ReferenceMetadata](newUInt32Key(n)), uint32ValueUnmarshaler)
+			if !value.IsSet() {
+				missing = true
+				continue
+			}
+			values[n] = value.Message.(wellknown.UInt32ValueView).GetValue()
+		}
+		if missing {
+			return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, evaluation.ErrMissingDependency
+		}
+		c.lock.Lock()
+		c.values = values
+		c.lock.Unlock()
+		return newUInt32Value(uint32(len(values))), nil
+	case uint32ValueKeyTypeName:
+	default:
+		return c.analysis.ComputeValue(ctx, key, e)
+	}
+
+	keyView, err := model_core.NewViewUnmarshaler[wellknown.UInt32ValueView]().Unmarshal(key.Message.GetValue(), key.OutgoingReferences.GetDegree())
+	if err != nil {
+		return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, err
+	}
+	n := keyView.GetValue()
+	c.lock.Lock()
+	c.evaluations[n]++
+	c.lock.Unlock()
+
+	action := c.actions[n%standInKind]
+	newExecuteRequest := func(patcher *model_core.ReferencePatcher[model_core.ReferenceMetadata]) protorecord.Built[model_analysis_pb.ExecuteRequestView] {
+		return (&model_analysis_pb.ExecuteRequestBuilder{}).
+			SetPlatformPkixPublicKey(c.platformPublicKey).
+			SetActionReference(patcher.AddDecodableReference(
+				model_core.CopyDecodable(action, model_core.CaptureExistingObject(e, action.Value)),
+			).Build()).
+			Build()
+	}
+	switch kind := n / standInKind * standInKind; kind {
+	case standInExitCodeIsData, standInTest:
+		failureDeclaration := model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA
+		if kind == standInTest {
+			failureDeclaration = model_analysis_pb.FailureDeclaration_TEST
+		}
+		actionResult := e.GetValue(
+			model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[model_core.ReferenceMetadata]) protorecord.Built[model_core_pb.TopLevelAnyView] {
+				return model_core.NewTopLevelAny(
+					model_analysis_pb.ActionResult_KeyView{}.Type(),
+					(&model_analysis_pb.ActionResult_KeyBuilder{}).
+						SetExecuteRequest(newExecuteRequest(patcher)).
+						SetFailureDeclaration(failureDeclaration),
+				)
+			}),
+			model_core.EraseUnmarshaler(model_core.NewViewUnmarshaler[model_analysis_pb.ActionResult_ValueView]()),
+		)
+		if !actionResult.IsSet() {
+			return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, evaluation.ErrMissingDependency
+		}
+		v := actionResult.Message.(model_analysis_pb.ActionResult_ValueView)
+		if v.GetTimedOut() {
+			return newUInt32Value(standInTimedOut), nil
+		}
+		return newUInt32Value(uint32(v.GetExitCode())), nil
+	case standInMustSucceed:
+		successfulActionResult := e.GetValue(
+			model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[model_core.ReferenceMetadata]) protorecord.Built[model_core_pb.TopLevelAnyView] {
+				return model_core.NewTopLevelAny(
+					model_analysis_pb.SuccessfulActionResult_KeyView{}.Type(),
+					(&model_analysis_pb.SuccessfulActionResult_KeyBuilder{}).
+						SetExecuteRequest(newExecuteRequest(patcher)),
+				)
+			}),
+			model_core.EraseUnmarshaler(model_core.NewViewUnmarshaler[model_analysis_pb.SuccessfulActionResult_ValueView]()),
+		)
+		if !successfulActionResult.IsSet() {
+			return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, evaluation.ErrMissingDependency
+		}
+		return newUInt32Value(0), nil
+	default:
+		panic("unknown kind of stand-in key")
+	}
+}
+
+func (c *failureCachingTestComputer) ComputeObject(keyTypeName string, value model_core.TopLevelMessage[[]byte, object.LocalReference]) (any, error) {
+	return c.analysis.ComputeObject(keyTypeName, value)
+}
+
+func (c *failureCachingTestComputer) IsLookup(keyTypeName string) bool {
+	if keyTypeName == uint32ValueKeyTypeName || keyTypeName == stringValueKeyTypeName {
+		return false
+	}
+	return c.analysis.IsLookup(keyTypeName)
+}
+
+// failureCachingTestHarness performs successive builds that share an
+// evaluation cache, using the evaluator, the analysis functions that
+// run actions, and a fake worker.
+type failureCachingTestHarness struct {
+	t       *testing.T
+	storage *failureCachingTestStorage
+	worker  *failureCachingTestWorker
+	actions []model_core.Decodable[object.LocalReference]
+	build   func(requested ...uint32) failureCachingTestBuildResult
+}
+
+// failureCachingTestBuildResult contains the observations of a single
+// build performed by failureCachingTestHarness.
+type failureCachingTestBuildResult struct {
+	// The values of the requested stand-in keys, if the build
+	// succeeded.
+	values map[uint32]uint32
+	// The error with which the build failed, if any.
+	err error
+	// The number of times each stand-in key was evaluated.
+	evaluations map[uint32]int
+	// The number of storage operations performed by the build,
+	// including the fake worker storing results.
+	counts failureCachingTestStorageCounts
+}
+
+func newFailureCachingTestHarness(t *testing.T, actionCount int) *failureCachingTestHarness {
+	ctx := context.Background()
+	storage := &failureCachingTestStorage{
+		objects: map[object.LocalReference]*object.Contents{},
+		tags:    map[[sha256.Size]byte]object.LocalReference{},
+	}
+	binaryEncoderFactory := model_encoding.NewBinaryEncoderFactory(true)
+	actionEncoders := model_core.MustBuildRepeatedMessage[model_encoding_pb.BinaryEncoderView, *model_encoding_pb.BinaryEncoderBuilder]()
+	actionEncoder := util.Must(binaryEncoderFactory.NewDeterministicBinaryEncoder(actionEncoders, uint32(object.SHA256V1ReferenceFormat.GetMaximumObjectSizeBytes())))
+
+	var actions []model_core.Decodable[object.LocalReference]
+	for i := 0; i < actionCount; i++ {
+		command := util.Must(storeFailureCachingTestObject(ctx, storage, actionEncoder, func(patcher *model_core.ReferencePatcher[model_core.ReferenceMetadata]) protorecord.PayloadBuilder {
+			return (&model_command_pb.CommandBuilder{}).SetWorkingDirectory(fmt.Sprintf("action%d", i))
+		}))
+		actions = append(actions, util.Must(storeFailureCachingTestObject(ctx, storage, actionEncoder, func(patcher *model_core.ReferencePatcher[model_core.ReferenceMetadata]) protorecord.PayloadBuilder {
+			return (&model_command_pb.ActionBuilder{}).
+				SetCommandReference(patcher.AddDecodableReference(
+					model_core.CopyDecodable(command, model_core.CaptureExistingObject(storage, command.Value)),
+				).Build()).
+				SetInputRootReference((&model_filesystem_pb.DirectoryReferenceBuilder{}).Build())
+		})))
+	}
+	worker := &failureCachingTestWorker{
+		storage: storage,
+		encoder: actionEncoder,
+		outputs: util.Must(storeFailureCachingTestObject(ctx, storage, actionEncoder, func(patcher *model_core.ReferencePatcher[model_core.ReferenceMetadata]) protorecord.PayloadBuilder {
+			return (&model_command_pb.OutputsBuilder{}).
+				SetLogs(protorecord.BuildRepeatedMessage((&model_command_pb.LogBuilder{}).SetName("stdout").Build()))
+		})),
+		outcomes:   map[object.LocalReference]failureCachingTestOutcome{},
+		executions: map[object.LocalReference]int{},
+	}
+
+	// Use a fixed key, so that keys and the shape of the evaluation
+	// cache's lookup results are the same for every run of the test.
+	platformPrivateKey := util.Must(ecdh.P256().NewPrivateKey(bytes.Repeat([]byte{0x44}, 32)))
+	platformPublicKey := util.Must(x509.MarshalPKIXPublicKey(platformPrivateKey.PublicKey()))
+	cacheDeterministicEncoder := util.Must(model_encoding.NewEncryptingDeterministicBinaryEncoder(bytes.Repeat([]byte{0x42}, 32), nil))
+	cacheKeyedEncoder := util.Must(model_encoding.NewEncryptingKeyedBinaryEncoder(bytes.Repeat([]byte{0x43}, 32), nil))
+	chunkingParameters := util.Must(chunking.NewParameters(1<<16, 8<<16, object.SHA256V1ReferenceFormat))
+	actionEncodersKeyReference := util.Must(model_core.ComputeTopLevelMessageReference(
+		model_core.NewSimpleTopLevelMessage[object.LocalReference](model_core.PackAny(
+			model_analysis_pb.ActionEncoders_KeyView{}.Type(),
+			&model_analysis_pb.ActionEncoders_KeyBuilder{},
+		)),
+		object.SHA256V1ReferenceFormat,
+	))
+	actionEncodersValue := model_core.NewSimpleTopLevelMessage[object.LocalReference](util.Must(protorecord.Marshal(
+		(&model_analysis_pb.ActionEncoders_ValueBuilder{}).
+			SetActionEncoders(protorecord.BuildRepeatedMessage[model_encoding_pb.BinaryEncoderView]()).
+			Build(),
+	)))
+
+	builds := 0
+	build := func(requested ...uint32) failureCachingTestBuildResult {
+		storage.takeCounts()
+		computer := &failureCachingTestComputer{
+			analysis: analysis.NewTypedComputer(analysis.NewBaseComputer[object.LocalReference, model_core.ReferenceMetadata](
+				model_parser.NewParsedObjectPoolIngester[object.LocalReference](nil, storage),
+				object.SHA256V1ReferenceFormat,
+				chunkingParameters,
+				/* filePool = */ nil,
+				worker,
+				/* bzlFileBuiltins = */ nil,
+				/* buildFileBuiltins = */ nil,
+				semaphore.NewWeighted(1),
+				binaryEncoderFactory,
+			)),
+			actions:           actions,
+			platformPublicKey: platformPublicKey,
+			requested:         requested,
+			evaluations:       map[uint32]int{},
+		}
+		queues := evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](4).NewQueues()
+		recursiveComputer := evaluation.NewRecursiveComputer(
+			computer,
+			queues,
+			object.SHA256V1ReferenceFormat,
+			chunkingParameters,
+			storage,
+			storage,
+			/* actionTagKeyReference = */ object.MustNewSHA256V1LocalReference("9aa6b4ec3b3a1b6c3c4d7b0b07dcb1f3ee5e2e2a59a4b2e5e1f4e0de8d0e5c1a", 100, 0, 0, 0),
+			model_parser.NewParsedObjectReader(
+				storage,
+				model_parser.NewChainedObjectParser(
+					model_parser.NewEncodedObjectParser[object.LocalReference](cacheDeterministicEncoder),
+					model_parser.NewProtoObjectParser[object.LocalReference, model_evaluation_pb.GraphletView](),
+				),
+			),
+			model_parser.NewParsedObjectReader(
+				storage,
+				model_parser.NewChainedObjectParser(
+					model_parser.NewEncodedObjectParser[object.LocalReference](cacheKeyedEncoder),
+					model_parser.NewProtoObjectParser[object.LocalReference, model_evaluation_cache_pb.LookupResultView](),
+				),
+			),
+			model_parser.NewParsedObjectReader(
+				storage,
+				model_parser.NewChainedObjectParser(
+					model_parser.NewEncodedObjectParser[object.LocalReference](cacheDeterministicEncoder),
+					model_parser.NewProtoObjectParser[object.LocalReference, model_evaluation_cache_pb.LookupResult_InitialView](),
+				),
+			),
+			model_parser.NewParsedObjectReader(
+				storage,
+				model_parser.NewChainedObjectParser(
+					model_parser.NewEncodedObjectParser[object.LocalReference](cacheDeterministicEncoder),
+					model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_evaluation_pb.KeysView]](),
+				),
+			),
+			cacheDeterministicEncoder,
+			cacheKeyedEncoder,
+			clock.SystemClock,
+			time.Hour,
+		)
+		require.NoError(t, recursiveComputer.OverrideKeyState(actionEncodersKeyReference, actionEncodersValue))
+
+		// Request a key that is different for every build, so
+		// that it is always evaluated.
+		builds++
+		requestedKeyState, err := recursiveComputer.GetOrCreateKeyState(
+			model_core.NewSimpleTopLevelMessage[object.LocalReference](model_core.PackAny(
+				wellknown.StringValueView{}.Type(),
+				(&wellknown.StringValueBuilder{}).SetValue(fmt.Sprintf("build-%d", builds)),
+			)),
+		)
+		require.NoError(t, err)
+		errBuild := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
+			return recursiveComputer.WaitForEvaluation(ctx, requestedKeyState)
+		})
+
+		// Upload the results of all keys that were evaluated,
+		// even if the build failed. The executor uploads results
+		// concurrently with evaluation, so that keys evaluated
+		// before a failure are also written if their upload
+		// completes before the build is stopped.
+		recursiveComputer.GracefullyStopUploading()
+		for {
+			shouldContinue, err := recursiveComputer.ProcessNextUploadableKey(ctx)
+			require.NoError(t, err)
+			if !shouldContinue {
+				break
+			}
+		}
+		result := failureCachingTestBuildResult{
+			err:         errBuild,
+			evaluations: computer.evaluations,
+			counts:      storage.takeCounts(),
+		}
+		if errBuild == nil {
+			result.values = computer.values
+		}
+		return result
+	}
+	return &failureCachingTestHarness{
+		t:       t,
+		storage: storage,
+		worker:  worker,
+		actions: actions,
+		build:   build,
+	}
+}
+
+// TestFailureCachingAcrossBuilds performs builds through the evaluator
+// with its evaluation cache, and the analysis functions that run
+// actions (RawActionResult, ActionResult and SuccessfulActionResult).
+// It shows which results of failed actions subsequent builds obtain
+// from the cache, as opposed to running the action again.
+//
+// The functions requesting results of actions (repository rules,
+// build actions and TestResult) are replaced by stand-in keys, as the
+// real ones need a fully analyzed workspace.
+func TestFailureCachingAcrossBuilds(t *testing.T) {
+	completed := func(exitCode int64) failureCachingTestOutcome {
+		return failureCachingTestOutcome{exitCode: exitCode}
+	}
+	timedOut := failureCachingTestOutcome{status: status.New(codes.DeadlineExceeded, "Command execution timed out")}
+	notStarted := failureCachingTestOutcome{status: status.New(codes.InvalidArgument, "Failed to run command: Executable not found")}
+
+	t.Run("Success", func(t *testing.T) {
+		// Results of actions that succeeded are obtained from
+		// the cache.
+		h := newFailureCachingTestHarness(t, 1)
+		h.worker.setOutcome(h.actions[0], completed(0))
+		for i := 0; i < 2; i++ {
+			r := h.build(standInExitCodeIsData, standInMustSucceed)
+			require.NoError(t, r.err)
+			require.Equal(t, map[uint32]uint32{standInExitCodeIsData: 0, standInMustSucceed: 0}, r.values)
+			require.Equal(t, 1, h.worker.getExecutions(h.actions[0]))
+		}
+	})
+
+	t.Run("NonZeroExitCodeIsData", func(t *testing.T) {
+		// Requesters to which the exit code is data (e.g.,
+		// repository_ctx.execute()) obtain a non-zero exit code
+		// from the cache, without running the action again.
+		h := newFailureCachingTestHarness(t, 1)
+		h.worker.setOutcome(h.actions[0], completed(1))
+		for i := 0; i < 2; i++ {
+			r := h.build(standInExitCodeIsData)
+			require.NoError(t, r.err)
+			require.Equal(t, map[uint32]uint32{standInExitCodeIsData: 1}, r.values)
+			require.Equal(t, 1, h.worker.getExecutions(h.actions[0]))
+		}
+	})
+
+	t.Run("FailedActionThatMustSucceed", func(t *testing.T) {
+		// A build action that fails is not run again by the
+		// next build. SuccessfulActionResult fails, and errors
+		// are not written to the cache. ActionResult and
+		// RawActionResult, which hold the non-zero exit code
+		// as a value, are written, and the next build obtains
+		// them from the cache.
+		h := newFailureCachingTestHarness(t, 1)
+		h.worker.setOutcome(h.actions[0], completed(1))
+		for i := 0; i < 2; i++ {
+			r := h.build(standInMustSucceed)
+			require.ErrorContains(t, r.err, "action completed with non-zero exit code 1")
+			require.Equal(t, 1, h.worker.getExecutions(h.actions[0]))
+		}
+	})
+
+	t.Run("TestThatTimedOut", func(t *testing.T) {
+		// A test that timed out is obtained from the cache by
+		// the next build, without running it again.
+		h := newFailureCachingTestHarness(t, 1)
+		h.worker.setOutcome(h.actions[0], timedOut)
+		for i := 0; i < 2; i++ {
+			r := h.build(standInTest)
+			require.NoError(t, r.err)
+			require.Equal(t, map[uint32]uint32{standInTest: standInTimedOut}, r.values)
+			require.Equal(t, 1, h.worker.getExecutions(h.actions[0]))
+		}
+	})
+
+	t.Run("ActionThatDidNotRunToCompletion", func(t *testing.T) {
+		// An action that could not be started yields an error.
+		// The result of the worker is written to the cache, so
+		// the next build fails in the same way without running
+		// the action again.
+		h := newFailureCachingTestHarness(t, 1)
+		h.worker.setOutcome(h.actions[0], notStarted)
+		for i := 0; i < 2; i++ {
+			r := h.build(standInExitCodeIsData)
+			require.ErrorContains(t, r.err, "Executable not found")
+			require.Equal(t, 1, h.worker.getExecutions(h.actions[0]))
+		}
+	})
+}
+
+func TestFailureCachingStorageOperations(t *testing.T) {
+	// Pin the number of storage operations performed by builds in
+	// which all actions succeed: a cold build, which runs every
+	// action, and a build without changes, which obtains their
+	// results from the cache. The counts include the fake worker
+	// storing one result per action that it runs. Changes to how
+	// failures are cached must leave these numbers equal.
+	h := newFailureCachingTestHarness(t, 3)
+	for _, action := range h.actions {
+		h.worker.setOutcome(action, failureCachingTestOutcome{})
+	}
+	for i, counts := range []failureCachingTestStorageCounts{
+		{CapturedObjects: 30, ReadObjects: 13, ResolvedTags: 22, UpdatedTags: 27},
+		{CapturedObjects: 2, ReadObjects: 13, ResolvedTags: 12, UpdatedTags: 2},
+	} {
+		r := h.build(standInExitCodeIsData+0, standInMustSucceed+1, standInTest+2)
+		require.NoError(t, r.err, "build %d", i)
+		require.Equal(t, map[uint32]uint32{standInExitCodeIsData + 0: 0, standInMustSucceed + 1: 0, standInTest + 2: 0}, r.values, "build %d", i)
+		for _, action := range h.actions {
+			require.Equal(t, 1, h.worker.getExecutions(action), "build %d", i)
+		}
+		require.Equal(t, counts, r.counts, "build %d", i)
+	}
+}

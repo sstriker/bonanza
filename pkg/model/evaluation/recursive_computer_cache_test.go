@@ -40,6 +40,29 @@ type cacheTestStorage struct {
 	lock    sync.Mutex
 	objects map[object.LocalReference]*object.Contents
 	tags    map[[sha256.Size]byte]object.LocalReference
+
+	// Number of calls to each method. These allow tests to check
+	// that changes don't cause additional storage operations.
+	counts cacheTestStorageCounts
+}
+
+// cacheTestStorageCounts contains the number of operations that were
+// performed against cacheTestStorage.
+type cacheTestStorageCounts struct {
+	CapturedObjects int
+	ReadObjects     int
+	ResolvedTags    int
+	UpdatedTags     int
+}
+
+// takeCounts returns the number of operations performed since the
+// previous call, and resets them.
+func (s *cacheTestStorage) takeCounts() cacheTestStorageCounts {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	counts := s.counts
+	s.counts = cacheTestStorageCounts{}
+	return counts
 }
 
 func newCacheTestStorage() *cacheTestStorage {
@@ -56,6 +79,7 @@ func (cacheTestMetadata) Discard() {}
 func (s *cacheTestStorage) CaptureCreatedObject(ctx context.Context, createdObject model_core.CreatedObject[model_core.ReferenceMetadata]) (model_core.ReferenceMetadata, error) {
 	s.lock.Lock()
 	s.objects[createdObject.Contents.GetLocalReference()] = createdObject.Contents
+	s.counts.CapturedObjects++
 	s.lock.Unlock()
 	return cacheTestMetadata{}, nil
 }
@@ -71,6 +95,7 @@ func (*cacheTestStorage) ReferenceObject(capturedObject model_core.MetadataEntry
 func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.LocalReference) (model_core.Message[[]byte, object.LocalReference], error) {
 	s.lock.Lock()
 	contents, ok := s.objects[reference]
+	s.counts.ReadObjects++
 	s.lock.Unlock()
 	if !ok {
 		return model_core.Message[[]byte, object.LocalReference]{}, status.Error(codes.NotFound, "Object not found")
@@ -81,6 +106,7 @@ func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.Loca
 func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]byte) (object.LocalReference, error) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
+	s.counts.ResolvedTags++
 	reference, ok := s.tags[keyHash]
 	if !ok {
 		return object.LocalReference{}, status.Error(codes.NotFound, "Tag not found")
@@ -91,6 +117,7 @@ func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]
 func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) error {
 	s.lock.Lock()
 	s.tags[keyHash] = reference
+	s.counts.UpdatedTags++
 	s.lock.Unlock()
 	return nil
 }
@@ -825,4 +852,58 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, evaluations.Message)
 	evaluations.Discard()
+}
+
+func TestRecursiveComputerCacheStorageOperations(t *testing.T) {
+	// Pin the number of storage operations performed by builds in
+	// which no failures occur: a cold build, a build without
+	// changes, a build in which an overridden key changes, and a
+	// build that returns to the first set of overrides. Changes to
+	// how the evaluator handles failures must leave these numbers
+	// equal.
+	ctx := context.Background()
+
+	// O and P are overridden. S has no dependencies. A depends on
+	// S and O, B depends on P, and C depends on A and B. The root
+	// depends on C.
+	const keyO, keyP, keyS, keyA, keyB, keyC, keyRoot = 1, 2, 3, 4, 5, 6, 100
+	functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+		keyS: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			return 10, true
+		},
+		keyA: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			s, okS := get(keyS)
+			o, okO := get(keyO)
+			return s + o, okS && okO
+		},
+		keyB: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			p, okP := get(keyP)
+			return 2 * p, okP
+		},
+		keyC: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			a, okA := get(keyA)
+			b, okB := get(keyB)
+			return a + b, okA && okB
+		},
+		keyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			return get(keyC)
+		},
+	}
+
+	h := newCacheTestHarness(t)
+	for i, step := range []struct {
+		o, p   uint32
+		value  uint32
+		counts cacheTestStorageCounts
+	}{
+		{o: 1, p: 2, value: 15, counts: cacheTestStorageCounts{CapturedObjects: 13, ReadObjects: 3, ResolvedTags: 11, UpdatedTags: 13}},
+		{o: 1, p: 2, value: 15, counts: cacheTestStorageCounts{CapturedObjects: 2, ReadObjects: 3, ResolvedTags: 4, UpdatedTags: 2}},
+		{o: 3, p: 2, value: 17, counts: cacheTestStorageCounts{CapturedObjects: 7, ReadObjects: 14, ResolvedTags: 17, UpdatedTags: 7}},
+		{o: 1, p: 2, value: 15, counts: cacheTestStorageCounts{CapturedObjects: 2, ReadObjects: 3, ResolvedTags: 4, UpdatedTags: 2}},
+	} {
+		h.storage.takeCounts()
+		value, _ := h.build(ctx, t, functions, map[uint32]uint32{keyO: step.o, keyP: step.p}, keyRoot)
+		require.Equal(t, step.value, value, "build %d", i)
+		require.Equal(t, step.counts, h.storage.takeCounts(), "build %d", i)
+	}
 }
