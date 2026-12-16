@@ -58,12 +58,44 @@ message AnalysisEncoders {
   }
 }
 
+// How the requester of an action result treats the action failing,
+// either by completing with a non-zero exit code or by not completing
+// within its execution timeout. Failures to execute the action for any
+// other reason always yield an error.
+//
+// Results of all declarations are currently cached alike.
+enum FailureDeclaration {
+  // No declaration was provided. Requests for action results without
+  // a declaration are rejected.
+  FAILURE_DECLARATION_UNSPECIFIED = 0;
+
+  // The requester needs the action to succeed, as is the case for
+  // SuccessfulActionResult. A timeout yields an error.
+  FAILURE_IS_ERROR = 1;
+
+  // The requester reads the exit code of the action as data, as is
+  // the case for repository_ctx.execute(), repository_ctx.which(), and
+  // probes of paths that are not part of the input root. A timeout
+  // yields an error.
+  EXIT_CODE_IS_DATA = 2;
+
+  // The action executes a test. The exit code is read as data, and a
+  // timeout is reported through the timed_out field of the value, as
+  // opposed to yielding an error. This gives access to the logs and
+  // outputs that were captured up to that point.
+  TEST = 3;
+}
+
 message ActionResult {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
       template: "Executing action"
     };
     ExecuteRequest execute_request = 1;
+
+    // How the requester treats the action failing. This field MUST
+    // be set to a value other than FAILURE_DECLARATION_UNSPECIFIED.
+    FailureDeclaration failure_declaration = 2;
   }
 
   message Value {
@@ -71,6 +103,10 @@ message ActionResult {
 
     bonanza.model.core.DecodableReference outputs_reference = 2
         [(bonanza.model.core.object_type) = .bonanza.model.command.Outputs];
+
+    // Set if the action did not complete within its execution
+    // timeout. Only set if the failure declaration is TEST.
+    bool timed_out = 3;
   }
 }
 
