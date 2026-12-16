@@ -549,6 +549,10 @@ func (StringTemplate_PartView) validate(r protorecord.Region, maximumDepth, link
 			if err := protorecord.ValidateMessageField[wellknown.EmptyView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.command.StringTemplate.Part", "input_root_absolute_path", err)
 			}
+		case 3:
+			if err := protorecord.ValidateMessageField[wellknown.EmptyView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.command.StringTemplate.Part", "temporary_directory_absolute_path", err)
+			}
 		case 1:
 			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
 				if flagged {
@@ -566,7 +570,7 @@ func (StringTemplate_PartView) validate(r protorecord.Region, maximumDepth, link
 			}
 		}
 	}
-	if err := record.CheckOneof(0x8); err != nil {
+	if err := record.CheckOneof(0x18); err != nil {
 		return protorecord.FieldError("bonanza.model.command.StringTemplate.Part", "directive", err)
 	}
 	return nil
@@ -577,6 +581,7 @@ type case_StringTemplate_Part_Directive protorecord.FieldNumber
 
 const StringTemplate_Part_Directive_not_set_case case_StringTemplate_Part_Directive = 0
 const StringTemplate_Part_InputRootAbsolutePath_case case_StringTemplate_Part_Directive = 2
+const StringTemplate_Part_TemporaryDirectoryAbsolutePath_case case_StringTemplate_Part_Directive = 3
 
 // String returns the name of the member of the oneof.
 func (x case_StringTemplate_Part_Directive) String() string {
@@ -585,6 +590,8 @@ func (x case_StringTemplate_Part_Directive) String() string {
 		return "not set"
 	case StringTemplate_Part_InputRootAbsolutePath_case:
 		return "input_root_absolute_path"
+	case StringTemplate_Part_TemporaryDirectoryAbsolutePath_case:
+		return "temporary_directory_absolute_path"
 	default:
 		return strconv.Itoa(int(x))
 	}
@@ -592,12 +599,17 @@ func (x case_StringTemplate_Part_Directive) String() string {
 
 // WhichDirective returns which member of oneof directive is set.
 func (v StringTemplate_PartView) WhichDirective() case_StringTemplate_Part_Directive {
-	return case_StringTemplate_Part_Directive(protorecord.WhichRecordField(v.Region(), 0x8))
+	return case_StringTemplate_Part_Directive(protorecord.WhichRecordField(v.Region(), 0x18))
 }
 
 // GetInputRootAbsolutePath returns the value of field input_root_absolute_path.
 func (v StringTemplate_PartView) GetInputRootAbsolutePath() wellknown.EmptyView {
 	return wellknown.EmptyView{Message: protorecord.GetRecordMessage(v.Message, 2)}
+}
+
+// GetTemporaryDirectoryAbsolutePath returns the value of field temporary_directory_absolute_path.
+func (v StringTemplate_PartView) GetTemporaryDirectoryAbsolutePath() wellknown.EmptyView {
+	return wellknown.EmptyView{Message: protorecord.GetRecordMessage(v.Message, 3)}
 }
 
 // GetSuffix returns the value of field suffix.
@@ -622,9 +634,11 @@ func (v StringTemplate_PartView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v StringTemplate_PartView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x18, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
+			return wellknown.EmptyView{Message: element}.HasUnknownFields()
+		case 3:
 			return wellknown.EmptyView{Message: element}.HasUnknownFields()
 		}
 		return false
