@@ -596,29 +596,43 @@ func TestFailureCachingAcrossBuilds(t *testing.T) {
 	})
 
 	t.Run("TestThatTimedOut", func(t *testing.T) {
-		// A test that timed out is obtained from the cache by
-		// the next build, without running it again.
+		// A test that timed out did not run to completion. It
+		// is reported, but neither it nor anything that depends
+		// on it is written to the cache, so that the next build
+		// runs it again.
 		h := newFailureCachingTestHarness(t, 1)
 		h.worker.setOutcome(h.actions[0], timedOut)
 		for i := 0; i < 2; i++ {
 			r := h.build(standInTest)
 			require.NoError(t, r.err)
 			require.Equal(t, map[uint32]uint32{standInTest: standInTimedOut}, r.values)
-			require.Equal(t, 1, h.worker.getExecutions(h.actions[0]))
+			require.Equal(t, i+1, h.worker.getExecutions(h.actions[0]))
+			require.NotZero(t, r.evaluations[standInTest])
+			require.Zero(t, r.updatedTags)
+		}
+
+		// Once the test passes, its result is written to the
+		// cache, and subsequent builds don't run it again.
+		h.worker.setOutcome(h.actions[0], completed(0))
+		for i := 0; i < 2; i++ {
+			r := h.build(standInTest)
+			require.NoError(t, r.err)
+			require.Equal(t, map[uint32]uint32{standInTest: 0}, r.values)
+			require.Equal(t, 3, h.worker.getExecutions(h.actions[0]))
 		}
 	})
 
 	t.Run("ActionThatDidNotRunToCompletion", func(t *testing.T) {
 		// An action that could not be started yields an error.
-		// The result of the worker is written to the cache, so
-		// the next build fails in the same way without running
-		// the action again.
+		// The result of the worker is not written to the cache,
+		// so the next build runs the action again.
 		h := newFailureCachingTestHarness(t, 1)
 		h.worker.setOutcome(h.actions[0], notStarted)
 		for i := 0; i < 2; i++ {
 			r := h.build(standInExitCodeIsData)
 			require.ErrorContains(t, r.err, "Executable not found")
-			require.Equal(t, 1, h.worker.getExecutions(h.actions[0]))
+			require.Equal(t, i+1, h.worker.getExecutions(h.actions[0]))
+			require.Zero(t, r.updatedTags)
 		}
 	})
 }
