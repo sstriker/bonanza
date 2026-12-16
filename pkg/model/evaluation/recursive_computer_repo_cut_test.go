@@ -261,7 +261,9 @@ func TestRepoCut(t *testing.T) {
 		}
 
 		// Without RepoCut, the edit also looks up the three
-		// directories of the fetched repo.
-		require.Equal(t, editResolves[false]-3, editResolves[true])
+		// directories of the fetched repo. Each of them costs
+		// two resolves: one of its initial lookup result, and
+		// one of its graphlet.
+		require.Equal(t, editResolves[false]-2*3, editResolves[true])
 	}
 }

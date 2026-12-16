@@ -10,25 +10,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
-// GraphletDependenciesHashForTesting returns the dependencies hash
-// under which the graphlet of a key is stored if all of its variable
-// dependencies are part of the initial lookup result. It may only be
-// called after the key has been evaluated, and before its results are
-// uploaded.
-func GraphletDependenciesHashForTesting(rc *RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], keyReference object.LocalReference) ([sha256.Size]byte, bool) {
-	rc.lock.RLock()
-	defer rc.lock.RUnlock()
-	ks, ok := rc.keys[keyReference]
-	if !ok {
-		return [sha256.Size]byte{}, false
-	}
-	dependencies := ks.valueState.getHoistedDependencies()
-	if len(dependencies) == 0 {
-		return [sha256.Size]byte{}, false
-	}
-	return computeDependenciesHash(dependencies), true
-}
-
 // SetCheckInvariantsForTesting enables checks of the invariants of
 // publication order and settlement, causing violations to panic.
 func SetCheckInvariantsForTesting(enabled bool) {
