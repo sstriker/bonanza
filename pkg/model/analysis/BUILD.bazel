@@ -207,6 +207,7 @@ go_test(
         "configured_rule_usage_internal_test.go",
         "configured_target_outputs_and_actions_internal_test.go",
         "configured_target_test.go",
+        "failure_caching_evaluation_test.go",
         "file_root_internal_test.go",
         "file_root_test.go",
         "files_in_package_test.go",
@@ -282,6 +283,7 @@ go_test(
         "//pkg/proto/model/core/spill",
         "//pkg/proto/model/encoding",
         "//pkg/proto/model/evaluation",
+        "//pkg/proto/model/evaluation/cache",
         "//pkg/proto/model/fetch",
         "//pkg/proto/model/filesystem",
         "//pkg/proto/model/starlark",
@@ -293,8 +295,10 @@ go_test(
         "//pkg/starlark/syntax",
         "//pkg/storage/object",
         "@com_github_buildbarn_bb_remote_execution//pkg/filesystem/pool",
+        "@com_github_buildbarn_bb_storage//pkg/clock",
         "@com_github_buildbarn_bb_storage//pkg/filesystem",  # keep
         "@com_github_buildbarn_bb_storage//pkg/filesystem/path",  # keep
+        "@com_github_buildbarn_bb_storage//pkg/program",
         "@com_github_buildbarn_bb_storage//pkg/testutil",
         "@com_github_buildbarn_bb_storage//pkg/util",
         "@com_github_buildbarn_go_cdc//:go-cdc",
