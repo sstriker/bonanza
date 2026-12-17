@@ -40,15 +40,15 @@ func TestTransitionOutputConfigurationsUnpackerInto(t *testing.T) {
 	}
 
 	t.Run("OneToOne", func(t *testing.T) {
-		// A single dict is a 1:1 transition. Keys are retained
-		// as written.
+		// A single dict is a 1:1 transition, having key "".
+		// Build setting labels are retained as written.
 		var configurations []model_starlark.TransitionOutputConfiguration[string]
 		require.NoError(t, unpacker.UnpackInto(thread, newDict(
 			eval.String(":b"), eval.MakeInt(1),
 			eval.String("//command_line_option:cpu"), eval.String("k8"),
 		), &configurations))
 		require.Equal(t, [][]string{{
-			"0",
+			"",
 			"//command_line_option:cpu=\"k8\"",
 			":b=1",
 		}}, summarize(configurations))
@@ -57,7 +57,7 @@ func TestTransitionOutputConfigurationsUnpackerInto(t *testing.T) {
 	t.Run("Empty", func(t *testing.T) {
 		var configurations []model_starlark.TransitionOutputConfiguration[string]
 		require.NoError(t, unpacker.UnpackInto(thread, eval.NewDict(), &configurations))
-		require.Equal(t, [][]string{{"0"}}, summarize(configurations))
+		require.Equal(t, [][]string{{""}}, summarize(configurations))
 	})
 
 	t.Run("List", func(t *testing.T) {

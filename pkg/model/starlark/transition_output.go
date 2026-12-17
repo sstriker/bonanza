@@ -103,14 +103,15 @@ func (ui transitionOutputConfigurationsUnpackerInto[TLabel]) UnpackInto(thread *
 				return err
 			}
 		} else {
-			// 1:1 transition. These are implicitly converted to a
-			// singleton list.
+			// 1:1 transition. Like in Bazel, its configuration
+			// has key "", which is also the key of an edge
+			// without a transition.
 			var outputs map[TLabel]eval.Value
 			if err := outputsUnpackerInto.UnpackInto(thread, typedV, &outputs); err != nil {
 				return err
 			}
 			configurations = map[string]map[TLabel]eval.Value{
-				"0": outputs,
+				"": outputs,
 			}
 		}
 	default:
