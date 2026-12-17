@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
+	"bonanza.build/pkg/encoding/protorecord/protorecordtest"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	"bonanza.build/pkg/label"
 	model_analysis "bonanza.build/pkg/model/analysis"
@@ -475,4 +477,78 @@ func (createdObjectTreeCapturer) CaptureExistingObject(reference model_core.Crea
 
 func (createdObjectTreeCapturer) ReferenceObject(entry model_core.MetadataEntry[model_core.CreatedObjectTree]) model_core.CreatedObjectTree {
 	return entry.Metadata
+}
+
+// packageValueGetterRecorder is implemented by the recorders of mocks
+// of environments that provide values of Package.
+type packageValueGetterRecorder interface {
+	GetPackageValue(key any) *gomock.Call
+}
+
+// testTargetDefinitions provides values of Package to a mock,
+// containing the definitions of targets added to it at the top level
+// of their packages. Packages to which no targets have been added
+// contain no targets.
+type testTargetDefinitions struct {
+	packages map[string]map[string]protorecord.Built[model_starlark_pb.Target_DefinitionView]
+}
+
+func newTestTargetDefinitions() *testTargetDefinitions {
+	return &testTargetDefinitions{
+		packages: map[string]map[string]protorecord.Built[model_starlark_pb.Target_DefinitionView]{},
+	}
+}
+
+func expectTargetDefinitions(recorder packageValueGetterRecorder) *testTargetDefinitions {
+	td := newTestTargetDefinitions()
+	recorder.GetPackageValue(gomock.Any()).
+		DoAndReturn(func(key *model_analysis_pb.Package_KeyBuilder) model_core.Message[model_analysis_pb.Package_ValueView, model_core.CreatedObjectTree] {
+			keyView := testBuilderView[model_analysis_pb.Package_KeyView](key)
+			if keyView.GetMacroInstanceName().Len() > 0 {
+				return testMessageBuilderView[model_analysis_pb.Package_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](&model_analysis_pb.Package_ValueBuilder{}))
+			}
+			return td.getValue(keyView.GetLabel())
+		}).
+		AnyTimes()
+	return td
+}
+
+// getValue returns the value of Package of a package.
+func (td *testTargetDefinitions) getValue(canonicalPackage string) model_core.Message[model_analysis_pb.Package_ValueView, model_core.CreatedObjectTree] {
+	definitions := td.packages[canonicalPackage]
+	elements := make([]protorecord.Built[model_analysis_pb.TargetListView], 0, len(definitions))
+	for _, name := range slices.Sorted(maps.Keys(definitions)) {
+		elements = append(elements, (&model_analysis_pb.TargetListBuilder{}).
+			SetLeaf((&model_starlark_pb.TargetBuilder{}).
+				SetName(name).
+				SetDefinition(definitions[name]).
+				Build()).
+			Build())
+	}
+	return testMessageBuilderView[model_analysis_pb.Package_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](
+		(&model_analysis_pb.Package_ValueBuilder{}).SetTargets(protorecord.BuildRepeatedMessage(elements...)),
+	))
+}
+
+// add the definition of a target.
+func (td *testTargetDefinitions) add(targetLabel string, definition protorecord.Built[model_starlark_pb.Target_DefinitionView]) {
+	l := util.Must(label.NewCanonicalLabel(targetLabel))
+	canonicalPackage := l.GetCanonicalPackage().String()
+	if td.packages[canonicalPackage] == nil {
+		td.packages[canonicalPackage] = map[string]protorecord.Built[model_starlark_pb.Target_DefinitionView]{}
+	}
+	td.packages[canonicalPackage][l.GetTargetName().String()] = definition
+}
+
+// addTarget adds the definition of a target, as stored in the list of
+// targets of a package.
+func (td *testTargetDefinitions) addTarget(canonicalPackage string, target *model_starlark_pb.TargetBuilder) {
+	view := testBuilderView[model_starlark_pb.TargetView](target)
+	td.add(canonicalPackage+":"+view.GetName(), protorecordtest.EmbedWithSameLinks(view.GetDefinition()))
+}
+
+// addValue adds the definition of a target, as contained in a value of
+// Target.
+func (td *testTargetDefinitions) addValue(targetLabel string, value model_core.Message[*model_analysis_pb.Target_ValueBuilder, model_core.CreatedObjectTree]) {
+	td.add(targetLabel, protorecordtest.EmbedWithSameLinks(testBuilderView[model_analysis_pb.Target_ValueView](value.Message).GetDefinition()))
 }
