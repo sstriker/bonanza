@@ -2,11 +2,14 @@ package analysis
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
+	"bonanza.build/pkg/credentials"
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/label"
 	"bonanza.build/pkg/model/chunking"
@@ -29,8 +32,12 @@ import (
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/pool"
+	"github.com/buildbarn/bb-storage/pkg/util"
 
 	"golang.org/x/sync/semaphore"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type baseComputerFactory[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
@@ -40,6 +47,8 @@ type baseComputerFactory[TReference object.BasicReference, TMetadata model_core.
 	buildFileBuiltins    map[string]eval.Value
 	objectStoreSemaphore *semaphore.Weighted
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory
+
+	credentialAuthorizationPublicKeys []ed25519.PublicKey
 }
 
 // NewBaseComputerFactory creates a factory that can be provided
@@ -52,6 +61,7 @@ func NewBaseComputerFactory[TReference object.BasicReference, TMetadata model_co
 	buildFileBuiltins map[string]eval.Value,
 	objectStoreSemaphore *semaphore.Weighted,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
+	credentialAuthorizationPublicKeys []ed25519.PublicKey,
 ) evaluation.ComputerFactory[TReference, TMetadata] {
 	return &baseComputerFactory[TReference, TMetadata]{
 		filePool:             filePool,
@@ -60,10 +70,35 @@ func NewBaseComputerFactory[TReference object.BasicReference, TMetadata model_co
 		buildFileBuiltins:    buildFileBuiltins,
 		objectStoreSemaphore: objectStoreSemaphore,
 		binaryEncoderFactory: binaryEncoderFactory,
+
+		credentialAuthorizationPublicKeys: credentialAuthorizationPublicKeys,
 	}
 }
 
-func (cf *baseComputerFactory[TReference, TMetadata]) NewComputer(namespace object.Namespace, parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[TReference], objectExporter model_core.ObjectExporter[TReference, object.LocalReference], chunkingParameters chunking.Parameters) evaluation.Computer[TReference, TMetadata] {
+func (cf *baseComputerFactory[TReference, TMetadata]) NewComputer(ctx context.Context, namespace object.Namespace, parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[TReference], objectExporter model_core.ObjectExporter[TReference, object.LocalReference], chunkingParameters chunking.Parameters, credentialGrant []byte, overrides map[object.LocalReference]model_core.TopLevelMessage[[]byte, TReference]) (evaluation.Computer[TReference, TMetadata], error) {
+	// Values that depend on the statement of which hosts the build
+	// may obtain credentials for are reused based on its bytes
+	// alone. Validate it before the build starts, and pair it with
+	// the grant.
+	authorization, signature, err := getCredentialAuthorizationOverride(namespace.ReferenceFormat, overrides)
+	if err != nil {
+		return nil, err
+	}
+	if len(credentialGrant) > 0 || len(authorization) > 0 || len(signature) > 0 {
+		if len(credentialGrant) == 0 {
+			return nil, status.Error(codes.InvalidArgument, "Build carries a credential authorization, but no grant")
+		}
+		message, err := credentials.VerifyBuildAuthorization(authorization, signature, credentialGrant, cf.credentialAuthorizationPublicKeys)
+		if err == nil {
+			err = credentials.VerifyAuthorizationExpiration(message, time.Now())
+		}
+		if err != nil {
+			return nil, util.StatusWrapWithCode(err, codes.InvalidArgument, "Invalid credential authorization")
+		}
+		if len(message.GetHosts()) == 0 {
+			return nil, status.Error(codes.InvalidArgument, "Credential authorization lists no hosts, meaning that the build should not carry a grant")
+		}
+	}
 	return NewTypedComputer(
 		NewBaseComputer[TReference, TMetadata](
 			parsedObjectPoolIngester,
@@ -81,8 +116,9 @@ func (cf *baseComputerFactory[TReference, TMetadata]) NewComputer(namespace obje
 			cf.buildFileBuiltins,
 			cf.objectStoreSemaphore,
 			cf.binaryEncoderFactory,
+			credentialGrant,
 		),
-	)
+	), nil
 }
 
 type baseComputer[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
@@ -96,6 +132,11 @@ type baseComputer[TReference object.BasicReference, TMetadata model_core.Referen
 	discardingObjectCapturer model_core.ObjectCapturer[TReference, model_core.NoopReferenceMetadata]
 	objectStoreSemaphore     *semaphore.Weighted
 	binaryEncoderFactory     model_encoding.BinaryEncoderFactory
+
+	// Grant of the build, which is attached to fetch actions, so
+	// that the fetcher can obtain credentials for the hosts it
+	// accesses. It is not part of any key or value.
+	credentialGrant []byte
 }
 
 // NewBaseComputer constructs a computer that is capable of performing
@@ -110,6 +151,7 @@ func NewBaseComputer[TReference object.BasicReference, TMetadata model_core.Refe
 	buildFileBuiltins map[string]eval.Value,
 	objectStoreSemaphore *semaphore.Weighted,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
+	credentialGrant []byte,
 ) Computer[TReference, TMetadata] {
 	return &baseComputer[TReference, TMetadata]{
 		parsedObjectPoolIngester: parsedObjectPoolIngester,
@@ -122,6 +164,7 @@ func NewBaseComputer[TReference object.BasicReference, TMetadata model_core.Refe
 		discardingObjectCapturer: model_core.NewDiscardingObjectCapturer[TReference](),
 		objectStoreSemaphore:     objectStoreSemaphore,
 		binaryEncoderFactory:     binaryEncoderFactory,
+		credentialGrant:          credentialGrant,
 	}
 }
 

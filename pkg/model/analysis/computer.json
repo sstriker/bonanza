@@ -200,6 +200,12 @@
          ],
          "keyContainsReferences": true
       },
+      "CredentialAuthorization": { },
+      "CredentialHostAccess": {
+         "dependsOn": [
+            "CredentialAuthorization"
+         ]
+      },
       "DeclaredToolchain": {
          "dependsOn": [
             "Select",
@@ -344,6 +350,7 @@
       "HTTPFileContents": {
          "dependsOn": [
             "ActionEncoders",
+            "CredentialHostAccess",
             "FileCreationParameters",
             "RegisteredFetchPlatform"
          ],

@@ -1,0 +1,33 @@
+package analysis
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"bonanza.build/pkg/credentials"
+	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/evaluation"
+	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
+)
+
+func (*baseComputer[TReference, TMetadata]) ComputeCredentialHostAccessValue(ctx context.Context, key model_analysis_pb.CredentialHostAccess_KeyView, e CredentialHostAccessEnvironment[TReference, TMetadata]) (PatchedCredentialHostAccessValue[TMetadata], error) {
+	credentialAuthorization := e.GetCredentialAuthorizationValue(&model_analysis_pb.CredentialAuthorization_KeyBuilder{})
+	if !credentialAuthorization.IsSet() {
+		return PatchedCredentialHostAccessValue[TMetadata]{}, evaluation.ErrMissingDependency
+	}
+	host := key.GetHost()
+	if host != strings.ToLower(host) {
+		return PatchedCredentialHostAccessValue[TMetadata]{}, fmt.Errorf("host %#v is not in lower case", host)
+	}
+
+	// The statement was validated when the build started.
+	message, err := credentials.ParseAuthorization(credentialAuthorization.Message.GetAuthorization())
+	if err != nil {
+		return PatchedCredentialHostAccessValue[TMetadata]{}, err
+	}
+	authorized := credentials.AuthorizationListsHost(message, host)
+	return model_core.NewSimplePatchedMessage[TMetadata](
+		(&model_analysis_pb.CredentialHostAccess_ValueBuilder{}).SetAuthorized(authorized),
+	), nil
+}
