@@ -95,56 +95,102 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 		createdAction,
 		e.ReferenceObject(capturedAction),
 	)
-	var resultReference *model_core.Decodable[TReference]
-	var errExecution error
-	for update := range c.executionClient.RunAction(
-		ctx,
-		fetchPlatformECDHPublicKey,
-		&model_executewithstorage.Action[TReference]{
-			Reference: &actionReference,
-			Encoders:  actionEncodersValue.Message.GetActionEncoders(),
-			Type:      fetchActionObjectType,
+	runFetch := func(credentialHosts []string) (model_core.Message[model_fetch_pb.ResultView, TReference], error) {
+		var resultReference *model_core.Decodable[TReference]
+		var errExecution error
+		for update := range c.executionClient.RunAction(
+			ctx,
+			fetchPlatformECDHPublicKey,
+			&model_executewithstorage.Action[TReference]{
+				Reference: &actionReference,
+				Encoders:  actionEncodersValue.Message.GetActionEncoders(),
+				Type:      fetchActionObjectType,
 
-			CredentialGrant: credentialGrant,
-			CredentialHosts: authorizedHosts,
-		},
-		encryptedaction_pb.Action_AdditionalData_builder{
-			StableFingerprint: stableFingerprint[:],
-			ExecutionTimeout:  &durationpb.Duration{Seconds: 3600},
-		}.Build(),
-		&resultReference,
-		&errExecution,
-	) {
-		// Report the number of bytes downloaded by the fetcher.
-		// The fetcher does not provide an event reference if
-		// the event message is empty.
-		if !update.HasEvent {
-			continue
-		}
-		var event model_fetch_pb.EventView
-		if update.Event != nil {
-			m, err := actionEncoders.Readers.FetchEvent.ReadObject(ctx, *update.Event)
-			if err != nil {
-				return PatchedHTTPFileContentsValue[TMetadata]{}, fmt.Errorf("failed to read execution event: %w", err)
+				CredentialGrant: credentialGrant,
+				CredentialHosts: credentialHosts,
+			},
+			encryptedaction_pb.Action_AdditionalData_builder{
+				StableFingerprint: stableFingerprint[:],
+				ExecutionTimeout:  &durationpb.Duration{Seconds: 3600},
+			}.Build(),
+			&resultReference,
+			&errExecution,
+		) {
+			// Report the number of bytes downloaded by the fetcher.
+			// The fetcher does not provide an event reference if
+			// the event message is empty.
+			if !update.HasEvent {
+				continue
 			}
-			event = m.Message
+			var event model_fetch_pb.EventView
+			if update.Event != nil {
+				m, err := actionEncoders.Readers.FetchEvent.ReadObject(ctx, *update.Event)
+				if err != nil {
+					return model_core.Message[model_fetch_pb.ResultView, TReference]{}, fmt.Errorf("failed to read execution event: %w", err)
+				}
+				event = m.Message
+			}
+			e.ReportHTTPFileContentsProgress((&model_analysis_pb.HttpFileContents_ProgressBuilder{}).
+				SetDownloaded((&model_evaluation_pb.ProgressCounterBuilder{}).
+					SetCurrent(event.GetDownloadedSizeBytes()).
+					SetTotal(event.GetTotalSizeBytes()).
+					SetUnit(model_evaluation_pb.ProgressCounter_BYTES).Build()))
 		}
-		e.ReportHTTPFileContentsProgress((&model_analysis_pb.HttpFileContents_ProgressBuilder{}).
-			SetDownloaded((&model_evaluation_pb.ProgressCounterBuilder{}).
-				SetCurrent(event.GetDownloadedSizeBytes()).
-				SetTotal(event.GetTotalSizeBytes()).
-				SetUnit(model_evaluation_pb.ProgressCounter_BYTES).Build()))
-	}
-	if errExecution != nil {
-		return PatchedHTTPFileContentsValue[TMetadata]{}, errExecution
-	}
-	if resultReference == nil {
-		return PatchedHTTPFileContentsValue[TMetadata]{}, errors.New("fetcher did not return a result")
+		if errExecution != nil {
+			return model_core.Message[model_fetch_pb.ResultView, TReference]{}, errExecution
+		}
+		if resultReference == nil {
+			return model_core.Message[model_fetch_pb.ResultView, TReference]{}, errors.New("fetcher did not return a result")
+		}
+
+		result, err := actionEncoders.Readers.FetchResult.ReadObject(ctx, *resultReference)
+		if err != nil {
+			return model_core.Message[model_fetch_pb.ResultView, TReference]{}, fmt.Errorf("failed to read completion event: %w", err)
+		}
+		return result, nil
 	}
 
-	result, err := actionEncoders.Readers.FetchResult.ReadObject(ctx, *resultReference)
+	result, err := runFetch(authorizedHosts)
 	if err != nil {
-		return PatchedHTTPFileContentsValue[TMetadata]{}, fmt.Errorf("failed to read completion event: %w", err)
+		return PatchedHTTPFileContentsValue[TMetadata]{}, err
+	}
+
+	// Registries may let an authorization server on another host
+	// hand out tokens, such as Docker Hub's auth.docker.io. The
+	// fetcher only obtains credentials for it if the build may
+	// access both hosts. As it is not one of the hosts of the URLs,
+	// the fetcher reports it if access is denied. Retry with
+	// credentials for it if the build may access it, so that the
+	// result also depends on the access to it.
+	credentialHosts := authorizedHosts
+	hosts := slices.Collect(getURLHosts(target.GetUrls().Values()))
+	if realmHosts := result.Message.GetRealmHostsWithoutCredentials(); realmHosts.Len() > 0 {
+		_, authorizedRealmHosts, gotRealmHostAccess := c.getCredentialHostAccess(e, realmHosts.Values())
+		if !gotRealmHostAccess {
+			return PatchedHTTPFileContentsValue[TMetadata]{}, evaluation.ErrMissingDependency
+		}
+		for host := range realmHosts.Values() {
+			if !slices.Contains(authorizedRealmHosts, host) {
+				// Credentials for the host that
+				// issued the challenge were not
+				// refused, as the token was obtained
+				// without credentials. Only name the
+				// host of the authorization server.
+				hosts = slices.DeleteFunc(hosts, func(host string) bool {
+					return slices.Contains(authorizedHosts, host)
+				})
+			}
+			if !slices.Contains(hosts, host) {
+				hosts = append(hosts, host)
+			}
+		}
+		if len(authorizedRealmHosts) > 0 {
+			credentialHosts = slices.Concat(authorizedHosts, authorizedRealmHosts)
+			result, err = runFetch(credentialHosts)
+			if err != nil {
+				return PatchedHTTPFileContentsValue[TMetadata]{}, err
+			}
+		}
 	}
 
 	switch result.Message.WhichOutcome() {
@@ -162,7 +208,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 			), nil
 		}
 		if code := status.Code(err); code == codes.Unauthenticated || code == codes.PermissionDenied {
-			err = addCredentialsHint(err, slices.Collect(getURLHosts(target.GetUrls().Values())), authorizedHosts)
+			err = addCredentialsHint(err, hosts, credentialHosts)
 		}
 		return PatchedHTTPFileContentsValue[TMetadata]{}, fmt.Errorf("failed to fetch file: %w", err)
 	default:

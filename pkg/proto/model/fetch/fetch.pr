@@ -95,4 +95,10 @@ message Result {
     // If set, fetching the file succeeded.
     Success success = 2;
   }
+
+  // Hosts of authorization servers that issued tokens for which the
+  // fetcher had no credentials, while it had credentials for the host
+  // that challenged it to obtain a token. The fetch may succeed if it
+  // is retried with credentials for these hosts.
+  repeated string realm_hosts_without_credentials = 3;
 }

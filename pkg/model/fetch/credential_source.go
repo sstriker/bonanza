@@ -15,6 +15,10 @@ import (
 // redirects, so that each host only receives its own credentials.
 type CredentialSource interface {
 	GetCredentials(ctx context.Context, url *url.URL) (http.Header, error)
+
+	// CoversHost returns true if credentials may be obtained for
+	// the host of a URL that is accessed over HTTPS.
+	CoversHost(url *url.URL) bool
 }
 
 type grpcCredentialSource struct {
@@ -40,6 +44,11 @@ func NewGRPCCredentialSource(client credentials_pb.CredentialsClient, grant []by
 		cs.hosts[strings.ToLower(host)] = struct{}{}
 	}
 	return cs
+}
+
+func (cs *grpcCredentialSource) CoversHost(url *url.URL) bool {
+	_, ok := cs.hosts[strings.ToLower(url.Hostname())]
+	return ok && url.Scheme == "https"
 }
 
 func (cs *grpcCredentialSource) GetCredentials(ctx context.Context, url *url.URL) (http.Header, error) {

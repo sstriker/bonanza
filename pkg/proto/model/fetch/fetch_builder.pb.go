@@ -533,6 +533,7 @@ func (b *EventBuilder) Build() protorecord.Built[EventView] {
 
 // ResultBuilder constructs message bonanza.model.fetch.Result.
 type ResultBuilder struct {
+	f3                  protorecord.Built[protorecord.RepeatedString]
 	oneofOutcomePayload protorecord.Built[[]byte]
 	state               uint8
 }
@@ -560,6 +561,14 @@ func (b *ResultBuilder) SetSuccess(value protorecord.Built[Result_SuccessView]) 
 	} else {
 		b.state &^= 0x8
 	}
+	return b
+}
+
+// SetRealmHostsWithoutCredentials sets repeated field realm_hosts_without_credentials. Providing an
+// unset value clears the field.
+func (b *ResultBuilder) SetRealmHostsWithoutCredentials(value protorecord.Built[protorecord.RepeatedString]) *ResultBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
 	return b
 }
 
@@ -592,14 +601,20 @@ func (b *ResultBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		payloadsSize += uint64(b.oneofOutcomePayload.SizeBytes())
 		flags |= b.oneofOutcomePayload.Flags()
 	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		elementsSize, _ := b.f3.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f3.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ResultBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [1]int
-	var layouts [1]protorecord.FieldLayout
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
 	n := 0
 	if members := b.state & 0xc; members != 0 {
 		mask |= uint64(members)
@@ -609,12 +624,21 @@ func (b *ResultBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		size, layout := b.f3.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
 	if mask&0xc != 0 {
 		dst = b.oneofOutcomePayload.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = b.f3.AppendTo(dst)
 	}
 	return dst
 }
