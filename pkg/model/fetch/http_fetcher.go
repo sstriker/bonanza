@@ -62,9 +62,40 @@ func (f *httpFetcher) Fetch(ctx context.Context, url string, headers protorecord
 		return resp.Body, resp.ContentLength, nil
 	case http.StatusNotFound:
 		return nil, 0, status.Error(codes.NotFound, "File not found")
+	case http.StatusUnauthorized, http.StatusForbidden:
+		resp.Body.Close()
+		return nil, 0, accessDeniedError{statusCode: resp.StatusCode, status: resp.Status}
 	default:
 		return nil, 0, status.Errorf(codes.Internal, "Received unexpected HTTP response %#v", resp.Status)
 	}
+}
+
+// accessDeniedError is returned by httpFetcher if the server responds
+// with HTTP 401 or 403. Such errors are reported with gRPC status codes
+// UNAUTHENTICATED and PERMISSION_DENIED in the result of the fetch, so
+// that the builder can explain how to provide credentials. Failures to
+// obtain credentials from the credential service are not reported this
+// way.
+type accessDeniedError struct {
+	statusCode int
+	status     string
+}
+
+func (e accessDeniedError) GRPCStatus() *status.Status {
+	return status.Newf(accessDeniedGRPCCode(e.statusCode), "Received HTTP response %#v", e.status)
+}
+
+func (e accessDeniedError) Error() string {
+	return e.GRPCStatus().Err().Error()
+}
+
+// accessDeniedGRPCCode returns the gRPC status code that corresponds to an
+// HTTP status code of 401 or 403.
+func accessDeniedGRPCCode(statusCode int) codes.Code {
+	if statusCode == http.StatusUnauthorized {
+		return codes.Unauthenticated
+	}
+	return codes.PermissionDenied
 }
 
 // credentialsError is returned by credentialAddingRoundTripper if
@@ -142,11 +173,7 @@ func (rt *credentialAddingRoundTripper) RoundTrip(req *http.Request) (*http.Resp
 		// The server rejected the credentials, for example
 		// because they expired.
 		resp.Body.Close()
-		code := codes.PermissionDenied
-		if resp.StatusCode == http.StatusUnauthorized {
-			code = codes.Unauthenticated
-		}
-		return nil, credentialsRejectedError{err: status.Errorf(code, "Received HTTP response %#v for %#v, which was sent with credentials", resp.Status, req.URL.String())}
+		return nil, credentialsRejectedError{err: status.Errorf(accessDeniedGRPCCode(resp.StatusCode), "Received HTTP response %#v for %#v, which was sent with credentials", resp.Status, req.URL.String())}
 	}
 	return resp, nil
 }

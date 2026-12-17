@@ -57,7 +57,7 @@ func TestHTTPFetcherCredentials(t *testing.T) {
 
 	t.Run("NoCredentials", func(t *testing.T) {
 		_, _, err := fetcher.Fetch(context.Background(), mirror.URL+"/file", noHeaders, fetch.EmptyCredentialSource)
-		require.Equal(t, status.Error(codes.Internal, "Received unexpected HTTP response \"401 Unauthorized\""), err)
+		testutil.RequireEqualStatus(t, status.Error(codes.Unauthenticated, "Received HTTP response \"401 Unauthorized\""), err)
 	})
 
 	t.Run("CredentialsPerHost", func(t *testing.T) {

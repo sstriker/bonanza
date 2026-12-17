@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"iter"
 	"net/url"
+	"slices"
+	"strings"
 
 	"bonanza.build/pkg/credentials"
 	"bonanza.build/pkg/crypto"
@@ -157,6 +159,9 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 				&model_analysis_pb.HttpFileContents_ValueBuilder{},
 			), nil
 		}
+		if code := status.Code(err); code == codes.Unauthenticated || code == codes.PermissionDenied {
+			err = addCredentialsHint(err, slices.Collect(getURLHosts(target.GetUrls().Values())), authorizedHosts)
+		}
 		return PatchedHTTPFileContentsValue[TMetadata]{}, fmt.Errorf("failed to fetch file: %w", err)
 	default:
 		return PatchedHTTPFileContentsValue[TMetadata]{}, errors.New("unknown fetch result type")
@@ -189,4 +194,35 @@ func getURLHosts(urls iter.Seq[string]) iter.Seq[string] {
 			}
 		}
 	}
+}
+
+// addCredentialsHint adds an explanation of how to provide credentials
+// to the error of a fetch for which a server responded with HTTP 401
+// or 403. Only hosts for which the build has no credentials are named,
+// as fetchers fail the execution instead of returning a result if
+// servers reject the credentials of the build.
+func addCredentialsHint(err error, hosts, authorizedHosts []string) error {
+	var hostsWithoutAccess []string
+	for _, host := range hosts {
+		if !slices.Contains(authorizedHosts, host) {
+			hostsWithoutAccess = append(hostsWithoutAccess, host)
+		}
+	}
+	s := status.Convert(err)
+	message := s.Message()
+	if len(hostsWithoutAccess) > 0 {
+		message += ". " + formatNoCredentialsHint(hostsWithoutAccess)
+	}
+	return status.Error(s.Code(), message)
+}
+
+// formatNoCredentialsHint explains how to provide credentials for
+// hosts for which the build has none. The builder can't tell whether
+// the client didn't request them or the credential service refused
+// them, but the client warns about the latter.
+func formatNoCredentialsHint(hosts []string) string {
+	if len(hosts) == 1 {
+		return fmt.Sprintf("The build has no credentials for %s. Provide --credential_host=%s, or if it was provided, see the warning of the client for why the credential service refused it", hosts[0], hosts[0])
+	}
+	return fmt.Sprintf("The build has no credentials for %s. Provide --credential_host for those that require them, or if they were provided, see the warnings of the client for why the credential service refused them", strings.Join(hosts, ", "))
 }

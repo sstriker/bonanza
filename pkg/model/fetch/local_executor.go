@@ -261,6 +261,7 @@ func (e *localExecutor) Execute(ctx context.Context, namespacedAction *model_exe
 
 		var downloadErrors []error
 		var errCredentialsRejected error
+		accessDeniedCode := codes.OK
 	ProcessURLs:
 		for url := range target.GetUrls().Values() {
 			downloadedFile, err := e.filePool.NewFile(pool.ZeroHoleSource, 0)
@@ -271,6 +272,7 @@ func (e *localExecutor) Execute(ctx context.Context, namespacedAction *model_exe
 			body, sizeBytes, err := e.fetcher.Fetch(ctx, url, headers, credentials)
 			if err != nil {
 				downloadedFile.Close()
+				var accessDenied accessDeniedError
 				if errors.As(err, &credentialsError{}) {
 					// Credentials could not be
 					// obtained, so the result would
@@ -293,6 +295,15 @@ func (e *localExecutor) Execute(ctx context.Context, namespacedAction *model_exe
 					if errCredentialsRejected == nil {
 						errCredentialsRejected = util.StatusWrapf(err, "Failed to download file %#v", url)
 					}
+				} else if errors.As(err, &accessDenied) {
+					// Report that the server denied
+					// access, so that the builder can
+					// explain how to provide credentials.
+					accessDeniedCode = status.Code(accessDenied)
+					downloadErrors = append(
+						downloadErrors,
+						util.StatusWrapf(accessDenied, "Failed to download file %#v", url),
+					)
 				} else if status.Code(err) != codes.NotFound {
 					downloadErrors = append(
 						downloadErrors,
@@ -382,7 +393,12 @@ func (e *localExecutor) Execute(ctx context.Context, namespacedAction *model_exe
 			return result
 		}
 		if len(downloadErrors) > 0 {
-			result.SetFailure(wellknown.NewStatusBuilderFromProto(status.Convert(util.StatusFromMultiple(downloadErrors)).Proto()).Build())
+			failure := status.Convert(util.StatusFromMultiple(downloadErrors)).Proto()
+			if accessDeniedCode != codes.OK {
+				// At least one server denied access.
+				failure.Code = int32(accessDeniedCode)
+			}
+			result.SetFailure(wellknown.NewStatusBuilderFromProto(failure).Build())
 		} else {
 			result.SetFailure(wellknown.NewStatusBuilderFromProto(status.New(codes.NotFound, "File not found").Proto()).Build())
 		}
