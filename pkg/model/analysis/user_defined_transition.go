@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"maps"
 	"slices"
-	"strconv"
 	"strings"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -24,11 +22,7 @@ import (
 	"bonanza.build/pkg/starlark/eval"
 	"bonanza.build/pkg/starlark/unpack"
 	"bonanza.build/pkg/storage/object"
-
-	"github.com/buildbarn/bb-storage/pkg/util"
 )
-
-var commandLineOptionRepoRootPackage = util.Must(label.NewCanonicalPackage("@@bazel_tools+"))
 
 // expectedTransitionOutput contains information about a declared output
 // of a transition for which the implementation function of the
@@ -62,14 +56,7 @@ func stringToStarlarkLabelOrNone(v string) *model_starlark_pb.ValueBuilder {
 	return builder.SetLabel(v)
 }
 
-func getExpectedTransitionOutput[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](e getExpectedTransitionOutputEnvironment[TReference, TMetadata], transitionPackage label.CanonicalPackage, apparentBuildSettingLabel label.ApparentLabel) (expectedTransitionOutput[TReference], error) {
-	// Resolve the actual build setting target corresponding
-	// to the string value provided as part of the
-	// transition definition.
-	canonicalBuildSettingLabel, err := label.Canonicalize(newLabelResolver(e), transitionPackage.GetCanonicalRepo(), apparentBuildSettingLabel)
-	if err != nil {
-		return expectedTransitionOutput[TReference]{}, err
-	}
+func getExpectedTransitionOutput[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](e getExpectedTransitionOutputEnvironment[TReference, TMetadata], transitionPackage label.CanonicalPackage, canonicalBuildSettingLabel label.CanonicalLabel) (expectedTransitionOutput[TReference], error) {
 	visibleTargetValue := e.GetVisibleTargetValue(
 		model_core.NewSimplePatchedMessage[TMetadata](
 			(&model_analysis_pb.VisibleTarget_KeyBuilder{}).
@@ -146,19 +133,6 @@ func getExpectedTransitionOutput[TReference object.BasicReference, TMetadata mod
 	}
 }
 
-// getApparentBuildSettingLabel converts a string containing a build
-// setting label to an apparent label. Bazel provides a fictive
-// //command_line_option package to refer to refer to integrated command
-// line options. We map it to a package under @bazel_tools containing
-// regular user defined build settings.
-func getApparentBuildSettingLabel(transitionPackage label.CanonicalPackage, buildSettingLabel string) (label.ApparentLabel, error) {
-	pkg := transitionPackage
-	if strings.HasPrefix(buildSettingLabel, "//command_line_option:") {
-		pkg = commandLineOptionRepoRootPackage
-	}
-	return pkg.AppendLabel(buildSettingLabel)
-}
-
 func getBuildSettingOverridesFromReference[TReference any](configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference]) model_core.Message[protorecord.RepeatedMessage[model_starlark_pb.BuildSettingOverrideListView], TReference] {
 	if !configurationReference.Message.IsSet() {
 		return model_core.Nested(configurationReference, protorecord.RepeatedMessage[model_starlark_pb.BuildSettingOverrideListView]{})
@@ -178,37 +152,73 @@ func getBuildSettingOverridesFromReference[TReference any](configurationReferenc
 	return model_core.Nested(configurationReference, protorecord.NewRepeatedMessageFromSingle(override))
 }
 
-// namedExpectedTransitionOutput contains information about a declared
-// output of a transition for which the implementation function of the
-// transition is expected to yield a value. It also includes the key at
-// which the value is stored in the dictionary returned by the
-// implementation function.
-type namedExpectedTransitionOutput[TReference any] struct {
-	dictKey        string
-	expectedOutput expectedTransitionOutput[TReference]
+// declaredTransitionOutput is a build setting that a transition
+// declares to write, as provided in its definition.
+type declaredTransitionOutput struct {
+	name  string
+	label label.ResolvedLabel
 }
 
-func getCanonicalTransitionOutputValuesFromDict[TReference any](thread *eval.Thread, namedExpectedOutputs []namedExpectedTransitionOutput[TReference], outputs map[string]eval.Value) ([]buildSettingValueToApply[TReference], error) {
-	if len(outputs) != len(namedExpectedOutputs) {
-		return nil, fmt.Errorf("output dictionary contains %d keys, while the transition's definition only has %d outputs", len(outputs), len(namedExpectedOutputs))
+// matchTransitionOutputs looks up the values of the declared outputs of
+// a transition in one of the dicts returned by its implementation
+// function, whose keys must be equal to the declared outputs.
+func matchTransitionOutputs(declaredOutputs []declaredTransitionOutput, outputs map[string]eval.Value) ([]model_starlark.TransitionOutput, error) {
+	if len(outputs) != len(declaredOutputs) {
+		return nil, fmt.Errorf("output dictionary contains %d keys, while the transition's definition only has %d outputs", len(outputs), len(declaredOutputs))
 	}
-
-	values := make([]buildSettingValueToApply[TReference], 0, len(namedExpectedOutputs))
-	for _, namedExpectedOutput := range namedExpectedOutputs {
-		label := namedExpectedOutput.expectedOutput.label
-		literalValue, ok := outputs[namedExpectedOutput.dictKey]
+	matchedOutputs := make([]model_starlark.TransitionOutput, 0, len(declaredOutputs))
+	for _, declaredOutput := range declaredOutputs {
+		value, ok := outputs[declaredOutput.name]
 		if !ok {
-			return nil, fmt.Errorf("no value for output %#v has been provided", label)
+			return nil, fmt.Errorf("no value for output %#v has been provided", declaredOutput.name)
 		}
-		canonicalizedValue, err := namedExpectedOutput.expectedOutput.canonicalizer.Canonicalize(thread, literalValue)
+		matchedOutputs = append(matchedOutputs, model_starlark.TransitionOutput{
+			BuildSettingLabel: declaredOutput.label,
+			Value:             value,
+		})
+	}
+	return matchedOutputs, nil
+}
+
+// transitionOutputConfiguration is a configuration yielded by a
+// transition, containing the canonicalized values of the build settings
+// to apply, sorted by label.
+type transitionOutputConfiguration[TReference any] struct {
+	key                       string
+	buildSettingValuesToApply []buildSettingValueToApply[TReference]
+}
+
+// canonicalizeTransitionOutputs converts the values that a transition
+// assigns to build settings to the types of these build settings. The
+// resulting values are sorted by the label of the build setting.
+func canonicalizeTransitionOutputs[TReference any](thread *eval.Thread, outputs []model_starlark.TransitionOutput, expectedOutputs map[label.ResolvedLabel]expectedTransitionOutput[TReference]) ([]buildSettingValueToApply[TReference], error) {
+	values := make([]buildSettingValueToApply[TReference], 0, len(outputs))
+	for _, output := range outputs {
+		expectedOutput, ok := expectedOutputs[output.BuildSettingLabel]
+		if !ok {
+			return nil, fmt.Errorf("build setting %#v has not been looked up", output.BuildSettingLabel.String())
+		}
+		canonicalizedValue, err := expectedOutput.canonicalizer.Canonicalize(thread, output.Value)
 		if err != nil {
-			return nil, fmt.Errorf("failed to canonicalize output %#v: %w", label, err)
+			return nil, fmt.Errorf("failed to canonicalize output %#v: %w", expectedOutput.label, err)
 		}
 		values = append(values, buildSettingValueToApply[TReference]{
-			label:              label,
+			label:              expectedOutput.label,
 			canonicalizedValue: canonicalizedValue,
-			defaultValue:       namedExpectedOutput.expectedOutput.defaultValue,
+			defaultValue:       expectedOutput.defaultValue,
 		})
+	}
+
+	// Outputs may refer to the same build setting through
+	// aliases, causing their order to differ from that of the
+	// build settings themselves.
+	slices.SortFunc(values, func(a, b buildSettingValueToApply[TReference]) int {
+		return strings.Compare(a.label, b.label)
+	})
+	for i := 1; i < len(values); i++ {
+		if values[i-1].label == values[i].label {
+			return nil, fmt.Errorf("multiple outputs refer to build setting %#v", values[i].label)
+		}
 	}
 	return values, nil
 }
@@ -377,10 +387,10 @@ func (c *baseComputer[TReference, TMetadata]) performUserDefinedTransition(
 	transition model_core.Message[model_starlark_pb.Transition_UserDefinedView, TReference],
 	configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference],
 	attrParameter eval.Value,
-) ([]namedExpectedTransitionOutput[TReference], map[string]map[string]eval.Value, error) {
+) ([]transitionOutputConfiguration[TReference], error) {
 	allBuiltinsModulesNames := e.GetBuiltinsModuleNamesValue(&model_analysis_pb.BuiltinsModuleNames_KeyBuilder{})
 	if !allBuiltinsModulesNames.IsSet() {
-		return nil, nil, evaluation.ErrMissingDependency
+		return nil, evaluation.ErrMissingDependency
 	}
 
 	var transitionDefinition model_core.Message[model_starlark_pb.Transition_UserDefined_DefinitionView, TReference]
@@ -388,38 +398,68 @@ func (c *baseComputer[TReference, TMetadata]) performUserDefinedTransition(
 	case model_starlark_pb.Transition_UserDefined_Identifier_case:
 		transitionIdentifier, err := label.NewCanonicalStarlarkIdentifier(transition.Message.GetIdentifier())
 		if err != nil {
-			return nil, nil, fmt.Errorf("invalid transition identifier: %w", err)
+			return nil, fmt.Errorf("invalid transition identifier: %w", err)
 		}
 
 		transitionValue := e.GetCompiledBzlFileGlobalValue((&model_analysis_pb.CompiledBzlFileGlobal_KeyBuilder{}).
 			SetIdentifier(transitionIdentifier.String()))
 		if !transitionValue.IsSet() {
-			return nil, nil, evaluation.ErrMissingDependency
+			return nil, evaluation.ErrMissingDependency
 		}
 		global := transitionValue.Message.GetGlobal()
 		if global.WhichKind() != model_starlark_pb.Value_Transition_case {
-			return nil, nil, fmt.Errorf("%#v is not a transition", transitionIdentifier.String())
+			return nil, fmt.Errorf("%#v is not a transition", transitionIdentifier.String())
 		}
 		globalTransition := global.GetTransition()
 		if globalTransition.WhichKind() != model_starlark_pb.Transition_UserDefined_case {
-			return nil, nil, fmt.Errorf("%#v is not a user-defined transition", transitionIdentifier.String())
+			return nil, fmt.Errorf("%#v is not a user-defined transition", transitionIdentifier.String())
 		}
 		userDefined := globalTransition.GetUserDefined()
 		if userDefined.WhichKind() != model_starlark_pb.Transition_UserDefined_Definition_case {
-			return nil, nil, fmt.Errorf("%#v is not a user-defined transition definition", transitionIdentifier.String())
+			return nil, fmt.Errorf("%#v is not a user-defined transition definition", transitionIdentifier.String())
 		}
 		transitionDefinition = model_core.Nested(transitionValue, userDefined.GetDefinition())
 	case model_starlark_pb.Transition_UserDefined_Definition_case:
 		transitionDefinition = model_core.Nested(transition, transition.Message.GetDefinition())
 	default:
-		return nil, nil, errors.New("user-defined transition has an unknown type")
+		return nil, errors.New("user-defined transition has an unknown type")
 	}
 
 	transitionPackageStr := transitionDefinition.Message.GetCanonicalPackage()
 	transitionPackage, err := label.NewCanonicalPackage(transitionPackageStr)
 	if err != nil {
-		return nil, nil, fmt.Errorf("invalid canonical package %#v: %w", transitionPackageStr, err)
+		return nil, fmt.Errorf("invalid canonical package %#v: %w", transitionPackageStr, err)
 	}
+
+	switch transitionDefinition.Message.WhichType() {
+	case model_starlark_pb.Transition_UserDefined_Definition_Dynamic_case:
+		return c.performDynamicTransition(
+			ctx,
+			e,
+			analysisReaders,
+			thread,
+			model_core.Nested(transitionDefinition, transitionDefinition.Message.GetDynamic()),
+			transitionPackage,
+			configurationReference,
+			attrParameter,
+		)
+	default:
+		return nil, errors.New("user-defined transition definition has an unknown type")
+	}
+}
+
+// performDynamicTransition performs a transition by invoking its
+// implementation function.
+func (c *baseComputer[TReference, TMetadata]) performDynamicTransition(
+	ctx context.Context,
+	e performUserDefinedTransitionEnvironment[TReference, TMetadata],
+	analysisReaders *Readers[TReference],
+	thread *eval.Thread,
+	transitionDefinition model_core.Message[model_starlark_pb.Transition_UserDefined_Definition_DynamicView, TReference],
+	transitionPackage label.CanonicalPackage,
+	configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference],
+	attrParameter eval.Value,
+) ([]transitionOutputConfiguration[TReference], error) {
 	transitionRepo := transitionPackage.GetCanonicalRepo()
 
 	// Collect inputs to provide to the implementation function.
@@ -429,9 +469,9 @@ func (c *baseComputer[TReference, TMetadata]) performUserDefinedTransition(
 		// Resolve the actual build setting target corresponding
 		// to the string value provided as part of the
 		// transition definition.
-		apparentBuildSettingLabel, err := getApparentBuildSettingLabel(transitionPackage, input)
+		apparentBuildSettingLabel, err := model_starlark.GetApparentBuildSettingLabel(transitionPackage, input)
 		if err != nil {
-			return nil, nil, fmt.Errorf("invalid build setting label %#v: %w", input, err)
+			return nil, fmt.Errorf("invalid build setting label %#v: %w", input, err)
 		}
 		canonicalBuildSettingLabel, err := label.Canonicalize(newLabelResolver(e), transitionRepo, apparentBuildSettingLabel)
 		if err != nil {
@@ -439,7 +479,7 @@ func (c *baseComputer[TReference, TMetadata]) performUserDefinedTransition(
 				missingDependencies = true
 				continue
 			}
-			return nil, nil, err
+			return nil, err
 		}
 
 		encodedValue, err := c.getBuildSettingValue(
@@ -458,7 +498,7 @@ func (c *baseComputer[TReference, TMetadata]) performUserDefinedTransition(
 				missingDependencies = true
 				continue
 			}
-			return nil, nil, err
+			return nil, err
 		}
 
 		v, err := model_starlark.DecodeValue[TReference, TMetadata](
@@ -466,48 +506,51 @@ func (c *baseComputer[TReference, TMetadata]) performUserDefinedTransition(
 			/* currentIdentifier = */ nil,
 		)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to decode value for input %#v: %w", input, err)
+			return nil, fmt.Errorf("failed to decode value for input %#v: %w", input, err)
 		}
 		if err := inputs.SetKey(thread, eval.String(input), v); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
 
 	// Preprocess the outputs that we expect to see.
-	expectedOutputs := make([]namedExpectedTransitionOutput[TReference], 0, transitionDefinition.Message.GetOutputs().Len())
+	declaredOutputs := make([]declaredTransitionOutput, 0, transitionDefinition.Message.GetOutputs().Len())
+	expectedOutputs := make(map[label.ResolvedLabel]expectedTransitionOutput[TReference], transitionDefinition.Message.GetOutputs().Len())
 	expectedOutputLabels := make(map[string]string, transitionDefinition.Message.GetOutputs().Len())
 	for output := range transitionDefinition.Message.GetOutputs().Values() {
-		apparentBuildSettingLabel, err := getApparentBuildSettingLabel(transitionPackage, output)
+		apparentBuildSettingLabel, err := model_starlark.GetApparentBuildSettingLabel(transitionPackage, output)
 		if err != nil {
-			return nil, nil, fmt.Errorf("invalid build setting label %#v: %w", output, err)
+			return nil, fmt.Errorf("invalid build setting label %#v: %w", output, err)
 		}
-		expectedOutput, err := getExpectedTransitionOutput[TReference, TMetadata](
-			e,
-			transitionPackage,
-			apparentBuildSettingLabel,
-		)
+		canonicalBuildSettingLabel, err := label.Canonicalize(newLabelResolver(e), transitionRepo, apparentBuildSettingLabel)
 		if err != nil {
 			if errors.Is(err, evaluation.ErrMissingDependency) {
 				missingDependencies = true
 				continue
 			}
-			return nil, nil, fmt.Errorf("output %#v: %w", output, err)
+			return nil, fmt.Errorf("output %#v: %w", output, err)
+		}
+		expectedOutput, err := getExpectedTransitionOutput[TReference, TMetadata](e, transitionPackage, canonicalBuildSettingLabel)
+		if err != nil {
+			if errors.Is(err, evaluation.ErrMissingDependency) {
+				missingDependencies = true
+				continue
+			}
+			return nil, fmt.Errorf("output %#v: %w", output, err)
 		}
 		if existing, ok := expectedOutputLabels[expectedOutput.label]; ok {
-			return nil, nil, fmt.Errorf("outputs %#v and %#v both refer to build setting %#v", existing, output, expectedOutput.label)
+			return nil, fmt.Errorf("outputs %#v and %#v both refer to build setting %#v", existing, output, expectedOutput.label)
 		}
 		expectedOutputLabels[expectedOutput.label] = output
-		expectedOutputs = append(expectedOutputs, namedExpectedTransitionOutput[TReference]{
-			dictKey:        output,
-			expectedOutput: expectedOutput,
+		resolvedBuildSettingLabel := canonicalBuildSettingLabel.AsResolved()
+		declaredOutputs = append(declaredOutputs, declaredTransitionOutput{
+			name:  output,
+			label: resolvedBuildSettingLabel,
 		})
+		expectedOutputs[resolvedBuildSettingLabel] = expectedOutput
 	}
-	slices.SortFunc(expectedOutputs, func(a, b namedExpectedTransitionOutput[TReference]) int {
-		return strings.Compare(a.expectedOutput.label, b.expectedOutput.label)
-	})
-
 	if missingDependencies {
-		return nil, nil, evaluation.ErrMissingDependency
+		return nil, evaluation.ErrMissingDependency
 	}
 
 	// Invoke transition implementation function.
@@ -517,62 +560,32 @@ func (c *baseComputer[TReference, TMetadata]) performUserDefinedTransition(
 	}, Named:/* kwargs = */ nil})
 	if err != nil {
 		if errors.Is(err, errTransitionDependsOnAttrs) {
-			return nil, nil, err
+			return nil, err
 		}
-		return nil, nil, formatStarlarkError(err)
+		return nil, formatStarlarkError(err)
 	}
 
 	// Process return value of transition implementation function.
-	var outputsDict map[string]map[string]eval.Value
-	switch typedOutputs := outputs.(type) {
-	case eval.List, eval.Tuple:
-		// 1:2+ transition in the form of a list.
-		var outputsList []map[string]eval.Value
-		if err := unpack.List(unpack.Dict(unpack.String, unpack.Any)).UnpackInto(thread, typedOutputs, &outputsList); err != nil {
-			return nil, nil, err
-		}
-		outputsDict = make(map[string]map[string]eval.Value, len(outputsList))
-		for i, outputs := range outputsList {
-			outputsDict[strconv.FormatInt(int64(i), 10)] = outputs
-		}
-	case eval.Dict:
-		// If the implementation function returns a dict, this
-		// can either be a 1:1 transition or a 1:2+ transition
-		// in the form of a dictionary of dictionaries. Check
-		// whether the return value is a dict of dicts.
-		gotEntries := false
-		dictOfDicts := true
-		var errIter error
-		for _, value := range typedOutputs.Items(thread, &errIter) {
-			gotEntries = true
-			if _, ok := value.(eval.Dict); !ok {
-				dictOfDicts = false
-				break
-			}
-		}
-		if errIter != nil {
-			return nil, nil, errIter
-		}
-		if gotEntries && dictOfDicts {
-			// 1:2+ transition in the form of a dictionary.
-			if err := unpack.Dict(unpack.String, unpack.Dict(unpack.String, unpack.Any)).UnpackInto(thread, typedOutputs, &outputsDict); err != nil {
-				return nil, nil, err
-			}
-		} else {
-			// 1:1 transition. These are implicitly converted to a
-			// singleton list.
-			var outputs map[string]eval.Value
-			if err := unpack.Dict(unpack.String, unpack.Any).UnpackInto(thread, typedOutputs, &outputs); err != nil {
-				return nil, nil, err
-			}
-			outputsDict = map[string]map[string]eval.Value{
-				"0": outputs,
-			}
-		}
-	default:
-		return nil, nil, errors.New("transition did not yield a list or dict")
+	var returnedConfigurations []model_starlark.TransitionOutputConfiguration[string]
+	if err := model_starlark.NewTransitionOutputConfigurationsUnpackerInto(unpack.String).UnpackInto(thread, outputs, &returnedConfigurations); err != nil {
+		return nil, err
 	}
-	return expectedOutputs, outputsDict, nil
+	configurations := make([]transitionOutputConfiguration[TReference], 0, len(returnedConfigurations))
+	for _, returnedConfiguration := range returnedConfigurations {
+		matchedOutputs, err := matchTransitionOutputs(declaredOutputs, returnedConfiguration.Outputs)
+		if err != nil {
+			return nil, fmt.Errorf("key %#v: %w", returnedConfiguration.Key, err)
+		}
+		buildSettingValuesToApply, err := canonicalizeTransitionOutputs(thread, matchedOutputs, expectedOutputs)
+		if err != nil {
+			return nil, fmt.Errorf("key %#v: %w", returnedConfiguration.Key, err)
+		}
+		configurations = append(configurations, transitionOutputConfiguration[TReference]{
+			key:                       returnedConfiguration.Key,
+			buildSettingValuesToApply: buildSettingValuesToApply,
+		})
+	}
+	return configurations, nil
 }
 
 type performAndApplyUserDefinedTransitionResult[TMetadata model_core.ReferenceMetadata] = model_core.PatchedMessage[*model_analysis_pb.UserDefinedTransition_Value_SuccessBuilder, TMetadata]
@@ -593,34 +606,29 @@ func (c *baseComputer[TReference, TMetadata]) performAndApplyUserDefinedTransiti
 		return performAndApplyUserDefinedTransitionResult[TMetadata]{}, err
 	}
 
-	expectedOutputs, outputsDict, err := c.performUserDefinedTransition(ctx, e, analysisReaders, thread, transition, configurationReference, attrParameter)
+	configurations, err := c.performUserDefinedTransition(ctx, e, analysisReaders, thread, transition, configurationReference, attrParameter)
 	if err != nil {
 		return performAndApplyUserDefinedTransitionResult[TMetadata]{}, err
 	}
 
 	patcher := model_core.NewReferencePatcher[TMetadata]()
-	sortedKeys := slices.Sorted(maps.Keys(outputsDict))
-	entries := make([]protorecord.Built[model_analysis_pb.UserDefinedTransition_Value_Success_EntryView], 0, len(sortedKeys))
-	for i, key := range sortedKeys {
-		buildSettingValuesToApply, err := getCanonicalTransitionOutputValuesFromDict(thread, expectedOutputs, outputsDict[key])
-		if err != nil {
-			return performAndApplyUserDefinedTransitionResult[TMetadata]{}, fmt.Errorf("key %#v: %w", i, err)
-		}
+	entries := make([]protorecord.Built[model_analysis_pb.UserDefinedTransition_Value_Success_EntryView], 0, len(configurations))
+	for _, configuration := range configurations {
 		outputConfigurationReference, err := c.applyTransition(
 			ctx,
 			thread,
 			e,
 			analysisEncoders,
 			configurationReference,
-			buildSettingValuesToApply,
+			configuration.buildSettingValuesToApply,
 			/* keepExistingOverride = */ nil,
 			valueEncodingOptionsFactory.newValueEncodingOptions(ctx, nil),
 		)
 		if err != nil {
-			return performAndApplyUserDefinedTransitionResult[TMetadata]{}, fmt.Errorf("key %#v: %w", i, err)
+			return performAndApplyUserDefinedTransitionResult[TMetadata]{}, fmt.Errorf("key %#v: %w", configuration.key, err)
 		}
 		entries = append(entries, (&model_analysis_pb.UserDefinedTransition_Value_Success_EntryBuilder{}).
-			SetKey(key).
+			SetKey(configuration.key).
 			SetOutputConfigurationReference(outputConfigurationReference.Merge(patcher).Build()).Build())
 	}
 	return model_core.NewPatchedMessage(

@@ -12068,28 +12068,10 @@ func (Transition_UserDefined_DefinitionView) validate(r protorecord.Region, maxi
 	for num, field := range record.Fields() {
 		switch num {
 		case 1:
-			if err := protorecord.ValidateMessageField[FunctionView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
-				return protorecord.FieldError("bonanza.model.starlark.Transition.UserDefined.Definition", "implementation", err)
-			}
-		case 2:
-			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
-				if flagged {
-					return protorecord.ErrLinkFlagMismatch
-				}
-				return protorecord.ValidateUTF8(element.Raw())
-			}); err != nil {
-				return protorecord.FieldError("bonanza.model.starlark.Transition.UserDefined.Definition", "inputs", err)
+			if err := protorecord.ValidateMessageField[Transition_UserDefined_Definition_DynamicView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.starlark.Transition.UserDefined.Definition", "dynamic", err)
 			}
 		case 3:
-			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
-				if flagged {
-					return protorecord.ErrLinkFlagMismatch
-				}
-				return protorecord.ValidateUTF8(element.Raw())
-			}); err != nil {
-				return protorecord.FieldError("bonanza.model.starlark.Transition.UserDefined.Definition", "outputs", err)
-			}
-		case 4:
 			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
 				if flagged {
 					return protorecord.ErrLinkFlagMismatch
@@ -12106,27 +12088,43 @@ func (Transition_UserDefined_DefinitionView) validate(r protorecord.Region, maxi
 			}
 		}
 	}
+	if err := record.CheckOneof(0x4); err != nil {
+		return protorecord.FieldError("bonanza.model.starlark.Transition.UserDefined.Definition", "type", err)
+	}
 	return nil
 }
 
-// GetImplementation returns the value of field implementation.
-func (v Transition_UserDefined_DefinitionView) GetImplementation() FunctionView {
-	return FunctionView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+// case_Transition_UserDefined_Definition_Type indicates which member of oneof bonanza.model.starlark.Transition.UserDefined.Definition.type is set.
+type case_Transition_UserDefined_Definition_Type protorecord.FieldNumber
+
+const Transition_UserDefined_Definition_Type_not_set_case case_Transition_UserDefined_Definition_Type = 0
+const Transition_UserDefined_Definition_Dynamic_case case_Transition_UserDefined_Definition_Type = 1
+
+// String returns the name of the member of the oneof.
+func (x case_Transition_UserDefined_Definition_Type) String() string {
+	switch x {
+	case Transition_UserDefined_Definition_Type_not_set_case:
+		return "not set"
+	case Transition_UserDefined_Definition_Dynamic_case:
+		return "dynamic"
+	default:
+		return strconv.Itoa(int(x))
+	}
 }
 
-// GetInputs returns the value of field inputs.
-func (v Transition_UserDefined_DefinitionView) GetInputs() protorecord.RepeatedString {
-	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 2)
+// WhichType returns which member of oneof type is set.
+func (v Transition_UserDefined_DefinitionView) WhichType() case_Transition_UserDefined_Definition_Type {
+	return case_Transition_UserDefined_Definition_Type(protorecord.WhichRecordField(v.Region(), 0x4))
 }
 
-// GetOutputs returns the value of field outputs.
-func (v Transition_UserDefined_DefinitionView) GetOutputs() protorecord.RepeatedString {
-	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 3)
+// GetDynamic returns the value of field dynamic.
+func (v Transition_UserDefined_DefinitionView) GetDynamic() Transition_UserDefined_Definition_DynamicView {
+	return Transition_UserDefined_Definition_DynamicView{Message: protorecord.GetRecordMessage(v.Message, 1)}
 }
 
 // GetCanonicalPackage returns the value of field canonical_package.
 func (v Transition_UserDefined_DefinitionView) GetCanonicalPackage() string {
-	payload, _ := protorecord.GetRecordSingularField(v.Region(), 4)
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 3)
 	return protorecord.StringFromBytes(payload)
 }
 
@@ -12146,7 +12144,127 @@ func (v Transition_UserDefined_DefinitionView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v Transition_UserDefined_DefinitionView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x14, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return Transition_UserDefined_Definition_DynamicView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// Transition_UserDefined_Definition_DynamicView is a read-only view of message bonanza.model.starlark.Transition.UserDefined.Definition.Dynamic.
+type Transition_UserDefined_Definition_DynamicView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (Transition_UserDefined_Definition_DynamicView) FromValidatedRegion(r protorecord.Region) Transition_UserDefined_Definition_DynamicView {
+	return Transition_UserDefined_Definition_DynamicView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.starlark.Transition.UserDefined.Definition.Dynamic. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (Transition_UserDefined_Definition_DynamicView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.starlark").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("Transition").Build(), (&messagetype.Type_MessageBuilder{}).SetName("UserDefined").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Definition").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Dynamic").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.starlark.Transition.UserDefined.Definition.Dynamic
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v Transition_UserDefined_Definition_DynamicView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (Transition_UserDefined_Definition_DynamicView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return Transition_UserDefined_Definition_DynamicView{}, err
+	}
+	return Transition_UserDefined_Definition_DynamicView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.starlark.Transition.UserDefined.Definition.Dynamic.
+func (Transition_UserDefined_Definition_DynamicView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[FunctionView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.starlark.Transition.UserDefined.Definition.Dynamic", "implementation", err)
+			}
+		case 2:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.starlark.Transition.UserDefined.Definition.Dynamic", "inputs", err)
+			}
+		case 3:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.starlark.Transition.UserDefined.Definition.Dynamic", "outputs", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetImplementation returns the value of field implementation.
+func (v Transition_UserDefined_Definition_DynamicView) GetImplementation() FunctionView {
+	return FunctionView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// GetInputs returns the value of field inputs.
+func (v Transition_UserDefined_Definition_DynamicView) GetInputs() protorecord.RepeatedString {
+	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 2)
+}
+
+// GetOutputs returns the value of field outputs.
+func (v Transition_UserDefined_Definition_DynamicView) GetOutputs() protorecord.RepeatedString {
+	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 3)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v Transition_UserDefined_Definition_DynamicView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v Transition_UserDefined_Definition_DynamicView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v Transition_UserDefined_Definition_DynamicView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return FunctionView{Message: element}.HasUnknownFields()
