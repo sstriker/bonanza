@@ -25,9 +25,12 @@ import (
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/storage/object"
 
+	build_pb "github.com/bazelbuild/buildtools/build_proto"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 
 	"golang.org/x/term"
+	"google.golang.org/protobuf/encoding/protodelim"
+	"google.golang.org/protobuf/proto"
 )
 
 // DoQuery implements the "bazel query" command, which evaluates a query
@@ -55,7 +58,7 @@ func DoQuery(args *arguments.QueryCommand, workspacePath path.Parser) {
 		definitionDetail = model_analysis_pb.QueryTarget_NONE
 	case arguments.QueryOutput_LabelKind:
 		definitionDetail = model_analysis_pb.QueryTarget_KIND
-	case arguments.QueryOutput_Build:
+	case arguments.QueryOutput_Build, arguments.QueryOutput_Proto, arguments.QueryOutput_StreamedProto:
 		definitionDetail = model_analysis_pb.QueryTarget_FULL
 	default:
 		panic("unknown query output format")
@@ -218,6 +221,13 @@ func printQueryResult(ctx context.Context, evaluation *build.Evaluation, output 
 		),
 	}
 
+	protoConverter := protoTargetConverter{
+		context:    ctx,
+		listReader: starlarkRenderer.ListReader,
+		dictReader: starlarkRenderer.DictReader,
+	}
+	var protoQueryResult build_pb.QueryResult
+
 	count := 0
 	var errIter error
 	for entry := range btree.AllLeaves(ctx, targetReader, model_core.Nested(queryResult.Decay(), queryResult.Message.GetTargets()), &errIter) {
@@ -250,6 +260,22 @@ func printQueryResult(ctx context.Context, evaluation *build.Evaluation, output 
 			// The query was wrapped in packages(), meaning
 			// that each label corresponds to a package.
 			_, err = fmt.Fprintln(w, targetLabel.GetCanonicalPackage().String())
+		case arguments.QueryOutput_Proto, arguments.QueryOutput_StreamedProto:
+			target, errConvert := protoConverter.convertTarget(
+				targetLabel,
+				model_core.Nested(entry, entry.Message.GetDefinition()),
+				entry.Message.GetPublicAttrNames().ToSlice(),
+			)
+			if errConvert != nil {
+				return count, fmt.Errorf("failed to convert target %#v to a protobuf message: %w", labelString, errConvert)
+			}
+			if output == arguments.QueryOutput_StreamedProto {
+				// Like Bazel, write each target as a
+				// length-delimited message.
+				_, err = protodelim.MarshalTo(w, target)
+			} else {
+				protoQueryResult.Target = append(protoQueryResult.Target, target)
+			}
 		default:
 			panic("unknown query output format")
 		}
@@ -258,5 +284,17 @@ func printQueryResult(ctx context.Context, evaluation *build.Evaluation, output 
 		}
 		count++
 	}
-	return count, errIter
+	if errIter != nil {
+		return count, errIter
+	}
+	if output == arguments.QueryOutput_Proto {
+		data, err := proto.Marshal(&protoQueryResult)
+		if err != nil {
+			return count, err
+		}
+		if _, err := w.Write(data); err != nil {
+			return count, err
+		}
+	}
+	return count, nil
 }
