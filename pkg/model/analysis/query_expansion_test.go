@@ -116,12 +116,36 @@ func TestQueryExpansion(t *testing.T) {
 			eqKey((&model_analysis_pb.QueryExpansion_KeyBuilder{}).SetQuery(query)),
 		).Return(testMessageBuilderView[model_analysis_pb.QueryExpansion_ValueView](value))
 	}
-	expectDirectDependencies := func(e *MockQueryExpansionEnvironmentForTesting, dependencies map[string][]string) {
-		for l, labels := range dependencies {
-			e.EXPECT().GetTargetDirectDependenciesValue(
-				eqKey((&model_analysis_pb.TargetDirectDependencies_KeyBuilder{}).SetLabel(l)),
-			).Return(testMessageBuilderView[model_analysis_pb.TargetDirectDependencies_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](setTestMessages(&model_analysis_pb.TargetDirectDependencies_ValueBuilder{}, newTargetLabels(labels...), (*model_analysis_pb.TargetDirectDependencies_ValueBuilder).SetTargetLabels)))).AnyTimes()
+	expectPackageDependencies := func(e *MockQueryExpansionEnvironmentForTesting, targets map[string]*model_analysis_pb.TargetDependenciesBuilder) {
+		packages := map[string]map[string]*model_analysis_pb.TargetDependenciesBuilder{}
+		for l, targetDependencies := range targets {
+			canonicalLabel := util.Must(label.NewCanonicalLabel(l))
+			canonicalPackage := canonicalLabel.GetCanonicalPackage().String()
+			if packages[canonicalPackage] == nil {
+				packages[canonicalPackage] = map[string]*model_analysis_pb.TargetDependenciesBuilder{}
+			}
+			targetName := canonicalLabel.GetTargetName().String()
+			packages[canonicalPackage][targetName] = targetDependencies.SetTargetName(targetName)
 		}
+		for canonicalPackage, packageTargets := range packages {
+			elements := make([]protorecord.Built[model_analysis_pb.TargetDependenciesListView], 0, len(packageTargets))
+			for _, targetName := range slices.Sorted(maps.Keys(packageTargets)) {
+				elements = append(elements, (&model_analysis_pb.TargetDependenciesListBuilder{}).
+					SetLeaf(packageTargets[targetName].Build()).Build())
+			}
+			e.EXPECT().GetPackageDependenciesValue(
+				eqKey((&model_analysis_pb.PackageDependencies_KeyBuilder{}).SetPackage(canonicalPackage)),
+			).Return(testMessageBuilderView[model_analysis_pb.PackageDependencies_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](
+				(&model_analysis_pb.PackageDependencies_ValueBuilder{}).SetTargets(protorecord.BuildRepeatedMessage(elements...)),
+			))).AnyTimes()
+		}
+	}
+	expectDirectDependencies := func(e *MockQueryExpansionEnvironmentForTesting, dependencies map[string][]string) {
+		targets := make(map[string]*model_analysis_pb.TargetDependenciesBuilder, len(dependencies))
+		for l, labels := range dependencies {
+			targets[l] = setTestMessages(&model_analysis_pb.TargetDependenciesBuilder{}, newTargetLabels(labels...), (*model_analysis_pb.TargetDependenciesBuilder).SetExplicitDependencies)
+		}
+		expectPackageDependencies(e, targets)
 	}
 	computeQueryExpansion := func(e *MockQueryExpansionEnvironmentForTesting, query string) ([]string, error) {
 		value, err := bct.computer.ComputeQueryExpansionValue(ctx, testBuilderView[model_analysis_pb.QueryExpansion_KeyView]((&model_analysis_pb.QueryExpansion_KeyBuilder{}).SetQuery(normalizeCanonicalQuery(query))), e)
@@ -1263,6 +1287,192 @@ func TestQueryExpansion(t *testing.T) {
 		labels, err = computeQueryExpansion(e, "rdeps(@@main+//..., @@main+//:c, 1)")
 		require.NoError(t, err)
 		require.Equal(t, []string{"@@main+//:b", "@@main+//:c"}, labels)
+	})
+
+	t.Run("DepsAcrossPackages", func(t *testing.T) {
+		// The dependencies of the targets at the same depth
+		// should be obtained by requesting the tables of all of
+		// their packages at once.
+		e := NewMockQueryExpansionEnvironmentForTesting(ctrl)
+		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+		expectQueryExpansion(e, "set(@@main+//p:a @@main+//q:b)", newQueryExpansionValue("@@main+//p:a", "@@main+//q:b"))
+		expectDirectDependencies(e, map[string][]string{
+			"@@main+//p:a": {"@@main+//q:b"},
+		})
+		e.EXPECT().GetPackageDependenciesValue(
+			eqKey((&model_analysis_pb.PackageDependencies_KeyBuilder{}).SetPackage("@@main+//q")),
+		).Return(model_core.Message[model_analysis_pb.PackageDependencies_ValueView, model_core.CreatedObjectTree]{})
+
+		_, err := computeQueryExpansion(e, "deps(set(@@main+//p:a @@main+//q:b))")
+		require.ErrorIs(t, err, evaluation.ErrMissingDependency)
+	})
+
+	t.Run("DepsTargetDoesNotExist", func(t *testing.T) {
+		e := NewMockQueryExpansionEnvironmentForTesting(ctrl)
+		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+		expectQueryExpansion(e, "@@main+//:a", newQueryExpansionValue("@@main+//:a"))
+		expectDirectDependencies(e, map[string][]string{
+			"@@main+//:a": {"@@main+//:b"},
+		})
+		// The package is consulted for a macro instance whose
+		// namespace contains the target. It has none.
+		e.EXPECT().GetPackageValue(
+			eqKey((&model_analysis_pb.Package_KeyBuilder{}).SetLabel("@@main+")),
+		).Return(testMessageBuilderView[model_analysis_pb.Package_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](&model_analysis_pb.Package_ValueBuilder{})))
+
+		_, err := computeQueryExpansion(e, "deps(@@main+//:a)")
+		require.EqualError(t, err, "target \"@@main+//:b\" does not exist")
+	})
+
+	t.Run("DepsCycle", func(t *testing.T) {
+		// Like Bazel, cycles between targets are tolerated.
+		e := NewMockQueryExpansionEnvironmentForTesting(ctrl)
+		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+		expectQueryExpansion(e, "@@main+//:a", newQueryExpansionValue("@@main+//:a")).AnyTimes()
+		expectQueryExpansion(e, "@@main+//...", newQueryExpansionValue("@@main+//:a", "@@main+//:x")).AnyTimes()
+		expectDirectDependencies(e, map[string][]string{
+			"@@main+//:a":  {"@@main+//:b"},
+			"@@main+//:b":  {"@@main+//:a", "@@main+//p:c"},
+			"@@main+//p:c": {"@@main+//:b", "@@main+//p:c"},
+			"@@main+//:x":  {"@@main+//p:c"},
+		})
+
+		labels, err := computeQueryExpansion(e, "deps(@@main+//:a)")
+		require.NoError(t, err)
+		require.Equal(t, []string{"@@main+//:a", "@@main+//:b", "@@main+//p:c"}, labels)
+
+		labels, err = computeQueryExpansion(e, "rdeps(@@main+//..., @@main+//:a)")
+		require.NoError(t, err)
+		require.Equal(t, []string{"@@main+//:a", "@@main+//:b", "@@main+//:x", "@@main+//p:c"}, labels)
+	})
+
+	t.Run("DepsImplicit", func(t *testing.T) {
+		// Implicit dependencies are only followed if requested.
+		// Labels that can't be made canonical only cause the
+		// query to fail if they are followed.
+		e := NewMockQueryExpansionEnvironmentForTesting(ctrl)
+		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+		e.EXPECT().GetQueryExpansionValue(gomock.Any()).Return(testMessageBuilderView[model_analysis_pb.QueryExpansion_ValueView](newQueryExpansionValue("@@main+//:a"))).AnyTimes()
+		expectPackageDependencies(e, map[string]*model_analysis_pb.TargetDependenciesBuilder{
+			"@@main+//:a": setTestMessages(
+				setTestMessages(&model_analysis_pb.TargetDependenciesBuilder{}, newTargetLabels("@@main+//:b"), (*model_analysis_pb.TargetDependenciesBuilder).SetExplicitDependencies),
+				newTargetLabels("@@main+//:c"),
+				(*model_analysis_pb.TargetDependenciesBuilder).SetImplicitDependencies,
+			),
+			"@@main+//:b": (&model_analysis_pb.TargetDependenciesBuilder{}).
+				SetUnresolvedImplicitDependencies(protorecord.BuildRepeatedString("@@[unknown repo 'foo' requested from @@main+]//:x")),
+			"@@main+//:c": (&model_analysis_pb.TargetDependenciesBuilder{}).
+				SetUnresolvedExplicitDependencies(protorecord.BuildRepeatedString("@@[unknown repo 'bar' requested from @@main+]//:y")),
+		})
+		computeWithImplicitDeps := func(query string, includeImplicitDeps bool) ([]string, error) {
+			value, err := bct.computer.ComputeQueryExpansionValue(ctx, testBuilderView[model_analysis_pb.QueryExpansion_KeyView]((&model_analysis_pb.QueryExpansion_KeyBuilder{}).
+				SetQuery(normalizeCanonicalQuery(query)).
+				SetIncludeImplicitDeps(includeImplicitDeps)), e)
+			if err != nil {
+				return nil, err
+			}
+			return getTargetLabels(t, testBuilderView[model_analysis_pb.QueryExpansion_ValueView](value.Message).GetTargetLabels()), nil
+		}
+
+		labels, err := computeWithImplicitDeps("deps(@@main+//:a)", false)
+		require.NoError(t, err)
+		require.Equal(t, []string{"@@main+//:a", "@@main+//:b"}, labels)
+
+		_, err = computeWithImplicitDeps("deps(@@main+//:a)", true)
+		require.EqualError(t, err, "failed to obtain direct dependencies of target \"@@main+//:b\": invalid label \"@@[unknown repo 'foo' requested from @@main+]//:x\": unknown repo 'foo' requested from @@main+")
+
+		labels, err = computeWithImplicitDeps("deps(@@main+//:a, 1)", true)
+		require.NoError(t, err)
+		require.Equal(t, []string{"@@main+//:a", "@@main+//:b", "@@main+//:c"}, labels)
+	})
+
+	t.Run("DepsMacroInstance", func(t *testing.T) {
+		// Targets declared by a macro instance are looked up
+		// along the same path as lookupTargetDefinitionInPackage()
+		// does. The macro instance is only expanded if a query
+		// reaches a target in its namespace that the package
+		// does not declare itself, meaning that a macro
+		// implementation that fails only affects such queries.
+		// The mock fails if values for the macro instance are
+		// requested while they are not expected.
+		newEnvironment := func(t *testing.T) *MockQueryExpansionEnvironmentForTesting {
+			e := NewMockQueryExpansionEnvironmentForTesting(ctrl)
+			e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+			e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+			e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+			e.EXPECT().GetQueryExpansionValue(gomock.Any()).DoAndReturn(func(key *model_analysis_pb.QueryExpansion_KeyBuilder) model_core.Message[model_analysis_pb.QueryExpansion_ValueView, model_core.CreatedObjectTree] {
+				return testMessageBuilderView[model_analysis_pb.QueryExpansion_ValueView](newQueryExpansionValue(testBuilderView[model_analysis_pb.QueryExpansion_KeyView](key).GetQuery()))
+			}).AnyTimes()
+			// The package declares :a, :b and :c, and macro
+			// instance "m", whose namespace contains :m_x.
+			expectDirectDependencies(e, map[string][]string{
+				"@@main+//p:a": {"@@main+//p:b"},
+				"@@main+//p:b": {},
+				"@@main+//p:c": {"@@main+//p:m_x"},
+			})
+			d := newDeclarations(newSourceFileTargetDeclaration("a"), newSourceFileTargetDeclaration("b"), newSourceFileTargetDeclaration("c")).withMacroExpansionContexts("m")
+			e.EXPECT().GetPackageValue(
+				eqKey((&model_analysis_pb.Package_KeyBuilder{}).SetLabel("@@main+//p")),
+			).Return(testMessageBuilderView[model_analysis_pb.Package_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](setTestMessages(setTestMessages(&model_analysis_pb.Package_ValueBuilder{}, d.targets, (*model_analysis_pb.Package_ValueBuilder).SetTargets), d.macroExpansionContexts, (*model_analysis_pb.Package_ValueBuilder).SetMacroExpansionContexts)))).AnyTimes()
+			return e
+		}
+		macroInstanceKey := (&model_analysis_pb.PackageDependencies_KeyBuilder{}).
+			SetPackage("@@main+//p").
+			SetMacroInstanceName(protorecord.BuildRepeatedString("m"))
+
+		t.Run("NotReached", func(t *testing.T) {
+			e := newEnvironment(t)
+			labels, err := computeQueryExpansion(e, "deps(@@main+//p:a)")
+			require.NoError(t, err)
+			require.Equal(t, []string{"@@main+//p:a", "@@main+//p:b"}, labels)
+		})
+
+		t.Run("Failing", func(t *testing.T) {
+			// The evaluator yields no value for a key whose
+			// computation failed, and reports its error.
+			e := newEnvironment(t)
+			e.EXPECT().GetPackageDependenciesValue(eqKey(macroInstanceKey)).
+				Return(model_core.Message[model_analysis_pb.PackageDependencies_ValueView, model_core.CreatedObjectTree]{})
+			_, err := computeQueryExpansion(e, "deps(@@main+//p:c)")
+			require.ErrorIs(t, err, evaluation.ErrMissingDependency)
+		})
+
+		t.Run("Success", func(t *testing.T) {
+			// :m_x depends on :m_n_y, which is declared by
+			// macro instance "_n", nested in "m".
+			e := newEnvironment(t)
+			expectTable := func(macroInstanceName []string, targetName string, dependencies ...string) {
+				e.EXPECT().GetPackageDependenciesValue(eqKey((&model_analysis_pb.PackageDependencies_KeyBuilder{}).
+					SetPackage("@@main+//p").
+					SetMacroInstanceName(protorecord.BuildRepeatedString(macroInstanceName...))),
+				).Return(testMessageBuilderView[model_analysis_pb.PackageDependencies_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](
+					(&model_analysis_pb.PackageDependencies_ValueBuilder{}).SetTargets(protorecord.BuildRepeatedMessage(
+						(&model_analysis_pb.TargetDependenciesListBuilder{}).SetLeaf(
+							setTestMessages(&model_analysis_pb.TargetDependenciesBuilder{}, newTargetLabels(dependencies...), (*model_analysis_pb.TargetDependenciesBuilder).SetExplicitDependencies).
+								SetTargetName(targetName).Build(),
+						).Build(),
+					)),
+				)))
+			}
+			expectTable([]string{"m"}, "m_x", "@@main+//p:a", "@@main+//p:m_n_y")
+			expectTable([]string{"m", "_n"}, "m_n_y")
+			d := newDeclarations(newSourceFileTargetDeclaration("m_x")).withMacroExpansionContexts("_n")
+			e.EXPECT().GetPackageValue(
+				eqKey((&model_analysis_pb.Package_KeyBuilder{}).SetLabel("@@main+//p").SetMacroInstanceName(protorecord.BuildRepeatedString("m"))),
+			).Return(testMessageBuilderView[model_analysis_pb.Package_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](setTestMessages(setTestMessages(&model_analysis_pb.Package_ValueBuilder{}, d.targets, (*model_analysis_pb.Package_ValueBuilder).SetTargets), d.macroExpansionContexts, (*model_analysis_pb.Package_ValueBuilder).SetMacroExpansionContexts))))
+
+			labels, err := computeQueryExpansion(e, "deps(@@main+//p:c)")
+			require.NoError(t, err)
+			require.Equal(t, []string{"@@main+//p:a", "@@main+//p:b", "@@main+//p:c", "@@main+//p:m_n_y", "@@main+//p:m_x"}, labels)
+		})
 	})
 
 	t.Run("Filter", func(t *testing.T) {

@@ -657,28 +657,61 @@ func (c *baseComputer[TReference, TMetadata]) getQueryTargetDefinitions(ctx cont
 
 // getQueryDirectDependencies returns the direct dependencies of a set
 // of targets, as a map from the label of each target to the labels of
-// its dependencies.
-func (c *baseComputer[TReference, TMetadata]) getQueryDirectDependencies(ctx context.Context, e TargetDirectDependenciesValueGetter[TReference], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, includeImplicitDeps bool) (map[label.CanonicalLabel][]label.CanonicalLabel, error) {
-	dependencies := make(map[label.CanonicalLabel][]label.CanonicalLabel, len(labels))
+// its dependencies. The values of PackageDependencies needed to look up
+// all targets are requested before returning ErrMissingDependency.
+func (c *baseComputer[TReference, TMetadata]) getQueryDirectDependencies(ctx context.Context, targetDependencies *queryTargetDependencies[TReference], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, includeImplicitDeps bool) (map[label.CanonicalLabel][]label.CanonicalLabel, error) {
+	allTargetDependencies := make([]model_core.Message[model_analysis_pb.TargetDependenciesView, TReference], 0, len(labels))
 	missingDependencies := false
 	for _, l := range labels {
-		value := e.GetTargetDirectDependenciesValue((&model_analysis_pb.TargetDirectDependencies_KeyBuilder{}).
-			SetLabel(l.String()).
-			SetIncludeImplicitDeps(includeImplicitDeps))
-		if !value.IsSet() {
-			missingDependencies = true
-			continue
+		dependencies, err := targetDependencies.lookup(ctx, l)
+		if err != nil {
+			if errors.Is(err, evaluation.ErrMissingDependency) {
+				missingDependencies = true
+				continue
+			}
+			return nil, fmt.Errorf("failed to obtain direct dependencies of target %#v: %w", l.String(), err)
 		}
-		var errIter error
-		dependencies[l] = slices.Collect(c.allTargetLabels(ctx, analysisReaders, model_core.Nested(value, value.Message.GetTargetLabels()), &errIter))
-		if errIter != nil {
-			return nil, fmt.Errorf("failed to obtain direct dependencies of target %#v: %w", l.String(), errIter)
+		if !dependencies.IsSet() {
+			return nil, fmt.Errorf("target %#v does not exist", l.String())
 		}
+		allTargetDependencies = append(allTargetDependencies, dependencies)
 	}
 	if missingDependencies {
 		return nil, evaluation.ErrMissingDependency
 	}
-	return dependencies, nil
+
+	results := make(map[label.CanonicalLabel][]label.CanonicalLabel, len(labels))
+	for i, l := range labels {
+		dependencies := allTargetDependencies[i]
+		lists := []protorecord.RepeatedMessage[model_analysis_pb.TargetLabelListView]{dependencies.Message.GetExplicitDependencies()}
+		unresolvedLists := []protorecord.RepeatedString{dependencies.Message.GetUnresolvedExplicitDependencies()}
+		if includeImplicitDeps {
+			lists = append(lists, dependencies.Message.GetImplicitDependencies())
+			unresolvedLists = append(unresolvedLists, dependencies.Message.GetUnresolvedImplicitDependencies())
+		}
+
+		var targetLabels []label.CanonicalLabel
+		for _, unresolvedList := range unresolvedLists {
+			for s := range unresolvedList.Values() {
+				// Such labels refer to a repo that does
+				// not exist, meaning this fails.
+				dependency, err := canonicalizeQueryLabel(s)
+				if err != nil {
+					return nil, fmt.Errorf("failed to obtain direct dependencies of target %#v: %w", l.String(), err)
+				}
+				targetLabels = append(targetLabels, dependency)
+			}
+		}
+		for _, list := range lists {
+			var errIter error
+			targetLabels = slices.AppendSeq(targetLabels, c.allTargetLabels(ctx, analysisReaders, model_core.Nested(dependencies, list), &errIter))
+			if errIter != nil {
+				return nil, fmt.Errorf("failed to obtain direct dependencies of target %#v: %w", l.String(), errIter)
+			}
+		}
+		results[l] = targetLabels
+	}
+	return results, nil
 }
 
 // queryDeps computes the transitive closure of the dependencies of a
@@ -686,13 +719,14 @@ func (c *baseComputer[TReference, TMetadata]) getQueryDirectDependencies(ctx con
 // visitDependencies is not nil, it is called for every target whose
 // dependencies are followed, with the labels of its direct
 // dependencies.
-func (c *baseComputer[TReference, TMetadata]) queryDeps(ctx context.Context, e TargetDirectDependenciesValueGetter[TReference], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, maximumDepth *uint32, includeImplicitDeps bool, visitDependencies func(l label.CanonicalLabel, dependencies []label.CanonicalLabel)) (labelSet, error) {
+func (c *baseComputer[TReference, TMetadata]) queryDeps(ctx context.Context, e queryTargetDependenciesEnvironment[TReference], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, maximumDepth *uint32, includeImplicitDeps bool, visitDependencies func(l label.CanonicalLabel, dependencies []label.CanonicalLabel)) (labelSet, error) {
 	// Perform a breadth-first search, requesting the dependencies
 	// of all targets at the same depth at once.
+	targetDependencies := newQueryTargetDependencies(e, analysisReaders)
 	seen := newLabelSet(labels)
 	frontier := labels
 	for depth := uint32(0); len(frontier) > 0 && (maximumDepth == nil || depth < *maximumDepth); depth++ {
-		dependencies, err := c.getQueryDirectDependencies(ctx, e, analysisReaders, frontier, includeImplicitDeps)
+		dependencies, err := c.getQueryDirectDependencies(ctx, targetDependencies, analysisReaders, frontier, includeImplicitDeps)
 		if err != nil {
 			return nil, err
 		}
