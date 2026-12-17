@@ -698,6 +698,14 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	if err != nil {
 		logger.Fatal(formatted.Textf("Invalid --repo_env: %s", err))
 	}
+	warnAboutSecrets := func(flag string, environment map[string]string) {
+		for _, name := range slices.Sorted(maps.Keys(environment)) {
+			if looksLikeSecret(name) {
+				logger.Warning(formatted.Textf("%s variable %#v looks like it holds credentials, while its value is stored with the build, readable by anyone with the encryption seed. Provide credentials for a host through --credential_host instead", flag, name))
+			}
+		}
+	}
+	warnAboutSecrets("--repo_env", repoEnvironment)
 	actionEncoder, err := binaryEncoderFactory.NewDeterministicBinaryEncoder(
 		actionEncoders,
 		uint32(referenceFormat.GetMaximumObjectSizeBytes()),
@@ -754,6 +762,9 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Invalid repo platforms: %s", err))
+	}
+	for _, repoPlatform := range repoPlatforms {
+		warnAboutSecrets("--repo_platform_env of repo platform "+repoPlatform.name, repoPlatform.environment)
 	}
 	builtRepoPlatforms := make([]protorecord.Built[model_analysis_pb.RepoPlatformView], 0, len(repoPlatforms))
 	for _, repoPlatform := range repoPlatforms {
