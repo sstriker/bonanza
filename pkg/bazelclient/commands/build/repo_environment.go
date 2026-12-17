@@ -30,3 +30,77 @@ func getRepoEnvironment(flags []string, lookupEnv func(string) (string, bool)) (
 	}
 	return environment, nil
 }
+
+// secretNameParts are the parts of names of environment variables that
+// indicate that they hold credentials.
+var secretNameParts = map[string]struct{}{
+	"AUTH":        {},
+	"CREDENTIAL":  {},
+	"CREDENTIALS": {},
+	"KEY":         {},
+	"KEYS":        {},
+	"PASSWD":      {},
+	"PASSWORD":    {},
+	"SECRET":      {},
+	"SECRETS":     {},
+	"TOKEN":       {},
+	"TOKENS":      {},
+}
+
+// secretNameSuffixes are suffixes of parts of names of environment
+// variables that indicate that they hold credentials, such as in
+// ACCESSTOKEN or APIKEY.
+var secretNameSuffixes = []string{"APIKEY", "PASSWORD", "SECRET", "TOKEN"}
+
+// locationNameParts are the last parts of names of environment
+// variables that hold the location of credentials, not the credentials
+// themselves, such as SSH_KEY_PATH.
+var locationNameParts = map[string]struct{}{
+	"DIR":  {},
+	"FILE": {},
+	"PATH": {},
+}
+
+// looksLikeSecret returns true if the name of an environment variable
+// suggests that it holds credentials, such as GITHUB_TOKEN,
+// AWS_SECRET_ACCESS_KEY or githubToken.
+func looksLikeSecret(name string) bool {
+	// Split the name into parts at characters other than letters
+	// and digits, and where a lower case letter is followed by an
+	// upper case letter.
+	var parts []string
+	start := 0
+	for i, r := range name {
+		isAlphanumeric := r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9'
+		if !isAlphanumeric || (r >= 'A' && r <= 'Z' && i > 0 && name[i-1] >= 'a' && name[i-1] <= 'z') {
+			if start < i {
+				parts = append(parts, strings.ToUpper(name[start:i]))
+			}
+			start = i
+			if !isAlphanumeric {
+				start = i + 1
+			}
+		}
+	}
+	if start < len(name) {
+		parts = append(parts, strings.ToUpper(name[start:]))
+	}
+
+	if len(parts) == 0 {
+		return false
+	}
+	if _, ok := locationNameParts[parts[len(parts)-1]]; ok {
+		return false
+	}
+	for _, part := range parts {
+		if _, ok := secretNameParts[part]; ok {
+			return true
+		}
+		for _, suffix := range secretNameSuffixes {
+			if strings.HasSuffix(part, suffix) {
+				return true
+			}
+		}
+	}
+	return false
+}

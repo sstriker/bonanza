@@ -61,3 +61,12 @@ func TestGetRepoEnvironment(t *testing.T) {
 		require.EqualError(t, err, "environment variable name of \"=1\" is empty")
 	})
 }
+
+func TestLooksLikeSecret(t *testing.T) {
+	for _, name := range []string{"GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "npm_auth_token", "DB_PASSWD", "githubToken", "APIKEY", "GITHUB_ACCESSTOKEN", "ClientSecret"} {
+		require.True(t, looksLikeSecret(name), name)
+	}
+	for _, name := range []string{"PATH", "HOME", "TOKENIZER_PATH", "KEYBOARD", "MONKEY", "CC", "SSH_KEY_PATH", "NETRC_FILE", "", "_"} {
+		require.False(t, looksLikeSecret(name), name)
+	}
+}
