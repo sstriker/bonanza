@@ -11,7 +11,7 @@ import (
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 )
 
-func (*baseComputer[TReference, TMetadata]) ComputeCredentialHostAccessValue(ctx context.Context, key model_analysis_pb.CredentialHostAccess_KeyView, e CredentialHostAccessEnvironment[TReference, TMetadata]) (PatchedCredentialHostAccessValue[TMetadata], error) {
+func (c *baseComputer[TReference, TMetadata]) ComputeCredentialHostAccessValue(ctx context.Context, key model_analysis_pb.CredentialHostAccess_KeyView, e CredentialHostAccessEnvironment[TReference, TMetadata]) (PatchedCredentialHostAccessValue[TMetadata], error) {
 	credentialAuthorization := e.GetCredentialAuthorizationValue(&model_analysis_pb.CredentialAuthorization_KeyBuilder{})
 	if !credentialAuthorization.IsSet() {
 		return PatchedCredentialHostAccessValue[TMetadata]{}, evaluation.ErrMissingDependency
@@ -27,6 +27,11 @@ func (*baseComputer[TReference, TMetadata]) ComputeCredentialHostAccessValue(ctx
 		return PatchedCredentialHostAccessValue[TMetadata]{}, err
 	}
 	authorized := credentials.AuthorizationListsHost(message, host)
+	if authorized {
+		if err := c.buildAuthorization.Err(); err != nil {
+			return PatchedCredentialHostAccessValue[TMetadata]{}, err
+		}
+	}
 	return model_core.NewSimplePatchedMessage[TMetadata](
 		(&model_analysis_pb.CredentialHostAccess_ValueBuilder{}).SetAuthorized(authorized),
 	), nil

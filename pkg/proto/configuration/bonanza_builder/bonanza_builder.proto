@@ -154,4 +154,15 @@ message ApplicationConfiguration {
   // Without them, no build is considered to have credentials for any
   // host.
   repeated bytes credential_authorization_pkix_public_keys = 25;
+
+  // gRPC client for the credential service. Statements of which hosts
+  // a build may obtain credentials for are short-lived. Once a build
+  // uses credentials, the builder renews its statement using this
+  // client, identifying itself as a builder. Required if
+  // credential_authorization_pkix_public_keys is set, and vice versa.
+  //
+  // The credential service should not permit the builder to receive
+  // credentials itself.
+  buildbarn.configuration.grpc.ClientConfiguration
+      credential_service_grpc_client = 26;
 }

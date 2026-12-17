@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"bonanza.build/pkg/credentials"
 	"bonanza.build/pkg/encoding/protorecord"
@@ -22,6 +21,7 @@ import (
 	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_parser "bonanza.build/pkg/model/parser"
 	model_starlark "bonanza.build/pkg/model/starlark"
+	credentials_pb "bonanza.build/pkg/proto/credentials"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/remoteexecution"
@@ -32,7 +32,7 @@ import (
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/pool"
-	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/buildbarn/bb-storage/pkg/clock"
 
 	"golang.org/x/sync/semaphore"
 
@@ -49,6 +49,8 @@ type baseComputerFactory[TReference object.BasicReference, TMetadata model_core.
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory
 
 	credentialAuthorizationPublicKeys []ed25519.PublicKey
+	credentialsClient                 credentials_pb.CredentialsClient
+	clock                             clock.Clock
 }
 
 // NewBaseComputerFactory creates a factory that can be provided
@@ -62,6 +64,8 @@ func NewBaseComputerFactory[TReference object.BasicReference, TMetadata model_co
 	objectStoreSemaphore *semaphore.Weighted,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
 	credentialAuthorizationPublicKeys []ed25519.PublicKey,
+	credentialsClient credentials_pb.CredentialsClient,
+	clock clock.Clock,
 ) evaluation.ComputerFactory[TReference, TMetadata] {
 	return &baseComputerFactory[TReference, TMetadata]{
 		filePool:             filePool,
@@ -72,32 +76,35 @@ func NewBaseComputerFactory[TReference object.BasicReference, TMetadata model_co
 		binaryEncoderFactory: binaryEncoderFactory,
 
 		credentialAuthorizationPublicKeys: credentialAuthorizationPublicKeys,
+		credentialsClient:                 credentialsClient,
+		clock:                             clock,
 	}
 }
 
-func (cf *baseComputerFactory[TReference, TMetadata]) NewComputer(ctx context.Context, namespace object.Namespace, parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[TReference], objectExporter model_core.ObjectExporter[TReference, object.LocalReference], chunkingParameters chunking.Parameters, credentialGrant []byte, overrides map[object.LocalReference]model_core.TopLevelMessage[[]byte, TReference]) (evaluation.Computer[TReference, TMetadata], error) {
+func (cf *baseComputerFactory[TReference, TMetadata]) NewComputer(ctx context.Context, namespace object.Namespace, parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[TReference], objectExporter model_core.ObjectExporter[TReference, object.LocalReference], chunkingParameters chunking.Parameters, credentialGrant []byte, overrides map[object.LocalReference]model_core.TopLevelMessage[[]byte, TReference]) (evaluation.Computer[TReference, TMetadata], evaluation.BackgroundTask, error) {
 	// Values that depend on the statement of which hosts the build
 	// may obtain credentials for are reused based on its bytes
 	// alone. Validate it before the build starts, and pair it with
-	// the grant.
+	// the grant. Builds that carry a grant renew the statement in
+	// the background.
 	authorization, signature, err := getCredentialAuthorizationOverride(namespace.ReferenceFormat, overrides)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var buildAuthorization *credentials.BuildAuthorization
+	var backgroundTask evaluation.BackgroundTask
 	if len(credentialGrant) > 0 || len(authorization) > 0 || len(signature) > 0 {
 		if len(credentialGrant) == 0 {
-			return nil, status.Error(codes.InvalidArgument, "Build carries a credential authorization, but no grant")
+			return nil, nil, status.Error(codes.InvalidArgument, "Build carries a credential authorization, but no grant")
 		}
-		message, err := credentials.VerifyBuildAuthorization(authorization, signature, credentialGrant, cf.credentialAuthorizationPublicKeys)
-		if err == nil {
-			err = credentials.VerifyAuthorizationExpiration(message, time.Now())
+		if cf.credentialsClient == nil {
+			return nil, nil, status.Error(codes.FailedPrecondition, "Build carries a credential grant, while this builder is not configured to use a credential service")
 		}
+		buildAuthorization, err = credentials.NewBuildAuthorization(ctx, cf.credentialsClient, credentialGrant, cf.credentialAuthorizationPublicKeys, cf.clock, authorization, signature)
 		if err != nil {
-			return nil, util.StatusWrapWithCode(err, codes.InvalidArgument, "Invalid credential authorization")
+			return nil, nil, err
 		}
-		if len(message.GetHosts()) == 0 {
-			return nil, status.Error(codes.InvalidArgument, "Credential authorization lists no hosts, meaning that the build should not carry a grant")
-		}
+		backgroundTask = buildAuthorization.Run
 	}
 	return NewTypedComputer(
 		NewBaseComputer[TReference, TMetadata](
@@ -117,8 +124,9 @@ func (cf *baseComputerFactory[TReference, TMetadata]) NewComputer(ctx context.Co
 			cf.objectStoreSemaphore,
 			cf.binaryEncoderFactory,
 			credentialGrant,
+			buildAuthorization,
 		),
-	), nil
+	), backgroundTask, nil
 }
 
 type baseComputer[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
@@ -137,6 +145,11 @@ type baseComputer[TReference object.BasicReference, TMetadata model_core.Referen
 	// that the fetcher can obtain credentials for the hosts it
 	// accesses. It is not part of any key or value.
 	credentialGrant []byte
+
+	// Statement of which hosts the build may obtain credentials
+	// for, which is renewed while the build runs. Only set if the
+	// build carries a grant.
+	buildAuthorization *credentials.BuildAuthorization
 }
 
 // NewBaseComputer constructs a computer that is capable of performing
@@ -152,6 +165,7 @@ func NewBaseComputer[TReference object.BasicReference, TMetadata model_core.Refe
 	objectStoreSemaphore *semaphore.Weighted,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
 	credentialGrant []byte,
+	buildAuthorization *credentials.BuildAuthorization,
 ) Computer[TReference, TMetadata] {
 	return &baseComputer[TReference, TMetadata]{
 		parsedObjectPoolIngester: parsedObjectPoolIngester,
@@ -165,6 +179,7 @@ func NewBaseComputer[TReference object.BasicReference, TMetadata model_core.Refe
 		objectStoreSemaphore:     objectStoreSemaphore,
 		binaryEncoderFactory:     binaryEncoderFactory,
 		credentialGrant:          credentialGrant,
+		buildAuthorization:       buildAuthorization,
 	}
 }
 

@@ -68,6 +68,7 @@ func TestServer(t *testing.T) {
 	server := credentials.NewServer(
 		clock,
 		time.Hour,
+		5*time.Minute,
 		[]credentials.HostPolicy{
 			{
 				Hosts:            []string{"github.com", "*.internal.example.com"},
@@ -80,6 +81,7 @@ func TestServer(t *testing.T) {
 			"unlisted.example.org":           {"Authorization": {"Bearer unlisted-token"}},
 		},
 		signingKey,
+		newMetadataAuthorizer("builder"),
 	)
 	developerCtx := contextWithRole(t, "developer")
 	fetcherCtx := contextWithRole(t, "fetcher")
@@ -107,15 +109,23 @@ func TestServer(t *testing.T) {
 	createGrant := func(t *testing.T, ctx context.Context, lifetime time.Duration) []byte {
 		return createGrantResponse(t, ctx, lifetime).GetGrant()
 	}
+	// requireSignedAuthorization requires that a statement is
+	// signed, lists the provided hosts and expires at the provided
+	// time.
+	requireSignedAuthorization := func(t *testing.T, authorizationData, signature []byte, hosts []string, expirationTime time.Time) {
+		t.Helper()
+		require.True(t, ed25519.Verify(signingKey.Public().(ed25519.PublicKey), authorizationData, signature))
+		var authorization credentials_pb.Authorization
+		require.NoError(t, proto.Unmarshal(authorizationData, &authorization))
+		require.Equal(t, hosts, authorization.GetHosts())
+		require.True(t, expirationTime.Equal(authorization.GetExpirationTime().AsTime()))
+	}
 	// requireAuthorization requires that a grant comes with a
-	// signed statement listing the provided hosts.
+	// signed statement listing the provided hosts, which expires
+	// after the authorization lifetime.
 	requireAuthorization := func(t *testing.T, response *credentials_pb.CreateGrantResponse, hosts []string) {
 		t.Helper()
-		require.True(t, ed25519.Verify(signingKey.Public().(ed25519.PublicKey), response.GetAuthorization(), response.GetAuthorizationSignature()))
-		var authorization credentials_pb.Authorization
-		require.NoError(t, proto.Unmarshal(response.GetAuthorization(), &authorization))
-		require.Equal(t, hosts, authorization.GetHosts())
-		require.True(t, response.GetExpirationTime().AsTime().Equal(authorization.GetExpirationTime().AsTime()))
+		requireSignedAuthorization(t, response.GetAuthorization(), response.GetAuthorizationSignature(), hosts, time.Unix(1000, 0).Add(5*time.Minute))
 	}
 	getCredentials := func(ctx context.Context, grant []byte, uri string) (*credentials_pb.GetCredentialsResponse, error) {
 		clock.EXPECT().Now().Return(time.Unix(1100, 0))
@@ -238,6 +248,46 @@ func TestServer(t *testing.T) {
 		credentials, err := getCredentials(fetcherCtx, response.GetGrant(), "https://GITHUB.COM/acme/app.tar.gz")
 		require.NoError(t, err)
 		require.Equal(t, http.Header{"Authorization": {"Basic client-token"}}, headerValues(credentials))
+	})
+
+	t.Run("RenewAuthorization", func(t *testing.T) {
+		renew := func(ctx context.Context, grant []byte) (*credentials_pb.RenewAuthorizationResponse, error) {
+			clock.EXPECT().Now().Return(time.Unix(1200, 0)).Times(2)
+			return server.RenewAuthorization(ctx, credentials_pb.RenewAuthorizationRequest_builder{
+				Grant: grant,
+			}.Build())
+		}
+
+		// Builders obtain a new statement, which expires after
+		// the authorization lifetime.
+		response, err := renew(contextWithRole(t, "builder"), grant)
+		require.NoError(t, err)
+		requireSignedAuthorization(t, response.GetAuthorization(), response.GetAuthorizationSignature(), []string{
+			"artifacts.internal.example.com",
+			"github.com",
+		}, time.Unix(1200, 0).Add(5*time.Minute))
+
+		// Statements never outlive the grant.
+		shortGrant := createGrant(t, developerCtx, 4*time.Minute)
+		response, err = renew(contextWithRole(t, "builder"), shortGrant)
+		require.NoError(t, err)
+		requireSignedAuthorization(t, response.GetAuthorization(), response.GetAuthorizationSignature(), []string{
+			"artifacts.internal.example.com",
+			"github.com",
+		}, time.Unix(1000, 0).Add(4*time.Minute))
+
+		// Only builders may renew statements.
+		_, err = server.RenewAuthorization(fetcherCtx, credentials_pb.RenewAuthorizationRequest_builder{
+			Grant: grant,
+		}.Build())
+		require.Equal(t, codes.PermissionDenied, status.Code(err))
+		require.Contains(t, err.Error(), "Caller is not permitted to renew credential authorizations")
+
+		// Grants that are unknown can't be renewed.
+		_, err = server.RenewAuthorization(contextWithRole(t, "builder"), credentials_pb.RenewAuthorizationRequest_builder{
+			Grant: []byte("unknown"),
+		}.Build())
+		require.Equal(t, status.Error(codes.NotFound, "Grant is unknown or has expired"), err)
 	})
 
 	t.Run("InvalidHostName", func(t *testing.T) {

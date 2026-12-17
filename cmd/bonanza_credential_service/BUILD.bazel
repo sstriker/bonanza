@@ -10,6 +10,7 @@ go_library(
         "//pkg/crypto",
         "//pkg/proto/configuration/bonanza_credential_service",
         "//pkg/proto/credentials",
+        "@com_github_buildbarn_bb_storage//pkg/auth",
         "@com_github_buildbarn_bb_storage//pkg/auth/configuration",
         "@com_github_buildbarn_bb_storage//pkg/clock",
         "@com_github_buildbarn_bb_storage//pkg/global",
