@@ -116,7 +116,15 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 	// subsequent builds run the action again. This is in line with
 	// the remote execution API, which says that results having a
 	// status other than OK must not be cached.
-	if status.ErrorProto(result.Message.GetStatus().ToProto()) != nil {
+	//
+	// Results of commands that ran to completion with a non-zero
+	// exit code are only written to the evaluation cache if the
+	// requester reads the exit code as data. Otherwise the result is
+	// a failure (e.g., a compilation error or a failed test), which
+	// subsequent builds need to retry. A cache hit of this key or of
+	// any key depending on it would prevent that.
+	if status.ErrorProto(result.Message.GetStatus().ToProto()) != nil ||
+		(result.Message.GetExitCode() != 0 && key.Message.GetFailureDeclaration() != model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA) {
 		e.TaintValue()
 	}
 
@@ -129,6 +137,10 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 		).Build())
 	}), nil
 }
+
+// RawActionResultEnvironmentForTesting is used to generate mocks for
+// unit testing ComputeRawActionResultValue().
+type RawActionResultEnvironmentForTesting RawActionResultEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
 
 // convertDictToEnvironmentVariableList converts a map of environment
 // variables to a B-tree that can be embedded into a Command.

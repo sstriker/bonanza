@@ -205,8 +205,8 @@ const (
 
 	// standInExitCodeIsData stands in for requesters to which the
 	// exit code is data, such as repository_ctx.execute() and
-	// probes of repositories. It requests ActionResult, and its
-	// value is the exit code.
+	// probes of repositories. It requests ActionResult with failure
+	// declaration EXIT_CODE_IS_DATA, and its value is the exit code.
 	standInExitCodeIsData = 1 * standInKind
 	// standInMustSucceed stands in for requesters that need the
 	// action to succeed, such as build actions. It requests
@@ -599,50 +599,73 @@ func TestFailureCachingAcrossBuilds(t *testing.T) {
 	})
 
 	t.Run("FailedActionThatMustSucceed", func(t *testing.T) {
-		// A build action that fails is not run again by the
-		// next build. SuccessfulActionResult fails, and errors
-		// are not written to the cache. RawActionResult, which
-		// holds the non-zero exit code as a value, is written,
-		// and the next build obtains it from the cache.
+		// A build action that fails is a failure of the build,
+		// which may need to be retried. SuccessfulActionResult
+		// requests the result with failure declaration
+		// FAILURE_IS_ERROR, meaning RawActionResult taints it.
+		// Neither it nor anything that depends on it is written
+		// to the cache, so that the next build runs the action
+		// again.
 		h := newFailureCachingTestHarness(t, 1)
 		h.worker.setOutcome(h.actions[0], completed(1))
 		for i := 0; i < 2; i++ {
 			r := h.build(standInMustSucceed)
 			require.ErrorContains(t, r.err, "action completed with non-zero exit code 1")
-			require.Equal(t, 1, h.worker.getExecutions(h.actions[0]))
+			require.Equal(t, i+1, h.worker.getExecutions(h.actions[0]))
+			require.Zero(t, r.updatedTagsCount)
+		}
+
+		// Once the action succeeds, its result is written to
+		// the cache, and subsequent builds don't run it again.
+		h.worker.setOutcome(h.actions[0], completed(0))
+		for i := 0; i < 2; i++ {
+			r := h.build(standInMustSucceed)
+			require.NoError(t, r.err)
+			require.Equal(t, 3, h.worker.getExecutions(h.actions[0]))
 		}
 	})
 
 	t.Run("FailedTest", func(t *testing.T) {
-		// A test that failed is not run again by the next
-		// build. RawActionResult, which holds the non-zero exit
-		// code as a value, is written, and the next build
-		// obtains it from the cache.
+		// A test that failed is reported, but neither it nor
+		// anything that depends on it is written to the cache,
+		// so that the next build runs it again.
 		h := newFailureCachingTestHarness(t, 1)
 		h.worker.setOutcome(h.actions[0], completed(1))
 		for i := 0; i < 2; i++ {
 			r := h.build(standInTest)
 			require.NoError(t, r.err)
 			require.Equal(t, map[uint32]uint32{standInTest: 1}, r.values)
-			require.Equal(t, 1, h.worker.getExecutions(h.actions[0]))
+			require.Equal(t, i+1, h.worker.getExecutions(h.actions[0]))
+			require.NotZero(t, r.evaluations[standInTest])
+			require.Zero(t, r.updatedTagsCount)
+		}
+
+		// Once the test passes, its result is written to the
+		// cache, and subsequent builds don't run it again.
+		h.worker.setOutcome(h.actions[0], completed(0))
+		for i := 0; i < 2; i++ {
+			r := h.build(standInTest)
+			require.NoError(t, r.err)
+			require.Equal(t, map[uint32]uint32{standInTest: 0}, r.values)
+			require.Equal(t, 3, h.worker.getExecutions(h.actions[0]))
 		}
 	})
 
 	t.Run("SameCommandRequestedBothWays", func(t *testing.T) {
 		// Requesters of the same action that make different
-		// failure declarations share the result of the action,
-		// meaning it is only run once.
+		// failure declarations request different keys. Each of
+		// them runs the action, even if it succeeds.
 		h := newFailureCachingTestHarness(t, 1)
 		h.worker.setOutcome(h.actions[0], completed(0))
 		for i := 0; i < 2; i++ {
 			r := h.build(standInExitCodeIsData, standInMustSucceed)
 			require.NoError(t, r.err)
 			require.Equal(t, map[uint32]uint32{standInExitCodeIsData: 0, standInMustSucceed: 0}, r.values)
-			require.Equal(t, 1, h.worker.getExecutions(h.actions[0]))
+			require.Equal(t, 2, h.worker.getExecutions(h.actions[0]))
 		}
 
-		// If the action fails, subsequent builds obtain the
-		// failure from the cache for both requesters.
+		// If the action fails, subsequent builds only run it
+		// again for the requester that needs it to succeed.
 		h = newFailureCachingTestHarness(t, 1)
 		h.worker.setOutcome(h.actions[0], completed(1))
 		r := h.build(standInExitCodeIsData)
@@ -652,7 +675,7 @@ func TestFailureCachingAcrossBuilds(t *testing.T) {
 		for i := 0; i < 2; i++ {
 			r := h.build(standInExitCodeIsData, standInMustSucceed)
 			require.ErrorContains(t, r.err, "action completed with non-zero exit code 1")
-			require.Equal(t, 1, h.worker.getExecutions(h.actions[0]))
+			require.Equal(t, 2+i, h.worker.getExecutions(h.actions[0]))
 		}
 	})
 
