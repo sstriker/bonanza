@@ -855,6 +855,66 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 			Build(),
 	)
 
+	// Only provide hosts for which commands of module extensions
+	// and repository rules may obtain credentials if the build has
+	// a grant, so that the build specification of builds that can't
+	// use credentials remains unchanged. Validate the flags before
+	// creating the grant.
+	var setCredentialHosts []func()
+	if len(commonFlags.RepoCredentialHosts) > 0 && commonFlags.CredentialService == "" {
+		logger.Fatal(formatted.Text("--repo_credential_hosts requires --credential_service to be set"))
+	}
+	if len(commonFlags.RepoCredentialHosts) > 0 {
+		repoCredentialHosts, err := getRepoCredentialHosts(commonFlags.RepoCredentialHosts)
+		if err != nil {
+			logger.Fatal(formatted.Textf("Invalid repo credential hosts: %s", err))
+		}
+		repoCredentialHostsEntries := make([]protorecord.Built[model_analysis_pb.BuildSpecification_Value_RepoCredentialHosts_EntryView], 0, len(repoCredentialHosts.entries))
+		for _, entry := range repoCredentialHosts.entries {
+			repoCredentialHostsEntries = append(
+				repoCredentialHostsEntries,
+				(&model_analysis_pb.BuildSpecification_Value_RepoCredentialHosts_EntryBuilder{}).
+					SetRule(entry.rule).
+					SetHosts(protorecord.BuildRepeatedString(entry.hosts...)).
+					Build(),
+			)
+		}
+		setCredentialHosts = append(setCredentialHosts, func() {
+			buildSpecification.SetRepoCredentialHosts(
+				(&model_analysis_pb.BuildSpecification_Value_RepoCredentialHostsBuilder{}).
+					SetDefaultHosts(protorecord.BuildRepeatedString(repoCredentialHosts.defaultHosts...)).
+					SetEntries(protorecord.BuildRepeatedMessage(repoCredentialHostsEntries...)).
+					Build(),
+			)
+		})
+	}
+
+	// Obtain a grant for the build. The credential service's
+	// statement of which hosts the build may obtain credentials for
+	// is provided as an override of CredentialAuthorization.
+	//
+	// The override is provided by every build, and is empty if the
+	// build has no grant. All builds thus override the same keys,
+	// which are part of every cache tag, so that builds with and
+	// without a grant share all values that don't depend on the
+	// access to a host.
+	buildExecutionTimeout := 24 * time.Hour
+	credentialGrant := createCredentialGrant(context.Background(), logger, commonFlags, credentialHelpers, buildExecutionTimeout)
+	if grant := credentialGrant.GetGrant(); len(grant) > 0 {
+		defer revokeCredentialGrantOnInterrupt(logger, commonFlags, credentialHelpers, grant)()
+		logger = grantRevokingLogger{
+			Logger: logger,
+			revoke: func() {
+				if err := revokeCredentialGrant(context.Background(), commonFlags, credentialHelpers, grant); err != nil {
+					logger.Error(formatted.Textf("Failed to revoke the credential grant of the build: %s", err))
+				}
+			},
+		}
+		for _, set := range setCredentialHosts {
+			set()
+		}
+	}
+
 	modules := make([]protorecord.Built[model_analysis_pb.BuildSpecification_Value_ModuleView], 0, len(moduleNames))
 	for i, moduleName := range moduleNames {
 		createdRootDirectory := createdModuleRootDirectories[i]
@@ -965,29 +1025,6 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 			}
 		}
 	*/
-
-	// Obtain a grant for the build. The credential service's
-	// statement of which hosts the build may obtain credentials for
-	// is provided as an override of CredentialAuthorization.
-	//
-	// The override is provided by every build, and is empty if the
-	// build has no grant. All builds thus override the same keys,
-	// which are part of every cache tag, so that builds with and
-	// without a grant share all values that don't depend on the
-	// access to a host.
-	buildExecutionTimeout := 24 * time.Hour
-	credentialGrant := createCredentialGrant(context.Background(), logger, commonFlags, credentialHelpers, buildExecutionTimeout)
-	if grant := credentialGrant.GetGrant(); len(grant) > 0 {
-		defer revokeCredentialGrantOnInterrupt(logger, commonFlags, credentialHelpers, grant)()
-		logger = grantRevokingLogger{
-			Logger: logger,
-			revoke: func() {
-				if err := revokeCredentialGrant(context.Background(), commonFlags, credentialHelpers, grant); err != nil {
-					logger.Error(formatted.Textf("Failed to revoke the credential grant of the build: %s", err))
-				}
-			},
-		}
-	}
 
 	overrides, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) (protorecord.PayloadBuilder, error) {
 		newOverride := func(keyType protorecord.Built[messagetype_pb.TypeView], key protorecord.PayloadBuilder, value model_core.PatchedMessage[*model_core_pb.OpaqueBuilder, dag.ObjectContentsWalker]) (*model_evaluation_pb.EvaluationsBuilder, []byte, error) {

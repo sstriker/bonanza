@@ -42,6 +42,19 @@ message ExecuteRequest {
   // The timeout that the worker needs to enforce when executing the
   // action.
   google.protobuf.Duration execution_timeout = 3;
+
+  // Names of hosts for which the command may obtain credentials
+  // through the worker, in lower case, sorted and unique. Results of
+  // commands that list hosts depend on whether the build may obtain
+  // credentials for each of them, even if the command never requests
+  // any. The worker is only sent the hosts that the build may obtain
+  // credentials for, and the grant of the build if there is at least
+  // one such host.
+  //
+  // Only set if hosts are listed for the command, which clients only
+  // do for builds that carry a grant, so that the commands of other
+  // builds keep their keys.
+  repeated string credential_hosts = 4;
 }
 
 message AnalysisEncoders {
@@ -206,6 +219,32 @@ message BuildSpecification {
   }
 
   message Value {
+    // Hosts for which the commands of module extensions and
+    // repository rules may obtain credentials, as provided through
+    // --repo_credential_hosts.
+    message RepoCredentialHosts {
+      message Entry {
+        // The module extension or repository rule that the entry
+        // applies to, in the same form as RepoStrategy.Entry.rule.
+        string rule = 1;
+
+        // Names of hosts, in lower case, sorted and unique. If empty,
+        // commands of the module extension or repository rule may not
+        // obtain credentials for any host.
+        repeated string hosts = 2;
+      }
+
+      // Names of hosts for which the commands of module extensions
+      // and repository rules for which no entry is present may obtain
+      // credentials, in lower case, sorted and unique.
+      repeated string default_hosts = 1;
+
+      // Entries for individual module extensions and repository
+      // rules. Entries MUST be sorted by rule, and rules MUST be
+      // unique.
+      repeated Entry entries = 2;
+    }
+
     // Assignment of module extensions and repository rules to the
     // repo platforms on which they are evaluated, as provided through
     // --repo_strategy.
@@ -338,6 +377,11 @@ message BuildSpecification {
     // The repo platforms on which module extensions and repository
     // rules are evaluated.
     RepoStrategy repo_strategy = 21;
+
+    // Hosts for which the commands of module extensions and
+    // repository rules may obtain credentials. Clients only set this
+    // for builds that carry a credential grant.
+    RepoCredentialHosts repo_credential_hosts = 22;
 
     // Environment variables of module extensions and repository rules,
     // and of the commands they run, as provided through --repo_env.
@@ -2768,6 +2812,28 @@ message RepoMapping {
   // message in which this message is embedded. As canonical repo names
   // are never empty, this is unambiguous.
   string to_canonical_repo = 2;
+}
+
+message RepoCredentialHosts {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining hosts for which commands of {identifier} may obtain credentials"
+    };
+    // Canonical Starlark identifier of the global holding the
+    // definition of the module extension or repository rule.
+    string identifier = 1;
+  }
+
+  message Value {
+    // Names of hosts for which the commands that the module extension
+    // or repository rule runs may obtain credentials, in lower case,
+    // sorted and unique.
+    //
+    // This is provided on a per-rule basis, so that changing the
+    // hosts of one module extension or repository rule doesn't affect
+    // the others.
+    repeated string hosts = 1;
+  }
 }
 
 message RepoDefaultAttrs {

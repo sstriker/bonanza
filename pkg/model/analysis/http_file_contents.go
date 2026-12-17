@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"iter"
 	"net/url"
 	"strings"
 
@@ -42,26 +43,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 	// credentials is then only reused by builds that may use them
 	// as well, and so are any results derived from it. Builds that
 	// may not use them fetch the file again, without credentials.
-	gotCredentialHostAccess := true
-	var authorizedHosts []string
-	checkedHosts := map[string]struct{}{}
-	for rawURL := range target.GetUrls().Values() {
-		parsedURL, err := url.Parse(rawURL)
-		if err != nil {
-			continue
-		}
-		host := strings.ToLower(parsedURL.Hostname())
-		if _, ok := checkedHosts[host]; ok || host == "" {
-			continue
-		}
-		checkedHosts[host] = struct{}{}
-		credentialHostAccess := e.GetCredentialHostAccessValue((&model_analysis_pb.CredentialHostAccess_KeyBuilder{}).SetHost(host))
-		if !credentialHostAccess.IsSet() {
-			gotCredentialHostAccess = false
-		} else if credentialHostAccess.Message.GetAuthorized() {
-			authorizedHosts = append(authorizedHosts, host)
-		}
-	}
+	credentialGrant, authorizedHosts, gotCredentialHostAccess := c.getCredentialHostAccess(e, getURLHosts(target.GetUrls().Values()))
 
 	actionEncodersValue := e.GetActionEncodersValue(&model_analysis_pb.ActionEncoders_KeyBuilder{})
 	actionEncoders, gotActionEncoders := e.GetActionEncodersObject(&model_analysis_pb.ActionEncoders_KeyBuilder{})
@@ -80,13 +62,6 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 	fetchPlatformECDHPublicKey, err := crypto.ParsePKIXECDHPublicKey(registeredFetchPlatformValue.Message.GetFetchPlatformPkixPublicKey())
 	if err != nil {
 		return PatchedHTTPFileContentsValue[TMetadata]{}, fmt.Errorf("invalid fetch platform PKIX public key: %w", err)
-	}
-
-	// Only send the grant of the build to the fetcher if it may
-	// use credentials for any of the hosts.
-	var credentialGrant []byte
-	if len(authorizedHosts) > 0 {
-		credentialGrant = c.credentialGrant
 	}
 
 	referenceFormat := c.referenceFormat
@@ -188,5 +163,28 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 		return PatchedHTTPFileContentsValue[TMetadata]{}, fmt.Errorf("failed to fetch file: %w", err)
 	default:
 		return PatchedHTTPFileContentsValue[TMetadata]{}, errors.New("unknown fetch result type")
+	}
+}
+
+// getURLHosts yields the hosts of a list of URLs in lower case, each
+// of them once. URLs that cannot be parsed or have no host are
+// skipped.
+func getURLHosts(urls iter.Seq[string]) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		seenHosts := map[string]struct{}{}
+		for rawURL := range urls {
+			parsedURL, err := url.Parse(rawURL)
+			if err != nil {
+				continue
+			}
+			host := strings.ToLower(parsedURL.Hostname())
+			if _, ok := seenHosts[host]; ok || host == "" {
+				continue
+			}
+			seenHosts[host] = struct{}{}
+			if !yield(host) {
+				return
+			}
+		}
 	}
 }
