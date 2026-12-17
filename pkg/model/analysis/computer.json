@@ -668,7 +668,8 @@
          ],
          "hasProgress": true,
          "isLookup": false,
-         "keyContainsMessages": true
+         "keyContainsMessages": true,
+         "taintsValue": true
       },
       "RegisteredExecutionPlatforms": {
          "dependsOn": [
