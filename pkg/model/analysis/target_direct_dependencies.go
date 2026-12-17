@@ -7,10 +7,7 @@ import (
 
 	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
-	"bonanza.build/pkg/model/core/btree"
-	"bonanza.build/pkg/model/evaluation"
 	model_starlark "bonanza.build/pkg/model/starlark"
-	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/storage/object"
 )
@@ -30,8 +27,6 @@ type targetDirectDependencyVisitor func(dependency label.ResolvedLabel, isExplic
 // which a target depends directly, without applying any configuration.
 // For rule targets with attributes using select(), the dependencies of
 // all branches are visited, including the labels of the conditions.
-// Dependencies that are not declared explicitly are only visited if
-// includeImplicitDeps is set.
 func visitTargetDirectDependencies[TReference object.BasicReference](
 	ctx context.Context,
 	e CompiledBzlFileGlobalValueGetter[TReference],
@@ -39,7 +34,6 @@ func visitTargetDirectDependencies[TReference object.BasicReference](
 	valueReaders *model_starlark.ValueReaders[TReference],
 	targetLabel label.CanonicalLabel,
 	definition model_core.Message[model_starlark_pb.Target_DefinitionView, TReference],
-	includeImplicitDeps bool,
 	visitDependency targetDirectDependencyVisitor,
 ) error {
 	visitDependencyString := func(s string) error {
@@ -103,7 +97,7 @@ func visitTargetDirectDependencies[TReference object.BasicReference](
 		}
 		for i := range t.attrs {
 			attr := &t.attrs[i]
-			if attr.isOutput || (!attr.isExplicit && !includeImplicitDeps) {
+			if attr.isOutput {
 				continue
 			}
 			if err := visitAttr(attr, attr.name, attr.isExplicit); err != nil {
@@ -129,55 +123,3 @@ func visitTargetDirectDependencies[TReference object.BasicReference](
 		return errors.New("unknown target kind")
 	}
 }
-
-func (c *baseComputer[TReference, TMetadata]) ComputeTargetDirectDependenciesValue(ctx context.Context, key model_analysis_pb.TargetDirectDependencies_KeyView, e TargetDirectDependenciesEnvironment[TReference, TMetadata]) (PatchedTargetDirectDependenciesValue[TMetadata], error) {
-	analysisEncoders, gotAnalysisEncoders := getAnalysisEncoders(e)
-	valueReaders, gotValueReaders := getStarlarkValueReaders(e)
-
-	targetLabel, err := label.NewCanonicalLabel(key.GetLabel())
-	if err != nil {
-		return PatchedTargetDirectDependenciesValue[TMetadata]{}, fmt.Errorf("invalid target label: %w", err)
-	}
-	target := e.GetTargetValue((&model_analysis_pb.Target_KeyBuilder{}).
-		SetLabel(key.GetLabel()))
-	if !target.IsSet() || !gotValueReaders || !gotAnalysisEncoders {
-		return PatchedTargetDirectDependenciesValue[TMetadata]{}, evaluation.ErrMissingDependency
-	}
-	definition := target.Message.GetDefinition()
-	if !definition.IsSet() {
-		return PatchedTargetDirectDependenciesValue[TMetadata]{}, errors.New("target does not exist")
-	}
-
-	dependencies := labelSet{}
-	if err := visitTargetDirectDependencies(
-		ctx,
-		e,
-		&analysisEncoders.Readers,
-		valueReaders,
-		targetLabel,
-		model_core.Nested(target, definition),
-		key.GetIncludeImplicitDeps(),
-		func(dependency label.ResolvedLabel, isExplicit bool) error {
-			canonicalLabel, err := canonicalizeResolvedQueryLabel(dependency)
-			if err != nil {
-				return err
-			}
-			dependencies[canonicalLabel] = struct{}{}
-			return nil
-		},
-	); err != nil {
-		return PatchedTargetDirectDependenciesValue[TMetadata]{}, err
-	}
-
-	targetLabels, err := c.buildTargetLabels(ctx, analysisEncoders, e, dependencies)
-	if err != nil {
-		return PatchedTargetDirectDependenciesValue[TMetadata]{}, err
-	}
-	value := &model_analysis_pb.TargetDirectDependencies_ValueBuilder{}
-	value.SetTargetLabels(btree.BuildAll(targetLabels.Message))
-	return model_core.NewPatchedMessage(value, targetLabels.Patcher), nil
-}
-
-// TargetDirectDependenciesEnvironmentForTesting is used to generate
-// mocks for testing ComputeTargetDirectDependenciesValue().
-type TargetDirectDependenciesEnvironmentForTesting TargetDirectDependenciesEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

@@ -84,7 +84,7 @@ func newTargetLabelLeafViews[TReference any](labels []label.CanonicalLabel) mode
 
 // newTargetLabelTreeBuilder creates a B-tree builder for storing lists
 // of labels, as used by the values of QueryExpansion and
-// TargetDirectDependencies.
+// PackageDependencies.
 func (c *baseComputer[TReference, TMetadata]) newTargetLabelTreeBuilder(ctx context.Context, analysisEncoders *Encoders[TReference], capturer model_core.CreatedObjectCapturer[TMetadata]) btree.Builder[wellknown.StringValueView, model_analysis_pb.TargetLabelListSummaryView, targetLabelListSummary, TMetadata] {
 	return btree.NewBuilder(
 		ctx,
