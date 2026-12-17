@@ -45,13 +45,20 @@ import (
 
 // ComputerFactory is called into by the executor to obtain an instance
 // of Computer whenever an evaluation request is received.
+//
+// The values of the keys that the client overrides are provided by
+// key reference, so that the factory can validate those that the build
+// relies on before any of them are used. Values that depend on
+// overrides are reused based on the values of the overrides alone.
 type ComputerFactory[TReference any, TMetadata model_core.ReferenceMetadata] interface {
 	NewComputer(
 		namespace object.Namespace,
 		parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[TReference],
 		objectExporter model_core.ObjectExporter[TReference, object.LocalReference],
 		chunkingParameters chunking.Parameters,
-	) Computer[TReference, TMetadata]
+		credentialGrant []byte,
+		overrides map[object.LocalReference]model_core.TopLevelMessage[[]byte, TReference],
+	) (Computer[TReference, TMetadata], error)
 }
 
 type executor struct {
@@ -383,14 +390,25 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			return result
 		}
 
+		overrideValuesByKeyReference := make(map[object.LocalReference]model_core.TopLevelMessage[[]byte, buffered.Reference], len(overrideValues))
+		for _, override := range overrideValues {
+			overrideValuesByKeyReference[override.keyReference] = override.value
+		}
+		computer, err := e.computerFactory.NewComputer(
+			action.Namespace,
+			parsedObjectPoolIngester,
+			objectExporter,
+			chunkingParameters,
+			action.CredentialGrant,
+			overrideValuesByKeyReference,
+		)
+		if err != nil {
+			setFailure(status.Convert(err))
+			return result
+		}
 		recursiveComputer := NewRecursiveComputer(
 			NewLeakCheckingComputer(
-				e.computerFactory.NewComputer(
-					action.Namespace,
-					parsedObjectPoolIngester,
-					objectExporter,
-					chunkingParameters,
-				),
+				computer,
 				e.registry,
 				referenceFormat,
 				e.captureMetadataStackTraces,

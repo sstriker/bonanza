@@ -40,6 +40,8 @@ go_library(
         "configured_rule_target.go",
         "configured_rule_usage.go",
         "configured_target.go",
+        "credential_authorization.go",
+        "credential_host_access.go",
         "declared_toolchain.go",
         "declared_toolchains_for_pattern.go",
         "directory_access_parameters.go",
@@ -146,6 +148,7 @@ go_library(
     importpath = "bonanza.build/pkg/model/analysis",
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/credentials",
         "//pkg/crypto",
         "//pkg/diff",
         "//pkg/dotbazel",

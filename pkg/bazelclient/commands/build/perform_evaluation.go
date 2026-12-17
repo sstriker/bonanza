@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"os"
 	"slices"
+	"time"
 	"unicode/utf8"
 
 	"bonanza.build/pkg/bazelclient/arguments"
@@ -86,6 +87,13 @@ type evaluationRequest struct {
 	// The key that should be evaluated. Objects that are
 	// referenced by the key are uploaded together with the action.
 	requestedKey model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], dag.ObjectContentsWalker]
+
+	// The maximum amount of time the worker may spend on performing
+	// the evaluation.
+	executionTimeout time.Duration
+	// If set, a grant that allows workers to obtain credentials for
+	// hosts on behalf of the evaluation.
+	credentialGrant []byte
 
 	// Encoders of objects that may be created as part of the
 	// evaluation, which are embedded into links to the Bonanza
@@ -315,9 +323,11 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 			Reference: &decodableActionReference,
 			Encoders:  evaluationEncoders,
 			Type:      util.Must(protorecord.NewKey(evaluationActionType)),
+
+			CredentialGrant: request.credentialGrant,
 		},
 		encryptedaction_pb.Action_AdditionalData_builder{
-			ExecutionTimeout: &durationpb.Duration{Seconds: 24 * 60 * 60},
+			ExecutionTimeout: durationpb.New(request.executionTimeout),
 		}.Build(),
 		&resultReference,
 		&errEvaluation,

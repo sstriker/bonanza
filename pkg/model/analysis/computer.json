@@ -223,6 +223,15 @@
          "isLookup": false,
          "keyContainsMessages": true
       },
+      "CredentialAuthorization": {
+         "isLookup": false
+      },
+      "CredentialHostAccess": {
+         "dependsOn": [
+            "CredentialAuthorization"
+         ],
+         "isLookup": true
+      },
       "DeclaredToolchain": {
          "dependsOn": [
             "Select",
@@ -394,6 +403,7 @@
       "HTTPFileContents": {
          "dependsOn": [
             "ActionEncoders",
+            "CredentialHostAccess",
             "FileCreationParameters",
             "RegisteredFetchPlatform"
          ],

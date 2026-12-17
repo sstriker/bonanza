@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"text/tabwriter"
+	"time"
 
 	"bonanza.build/pkg/bazelclient/arguments"
 	"bonanza.build/pkg/bazelclient/commands"
@@ -124,6 +125,7 @@ func trainHoistedKeys(ctx context.Context, outcomesLoader *outcomesLoader, maxim
 					SetMaximumHoistedKeysCount(maximumHoistedKeysCount),
 			)
 		}),
+		executionTimeout:   24 * time.Hour,
 		keyFileDescriptors: []*reflection.FileDescriptor{model_graphanalysis_pb.GraphanalysisFileDescriptor},
 	})
 

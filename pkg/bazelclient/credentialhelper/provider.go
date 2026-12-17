@@ -160,6 +160,12 @@ func NewProviderFromFlags(values []string, timeout, cacheDuration time.Duration,
 	return p, nil
 }
 
+// GetTimeout returns the maximum amount of time a credential helper
+// may take to respond.
+func (p *Provider) GetTimeout() time.Duration {
+	return p.timeout
+}
+
 // findHelper returns the path of the credential helper to use for a
 // given host, using the same precedence as Bazel: a helper for the
 // exact host, followed by a wildcard helper for the closest parent
