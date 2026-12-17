@@ -693,8 +693,11 @@ func (c *baseComputer[TReference, TMetadata]) getQueryDirectDependencies(ctx con
 }
 
 // queryDeps computes the transitive closure of the dependencies of a
-// set of targets, optionally limiting the search depth.
-func (c *baseComputer[TReference, TMetadata]) queryDeps(ctx context.Context, e TargetDirectDependenciesValueGetter[TReference], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, maximumDepth *uint32, includeImplicitDeps bool) (labelSet, error) {
+// set of targets, optionally limiting the search depth. If
+// visitDependencies is not nil, it is called for every target whose
+// dependencies are followed, with the labels of its direct
+// dependencies.
+func (c *baseComputer[TReference, TMetadata]) queryDeps(ctx context.Context, e TargetDirectDependenciesValueGetter[TReference], analysisReaders *Readers[TReference], labels []label.CanonicalLabel, maximumDepth *uint32, includeImplicitDeps bool, visitDependencies func(l label.CanonicalLabel, dependencies []label.CanonicalLabel)) (labelSet, error) {
 	// Perform a breadth-first search, requesting the dependencies
 	// of all targets at the same depth at once.
 	seen := newLabelSet(labels)
@@ -706,6 +709,9 @@ func (c *baseComputer[TReference, TMetadata]) queryDeps(ctx context.Context, e T
 		}
 		var newFrontier []label.CanonicalLabel
 		for _, l := range frontier {
+			if visitDependencies != nil {
+				visitDependencies(l, dependencies[l])
+			}
 			for _, dependency := range dependencies[l] {
 				if _, ok := seen[dependency]; !ok {
 					seen[dependency] = struct{}{}
@@ -1376,7 +1382,7 @@ func (c *baseComputer[TReference, TMetadata]) evaluateQuery(ctx context.Context,
 		if err != nil {
 			return nil, err
 		}
-		return c.queryDeps(ctx, e, analysisReaders, labels, expression.MaximumDepth, includeImplicitDeps)
+		return c.queryDeps(ctx, e, analysisReaders, labels, expression.MaximumDepth, includeImplicitDeps, nil)
 
 	case *label.QueryReverseDeps[label.CanonicalTargetPattern]:
 		// Compute the transitive closure of the universe, and
@@ -1385,20 +1391,17 @@ func (c *baseComputer[TReference, TMetadata]) evaluateQuery(ctx context.Context,
 		if err != nil {
 			return nil, err
 		}
-		universeSet, err := c.queryDeps(ctx, e, analysisReaders, operands[0], nil, includeImplicitDeps)
-		if err != nil {
-			return nil, err
-		}
-		universe := universeSet.sorted()
-		dependencies, err := c.getQueryDirectDependencies(ctx, e, analysisReaders, universe, includeImplicitDeps)
-		if err != nil {
-			return nil, err
-		}
+		// The search visits every target in the universe once,
+		// meaning that the reverse dependencies can be
+		// collected while searching.
 		reverseDependencies := map[label.CanonicalLabel][]label.CanonicalLabel{}
-		for _, l := range universe {
-			for _, dependency := range dependencies[l] {
+		universeSet, err := c.queryDeps(ctx, e, analysisReaders, operands[0], nil, includeImplicitDeps, func(l label.CanonicalLabel, dependencies []label.CanonicalLabel) {
+			for _, dependency := range dependencies {
 				reverseDependencies[dependency] = append(reverseDependencies[dependency], l)
 			}
+		})
+		if err != nil {
+			return nil, err
 		}
 
 		seen := labelSet{}
