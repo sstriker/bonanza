@@ -3,6 +3,8 @@ package starlark
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
@@ -251,10 +253,22 @@ func DecodeTransitionDefinition[TReference object.BasicReference, TMetadata mode
 type userDefinedTransitionDefinition[TReference any, TMetadata model_core.ReferenceMetadata] struct {
 	LateNamedValue
 
-	implementation   eval.Function
-	inputs           []string
-	outputs          []string
+	definition       userDefinedTransitionDefinitionEncoder[TReference, TMetadata]
 	canonicalPackage pg_label.CanonicalPackage
+}
+
+// userDefinedTransitionDefinitionEncoder is implemented by the ways in
+// which a user-defined transition can be defined.
+type userDefinedTransitionDefinitionEncoder[TReference any, TMetadata model_core.ReferenceMetadata] interface {
+	encodeDefinition(thread *eval.Thread, path []eval.Value, options *ValueEncodingOptions[TReference, TMetadata]) (model_core.PatchedMessage[*model_starlark_pb.Transition_UserDefined_DefinitionBuilder, TMetadata], error)
+}
+
+// dynamicTransitionDefinition is the definition of a user-defined
+// transition that invokes a Starlark function.
+type dynamicTransitionDefinition[TReference any, TMetadata model_core.ReferenceMetadata] struct {
+	implementation eval.Function
+	inputs         []string
+	outputs        []string
 }
 
 // NewUserDefinedTransitionDefinition creates an object holding the
@@ -265,11 +279,102 @@ func NewUserDefinedTransitionDefinition[TReference any, TMetadata model_core.Ref
 		LateNamedValue: LateNamedValue{
 			Identifier: identifier,
 		},
-		implementation:   implementation,
-		inputs:           inputs,
-		outputs:          outputs,
+		definition: &dynamicTransitionDefinition[TReference, TMetadata]{
+			implementation: implementation,
+			inputs:         inputs,
+			outputs:        outputs,
+		},
 		canonicalPackage: canonicalPackage,
 	}
+}
+
+func (td *dynamicTransitionDefinition[TReference, TMetadata]) encodeDefinition(thread *eval.Thread, path []eval.Value, options *ValueEncodingOptions[TReference, TMetadata]) (model_core.PatchedMessage[*model_starlark_pb.Transition_UserDefined_DefinitionBuilder, TMetadata], error) {
+	implementation, err := EncodeFunction(thread, td.implementation, path, options)
+	if err != nil {
+		return model_core.PatchedMessage[*model_starlark_pb.Transition_UserDefined_DefinitionBuilder, TMetadata]{}, err
+	}
+	return model_core.NewPatchedMessage(
+		(&model_starlark_pb.Transition_UserDefined_DefinitionBuilder{}).SetDynamic(
+			(&model_starlark_pb.Transition_UserDefined_Definition_DynamicBuilder{}).
+				SetImplementation(implementation.Message).
+				SetInputs(protorecord.BuildRepeatedString(td.inputs...)).
+				SetOutputs(protorecord.BuildRepeatedString(td.outputs...)).Build(),
+		),
+		implementation.Patcher,
+	), nil
+}
+
+// staticTransitionOutputConfiguration is one of the configurations
+// yielded by a transition that sets build settings to fixed values.
+// The outputs are sorted by label and free of duplicates.
+type staticTransitionOutputConfiguration struct {
+	key     string
+	outputs []TransitionOutput
+}
+
+// staticTransitionDefinition is the definition of a user-defined
+// transition that sets build settings to fixed values.
+type staticTransitionDefinition[TReference any, TMetadata model_core.ReferenceMetadata] struct {
+	configurations []staticTransitionOutputConfiguration
+}
+
+// newStaticTransitionDefinition creates an object holding the
+// properties of a user-defined transition that sets build settings to
+// fixed values, as done by analysis_test_transition(). The
+// configurations must be sorted by key and free of duplicates, as
+// yielded by NewTransitionOutputConfigurationsUnpackerInto().
+func newStaticTransitionDefinition[TReference any, TMetadata model_core.ReferenceMetadata](configurations []TransitionOutputConfiguration[pg_label.ResolvedLabel], canonicalPackage pg_label.CanonicalPackage) TransitionDefinition[TReference, TMetadata] {
+	staticConfigurations := make([]staticTransitionOutputConfiguration, 0, len(configurations))
+	for _, configuration := range configurations {
+		outputs := make([]TransitionOutput, 0, len(configuration.Outputs))
+		for buildSettingLabel, value := range configuration.Outputs {
+			outputs = append(outputs, TransitionOutput{
+				BuildSettingLabel: buildSettingLabel,
+				Value:             value,
+			})
+		}
+		slices.SortFunc(outputs, func(a, b TransitionOutput) int {
+			return strings.Compare(a.BuildSettingLabel.String(), b.BuildSettingLabel.String())
+		})
+		staticConfigurations = append(staticConfigurations, staticTransitionOutputConfiguration{
+			key:     configuration.Key,
+			outputs: outputs,
+		})
+	}
+	return &userDefinedTransitionDefinition[TReference, TMetadata]{
+		definition: &staticTransitionDefinition[TReference, TMetadata]{
+			configurations: staticConfigurations,
+		},
+		canonicalPackage: canonicalPackage,
+	}
+}
+
+func (td *staticTransitionDefinition[TReference, TMetadata]) encodeDefinition(thread *eval.Thread, path []eval.Value, options *ValueEncodingOptions[TReference, TMetadata]) (model_core.PatchedMessage[*model_starlark_pb.Transition_UserDefined_DefinitionBuilder, TMetadata], error) {
+	patcher := model_core.NewReferencePatcher[TMetadata]()
+	configurations := make([]protorecord.Built[model_starlark_pb.Transition_UserDefined_Definition_Static_OutputConfigurationView], 0, len(td.configurations))
+	for _, configuration := range td.configurations {
+		outputs := make([]protorecord.Built[model_starlark_pb.Transition_UserDefined_Definition_Static_OutputConfiguration_OutputView], 0, len(configuration.outputs))
+		for _, output := range configuration.outputs {
+			value, err := EncodeValue(thread, output.Value, path, nil, options)
+			if err != nil {
+				patcher.Discard()
+				return model_core.PatchedMessage[*model_starlark_pb.Transition_UserDefined_DefinitionBuilder, TMetadata]{}, fmt.Errorf("key %#v: value of build setting %#v: %w", configuration.key, output.BuildSettingLabel.String(), err)
+			}
+			outputs = append(outputs, (&model_starlark_pb.Transition_UserDefined_Definition_Static_OutputConfiguration_OutputBuilder{}).
+				SetBuildSettingLabel(output.BuildSettingLabel.String()).
+				SetValue(value.Merge(patcher)).Build())
+		}
+		configurations = append(configurations, (&model_starlark_pb.Transition_UserDefined_Definition_Static_OutputConfigurationBuilder{}).
+			SetKey(configuration.key).
+			SetOutputs(protorecord.BuildRepeatedMessage(outputs...)).Build())
+	}
+	return model_core.NewPatchedMessage(
+		(&model_starlark_pb.Transition_UserDefined_DefinitionBuilder{}).SetStatic(
+			(&model_starlark_pb.Transition_UserDefined_Definition_StaticBuilder{}).
+				SetOutputConfigurations(protorecord.BuildRepeatedMessage(configurations...)).Build(),
+		),
+		patcher,
+	), nil
 }
 
 func (td *userDefinedTransitionDefinition[TReference, TMetadata]) encodeUserDefinedTransition(thread *eval.Thread, path []eval.Value, currentIdentifier *pg_label.CanonicalStarlarkIdentifier, options *ValueEncodingOptions[TReference, TMetadata]) (model_core.PatchedMessage[*model_starlark_pb.Transition_UserDefinedBuilder, TMetadata], error) {
@@ -279,21 +384,17 @@ func (td *userDefinedTransitionDefinition[TReference, TMetadata]) encodeUserDefi
 		return model_core.NewSimplePatchedMessage[TMetadata](newUserDefinedTransitionReference(*td.Identifier)), nil
 	}
 
-	implementation, err := EncodeFunction(thread, td.implementation, path, options)
+	definition, err := td.definition.encodeDefinition(thread, path, options)
 	if err != nil {
 		return model_core.PatchedMessage[*model_starlark_pb.Transition_UserDefinedBuilder, TMetadata]{}, err
 	}
 	return model_core.NewPatchedMessage(
 		(&model_starlark_pb.Transition_UserDefinedBuilder{}).SetDefinition(
-			(&model_starlark_pb.Transition_UserDefined_DefinitionBuilder{}).SetDynamic(
-				(&model_starlark_pb.Transition_UserDefined_Definition_DynamicBuilder{}).
-					SetImplementation(implementation.Message).
-					SetInputs(protorecord.BuildRepeatedString(td.inputs...)).
-					SetOutputs(protorecord.BuildRepeatedString(td.outputs...)).Build(),
-			).
-				SetCanonicalPackage(td.canonicalPackage.String()).Build(),
+			definition.Message.
+				SetCanonicalPackage(td.canonicalPackage.String()).
+				Build(),
 		),
-		implementation.Patcher,
+		definition.Patcher,
 	), nil
 }
 

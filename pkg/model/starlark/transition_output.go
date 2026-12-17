@@ -40,6 +40,54 @@ type TransitionOutput struct {
 	Value             eval.Value
 }
 
+type buildSettingLabelUnpackerInto struct {
+	transitionPackage pg_label.CanonicalPackage
+}
+
+// newBuildSettingLabelUnpackerInto creates an unpacker for the label
+// of a build setting that is written by a transition declared in a
+// given package. The label is resolved immediately.
+func newBuildSettingLabelUnpackerInto(transitionPackage pg_label.CanonicalPackage) unpack.UnpackerInto[pg_label.ResolvedLabel] {
+	return buildSettingLabelUnpackerInto{
+		transitionPackage: transitionPackage,
+	}
+}
+
+func (ui buildSettingLabelUnpackerInto) UnpackInto(thread *eval.Thread, v eval.Value, dst *pg_label.ResolvedLabel) error {
+	var buildSettingLabel string
+	if err := unpack.String.UnpackInto(thread, v, &buildSettingLabel); err != nil {
+		return err
+	}
+	labelResolver := thread.Local(LabelResolverKey)
+	if labelResolver == nil {
+		return fmt.Errorf("build setting label %#v cannot be resolved from within this context", buildSettingLabel)
+	}
+	apparentLabel, err := GetApparentBuildSettingLabel(ui.transitionPackage, buildSettingLabel)
+	if err != nil {
+		return fmt.Errorf("invalid build setting label %#v: %w", buildSettingLabel, err)
+	}
+	resolvedLabel, err := pg_label.Resolve(labelResolver.(pg_label.Resolver), ui.transitionPackage.GetCanonicalRepo(), apparentLabel)
+	if err != nil {
+		return fmt.Errorf("build setting label %#v: %w", buildSettingLabel, err)
+	}
+	*dst = resolvedLabel
+	return nil
+}
+
+func (ui buildSettingLabelUnpackerInto) Canonicalize(thread *eval.Thread, v eval.Value) (eval.Value, error) {
+	// Keep the label as written, as resolved labels that refer to
+	// unknown repos cannot be parsed as labels again.
+	var l pg_label.ResolvedLabel
+	if err := ui.UnpackInto(thread, v, &l); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+func (buildSettingLabelUnpackerInto) GetConcatenationOperator() syntax.Token {
+	return 0
+}
+
 // TransitionOutputConfiguration is one of the configurations returned
 // by a transition's implementation function. Outputs are keyed by the
 // build setting labels, as unpacked by the label unpacker provided to

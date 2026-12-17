@@ -105,6 +105,129 @@ default_rule = rule(implementation = _impl)
 	require.Equal(t, model_starlark_pb.Transition_Target_case, encodeTransition("default_rule").WhichKind())
 }
 
+func TestRuleAnalysisTestTransition(t *testing.T) {
+	// Analysis tests declared by skylib's analysistest.make() may
+	// apply a transition created by analysis_test_transition() to
+	// the target under test.
+	ctrl := gomock.NewController(t)
+	labelResolver := NewMockLabelResolver(ctrl)
+	labelResolver.EXPECT().GetCanonicalRepo(util.Must(label.NewCanonicalRepo("rules+")), util.Must(label.NewApparentRepo("other"))).
+		Return(new(util.Must(label.NewCanonicalRepo("other+"))), nil)
+	thread := newTestThread(t)
+	thread.SetLocal(model_starlark.LabelResolverKey, labelResolver)
+	filename := util.Must(label.NewCanonicalLabel("@@rules+//pkg:defs.bzl"))
+	globals, err := execBzlFile(thread, filename, `
+def _impl(ctx):
+    pass
+
+_named_transition = analysis_test_transition(
+    settings = {"//pkg:flag": False},
+)
+
+my_test = rule(
+    implementation = _impl,
+    analysis_test = True,
+    attrs = {
+        "target_under_test": attr.label(
+            cfg = analysis_test_transition(
+                settings = {
+                    "@other//:setting": 3,
+                    "//command_line_option:compilation_mode": "opt",
+                    ":flag": True,
+                },
+            ),
+        ),
+        "other_target_under_test": attr.label(cfg = _named_transition),
+        "split_target_under_test": attr.label(
+            cfg = analysis_test_transition(
+                settings = {
+                    "y": {":flag": False},
+                    "x": {":flag": True},
+                },
+            ),
+        ),
+    },
+    test = True,
+)
+`, nil)
+	require.NoError(t, err)
+
+	options := &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
+		Context:                  t.Context(),
+		ObjectEncoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, object.SHA256V1ReferenceFormat)),
+	}
+	identifier := util.Must(label.NewCanonicalStarlarkIdentifier(filename.String() + "%my_test"))
+	rule := globals["my_test"].(model_starlark.EncodableValue[object.LocalReference, model_core.CreatedObjectTree])
+	encoded, err := encodeValueView(rule.EncodeValue(thread, nil, &identifier, options))
+	require.NoError(t, err)
+	cfgs := map[string]model_starlark_pb.TransitionView{}
+	for namedAttr := range encoded.Message.GetRule().GetDefinition().GetAttrs().Values() {
+		cfgs[namedAttr.GetName()] = namedAttr.GetAttr().GetLabel().GetValueOptions().GetCfg()
+	}
+
+	t.Run("Inline", func(t *testing.T) {
+		// The transition sets build settings to fixed values,
+		// keyed by resolved label. It yields a single
+		// configuration.
+		cfg := cfgs["target_under_test"]
+		require.Equal(t, model_starlark_pb.Transition_UserDefined_case, cfg.WhichKind())
+		definition := cfg.GetUserDefined().GetDefinition()
+		require.Equal(t, model_starlark_pb.Transition_UserDefined_Definition_Static_case, definition.WhichType())
+		static := definition.GetStatic()
+		require.Equal(t, "@@rules+//pkg", definition.GetCanonicalPackage())
+		require.Equal(t, 1, static.GetOutputConfigurations().Len())
+		outputConfiguration := static.GetOutputConfigurations().At(0)
+		require.Equal(t, "", outputConfiguration.GetKey())
+		outputs := outputConfiguration.GetOutputs()
+		require.Equal(t, 3, outputs.Len())
+		require.Equal(t, "@@bazel_tools+//command_line_option:compilation_mode", outputs.At(0).GetBuildSettingLabel())
+		require.Equal(t, "opt", string(outputs.At(0).GetValue().GetStr().GetContentsInline()))
+		require.Equal(t, "@@other+//:setting", outputs.At(1).GetBuildSettingLabel())
+		require.Equal(t, model_starlark_pb.Value_Int_case, outputs.At(1).GetValue().WhichKind())
+		require.Equal(t, int64(3), model_starlark.DecodeInt(outputs.At(1).GetValue().GetInt()).Int64())
+		require.Equal(t, "@@rules+//pkg:flag", outputs.At(2).GetBuildSettingLabel())
+		require.True(t, outputs.At(2).GetValue().GetBool())
+	})
+
+	t.Run("Named", func(t *testing.T) {
+		// Transitions assigned to globals are referenced by
+		// identifier, instead of being inlined.
+		cfg := cfgs["other_target_under_test"]
+		require.Equal(t, model_starlark_pb.Transition_UserDefined_case, cfg.WhichKind())
+		require.Equal(t, "@@rules+//pkg:defs.bzl%_named_transition", cfg.GetUserDefined().GetIdentifier())
+	})
+
+	t.Run("DictOfDicts", func(t *testing.T) {
+		// Unlike Bazel, settings may describe multiple
+		// configurations, in the same way as the return value
+		// of a transition's implementation function.
+		cfg := cfgs["split_target_under_test"]
+		require.Equal(t, model_starlark_pb.Transition_UserDefined_case, cfg.WhichKind())
+		outputConfigurations := cfg.GetUserDefined().GetDefinition().GetStatic().GetOutputConfigurations()
+		require.Equal(t, 2, outputConfigurations.Len())
+		for i, expected := range []struct {
+			key   string
+			value bool
+		}{{"x", true}, {"y", false}} {
+			outputConfiguration := outputConfigurations.At(i)
+			require.Equal(t, expected.key, outputConfiguration.GetKey())
+			require.Equal(t, 1, outputConfiguration.GetOutputs().Len())
+			require.Equal(t, "@@rules+//pkg:flag", outputConfiguration.GetOutputs().At(0).GetBuildSettingLabel())
+			require.Equal(t, expected.value, outputConfiguration.GetOutputs().At(0).GetValue().GetBool())
+		}
+	})
+
+	t.Run("DuplicateLabel", func(t *testing.T) {
+		_, err := execBzlFile(thread, filename, `
+analysis_test_transition(
+    settings = {":flag": True, "//pkg:flag": False},
+)
+`, nil)
+		require.ErrorContains(t, err, "dict contains duplicate keys")
+	})
+}
+
 func TestRuleCallTest(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(t.Context(), t)
 	referenceFormat := util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1))

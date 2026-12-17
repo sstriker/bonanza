@@ -1042,6 +1042,8 @@ func (*StarlarkRenderer) renderUserDefinedTransition(transition model_starlark_p
 				starlarkKeywordArgument("outputs", starlarkStringList(dynamic.GetOutputs().ToSlice())),
 			)
 			return starlarkDefinitionCall("transition", "", arguments)
+		case model_starlark_pb.Transition_UserDefined_Definition_Static_case:
+			return starlarkOpaque("analysis_test_transition")
 		default:
 			return starlarkOpaque("transition")
 		}

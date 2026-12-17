@@ -299,15 +299,29 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 	bzlFileBuiltins := map[string]eval.Value{
 		"analysis_test_transition": eval.NewBuiltin(
 			"analysis_test_transition",
+			// Unlike Bazel, values are not converted to the type
+			// of native options if they are strings. They must
+			// have the type of the build setting. Also unlike
+			// Bazel, settings may be a list or dict of dicts,
+			// yielding multiple configurations like the return
+			// value of a transition's implementation function,
+			// and the transition may be used by rules other than
+			// analysis tests.
 			func(thread *eval.Thread, b *eval.Builtin, args eval.Args) (eval.Value, error) {
-				var settings map[string]string
+				currentFilePackage, err := CurrentFilePackage(thread)
+				if err != nil {
+					return nil, err
+				}
+				var settings []TransitionOutputConfiguration[pg_label.ResolvedLabel]
 				if err := eval.UnpackArgs(
 					thread, b.Name(), args,
-					"settings", unpack.Bind(&settings, unpack.Dict(unpack.String, unpack.String)),
+					"settings", unpack.Bind(&settings, NewTransitionOutputConfigurationsUnpackerInto(newBuildSettingLabelUnpackerInto(currentFilePackage))),
 				); err != nil {
 					return nil, err
 				}
-				return nil, errors.New("not implemented")
+				return NewTransition(
+					newStaticTransitionDefinition[TReference, TMetadata](settings, currentFilePackage),
+				), nil
 			},
 		),
 		"aspect": eval.NewBuiltin(

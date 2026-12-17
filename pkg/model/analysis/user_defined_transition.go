@@ -443,9 +443,92 @@ func (c *baseComputer[TReference, TMetadata]) performUserDefinedTransition(
 			configurationReference,
 			attrParameter,
 		)
+	case model_starlark_pb.Transition_UserDefined_Definition_Static_case:
+		return performStaticTransition[TReference, TMetadata](
+			e,
+			thread,
+			model_core.Nested(transitionDefinition, transitionDefinition.Message.GetStatic()),
+			transitionPackage,
+		)
 	default:
 		return nil, errors.New("user-defined transition definition has an unknown type")
 	}
+}
+
+// performStaticTransition performs a transition that sets build
+// settings to fixed values.
+func performStaticTransition[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	e getExpectedTransitionOutputEnvironment[TReference, TMetadata],
+	thread *eval.Thread,
+	transitionDefinition model_core.Message[model_starlark_pb.Transition_UserDefined_Definition_StaticView, TReference],
+	transitionPackage label.CanonicalPackage,
+) ([]transitionOutputConfiguration[TReference], error) {
+	// Decode the values of the build settings, and look up the
+	// build settings to which they are assigned.
+	type staticOutputConfiguration struct {
+		key     string
+		outputs []model_starlark.TransitionOutput
+	}
+	staticConfigurations := make([]staticOutputConfiguration, 0, transitionDefinition.Message.GetOutputConfigurations().Len())
+	expectedOutputs := map[label.ResolvedLabel]expectedTransitionOutput[TReference]{}
+	missingDependencies := false
+	for outputConfiguration := range transitionDefinition.Message.GetOutputConfigurations().Values() {
+		outputs := make([]model_starlark.TransitionOutput, 0, outputConfiguration.GetOutputs().Len())
+		for output := range outputConfiguration.GetOutputs().Values() {
+			buildSettingLabel, err := label.NewResolvedLabel(output.GetBuildSettingLabel())
+			if err != nil {
+				return nil, fmt.Errorf("invalid build setting label %#v: %w", output.GetBuildSettingLabel(), err)
+			}
+			if _, ok := expectedOutputs[buildSettingLabel]; !ok {
+				canonicalBuildSettingLabel, err := buildSettingLabel.AsCanonical()
+				if err != nil {
+					return nil, fmt.Errorf("output %#v: %w", buildSettingLabel.String(), err)
+				}
+				expectedOutput, err := getExpectedTransitionOutput[TReference, TMetadata](e, transitionPackage, canonicalBuildSettingLabel)
+				if err != nil {
+					if errors.Is(err, evaluation.ErrMissingDependency) {
+						missingDependencies = true
+						continue
+					}
+					return nil, fmt.Errorf("output %#v: %w", buildSettingLabel.String(), err)
+				}
+				expectedOutputs[buildSettingLabel] = expectedOutput
+			}
+
+			value, err := model_starlark.DecodeValue[TReference, TMetadata](
+				thread,
+				model_core.Nested(transitionDefinition, output.GetValue()),
+				/* currentIdentifier = */ nil,
+			)
+			if err != nil {
+				return nil, fmt.Errorf("failed to decode value of build setting %#v: %w", buildSettingLabel.String(), err)
+			}
+			outputs = append(outputs, model_starlark.TransitionOutput{
+				BuildSettingLabel: buildSettingLabel,
+				Value:             value,
+			})
+		}
+		staticConfigurations = append(staticConfigurations, staticOutputConfiguration{
+			key:     outputConfiguration.GetKey(),
+			outputs: outputs,
+		})
+	}
+	if missingDependencies {
+		return nil, evaluation.ErrMissingDependency
+	}
+
+	configurations := make([]transitionOutputConfiguration[TReference], 0, len(staticConfigurations))
+	for _, staticConfiguration := range staticConfigurations {
+		buildSettingValuesToApply, err := canonicalizeTransitionOutputs(thread, staticConfiguration.outputs, expectedOutputs)
+		if err != nil {
+			return nil, fmt.Errorf("key %#v: %w", staticConfiguration.key, err)
+		}
+		configurations = append(configurations, transitionOutputConfiguration[TReference]{
+			key:                       staticConfiguration.key,
+			buildSettingValuesToApply: buildSettingValuesToApply,
+		})
+	}
+	return configurations, nil
 }
 
 // performDynamicTransition performs a transition by invoking its
