@@ -571,6 +571,7 @@
             "ActionEncoders"
          ],
          "hasProgress": true,
+         "taintsValue": true,
          "isLookup": false,
          "keyContainsReferences": true
       },

@@ -29,6 +29,8 @@ import (
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
+
+	"google.golang.org/grpc/status"
 )
 
 var commandActionObjectType = util.Must(protorecord.NewKey(model_command_pb.ActionView{}.Type()))
@@ -104,6 +106,21 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 	if err != nil {
 		return PatchedRawActionResultValue[TMetadata]{}, fmt.Errorf("failed to read completion event: %w", err)
 	}
+
+	// Workers report that the command did not run to completion
+	// (e.g., due to a timeout, or a failure to download inputs, to
+	// start the command or to capture its outputs) through the
+	// status of the result. Such results say more about the worker
+	// than about the action. Return them to the caller, so that it
+	// can report the failure (e.g., a test that timed out), but
+	// don't let them be written to the evaluation cache, so that
+	// subsequent builds run the action again. This is in line with
+	// the remote execution API, which says that results having a
+	// status other than OK must not be cached.
+	if status.ErrorProto(result.Message.GetStatus().ToProto()) != nil {
+		e.TaintValue()
+	}
+
 	createdResult, err := model_core.MarshalAndEncodeDeterministic(
 		newOutcomeOnlyResult(e, result),
 		c.referenceFormat,
