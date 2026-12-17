@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -760,22 +762,22 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doDownload(thread *
 		return nil, err
 	}
 
-	sortedHeaders := make([]protorecord.Built[model_fetch_pb.Target_HeaderView], 0, len(headers))
-	for _, name := range slices.Sorted(maps.Keys(headers)) {
-		sortedHeaders = append(sortedHeaders, (&model_fetch_pb.Target_HeaderBuilder{}).
-			SetName(name).
-			SetValue(headers[name]).Build())
+	targetHeaders, err := getDownloadHeaders(headers)
+	if err != nil {
+		return nil, err
 	}
+	unusedCredentialHosts := getUnusedCredentialHosts(urls, auth, headers)
+	urls = stripURLCredentials(urls)
 	target := (&model_fetch_pb.TargetBuilder{}).
 		SetUrls(protorecord.BuildRepeatedString(urls...)).
 		SetIntegrity(integrityMessage.Build()).
-		SetHeaders(protorecord.BuildRepeatedMessage(sortedHeaders...))
-	// TODO: Set auth!
+		SetHeaders(targetHeaders)
 
 	fileContentsValue := mrc.environment.GetHTTPFileContentsValue((&model_analysis_pb.HttpFileContents_KeyBuilder{}).
 		SetFetchOptions((&model_analysis_pb.HttpFetchOptionsBuilder{}).
 			SetTarget(target.Build()).
-			SetAllowFail(allowFail).Build()))
+			SetAllowFail(allowFail).
+			SetUnusedCredentialHosts(protorecord.BuildRepeatedString(unusedCredentialHosts...)).Build()))
 
 	// Depending on whether "block" is set to true or not,
 	// immediately attempt to insert the downloaded file into the
@@ -901,12 +903,20 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doDownloadAndExtrac
 		return nil, fmt.Errorf("cannot derive archive format from file extension of %#v", typeToMatch)
 	}
 
+	targetHeaders, err := getDownloadHeaders(headers)
+	if err != nil {
+		return nil, err
+	}
+	unusedCredentialHosts := getUnusedCredentialHosts(urls, auth, headers)
+	urls = stripURLCredentials(urls)
 	archiveContentsValue := mrc.environment.GetHTTPArchiveContentsValue((&model_analysis_pb.HttpArchiveContents_KeyBuilder{}).
 		SetFetchOptions((&model_analysis_pb.HttpFetchOptionsBuilder{}).
 			SetTarget((&model_fetch_pb.TargetBuilder{}).
 				SetIntegrity(integrityMessage.Build()).
-				SetUrls(protorecord.BuildRepeatedString(urls...)).Build()).
-			SetAllowFail(allowFail).Build()).
+				SetUrls(protorecord.BuildRepeatedString(urls...)).
+				SetHeaders(targetHeaders).Build()).
+			SetAllowFail(allowFail).
+			SetUnusedCredentialHosts(protorecord.BuildRepeatedString(unusedCredentialHosts...)).Build()).
 		SetExtractOptions((&model_analysis_pb.ExtractOptionsBuilder{}).
 			SetFormat(archiveFormat).
 			SetRenameFiles(renamedFiles).
@@ -2466,4 +2476,108 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) relativizeSymlinksR
 		}
 	}
 	return nil
+}
+
+// isCredentialHeader returns true if an HTTP header provided to
+// download() carries credentials. Such headers are not sent, as they
+// would otherwise end up in keys that are stored. The fetcher obtains
+// credentials from the credential service instead.
+func isCredentialHeader(name string) bool {
+	switch http.CanonicalHeaderKey(name) {
+	case "Authorization", "Cookie", "Proxy-Authorization":
+		return true
+	default:
+		return false
+	}
+}
+
+// sentDownloadHeaders are the names of the HTTP headers provided to
+// download() and download_and_extract() that are sent, in canonical
+// form. These are the ones rules use that can't carry credentials.
+// Headers are placed in keys that are stored, while any other header
+// may carry credentials, such as GitLab's PRIVATE-TOKEN.
+var sentDownloadHeaders = map[string]struct{}{
+	"Accept":               {},
+	"Accept-Encoding":      {},
+	"Accept-Language":      {},
+	"Cache-Control":        {},
+	"If-Modified-Since":    {},
+	"If-None-Match":        {},
+	"Range":                {},
+	"User-Agent":           {},
+	"X-Github-Api-Version": {},
+}
+
+// getDownloadHeaders returns the HTTP headers provided to download()
+// or download_and_extract() that are placed in the fetch target, in
+// sorted order. Credential headers are left out, as they would be
+// stored. getUnusedCredentialHosts() reports them. Unlike Bazel, which sends
+// any header, other headers cause the call to fail, as they may carry
+// credentials that would be stored.
+func getDownloadHeaders(headers map[string]string) (protorecord.Built[protorecord.RepeatedMessage[model_fetch_pb.Target_HeaderView]], error) {
+	// Canonicalize header names, so that the spelling of names
+	// doesn't affect keys.
+	canonicalHeaders := make(map[string]string, len(headers))
+	for name, value := range headers {
+		if isCredentialHeader(name) {
+			continue
+		}
+		canonicalName := http.CanonicalHeaderKey(name)
+		if _, ok := sentDownloadHeaders[canonicalName]; !ok {
+			return protorecord.Built[protorecord.RepeatedMessage[model_fetch_pb.Target_HeaderView]]{}, fmt.Errorf("header %#v is not sent, as it may carry credentials that would be stored. Only %s are sent; provide credentials through --credential_host", name, strings.Join(slices.Sorted(maps.Keys(sentDownloadHeaders)), ", "))
+		}
+		if _, ok := canonicalHeaders[canonicalName]; ok {
+			return protorecord.Built[protorecord.RepeatedMessage[model_fetch_pb.Target_HeaderView]]{}, fmt.Errorf("header %#v is provided multiple times", canonicalName)
+		}
+		canonicalHeaders[canonicalName] = value
+	}
+	sortedHeaders := make([]protorecord.Built[model_fetch_pb.Target_HeaderView], 0, len(canonicalHeaders))
+	for _, name := range slices.Sorted(maps.Keys(canonicalHeaders)) {
+		sortedHeaders = append(sortedHeaders, (&model_fetch_pb.Target_HeaderBuilder{}).
+			SetName(name).
+			SetValue(canonicalHeaders[name]).Build())
+	}
+	return protorecord.BuildRepeatedMessage(sortedHeaders...), nil
+}
+
+// hasURLCredentials returns true if a URL provided to download()
+// contains user information, such as "https://user:token@host/file".
+func hasURLCredentials(rawURL string) bool {
+	parsedURL, err := url.Parse(rawURL)
+	return err == nil && parsedURL.User != nil
+}
+
+// stripURLCredentials removes user information from URLs provided to
+// download(), as the URLs are part of keys that are stored.
+func stripURLCredentials(rawURLs []string) []string {
+	strippedURLs := make([]string, 0, len(rawURLs))
+	for _, rawURL := range rawURLs {
+		if parsedURL, err := url.Parse(rawURL); err == nil && parsedURL.User != nil {
+			parsedURL.User = nil
+			rawURL = parsedURL.String()
+		}
+		strippedURLs = append(strippedURLs, rawURL)
+	}
+	return strippedURLs
+}
+
+// getUnusedCredentialHosts returns the hosts of URLs for which
+// Starlark code provided credentials to download() or
+// download_and_extract(), through "auth", credential headers or the
+// user information of URLs, in sorted order. These are not used, as
+// they would end up in keys that are stored. Many rules send tokens
+// that grant no access, such as anonymous tokens of registries, which
+// the fetcher obtains itself. Others pass tokens that the user
+// configured. Unlike Bazel, which sends these credentials, failures
+// that may be caused by their absence are reported with a hint how to
+// provide them, unless the build may obtain credentials for each of
+// these hosts.
+func getUnusedCredentialHosts(urls []string, auth map[string]map[string]string, headers map[string]string) []string {
+	urlsWithCredentials := urls
+	if !slices.ContainsFunc(slices.Collect(maps.Keys(headers)), isCredentialHeader) {
+		urlsWithCredentials = slices.DeleteFunc(slices.Clone(urls), func(url string) bool {
+			return len(auth[url]) == 0 && !hasURLCredentials(url)
+		})
+	}
+	return slices.Sorted(getURLHosts(slices.Values(urlsWithCredentials)))
 }

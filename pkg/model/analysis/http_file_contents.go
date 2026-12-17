@@ -201,16 +201,18 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 			success.Patcher,
 		), nil
 	case model_fetch_pb.Result_Failure_case:
-		err := status.ErrorProto(result.Message.GetFailure().ToProto())
-		if fetchOptions.GetAllowFail() || status.Code(err) == codes.NotFound {
-			return model_core.NewSimplePatchedMessage[TMetadata](
-				&model_analysis_pb.HttpFileContents_ValueBuilder{},
-			), nil
+		if err := getFetchFailureError(
+			status.ErrorProto(result.Message.GetFailure().ToProto()),
+			fetchOptions.GetAllowFail(),
+			hosts,
+			credentialHosts,
+			fetchOptions.GetUnusedCredentialHosts().ToSlice(),
+		); err != nil {
+			return PatchedHTTPFileContentsValue[TMetadata]{}, fmt.Errorf("failed to fetch file: %w", err)
 		}
-		if code := status.Code(err); code == codes.Unauthenticated || code == codes.PermissionDenied {
-			err = addCredentialsHint(err, hosts, credentialHosts)
-		}
-		return PatchedHTTPFileContentsValue[TMetadata]{}, fmt.Errorf("failed to fetch file: %w", err)
+		return model_core.NewSimplePatchedMessage[TMetadata](
+			&model_analysis_pb.HttpFileContents_ValueBuilder{},
+		), nil
 	default:
 		return PatchedHTTPFileContentsValue[TMetadata]{}, errors.New("unknown fetch result type")
 	}
@@ -239,10 +241,45 @@ func getURLHosts(urls iter.Seq[string]) iter.Seq[string] {
 	}
 }
 
+// getFetchFailureError returns the error to report for a failed
+// fetch, or nil if the fetch yields no file instead. A fetch for which
+// the server responded with HTTP 404 yields no file, and so does any
+// failure if allow_fail is set.
+//
+// Credentials that Starlark code provided for hosts for which the build
+// has none are not used. Failures that may be caused by this are
+// reported with a hint, so that these credentials are never dropped
+// silently: HTTP 401 and 403 even if allow_fail is set, and otherwise
+// HTTP 404 and checksum mismatches, as servers may respond with a
+// sign-in page.
+func getFetchFailureError(err error, allowFail bool, hosts, authorizedHosts, starlarkCredentialHosts []string) error {
+	var unusedCredentialHosts []string
+	for _, host := range starlarkCredentialHosts {
+		if !slices.Contains(authorizedHosts, host) {
+			unusedCredentialHosts = append(unusedCredentialHosts, host)
+		}
+	}
+	switch code := status.Code(err); {
+	case code == codes.Unauthenticated || code == codes.PermissionDenied:
+		if allowFail && len(unusedCredentialHosts) == 0 {
+			return nil
+		}
+		return addCredentialsHint(err, hosts, authorizedHosts, unusedCredentialHosts)
+	case allowFail || (code == codes.NotFound && len(unusedCredentialHosts) == 0):
+		return nil
+	case (code == codes.NotFound || code == codes.InvalidArgument) && len(unusedCredentialHosts) > 0:
+		return addCredentialsHint(err, nil, authorizedHosts, unusedCredentialHosts)
+	default:
+		return err
+	}
+}
+
 // addCredentialsHint adds an explanation of how to provide credentials
-// to the error of a fetch for which a server responded with HTTP 401
-// or 403.
-func addCredentialsHint(err error, hosts, authorizedHosts []string) error {
+// to the error of a fetch that may have failed because of missing
+// credentials. Hosts are those of the URLs that were fetched, and
+// unusedCredentialHosts are those for which Starlark code provided
+// credentials that were not used, while the build has none.
+func addCredentialsHint(err error, hosts, authorizedHosts, unusedCredentialHosts []string) error {
 	var hostsWithoutAccess, hostsWithAccess []string
 	for _, host := range hosts {
 		if slices.Contains(authorizedHosts, host) {
@@ -253,7 +290,9 @@ func addCredentialsHint(err error, hosts, authorizedHosts []string) error {
 	}
 	s := status.Convert(err)
 	message := s.Message()
-	if len(hostsWithoutAccess) > 0 {
+	if len(unusedCredentialHosts) > 0 {
+		message += ". Credentials provided through auth, headers or URLs are not used, as they would be stored. " + formatNoCredentialsHint(unusedCredentialHosts)
+	} else if len(hostsWithoutAccess) > 0 {
 		message += ". " + formatNoCredentialsHint(hostsWithoutAccess)
 	}
 	if len(hostsWithAccess) > 0 {

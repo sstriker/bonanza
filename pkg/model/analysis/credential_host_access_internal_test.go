@@ -13,6 +13,7 @@ import (
 	model_core "bonanza.build/pkg/model/core"
 	credentials_pb "bonanza.build/pkg/proto/credentials"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
+	model_fetch_pb "bonanza.build/pkg/proto/model/fetch"
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
@@ -259,6 +260,60 @@ func TestModuleOrRepositoryContextCredentialHosts(t *testing.T) {
 		require.NoError(t, mrc.maybeGetCredentialHosts())
 		require.Equal(t, []string{"git.example.org", "github.com"}, mrc.credentialHosts)
 		require.Equal(t, []string{identifier}, e.requestedRules)
+	})
+}
+
+func TestGetUnusedCredentialHosts(t *testing.T) {
+	const url = "https://github.com/acme/private/archive/v1.tar.gz"
+	const mirrorURL = "https://mirror.example.org/v1.tar.gz"
+	urls := []string{url, mirrorURL}
+	auth := map[string]map[string]string{
+		url: {"type": "pattern", "pattern": "Bearer <password>", "password": "secret"},
+	}
+
+	require.Empty(t, getUnusedCredentialHosts(urls, nil, map[string]string{"Accept": "application/json"}))
+	// Credentials for URLs that aren't downloaded don't count.
+	require.Empty(t, getUnusedCredentialHosts([]string{mirrorURL}, auth, nil))
+	require.Equal(t, []string{"github.com"}, getUnusedCredentialHosts(urls, auth, nil))
+	// Headers are sent to every URL.
+	require.Equal(t, []string{"github.com", "mirror.example.org"}, getUnusedCredentialHosts(urls, nil, map[string]string{"authorization": "Bearer secret"}))
+	// URLs may contain user information.
+	require.Equal(t, []string{"gitlab.example.org"}, getUnusedCredentialHosts([]string{"https://user:secret@gitlab.example.org/a.tar.gz"}, nil, nil))
+	require.Equal(t, []string{"https://gitlab.example.org/a.tar.gz"}, stripURLCredentials([]string{"https://user:secret@gitlab.example.org/a.tar.gz"}))
+}
+
+func TestGetDownloadHeaders(t *testing.T) {
+	t.Run("Sent", func(t *testing.T) {
+		// Headers that can't carry credentials are sent, with
+		// canonical names in sorted order. Credential headers
+		// are left out, as they would be stored.
+		headers, err := getDownloadHeaders(map[string]string{
+			"accept":               "application/json",
+			"Authorization":        "Bearer secret",
+			"Range":                "bytes=0-1023",
+			"X-GitHub-Api-Version": "2022-11-28",
+		})
+		require.NoError(t, err)
+		view := testView[model_fetch_pb.TargetView]((&model_fetch_pb.TargetBuilder{}).SetHeaders(headers)).GetHeaders()
+		require.Equal(t, 3, view.Len())
+		require.Equal(t, "Accept", view.At(0).GetName())
+		require.Equal(t, "Range", view.At(1).GetName())
+		require.Equal(t, "X-Github-Api-Version", view.At(2).GetName())
+	})
+
+	t.Run("Duplicate", func(t *testing.T) {
+		_, err := getDownloadHeaders(map[string]string{
+			"Accept": "application/json",
+			"accept": "text/plain",
+		})
+		require.EqualError(t, err, "header \"Accept\" is provided multiple times")
+	})
+
+	t.Run("Other", func(t *testing.T) {
+		// Other headers may carry credentials, such as GitLab's
+		// PRIVATE-TOKEN. They are neither sent nor dropped.
+		_, err := getDownloadHeaders(map[string]string{"PRIVATE-TOKEN": "secret"})
+		require.EqualError(t, err, "header \"PRIVATE-TOKEN\" is not sent, as it may carry credentials that would be stored. Only Accept, Accept-Encoding, Accept-Language, Cache-Control, If-Modified-Since, If-None-Match, Range, User-Agent, X-Github-Api-Version are sent; provide credentials through --credential_host")
 	})
 }
 
