@@ -63,7 +63,7 @@ local statePath = std.extVar('STATE_PATH');
     // action. A real deployment should only permit this for workers
     // that isolate commands from each other, as any process that can
     // reach the build directory of a command can obtain its
-    // credentials (see docs/command_credentials.md). It may also want
+    // credentials (see docs/credentials.md). It may also want
     // to use separate policies, so that workers can only obtain
     // credentials for a subset of the hosts.
     workerAuthorizer: { jmespathExpression: { expression: "contains(['fetcher', 'worker'], authenticationMetadata.private.role)" } },
