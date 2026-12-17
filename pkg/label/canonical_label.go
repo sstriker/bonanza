@@ -2,7 +2,6 @@ package label
 
 import (
 	"errors"
-	"regexp"
 	"strings"
 )
 
@@ -42,8 +41,6 @@ const (
 	validCanonicalLabelPattern = `@@` + validCanonicalRepoPattern + validMaybeAbsoluteLabelPattern
 )
 
-var validCanonicalLabelRegexp = regexp.MustCompile("^" + validCanonicalLabelPattern + "$")
-
 var errInvalidCanonicalLabelPattern = errors.New("canonical label must match " + validCanonicalLabelPattern)
 
 // removeLabelTargetNameIfRedundant checks whether the target name
@@ -79,10 +76,92 @@ func removeLabelTargetNameIfRedundant(label string) string {
 // NewCanonicalLabel creates a new CanonicalLabel based on the provided
 // label value.
 func NewCanonicalLabel(value string) (CanonicalLabel, error) {
-	if !validCanonicalLabelRegexp.MatchString(value) {
+	if !isValidCanonicalLabel(value) {
 		return CanonicalLabel{}, errInvalidCanonicalLabelPattern
 	}
 	return newValidCanonicalLabel(value), nil
+}
+
+// isValidPackageTargetNameCharacter returns whether a byte may be part
+// of a package or target name, as described by
+// validPackageTargetNameCharacterPattern. Bytes that are part of
+// multi-byte UTF-8 sequences are always permitted, as the pattern only
+// excludes ASCII characters.
+func isValidPackageTargetNameCharacter(b byte) bool {
+	return b >= 0x20 && b != 0x7f && b != '/' && b != ':' && b != '\\'
+}
+
+// isValidPackageNameComponent returns whether a string matches
+// validPackageNameComponentPattern.
+func isValidPackageNameComponent(s string) bool {
+	hasNonDot := false
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if !isValidPackageTargetNameCharacter(b) {
+			return false
+		}
+		if b != '.' {
+			hasNonDot = true
+		}
+	}
+	return hasNonDot
+}
+
+// isValidNonEmptyPackageName returns whether a string matches
+// validNonEmptyPackageNamePattern.
+func isValidNonEmptyPackageName(s string) bool {
+	for {
+		component, remainder, found := strings.Cut(s, "/")
+		if !isValidPackageNameComponent(component) {
+			return false
+		}
+		if !found {
+			return true
+		}
+		s = remainder
+	}
+}
+
+// isValidTargetName returns whether a string matches
+// validTargetNamePattern.
+func isValidTargetName(s string) bool {
+	for {
+		component, remainder, found := strings.Cut(s, "/")
+		if !isValidPackageNameComponent(component) && (len(component) < 2 || strings.Trim(component, ".") != "") {
+			return false
+		}
+		if !found {
+			return true
+		}
+		s = remainder
+	}
+}
+
+// isValidCanonicalLabel returns whether a string matches
+// validCanonicalLabelPattern. It is equivalent to matching it against
+// the pattern, but it is considerably faster. This matters, as large
+// numbers of labels are parsed when following dependencies in queries.
+func isValidCanonicalLabel(s string) bool {
+	s, ok := strings.CutPrefix(s, "@@")
+	if !ok {
+		return false
+	}
+	// Canonical repo names cannot contain slashes, meaning that the
+	// first occurrence of "//" separates the repo from the package.
+	repo, absoluteLabel, hasAbsoluteLabel := strings.Cut(s, "//")
+	if !isValidCanonicalRepo(repo) {
+		return false
+	}
+	if !hasAbsoluteLabel {
+		return true
+	}
+	// Package and target names cannot contain colons, meaning that
+	// the first colon separates the package from the target name.
+	packageName, targetName, hasTargetName := strings.Cut(absoluteLabel, ":")
+	if packageName == "" {
+		return hasTargetName && isValidTargetName(targetName)
+	}
+	return isValidNonEmptyPackageName(packageName) && (!hasTargetName || isValidTargetName(targetName))
 }
 
 func newValidCanonicalLabel(value string) CanonicalLabel {

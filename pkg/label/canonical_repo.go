@@ -2,7 +2,6 @@ package label
 
 import (
 	"errors"
-	"regexp"
 	"strings"
 )
 
@@ -18,18 +17,150 @@ type CanonicalRepo struct {
 const validCanonicalRepoPattern = validModuleInstancePattern +
 	`(\+(` + validModuleExtensionHashPattern + `\+` + validStarlarkIdentifierPattern + `)?\+` + validApparentRepoPattern + `)?`
 
-var validCanonicalRepoRegexp = regexp.MustCompile("^" + validCanonicalRepoPattern + "$")
-
 var errInvalidCanonicalRepo = errors.New("canonical repo must match " + validCanonicalRepoPattern)
 
 // NewCanonicalRepo validates that the provided string is a canonical
 // repo name. If so, an instance of CanonicalRepo is returned that wraps
 // its value.
 func NewCanonicalRepo(value string) (CanonicalRepo, error) {
-	if !validCanonicalRepoRegexp.MatchString(value) {
+	if !isValidCanonicalRepo(value) {
 		return CanonicalRepo{}, errInvalidCanonicalRepo
 	}
 	return CanonicalRepo{value: value}, nil
+}
+
+// isValidModule returns whether a string matches validModulePattern.
+func isValidModule(s string) bool {
+	if s == "" || s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if b := s[i]; !(b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || (i < len(s)-1 && (b == '.' || b == '_' || b == '-'))) {
+			return false
+		}
+	}
+	return true
+}
+
+// isValidVersionIdentifier returns whether a string matches
+// versionIdentifierPattern if allowHyphen is false, or
+// prereleaseIdentifierPattern if allowHyphen is true. Both permit
+// strings consisting of digits only if they don't have leading zeros.
+func isValidVersionIdentifier(s string, allowHyphen bool) bool {
+	if s == "" {
+		return false
+	}
+	digitsOnly := true
+	for i := 0; i < len(s); i++ {
+		switch b := s[i]; {
+		case b >= '0' && b <= '9':
+		case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b == '-' && allowHyphen:
+			digitsOnly = false
+		default:
+			return false
+		}
+	}
+	return !digitsOnly || s == "0" || s[0] != '0'
+}
+
+// isValidCanonicalModuleVersion returns whether a string matches
+// canonicalModuleVersionPattern.
+func isValidCanonicalModuleVersion(s string) bool {
+	// Version identifiers cannot contain hyphens, meaning that the
+	// first hyphen starts the prerelease identifiers.
+	release, prerelease, hasPrerelease := strings.Cut(s, "-")
+	for identifier := range strings.SplitSeq(release, ".") {
+		if !isValidVersionIdentifier(identifier, false) {
+			return false
+		}
+	}
+	if hasPrerelease {
+		for identifier := range strings.SplitSeq(prerelease, ".") {
+			if !isValidVersionIdentifier(identifier, true) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// isValidStarlarkIdentifier returns whether a string matches
+// validStarlarkIdentifierPattern.
+func isValidStarlarkIdentifier(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if b := s[i]; !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '_' || (i > 0 && b >= '0' && b <= '9')) {
+			return false
+		}
+	}
+	return true
+}
+
+// isValidApparentRepo returns whether a string matches
+// validApparentRepoPattern.
+func isValidApparentRepo(s string) bool {
+	if s == "_builtins" {
+		return true
+	}
+	if s == "" || !(s[0] >= 'a' && s[0] <= 'z' || s[0] >= 'A' && s[0] <= 'Z') {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if b := s[i]; !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '-' || b == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+// isValidModuleExtensionHash returns whether a string matches
+// validModuleExtensionHashPattern.
+func isValidModuleExtensionHash(s string) bool {
+	if len(s) != 6 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if b := s[i]; !(b >= 'a' && b <= 'z' || b >= '2' && b <= '7') {
+			return false
+		}
+	}
+	return true
+}
+
+// isValidCanonicalRepo returns whether a string matches
+// validCanonicalRepoPattern. It is equivalent to matching it against
+// the pattern, but it is considerably faster.
+func isValidCanonicalRepo(s string) bool {
+	// None of the components of a canonical repo name can contain
+	// a "+", meaning that they can be obtained by splitting on it.
+	// They are: the module, its version, and optionally the hash
+	// and name of a module extension and the name of the repo.
+	// Repos declared by repo rules don't have a module extension,
+	// causing its hash and name to be replaced by an empty string.
+	var components [6]string
+	n := 0
+	for component := range strings.SplitSeq(s, "+") {
+		if n == len(components) {
+			return false
+		}
+		components[n] = component
+		n++
+	}
+	if n < 2 || !isValidModule(components[0]) || (components[1] != "" && !isValidCanonicalModuleVersion(components[1])) {
+		return false
+	}
+	switch n {
+	case 2:
+		return true
+	case 4:
+		return components[2] == "" && isValidApparentRepo(components[3])
+	case 5:
+		return isValidModuleExtensionHash(components[2]) && isValidStarlarkIdentifier(components[3]) && isValidApparentRepo(components[4])
+	default:
+		return false
+	}
 }
 
 func (r CanonicalRepo) String() string {

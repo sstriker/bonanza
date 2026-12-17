@@ -33,6 +33,7 @@ go_test(
     srcs = [
         "absolute_label_test.go",
         "apparent_label_test.go",
+        "canonical_label_internal_test.go",
         "canonical_label_test.go",
         "canonical_package_test.go",
         "canonical_repo_test.go",
@@ -44,8 +45,8 @@ go_test(
         "resolved_label_test.go",
         "target_name_test.go",
     ],
+    embed = [":label"],
     deps = [
-        ":label",
         "@com_github_buildbarn_bb_storage//pkg/filesystem/path",
         "@com_github_buildbarn_bb_storage//pkg/util",
         "@com_github_stretchr_testify//assert",
