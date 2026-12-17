@@ -29,6 +29,8 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // newTestWorkerResult creates a Result message, as returned by a
@@ -86,13 +88,16 @@ func TestComputeRawActionResultValue(t *testing.T) {
 			SetCommandReference(attachObject(patcher, command).Build()).
 			SetInputRootReference((&model_filesystem_pb.DirectoryReferenceBuilder{}).Build())
 	})
-	key := newBuilderView[model_analysis_pb.RawActionResult_KeyView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RawActionResult_KeyBuilder {
-		return (&model_analysis_pb.RawActionResult_KeyBuilder{}).
-			SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
-				SetPlatformPkixPublicKey(platformPKIXPublicKey).
-				SetActionReference(attachObject(patcher, action).Build()).
-				Build())
-	})
+	newKey := func(failureDeclaration model_analysis_pb.FailureDeclaration) model_core.Message[model_analysis_pb.RawActionResult_KeyView, model_core.CreatedObjectTree] {
+		return newBuilderView[model_analysis_pb.RawActionResult_KeyView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RawActionResult_KeyBuilder {
+			return (&model_analysis_pb.RawActionResult_KeyBuilder{}).
+				SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
+					SetPlatformPkixPublicKey(platformPKIXPublicKey).
+					SetActionReference(attachObject(patcher, action).Build()).
+					Build()).
+				SetFailureDeclaration(failureDeclaration)
+		})
+	}
 
 	outputs := newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
 		return (&model_command_pb.OutputsBuilder{}).
@@ -101,10 +106,14 @@ func TestComputeRawActionResultValue(t *testing.T) {
 			))
 	})
 
-	// computeWithWorkerResult runs ComputeRawActionResultValue(),
-	// letting the action complete with the provided Result.
-	computeWithWorkerResult := func(t *testing.T, workerResult model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]) model_core.Message[model_analysis_pb.RawActionResult_ValueView, model_core.CreatedObjectTree] {
+	// computeWithFailureDeclaration runs
+	// ComputeRawActionResultValue(), letting the action complete
+	// with the provided Result. It also returns whether the value
+	// was tainted.
+	computeWithFailureDeclaration := func(t *testing.T, failureDeclaration model_analysis_pb.FailureDeclaration, workerResult model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]) (model_core.Message[model_analysis_pb.RawActionResult_ValueView, model_core.CreatedObjectTree], bool) {
 		e := NewMockRawActionResultEnvironmentForTesting(ctrl)
+		tainted := false
+		e.EXPECT().TaintValue().Do(func() { tainted = true }).AnyTimes()
 		e.EXPECT().GetActionEncodersValue(eqKey(&model_analysis_pb.ActionEncoders_KeyBuilder{})).
 			Return(actionEncodersValue).AnyTimes()
 		e.EXPECT().GetActionEncodersObject(eqKey(&model_analysis_pb.ActionEncoders_KeyBuilder{})).
@@ -133,9 +142,14 @@ func TestComputeRawActionResultValue(t *testing.T) {
 				}
 			})
 
-		value, err := bct.computer.ComputeRawActionResultValue(ctx, key, e)
+		value, err := bct.computer.ComputeRawActionResultValue(ctx, newKey(failureDeclaration), e)
 		require.NoError(t, err)
-		return model_core.Unpatch(capturer, model_core.BuildPatched(value)).Decay()
+		return model_core.Unpatch(capturer, model_core.BuildPatched(value)).Decay(), tainted
+	}
+	computeWithWorkerResult := func(t *testing.T, workerResult model_core.Decodable[model_core.CreatedObject[model_core.CreatedObjectTree]]) model_core.Message[model_analysis_pb.RawActionResult_ValueView, model_core.CreatedObjectTree] {
+		value, tainted := computeWithFailureDeclaration(t, model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA, workerResult)
+		require.False(t, tainted)
+		return value
 	}
 
 	// readResult returns the Result message that is referenced by a
@@ -188,6 +202,50 @@ func TestComputeRawActionResultValue(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEqual(t, reference1.Value.GetLocalReference(), reference2.Value.GetLocalReference())
 		require.Equal(t, int64(1), readResult(t, value2).Message.GetExitCode())
+	})
+
+	t.Run("UnspecifiedFailureDeclaration", func(t *testing.T) {
+		// Whether results may be written to the evaluation
+		// cache depends on the failure declaration, so it must
+		// be set. The mock has no expectations, meaning that
+		// requesting any dependency fails the test.
+		_, err := bct.computer.ComputeRawActionResultValue(
+			ctx,
+			newKey(model_analysis_pb.FailureDeclaration_FAILURE_DECLARATION_UNSPECIFIED),
+			NewMockRawActionResultEnvironmentForTesting(ctrl),
+		)
+		require.EqualError(t, err, "invalid failure declaration FAILURE_DECLARATION_UNSPECIFIED")
+	})
+
+	t.Run("Tainting", func(t *testing.T) {
+		// Results of commands that did not run to completion
+		// are never written to the evaluation cache. Results
+		// having a non-zero exit code are only written if the
+		// requester reads the exit code as data.
+		timedOut := newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.PayloadBuilder {
+			return (&model_command_pb.ResultBuilder{}).
+				SetStatus(wellknown.NewStatusBuilderFromProto(status.New(codes.DeadlineExceeded, "Execution timeout reached").Proto()).Build()).
+				SetOutputsReference(attachObject(patcher, outputs).Build())
+		})
+		for _, testCase := range []struct {
+			failureDeclaration model_analysis_pb.FailureDeclaration
+			exitCode0Tainted   bool
+			exitCode1Tainted   bool
+			timedOutTainted    bool
+		}{
+			{model_analysis_pb.FailureDeclaration_FAILURE_IS_ERROR, false, true, true},
+			{model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA, false, false, true},
+			{model_analysis_pb.FailureDeclaration_TEST, false, true, true},
+		} {
+			t.Run(testCase.failureDeclaration.String(), func(t *testing.T) {
+				_, tainted := computeWithFailureDeclaration(t, testCase.failureDeclaration, newTestWorkerResult(0, outputs, "1", time.Second))
+				require.Equal(t, testCase.exitCode0Tainted, tainted, "exit code 0")
+				_, tainted = computeWithFailureDeclaration(t, testCase.failureDeclaration, newTestWorkerResult(1, outputs, "1", time.Second))
+				require.Equal(t, testCase.exitCode1Tainted, tainted, "exit code 1")
+				_, tainted = computeWithFailureDeclaration(t, testCase.failureDeclaration, timedOut)
+				require.Equal(t, testCase.timedOutTainted, tainted, "timed out")
+			})
+		}
 	})
 }
 

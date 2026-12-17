@@ -36,6 +36,18 @@ import (
 var commandActionObjectType = util.Must(protorecord.NewKey(model_command_pb.ActionView{}.Type()))
 
 func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx context.Context, key model_core.Message[model_analysis_pb.RawActionResult_KeyView, TReference], e RawActionResultEnvironment[TReference, TMetadata]) (PatchedRawActionResultValue[TMetadata], error) {
+	// The failure declaration determines whether results having a
+	// non-zero exit code may be written to the evaluation cache.
+	// Reject requests without one before executing anything.
+	failureDeclaration := key.Message.GetFailureDeclaration()
+	switch failureDeclaration {
+	case model_analysis_pb.FailureDeclaration_FAILURE_IS_ERROR,
+		model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA,
+		model_analysis_pb.FailureDeclaration_TEST:
+	default:
+		return PatchedRawActionResultValue[TMetadata]{}, fmt.Errorf("invalid failure declaration %s", failureDeclaration)
+	}
+
 	actionEncodersValue := e.GetActionEncodersValue(&model_analysis_pb.ActionEncoders_KeyBuilder{})
 	actionEncoders, gotActionEncoders := e.GetActionEncodersObject(&model_analysis_pb.ActionEncoders_KeyBuilder{})
 	if !actionEncodersValue.IsSet() || !gotActionEncoders {
@@ -117,7 +129,15 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 	// subsequent builds run the action again. This is in line with
 	// the remote execution API, which says that results having a
 	// status other than OK must not be cached.
-	if status.ErrorProto(result.Message.GetStatus().ToProto()) != nil {
+	//
+	// Results of commands that ran to completion with a non-zero
+	// exit code are only written to the evaluation cache if the
+	// requester reads the exit code as data. Otherwise the result is
+	// a failure (e.g., a compilation error or a failed test), which
+	// subsequent builds need to retry. A cache hit of this key or of
+	// any key depending on it would prevent that.
+	if status.ErrorProto(result.Message.GetStatus().ToProto()) != nil ||
+		(result.Message.GetExitCode() != 0 && failureDeclaration != model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA) {
 		e.TaintValue()
 	}
 
