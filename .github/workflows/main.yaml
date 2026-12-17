@@ -1160,6 +1160,49 @@
             }
          }
       },
+      "github_actions_credential_helper": {
+         "name": "github_actions_credential_helper",
+         "permissions": {
+            "contents": "read",
+            "id-token": "write"
+         },
+         "runs-on": "ubuntu-latest",
+         "steps": [
+            {
+               "name": "Check out source code",
+               "uses": "actions/checkout@v1"
+            },
+            {
+               "name": "Use a persistent Bazel repository cache",
+               "run": "echo \"common --repository_cache=${RUNNER_TEMP//\\\\//}/bazel-repository-cache\" >> ~/.bazelrc",
+               "shell": "bash"
+            },
+            {
+               "name": "Restore Bazel repository cache",
+               "uses": "actions/cache@v4",
+               "with": {
+                  "key": "bazel-repository-cache-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}",
+                  "path": "${{ runner.temp }}/bazel-repository-cache",
+                  "restore-keys": "bazel-repository-cache-${{ runner.os }}-"
+               }
+            },
+            {
+               "name": "Installing Bazel",
+               "run": "v=$(cat .bazelversion) && curl -L https://github.com/bazelbuild/bazel/releases/download/${v}/bazel-${v}-linux-x86_64 > ~/bazel && chmod +x ~/bazel && echo ~ >> ${GITHUB_PATH}",
+               "shell": "bash"
+            },
+            {
+               "name": "Download GitHub's JSON Web Key Set",
+               "run": "curl -fsSL https://token.actions.githubusercontent.com/.well-known/jwks > \"${RUNNER_TEMP}/github_jwks.json\"",
+               "shell": "bash"
+            },
+            {
+               "name": "Test bonanza_github_actions_credential_helper",
+               "run": "bazel test --test_output=errors --test_env=ACTIONS_ID_TOKEN_REQUEST_TOKEN --test_env=ACTIONS_ID_TOKEN_REQUEST_URL --test_env=BONANZA_GITHUB_JWKS=\"${RUNNER_TEMP}/github_jwks.json\" --test_env=GITHUB_REPOSITORY //pkg/credentials/githubactions/integrationtest:integrationtest_test",
+               "shell": "bash"
+            }
+         ]
+      },
       "lint": {
          "name": "lint",
          "runs-on": "ubuntu-latest",
