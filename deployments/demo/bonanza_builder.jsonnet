@@ -81,6 +81,10 @@ local statePath = std.extVar('STATE_PATH');
   objectStoreConcurrency: std.extVar('NCPU'),
   cacheLookupResultIndirectionMaximumAge: '86400s',
   minimumCachedGraphletHeight: 6,
+  // Public key of bonanza_credential_service, whose statements of
+  // which hosts a build may obtain credentials for are trusted.
+  credentialAuthorizationPkixPublicKeys: ['MCowBQYDK2VwAyEAsxT1tU8LeU6wnvDG4mdh34MCBYJNM12XgYyw3VXk+mY='],
+
   cacheTagSignaturePrivateKey: |||
     -----BEGIN PRIVATE KEY-----
     MC4CAQAwBQYDK2VwBCIEIB02dlibU4cQ7kQaoTg3f4VeXtrM0aM5q6VYslB+1UNE
