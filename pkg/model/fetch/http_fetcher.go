@@ -2,6 +2,7 @@ package fetch
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 
@@ -19,14 +20,14 @@ type httpFetcher struct {
 }
 
 // NewHTTPFetcher creates a Fetcher that is capable of fetching files
-// via HTTP and HTTPS.
+// via HTTP and HTTPS. The Transport of the client must be set.
 func NewHTTPFetcher(client *http.Client) Fetcher {
 	return &httpFetcher{
 		client: client,
 	}
 }
 
-func (f *httpFetcher) Fetch(ctx context.Context, url string, headers protorecord.RepeatedMessage[model_fetch_pb.Target_HeaderView]) (io.ReadCloser, int64, error) {
+func (f *httpFetcher) Fetch(ctx context.Context, url string, headers protorecord.RepeatedMessage[model_fetch_pb.Target_HeaderView], credentials CredentialSource) (io.ReadCloser, int64, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, 0, util.StatusWrapWithCode(err, codes.InvalidArgument, "Failed to create HTTP request")
@@ -35,8 +36,24 @@ func (f *httpFetcher) Fetch(ctx context.Context, url string, headers protorecord
 		req.Header.Set(entry.GetName(), entry.GetValue())
 	}
 
-	resp, err := f.client.Do(req)
+	// Obtain credentials for each request that is sent, including
+	// requests that follow redirects, as each of them may be sent
+	// to a different host.
+	client := *f.client
+	client.Transport = &credentialAddingRoundTripper{
+		base:        f.client.Transport,
+		credentials: credentials,
+	}
+	resp, err := client.Do(req)
 	if err != nil {
+		var credentialsErr credentialsError
+		if errors.As(err, &credentialsErr) {
+			return nil, 0, credentialsErr
+		}
+		var credentialsRejectedErr credentialsRejectedError
+		if errors.As(err, &credentialsRejectedErr) {
+			return nil, 0, credentialsRejectedErr
+		}
 		return nil, 0, util.StatusWrapfWithCode(err, codes.Internal, "Failed to download file %#v", url)
 	}
 
@@ -48,4 +65,88 @@ func (f *httpFetcher) Fetch(ctx context.Context, url string, headers protorecord
 	default:
 		return nil, 0, status.Errorf(codes.Internal, "Received unexpected HTTP response %#v", resp.Status)
 	}
+}
+
+// credentialsError is returned by credentialAddingRoundTripper if
+// credentials cannot be obtained. It allows the error to be
+// distinguished from transport errors, so that its code is preserved
+// and the execution fails instead of other URLs being tried: the result
+// would depend on the availability of the credential service, while
+// being cached under the keys of builds that have access to the host.
+type credentialsError struct {
+	err error
+}
+
+func (e credentialsError) GRPCStatus() *status.Status {
+	return status.Convert(e.err)
+}
+
+func (e credentialsError) Error() string {
+	return e.GRPCStatus().Err().Error()
+}
+
+// credentialsRejectedError is returned by credentialAddingRoundTripper
+// if a server responds with HTTP 401 or 403 to a request that was sent
+// with credentials, for example because they expired. Like in Bazel,
+// other URLs are tried. Unlike Bazel, if none provides the file, the
+// execution fails instead of returning a result, even if the build
+// permits the download to fail, as the result would depend on whether
+// the credentials were valid.
+type credentialsRejectedError struct {
+	err error
+}
+
+func (e credentialsRejectedError) GRPCStatus() *status.Status {
+	return status.Convert(e.err)
+}
+
+func (e credentialsRejectedError) Error() string {
+	return e.GRPCStatus().Err().Error()
+}
+
+// credentialAddingRoundTripper adds credentials to each request that
+// is sent through it. Credentials are only obtained for requests sent
+// over HTTPS, also after a redirect, so that they are never sent in
+// plain text.
+type credentialAddingRoundTripper struct {
+	base        http.RoundTripper
+	credentials CredentialSource
+}
+
+func (rt *credentialAddingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != "https" {
+		return rt.base.RoundTrip(req)
+	}
+	headers, err := rt.credentials.GetCredentials(req.Context(), req.URL)
+	if err != nil {
+		if req.Body != nil {
+			req.Body.Close()
+		}
+		return nil, credentialsError{err: util.StatusWrapf(err, "Failed to obtain credentials for %#v", req.URL.String())}
+	}
+	if len(headers) == 0 {
+		return rt.base.RoundTrip(req)
+	}
+
+	// Round trippers may not modify the request they are provided,
+	// so add the headers to a copy.
+	req = req.Clone(req.Context())
+	for name, values := range headers {
+		req.Header[http.CanonicalHeaderKey(name)] = values
+	}
+	resp, err := rt.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		// The server rejected the credentials, for example
+		// because they expired.
+		resp.Body.Close()
+		code := codes.PermissionDenied
+		if resp.StatusCode == http.StatusUnauthorized {
+			code = codes.Unauthenticated
+		}
+		return nil, credentialsRejectedError{err: status.Errorf(code, "Received HTTP response %#v for %#v, which was sent with credentials", resp.Status, req.URL.String())}
+	}
+	return resp, nil
 }

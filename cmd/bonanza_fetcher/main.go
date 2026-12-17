@@ -10,11 +10,13 @@ import (
 	"runtime"
 	"strconv"
 
+	"bonanza.build/pkg/credentials"
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_executewithstorage "bonanza.build/pkg/model/executewithstorage"
 	model_fetch "bonanza.build/pkg/model/fetch"
 	model_parser "bonanza.build/pkg/model/parser"
 	"bonanza.build/pkg/proto/configuration/bonanza_fetcher"
+	credentials_pb "bonanza.build/pkg/proto/credentials"
 	remoteworker_pb "bonanza.build/pkg/proto/remoteworker"
 	dag_pb "bonanza.build/pkg/proto/storage/dag"
 	object_pb "bonanza.build/pkg/proto/storage/object"
@@ -122,6 +124,18 @@ func main() {
 			fetchersByScheme["https"] = httpFetcher
 		}
 
+		credentialSourceFactory := model_fetch.UnavailableCredentialSourceFactory
+		if credentialServiceGRPCClient := configuration.GetCredentialServiceGrpcClient(); credentialServiceGRPCClient != nil {
+			if err := credentials.CheckClientTransportSecurity(credentialServiceGRPCClient); err != nil {
+				return util.StatusWrap(err, "Invalid credential service gRPC client")
+			}
+			credentialServiceConnection, err := grpcClientFactory.NewClientFromConfiguration(credentialServiceGRPCClient, dependenciesGroup)
+			if err != nil {
+				return util.StatusWrap(err, "Failed to create credential service gRPC client")
+			}
+			credentialSourceFactory = model_fetch.NewGRPCCredentialSourceFactory(credentials_pb.NewCredentialsClient(credentialServiceConnection))
+		}
+
 		concurrencyLength := len(strconv.FormatUint(configuration.GetConcurrency()-1, 10))
 		for threadID := uint64(0); threadID < configuration.GetConcurrency(); threadID++ {
 			workerID := map[string]string{}
@@ -144,6 +158,7 @@ func main() {
 							dagUploader,
 							model_fetch.NewSchemeDemultiplexingFetcher(fetchersByScheme),
 							filePool,
+							credentialSourceFactory,
 							model_encoding.NewBinaryEncoderFactory(configuration.GetPermitUnencryptedBinaryEncoders()),
 							clock.SystemClock,
 						),

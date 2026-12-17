@@ -44,12 +44,18 @@ message Action {
 
   // Grant of the build that the action belongs to, which identifies
   // the build to whoever hands out the credentials needed to run the
-  // action. It is only sent to the worker as part of the request. It
-  // is not stored, nor part of the key of any cached result.
+  // action. Workers that cannot obtain credentials reject actions that
+  // carry a grant, and fail the execution if they cannot obtain the
+  // credentials the action needs, so that no result is produced
+  // without them. It is only sent to the worker as part of the
+  // request. It is not stored, nor part of the key of any cached
+  // result.
   bytes credential_grant = 5;
 
   // Names of hosts for which the action may obtain credentials using
   // the grant, in lower case and unique, in no particular order.
+  // Workers don't obtain credentials for any other host on behalf of
+  // the action, even if the credential service would hand them out.
   //
   // Like the grant, this is only sent to the worker as part of the
   // request. It is not stored, nor part of the key of any cached

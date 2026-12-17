@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"bonanza.build/pkg/bazelclient/arguments"
 	"bonanza.build/pkg/bazelclient/commands"
@@ -295,6 +296,7 @@ func (l *outcomesLoader) loadFromStorage(ctx context.Context, argument string, c
 					})).Build()),
 			)
 		}),
+		executionTimeout:   24 * time.Hour,
 		keyFileDescriptors: []*reflection.FileDescriptor{model_graphanalysis_pb.GraphanalysisFileDescriptor},
 	})
 

@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net/url"
 
+	"bonanza.build/pkg/credentials"
 	"bonanza.build/pkg/crypto"
 	"bonanza.build/pkg/encoding/protorecord"
 	model_core "bonanza.build/pkg/model/core"
@@ -26,6 +28,46 @@ import (
 var fetchActionObjectType = util.Must(protorecord.NewKey(model_fetch_pb.ActionView{}.Type()))
 
 func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx context.Context, key model_analysis_pb.HttpFileContents_KeyView, e HTTPFileContentsEnvironment[TReference, TMetadata]) (PatchedHTTPFileContentsValue[TMetadata], error) {
+	fetchOptions := key.GetFetchOptions()
+	if !fetchOptions.IsSet() {
+		return PatchedHTTPFileContentsValue[TMetadata]{}, errors.New("no fetch options provided")
+	}
+	target := fetchOptions.GetTarget()
+	if !target.IsSet() {
+		return PatchedHTTPFileContentsValue[TMetadata]{}, errors.New("no target provided")
+	}
+
+	// Depend on whether the build may use credentials for each of
+	// the hosts that are accessed. The result of a fetch that used
+	// credentials is then only reused by builds that may use them
+	// as well, and so are any results derived from it. Builds that
+	// may not use them fetch the file again, without credentials.
+	gotCredentialHostAccess := true
+	var authorizedHosts []string
+	checkedHosts := map[string]struct{}{}
+	for rawURL := range target.GetUrls().Values() {
+		parsedURL, err := url.Parse(rawURL)
+		if err != nil {
+			continue
+		}
+		// Fetchers never obtain credentials for hosts whose
+		// names contain non-ASCII characters.
+		host, ok := credentials.CanonicalHost(parsedURL.Hostname())
+		if !ok || host == "" {
+			continue
+		}
+		if _, ok := checkedHosts[host]; ok {
+			continue
+		}
+		checkedHosts[host] = struct{}{}
+		credentialHostAccess := e.GetCredentialHostAccessValue((&model_analysis_pb.CredentialHostAccess_KeyBuilder{}).SetHost(host))
+		if !credentialHostAccess.IsSet() {
+			gotCredentialHostAccess = false
+		} else if credentialHostAccess.Message.GetAuthorized() {
+			authorizedHosts = append(authorizedHosts, host)
+		}
+	}
+
 	actionEncodersValue := e.GetActionEncodersValue(&model_analysis_pb.ActionEncoders_KeyBuilder{})
 	actionEncoders, gotActionEncoders := e.GetActionEncodersObject(&model_analysis_pb.ActionEncoders_KeyBuilder{})
 	fetchPlatform := e.GetRegisteredFetchPlatformValue(&model_analysis_pb.RegisteredFetchPlatform_KeyBuilder{})
@@ -35,7 +77,8 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 		!gotActionEncoders ||
 		!fetchPlatform.IsSet() ||
 		!fileCreationParametersValue.IsSet() ||
-		!registeredFetchPlatformValue.IsSet() {
+		!registeredFetchPlatformValue.IsSet() ||
+		!gotCredentialHostAccess {
 		return PatchedHTTPFileContentsValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
@@ -44,14 +87,11 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 		return PatchedHTTPFileContentsValue[TMetadata]{}, fmt.Errorf("invalid fetch platform PKIX public key: %w", err)
 	}
 
-	fetchOptions := key.GetFetchOptions()
-	if !fetchOptions.IsSet() {
-		return PatchedHTTPFileContentsValue[TMetadata]{}, errors.New("no fetch options provided")
-	}
-
-	target := fetchOptions.GetTarget()
-	if !target.IsSet() {
-		return PatchedHTTPFileContentsValue[TMetadata]{}, errors.New("no target provided")
+	// Only send the grant of the build to the fetcher if it may
+	// use credentials for any of the hosts.
+	var credentialGrant []byte
+	if len(authorizedHosts) > 0 {
+		credentialGrant = c.credentialGrant
 	}
 
 	createdAction, err := actionEncoders.Creators.FetchAction.CreateObject(
@@ -90,6 +130,9 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 			Reference: &actionReference,
 			Encoders:  actionEncodersValue.Message.GetActionEncoders(),
 			Type:      fetchActionObjectType,
+
+			CredentialGrant: credentialGrant,
+			CredentialHosts: authorizedHosts,
 		},
 		encryptedaction_pb.Action_AdditionalData_builder{
 			StableFingerprint: stableFingerprint[:],
