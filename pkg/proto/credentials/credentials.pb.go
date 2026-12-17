@@ -10,6 +10,7 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
+	emptypb "google.golang.org/protobuf/types/known/emptypb"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	unsafe "unsafe"
@@ -820,11 +821,71 @@ func (b0 RenewAuthorizationResponse_builder) Build() *RenewAuthorizationResponse
 	return m0
 }
 
+type RevokeGrantRequest struct {
+	state            protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Grant []byte                 `protobuf:"bytes,1,opt,name=grant"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *RevokeGrantRequest) Reset() {
+	*x = RevokeGrantRequest{}
+	mi := &file_bonanza_build_pkg_proto_credentials_credentials_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeGrantRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeGrantRequest) ProtoMessage() {}
+
+func (x *RevokeGrantRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_bonanza_build_pkg_proto_credentials_credentials_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *RevokeGrantRequest) GetGrant() []byte {
+	if x != nil {
+		return x.xxx_hidden_Grant
+	}
+	return nil
+}
+
+func (x *RevokeGrantRequest) SetGrant(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_Grant = v
+}
+
+type RevokeGrantRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Grant []byte
+}
+
+func (b0 RevokeGrantRequest_builder) Build() *RevokeGrantRequest {
+	m0 := &RevokeGrantRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Grant = b.Grant
+	return m0
+}
+
 var File_bonanza_build_pkg_proto_credentials_credentials_proto protoreflect.FileDescriptor
 
 const file_bonanza_build_pkg_proto_credentials_credentials_proto_rawDesc = "" +
 	"\n" +
-	"5bonanza.build/pkg/proto/credentials/credentials.proto\x12\x13bonanza.credentials\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"4\n" +
+	"5bonanza.build/pkg/proto/credentials/credentials.proto\x12\x13bonanza.credentials\x1a\x1egoogle/protobuf/duration.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"4\n" +
 	"\x06Header\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06values\x18\x02 \x03(\tR\x06values\"a\n" +
@@ -855,15 +916,18 @@ const file_bonanza_build_pkg_proto_credentials_credentials_proto_rawDesc = "" +
 	"\x05grant\x18\x01 \x01(\fB\x03\x80\x01\x01R\x05grant\"{\n" +
 	"\x1aRenewAuthorizationResponse\x12$\n" +
 	"\rauthorization\x18\x01 \x01(\fR\rauthorization\x127\n" +
-	"\x17authorization_signature\x18\x02 \x01(\fR\x16authorizationSignature2\xd1\x02\n" +
+	"\x17authorization_signature\x18\x02 \x01(\fR\x16authorizationSignature\"/\n" +
+	"\x12RevokeGrantRequest\x12\x19\n" +
+	"\x05grant\x18\x01 \x01(\fB\x03\x80\x01\x01R\x05grant2\xa1\x03\n" +
 	"\vCredentials\x12`\n" +
 	"\vCreateGrant\x12'.bonanza.credentials.CreateGrantRequest\x1a(.bonanza.credentials.CreateGrantResponse\x12i\n" +
 	"\x0eGetCredentials\x12*.bonanza.credentials.GetCredentialsRequest\x1a+.bonanza.credentials.GetCredentialsResponse\x12u\n" +
-	"\x12RenewAuthorization\x12..bonanza.credentials.RenewAuthorizationRequest\x1a/.bonanza.credentials.RenewAuthorizationResponse2\x86\x01\n" +
+	"\x12RenewAuthorization\x12..bonanza.credentials.RenewAuthorizationRequest\x1a/.bonanza.credentials.RenewAuthorizationResponse\x12N\n" +
+	"\vRevokeGrant\x12'.bonanza.credentials.RevokeGrantRequest\x1a\x16.google.protobuf.Empty2\x86\x01\n" +
 	"\x12CommandCredentials\x12p\n" +
 	"\x0eGetCredentials\x121.bonanza.credentials.GetCommandCredentialsRequest\x1a+.bonanza.credentials.GetCredentialsResponseB*Z#bonanza.build/pkg/proto/credentials\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
-var file_bonanza_build_pkg_proto_credentials_credentials_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_bonanza_build_pkg_proto_credentials_credentials_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_bonanza_build_pkg_proto_credentials_credentials_proto_goTypes = []any{
 	(*Header)(nil),                       // 0: bonanza.credentials.Header
 	(*HostCredentials)(nil),              // 1: bonanza.credentials.HostCredentials
@@ -875,27 +939,31 @@ var file_bonanza_build_pkg_proto_credentials_credentials_proto_goTypes = []any{
 	(*GetCommandCredentialsRequest)(nil), // 7: bonanza.credentials.GetCommandCredentialsRequest
 	(*RenewAuthorizationRequest)(nil),    // 8: bonanza.credentials.RenewAuthorizationRequest
 	(*RenewAuthorizationResponse)(nil),   // 9: bonanza.credentials.RenewAuthorizationResponse
-	(*durationpb.Duration)(nil),          // 10: google.protobuf.Duration
-	(*timestamppb.Timestamp)(nil),        // 11: google.protobuf.Timestamp
+	(*RevokeGrantRequest)(nil),           // 10: bonanza.credentials.RevokeGrantRequest
+	(*durationpb.Duration)(nil),          // 11: google.protobuf.Duration
+	(*timestamppb.Timestamp)(nil),        // 12: google.protobuf.Timestamp
+	(*emptypb.Empty)(nil),                // 13: google.protobuf.Empty
 }
 var file_bonanza_build_pkg_proto_credentials_credentials_proto_depIdxs = []int32{
 	0,  // 0: bonanza.credentials.HostCredentials.headers:type_name -> bonanza.credentials.Header
 	1,  // 1: bonanza.credentials.CreateGrantRequest.host_credentials:type_name -> bonanza.credentials.HostCredentials
-	10, // 2: bonanza.credentials.CreateGrantRequest.lifetime:type_name -> google.protobuf.Duration
-	11, // 3: bonanza.credentials.CreateGrantResponse.expiration_time:type_name -> google.protobuf.Timestamp
-	11, // 4: bonanza.credentials.Authorization.expiration_time:type_name -> google.protobuf.Timestamp
+	11, // 2: bonanza.credentials.CreateGrantRequest.lifetime:type_name -> google.protobuf.Duration
+	12, // 3: bonanza.credentials.CreateGrantResponse.expiration_time:type_name -> google.protobuf.Timestamp
+	12, // 4: bonanza.credentials.Authorization.expiration_time:type_name -> google.protobuf.Timestamp
 	0,  // 5: bonanza.credentials.GetCredentialsResponse.headers:type_name -> bonanza.credentials.Header
-	11, // 6: bonanza.credentials.GetCredentialsResponse.expires:type_name -> google.protobuf.Timestamp
+	12, // 6: bonanza.credentials.GetCredentialsResponse.expires:type_name -> google.protobuf.Timestamp
 	2,  // 7: bonanza.credentials.Credentials.CreateGrant:input_type -> bonanza.credentials.CreateGrantRequest
 	5,  // 8: bonanza.credentials.Credentials.GetCredentials:input_type -> bonanza.credentials.GetCredentialsRequest
 	8,  // 9: bonanza.credentials.Credentials.RenewAuthorization:input_type -> bonanza.credentials.RenewAuthorizationRequest
-	7,  // 10: bonanza.credentials.CommandCredentials.GetCredentials:input_type -> bonanza.credentials.GetCommandCredentialsRequest
-	3,  // 11: bonanza.credentials.Credentials.CreateGrant:output_type -> bonanza.credentials.CreateGrantResponse
-	6,  // 12: bonanza.credentials.Credentials.GetCredentials:output_type -> bonanza.credentials.GetCredentialsResponse
-	9,  // 13: bonanza.credentials.Credentials.RenewAuthorization:output_type -> bonanza.credentials.RenewAuthorizationResponse
-	6,  // 14: bonanza.credentials.CommandCredentials.GetCredentials:output_type -> bonanza.credentials.GetCredentialsResponse
-	11, // [11:15] is the sub-list for method output_type
-	7,  // [7:11] is the sub-list for method input_type
+	10, // 10: bonanza.credentials.Credentials.RevokeGrant:input_type -> bonanza.credentials.RevokeGrantRequest
+	7,  // 11: bonanza.credentials.CommandCredentials.GetCredentials:input_type -> bonanza.credentials.GetCommandCredentialsRequest
+	3,  // 12: bonanza.credentials.Credentials.CreateGrant:output_type -> bonanza.credentials.CreateGrantResponse
+	6,  // 13: bonanza.credentials.Credentials.GetCredentials:output_type -> bonanza.credentials.GetCredentialsResponse
+	9,  // 14: bonanza.credentials.Credentials.RenewAuthorization:output_type -> bonanza.credentials.RenewAuthorizationResponse
+	13, // 15: bonanza.credentials.Credentials.RevokeGrant:output_type -> google.protobuf.Empty
+	6,  // 16: bonanza.credentials.CommandCredentials.GetCredentials:output_type -> bonanza.credentials.GetCredentialsResponse
+	12, // [12:17] is the sub-list for method output_type
+	7,  // [7:12] is the sub-list for method input_type
 	7,  // [7:7] is the sub-list for extension type_name
 	7,  // [7:7] is the sub-list for extension extendee
 	0,  // [0:7] is the sub-list for field type_name
@@ -912,7 +980,7 @@ func file_bonanza_build_pkg_proto_credentials_credentials_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bonanza_build_pkg_proto_credentials_credentials_proto_rawDesc), len(file_bonanza_build_pkg_proto_credentials_credentials_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   10,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

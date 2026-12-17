@@ -977,6 +977,17 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	// access to a host.
 	buildExecutionTimeout := 24 * time.Hour
 	credentialGrant := createCredentialGrant(context.Background(), logger, commonFlags, credentialHelpers, buildExecutionTimeout)
+	if grant := credentialGrant.GetGrant(); len(grant) > 0 {
+		defer revokeCredentialGrantOnInterrupt(logger, commonFlags, credentialHelpers, grant)()
+		logger = grantRevokingLogger{
+			Logger: logger,
+			revoke: func() {
+				if err := revokeCredentialGrant(context.Background(), commonFlags, credentialHelpers, grant); err != nil {
+					logger.Error(formatted.Textf("Failed to revoke the credential grant of the build: %s", err))
+				}
+			},
+		}
+	}
 
 	overrides, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) (protorecord.PayloadBuilder, error) {
 		newOverride := func(keyType protorecord.Built[messagetype_pb.TypeView], key protorecord.PayloadBuilder, value model_core.PatchedMessage[*model_core_pb.OpaqueBuilder, dag.ObjectContentsWalker]) (*model_evaluation_pb.EvaluationsBuilder, []byte, error) {

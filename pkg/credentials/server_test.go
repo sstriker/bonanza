@@ -290,6 +290,31 @@ func TestServer(t *testing.T) {
 		require.Equal(t, status.Error(codes.NotFound, "Grant is unknown or has expired"), err)
 	})
 
+	t.Run("RevokeGrant", func(t *testing.T) {
+		// Revoked grants can no longer be used.
+		revokedGrant := createGrant(t, developerCtx, time.Hour)
+		_, err := server.RevokeGrant(context.Background(), credentials_pb.RevokeGrantRequest_builder{
+			Grant: revokedGrant,
+		}.Build())
+		require.NoError(t, err)
+
+		_, err = server.GetCredentials(fetcherCtx, credentials_pb.GetCredentialsRequest_builder{
+			Grant: revokedGrant,
+			Uri:   "https://github.com/acme/app.tar.gz",
+		}.Build())
+		require.Equal(t, status.Error(codes.NotFound, "Grant is unknown or has expired"), err)
+
+		// Revoking grants that are not known succeeds.
+		_, err = server.RevokeGrant(context.Background(), credentials_pb.RevokeGrantRequest_builder{
+			Grant: revokedGrant,
+		}.Build())
+		require.NoError(t, err)
+
+		// Other grants are not affected.
+		_, err = getCredentials(fetcherCtx, grant, "https://github.com/acme/app.tar.gz")
+		require.NoError(t, err)
+	})
+
 	t.Run("InvalidHostName", func(t *testing.T) {
 		_, err := server.CreateGrant(developerCtx, credentials_pb.CreateGrantRequest_builder{
 			HostCredentials: []*credentials_pb.HostCredentials{

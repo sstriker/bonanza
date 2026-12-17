@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -145,15 +146,14 @@ func (s *server) CreateGrant(ctx context.Context, request *credentials_pb.Create
 		}
 	}
 	creatorAuthenticationMetadata := auth.AuthenticationMetadataFromContext(ctx)
-	key := sha256.Sum256(grantValue[:])
-	s.grants[key] = &grant{
+	s.grants[sha256.Sum256(grantValue[:])] = &grant{
 		creatorAuthenticationMetadata: creatorAuthenticationMetadata,
 		hostCredentials:               hostCredentials,
 		expirationTime:                expirationTime,
 	}
 	s.lock.Unlock()
 
-	authorization, signature, err := s.signAuthorization(ctx, key, creatorAuthenticationMetadata, hostCredentials, now, expirationTime)
+	authorization, signature, err := s.signAuthorization(ctx, sha256.Sum256(grantValue[:]), creatorAuthenticationMetadata, hostCredentials, now, expirationTime)
 	if err != nil {
 		return nil, err
 	}
@@ -199,6 +199,15 @@ func (s *server) signAuthorization(ctx context.Context, key grantKey, creatorAut
 		return nil, nil, util.StatusWrapWithCode(err, codes.Internal, "Failed to marshal authorization")
 	}
 	return authorization, ed25519.Sign(s.signingKey, authorization), nil
+}
+
+func (s *server) RevokeGrant(ctx context.Context, request *credentials_pb.RevokeGrantRequest) (*emptypb.Empty, error) {
+	// Anyone holding the grant may revoke it, as anyone holding it
+	// could also use it to stop the build in other ways.
+	s.lock.Lock()
+	delete(s.grants, sha256.Sum256(request.GetGrant()))
+	s.lock.Unlock()
+	return &emptypb.Empty{}, nil
 }
 
 func (s *server) RenewAuthorization(ctx context.Context, request *credentials_pb.RenewAuthorizationRequest) (*credentials_pb.RenewAuthorizationResponse, error) {

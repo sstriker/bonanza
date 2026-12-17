@@ -66,7 +66,9 @@ type ComputerFactory[TReference any, TMetadata model_core.ReferenceMetadata] int
 // that needs to be performed in the background for as long as the
 // build runs, such as renewing the build's access to credentials. If
 // it returns an error, the build fails with that error. It must return
-// once its context is done.
+// once its context is done. If the build fails before it starts, the
+// task is called with a context that is already done, so that it can
+// release what it holds.
 type BackgroundTask func(ctx context.Context) error
 
 type executor struct {
@@ -340,6 +342,14 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			setFailure(status.Convert(err))
 			return result
 		}
+		backgroundTaskStarted := false
+		defer func() {
+			if backgroundTask != nil && !backgroundTaskStarted {
+				ctxDone, cancel := context.WithCancel(ctx)
+				cancel()
+				backgroundTask(ctxDone)
+			}
+		}()
 		recursiveComputer := NewRecursiveComputer(
 			NewLeakCheckingComputer(
 				computer,
@@ -442,6 +452,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			// Launch a goroutine for work that the computer
 			// needs to perform for as long as the build runs.
 			if backgroundTask != nil {
+				backgroundTaskStarted = true
 				dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 					return backgroundTask(ctx)
 				})

@@ -86,9 +86,13 @@ func (cf *baseComputerFactory[TReference, TMetadata]) NewComputer(ctx context.Co
 	// may obtain credentials for are reused based on its bytes
 	// alone. Validate it before the build starts, and pair it with
 	// the grant. Builds that carry a grant renew the statement in
-	// the background.
+	// the background, and revoke the grant when they end.
 	authorization, signature, err := getCredentialAuthorizationOverride(namespace.ReferenceFormat, overrides)
 	if err != nil {
+		// The build can't start, so its grant is of no use.
+		if len(credentialGrant) > 0 && cf.credentialsClient != nil {
+			credentials.RevokeGrant(ctx, cf.credentialsClient, credentialGrant)
+		}
 		return nil, nil, err
 	}
 	var buildAuthorization *credentials.BuildAuthorization

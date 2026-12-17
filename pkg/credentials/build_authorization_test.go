@@ -21,18 +21,28 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // renewingCredentialsClient is a CredentialsClient that only
-// implements RenewAuthorization.
+// implements RenewAuthorization and RevokeGrant.
 type renewingCredentialsClient struct {
 	credentials_pb.CredentialsClient
-	renew func(request *credentials_pb.RenewAuthorizationRequest) (*credentials_pb.RenewAuthorizationResponse, error)
+	renew   func(request *credentials_pb.RenewAuthorizationRequest) (*credentials_pb.RenewAuthorizationResponse, error)
+	revokes *int
 }
 
 func (c renewingCredentialsClient) RenewAuthorization(ctx context.Context, request *credentials_pb.RenewAuthorizationRequest, opts ...grpc.CallOption) (*credentials_pb.RenewAuthorizationResponse, error) {
 	return c.renew(request)
+}
+
+func (c renewingCredentialsClient) RevokeGrant(ctx context.Context, request *credentials_pb.RevokeGrantRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	if string(request.GetGrant()) != "grant" {
+		panic("unexpected grant")
+	}
+	*c.revokes++
+	return &emptypb.Empty{}, nil
 }
 
 // fakeClock is a mock clock whose time only advances when a timer
@@ -95,8 +105,11 @@ func TestBuildAuthorization(t *testing.T) {
 			AuthorizationSignature: ed25519.Sign(signingKey, authorization),
 		}.Build()
 	}
+	// Number of times the grant was revoked.
+	var revokes int
 	newClient := func(responses ...any) credentials_pb.CredentialsClient {
-		return renewingCredentialsClient{renew: func(request *credentials_pb.RenewAuthorizationRequest) (*credentials_pb.RenewAuthorizationResponse, error) {
+		revokes = 0
+		return renewingCredentialsClient{revokes: &revokes, renew: func(request *credentials_pb.RenewAuthorizationRequest) (*credentials_pb.RenewAuthorizationResponse, error) {
 			require.Equal(t, grant, request.GetGrant())
 			require.NotEmpty(t, responses, "Statement should not be renewed")
 			response := responses[0]
@@ -140,9 +153,12 @@ func TestBuildAuthorization(t *testing.T) {
 			{"UnknownField", time.Unix(1000, 0), unknownField, ed25519.Sign(signingKey, unknownField), "credential authorization contains fields that are not known"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				// The grant is revoked, as the build
+				// can't start.
 				ctrl := gomock.NewController(t)
 				_, err := credentials.NewBuildAuthorization(context.Background(), newClient(), grant, publicKeys, newFakeClock(ctrl, tc.now), tc.authorization, tc.signature)
 				testutil.RequireEqualStatus(t, status.Error(codes.InvalidArgument, "Invalid credential authorization: "+tc.err), err)
+				require.Equal(t, 1, revokes)
 			})
 		}
 
@@ -150,6 +166,7 @@ func TestBuildAuthorization(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			_, err := credentials.NewBuildAuthorization(context.Background(), newClient(), grant, publicKeys, newFakeClock(ctrl, time.Unix(1000, 0)), noHosts, ed25519.Sign(signingKey, noHosts))
 			testutil.RequireEqualStatus(t, status.Error(codes.InvalidArgument, "Credential authorization lists no hosts, meaning that the build should not carry a grant"), err)
+			require.Equal(t, 1, revokes)
 		})
 	})
 
@@ -162,10 +179,13 @@ func TestBuildAuthorization(t *testing.T) {
 		buildAuthorization, err := credentials.NewBuildAuthorization(context.Background(), newClient(newResponse([]string{"example.com", "github.com"}, time.Unix(1700, 0))), grant, publicKeys, clock, initial, initialSignature)
 		require.NoError(t, err)
 		require.NoError(t, buildAuthorization.Err())
+		require.Equal(t, 0, revokes)
 
-		// If it can't be renewed, the build doesn't start.
+		// If it can't be renewed, the build doesn't start, and
+		// the grant is revoked.
 		_, err = credentials.NewBuildAuthorization(context.Background(), newClient(status.Error(codes.NotFound, "Grant is unknown or has expired")), grant, publicKeys, clock, initial, initialSignature)
 		testutil.RequireEqualStatus(t, status.Error(codes.NotFound, "Failed to renew the expired credential authorization of the build: Credential service refused to renew the credential authorization of the build: Grant is unknown or has expired"), err)
+		require.Equal(t, 1, revokes)
 	})
 
 	t.Run("Renewal", func(t *testing.T) {
@@ -174,7 +194,7 @@ func TestBuildAuthorization(t *testing.T) {
 		// host, as it may still reuse results that depend on
 		// it. The next renewal is again halfway the lifetime of
 		// the new statement. Stop the build while waiting for
-		// it.
+		// it. The grant is revoked when the build ends.
 		ctrl := gomock.NewController(t)
 		clock := newFakeClock(ctrl, time.Unix(1000, 0))
 		buildAuthorization := newBuildAuthorization(clock, newClient(newResponse([]string{"example.com", "github.com"}, time.Unix(1450, 0))))
@@ -183,6 +203,7 @@ func TestBuildAuthorization(t *testing.T) {
 		clock.expectBlockingTimer(150*time.Second, cancel)
 		require.NoError(t, buildAuthorization.Run(ctx))
 		require.NoError(t, buildAuthorization.Err())
+		require.Equal(t, 1, revokes)
 	})
 
 	t.Run("Withdrawn", func(t *testing.T) {

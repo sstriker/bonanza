@@ -11,6 +11,7 @@ import (
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
 	status "google.golang.org/grpc/status"
+	emptypb "google.golang.org/protobuf/types/known/emptypb"
 )
 
 // This is a compile-time assertion to ensure that this generated file
@@ -22,6 +23,7 @@ const (
 	Credentials_CreateGrant_FullMethodName        = "/bonanza.credentials.Credentials/CreateGrant"
 	Credentials_GetCredentials_FullMethodName     = "/bonanza.credentials.Credentials/GetCredentials"
 	Credentials_RenewAuthorization_FullMethodName = "/bonanza.credentials.Credentials/RenewAuthorization"
+	Credentials_RevokeGrant_FullMethodName        = "/bonanza.credentials.Credentials/RevokeGrant"
 )
 
 // CredentialsClient is the client API for Credentials service.
@@ -31,6 +33,7 @@ type CredentialsClient interface {
 	CreateGrant(ctx context.Context, in *CreateGrantRequest, opts ...grpc.CallOption) (*CreateGrantResponse, error)
 	GetCredentials(ctx context.Context, in *GetCredentialsRequest, opts ...grpc.CallOption) (*GetCredentialsResponse, error)
 	RenewAuthorization(ctx context.Context, in *RenewAuthorizationRequest, opts ...grpc.CallOption) (*RenewAuthorizationResponse, error)
+	RevokeGrant(ctx context.Context, in *RevokeGrantRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 }
 
 type credentialsClient struct {
@@ -71,6 +74,16 @@ func (c *credentialsClient) RenewAuthorization(ctx context.Context, in *RenewAut
 	return out, nil
 }
 
+func (c *credentialsClient) RevokeGrant(ctx context.Context, in *RevokeGrantRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, Credentials_RevokeGrant_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CredentialsServer is the server API for Credentials service.
 // All implementations should embed UnimplementedCredentialsServer
 // for forward compatibility.
@@ -78,6 +91,7 @@ type CredentialsServer interface {
 	CreateGrant(context.Context, *CreateGrantRequest) (*CreateGrantResponse, error)
 	GetCredentials(context.Context, *GetCredentialsRequest) (*GetCredentialsResponse, error)
 	RenewAuthorization(context.Context, *RenewAuthorizationRequest) (*RenewAuthorizationResponse, error)
+	RevokeGrant(context.Context, *RevokeGrantRequest) (*emptypb.Empty, error)
 }
 
 // UnimplementedCredentialsServer should be embedded to have
@@ -95,6 +109,9 @@ func (UnimplementedCredentialsServer) GetCredentials(context.Context, *GetCreden
 }
 func (UnimplementedCredentialsServer) RenewAuthorization(context.Context, *RenewAuthorizationRequest) (*RenewAuthorizationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RenewAuthorization not implemented")
+}
+func (UnimplementedCredentialsServer) RevokeGrant(context.Context, *RevokeGrantRequest) (*emptypb.Empty, error) {
+	return nil, status.Error(codes.Unimplemented, "method RevokeGrant not implemented")
 }
 func (UnimplementedCredentialsServer) testEmbeddedByValue() {}
 
@@ -170,6 +187,24 @@ func _Credentials_RenewAuthorization_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Credentials_RevokeGrant_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RevokeGrantRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CredentialsServer).RevokeGrant(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Credentials_RevokeGrant_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CredentialsServer).RevokeGrant(ctx, req.(*RevokeGrantRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Credentials_ServiceDesc is the grpc.ServiceDesc for Credentials service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -188,6 +223,10 @@ var Credentials_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RenewAuthorization",
 			Handler:    _Credentials_RenewAuthorization_Handler,
+		},
+		{
+			MethodName: "RevokeGrant",
+			Handler:    _Credentials_RevokeGrant_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
