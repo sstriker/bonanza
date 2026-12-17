@@ -63,26 +63,35 @@ message AnalysisEncoders {
 // within its execution timeout. Failures to execute the action for any
 // other reason always yield an error.
 //
-// Results of all declarations are currently cached alike.
+// The declaration also determines whether results of commands that ran
+// to completion with a non-zero exit code are written to the evaluation
+// cache. Results whose status is not OK (e.g., timeouts, or failures to
+// download inputs or to start the command) are never written to the
+// evaluation cache, regardless of the declaration.
 enum FailureDeclaration {
   // No declaration was provided. Requests for action results without
   // a declaration are rejected.
   FAILURE_DECLARATION_UNSPECIFIED = 0;
 
   // The requester needs the action to succeed, as is the case for
-  // SuccessfulActionResult. A timeout yields an error.
+  // SuccessfulActionResult. A timeout yields an error. Results having
+  // a non-zero exit code are not written to the evaluation cache, so
+  // that subsequent builds run the action again.
   FAILURE_IS_ERROR = 1;
 
   // The requester reads the exit code of the action as data, as is
   // the case for repository_ctx.execute(), repository_ctx.which(), and
   // probes of paths that are not part of the input root. A timeout
-  // yields an error.
+  // yields an error. Results having a non-zero exit code are written
+  // to the evaluation cache like any other value.
   EXIT_CODE_IS_DATA = 2;
 
   // The action executes a test. The exit code is read as data, and a
   // timeout is reported through the timed_out field of the value, as
   // opposed to yielding an error. This gives access to the logs and
-  // outputs that were captured up to that point.
+  // outputs that were captured up to that point. Results having a
+  // non-zero exit code are not written to the evaluation cache, so
+  // that subsequent builds run the test again.
   TEST = 3;
 }
 
@@ -2493,6 +2502,15 @@ message RawActionResult {
       template: "Executing action"
     };
     ExecuteRequest execute_request = 1;
+
+    // How the requester treats the action failing, copied from the
+    // key of ActionResult. It determines whether a result having a
+    // non-zero exit code may be written to the evaluation cache. As
+    // every key has a single entry in the evaluation cache, it needs
+    // to be part of this key, as opposed to being decided by the
+    // requester. This field MUST be set to a value other than
+    // FAILURE_DECLARATION_UNSPECIFIED.
+    FailureDeclaration failure_declaration = 2;
   }
 
   message Progress {
