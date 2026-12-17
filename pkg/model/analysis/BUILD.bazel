@@ -221,6 +221,7 @@ go_test(
         "configured_target_outputs_and_actions_internal_test.go",
         "configured_target_test.go",
         "credential_host_access_internal_test.go",
+        "credentials_hint_internal_test.go",
         "declared_toolchain_test.go",
         "declared_toolchains_for_pattern_test.go",
         "file_root_internal_test.go",
