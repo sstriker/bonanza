@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -66,7 +65,15 @@ func (c *baseComputer[TReference, TMetadata]) createInitialConfiguration(
 			if err != nil {
 				return model_core.PatchedMessage[*model_core_pb.DecodableReferenceBuilder, TMetadata]{}, fmt.Errorf("invalid build setting label %#v: %w", buildSettingOverride.GetLabel(), err)
 			}
-			expectedOutput, err := getExpectedTransitionOutput[TReference, TMetadata](e, rootPackage, apparentBuildSettingLabel)
+			canonicalBuildSettingLabel, err := label.Canonicalize(newLabelResolver(e), rootPackage.GetCanonicalRepo(), apparentBuildSettingLabel)
+			if err != nil {
+				if errors.Is(err, evaluation.ErrMissingDependency) {
+					missingDependencies = true
+					continue
+				}
+				return model_core.PatchedMessage[*model_core_pb.DecodableReferenceBuilder, TMetadata]{}, fmt.Errorf("build setting %#v: %w", buildSettingOverride.GetLabel(), err)
+			}
+			expectedOutput, err := getExpectedTransitionOutput[TReference, TMetadata](e, rootPackage, canonicalBuildSettingLabel)
 			if err != nil {
 				if errors.Is(err, evaluation.ErrMissingDependency) {
 					missingDependencies = true
@@ -206,7 +213,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeExecTransitionValue(ctx con
 	if err != nil {
 		return PatchedExecTransitionValue[TMetadata]{}, err
 	}
-	expectedOutputs, outputsDict, err := c.performUserDefinedTransition(
+	configurations, err := c.performUserDefinedTransition(
 		ctx,
 		e,
 		analysisReaders,
@@ -222,13 +229,10 @@ func (c *baseComputer[TReference, TMetadata]) ComputeExecTransitionValue(ctx con
 		return PatchedExecTransitionValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
-	if l := len(outputsDict); l > 1 {
+	if l := len(configurations); l > 1 {
 		return PatchedExecTransitionValue[TMetadata]{}, fmt.Errorf("exec transition yielded %d configurations, while exactly 1 was expected", l)
 	}
-	buildSettingValuesToApply, err := getCanonicalTransitionOutputValuesFromDict(thread, expectedOutputs, slices.Collect(maps.Values(outputsDict))[0])
-	if err != nil {
-		return PatchedExecTransitionValue[TMetadata]{}, err
-	}
+	buildSettingValuesToApply := configurations[0].buildSettingValuesToApply
 
 	// Inject --platforms into build setting values, as the exec
 	// transition does not set it for us.

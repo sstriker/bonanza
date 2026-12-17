@@ -11529,6 +11529,90 @@ func (b *Transition_UserDefinedBuilder) Build() protorecord.Built[Transition_Use
 
 // Transition_UserDefined_DefinitionBuilder constructs message bonanza.model.starlark.Transition.UserDefined.Definition.
 type Transition_UserDefined_DefinitionBuilder struct {
+	oneofTypePayload protorecord.Built[[]byte]
+	state            uint8
+}
+
+var _ protorecord.PayloadBuilder = (*Transition_UserDefined_DefinitionBuilder)(nil)
+
+// SetDynamic sets field dynamic. Providing an unset value clears the field.
+func (b *Transition_UserDefined_DefinitionBuilder) SetDynamic(value protorecord.Built[Transition_UserDefined_Definition_DynamicView]) *Transition_UserDefined_DefinitionBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value.IsSet() {
+		b.oneofTypePayload = value.Untyped()
+		b.state = b.state&^0x40 | 0x40
+	} else {
+		b.state &^= 0x40
+	}
+	return b
+}
+
+// HasDynamic returns whether field dynamic is set.
+func (b *Transition_UserDefined_DefinitionBuilder) HasDynamic() bool {
+	return b.state&0x40 != 0
+}
+
+// WhichType returns which member of oneof type is set.
+func (b *Transition_UserDefined_DefinitionBuilder) WhichType() case_Transition_UserDefined_Definition_Type {
+	if members := uint64(b.state & 0x40); members != 0 {
+		return case_Transition_UserDefined_Definition_Type(bits.TrailingZeros64(members) - 1)
+	}
+	return 0
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *Transition_UserDefined_DefinitionBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.state&0x40 != 0 {
+		mask |= 0x40
+		payloadsSize += uint64(b.oneofTypePayload.SizeBytes())
+		flags |= b.oneofTypePayload.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *Transition_UserDefined_DefinitionBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.state&0x40 != 0 {
+		mask |= 0x40
+		sizes[n] = int(b.oneofTypePayload.SizeBytes())
+		if b.oneofTypePayload.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x40 != 0 {
+		dst = b.oneofTypePayload.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *Transition_UserDefined_DefinitionBuilder) Build() protorecord.Built[Transition_UserDefined_DefinitionView] {
+	if b == nil {
+		return protorecord.Built[Transition_UserDefined_DefinitionView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[Transition_UserDefined_DefinitionView](b)
+}
+
+// Transition_UserDefined_Definition_DynamicBuilder constructs message bonanza.model.starlark.Transition.UserDefined.Definition.Dynamic.
+type Transition_UserDefined_Definition_DynamicBuilder struct {
 	f1    protorecord.Built[FunctionView]
 	f2    protorecord.Built[protorecord.RepeatedString]
 	f3    protorecord.Built[protorecord.RepeatedString]
@@ -11536,10 +11620,10 @@ type Transition_UserDefined_DefinitionBuilder struct {
 	state uint8
 }
 
-var _ protorecord.PayloadBuilder = (*Transition_UserDefined_DefinitionBuilder)(nil)
+var _ protorecord.PayloadBuilder = (*Transition_UserDefined_Definition_DynamicBuilder)(nil)
 
 // SetImplementation sets field implementation. Providing an unset value clears the field.
-func (b *Transition_UserDefined_DefinitionBuilder) SetImplementation(value protorecord.Built[FunctionView]) *Transition_UserDefined_DefinitionBuilder {
+func (b *Transition_UserDefined_Definition_DynamicBuilder) SetImplementation(value protorecord.Built[FunctionView]) *Transition_UserDefined_Definition_DynamicBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f1 = value
 	return b
@@ -11547,7 +11631,7 @@ func (b *Transition_UserDefined_DefinitionBuilder) SetImplementation(value proto
 
 // SetInputs sets repeated field inputs. Providing an
 // unset value clears the field.
-func (b *Transition_UserDefined_DefinitionBuilder) SetInputs(value protorecord.Built[protorecord.RepeatedString]) *Transition_UserDefined_DefinitionBuilder {
+func (b *Transition_UserDefined_Definition_DynamicBuilder) SetInputs(value protorecord.Built[protorecord.RepeatedString]) *Transition_UserDefined_Definition_DynamicBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f2 = value
 	return b
@@ -11555,32 +11639,32 @@ func (b *Transition_UserDefined_DefinitionBuilder) SetInputs(value protorecord.B
 
 // SetOutputs sets repeated field outputs. Providing an
 // unset value clears the field.
-func (b *Transition_UserDefined_DefinitionBuilder) SetOutputs(value protorecord.Built[protorecord.RepeatedString]) *Transition_UserDefined_DefinitionBuilder {
+func (b *Transition_UserDefined_Definition_DynamicBuilder) SetOutputs(value protorecord.Built[protorecord.RepeatedString]) *Transition_UserDefined_Definition_DynamicBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f3 = value
 	return b
 }
 
 // SetCanonicalPackage sets field canonical_package.
-func (b *Transition_UserDefined_DefinitionBuilder) SetCanonicalPackage(value string) *Transition_UserDefined_DefinitionBuilder {
+func (b *Transition_UserDefined_Definition_DynamicBuilder) SetCanonicalPackage(value string) *Transition_UserDefined_Definition_DynamicBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f4 = value
 	return b
 }
 
 // HasImplementation returns whether field implementation is set.
-func (b *Transition_UserDefined_DefinitionBuilder) HasImplementation() bool {
+func (b *Transition_UserDefined_Definition_DynamicBuilder) HasImplementation() bool {
 	return b.f1.IsSet()
 }
 
 // GetCanonicalPackage returns the value of field canonical_package.
-func (b *Transition_UserDefined_DefinitionBuilder) GetCanonicalPackage() string {
+func (b *Transition_UserDefined_Definition_DynamicBuilder) GetCanonicalPackage() string {
 	return b.f4
 }
 
 // ComputeSize returns the size of the marshaled message, and its
 // flags.
-func (b *Transition_UserDefined_DefinitionBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+func (b *Transition_UserDefined_Definition_DynamicBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 	var mask uint64
 	var payloadsSize uint64
 	var flags protorecord.PayloadFlags
@@ -11609,7 +11693,7 @@ func (b *Transition_UserDefined_DefinitionBuilder) ComputeSize() (uint32, protor
 }
 
 // AppendTo appends the marshaled message to a buffer.
-func (b *Transition_UserDefined_DefinitionBuilder) AppendTo(dst []byte) []byte {
+func (b *Transition_UserDefined_Definition_DynamicBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
 	var sizes [4]int
 	var layouts [4]protorecord.FieldLayout
@@ -11663,12 +11747,12 @@ func (b *Transition_UserDefined_DefinitionBuilder) AppendTo(dst []byte) []byte {
 // may no longer be modified afterwards. Calling Build() on a nil
 // builder yields an unset message, so that fields set to it are
 // cleared.
-func (b *Transition_UserDefined_DefinitionBuilder) Build() protorecord.Built[Transition_UserDefined_DefinitionView] {
+func (b *Transition_UserDefined_Definition_DynamicBuilder) Build() protorecord.Built[Transition_UserDefined_Definition_DynamicView] {
 	if b == nil {
-		return protorecord.Built[Transition_UserDefined_DefinitionView]{}
+		return protorecord.Built[Transition_UserDefined_Definition_DynamicView]{}
 	}
 	b.state |= 0x1
-	return protorecord.BuildPayload[Transition_UserDefined_DefinitionView](b)
+	return protorecord.BuildPayload[Transition_UserDefined_Definition_DynamicView](b)
 }
 
 // BuildSettingOverrideListBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.starlark.BuildSettingOverride,bonanza.model.starlark.BuildSettingOverrideListSummary>.

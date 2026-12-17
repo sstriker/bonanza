@@ -329,8 +329,9 @@ func TestRendererStarlarkRule(t *testing.T) {
 				SetCfgTransition((&model_starlark_pb.TransitionBuilder{}).
 					SetUserDefined((&model_starlark_pb.Transition_UserDefinedBuilder{}).
 						SetDefinition((&model_starlark_pb.Transition_UserDefined_DefinitionBuilder{}).
-							SetImplementation(function("_transition").Build()).
-							SetInputs(protorecord.BuildRepeatedString("//command_line_option:cpu")).Build()).Build()).Build()).
+							SetDynamic((&model_starlark_pb.Transition_UserDefined_Definition_DynamicBuilder{}).
+								SetImplementation(function("_transition").Build()).
+								SetInputs(protorecord.BuildRepeatedString("//command_line_option:cpu")).Build()).Build()).Build()).Build()).
 				SetProvides(protorecord.BuildRepeatedString("@@//foo:defs.bzl%FooInfo")).
 				SetType(model_starlark_pb.Rule_Definition_TEST).Build()).Build())
 

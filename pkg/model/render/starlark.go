@@ -1029,16 +1029,22 @@ func (*StarlarkRenderer) renderUserDefinedTransition(transition model_starlark_p
 		return starlarkOpaqueIdentifier("transition", transition.GetIdentifier())
 	case model_starlark_pb.Transition_UserDefined_Definition_case:
 		definition := transition.GetDefinition()
-		var arguments []Doc
-		if implementation := definition.GetImplementation(); implementation.IsSet() {
-			arguments = append(arguments, starlarkKeywordArgument("implementation", renderFunction(implementation)))
+		switch definition.WhichType() {
+		case model_starlark_pb.Transition_UserDefined_Definition_Dynamic_case:
+			dynamic := definition.GetDynamic()
+			var arguments []Doc
+			if implementation := dynamic.GetImplementation(); implementation.IsSet() {
+				arguments = append(arguments, starlarkKeywordArgument("implementation", renderFunction(implementation)))
+			}
+			arguments = append(
+				arguments,
+				starlarkKeywordArgument("inputs", starlarkStringList(dynamic.GetInputs().ToSlice())),
+				starlarkKeywordArgument("outputs", starlarkStringList(dynamic.GetOutputs().ToSlice())),
+			)
+			return starlarkDefinitionCall("transition", "", arguments)
+		default:
+			return starlarkOpaque("transition")
 		}
-		arguments = append(
-			arguments,
-			starlarkKeywordArgument("inputs", starlarkStringList(definition.GetInputs().ToSlice())),
-			starlarkKeywordArgument("outputs", starlarkStringList(definition.GetOutputs().ToSlice())),
-		)
-		return starlarkDefinitionCall("transition", "", arguments)
 	default:
 		return starlarkOpaque("transition")
 	}

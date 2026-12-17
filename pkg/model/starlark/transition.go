@@ -285,11 +285,13 @@ func (td *userDefinedTransitionDefinition[TReference, TMetadata]) encodeUserDefi
 	}
 	return model_core.NewPatchedMessage(
 		(&model_starlark_pb.Transition_UserDefinedBuilder{}).SetDefinition(
-			(&model_starlark_pb.Transition_UserDefined_DefinitionBuilder{}).
-				SetImplementation(implementation.Message).
-				SetInputs(protorecord.BuildRepeatedString(td.inputs...)).
-				SetOutputs(protorecord.BuildRepeatedString(td.outputs...)).
-				SetCanonicalPackage(td.canonicalPackage.String()).Build(),
+			(&model_starlark_pb.Transition_UserDefined_DefinitionBuilder{}).SetDynamic(
+				(&model_starlark_pb.Transition_UserDefined_Definition_DynamicBuilder{}).
+					SetImplementation(implementation.Message).
+					SetInputs(protorecord.BuildRepeatedString(td.inputs...)).
+					SetOutputs(protorecord.BuildRepeatedString(td.outputs...)).
+					SetCanonicalPackage(td.canonicalPackage.String()).Build(),
+			).Build(),
 		),
 		implementation.Patcher,
 	), nil

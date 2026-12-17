@@ -1612,29 +1612,41 @@ message Target {
 message Transition {
   message UserDefined {
     message Definition {
-      // Starlark function that implements this transition.
-      Function implementation = 1;
+      // Transition that invokes a Starlark function, as declared using
+      // transition() or exec_transition().
+      message Dynamic {
+        // Starlark function that implements this transition.
+        Function implementation = 1;
 
-      // List of build settings that can be read by this transition. This
-      // becomes the key set of the settings parameter of the
-      // implementation function parameter.
-      //
-      // Entries in this list SHOULD be deduplicated and sorted
-      // alphabetically.
-      repeated string inputs = 2;
+        // List of build settings that can be read by this transition.
+        // This becomes the key set of the settings parameter of the
+        // implementation function parameter.
+        //
+        // Entries in this list SHOULD be deduplicated and sorted
+        // alphabetically.
+        repeated string inputs = 2;
 
-      // List of build settings that can be written by this transition.
-      // This must be a superset of the key set of the dictionary returned
-      // by this transition.
-      //
-      // Entries in this list SHOULD be deduplicated and sorted
-      // alphabetically.
-      repeated string outputs = 3;
+        // List of build settings that can be written by this
+        // transition. The dictionaries returned by the implementation
+        // function must assign values to exactly these build settings.
+        //
+        // Entries in this list SHOULD be deduplicated and sorted
+        // alphabetically.
+        repeated string outputs = 3;
 
-      // The canonical package in which the transition was declared. The
-      // name of the package is used to resolve the input and output
-      // labels.
-      string canonical_package = 4;
+        // The canonical package in which the transition was declared.
+        // The name of the package is used to resolve the input and
+        // output labels.
+        string canonical_package = 4;
+      }
+
+      // Field numbers 1 to 4 are reserved. They were used by the
+      // fields that are now part of Dynamic. Definitions using the old
+      // layout are rejected, instead of being decoded as a Dynamic
+      // message.
+      oneof type {
+        Dynamic dynamic = 5;
+      }
     }
 
     oneof kind {
