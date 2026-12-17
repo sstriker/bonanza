@@ -11540,9 +11540,21 @@ func (b *Transition_UserDefined_DefinitionBuilder) SetDynamic(value protorecord.
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0x40 | 0x40
+		b.state = b.state&^0xc0 | 0x40
 	} else {
 		b.state &^= 0x40
+	}
+	return b
+}
+
+// SetStatic sets field static. Providing an unset value clears the field.
+func (b *Transition_UserDefined_DefinitionBuilder) SetStatic(value protorecord.Built[Transition_UserDefined_Definition_StaticView]) *Transition_UserDefined_DefinitionBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value.IsSet() {
+		b.oneofTypePayload = value.Untyped()
+		b.state = b.state&^0xc0 | 0x80
+	} else {
+		b.state &^= 0x80
 	}
 	return b
 }
@@ -11552,9 +11564,14 @@ func (b *Transition_UserDefined_DefinitionBuilder) HasDynamic() bool {
 	return b.state&0x40 != 0
 }
 
+// HasStatic returns whether field static is set.
+func (b *Transition_UserDefined_DefinitionBuilder) HasStatic() bool {
+	return b.state&0x80 != 0
+}
+
 // WhichType returns which member of oneof type is set.
 func (b *Transition_UserDefined_DefinitionBuilder) WhichType() case_Transition_UserDefined_Definition_Type {
-	if members := uint64(b.state & 0x40); members != 0 {
+	if members := uint64(b.state & 0xc0); members != 0 {
 		return case_Transition_UserDefined_Definition_Type(bits.TrailingZeros64(members) - 1)
 	}
 	return 0
@@ -11566,8 +11583,8 @@ func (b *Transition_UserDefined_DefinitionBuilder) ComputeSize() (uint32, protor
 	var mask uint64
 	var payloadsSize uint64
 	var flags protorecord.PayloadFlags
-	if b.state&0x40 != 0 {
-		mask |= 0x40
+	if members := b.state & 0xc0; members != 0 {
+		mask |= uint64(members)
 		payloadsSize += uint64(b.oneofTypePayload.SizeBytes())
 		flags |= b.oneofTypePayload.Flags()
 	}
@@ -11580,8 +11597,8 @@ func (b *Transition_UserDefined_DefinitionBuilder) AppendTo(dst []byte) []byte {
 	var sizes [1]int
 	var layouts [1]protorecord.FieldLayout
 	n := 0
-	if b.state&0x40 != 0 {
-		mask |= 0x40
+	if members := b.state & 0xc0; members != 0 {
+		mask |= uint64(members)
 		sizes[n] = int(b.oneofTypePayload.SizeBytes())
 		if b.oneofTypePayload.ContainsLinks() {
 			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
@@ -11592,7 +11609,7 @@ func (b *Transition_UserDefined_DefinitionBuilder) AppendTo(dst []byte) []byte {
 		return dst
 	}
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
-	if mask&0x40 != 0 {
+	if mask&0xc0 != 0 {
 		dst = b.oneofTypePayload.AppendTo(dst)
 	}
 	return dst
@@ -11753,6 +11770,284 @@ func (b *Transition_UserDefined_Definition_DynamicBuilder) Build() protorecord.B
 	}
 	b.state |= 0x1
 	return protorecord.BuildPayload[Transition_UserDefined_Definition_DynamicView](b)
+}
+
+// Transition_UserDefined_Definition_StaticBuilder constructs message bonanza.model.starlark.Transition.UserDefined.Definition.Static.
+type Transition_UserDefined_Definition_StaticBuilder struct {
+	f1    protorecord.Built[protorecord.RepeatedMessage[Transition_UserDefined_Definition_Static_OutputConfigurationView]]
+	f2    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*Transition_UserDefined_Definition_StaticBuilder)(nil)
+
+// SetOutputConfigurations sets repeated field output_configurations. Providing an
+// unset value clears the field.
+func (b *Transition_UserDefined_Definition_StaticBuilder) SetOutputConfigurations(value protorecord.Built[protorecord.RepeatedMessage[Transition_UserDefined_Definition_Static_OutputConfigurationView]]) *Transition_UserDefined_Definition_StaticBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetCanonicalPackage sets field canonical_package.
+func (b *Transition_UserDefined_Definition_StaticBuilder) SetCanonicalPackage(value string) *Transition_UserDefined_Definition_StaticBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// GetCanonicalPackage returns the value of field canonical_package.
+func (b *Transition_UserDefined_Definition_StaticBuilder) GetCanonicalPackage() string {
+	return b.f2
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *Transition_UserDefined_Definition_StaticBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		elementsSize, _ := b.f1.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f1.Flags()
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(len(b.f2))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *Transition_UserDefined_Definition_StaticBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		size, layout := b.f1.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		sizes[n] = len(b.f2)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = append(dst, b.f2...)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *Transition_UserDefined_Definition_StaticBuilder) Build() protorecord.Built[Transition_UserDefined_Definition_StaticView] {
+	if b == nil {
+		return protorecord.Built[Transition_UserDefined_Definition_StaticView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[Transition_UserDefined_Definition_StaticView](b)
+}
+
+// Transition_UserDefined_Definition_Static_OutputConfigurationBuilder constructs message bonanza.model.starlark.Transition.UserDefined.Definition.Static.OutputConfiguration.
+type Transition_UserDefined_Definition_Static_OutputConfigurationBuilder struct {
+	f1    string
+	f2    protorecord.Built[protorecord.RepeatedMessage[Transition_UserDefined_Definition_Static_OutputConfiguration_OutputView]]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*Transition_UserDefined_Definition_Static_OutputConfigurationBuilder)(nil)
+
+// SetKey sets field key.
+func (b *Transition_UserDefined_Definition_Static_OutputConfigurationBuilder) SetKey(value string) *Transition_UserDefined_Definition_Static_OutputConfigurationBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetOutputs sets repeated field outputs. Providing an
+// unset value clears the field.
+func (b *Transition_UserDefined_Definition_Static_OutputConfigurationBuilder) SetOutputs(value protorecord.Built[protorecord.RepeatedMessage[Transition_UserDefined_Definition_Static_OutputConfiguration_OutputView]]) *Transition_UserDefined_Definition_Static_OutputConfigurationBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// GetKey returns the value of field key.
+func (b *Transition_UserDefined_Definition_Static_OutputConfigurationBuilder) GetKey() string {
+	return b.f1
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *Transition_UserDefined_Definition_Static_OutputConfigurationBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		elementsSize, _ := b.f2.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f2.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *Transition_UserDefined_Definition_Static_OutputConfigurationBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		size, layout := b.f2.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *Transition_UserDefined_Definition_Static_OutputConfigurationBuilder) Build() protorecord.Built[Transition_UserDefined_Definition_Static_OutputConfigurationView] {
+	if b == nil {
+		return protorecord.Built[Transition_UserDefined_Definition_Static_OutputConfigurationView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[Transition_UserDefined_Definition_Static_OutputConfigurationView](b)
+}
+
+// Transition_UserDefined_Definition_Static_OutputConfiguration_OutputBuilder constructs message bonanza.model.starlark.Transition.UserDefined.Definition.Static.OutputConfiguration.Output.
+type Transition_UserDefined_Definition_Static_OutputConfiguration_OutputBuilder struct {
+	f1    string
+	f2    protorecord.Built[ValueView]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*Transition_UserDefined_Definition_Static_OutputConfiguration_OutputBuilder)(nil)
+
+// SetBuildSettingLabel sets field build_setting_label.
+func (b *Transition_UserDefined_Definition_Static_OutputConfiguration_OutputBuilder) SetBuildSettingLabel(value string) *Transition_UserDefined_Definition_Static_OutputConfiguration_OutputBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetValue sets field value. Providing an unset value clears the field.
+func (b *Transition_UserDefined_Definition_Static_OutputConfiguration_OutputBuilder) SetValue(value protorecord.Built[ValueView]) *Transition_UserDefined_Definition_Static_OutputConfiguration_OutputBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// GetBuildSettingLabel returns the value of field build_setting_label.
+func (b *Transition_UserDefined_Definition_Static_OutputConfiguration_OutputBuilder) GetBuildSettingLabel() string {
+	return b.f1
+}
+
+// HasValue returns whether field value is set.
+func (b *Transition_UserDefined_Definition_Static_OutputConfiguration_OutputBuilder) HasValue() bool {
+	return b.f2.IsSet()
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *Transition_UserDefined_Definition_Static_OutputConfiguration_OutputBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		payloadsSize += uint64(b.f2.SizeBytes())
+		flags |= b.f2.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *Transition_UserDefined_Definition_Static_OutputConfiguration_OutputBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		sizes[n] = int(b.f2.SizeBytes())
+		if b.f2.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *Transition_UserDefined_Definition_Static_OutputConfiguration_OutputBuilder) Build() protorecord.Built[Transition_UserDefined_Definition_Static_OutputConfiguration_OutputView] {
+	if b == nil {
+		return protorecord.Built[Transition_UserDefined_Definition_Static_OutputConfiguration_OutputView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[Transition_UserDefined_Definition_Static_OutputConfiguration_OutputView](b)
 }
 
 // BuildSettingOverrideListBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.starlark.BuildSettingOverride,bonanza.model.starlark.BuildSettingOverrideListSummary>.

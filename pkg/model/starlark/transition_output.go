@@ -2,6 +2,7 @@ package starlark
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,6 +39,43 @@ func GetApparentBuildSettingLabel(transitionPackage pg_label.CanonicalPackage, b
 type TransitionOutput struct {
 	BuildSettingLabel pg_label.ResolvedLabel
 	Value             eval.Value
+}
+
+// resolveBuildSettingLabel resolves the label of a build setting that
+// is written by a transition declared in a given package.
+func resolveBuildSettingLabel(labelResolver pg_label.Resolver, transitionPackage pg_label.CanonicalPackage, buildSettingLabel string) (pg_label.ResolvedLabel, error) {
+	apparentLabel, err := GetApparentBuildSettingLabel(transitionPackage, buildSettingLabel)
+	if err != nil {
+		return pg_label.ResolvedLabel{}, fmt.Errorf("invalid build setting label %#v: %w", buildSettingLabel, err)
+	}
+	return pg_label.Resolve(labelResolver, transitionPackage.GetCanonicalRepo(), apparentLabel)
+}
+
+// resolveTransitionOutputs resolves the labels of the build settings
+// that a transition writes. The resulting list is sorted by label.
+// Labels that are spelled differently, but resolve to the same build
+// setting, are rejected.
+func resolveTransitionOutputs(labelResolver pg_label.Resolver, transitionPackage pg_label.CanonicalPackage, outputs map[string]eval.Value) ([]TransitionOutput, error) {
+	resolvedOutputs := make([]TransitionOutput, 0, len(outputs))
+	keys := make(map[pg_label.ResolvedLabel]string, len(outputs))
+	for _, key := range slices.Sorted(maps.Keys(outputs)) {
+		buildSettingLabel, err := resolveBuildSettingLabel(labelResolver, transitionPackage, key)
+		if err != nil {
+			return nil, err
+		}
+		if existingKey, ok := keys[buildSettingLabel]; ok {
+			return nil, fmt.Errorf("keys %#v and %#v both refer to build setting %#v", existingKey, key, buildSettingLabel.String())
+		}
+		keys[buildSettingLabel] = key
+		resolvedOutputs = append(resolvedOutputs, TransitionOutput{
+			BuildSettingLabel: buildSettingLabel,
+			Value:             outputs[key],
+		})
+	}
+	slices.SortFunc(resolvedOutputs, func(a, b TransitionOutput) int {
+		return strings.Compare(a.BuildSettingLabel.String(), b.BuildSettingLabel.String())
+	})
+	return resolvedOutputs, nil
 }
 
 // TransitionOutputConfiguration is one of the configurations returned

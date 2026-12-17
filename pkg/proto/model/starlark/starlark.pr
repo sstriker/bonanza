@@ -1640,12 +1640,47 @@ message Transition {
         string canonical_package = 4;
       }
 
+      // Transition that sets build settings to fixed values, as
+      // declared using analysis_test_transition().
+      message Static {
+        message OutputConfiguration {
+          message Output {
+            // Resolved label of the build setting.
+            string build_setting_label = 1;
+
+            // Value to assign to the build setting. It is converted to
+            // the type of the build setting when the transition is
+            // applied.
+            Value value = 2;
+          }
+
+          // Key of the configuration, as exposed through
+          // ctx.split_attr.
+          string key = 1;
+
+          // Build settings to set, sorted by build_setting_label and
+          // free of duplicates.
+          repeated Output outputs = 2;
+        }
+
+        // Configurations yielded by the transition, sorted by key and
+        // free of duplicates.
+        repeated OutputConfiguration output_configurations = 1;
+
+        // The canonical package in which the transition was declared.
+        // Values of label build settings that are provided as strings
+        // are resolved relative to this package.
+        string canonical_package = 2;
+      }
+
       // Field numbers 1 to 4 are reserved. They were used by the
       // fields that are now part of Dynamic. Definitions using the old
       // layout are rejected, instead of being decoded as a Dynamic
       // message.
       oneof type {
         Dynamic dynamic = 5;
+
+        Static static = 6;
       }
     }
 
