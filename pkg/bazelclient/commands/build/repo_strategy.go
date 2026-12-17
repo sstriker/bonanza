@@ -29,6 +29,31 @@ type repoStrategyEntry struct {
 	repoPlatformName string
 }
 
+// splitRepoRuleFlag splits the value of a flag of shape
+// [<rule>=]<value> into the rule and the value. Values are split the
+// way Bazel splits the ones of --strategy: at the first "=". Values
+// starting with "=" don't have a rule.
+func splitRepoRuleFlag(flag string) (string, string) {
+	separator := max(strings.IndexByte(flag, '='), 0)
+	return flag[:separator], strings.TrimPrefix(flag[separator:], "=")
+}
+
+// normalizeRepoRule checks that a rule provided to a flag of shape
+// [<rule>=]<value> is either the name or the canonical Starlark
+// identifier of a module extension or repository rule. Identifiers are
+// normalized, so that they match the ones of module extensions and
+// repository rules that are evaluated by the build.
+func normalizeRepoRule(flagName, flag, rule string) (string, error) {
+	if bareRuleNameRegexp.MatchString(rule) {
+		return rule, nil
+	}
+	identifier, err := label.NewCanonicalStarlarkIdentifier(rule)
+	if err != nil {
+		return "", fmt.Errorf("--%s=%s: %#v is neither the name nor the canonical Starlark identifier of a module extension or repository rule", flagName, flag, rule)
+	}
+	return identifier.String(), nil
+}
+
 // getRepoStrategy converts the values of --repo_strategy, of shape
 // [<rule>=]<platform>, to a list of entries that is sorted by rule.
 //
@@ -52,10 +77,7 @@ func getRepoStrategy(flags []string, repoPlatforms []repoPlatform) (repoStrategy
 	strategy := repoStrategy{defaultRepoPlatformName: defaultRepoPlatformName}
 	repoPlatformNamesByRule := map[string]string{}
 	for _, flag := range flags {
-		// Bazel treats values starting with "=" as ones that
-		// don't have a key.
-		separator := max(strings.IndexByte(flag, '='), 0)
-		rule, repoPlatformName := flag[:separator], strings.TrimPrefix(flag[separator:], "=")
+		rule, repoPlatformName := splitRepoRuleFlag(flag)
 		if !slices.Contains(repoPlatformNames, repoPlatformName) {
 			return repoStrategy{}, fmt.Errorf("--repo_strategy=%s: %#v is not a repo platform, valid values are: %s", flag, repoPlatformName, strings.Join(repoPlatformNames, ", "))
 		}
@@ -63,15 +85,9 @@ func getRepoStrategy(flags []string, repoPlatforms []repoPlatform) (repoStrategy
 			strategy.defaultRepoPlatformName = repoPlatformName
 			continue
 		}
-		if !bareRuleNameRegexp.MatchString(rule) {
-			// Normalize identifiers, so that they match
-			// the ones of module extensions and repository
-			// rules that are evaluated by the build.
-			identifier, err := label.NewCanonicalStarlarkIdentifier(rule)
-			if err != nil {
-				return repoStrategy{}, fmt.Errorf("--repo_strategy=%s: %#v is neither the name nor the canonical Starlark identifier of a module extension or repository rule", flag, rule)
-			}
-			rule = identifier.String()
+		rule, err := normalizeRepoRule("repo_strategy", flag, rule)
+		if err != nil {
+			return repoStrategy{}, err
 		}
 		repoPlatformNamesByRule[rule] = repoPlatformName
 	}
