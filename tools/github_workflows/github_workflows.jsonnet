@@ -25,6 +25,42 @@ local repositoryCacheSteps = [
   },
 ];
 
+// Checks that bonanza_credential_service accepts the OpenID Connect
+// tokens of GitHub Actions jobs, as obtained through
+// bonanza_github_actions_credential_helper, and that host policies can
+// check their claims. This requires the "id-token: write" permission,
+// which is why this job is only part of the main workflow.
+local credentialHelperJob = {
+  name: 'github_actions_credential_helper',
+  'runs-on': 'ubuntu-latest',
+  permissions: {
+    contents: 'read',
+    'id-token': 'write',
+  },
+  steps: [
+    {
+      name: 'Check out source code',
+      uses: 'actions/checkout@v1',
+    },
+  ] + repositoryCacheSteps + [
+    {
+      name: 'Installing Bazel',
+      run: 'v=$(cat .bazelversion) && curl -L https://github.com/bazelbuild/bazel/releases/download/${v}/bazel-${v}-linux-x86_64 > ~/bazel && chmod +x ~/bazel && echo ~ >> ${GITHUB_PATH}',
+      shell: 'bash',
+    },
+    {
+      name: "Download GitHub's JSON Web Key Set",
+      run: 'curl -fsSL https://token.actions.githubusercontent.com/.well-known/jwks > "${RUNNER_TEMP}/github_jwks.json"',
+      shell: 'bash',
+    },
+    {
+      name: 'Test bonanza_github_actions_credential_helper',
+      run: 'bazel test --test_output=errors --test_env=ACTIONS_ID_TOKEN_REQUEST_TOKEN --test_env=ACTIONS_ID_TOKEN_REQUEST_URL --test_env=BONANZA_GITHUB_JWKS="${RUNNER_TEMP}/github_jwks.json" --test_env=GITHUB_REPOSITORY //pkg/credentials/githubactions/integrationtest:integrationtest_test',
+      shell: 'bash',
+    },
+  ],
+};
+
 workflows_template.getWorkflows(
   [
     'bonanza_bazel',
@@ -48,4 +84,10 @@ workflows_template.getWorkflows(
     'bonanza_worker:bonanza_worker',
   ],
   setupSteps=repositoryCacheSteps,
-)
+) + {
+  'main.yaml'+: {
+    jobs+: {
+      github_actions_credential_helper: credentialHelperJob,
+    },
+  },
+}
