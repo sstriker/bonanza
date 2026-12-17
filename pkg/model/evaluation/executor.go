@@ -59,8 +59,15 @@ type ComputerFactory[TReference any, TMetadata model_core.ReferenceMetadata] int
 		chunkingParameters chunking.Parameters,
 		credentialGrant []byte,
 		overrides map[object.LocalReference]model_core.TopLevelMessage[[]byte, TReference],
-	) (Computer[TReference, TMetadata], error)
+	) (Computer[TReference, TMetadata], BackgroundTask, error)
 }
+
+// BackgroundTask is returned by ComputerFactory.NewComputer() for work
+// that needs to be performed in the background for as long as the
+// build runs, such as renewing the build's access to credentials. If
+// it returns an error, the build fails with that error. It must return
+// once its context is done.
+type BackgroundTask func(ctx context.Context) error
 
 type executor struct {
 	objectDownloader                       object.Downloader[object.GlobalReference]
@@ -374,7 +381,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			return result
 		}
 
-		computer, err := e.computerFactory.NewComputer(
+		computer, backgroundTask, err := e.computerFactory.NewComputer(
 			ctx,
 			action.Namespace,
 			parsedObjectPoolIngester,
@@ -488,6 +495,14 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 
 		// Perform the build.
 		errComputeAndUpload := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			// Launch a goroutine for work that the computer
+			// needs to perform for as long as the build runs.
+			if backgroundTask != nil {
+				dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+					return backgroundTask(ctx)
+				})
+			}
+
 			// Launch a goroutine for reporting progress.
 			dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 				for {

@@ -26,7 +26,7 @@ func NewBaseComputerFactory[TReference object.BasicReference, TMetadata model_co
 	}
 }
 
-func (cf *baseComputerFactory[TReference, TMetadata]) NewComputer(ctx context.Context, namespace object.Namespace, parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[TReference], objectExporter model_core.ObjectExporter[TReference, object.LocalReference], chunkingParameters chunking.Parameters, credentialGrant []byte, overrides map[object.LocalReference]model_core.TopLevelMessage[[]byte, TReference]) (evaluation.Computer[TReference, TMetadata], error) {
+func (cf *baseComputerFactory[TReference, TMetadata]) NewComputer(ctx context.Context, namespace object.Namespace, parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[TReference], objectExporter model_core.ObjectExporter[TReference, object.LocalReference], chunkingParameters chunking.Parameters, credentialGrant []byte, overrides map[object.LocalReference]model_core.TopLevelMessage[[]byte, TReference]) (evaluation.Computer[TReference, TMetadata], evaluation.BackgroundTask, error) {
 	return NewTypedComputer(
 		NewBaseComputer[TReference, TMetadata](
 			parsedObjectPoolIngester,
@@ -34,7 +34,7 @@ func (cf *baseComputerFactory[TReference, TMetadata]) NewComputer(ctx context.Co
 			cf.binaryEncoderFactory,
 			chunkingParameters,
 		),
-	), nil
+	), nil, nil
 }
 
 type baseComputer[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {

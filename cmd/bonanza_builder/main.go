@@ -17,6 +17,7 @@ import (
 	model_parser "bonanza.build/pkg/model/parser"
 	model_starlark "bonanza.build/pkg/model/starlark"
 	"bonanza.build/pkg/proto/configuration/bonanza_builder"
+	credentials_pb "bonanza.build/pkg/proto/credentials"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_executewithstorage_pb "bonanza.build/pkg/proto/model/executewithstorage"
 	remoteexecution_pb "bonanza.build/pkg/proto/remoteexecution"
@@ -136,6 +137,21 @@ func main() {
 			credentialAuthorizationPublicKeys = append(credentialAuthorizationPublicKeys, publicKey)
 		}
 
+		// The builder renews the statements of builds that carry
+		// a grant.
+		var credentialsClient credentials_pb.CredentialsClient
+		credentialServiceGRPCClient := configuration.GetCredentialServiceGrpcClient()
+		if (credentialServiceGRPCClient != nil) != (len(credentialAuthorizationPublicKeys) > 0) {
+			return status.Error(codes.InvalidArgument, "Credential authorization public keys and a credential service gRPC client must be configured together")
+		}
+		if credentialServiceGRPCClient != nil {
+			credentialServiceConnection, err := grpcClientFactory.NewClientFromConfiguration(credentialServiceGRPCClient, dependenciesGroup)
+			if err != nil {
+				return util.StatusWrap(err, "Failed to create credential service gRPC client")
+			}
+			credentialsClient = credentials_pb.NewCredentialsClient(credentialServiceConnection)
+		}
+
 		cacheTagSignaturePrivateKey, err := crypto.ParsePEMWithEd25519PrivateKey([]byte(configuration.GetCacheTagSignaturePrivateKey()))
 		if err != nil {
 			return util.StatusWrap(err, "Failed to create cache tag signature private key")
@@ -179,6 +195,8 @@ func main() {
 							semaphore.NewWeighted(configuration.GetObjectStoreConcurrency()),
 							binaryEncoderFactory,
 							credentialAuthorizationPublicKeys,
+							credentialsClient,
+							clock.SystemClock,
 						),
 						&queuesFactory[buffered.Reference, buffered.ReferenceMetadata]{
 							local:  model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[buffered.Reference, buffered.ReferenceMetadata](configuration.GetLocalEvaluationConcurrency()),

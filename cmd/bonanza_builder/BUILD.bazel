@@ -19,6 +19,7 @@ go_library(
         "//pkg/model/parser",
         "//pkg/model/starlark",
         "//pkg/proto/configuration/bonanza_builder",
+        "//pkg/proto/credentials",
         "//pkg/proto/model/analysis",
         "//pkg/proto/model/executewithstorage",
         "//pkg/proto/remoteexecution",

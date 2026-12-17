@@ -4,12 +4,14 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"time"
 
 	"bonanza.build/pkg/credentials"
 	"bonanza.build/pkg/crypto"
 	"bonanza.build/pkg/proto/configuration/bonanza_credential_service"
 	credentials_pb "bonanza.build/pkg/proto/credentials"
 
+	"github.com/buildbarn/bb-storage/pkg/auth"
 	auth_configuration "github.com/buildbarn/bb-storage/pkg/auth/configuration"
 	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/global"
@@ -39,6 +41,22 @@ func main() {
 		maximumGrantLifetime := configuration.GetMaximumGrantLifetime()
 		if err := maximumGrantLifetime.CheckValid(); err != nil {
 			return util.StatusWrap(err, "Invalid maximum grant lifetime")
+		}
+
+		authorizationLifetime := 5 * time.Minute
+		if d := configuration.GetAuthorizationLifetime(); d != nil {
+			if err := d.CheckValid(); err != nil {
+				return util.StatusWrap(err, "Invalid authorization lifetime")
+			}
+			authorizationLifetime = d.AsDuration()
+		}
+
+		var builderAuthorizer auth.Authorizer
+		if builderAuthorizerConfiguration := configuration.GetBuilderAuthorizer(); builderAuthorizerConfiguration != nil {
+			builderAuthorizer, err = auth_configuration.DefaultAuthorizerFactory.NewAuthorizerFromConfiguration(builderAuthorizerConfiguration, dependenciesGroup, grpcClientFactory)
+			if err != nil {
+				return util.StatusWrap(err, "Failed to create builder authorizer")
+			}
 		}
 
 		hostPolicies := make([]credentials.HostPolicy, 0, len(configuration.GetHostPolicies()))
@@ -80,9 +98,11 @@ func main() {
 		credentialsServer := credentials.NewServer(
 			clock.SystemClock,
 			maximumGrantLifetime.AsDuration(),
+			authorizationLifetime,
 			hostPolicies,
 			serverCredentials,
 			signingKey,
+			builderAuthorizer,
 		)
 		if err := bb_grpc.NewServersFromConfigurationAndServe(
 			configuration.GetGrpcServers(),

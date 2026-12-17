@@ -37,6 +37,12 @@ local statePath = std.extVar('STATE_PATH');
 
   maximumGrantLifetime: '86400s',
 
+  // Statements of which hosts a build may obtain credentials for are
+  // short-lived, and renewed by bonanza_builder while builds use
+  // credentials.
+  authorizationLifetime: '300s',
+  builderAuthorizer: { jmespathExpression: { expression: "authenticationMetadata.private.role == 'builder'" } },
+
   // Signs statements of which hosts a build may obtain credentials
   // for. bonanza_builder is configured with the corresponding public
   // key.

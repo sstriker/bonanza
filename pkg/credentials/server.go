@@ -38,11 +38,13 @@ type grant struct {
 }
 
 type server struct {
-	clock                clock.Clock
-	maximumGrantLifetime time.Duration
-	hostPolicies         []HostPolicy
-	serverCredentials    map[string]http.Header
-	signingKey           ed25519.PrivateKey
+	clock                 clock.Clock
+	maximumGrantLifetime  time.Duration
+	authorizationLifetime time.Duration
+	hostPolicies          []HostPolicy
+	serverCredentials     map[string]http.Header
+	signingKey            ed25519.PrivateKey
+	builderAuthorizer     auth.Authorizer
 
 	lock   sync.Mutex
 	grants map[grantKey]*grant
@@ -59,15 +61,20 @@ type server struct {
 // Grants are accompanied by a statement signed with signingKey of the
 // hosts for which the build may obtain credentials, which builders use
 // to decide whether cached results obtained using credentials may be
-// used by the build.
-func NewServer(clock clock.Clock, maximumGrantLifetime time.Duration, hostPolicies []HostPolicy, serverCredentials map[string]http.Header, signingKey ed25519.PrivateKey) credentials_pb.CredentialsServer {
+// used by the build. Statements remain valid for
+// authorizationLifetime, and may be renewed by callers that
+// builderAuthorizer permits. If builderAuthorizer is nil, statements
+// cannot be renewed.
+func NewServer(clock clock.Clock, maximumGrantLifetime, authorizationLifetime time.Duration, hostPolicies []HostPolicy, serverCredentials map[string]http.Header, signingKey ed25519.PrivateKey, builderAuthorizer auth.Authorizer) credentials_pb.CredentialsServer {
 	return &server{
-		clock:                clock,
-		maximumGrantLifetime: maximumGrantLifetime,
-		hostPolicies:         hostPolicies,
-		serverCredentials:    serverCredentials,
-		signingKey:           signingKey,
-		grants:               map[grantKey]*grant{},
+		clock:                 clock,
+		maximumGrantLifetime:  maximumGrantLifetime,
+		authorizationLifetime: authorizationLifetime,
+		hostPolicies:          hostPolicies,
+		serverCredentials:     serverCredentials,
+		signingKey:            signingKey,
+		builderAuthorizer:     builderAuthorizer,
+		grants:                map[grantKey]*grant{},
 	}
 }
 
@@ -146,8 +153,24 @@ func (s *server) CreateGrant(ctx context.Context, request *credentials_pb.Create
 	}
 	s.lock.Unlock()
 
-	// List the hosts for which credentials exist and that the
-	// build may obtain credentials for.
+	authorization, signature, err := s.signAuthorization(ctx, key, creatorAuthenticationMetadata, hostCredentials, now, expirationTime)
+	if err != nil {
+		return nil, err
+	}
+	return credentials_pb.CreateGrantResponse_builder{
+		Grant:                  grantValue[:],
+		ExpirationTime:         timestamppb.New(expirationTime),
+		Authorization:          authorization,
+		AuthorizationSignature: signature,
+	}.Build(), nil
+}
+
+// signAuthorization creates a signed statement that lists the hosts
+// for which credentials exist, either provided by the client or held
+// by the server, and that the policy lets the build obtain. The
+// statement expires after the authorization lifetime, or when the
+// grant does, whichever comes first.
+func (s *server) signAuthorization(ctx context.Context, key grantKey, creatorAuthenticationMetadata *auth.AuthenticationMetadata, hostCredentials map[string]http.Header, now, grantExpirationTime time.Time) ([]byte, []byte, error) {
 	var authorizedHosts []string
 	for _, host := range slices.Sorted(maps.Keys(hostCredentials)) {
 		if policy := s.getHostPolicy(host); policy != nil && s.isBuildAuthorized(ctx, creatorAuthenticationMetadata, policy) == nil {
@@ -162,19 +185,44 @@ func (s *server) CreateGrant(ctx context.Context, request *credentials_pb.Create
 		}
 	}
 	slices.Sort(authorizedHosts)
+
+	expirationTime := now.Add(s.authorizationLifetime)
+	if grantExpirationTime.Before(expirationTime) {
+		expirationTime = grantExpirationTime
+	}
 	authorization, err := proto.Marshal(credentials_pb.Authorization_builder{
 		Hosts:          authorizedHosts,
 		ExpirationTime: timestamppb.New(expirationTime),
 		GrantSha256:    key[:],
 	}.Build())
 	if err != nil {
-		return nil, util.StatusWrapWithCode(err, codes.Internal, "Failed to marshal authorization")
+		return nil, nil, util.StatusWrapWithCode(err, codes.Internal, "Failed to marshal authorization")
 	}
-	return credentials_pb.CreateGrantResponse_builder{
-		Grant:                  grantValue[:],
-		ExpirationTime:         timestamppb.New(expirationTime),
+	return authorization, ed25519.Sign(s.signingKey, authorization), nil
+}
+
+func (s *server) RenewAuthorization(ctx context.Context, request *credentials_pb.RenewAuthorizationRequest) (*credentials_pb.RenewAuthorizationResponse, error) {
+	if s.builderAuthorizer == nil {
+		return nil, status.Error(codes.PermissionDenied, "No builder authorizer is configured, meaning that credential authorizations cannot be renewed")
+	}
+	if err := auth.AuthorizeSingleInstanceName(ctx, s.builderAuthorizer, digest.EmptyInstanceName); err != nil {
+		return nil, util.StatusWrapWithCode(err, codes.PermissionDenied, "Caller is not permitted to renew credential authorizations")
+	}
+	g, ok := s.getGrant(request.GetGrant())
+	if !ok {
+		return nil, status.Error(codes.NotFound, "Grant is unknown or has expired")
+	}
+
+	// Evaluate the policies again for the creator of the grant, so
+	// that access to hosts that was withdrawn in the meantime is no
+	// longer listed.
+	authorization, signature, err := s.signAuthorization(ctx, sha256.Sum256(request.GetGrant()), g.creatorAuthenticationMetadata, g.hostCredentials, s.clock.Now(), g.expirationTime)
+	if err != nil {
+		return nil, err
+	}
+	return credentials_pb.RenewAuthorizationResponse_builder{
 		Authorization:          authorization,
-		AuthorizationSignature: ed25519.Sign(s.signingKey, authorization),
+		AuthorizationSignature: signature,
 	}.Build(), nil
 }
 
