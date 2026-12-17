@@ -657,7 +657,8 @@
          ],
          "hasProgress": true,
          "isLookup": false,
-         "keyContainsReferences": true
+         "keyContainsReferences": true,
+         "taintsValue": true
       },
       "RegisteredExecutionPlatforms": {
          "dependsOn": [

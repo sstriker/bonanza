@@ -245,9 +245,9 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTestResultValue(ctx context
 	// tests that time out can be reported as such, as opposed to
 	// causing evaluation to fail.
 	//
-	// TODO: Results of tests that failed or timed out are cached
-	// like those of tests that passed. Add a way to rerun them,
-	// similar to Bazel's --cache_test_results=auto.
+	// TODO: Results of tests that failed are cached like those of
+	// tests that passed. Add a way to rerun them, similar to
+	// Bazel's --cache_test_results=auto.
 	actionResultKey, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (*model_analysis_pb.ActionResult_KeyBuilder, error) {
 		actionReference, err := patcher.CaptureAndAddDecodableReference(ctx, createdAction, e)
 		if err != nil {
