@@ -98,6 +98,21 @@ var commonFlags = []flag{
 		},
 	},
 	{
+		longName:    "credential_helper",
+		description: "Configures a credential helper conforming to the Credential Helper Specification, in the form [scope=]path, to use for obtaining credentials for connections to the remote cache, remote executor and credential service. The scope is a host name, optionally prefixed with \"*.\" to also match its subdomains. Helpers for a more specific scope take precedence, and a helper without a scope applies to all other endpoints. The path may be absolute, start with %workspace%, or be looked up through $PATH. May be specified multiple times.",
+		flagType:    stringListFlagType{},
+	},
+	{
+		longName:    "credential_helper_cache_duration",
+		description: "How long to cache credentials for if the credential helper doesn't return an expiration time.",
+		flagType:    stringFlagType{defaultValue: "30m"},
+	},
+	{
+		longName:    "credential_helper_timeout",
+		description: "Configures the timeout for a credential helper. Credential helpers failing to respond within this timeout will fail the invocation.",
+		flagType:    stringFlagType{defaultValue: "10s"},
+	},
+	{
 		longName:    "enable_platform_specific_config",
 		description: "If true, Bazel picks up host-OS-specific config lines from bazelrc files. For example, if the host OS is Linux and you run bazel build, Bazel picks up lines starting with build:linux. Supported OS identifiers are linux, macos, windows, freebsd, and openbsd. Enabling this flag is equivalent to using --config=linux on Linux, --config=windows on Windows, etc.",
 		flagType: boolFlagType{
