@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "build",
     srcs = [
+        "action_credential_hosts.go",
         "browser_linker.go",
         "credential_grant.go",
         "do_build.go",
@@ -93,6 +94,7 @@ go_library(
 go_test(
     name = "build_test",
     srcs = [
+        "action_credential_hosts_internal_test.go",
         "browser_linker_internal_test.go",
         "embedded_directory_test.go",
         "encryption_keys_internal_test.go",

@@ -889,6 +889,35 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		})
 	}
 
+	// Likewise for the hosts for which commands of build actions
+	// may obtain credentials.
+	if len(commonFlags.ActionCredentialHosts) > 0 && commonFlags.CredentialService == "" {
+		logger.Fatal(formatted.Text("--action_credential_hosts requires --credential_service to be set"))
+	}
+	if len(commonFlags.ActionCredentialHosts) > 0 {
+		actionCredentialHosts, err := getActionCredentialHosts(commonFlags.ActionCredentialHosts)
+		if err != nil {
+			logger.Fatal(formatted.Textf("Invalid action credential hosts: %s", err))
+		}
+		actionCredentialHostsEntries := make([]protorecord.Built[model_analysis_pb.BuildSpecification_Value_ActionCredentialHosts_EntryView], 0, len(actionCredentialHosts))
+		for _, entry := range actionCredentialHosts {
+			actionCredentialHostsEntries = append(
+				actionCredentialHostsEntries,
+				(&model_analysis_pb.BuildSpecification_Value_ActionCredentialHosts_EntryBuilder{}).
+					SetMnemonic(entry.mnemonic).
+					SetHosts(protorecord.BuildRepeatedString(entry.hosts...)).
+					Build(),
+			)
+		}
+		setCredentialHosts = append(setCredentialHosts, func() {
+			buildSpecification.SetActionCredentialHosts(
+				(&model_analysis_pb.BuildSpecification_Value_ActionCredentialHostsBuilder{}).
+					SetEntries(protorecord.BuildRepeatedMessage(actionCredentialHostsEntries...)).
+					Build(),
+			)
+		})
+	}
+
 	// Obtain a grant for the build. The credential service's
 	// statement of which hosts the build may obtain credentials for
 	// is provided as an override of CredentialAuthorization.

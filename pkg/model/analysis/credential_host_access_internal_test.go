@@ -261,3 +261,24 @@ func TestModuleOrRepositoryContextCredentialHosts(t *testing.T) {
 		require.Equal(t, []string{identifier}, e.requestedRules)
 	})
 }
+
+func TestGetActionCredentialHosts(t *testing.T) {
+	actionCredentialHosts := testView[model_analysis_pb.BuildSpecification_Value_ActionCredentialHostsView](
+		(&model_analysis_pb.BuildSpecification_Value_ActionCredentialHostsBuilder{}).
+			SetEntries(protorecord.BuildRepeatedMessage(
+				(&model_analysis_pb.BuildSpecification_Value_ActionCredentialHosts_EntryBuilder{}).
+					SetMnemonic("OCIPush").
+					SetHosts(protorecord.BuildRepeatedString("registry.example.org")).
+					Build(),
+				(&model_analysis_pb.BuildSpecification_Value_ActionCredentialHosts_EntryBuilder{}).
+					SetMnemonic("SignBinary").
+					SetHosts(protorecord.BuildRepeatedString("kms.example.org", "time.example.org")).
+					Build(),
+			)),
+	)
+	require.Equal(t, []string{"kms.example.org", "time.example.org"}, getActionCredentialHosts(actionCredentialHosts, "SignBinary"))
+	// Actions with other mnemonics, or none, may not obtain
+	// credentials for any host.
+	require.Empty(t, getActionCredentialHosts(actionCredentialHosts, "CppCompile"))
+	require.Empty(t, getActionCredentialHosts(actionCredentialHosts, ""))
+}

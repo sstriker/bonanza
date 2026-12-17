@@ -45,7 +45,8 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetActionResultValue(ctx
 			patchedID3.Patcher,
 		),
 	)
-	if !action.IsSet() || !command.IsSet() || !gotActionEncoders || !gotDirectoryReaders || !inputRoot.IsSet() {
+	actionCredentialHosts := e.GetActionCredentialHostsValue(&model_analysis_pb.ActionCredentialHosts_KeyBuilder{})
+	if !action.IsSet() || !command.IsSet() || !gotActionEncoders || !gotDirectoryReaders || !inputRoot.IsSet() || !actionCredentialHosts.IsSet() {
 		return PatchedTargetActionResultValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
@@ -53,6 +54,11 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetActionResultValue(ctx
 	if !actionDefinition.IsSet() {
 		return PatchedTargetActionResultValue[TMetadata]{}, errors.New("action definition missing")
 	}
+
+	// The command may obtain credentials for the hosts listed for
+	// the mnemonic of the action. Builds that list none don't
+	// depend on the access to any host.
+	credentialHosts := getActionCredentialHosts(actionCredentialHosts.Message.GetActionCredentialHosts(), actionDefinition.GetMnemonic())
 
 	referenceFormat := c.referenceFormat
 	createdAction, err := model_core.MarshalAndEncodeDeterministic(
@@ -78,11 +84,15 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetActionResultValue(ctx
 		// Bazel with REv2 does not set this field
 		// for build actions, relying on the cluster
 		// to pick a default.
+		executeRequest := (&model_analysis_pb.ExecuteRequestBuilder{}).
+			SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(3600).Build()).
+			SetActionReference(actionReference.Build()).
+			SetPlatformPkixPublicKey(actionDefinition.GetPlatformPkixPublicKey())
+		if len(credentialHosts) > 0 {
+			executeRequest.SetCredentialHosts(protorecord.BuildRepeatedString(credentialHosts...))
+		}
 		return (&model_analysis_pb.SuccessfulActionResult_KeyBuilder{}).
-			SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
-				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(3600).Build()).
-				SetActionReference(actionReference.Build()).
-				SetPlatformPkixPublicKey(actionDefinition.GetPlatformPkixPublicKey()).Build()), nil
+			SetExecuteRequest(executeRequest.Build()), nil
 	})
 	if err != nil {
 		return PatchedTargetActionResultValue[TMetadata]{}, fmt.Errorf("failed to create action result key: %w", err)

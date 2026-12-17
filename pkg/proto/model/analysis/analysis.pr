@@ -71,6 +71,27 @@ message AnalysisEncoders {
   }
 }
 
+message ActionCredentialHosts {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining hosts for which commands of build actions may obtain credentials"
+    };
+  }
+
+  message Value {
+    // The hosts for which the commands of build actions may obtain
+    // credentials, per mnemonic, as provided through
+    // --action_credential_hosts.
+    //
+    // This is provided separately from the build specification, so
+    // that build actions don't depend on any of its other fields.
+    // It is obtained by every build action, together with its other
+    // dependencies, so that obtaining it causes no additional
+    // evaluation round.
+    BuildSpecification.Value.ActionCredentialHosts action_credential_hosts = 1;
+  }
+}
+
 message ActionResult {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
@@ -219,6 +240,22 @@ message BuildSpecification {
   }
 
   message Value {
+    // Hosts for which the commands of build actions may obtain
+    // credentials, as provided through --action_credential_hosts.
+    message ActionCredentialHosts {
+      message Entry {
+        // The mnemonic of the actions to which the entry applies.
+        string mnemonic = 1;
+
+        // Names of hosts, in lower case, sorted and unique.
+        repeated string hosts = 2;
+      }
+
+      // Entries for individual mnemonics. Entries MUST be sorted by
+      // mnemonic, and mnemonics MUST be unique.
+      repeated Entry entries = 1;
+    }
+
     // Hosts for which the commands of module extensions and
     // repository rules may obtain credentials, as provided through
     // --repo_credential_hosts.
@@ -382,6 +419,11 @@ message BuildSpecification {
     // repository rules may obtain credentials. Clients only set this
     // for builds that carry a credential grant.
     RepoCredentialHosts repo_credential_hosts = 22;
+
+    // Hosts for which the commands of build actions may obtain
+    // credentials. Clients only set this for builds that carry a
+    // credential grant.
+    ActionCredentialHosts action_credential_hosts = 23;
 
     // Environment variables of module extensions and repository rules,
     // and of the commands they run, as provided through --repo_env.
@@ -863,6 +905,11 @@ message TargetActionDefinition {
   // operating system dependent variables as well as variables set via
   // --action_env.
   bool use_default_shell_env = 8;
+
+  // The mnemonic of the action, as provided to ctx.actions.run(). It
+  // is used to look up the hosts for which the command may obtain
+  // credentials (see ActionCredentialHosts).
+  string mnemonic = 9;
 }
 
 message TargetOutputDefinition {

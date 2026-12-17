@@ -428,6 +428,141 @@ func (b *AnalysisEncoders_ValueBuilder) Build() protorecord.Built[AnalysisEncode
 	return protorecord.BuildPayload[AnalysisEncoders_ValueView](b)
 }
 
+// ActionCredentialHostsBuilder constructs message bonanza.model.analysis.ActionCredentialHosts.
+type ActionCredentialHostsBuilder struct {
+}
+
+var _ protorecord.PayloadBuilder = (*ActionCredentialHostsBuilder)(nil)
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *ActionCredentialHostsBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *ActionCredentialHostsBuilder) AppendTo(dst []byte) []byte {
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *ActionCredentialHostsBuilder) Build() protorecord.Built[ActionCredentialHostsView] {
+	if b == nil {
+		return protorecord.Built[ActionCredentialHostsView]{}
+	}
+	return protorecord.BuildPayload[ActionCredentialHostsView](b)
+}
+
+// ActionCredentialHosts_KeyBuilder constructs message bonanza.model.analysis.ActionCredentialHosts.Key.
+type ActionCredentialHosts_KeyBuilder struct {
+}
+
+var _ protorecord.PayloadBuilder = (*ActionCredentialHosts_KeyBuilder)(nil)
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *ActionCredentialHosts_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *ActionCredentialHosts_KeyBuilder) AppendTo(dst []byte) []byte {
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *ActionCredentialHosts_KeyBuilder) Build() protorecord.Built[ActionCredentialHosts_KeyView] {
+	if b == nil {
+		return protorecord.Built[ActionCredentialHosts_KeyView]{}
+	}
+	return protorecord.BuildPayload[ActionCredentialHosts_KeyView](b)
+}
+
+// ActionCredentialHosts_ValueBuilder constructs message bonanza.model.analysis.ActionCredentialHosts.Value.
+type ActionCredentialHosts_ValueBuilder struct {
+	f1    protorecord.Built[BuildSpecification_Value_ActionCredentialHostsView]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*ActionCredentialHosts_ValueBuilder)(nil)
+
+// SetActionCredentialHosts sets field action_credential_hosts. Providing an unset value clears the field.
+func (b *ActionCredentialHosts_ValueBuilder) SetActionCredentialHosts(value protorecord.Built[BuildSpecification_Value_ActionCredentialHostsView]) *ActionCredentialHosts_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// HasActionCredentialHosts returns whether field action_credential_hosts is set.
+func (b *ActionCredentialHosts_ValueBuilder) HasActionCredentialHosts() bool {
+	return b.f1.IsSet()
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *ActionCredentialHosts_ValueBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *ActionCredentialHosts_ValueBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *ActionCredentialHosts_ValueBuilder) Build() protorecord.Built[ActionCredentialHosts_ValueView] {
+	if b == nil {
+		return protorecord.Built[ActionCredentialHosts_ValueView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[ActionCredentialHosts_ValueView](b)
+}
+
 // ActionResultBuilder constructs message bonanza.model.analysis.ActionResult.
 type ActionResultBuilder struct {
 }
@@ -1384,6 +1519,7 @@ type BuildSpecification_ValueBuilder struct {
 	f20   protorecord.Built[protorecord.RepeatedMessage[RepoPlatformView]]
 	f21   protorecord.Built[BuildSpecification_Value_RepoStrategyView]
 	f22   protorecord.Built[BuildSpecification_Value_RepoCredentialHostsView]
+	f23   protorecord.Built[BuildSpecification_Value_ActionCredentialHostsView]
 	f19   protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[command.EnvironmentVariableView, command.EnvironmentVariableListSummaryView]]]
 	f11   protorecord.Built[protorecord.RepeatedMessage[encoding.BinaryEncoderView]]
 	f16   protorecord.Built[protorecord.RepeatedMessage[encoding.BinaryEncoderView]]
@@ -1482,6 +1618,13 @@ func (b *BuildSpecification_ValueBuilder) SetRepoCredentialHosts(value protoreco
 	return b
 }
 
+// SetActionCredentialHosts sets field action_credential_hosts. Providing an unset value clears the field.
+func (b *BuildSpecification_ValueBuilder) SetActionCredentialHosts(value protorecord.Built[BuildSpecification_Value_ActionCredentialHostsView]) *BuildSpecification_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f23 = value
+	return b
+}
+
 // SetRepoEnvironmentVariables sets repeated field repo_environment_variables. Providing an
 // unset value clears the field.
 func (b *BuildSpecification_ValueBuilder) SetRepoEnvironmentVariables(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[command.EnvironmentVariableView, command.EnvironmentVariableListSummaryView]]]) *BuildSpecification_ValueBuilder {
@@ -1575,6 +1718,11 @@ func (b *BuildSpecification_ValueBuilder) HasRepoStrategy() bool {
 // HasRepoCredentialHosts returns whether field repo_credential_hosts is set.
 func (b *BuildSpecification_ValueBuilder) HasRepoCredentialHosts() bool {
 	return b.f22.IsSet()
+}
+
+// HasActionCredentialHosts returns whether field action_credential_hosts is set.
+func (b *BuildSpecification_ValueBuilder) HasActionCredentialHosts() bool {
+	return b.f23.IsSet()
 }
 
 // GetRuleImplementationWrapperIdentifier returns the value of field rule_implementation_wrapper_identifier.
@@ -1700,14 +1848,19 @@ func (b *BuildSpecification_ValueBuilder) ComputeSize() (uint32, protorecord.Pay
 		payloadsSize += uint64(b.f22.SizeBytes())
 		flags |= b.f22.Flags()
 	}
+	if b.f23.IsSet() {
+		mask |= 0x1000000
+		payloadsSize += uint64(b.f23.SizeBytes())
+		flags |= b.f23.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [19]int
-	var layouts [19]protorecord.FieldLayout
+	var sizes [20]int
+	var layouts [20]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -1827,6 +1980,14 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if b.f23.IsSet() {
+		mask |= 0x1000000
+		sizes[n] = int(b.f23.SizeBytes())
+		if b.f23.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -1888,6 +2049,9 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 	if mask&0x800000 != 0 {
 		dst = b.f22.AppendTo(dst)
 	}
+	if mask&0x1000000 != 0 {
+		dst = b.f23.AppendTo(dst)
+	}
 	return dst
 }
 
@@ -1902,6 +2066,163 @@ func (b *BuildSpecification_ValueBuilder) Build() protorecord.Built[BuildSpecifi
 	}
 	b.state |= 0x1
 	return protorecord.BuildPayload[BuildSpecification_ValueView](b)
+}
+
+// BuildSpecification_Value_ActionCredentialHostsBuilder constructs message bonanza.model.analysis.BuildSpecification.Value.ActionCredentialHosts.
+type BuildSpecification_Value_ActionCredentialHostsBuilder struct {
+	f1    protorecord.Built[protorecord.RepeatedMessage[BuildSpecification_Value_ActionCredentialHosts_EntryView]]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*BuildSpecification_Value_ActionCredentialHostsBuilder)(nil)
+
+// SetEntries sets repeated field entries. Providing an
+// unset value clears the field.
+func (b *BuildSpecification_Value_ActionCredentialHostsBuilder) SetEntries(value protorecord.Built[protorecord.RepeatedMessage[BuildSpecification_Value_ActionCredentialHosts_EntryView]]) *BuildSpecification_Value_ActionCredentialHostsBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *BuildSpecification_Value_ActionCredentialHostsBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		elementsSize, _ := b.f1.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f1.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *BuildSpecification_Value_ActionCredentialHostsBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		size, layout := b.f1.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *BuildSpecification_Value_ActionCredentialHostsBuilder) Build() protorecord.Built[BuildSpecification_Value_ActionCredentialHostsView] {
+	if b == nil {
+		return protorecord.Built[BuildSpecification_Value_ActionCredentialHostsView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[BuildSpecification_Value_ActionCredentialHostsView](b)
+}
+
+// BuildSpecification_Value_ActionCredentialHosts_EntryBuilder constructs message bonanza.model.analysis.BuildSpecification.Value.ActionCredentialHosts.Entry.
+type BuildSpecification_Value_ActionCredentialHosts_EntryBuilder struct {
+	f1    string
+	f2    protorecord.Built[protorecord.RepeatedString]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*BuildSpecification_Value_ActionCredentialHosts_EntryBuilder)(nil)
+
+// SetMnemonic sets field mnemonic.
+func (b *BuildSpecification_Value_ActionCredentialHosts_EntryBuilder) SetMnemonic(value string) *BuildSpecification_Value_ActionCredentialHosts_EntryBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetHosts sets repeated field hosts. Providing an
+// unset value clears the field.
+func (b *BuildSpecification_Value_ActionCredentialHosts_EntryBuilder) SetHosts(value protorecord.Built[protorecord.RepeatedString]) *BuildSpecification_Value_ActionCredentialHosts_EntryBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// GetMnemonic returns the value of field mnemonic.
+func (b *BuildSpecification_Value_ActionCredentialHosts_EntryBuilder) GetMnemonic() string {
+	return b.f1
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *BuildSpecification_Value_ActionCredentialHosts_EntryBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		elementsSize, _ := b.f2.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f2.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *BuildSpecification_Value_ActionCredentialHosts_EntryBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		size, layout := b.f2.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *BuildSpecification_Value_ActionCredentialHosts_EntryBuilder) Build() protorecord.Built[BuildSpecification_Value_ActionCredentialHosts_EntryView] {
+	if b == nil {
+		return protorecord.Built[BuildSpecification_Value_ActionCredentialHosts_EntryView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[BuildSpecification_Value_ActionCredentialHosts_EntryView](b)
 }
 
 // BuildSpecification_Value_RepoCredentialHostsBuilder constructs message bonanza.model.analysis.BuildSpecification.Value.RepoCredentialHosts.
@@ -4968,6 +5289,7 @@ type TargetActionDefinitionBuilder struct {
 	f5    protorecord.Built[spill.SpillableView[TargetActionDefinitionView, command.PathPatternView]]
 	f6    protorecord.Built[spill.SpillableView[TargetActionDefinitionView, list.ListView[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]]]]
 	f7    protorecord.Built[spill.SpillableView[TargetActionDefinitionView, list.ListView[btree.NodeView[command.EnvironmentVariableView, command.EnvironmentVariableListSummaryView]]]]
+	f9    string
 	state uint16
 }
 
@@ -5033,6 +5355,13 @@ func (b *TargetActionDefinitionBuilder) SetUseDefaultShellEnv(value bool) *Targe
 	return b
 }
 
+// SetMnemonic sets field mnemonic.
+func (b *TargetActionDefinitionBuilder) SetMnemonic(value string) *TargetActionDefinitionBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f9 = value
+	return b
+}
+
 // HasInputs returns whether field inputs is set.
 func (b *TargetActionDefinitionBuilder) HasInputs() bool {
 	return b.f1.IsSet()
@@ -5071,6 +5400,11 @@ func (b *TargetActionDefinitionBuilder) HasEnv() bool {
 // GetUseDefaultShellEnv returns the value of field use_default_shell_env.
 func (b *TargetActionDefinitionBuilder) GetUseDefaultShellEnv() bool {
 	return (b.state&0x200 != 0)
+}
+
+// GetMnemonic returns the value of field mnemonic.
+func (b *TargetActionDefinitionBuilder) GetMnemonic() string {
+	return b.f9
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -5117,14 +5451,18 @@ func (b *TargetActionDefinitionBuilder) ComputeSize() (uint32, protorecord.Paylo
 		mask |= 0x200
 		payloadsSize += uint64(protorecord.SizeBool((b.state&0x200 != 0)))
 	}
+	if !(len(b.f9) == 0) {
+		mask |= 0x400
+		payloadsSize += uint64(len(b.f9))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *TargetActionDefinitionBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [8]int
-	var layouts [8]protorecord.FieldLayout
+	var sizes [9]int
+	var layouts [9]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -5184,6 +5522,11 @@ func (b *TargetActionDefinitionBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = protorecord.SizeBool((b.state&0x200 != 0))
 		n++
 	}
+	if !(len(b.f9) == 0) {
+		mask |= 0x400
+		sizes[n] = len(b.f9)
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -5211,6 +5554,9 @@ func (b *TargetActionDefinitionBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x200 != 0 {
 		dst = protorecord.AppendBool(dst, (b.state&0x200 != 0))
+	}
+	if mask&0x400 != 0 {
+		dst = append(dst, b.f9...)
 	}
 	return dst
 }

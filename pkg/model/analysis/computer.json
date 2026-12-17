@@ -1,5 +1,11 @@
 {
    "functions": {
+      "ActionCredentialHosts": {
+         "dependsOn": [
+            "BuildSpecification"
+         ],
+         "isLookup": true
+      },
       "ActionEncoders": {
          "dependsOn": [
             "BuildSpecification"
@@ -865,6 +871,7 @@
       },
       "TargetActionResult": {
          "dependsOn": [
+            "ActionCredentialHosts",
             "ActionEncoders",
             "DirectoryAccessParameters",
             "SuccessfulActionResult",
