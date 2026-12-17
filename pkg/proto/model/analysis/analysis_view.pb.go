@@ -14280,6 +14280,15 @@ func (HttpFetchOptionsView) validate(r protorecord.Region, maximumDepth, linkTab
 			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.HttpFetchOptions", "allow_fail", err)
 			}
+		case 3:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.HttpFetchOptions", "unused_credential_hosts", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -14302,6 +14311,11 @@ func (v HttpFetchOptionsView) GetAllowFail() bool {
 	return protorecord.DecodeLastBool(payload)
 }
 
+// GetUnusedCredentialHosts returns the value of field unused_credential_hosts.
+func (v HttpFetchOptionsView) GetUnusedCredentialHosts() protorecord.RepeatedString {
+	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 3)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v HttpFetchOptionsView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -14318,7 +14332,7 @@ func (v HttpFetchOptionsView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v HttpFetchOptionsView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return fetch.TargetView{Message: element}.HasUnknownFields()

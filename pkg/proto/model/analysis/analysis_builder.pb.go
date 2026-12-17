@@ -11113,6 +11113,7 @@ func (b *Glob_ValueBuilder) Build() protorecord.Built[Glob_ValueView] {
 // HttpFetchOptionsBuilder constructs message bonanza.model.analysis.HttpFetchOptions.
 type HttpFetchOptionsBuilder struct {
 	f1    protorecord.Built[fetch.TargetView]
+	f3    protorecord.Built[protorecord.RepeatedString]
 	state uint8
 }
 
@@ -11133,6 +11134,14 @@ func (b *HttpFetchOptionsBuilder) SetAllowFail(value bool) *HttpFetchOptionsBuil
 	} else {
 		b.state &^= 0x8
 	}
+	return b
+}
+
+// SetUnusedCredentialHosts sets repeated field unused_credential_hosts. Providing an
+// unset value clears the field.
+func (b *HttpFetchOptionsBuilder) SetUnusedCredentialHosts(value protorecord.Built[protorecord.RepeatedString]) *HttpFetchOptionsBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
 	return b
 }
 
@@ -11161,14 +11170,20 @@ func (b *HttpFetchOptionsBuilder) ComputeSize() (uint32, protorecord.PayloadFlag
 		mask |= 0x8
 		payloadsSize += uint64(protorecord.SizeBool((b.state&0x8 != 0)))
 	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		elementsSize, _ := b.f3.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f3.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *HttpFetchOptionsBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [2]int
-	var layouts [2]protorecord.FieldLayout
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -11183,6 +11198,12 @@ func (b *HttpFetchOptionsBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = protorecord.SizeBool((b.state&0x8 != 0))
 		n++
 	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		size, layout := b.f3.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -11192,6 +11213,9 @@ func (b *HttpFetchOptionsBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x8 != 0 {
 		dst = protorecord.AppendBool(dst, (b.state&0x8 != 0))
+	}
+	if mask&0x10 != 0 {
+		dst = b.f3.AppendTo(dst)
 	}
 	return dst
 }

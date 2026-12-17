@@ -1809,6 +1809,15 @@ message HttpFetchOptions {
   // If not set, let the function fail if the server returns a HTTP
   // status code other than 200 and 404.
   bool allow_fail = 2;
+
+  // The hosts of URLs for which Starlark code provided credentials,
+  // through "auth", credential headers or the user information of
+  // URLs, in sorted order. These credentials are not used, as they
+  // would be stored. If the build has no credentials for one of these
+  // hosts, a failure that may be caused by missing credentials is
+  // reported with a hint how to provide them. HTTP 401 and 403 are
+  // reported even if allow_fail is set.
+  repeated string unused_credential_hosts = 3;
 }
 
 message HttpArchiveContents {
