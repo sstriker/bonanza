@@ -320,7 +320,7 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 				if labelResolver == nil {
 					return nil, errors.New("build setting labels cannot be resolved from within this context")
 				}
-				outputs, err := resolveTransitionOutputs(labelResolver.(pg_label.Resolver), currentFilePackage, settings)
+				outputs, err := ResolveTransitionOutputs(labelResolver.(pg_label.Resolver), currentFilePackage, settings)
 				if err != nil {
 					return nil, fmt.Errorf("%s: %w", b.Name(), err)
 				}

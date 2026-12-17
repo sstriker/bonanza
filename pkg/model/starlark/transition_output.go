@@ -51,11 +51,11 @@ func resolveBuildSettingLabel(labelResolver pg_label.Resolver, transitionPackage
 	return pg_label.Resolve(labelResolver, transitionPackage.GetCanonicalRepo(), apparentLabel)
 }
 
-// resolveTransitionOutputs resolves the labels of the build settings
+// ResolveTransitionOutputs resolves the labels of the build settings
 // that a transition writes. The resulting list is sorted by label.
 // Labels that are spelled differently, but resolve to the same build
 // setting, are rejected.
-func resolveTransitionOutputs(labelResolver pg_label.Resolver, transitionPackage pg_label.CanonicalPackage, outputs map[string]eval.Value) ([]TransitionOutput, error) {
+func ResolveTransitionOutputs(labelResolver pg_label.Resolver, transitionPackage pg_label.CanonicalPackage, outputs map[string]eval.Value) ([]TransitionOutput, error) {
 	resolvedOutputs := make([]TransitionOutput, 0, len(outputs))
 	keys := make(map[pg_label.ResolvedLabel]string, len(outputs))
 	for _, key := range slices.Sorted(maps.Keys(outputs)) {

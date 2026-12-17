@@ -229,10 +229,10 @@ func (c *baseComputer[TReference, TMetadata]) ComputeExecTransitionValue(ctx con
 		return PatchedExecTransitionValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
-	if l := len(configurations); l > 1 {
-		return PatchedExecTransitionValue[TMetadata]{}, fmt.Errorf("exec transition yielded %d configurations, while exactly 1 was expected", l)
+	buildSettingValuesToApply, err := getExecTransitionBuildSettingValues(configurations)
+	if err != nil {
+		return PatchedExecTransitionValue[TMetadata]{}, err
 	}
-	buildSettingValuesToApply := configurations[0].buildSettingValuesToApply
 
 	// Inject --platforms into build setting values, as the exec
 	// transition does not set it for us.
@@ -286,6 +286,15 @@ func (c *baseComputer[TReference, TMetadata]) ComputeExecTransitionValue(ctx con
 		(&model_analysis_pb.ExecTransition_ValueBuilder{}).SetOutputConfigurationReference(outputConfigurationReference.Message.Build()),
 		outputConfigurationReference.Patcher,
 	), nil
+}
+
+// getExecTransitionBuildSettingValues returns the build setting values
+// yielded by an exec transition, which must be a 1:1 transition.
+func getExecTransitionBuildSettingValues[TReference any](configurations []transitionOutputConfiguration[TReference]) ([]buildSettingValueToApply[TReference], error) {
+	if l := len(configurations); l != 1 {
+		return nil, fmt.Errorf("exec transition yielded %d configurations, while exactly 1 was expected", l)
+	}
+	return configurations[0].buildSettingValuesToApply, nil
 }
 
 // getExecPropagatingBuildSettings returns the labels of the build

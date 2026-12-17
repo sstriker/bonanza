@@ -14,16 +14,40 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// unusedLabelResolver is a label resolver for tests that only use
+// labels without an apparent repo, which can be resolved without
+// calling into the label resolver.
+type unusedLabelResolver struct{}
+
+func (unusedLabelResolver) GetCanonicalRepo(fromCanonicalRepo label.CanonicalRepo, toApparentRepo label.ApparentRepo) (*label.CanonicalRepo, error) {
+	panic("unexpected call")
+}
+
+func (unusedLabelResolver) GetRootModule() (label.Module, error) {
+	panic("unexpected call")
+}
+
 func TestMatchTransitionOutputs(t *testing.T) {
+	transitionPackage := util.Must(label.NewCanonicalPackage("@@rules+//pkg"))
 	cpu := util.Must(label.NewResolvedLabel("@@bazel_tools+//command_line_option:cpu"))
 	flag := util.Must(label.NewResolvedLabel("@@rules+//pkg:flag"))
 	declaredOutputs := []declaredTransitionOutput{
 		{name: "//command_line_option:cpu", label: cpu},
 		{name: "//pkg:flag", label: flag},
 	}
+	// match resolves the keys of a dict returned by an
+	// implementation function, and matches them against the
+	// declared outputs.
+	match := func(outputs map[string]eval.Value) ([]model_starlark.TransitionOutput, error) {
+		resolvedOutputs, err := model_starlark.ResolveTransitionOutputs(unusedLabelResolver{}, transitionPackage, outputs)
+		if err != nil {
+			return nil, err
+		}
+		return resolvedOutputs, matchTransitionOutputs(declaredOutputs, resolvedOutputs)
+	}
 
 	t.Run("Success", func(t *testing.T) {
-		outputs, err := matchTransitionOutputs(declaredOutputs, map[string]eval.Value{
+		outputs, err := match(map[string]eval.Value{
 			"//command_line_option:cpu": eval.String("k8"),
 			"//pkg:flag":                eval.True,
 		})
@@ -34,29 +58,77 @@ func TestMatchTransitionOutputs(t *testing.T) {
 		}, outputs)
 	})
 
+	t.Run("RelativeKey", func(t *testing.T) {
+		// Like in Bazel, keys are matched against the declared
+		// outputs by the build setting they refer to, so a
+		// relative label may be used for an output that is
+		// declared with an absolute one.
+		outputs, err := match(map[string]eval.Value{
+			"//command_line_option:cpu": eval.String("k8"),
+			":flag":                     eval.True,
+		})
+		require.NoError(t, err)
+		require.Equal(t, []model_starlark.TransitionOutput{
+			{BuildSettingLabel: cpu, Value: eval.String("k8")},
+			{BuildSettingLabel: flag, Value: eval.True},
+		}, outputs)
+	})
+
 	t.Run("MissingOutput", func(t *testing.T) {
-		_, err := matchTransitionOutputs(declaredOutputs, map[string]eval.Value{
+		_, err := match(map[string]eval.Value{
 			"//command_line_option:cpu": eval.String("k8"),
 		})
-		require.EqualError(t, err, "output dictionary contains 1 keys, while the transition's definition only has 2 outputs")
+		require.EqualError(t, err, "no value for output \"//pkg:flag\" has been provided")
+
+		_, err = match(map[string]eval.Value{
+			"//pkg:flag": eval.True,
+		})
+		require.EqualError(t, err, "no value for output \"//command_line_option:cpu\" has been provided")
 	})
 
 	t.Run("UndeclaredOutput", func(t *testing.T) {
-		_, err := matchTransitionOutputs(declaredOutputs, map[string]eval.Value{
+		_, err := match(map[string]eval.Value{
 			"//command_line_option:cpu": eval.String("k8"),
 			"//pkg:flag":                eval.True,
 			"//pkg:other":               eval.True,
 		})
-		require.EqualError(t, err, "output dictionary contains 3 keys, while the transition's definition only has 2 outputs")
+		require.EqualError(t, err, "build setting \"@@rules+//pkg:other\" is not declared as an output of the transition")
 	})
 
-	t.Run("RelativeKey", func(t *testing.T) {
-		// Keys must be spelled like the declared outputs.
-		_, err := matchTransitionOutputs(declaredOutputs, map[string]eval.Value{
+	t.Run("DuplicateKey", func(t *testing.T) {
+		// Keys that are spelled differently, but refer to the
+		// same build setting, are rejected.
+		_, err := match(map[string]eval.Value{
 			"//command_line_option:cpu": eval.String("k8"),
-			":flag":                     eval.True,
+			"//pkg:flag":                eval.True,
+			":flag":                     eval.False,
 		})
-		require.EqualError(t, err, "no value for output \"//pkg:flag\" has been provided")
+		require.EqualError(t, err, "keys \"//pkg:flag\" and \":flag\" both refer to build setting \"@@rules+//pkg:flag\"")
+	})
+}
+
+func TestGetExecTransitionBuildSettingValues(t *testing.T) {
+	configuration := transitionOutputConfiguration[object.LocalReference]{
+		key: "0",
+		buildSettingValuesToApply: []buildSettingValueToApply[object.LocalReference]{
+			{label: "@@rules+//pkg:flag", canonicalizedValue: eval.True},
+		},
+	}
+
+	t.Run("Success", func(t *testing.T) {
+		values, err := getExecTransitionBuildSettingValues([]transitionOutputConfiguration[object.LocalReference]{configuration})
+		require.NoError(t, err)
+		require.Equal(t, configuration.buildSettingValuesToApply, values)
+	})
+
+	t.Run("NoConfigurations", func(t *testing.T) {
+		_, err := getExecTransitionBuildSettingValues[object.LocalReference](nil)
+		require.EqualError(t, err, "exec transition yielded 0 configurations, while exactly 1 was expected")
+	})
+
+	t.Run("MultipleConfigurations", func(t *testing.T) {
+		_, err := getExecTransitionBuildSettingValues([]transitionOutputConfiguration[object.LocalReference]{configuration, configuration})
+		require.EqualError(t, err, "exec transition yielded 2 configurations, while exactly 1 was expected")
 	})
 }
 

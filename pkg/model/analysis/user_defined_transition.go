@@ -158,25 +158,25 @@ type declaredTransitionOutput struct {
 	label label.ResolvedLabel
 }
 
-// matchTransitionOutputs looks up the values of the declared outputs of
-// a transition in one of the dicts returned by its implementation
-// function, whose keys must be equal to the declared outputs.
-func matchTransitionOutputs(declaredOutputs []declaredTransitionOutput, outputs map[string]eval.Value) ([]model_starlark.TransitionOutput, error) {
-	if len(outputs) != len(declaredOutputs) {
-		return nil, fmt.Errorf("output dictionary contains %d keys, while the transition's definition only has %d outputs", len(outputs), len(declaredOutputs))
-	}
-	matchedOutputs := make([]model_starlark.TransitionOutput, 0, len(declaredOutputs))
-	for _, declaredOutput := range declaredOutputs {
-		value, ok := outputs[declaredOutput.name]
-		if !ok {
-			return nil, fmt.Errorf("no value for output %#v has been provided", declaredOutput.name)
+// matchTransitionOutputs checks that one of the dicts returned by a
+// transition's implementation function assigns values to exactly the
+// declared outputs of the transition. Both lists must be sorted by
+// label.
+func matchTransitionOutputs(declaredOutputs []declaredTransitionOutput, outputs []model_starlark.TransitionOutput) error {
+	i := 0
+	for _, output := range outputs {
+		if i < len(declaredOutputs) && declaredOutputs[i].label.String() < output.BuildSettingLabel.String() {
+			return fmt.Errorf("no value for output %#v has been provided", declaredOutputs[i].name)
 		}
-		matchedOutputs = append(matchedOutputs, model_starlark.TransitionOutput{
-			BuildSettingLabel: declaredOutput.label,
-			Value:             value,
-		})
+		if i == len(declaredOutputs) || declaredOutputs[i].label != output.BuildSettingLabel {
+			return fmt.Errorf("build setting %#v is not declared as an output of the transition", output.BuildSettingLabel.String())
+		}
+		i++
 	}
-	return matchedOutputs, nil
+	if i < len(declaredOutputs) {
+		return fmt.Errorf("no value for output %#v has been provided", declaredOutputs[i].name)
+	}
+	return nil
 }
 
 // transitionOutputConfiguration is a configuration yielded by a
@@ -635,6 +635,9 @@ func (c *baseComputer[TReference, TMetadata]) performDynamicTransition(
 	if missingDependencies {
 		return nil, evaluation.ErrMissingDependency
 	}
+	slices.SortFunc(declaredOutputs, func(a, b declaredTransitionOutput) int {
+		return strings.Compare(a.label.String(), b.label.String())
+	})
 
 	// Invoke transition implementation function.
 	outputs, err := eval.Call(thread, model_starlark.DecodeFunction[TReference, TMetadata](model_core.Nested(transitionDefinition, transitionDefinition.Message.GetImplementation())), eval.Args{Positional: /* args = */ []eval.Value{
@@ -655,11 +658,16 @@ func (c *baseComputer[TReference, TMetadata]) performDynamicTransition(
 	}
 	configurations := make([]transitionOutputConfiguration[TReference], 0, len(returnedConfigurations))
 	for _, returnedConfiguration := range returnedConfigurations {
-		matchedOutputs, err := matchTransitionOutputs(declaredOutputs, returnedConfiguration.Outputs)
+		// Like the declared outputs, keys are resolved
+		// relative to the package declaring the transition.
+		resolvedOutputs, err := model_starlark.ResolveTransitionOutputs(newLabelResolver(e), transitionPackage, returnedConfiguration.Outputs)
 		if err != nil {
 			return nil, fmt.Errorf("key %#v: %w", returnedConfiguration.Key, err)
 		}
-		buildSettingValuesToApply, err := canonicalizeTransitionOutputs(thread, matchedOutputs, expectedOutputs)
+		if err := matchTransitionOutputs(declaredOutputs, resolvedOutputs); err != nil {
+			return nil, fmt.Errorf("key %#v: %w", returnedConfiguration.Key, err)
+		}
+		buildSettingValuesToApply, err := canonicalizeTransitionOutputs(thread, resolvedOutputs, expectedOutputs)
 		if err != nil {
 			return nil, fmt.Errorf("key %#v: %w", returnedConfiguration.Key, err)
 		}
