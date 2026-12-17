@@ -1961,11 +1961,21 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 				test := false
 				var toolchains []*ToolchainType[TReference, TMetadata]
 				skylarkTestable := false
+				analysisTest := false
 				if err := eval.UnpackArgs(
 					thread, b.Name(), args,
 					// Positional arguments.
 					"implementation", unpack.Bind(&implementation, functionUnpackerInto),
 					// Keyword arguments.
+					//
+					// analysis_test is accepted, but ignored.
+					// In Bazel, it restricts what the rule's
+					// implementation may do, and causes the
+					// test's executable to be derived from
+					// the AnalysisTestResultInfo provider
+					// that it returns. Neither is
+					// implemented.
+					"analysis_test?", unpack.Bind(&analysisTest, unpack.Bool),
 					"attrs?", unpack.Bind(&attrs, unpack.Dict(unpack.StarlarkIdentifier, unpack.Type[*Attr[TReference, TMetadata]]("attr.*"))),
 					"build_setting?", unpack.Bind(&buildSetting, unpack.IfNotNone(unpack.Type[*BuildSetting[TReference, TMetadata]]("config.*"))),
 					"cfg?", unpack.Bind(&cfg, transitionDefinitionUnpackerInto),
