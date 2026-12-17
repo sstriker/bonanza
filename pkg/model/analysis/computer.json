@@ -204,6 +204,13 @@
          ],
          "keyContainsReferences": true
       },
+      "CredentialAuthorization": { },
+      "CredentialHostAccess": {
+         "dependsOn": [
+            "CredentialAuthorization"
+         ],
+         "isLookup": true
+      },
       "DirectoryAccessParameters": {
          "dependsOn": [
             "BuildSpecification"
@@ -336,6 +343,7 @@
       "HTTPFileContents": {
          "dependsOn": [
             "ActionEncoders",
+            "CredentialHostAccess",
             "FileCreationParameters",
             "RegisteredFetchPlatform"
          ],

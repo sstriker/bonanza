@@ -45,13 +45,21 @@ import (
 
 // ComputerFactory is called into by the executor to obtain an instance
 // of Computer whenever an evaluation request is received.
+//
+// The values of the keys that the client overrides are provided by
+// key reference, so that the factory can validate those that the build
+// relies on before any of them are used. Values that depend on
+// overrides are reused based on the values of the overrides alone.
 type ComputerFactory[TReference any, TMetadata model_core.ReferenceMetadata] interface {
 	NewComputer(
+		ctx context.Context,
 		namespace object.Namespace,
 		parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[TReference],
 		objectExporter model_core.ObjectExporter[TReference, object.LocalReference],
 		chunkingParameters chunking.Parameters,
-	) Computer[TReference, TMetadata]
+		credentialGrant []byte,
+		overrides map[object.LocalReference]model_core.TopLevelMessage[[]byte, TReference],
+	) (Computer[TReference, TMetadata], error)
 }
 
 type executor struct {
@@ -285,14 +293,49 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_pb.GraphletView](),
 			),
 		)
+		// Obtain the values of the keys for which overrides are
+		// present.
+		overrideValues := map[object.LocalReference]model_core.TopLevelMessage[[]byte, buffered.Reference]{}
+		var errIterOverrideValues error
+		for override := range btree.AllLeaves(ctx, evaluationsReader, overrides, &errIterOverrideValues) {
+			keyReference, err := referenceFormat.NewLocalReference(override.Message.GetKeyReference())
+			if err != nil {
+				setFailure(status.Convert(err))
+				return result
+			}
+			evaluation, err := GraphletGetEvaluation(ctx, graphletReader, model_core.Nested(override, override.Message.GetGraphlet()))
+			if err != nil {
+				setFailure(status.Convert(err))
+				return result
+			}
+			value, err := model_core.FlattenOpaque(model_core.Nested(evaluation, evaluation.Message.GetValue()))
+			if err != nil {
+				setFailure(status.Convert(err))
+				return result
+			}
+			overrideValues[keyReference] = value
+		}
+		if errIterOverrideValues != nil {
+			setFailure(status.Convert(errIterOverrideValues))
+			return result
+		}
+
+		computer, err := e.computerFactory.NewComputer(
+			ctx,
+			action.Namespace,
+			parsedObjectPoolIngester,
+			objectExporter,
+			chunkingParameters,
+			action.CredentialGrant,
+			overrideValues,
+		)
+		if err != nil {
+			setFailure(status.Convert(err))
+			return result
+		}
 		recursiveComputer := NewRecursiveComputer(
 			NewLeakCheckingComputer(
-				e.computerFactory.NewComputer(
-					action.Namespace,
-					parsedObjectPoolIngester,
-					objectExporter,
-					chunkingParameters,
-				),
+				computer,
 				e.registry,
 				referenceFormat,
 			),
@@ -344,31 +387,11 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 		)
 
 		// Create KeyState for keys for which overrides are present.
-		var errIterRegisterOverrides error
-		for override := range btree.AllLeaves(ctx, evaluationsReader, overrides, &errIterRegisterOverrides) {
-			keyReference, err := referenceFormat.NewLocalReference(override.Message.GetKeyReference())
-			if err != nil {
-				setFailure(status.Convert(err))
-				return result
-			}
-			evaluation, err := GraphletGetEvaluation(ctx, graphletReader, model_core.Nested(override, override.Message.GetGraphlet()))
-			if err != nil {
-				setFailure(status.Convert(err))
-				return result
-			}
-			value, err := model_core.FlattenOpaque(model_core.Nested(evaluation, evaluation.Message.GetValue()))
-			if err != nil {
-				setFailure(status.Convert(err))
-				return result
-			}
+		for keyReference, value := range overrideValues {
 			if err := recursiveComputer.OverrideKeyState(keyReference, value); err != nil {
 				setFailure(status.Convert(err))
 				return result
 			}
-		}
-		if errIterRegisterOverrides != nil {
-			setFailure(status.Convert(errIterRegisterOverrides))
-			return result
 		}
 
 		// Determine which keys are requested. For each of them
