@@ -416,6 +416,7 @@
             "ModuleDotBazelContents",
             "RegisteredRepoPlatform",
             "RegisteredRepoPlatformOperatingSystem",
+            "RepoCredentialHosts",
             "RepoEnvironmentVariable",
             "RepoEnvironmentVariables",
             "RepoStrategy",
@@ -583,7 +584,8 @@
       },
       "RawActionResult": {
          "dependsOn": [
-            "ActionEncoders"
+            "ActionEncoders",
+            "CredentialHostAccess"
          ],
          "hasProgress": true,
          "keyContainsReferences": true
@@ -637,6 +639,11 @@
          "dependsOn": [
             "AnalysisEncoders",
             "RegisteredToolchains"
+         ]
+      },
+      "RepoCredentialHosts": {
+         "dependsOn": [
+            "BuildSpecification"
          ]
       },
       "RepoDefaultAttrs": {
@@ -758,6 +765,7 @@
             "ModuleWithLocalOverride",
             "RegisteredRepoPlatform",
             "RegisteredRepoPlatformOperatingSystem",
+            "RepoCredentialHosts",
             "RepoEnvironmentVariable",
             "RepoEnvironmentVariables",
             "RepoPlatformHostPath",

@@ -62,6 +62,7 @@ type moduleOrRepositoryContextEnvironment[TReference object.BasicReference, TMet
 	HTTPFileContentsValueGetter[TReference]
 	RegisteredRepoPlatformValueGetter[TReference]
 	RegisteredRepoPlatformOperatingSystemValueGetter[TReference]
+	RepoCredentialHostsValueGetter[TReference]
 	RepoEnvironmentVariableValueGetter[TReference]
 	RepoEnvironmentVariablesValueGetter[TReference]
 	RepoStrategyValueGetter[TReference]
@@ -87,6 +88,11 @@ type moduleOrRepositoryContext[TReference object.BasicReference, TMetadata model
 	// or repository rule is evaluated. It is empty until
 	// maybeGetRepoPlatformName() has obtained it.
 	repoPlatformName string
+
+	// Hosts for which commands run by execute() may obtain
+	// credentials.
+	credentialHosts    []string
+	gotCredentialHosts bool
 
 	actionEncoder                      model_encoding.DeterministicBinaryEncoder
 	actionReaders                      *ActionReaders[TReference]
@@ -266,6 +272,24 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeGetRepoPlatfor
 			return evaluation.ErrMissingDependency
 		}
 		mrc.repoPlatformName = repoStrategy.Message.GetRepoPlatformName()
+	}
+	return nil
+}
+
+// maybeGetCredentialHosts obtains the names of the hosts for which
+// commands run by execute() may obtain credentials. Commands of rules
+// for which no hosts are listed don't depend on the access to any
+// host, so that their keys are the same for every build.
+func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeGetCredentialHosts() error {
+	if !mrc.gotCredentialHosts {
+		repoCredentialHosts := mrc.environment.GetRepoCredentialHostsValue(
+			(&model_analysis_pb.RepoCredentialHosts_KeyBuilder{}).SetIdentifier(mrc.identifier),
+		)
+		if !repoCredentialHosts.IsSet() {
+			return evaluation.ErrMissingDependency
+		}
+		mrc.credentialHosts = repoCredentialHosts.Message.GetHosts().ToSlice()
+		mrc.gotCredentialHosts = true
 	}
 	return nil
 }
@@ -1032,6 +1056,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 	}
 	mrc.maybeGetRepoEnvironmentVariablesValue()
 	stableInputRootPathError := mrc.maybeGetStableInputRootPath()
+	credentialHostsError := mrc.maybeGetCredentialHosts()
 	if mrc.actionEncoder == nil ||
 		mrc.directoryCreationParameters == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
@@ -1045,6 +1070,9 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 	}
 	if stableInputRootPathError != nil {
 		return nil, stableInputRootPathError
+	}
+	if credentialHostsError != nil {
+		return nil, credentialHostsError
 	}
 
 	var arguments []any
@@ -1192,11 +1220,15 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 		if err != nil {
 			return nil, err
 		}
+		executeRequest := (&model_analysis_pb.ExecuteRequestBuilder{}).
+			SetPlatformPkixPublicKey(execPKIXPublicKey).
+			SetActionReference(actionReference.Build()).
+			SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(timeout).Build())
+		if len(mrc.credentialHosts) > 0 {
+			executeRequest.SetCredentialHosts(protorecord.BuildRepeatedString(mrc.credentialHosts...))
+		}
 		return (&model_analysis_pb.ActionResult_KeyBuilder{}).
-			SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
-				SetPlatformPkixPublicKey(execPKIXPublicKey).
-				SetActionReference(actionReference.Build()).
-				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(timeout).Build()).Build()), nil
+			SetExecuteRequest(executeRequest.Build()), nil
 	})
 	actionResult := mrc.environment.GetActionResultValue(actionResultKey)
 	if !actionResult.IsSet() {

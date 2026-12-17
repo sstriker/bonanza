@@ -256,6 +256,11 @@ func (e *repoPlatformTestEnvironment) GetSourceTreeValue(key *model_analysis_pb.
 	return model_core.Message[model_analysis_pb.SourceTree_ValueView, model_core.CreatedObjectTree]{}
 }
 
+func (e *repoPlatformTestEnvironment) GetRepoCredentialHostsValue(key *model_analysis_pb.RepoCredentialHosts_KeyBuilder) model_core.Message[model_analysis_pb.RepoCredentialHosts_ValueView, model_core.CreatedObjectTree] {
+	e.requests = append(e.requests, "RepoCredentialHosts "+key.GetIdentifier())
+	return model_core.Message[model_analysis_pb.RepoCredentialHosts_ValueView, model_core.CreatedObjectTree]{}
+}
+
 func TestModuleOrRepositoryContextRepoPlatform(t *testing.T) {
 	const identifier = "@@rules_java+//toolchains:local_java_repository.bzl%_local_java_repository_rule"
 	const repoStrategyRequest = "RepoStrategy " + identifier
@@ -275,6 +280,7 @@ func TestModuleOrRepositoryContextRepoPlatform(t *testing.T) {
 	// parameters needed to inspect the input root already loaded.
 	newContext := func(e moduleOrRepositoryContextEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree], repoDirectory *testChangeTrackingDirectory) *testModuleOrRepositoryContext {
 		return &testModuleOrRepositoryContext{
+			computer:    &baseComputer[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{},
 			context:     t.Context(),
 			environment: e,
 			subdirectoryComponents: []path.Component{

@@ -229,6 +229,11 @@ var commonFlags = []flag{
 		flagType:    stringFlagType{},
 	},
 	{
+		longName:    "repo_credential_hosts",
+		description: "Names hosts for which the commands that module extensions and repository rules run through execute() may obtain credentials from the worker, in the form of [<rule>=]<host>[,<host>...]. <rule> is matched like it is by --repo_strategy: the canonical Starlark identifier of a module extension or repository rule takes precedence over its name, which takes precedence over the value without <rule>, which applies to all module extensions and repository rules, including those of dependencies. Without such a value, commands may not obtain credentials for any host. Lists of hosts are not merged: if a rule is provided multiple times, the last value wins, and an empty list gives a rule no hosts. The results of commands depend on whether the build may obtain credentials for each of the hosts listed, so listing fewer hosts lets more results be shared. Hosts that are only accessed through download() need not be listed. Requires --credential_service.",
+		flagType:    stringListFlagType{},
+	},
+	{
 		longName:    "repo_env",
 		description: "Specifies an environment variable to provide to module extensions and repository rules, in the form of <name>=<value>. If only a name is given, the value is taken from the environment of bonanza_bazel. Module extensions and repository rules see these both through getenv() and repository_os.environ, and in the commands they run. Like in Bazel, these are provided to all of them, regardless of the repo platform on which they are evaluated, including \"none\". Variables provided through --repo_platform_env take precedence. No other environment variables are provided.",
 		flagType:    stringListFlagType{},
