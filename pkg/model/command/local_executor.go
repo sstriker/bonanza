@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"bonanza.build/pkg/credentials/endpoint"
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	model_core "bonanza.build/pkg/model/core"
@@ -121,12 +122,19 @@ type localExecutor struct {
 	maximumExecutionTimeoutCompensation time.Duration
 	workerID                            map[string]string
 	binaryEncoderFactory                model_encoding.BinaryEncoderFactory
+	credentialEndpointFactory           endpoint.Factory
 }
 
 // NewLocalExecutor creates an executor of command actions, running them
 // on the local system. The input root of the action is exposed via the
 // virtual file system, and execution of the action is requested by
 // calling into a bb_runner process.
+//
+// Commands of actions that carry a credential grant can obtain
+// credentials for the hosts listed in the action while they run,
+// through an endpoint created by credentialEndpointFactory. The
+// credentials themselves are never placed in the environment or the
+// file system of the command.
 func NewLocalExecutor(
 	objectDownloader object.Downloader[object.GlobalReference],
 	objectStoreSemaphore *semaphore.Weighted,
@@ -148,6 +156,7 @@ func NewLocalExecutor(
 	maximumExecutionTimeoutCompensation time.Duration,
 	workerID map[string]string,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
+	credentialEndpointFactory endpoint.Factory,
 ) remoteworker.Executor[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]] {
 	e := &localExecutor{
 		objectDownloader:               objectDownloader,
@@ -176,6 +185,7 @@ func NewLocalExecutor(
 		maximumExecutionTimeoutCompensation: maximumExecutionTimeoutCompensation,
 		workerID:                            workerID,
 		binaryEncoderFactory:                binaryEncoderFactory,
+		credentialEndpointFactory:           credentialEndpointFactory,
 	}
 	// TODO: Allow passing in StringTemplate through configuration.
 	for name, value := range environmentVariables {
@@ -231,6 +241,15 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 		return nil, 0, 0, status.Error(codes.InvalidArgument, "This worker cannot execute actions of this type")
 	}
 
+	// The command of a build that carries a grant may need
+	// credentials for the hosts that the action lists. Running it
+	// without them would produce a result that is cached under
+	// keys of builds that have access, which is why the credential
+	// endpoint factory rejects grants that it can't serve.
+	if (len(action.CredentialGrant) == 0) != (len(action.CredentialHosts) == 0) {
+		return nil, 0, 0, status.Error(codes.InvalidArgument, "A credential grant and the hosts for which it may be used must be provided together")
+	}
+
 	// Create a clock that compensates for time that's spent
 	// downloading objects from storage. This is needed to
 	// accurately enforce execution timeouts.
@@ -264,6 +283,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 
 	var virtualExecutionDuration time.Duration
 	var resultStatusCode codes.Code
+	var errCredentials error
 	result := model_core.MustBuildPatchedMessage(func(resultPatcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) *model_command_pb.ResultBuilder {
 		// Fetch the Command message, so that we know the arguments
 		// and environment variables of the process to spawn.
@@ -554,6 +574,17 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 			time.Sleep(1)
 		}
 
+		// If the build that the command belongs to carries a
+		// grant, let the command obtain credentials through the
+		// worker for as long as it runs. This creates a UNIX
+		// socket in the build directory, next to the input root.
+		credentialEndpoint, err := e.credentialEndpointFactory.Start(buildDirectoryName, action.CredentialGrant, action.CredentialHosts)
+		if err != nil {
+			errCredentials = util.StatusWrap(err, "Failed to start credential endpoint")
+			return result
+		}
+		credentialEndpoint.AddEnvironmentVariables(environmentVariables)
+
 		// Invoke the command. Standard output and standard
 		// error are written into the server logs directory, so
 		// that they are captured together with any other logs
@@ -583,6 +614,14 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 			if !result.HasStatus() {
 				setStatus(status.Convert(err))
 			}
+		}
+
+		// Stop offering credentials. If the command could not
+		// obtain the credentials it requested, its result is
+		// not the one it yields with them.
+		if err := credentialEndpoint.Close(); err != nil {
+			errCredentials = err
+			return result
 		}
 
 		// If an I/O error occurred during execution, attach any errors
@@ -733,6 +772,11 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 		}
 		return result
 	})
+
+	if errCredentials != nil {
+		result.Discard()
+		return nil, 0, 0, errCredentials
+	}
 
 	// Store the result in an object. As objects cannot be empty,
 	// don't return a result reference if the result message is
