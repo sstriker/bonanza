@@ -23063,6 +23063,24 @@ func (QueryTargetView) validate(r protorecord.Region, maximumDepth, linkTableSiz
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.QueryTarget", "attr_names", err)
 			}
+		case 4:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.QueryTarget", "public_output_attr_names", err)
+			}
+		case 5:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.QueryTarget", "public_predeclared_output_attr_names", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -23090,6 +23108,16 @@ func (v QueryTargetView) GetAttrNames() protorecord.RepeatedString {
 	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 3)
 }
 
+// GetPublicOutputAttrNames returns the value of field public_output_attr_names.
+func (v QueryTargetView) GetPublicOutputAttrNames() protorecord.RepeatedString {
+	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 4)
+}
+
+// GetPublicPredeclaredOutputAttrNames returns the value of field public_predeclared_output_attr_names.
+func (v QueryTargetView) GetPublicPredeclaredOutputAttrNames() protorecord.RepeatedString {
+	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 5)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v QueryTargetView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -23106,7 +23134,7 @@ func (v QueryTargetView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v QueryTargetView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x7c, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
 			return starlark.Target_DefinitionView{Message: element}.HasUnknownFields()

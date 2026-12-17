@@ -55,7 +55,7 @@ func DoQuery(args *arguments.QueryCommand, workspacePath path.Parser) {
 		definitionDetail = model_analysis_pb.QueryTarget_NONE
 	case arguments.QueryOutput_LabelKind:
 		definitionDetail = model_analysis_pb.QueryTarget_KIND
-	case arguments.QueryOutput_Build:
+	case arguments.QueryOutput_Build, arguments.QueryOutput_Proto, arguments.QueryOutput_StreamedProto:
 		definitionDetail = model_analysis_pb.QueryTarget_FULL
 	default:
 		panic("unknown query output format")
@@ -222,6 +222,16 @@ func printQueryResult(ctx context.Context, evaluation *build.Evaluation, output 
 		),
 	}
 
+	protoConverter := protoTargetConverter{
+		context:    ctx,
+		listReader: starlarkRenderer.ListReader,
+		dictReader: starlarkRenderer.DictReader,
+	}
+	protoWriter := protoTargetWriter{
+		w:        w,
+		streamed: output == arguments.QueryOutput_StreamedProto,
+	}
+
 	count := 0
 	var errIter error
 	for entry := range btree.AllLeaves(ctx, targetReader, model_core.Nested(queryResult.Decay(), queryResult.Message.GetTargets()), &errIter) {
@@ -254,6 +264,18 @@ func printQueryResult(ctx context.Context, evaluation *build.Evaluation, output 
 			// The query was wrapped in packages(), meaning
 			// that each label corresponds to a package.
 			_, err = fmt.Fprintln(w, targetLabel.GetCanonicalPackage().String())
+		case arguments.QueryOutput_Proto, arguments.QueryOutput_StreamedProto:
+			target, errConvert := protoConverter.convertTarget(
+				targetLabel,
+				model_core.Nested(entry, entry.Message.GetDefinition()),
+				entry.Message.GetAttrNames().ToSlice(),
+				entry.Message.GetPublicOutputAttrNames().ToSlice(),
+				entry.Message.GetPublicPredeclaredOutputAttrNames().ToSlice(),
+			)
+			if errConvert != nil {
+				return count, fmt.Errorf("failed to convert target %#v to a protobuf message: %w", labelString, errConvert)
+			}
+			err = protoWriter.writeTarget(target)
 		default:
 			panic("unknown query output format")
 		}
@@ -262,5 +284,13 @@ func printQueryResult(ctx context.Context, evaluation *build.Evaluation, output 
 		}
 		count++
 	}
-	return count, errIter
+	if errIter != nil {
+		return count, errIter
+	}
+	if output == arguments.QueryOutput_Proto || output == arguments.QueryOutput_StreamedProto {
+		if err := protoWriter.finish(); err != nil {
+			return count, err
+		}
+	}
+	return count, nil
 }

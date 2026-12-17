@@ -45,6 +45,8 @@ var enumTypes = map[string][]string{
 		"label",
 		"label_kind",
 		"package",
+		"proto",
+		"streamed_proto",
 	},
 }
 
@@ -410,7 +412,7 @@ var commands = map[string]command{
 			},
 			{
 				longName:    "output",
-				description: "The format in which the query results should be printed. Allowed values for query are: build, label, label_kind and package.",
+				description: "The format in which the query results should be printed. Allowed values for query are: build, label, label_kind, package, proto and streamed_proto.",
 				flagType: enumFlagType{
 					enumType:     "QueryOutput",
 					defaultValue: "label",

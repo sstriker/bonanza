@@ -2621,6 +2621,22 @@ message QueryTarget {
   // display the attributes of the target, without needing to obtain
   // the definition of the rule.
   repeated string attr_names = 3;
+
+  // If full definitions were requested and the target is a rule
+  // target, the names of the public attributes of the rule that are
+  // declared using attr.output() or attr.output_list(), in the same
+  // order as attr_names. As the values of these attributes are stored
+  // as labels, this allows clients to distinguish them from attributes
+  // containing labels of dependencies.
+  repeated string public_output_attr_names = 4;
+
+  // If full definitions were requested and the target is a rule
+  // target, the names of the public attributes of the rule that
+  // correspond to predeclared outputs declared using
+  // rule(outputs = ...), in the same order as attr_names. Their values
+  // are the labels of the outputs, which are computed from filename
+  // templates, as opposed to being provided by the user.
+  repeated string public_predeclared_output_attr_names = 5;
 }
 
 // QueryTargets obtains the definitions of the targets contained in an

@@ -86,7 +86,8 @@ func TestQueryTargets(t *testing.T) {
 		// Full definitions should be returned as is. For rule
 		// targets, the names of the attributes of the rule
 		// should be provided, so that clients can display their
-		// values.
+		// values, and which of the public ones are outputs and
+		// predeclared outputs.
 		e := NewMockQueryTargetsEnvironmentForTesting(ctrl)
 		targetDefinitions := expectTargetDefinitions(e.EXPECT())
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
@@ -103,6 +104,19 @@ func TestQueryTargets(t *testing.T) {
 			(&model_starlark_pb.NamedAttrBuilder{}).
 				SetName("deps").
 				SetAttr((&model_starlark_pb.AttrBuilder{}).Build()),
+			(&model_starlark_pb.NamedAttrBuilder{}).
+				SetName("out").
+				SetAttr((&model_starlark_pb.AttrBuilder{}).
+					SetOutput((&model_starlark_pb.Attr_OutputTypeBuilder{}).Build()).Build()),
+			(&model_starlark_pb.NamedAttrBuilder{}).
+				SetName("outs").
+				SetAttr((&model_starlark_pb.AttrBuilder{}).
+					SetOutputList((&model_starlark_pb.Attr_OutputListTypeBuilder{}).Build()).Build()),
+			(&model_starlark_pb.NamedAttrBuilder{}).
+				SetName("predeclared").
+				SetAttr((&model_starlark_pb.AttrBuilder{}).
+					SetOutput((&model_starlark_pb.Attr_OutputTypeBuilder{}).
+						SetFilenameTemplate("%{name}.out").Build()).Build()),
 			(&model_starlark_pb.NamedAttrBuilder{}).
 				SetName("srcs").
 				SetAttr((&model_starlark_pb.AttrBuilder{}).Build()),
@@ -125,9 +139,10 @@ func TestQueryTargets(t *testing.T) {
 		require.NoError(t, err)
 		requireEqualBuilders(t, (&model_analysis_pb.QueryTargets_ValueBuilder{}).
 			SetTargets(protorecord.BuildRepeatedMessage((&model_analysis_pb.QueryTargetListBuilder{}).
-				SetLeaf(setTestStrings((&model_analysis_pb.QueryTargetBuilder{}).
+				SetLeaf(setTestStrings(setTestStrings((&model_analysis_pb.QueryTargetBuilder{}).
 					SetLabel("@@main+//:a").
-					SetDefinition(ruleTargetDefinition.Build()), []string{"_compiler", "deps", "srcs"}, (*model_analysis_pb.QueryTargetBuilder).SetAttrNames).Build()).Build(), leafQueryTarget("@@main+//:b", newSourceFileTargetDefinition()).Build())), value.Message)
+					SetDefinition(ruleTargetDefinition.Build()), []string{"_compiler", "deps", "out", "outs", "predeclared", "srcs"}, (*model_analysis_pb.QueryTargetBuilder).SetAttrNames), []string{"out", "outs"}, (*model_analysis_pb.QueryTargetBuilder).SetPublicOutputAttrNames).
+					SetPublicPredeclaredOutputAttrNames(protorecord.BuildRepeatedString("predeclared")).Build()).Build(), leafQueryTarget("@@main+//:b", newSourceFileTargetDefinition()).Build())), value.Message)
 	})
 
 	t.Run("DoesNotExist", func(t *testing.T) {

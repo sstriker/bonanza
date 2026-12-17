@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
@@ -163,8 +164,8 @@ func (c *baseComputer[TReference, TMetadata]) newQueryTargetLeaf(
 
 	// For rule targets, also provide the names of the attributes of
 	// the rule, so that clients can display the values of the
-	// attributes.
-	var attrNames []string
+	// attributes, and which of the public ones are outputs.
+	var attrNames, publicOutputAttrNames, publicPredeclaredOutputAttrNames []string
 	if ruleTarget := definition.Message.GetRuleTarget(); ruleTarget.IsSet() {
 		identifier := ruleTarget.GetRuleIdentifier()
 		ruleIdentifier, err := label.NewCanonicalStarlarkIdentifier(identifier)
@@ -176,7 +177,16 @@ func (c *baseComputer[TReference, TMetadata]) newQueryTargetLeaf(
 			return model_core.PatchedMessage[queryTargetNode, TMetadata]{}, err
 		}
 		for namedAttr := range ruleDefinition.Message.GetAttrs().Values() {
-			attrNames = append(attrNames, namedAttr.GetName())
+			name := namedAttr.GetName()
+			attrNames = append(attrNames, name)
+			if !strings.HasPrefix(name, "_") {
+				attr := namedAttr.GetAttr()
+				if attr.WhichType() == model_starlark_pb.Attr_Output_case && attr.GetOutput().GetFilenameTemplate() != "" {
+					publicPredeclaredOutputAttrNames = append(publicPredeclaredOutputAttrNames, name)
+				} else if attr.WhichType() == model_starlark_pb.Attr_Output_case || attr.WhichType() == model_starlark_pb.Attr_OutputList_case {
+					publicOutputAttrNames = append(publicOutputAttrNames, name)
+				}
+			}
 		}
 	}
 	patchedDefinition := model_core.Patch(e, definition)
@@ -185,7 +195,9 @@ func (c *baseComputer[TReference, TMetadata]) newQueryTargetLeaf(
 			(&model_analysis_pb.QueryTargetBuilder{}).
 				SetLabel(targetLabel).
 				SetDefinition(patchedDefinition.Message).
-				SetAttrNames(protorecord.BuildRepeatedString(attrNames...)).Build(),
+				SetAttrNames(protorecord.BuildRepeatedString(attrNames...)).
+				SetPublicOutputAttrNames(protorecord.BuildRepeatedString(publicOutputAttrNames...)).
+				SetPublicPredeclaredOutputAttrNames(protorecord.BuildRepeatedString(publicPredeclaredOutputAttrNames...)).Build(),
 		),
 		patchedDefinition.Patcher,
 	), nil
