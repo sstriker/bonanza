@@ -35,6 +35,7 @@ def _impl(ctx):
 plain = rule(implementation = _impl)
 implicit_test = rule(implementation = _impl, test = True)
 explicit_test = rule(implementation = _impl, test = True, exec_groups = {"test": exec_group()})
+analysis_test = rule(implementation = _impl, test = True, analysis_test = True)
 `, nil)
 	require.NoError(t, err)
 
@@ -44,12 +45,15 @@ explicit_test = rule(implementation = _impl, test = True, exec_groups = {"test":
 		ObjectEncoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
 		ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, referenceFormat)),
 	}
-	execGroups := func(name string) protorecord.RepeatedMessage[model_starlark_pb.NamedExecGroupView] {
+	definition := func(name string) model_core.Message[model_starlark_pb.Rule_DefinitionView, object.LocalReference] {
 		identifier := util.Must(label.NewCanonicalStarlarkIdentifier(filename.String() + "%" + name))
 		rule := globals[name].(model_starlark.EncodableValue[object.LocalReference, model_core.CreatedObjectTree])
 		encoded, err := encodeValueView(rule.EncodeValue(thread, nil, &identifier, options))
 		require.NoError(t, err)
-		return encoded.Message.GetRule().GetDefinition().GetExecGroups()
+		return model_core.Nested(encoded.Decay(), encoded.Message.GetRule().GetDefinition())
+	}
+	execGroups := func(name string) protorecord.RepeatedMessage[model_starlark_pb.NamedExecGroupView] {
+		return definition(name).Message.GetExecGroups()
 	}
 
 	require.Equal(t, 1, execGroups("plain").Len())
@@ -66,6 +70,11 @@ explicit_test = rule(implementation = _impl, test = True, exec_groups = {"test":
 	require.Equal(t, 2, explicit.Len())
 	require.Equal(t, "test", explicit.At(1).GetName())
 	require.True(t, explicit.At(1).GetExecGroup().GetToolchains().IsEmpty())
+
+	// analysis_test = True, as set by skylib's analysistest.make(),
+	// is accepted. It does not affect the rule.
+	require.False(t, model_core.ViewsEqual(definition("plain"), definition("implicit_test")))
+	require.True(t, model_core.ViewsEqual(definition("implicit_test"), definition("analysis_test")))
 }
 
 func TestEncodeRuleIncomingEdgeTransition(t *testing.T) {
