@@ -41,6 +41,20 @@ message Action {
   // be used by workers to reject actions that they are unable to
   // process.
   bonanza.encoding.protorecord.messagetype.Type action_type = 4;
+
+  // Grant of the build that the action belongs to, which identifies
+  // the build to whoever hands out the credentials needed to run the
+  // action. It is only sent to the worker as part of the request. It
+  // is not stored, nor part of the key of any cached result.
+  bytes credential_grant = 5;
+
+  // Names of hosts for which the action may obtain credentials using
+  // the grant, in lower case and unique, in no particular order.
+  //
+  // Like the grant, this is only sent to the worker as part of the
+  // request. It is not stored, nor part of the key of any cached
+  // result.
+  repeated string credential_hosts = 6;
 }
 
 // Execution event that is emitted by a worker while an action is being
