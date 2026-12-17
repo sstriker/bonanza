@@ -20,6 +20,10 @@ import (
 // redirects, so that each host only receives its own credentials.
 type CredentialSource interface {
 	GetCredentials(ctx context.Context, url *url.URL) (http.Header, error)
+
+	// CoversHost returns true if credentials may be obtained for
+	// the host of a URL that is accessed over HTTPS.
+	CoversHost(url *url.URL) bool
 }
 
 type emptyCredentialSource struct{}
@@ -31,6 +35,10 @@ var EmptyCredentialSource CredentialSource = emptyCredentialSource{}
 
 func (emptyCredentialSource) GetCredentials(ctx context.Context, url *url.URL) (http.Header, error) {
 	return nil, nil
+}
+
+func (emptyCredentialSource) CoversHost(url *url.URL) bool {
+	return false
 }
 
 // CredentialSourceFactory creates the CredentialSource of a fetch,
@@ -93,6 +101,15 @@ type grpcCredentialSource struct {
 	client credentials_pb.CredentialsClient
 	grant  []byte
 	hosts  map[string]struct{}
+}
+
+func (cs *grpcCredentialSource) CoversHost(u *url.URL) bool {
+	host, ok := credentials.CanonicalHost(u.Hostname())
+	if !ok {
+		return false
+	}
+	_, ok = cs.hosts[host]
+	return ok && u.Scheme == "https"
 }
 
 func (cs *grpcCredentialSource) GetCredentials(ctx context.Context, u *url.URL) (http.Header, error) {

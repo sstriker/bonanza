@@ -16,6 +16,7 @@ import (
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/evaluation"
 	model_executewithstorage "bonanza.build/pkg/model/executewithstorage"
+	model_fetch "bonanza.build/pkg/model/fetch"
 	encryptedaction_pb "bonanza.build/pkg/proto/encryptedaction"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
@@ -45,7 +46,21 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 	// credentials is then only reused by builds that may use them
 	// as well, and so are any results derived from it. Builds that
 	// may not use them fetch the file again, without credentials.
-	credentialGrant, authorizedHosts, gotCredentialHostAccess := c.getCredentialHostAccess(e, getURLHosts(target.GetUrls().Values()))
+	//
+	// Registries may let an authorization server on another host
+	// hand out tokens, such as Docker Hub's auth.docker.io. The
+	// fetcher only obtains credentials for it if it is known to
+	// issue tokens for the registry, and the build may access both
+	// hosts. Depend on the access to these authorization servers as
+	// well, so that the fetch can use credentials for them.
+	urlHosts := slices.Collect(getURLHosts(target.GetUrls().Values()))
+	accessedHosts := slices.Clone(urlHosts)
+	for _, host := range urlHosts {
+		if authorizationServer, ok := model_fetch.GetKnownAuthorizationServer(host); ok && !slices.Contains(accessedHosts, authorizationServer) {
+			accessedHosts = append(accessedHosts, authorizationServer)
+		}
+	}
+	credentialGrant, authorizedHosts, gotCredentialHostAccess := c.getCredentialHostAccess(e, slices.Values(accessedHosts))
 
 	actionEncodersValue := e.GetActionEncodersValue(&model_analysis_pb.ActionEncoders_KeyBuilder{})
 	actionEncoders, gotActionEncoders := e.GetActionEncodersObject(&model_analysis_pb.ActionEncoders_KeyBuilder{})
@@ -145,6 +160,23 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 		return PatchedHTTPFileContentsValue[TMetadata]{}, fmt.Errorf("failed to read completion event: %w", err)
 	}
 
+	// The fetcher reports the authorization servers that handed
+	// out a token without credentials, as the build may not access
+	// them. Credentials for the hosts that issued the challenges
+	// were then not refused, so only name the authorization
+	// servers when explaining how to provide credentials.
+	hosts := urlHosts
+	if realmHosts := result.Message.GetRealmHostsWithoutCredentials(); realmHosts.Len() > 0 {
+		hosts = slices.DeleteFunc(slices.Clone(urlHosts), func(host string) bool {
+			return slices.Contains(authorizedHosts, host)
+		})
+		for host := range realmHosts.Values() {
+			if !slices.Contains(hosts, host) {
+				hosts = append(hosts, host)
+			}
+		}
+	}
+
 	switch result.Message.WhichOutcome() {
 	case model_fetch_pb.Result_Success_case:
 		success := model_core.Patch(e, model_core.Nested(result, result.Message.GetSuccess()))
@@ -160,7 +192,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 			), nil
 		}
 		if code := status.Code(err); code == codes.Unauthenticated || code == codes.PermissionDenied {
-			err = addCredentialsHint(err, slices.Collect(getURLHosts(target.GetUrls().Values())), authorizedHosts)
+			err = addCredentialsHint(err, hosts, authorizedHosts)
 		}
 		return PatchedHTTPFileContentsValue[TMetadata]{}, fmt.Errorf("failed to fetch file: %w", err)
 	default:

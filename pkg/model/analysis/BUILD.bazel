@@ -160,6 +160,7 @@ go_library(
         "//pkg/model/encoding",
         "//pkg/model/evaluation",
         "//pkg/model/executewithstorage",
+        "//pkg/model/fetch",
         "//pkg/model/filesystem",
         "//pkg/model/parser",
         "//pkg/model/starlark",
