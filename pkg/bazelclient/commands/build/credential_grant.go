@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"bonanza.build/pkg/bazelclient/arguments"
@@ -151,9 +153,54 @@ func createCredentialGrant(ctx context.Context, logger logging.Logger, commonFla
 		}
 	}
 	if len(authorization.GetHosts()) == 0 {
+		// The grant is of no use, so don't let it linger.
+		if err := revokeCredentialGrant(ctx, commonFlags, credentialHelpers, response.GetGrant()); err != nil {
+			logger.Error(formatted.Textf("Failed to revoke unused credential grant: %s", err))
+		}
 		return &credentials_pb.CreateGrantResponse{}
 	}
 	return response
+}
+
+// revokeCredentialGrant revokes a grant at the credential service, so
+// that it can no longer be used to obtain credentials.
+func revokeCredentialGrant(ctx context.Context, commonFlags *arguments.CommonFlags, credentialHelpers *credentialhelper.Provider, grant []byte) error {
+	credentialServiceConnection, err := commands.NewGRPCClient(commonFlags.CredentialService, credentialHelpers)
+	if err != nil {
+		return err
+	}
+	defer credentialServiceConnection.Close()
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, err = credentials_pb.NewCredentialsClient(credentialServiceConnection).RevokeGrant(ctx, credentials_pb.RevokeGrantRequest_builder{
+		Grant: grant,
+	}.Build())
+	return err
+}
+
+// revokeCredentialGrantOnInterrupt revokes the grant of the build if
+// the user interrupts the client while the build runs. A client that
+// merely disconnects revokes nothing: the builder revokes the grant
+// when the build ends. The returned function stops watching for
+// interrupts.
+func revokeCredentialGrantOnInterrupt(logger logging.Logger, commonFlags *arguments.CommonFlags, credentialHelpers *credentialhelper.Provider, grant []byte) func() {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-done:
+		case <-signals:
+			if err := revokeCredentialGrant(context.Background(), commonFlags, credentialHelpers, grant); err != nil {
+				logger.Fatal(formatted.Textf("Interrupted, and failed to revoke the credential grant of the build: %s", err))
+			}
+			logger.Fatal(formatted.Text("Interrupted, and revoked the credential grant of the build"))
+		}
+	}()
+	return func() {
+		signal.Stop(signals)
+		close(done)
+	}
 }
 
 // readNetrc reads the user's .netrc file, located the same way Bazel
@@ -176,4 +223,18 @@ func readNetrc(logger logging.Logger) (string, map[string]http.Header) {
 		logger.Fatal(formatted.Textf("Failed to parse %#v: %s", netrcPath, err))
 	}
 	return netrcPath, netrcHeaders
+}
+
+// grantRevokingLogger is a decorator for Logger that revokes the grant
+// of the build before exiting with a fatal error, as exiting skips any
+// deferred cleanup. A grant that a build never uses would otherwise
+// remain valid until it expires.
+type grantRevokingLogger struct {
+	logging.Logger
+	revoke func()
+}
+
+func (l grantRevokingLogger) Fatal(message formatted.Node) {
+	l.revoke()
+	l.Logger.Fatal(message)
 }

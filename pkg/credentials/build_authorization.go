@@ -48,7 +48,7 @@ type BuildAuthorization struct {
 
 // NewBuildAuthorization validates the statement that the client of a
 // build that carries a grant provided, and creates a BuildAuthorization
-// for it.
+// for it. The grant is revoked if the build can't start.
 func NewBuildAuthorization(ctx context.Context, client credentials_pb.CredentialsClient, grant []byte, publicKeys []ed25519.PublicKey, clock clock.Clock, authorization, signature []byte) (*BuildAuthorization, error) {
 	ba := &BuildAuthorization{
 		client:     client,
@@ -58,9 +58,11 @@ func NewBuildAuthorization(ctx context.Context, client credentials_pb.Credential
 	}
 	message, err := VerifyBuildAuthorization(authorization, signature, grant, publicKeys)
 	if err != nil {
+		ba.revokeGrant(ctx)
 		return nil, util.StatusWrapWithCode(err, codes.InvalidArgument, "Invalid credential authorization")
 	}
 	if len(message.GetHosts()) == 0 {
+		ba.revokeGrant(ctx)
 		return nil, status.Error(codes.InvalidArgument, "Credential authorization lists no hosts, meaning that the build should not carry a grant")
 	}
 	ba.hosts = message.GetHosts()
@@ -73,6 +75,7 @@ func NewBuildAuthorization(ctx context.Context, client credentials_pb.Credential
 	// that is still valid.
 	if VerifyAuthorizationExpiration(message, ba.obtainedAt) != nil {
 		if err := ba.renew(ctx); err != nil {
+			ba.revokeGrant(ctx)
 			return nil, util.StatusWrap(err, "Failed to renew the expired credential authorization of the build")
 		}
 	}
@@ -151,7 +154,12 @@ func (ba *BuildAuthorization) renew(ctx context.Context) error {
 // Run renews the statement for as long as the build runs. It returns
 // an error if the build needs to be failed, because it can no longer
 // use credentials for a host that the initial statement listed.
+//
+// When the build ends, the grant is revoked, so that it doesn't
+// outlive the build.
 func (ba *BuildAuthorization) Run(ctx context.Context) error {
+	defer ba.revokeGrant(ctx)
+
 	ba.lock.Lock()
 	renewalTime := ba.renewalTimeLocked()
 	ba.lock.Unlock()
@@ -192,6 +200,20 @@ func (ba *BuildAuthorization) Run(ctx context.Context) error {
 func (ba *BuildAuthorization) renewalTimeLocked() time.Time {
 	expirationTime := ba.current.GetExpirationTime().AsTime()
 	return ba.obtainedAt.Add(expirationTime.Sub(ba.obtainedAt) / 2)
+}
+
+func (ba *BuildAuthorization) revokeGrant(ctx context.Context) {
+	RevokeGrant(ctx, ba.client, ba.grant)
+}
+
+// RevokeGrant revokes the grant of a build that ended, or that failed
+// to start. Failures are ignored, as the grant expires regardless.
+func RevokeGrant(ctx context.Context, client credentials_pb.CredentialsClient, grant []byte) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	client.RevokeGrant(ctx, credentials_pb.RevokeGrantRequest_builder{
+		Grant: grant,
+	}.Build())
 }
 
 func (ba *BuildAuthorization) sleepUntil(ctx context.Context, t time.Time) error {

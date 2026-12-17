@@ -137,8 +137,8 @@ func main() {
 			credentialAuthorizationPublicKeys = append(credentialAuthorizationPublicKeys, publicKey)
 		}
 
-		// The builder renews the statements of builds that carry
-		// a grant.
+		// The builder renews the statements of builds that use
+		// credentials, and revokes grants when builds end.
 		var credentialsClient credentials_pb.CredentialsClient
 		credentialServiceGRPCClient := configuration.GetCredentialServiceGrpcClient()
 		if (credentialServiceGRPCClient != nil) != (len(credentialAuthorizationPublicKeys) > 0) {
