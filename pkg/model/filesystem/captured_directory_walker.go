@@ -162,6 +162,7 @@ func (w *capturedDirectoryWalker) GetContents(ctx context.Context) (*object.Cont
 	if err := w.options.gatherWalkersForDirectory(w.object, entries, w.pathTrace, walkers); err != nil {
 		return nil, nil, err
 	}
+	w.object.Monitor.ReportWritten(len(w.object.GetFullData()))
 	return w.object.Contents, walkers, nil
 }
 
@@ -295,6 +296,7 @@ func (w *capturedEntriesWalker) GetContents(ctx context.Context) (*object.Conten
 	if err := w.options.gatherWalkersForEntries(w.object, entries, w.pathTrace, w.names, walkers); err != nil {
 		return nil, nil, err
 	}
+	w.object.Monitor.ReportWritten(len(w.object.GetFullData()))
 	return w.object.Contents, walkers, nil
 }
 
@@ -329,6 +331,7 @@ func (w *smallFileWalker) GetContents(ctx context.Context) (*object.Contents, []
 	if actualReference := createdChunk.Value.GetLocalReference(); actualReference != w.reference {
 		return nil, nil, status.Errorf(codes.InvalidArgument, "File %#v has reference %s, while %s was expected", w.pathTrace.GetUNIXString(), actualReference, w.reference)
 	}
+	createdChunk.Value.Monitor.ReportWritten(len(createdChunk.Value.GetFullData()))
 	return createdChunk.Value.Contents, nil, nil
 }
 
@@ -493,6 +496,7 @@ func (w *computedConcatenatedFileWalker) GetContents(ctx context.Context) (*obje
 		offsetBytes += GetFileContentsStats(part).GetTotalSizeBytes()
 	}
 	w.options.referenceCount.Add(uint64(len(walkers) - 1))
+	w.object.Monitor.ReportWritten(len(w.object.GetFullData()))
 	return w.object.Contents, walkers, nil
 }
 
@@ -530,6 +534,7 @@ func (w *concatenatedFileChunkWalker) GetContents(ctx context.Context) (*object.
 	if actualReference := createdChunk.Value.GetLocalReference(); actualReference != w.reference {
 		return nil, nil, status.Errorf(codes.InvalidArgument, "Chunk at offset %d in file %#v has reference %s, while %s was expected", w.offsetBytes, w.options.pathTrace.GetUNIXString(), actualReference, w.reference)
 	}
+	createdChunk.Value.Monitor.ReportWritten(len(createdChunk.Value.GetFullData()))
 	return createdChunk.Value.Contents, nil, nil
 }
 

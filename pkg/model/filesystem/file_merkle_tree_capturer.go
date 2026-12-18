@@ -37,6 +37,7 @@ func (chunkDiscardingFileMerkleTreeCapturer) CaptureChunk(ctx context.Context, c
 func (chunkDiscardingFileMerkleTreeCapturer) CaptureFileContentsList(ctx context.Context, createdObject model_core.CreatedObject[model_core.CreatedObjectTree]) (model_core.CreatedObjectTree, error) {
 	o := model_core.CreatedObjectTree{
 		Contents: createdObject.Contents,
+		Monitor:  createdObject.Monitor,
 	}
 	if createdObject.GetHeight() > 1 {
 		o.Metadata = createdObject.Metadata

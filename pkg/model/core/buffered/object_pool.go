@@ -65,6 +65,10 @@ type objectState struct {
 	contents *object.Contents
 	state    objectStateType
 
+	// Monitor of the object, which is notified when its contents
+	// are written to storage.
+	monitor model_core.CreatedObjectMonitor
+
 	// Closed when the server reports that the object and all of
 	// its children have been written to storage. If writing fails,
 	// this channel is never closed. Instead, SendQueuedObjects()
@@ -374,6 +378,7 @@ func (op *ObjectPool) provideObjectContentsLocked(p pendingProvide) (*dag_pb.Upl
 			}.Build(),
 		}.Build(), nil
 	}
+	os.monitor.ReportWritten(len(contents.GetFullData()))
 	return dag_pb.UploadDagsRequest_builder{
 		ProvideObjectContents: dag_pb.UploadDagsRequest_ProvideObjectContents_builder{
 			LowestReferenceIndex: p.lowestReferenceIndex,
@@ -771,6 +776,7 @@ func (om *objectManager) CaptureCreatedObject(ctx context.Context, createdObject
 
 	os := &objectState{
 		contents:  contents,
+		monitor:   createdObject.Monitor,
 		done:      make(chan struct{}),
 		heapIndex: -1,
 	}

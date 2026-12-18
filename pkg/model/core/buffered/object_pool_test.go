@@ -49,6 +49,9 @@ type objectPoolHarness struct {
 	responses     chan *dag_pb.UploadDagsResponse
 	cancel        context.CancelFunc
 	errChan       chan error
+
+	// Monitor of the objects that are captured.
+	monitor *MockCreatedObjectMonitor
 }
 
 // newObjectPoolHarness creates an ObjectPool and calls
@@ -65,6 +68,7 @@ func newObjectPoolHarness(t *testing.T, ctrl *gomock.Controller, limit object.Li
 		requests:      make(chan *dag_pb.UploadDagsRequest),
 		responses:     make(chan *dag_pb.UploadDagsResponse, 100),
 		errChan:       make(chan error, 1),
+		monitor:       NewMockCreatedObjectMonitor(ctrl),
 	}
 
 	stream := NewMockUploader_UploadDagsClient(ctrl)
@@ -127,6 +131,7 @@ func newObjectPoolHarness(t *testing.T, ctrl *gomock.Controller, limit object.Li
 func (h *objectPoolHarness) capture(contents *object.Contents) buffered.Reference {
 	metadataEntry, err := model_core.CreatedObject[buffered.ReferenceMetadata]{
 		Contents: contents,
+		Monitor:  h.monitor,
 	}.Capture(context.Background(), h.objectManager)
 	require.NoError(h.t, err)
 	return h.objectManager.ReferenceObject(metadataEntry)
@@ -159,6 +164,7 @@ func (h *objectPoolHarness) expectInitiateDAG(rootReference object.LocalReferenc
 }
 
 func (h *objectPoolHarness) requestAndExpectContents(lowestReferenceIndex uint64, contents *object.Contents) {
+	h.monitor.EXPECT().ReportWritten(len(contents.GetFullData()))
 	h.respond(dag_pb.UploadDagsResponse_builder{
 		RequestObjectContents: dag_pb.UploadDagsResponse_RequestObjectContents_builder{
 			LowestReferenceIndex: lowestReferenceIndex,
@@ -295,7 +301,8 @@ func TestObjectPool(t *testing.T) {
 	t.Run("RequestObjectChildren", func(t *testing.T) {
 		// The server may request that the children of an
 		// object are assigned reference indices, without the
-		// object's contents being sent.
+		// object's contents being sent. Only objects whose
+		// contents are sent should be reported as written.
 		var leaf1Reference, leaf2Reference, parentReference buffered.Reference
 		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 1, func(h *objectPoolHarness) {
 			leaf1Reference = h.capture(leaf1)
@@ -441,6 +448,7 @@ func TestObjectPool(t *testing.T) {
 
 		_, err = model_core.CreatedObject[buffered.ReferenceMetadata]{
 			Contents: leaf2,
+			Monitor:  h.monitor,
 		}.Capture(context.Background(), h.objectManager)
 		require.Equal(t, codes.Unavailable, grpc_status.Code(err))
 	})
@@ -486,6 +494,7 @@ func TestObjectPool(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 		_, err := model_core.CreatedObject[buffered.ReferenceMetadata]{
 			Contents: leaf2,
+			Monitor:  h.monitor,
 		}.Capture(ctx, h.objectManager)
 		cancel()
 		require.Equal(t, codes.DeadlineExceeded, grpc_status.Code(err))
@@ -562,6 +571,7 @@ func TestObjectPool(t *testing.T) {
 		}.Build()), eviction.NewLRUSet[object.LocalReference]())
 		_, err := model_core.CreatedObject[buffered.ReferenceMetadata]{
 			Contents: leaf1,
+			Monitor:  NewMockCreatedObjectMonitor(ctrl),
 		}.Capture(context.Background(), buffered.NewObjectManager(pool))
 		require.Equal(t, codes.InvalidArgument, grpc_status.Code(err))
 	})

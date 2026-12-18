@@ -16,6 +16,7 @@ import (
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
 	"go.uber.org/mock/gomock"
@@ -258,9 +259,60 @@ func TestDeterministicMessageObjectCreator(t *testing.T) {
 		)
 		require.NoError(t, err)
 		require.Equal(t, expectedObject.Value.Contents, capturedObject.Contents)
+		require.Same(t, expectedObject.Value.Monitor, capturedObject.Monitor)
 		require.Equal(t, expectedObject.Value.GetLocalReference(), metadataEntry.Value.LocalReference)
 		require.Equal(t, expectedObject.GetDecodingParameters(), metadataEntry.GetDecodingParameters())
 	})
+
+	t.Run("Metrics", func(t *testing.T) {
+		// The sizes of objects should be recorded under the name
+		// of the message type, both when they are created, and
+		// when they are reported as being written to storage.
+		creator := model_core.NewDeterministicMessageObjectCreator[model_core.NoopReferenceMetadata, model_core_pb.OpaqueView](
+			referenceFormat,
+			model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		)
+		createdCountBefore, createdSumBefore := getObjectSizeHistogram(t, "bonanza_object_creator_objects_created_size_bytes")
+		writtenCountBefore, writtenSumBefore := getObjectSizeHistogram(t, "bonanza_object_creator_objects_written_size_bytes")
+
+		createdObject, err := creator.CreateObject(model_core.BuildPatched(newReferenceListForTesting(3)))
+		require.NoError(t, err)
+		sizeBytes := len(createdObject.Value.GetFullData())
+
+		createdCount, createdSum := getObjectSizeHistogram(t, "bonanza_object_creator_objects_created_size_bytes")
+		require.Equal(t, createdCountBefore+1, createdCount)
+		require.Equal(t, createdSumBefore+float64(sizeBytes), createdSum)
+		writtenCount, writtenSum := getObjectSizeHistogram(t, "bonanza_object_creator_objects_written_size_bytes")
+		require.Equal(t, writtenCountBefore, writtenCount)
+		require.Equal(t, writtenSumBefore, writtenSum)
+
+		createdObject.Value.Monitor.ReportWritten(sizeBytes)
+
+		writtenCount, writtenSum = getObjectSizeHistogram(t, "bonanza_object_creator_objects_written_size_bytes")
+		require.Equal(t, writtenCountBefore+1, writtenCount)
+		require.Equal(t, writtenSumBefore+float64(sizeBytes), writtenSum)
+	})
+}
+
+// getObjectSizeHistogram returns the number of observations of one of
+// the histograms of DeterministicMessageObjectCreator, and their sum,
+// for objects containing model_core_pb.Opaque messages.
+func getObjectSizeHistogram(t *testing.T, name string) (uint64, float64) {
+	metricFamilies, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	for _, metricFamily := range metricFamilies {
+		if metricFamily.GetName() == name {
+			for _, metric := range metricFamily.GetMetric() {
+				for _, label := range metric.GetLabel() {
+					if label.GetName() == "type" && label.GetValue() == "bonanza.model.core.Opaque" {
+						histogram := metric.GetHistogram()
+						return histogram.GetSampleCount(), histogram.GetSampleSum()
+					}
+				}
+			}
+		}
+	}
+	return 0, 0
 }
 
 func TestDeterministicMessageObjectCreatorInvalidDecodingParameters(t *testing.T) {

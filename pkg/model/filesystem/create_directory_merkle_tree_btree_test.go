@@ -14,6 +14,7 @@ import (
 	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_parser "bonanza.build/pkg/model/parser"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
+	"bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	model_chunking_pb "bonanza.build/pkg/proto/model/chunking"
 	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
@@ -445,14 +446,19 @@ func TestCreateDirectoryMerkleTreeLargeDirectory(t *testing.T) {
 		// Walk over all objects using the walker that is used
 		// to upload directory hierarchies. This requires that
 		// the names of all subdirectories can be reobtained.
+		// Every object should be reported as being written.
 		objects := localObjectReader{}
 		objects.add(rootTree)
 		seen := map[object.LocalReference]bool{}
+		directoryEntriesTypeName := messagetype.Name(list_pb.ListView[model_filesystem_pb.DirectoryEntryView]{}.Type())
+		writtenBefore := getObjectsWrittenCount(t, directoryEntriesTypeName)
+		var walkedCount uint64
 		var walk func(dag.ObjectContentsWalker)
 		walk = func(w dag.ObjectContentsWalker) {
 			contents, children, err := w.GetContents(ctx)
 			require.NoError(t, err)
 			seen[contents.GetLocalReference()] = true
+			walkedCount++
 			for _, child := range children {
 				if child != nil {
 					walk(child)
@@ -467,5 +473,6 @@ func TestCreateDirectoryMerkleTreeLargeDirectory(t *testing.T) {
 			rootObject.GetDecodingParameters(),
 		))
 		require.Len(t, seen, len(objects))
+		require.Equal(t, writtenBefore+walkedCount, getObjectsWrittenCount(t, directoryEntriesTypeName))
 	})
 }

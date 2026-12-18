@@ -13,6 +13,8 @@ import (
 	model_core "bonanza.build/pkg/model/core"
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_filesystem "bonanza.build/pkg/model/filesystem"
+	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
+	"bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	model_chunking_pb "bonanza.build/pkg/proto/model/chunking"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
@@ -23,6 +25,7 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/buildbarn/go-cdc"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
 	"go.uber.org/mock/gomock"
@@ -218,6 +221,25 @@ func (r *bytesFileReader) Len() (int64, error) {
 	return r.Size(), nil
 }
 
+// getObjectsWrittenCount returns the number of objects containing a
+// given type of message that were reported as being written to storage.
+func getObjectsWrittenCount(t *testing.T, typeName string) uint64 {
+	metricFamilies, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	for _, metricFamily := range metricFamilies {
+		if metricFamily.GetName() == "bonanza_object_creator_objects_written_size_bytes" {
+			for _, metric := range metricFamily.GetMetric() {
+				for _, label := range metric.GetLabel() {
+					if label.GetName() == "type" && label.GetValue() == typeName {
+						return metric.GetHistogram().GetSampleCount()
+					}
+				}
+			}
+		}
+	}
+	return 0
+}
+
 func TestCreateChunkDiscardingFileMerkleTree(t *testing.T) {
 	fileCreationParameters, err := model_filesystem.NewFileCreationParameters(
 		protorecord.ToView(
@@ -236,6 +258,7 @@ func TestCreateChunkDiscardingFileMerkleTree(t *testing.T) {
 	)
 	require.NoError(t, err)
 
+	fileContentsListTypeName := messagetype.Name(list_pb.ListView[model_filesystem_pb.FileContentsView]{}.Type())
 	rng := rand.NewChaCha8([32]byte{})
 	for _, sizeBytes := range []int{5, 3 << 20} {
 		// Both files consisting of a single chunk and files
@@ -264,17 +287,28 @@ func TestCreateChunkDiscardingFileMerkleTree(t *testing.T) {
 		// Uploading the file should yield all objects of its
 		// Merkle tree. Chunks are recreated from the file, which
 		// should be closed once all objects have been obtained.
+		// Every object should be reported as being written.
+		chunksWrittenBefore := getObjectsWrittenCount(t, "google.protobuf.BytesValue")
+		listsWrittenBefore := getObjectsWrittenCount(t, fileContentsListTypeName)
+		var chunksCount, listsCount uint64
 		var walk func(reference object.LocalReference, w dag.ObjectContentsWalker)
 		walk = func(reference object.LocalReference, w dag.ObjectContentsWalker) {
 			contents, children, err := w.GetContents(context.Background())
 			require.NoError(t, err)
 			require.Equal(t, reference, contents.GetLocalReference())
 			require.Len(t, children, contents.GetDegree())
+			if contents.GetDegree() == 0 {
+				chunksCount++
+			} else {
+				listsCount++
+			}
 			for i, child := range children {
 				walk(contents.GetOutgoingReference(i), child)
 			}
 		}
 		walk(references[0], walkers[0])
 		require.True(t, f.closed)
+		require.Equal(t, chunksWrittenBefore+chunksCount, getObjectsWrittenCount(t, "google.protobuf.BytesValue"))
+		require.Equal(t, listsWrittenBefore+listsCount, getObjectsWrittenCount(t, fileContentsListTypeName))
 	}
 }

@@ -192,10 +192,7 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 	if err := dagUploader.UploadDAG(
 		ctx,
 		actionGlobalReference,
-		dag.NewSimpleObjectContentsWalker(
-			createdAction.Value.Contents,
-			createdAction.Value.Metadata,
-		),
+		model_core.NewCreatedObjectContentsWalker(createdAction.Value),
 	); err != nil {
 		logger.Fatal(formatted.Textf("Failed to upload action: %s", err))
 	}

@@ -747,10 +747,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 		if err := e.dagUploader.UploadDAG(
 			ctx,
 			action.Namespace.WithLocalReference(localResultReference),
-			dag.NewSimpleObjectContentsWalker(
-				createdResult.Value.Contents,
-				createdResult.Value.Metadata,
-			),
+			model_core.NewCreatedObjectContentsWalker(createdResult.Value),
 		); err != nil {
 			return nil, 0, 0, util.StatusWrap(err, "Failed to upload result")
 		}

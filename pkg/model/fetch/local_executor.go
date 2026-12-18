@@ -99,10 +99,7 @@ func uploadMessage[TView messagetype.TemplateArgument[TView]](
 	if err := e.dagUploader.UploadDAG(
 		ctx,
 		namespace.WithLocalReference(localReference),
-		dag.NewSimpleObjectContentsWalker(
-			createdObject.Value.Contents,
-			createdObject.Value.Metadata,
-		),
+		model_core.NewCreatedObjectContentsWalker(createdObject.Value),
 	); err != nil {
 		return nil, util.StatusWrap(err, "Failed to upload message")
 	}

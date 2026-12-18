@@ -29,6 +29,7 @@ go_test(
     name = "buffered_test",
     srcs = [
         "mocks_buffered_test.go",
+        "mocks_core_test.go",
         "mocks_dag_pb_test.go",
         "object_pool_test.go",
     ],
@@ -57,6 +58,16 @@ gomock(
     out = "mocks_buffered_test.go",
     interfaces = ["ObjectReaderForTesting"],
     library = "//pkg/model/core/buffered",
+    mockgen_model_library = "@org_uber_go_mock//mockgen/model",
+    mockgen_tool = "@org_uber_go_mock//mockgen",
+    package = "buffered_test",
+)
+
+gomock(
+    name = "mocks_core",
+    out = "mocks_core_test.go",
+    interfaces = ["CreatedObjectMonitor"],
+    library = "//pkg/model/core",
     mockgen_model_library = "@org_uber_go_mock//mockgen/model",
     mockgen_tool = "@org_uber_go_mock//mockgen",
     package = "buffered_test",

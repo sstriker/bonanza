@@ -239,7 +239,7 @@ func (ps *storageBackedMutableProtoStore[T, TProto, TView]) Get(ctx context.Cont
 						Hash:               tagKeyHash.Value,
 					},
 					rootTagSignedValue,
-					dag.NewSimpleObjectContentsWalker(createdObject.Contents, createdObject.Metadata),
+					model_core.NewCreatedObjectContentsWalker(createdObject),
 				); err != nil {
 					return util.StatusWrapf(err, "Failed to upload tag with key hash %s", DecodableKeyHashToString(tagKeyHash))
 				}

@@ -50,7 +50,7 @@ type walkableCreatedObjectCapturer struct{}
 var WalkableCreatedObjectCapturer CreatedObjectCapturer[dag.ObjectContentsWalker] = walkableCreatedObjectCapturer{}
 
 func (walkableCreatedObjectCapturer) CaptureCreatedObject(ctx context.Context, createdObject CreatedObject[dag.ObjectContentsWalker]) (dag.ObjectContentsWalker, error) {
-	return dag.NewSimpleObjectContentsWalker(createdObject.Contents, createdObject.Metadata), nil
+	return NewCreatedObjectContentsWalker(createdObject), nil
 }
 
 // ExistingObjectCapturer can be used as a factory type for reference
