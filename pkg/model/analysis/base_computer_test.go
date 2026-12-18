@@ -197,7 +197,7 @@ func (bct *baseComputerTester) newAnalysisEncoders() *model_analysis.Encoders[mo
 // newStarlarkValueEncoders creates the object that analysis functions
 // obtain from StarlarkValueEncoders, which tests can return when the
 // analysis function requests it.
-func (bct *baseComputerTester) newStarlarkValueEncoders() *model_analysis.StarlarkValueEncoders[model_core.CreatedObjectTree] {
+func (bct *baseComputerTester) newStarlarkValueEncoders() *model_analysis.StarlarkValueEncoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree] {
 	return util.Must(bct.computer.ComputeStarlarkValueEncodersObject(
 		model_core.NewSimpleMessage[model_core.CreatedObjectTree](
 			testBuilderView[model_analysis_pb.StarlarkValueEncoders_ValueView](
@@ -444,7 +444,7 @@ func compileTestBzlFunction(t *testing.T, filenameStr, source, functionName stri
 	encodingOptions := &model_starlark.ValueEncodingOptions[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{
 		CurrentFilename:          &filename,
 		Context:                  ctx,
-		ObjectEncoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](object.SHA256V1ReferenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 		ObjectManager:            capturer,
 		ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, object.SHA256V1ReferenceFormat)),
 	}

@@ -62,7 +62,7 @@ func TestPackage(t *testing.T) {
 		packageGroup, err := model_starlark.NewPackageGroupFromVisibility[model_core.CreatedObjectTree](
 			ctx,
 			canonicalLabels,
-			model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+			model_starlark.NewValueCreators[model_core.CreatedObjectTree](object.SHA256V1ReferenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 			util.Must(chunking.NewParameters(16*1024, 8*(16*1024), object.SHA256V1ReferenceFormat)),
 			NewMockPackageEnvironmentForTesting(ctrl),
 		)

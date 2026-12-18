@@ -57,7 +57,7 @@ func TestMacro(t *testing.T) {
 		thread.SetLocal(model_starlark.LabelResolverKey, NewMockLabelResolver(ctrl))
 		thread.SetLocal(model_starlark.ValueEncodingOptionsKey, &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
 			Context:                  ctx,
-			ObjectEncoder:            encoder,
+			ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
 			ObjectManager:            objectManager,
 			ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, referenceFormat)),
 		})
@@ -68,7 +68,7 @@ func TestMacro(t *testing.T) {
 	}
 	newTopLevel := func(t *testing.T) (*eval.Thread, *model_starlark.TargetRegistrar[object.LocalReference, model_core.CreatedObjectTree]) {
 		objectManager := NewMockObjectManagerForTesting(ctrl)
-		targetRegistrar := model_starlark.NewTargetRegistrar(ctx, encoder, chunkingParameters, objectManager, &model_starlark.ValueReaders[object.LocalReference]{}, defaultInheritableAttrs)
+		targetRegistrar := model_starlark.NewTargetRegistrar(ctx, model_starlark.NewValueCreators[model_core.CreatedObjectTree](chunkingParameters.GetReferenceFormat(), encoder), chunkingParameters, objectManager, &model_starlark.ValueReaders[object.LocalReference]{}, defaultInheritableAttrs)
 		return newThread(t, targetRegistrar, objectManager), targetRegistrar
 	}
 	// newExpansion creates a Starlark thread for expanding macro
@@ -76,7 +76,7 @@ func TestMacro(t *testing.T) {
 	// @@rules+//macros.
 	newExpansion := func(t *testing.T, definition *model_starlark_pb.MacroExpansionContext_DefinitionBuilder) (*eval.Thread, *model_starlark.TargetRegistrar[object.LocalReference, model_core.CreatedObjectTree]) {
 		objectManager := NewMockObjectManagerForTesting(ctrl)
-		targetRegistrar := model_starlark.NewMacroTargetRegistrar(ctx, encoder, chunkingParameters, objectManager, &model_starlark.ValueReaders[object.LocalReference]{}, "m", util.Must(label.NewCanonicalPackage("@@rules+//macros")), model_core.NewSimpleMessage[object.LocalReference](model_core.MustBuildView[model_starlark_pb.MacroExpansionContext_DefinitionView](definition)))
+		targetRegistrar := model_starlark.NewMacroTargetRegistrar(ctx, model_starlark.NewValueCreators[model_core.CreatedObjectTree](chunkingParameters.GetReferenceFormat(), encoder), chunkingParameters, objectManager, &model_starlark.ValueReaders[object.LocalReference]{}, "m", util.Must(label.NewCanonicalPackage("@@rules+//macros")), model_core.NewSimpleMessage[object.LocalReference](model_core.MustBuildView[model_starlark_pb.MacroExpansionContext_DefinitionView](definition)))
 		return newThread(t, targetRegistrar, objectManager), targetRegistrar
 	}
 	newMacro := func(attrs map[label.StarlarkIdentifier]*model_starlark.Attr[object.LocalReference, model_core.CreatedObjectTree], finalizer bool) eval.Value {
@@ -252,7 +252,7 @@ func TestMacro(t *testing.T) {
 			} {
 				t.Run(name, func(t *testing.T) {
 					objectManager := NewMockObjectManagerForTesting(ctrl)
-					targetRegistrar := model_starlark.NewTargetRegistrar(ctx, encoder, chunkingParameters, objectManager, &model_starlark.ValueReaders[object.LocalReference]{}, model_core.NewSimpleMessage[object.LocalReference](model_core.MustBuildView[model_starlark_pb.InheritableAttrsView]((&model_starlark_pb.InheritableAttrsBuilder{}).
+					targetRegistrar := model_starlark.NewTargetRegistrar(ctx, model_starlark.NewValueCreators[model_core.CreatedObjectTree](chunkingParameters.GetReferenceFormat(), encoder), chunkingParameters, objectManager, &model_starlark.ValueReaders[object.LocalReference]{}, model_core.NewSimpleMessage[object.LocalReference](model_core.MustBuildView[model_starlark_pb.InheritableAttrsView]((&model_starlark_pb.InheritableAttrsBuilder{}).
 						SetVisibility(testCase.defaultVisibility.Build()))))
 					thread := newThread(t, targetRegistrar, objectManager)
 					require.NoError(t, call(thread, exampleMacro, nil, kwarg("name", eval.String("m")), kwarg("count", eval.MakeInt(1)), kwarg("visibility", testCase.visibility)))
@@ -535,7 +535,7 @@ func TestMacro(t *testing.T) {
 			// be stored as B-trees.
 			objectManager := NewMockObjectManagerForTesting(ctrl)
 			objectManager.EXPECT().CaptureCreatedObject(gomock.Any(), gomock.Any()).AnyTimes()
-			targetRegistrar := model_starlark.NewTargetRegistrar(ctx, encoder, chunkingParameters, objectManager, &model_starlark.ValueReaders[object.LocalReference]{}, defaultInheritableAttrs)
+			targetRegistrar := model_starlark.NewTargetRegistrar(ctx, model_starlark.NewValueCreators[model_core.CreatedObjectTree](chunkingParameters.GetReferenceFormat(), encoder), chunkingParameters, objectManager, &model_starlark.ValueReaders[object.LocalReference]{}, defaultInheritableAttrs)
 			thread := newThread(t, targetRegistrar, objectManager)
 			require.NoError(t, callMacro(thread, "m"))
 			for i := range 100 {
@@ -546,7 +546,7 @@ func TestMacro(t *testing.T) {
 				util.Must(label.NewCanonicalPackage("@@main+//foo")),
 				&model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
 					Context:                  ctx,
-					ObjectEncoder:            encoder,
+					ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
 					ObjectManager:            objectManager,
 					ObjectChunkingParameters: util.Must(chunking.NewParameters(1024, 8*1024, referenceFormat)),
 				},
@@ -851,7 +851,7 @@ func TestMacroExpansionContextListBuilder(t *testing.T) {
 	objectManager.EXPECT().CaptureCreatedObject(gomock.Any(), gomock.Any()).AnyTimes()
 	treeBuilder := model_starlark.NewMacroExpansionContextListBuilder(&model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
 		Context:                  ctx,
-		ObjectEncoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)), model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 		ObjectManager:            objectManager,
 		ObjectChunkingParameters: util.Must(chunking.NewParameters(1024, 8*1024, util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)))),
 	})
@@ -886,7 +886,7 @@ func TestMacroInheritAttrs(t *testing.T) {
 	encoder := model_encoding.NewChainedDeterministicBinaryEncoder(nil)
 	valueEncodingOptions := &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
 		Context:                  ctx,
-		ObjectEncoder:            encoder,
+		ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
 		ObjectManager:            createdObjectTreeCapturer{},
 		ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, referenceFormat)),
 	}
@@ -1050,7 +1050,7 @@ m = macro(
 			objectManager := NewMockObjectManagerForTesting(ctrl)
 			targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
 				ctx,
-				encoder,
+				model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
 				util.Must(chunking.NewParameters(16*1024, 8*(16*1024), referenceFormat)),
 				objectManager,
 				&model_starlark.ValueReaders[object.LocalReference]{},

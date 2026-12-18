@@ -15,7 +15,6 @@ import (
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
 	"bonanza.build/pkg/model/core/spill"
-	model_encoding "bonanza.build/pkg/model/encoding"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/storage/object"
 
@@ -92,10 +91,9 @@ var packageGroupPackageNodeSummarizer = btree.FirstKeySummarizer[model_starlark_
 
 // newPackageGroupBTreeOptions returns the options that are needed to
 // construct the trees of package groups.
-func newPackageGroupBTreeOptions[TMetadata model_core.ReferenceMetadata](encoder model_encoding.DeterministicBinaryEncoder, chunkingParameters chunking.Parameters, objectCapturer model_core.CreatedObjectCapturer[TMetadata]) btree.Options[TMetadata] {
+func newPackageGroupBTreeOptions[TMetadata model_core.ReferenceMetadata](chunkingParameters chunking.Parameters, objectCapturer model_core.CreatedObjectCapturer[TMetadata]) btree.Options[TMetadata] {
 	return btree.Options[TMetadata]{
 		Capturer:           objectCapturer,
-		Encoder:            encoder,
 		ChunkingParameters: chunkingParameters,
 	}
 }
@@ -104,7 +102,7 @@ func newPackageGroupBTreeOptions[TMetadata model_core.ReferenceMetadata](encoder
 // packageGroupNode to its builder counterpart. The overrides of each
 // level are stored in a B-tree, whose root is spilled into a separate
 // object if the level is large.
-func packageGroupNodeToBuilder[TMetadata model_core.ReferenceMetadata](ctx context.Context, n *packageGroupNode, options btree.Options[TMetadata]) (model_core.PatchedMessage[*model_starlark_pb.PackageGroup_SubpackagesBuilder, TMetadata], error) {
+func packageGroupNodeToBuilder[TMetadata model_core.ReferenceMetadata](ctx context.Context, n *packageGroupNode, options btree.Options[TMetadata], creators *ValueCreators[TMetadata]) (model_core.PatchedMessage[*model_starlark_pb.PackageGroup_SubpackagesBuilder, TMetadata], error) {
 	subpackages := model_core.NewSimplePatchedMessage[TMetadata](
 		(&model_starlark_pb.PackageGroup_SubpackagesBuilder{}).SetIncludeSubpackages(n.includeSubpackages),
 	)
@@ -115,12 +113,13 @@ func packageGroupNodeToBuilder[TMetadata model_core.ReferenceMetadata](ctx conte
 	overridesBuilder := btree.NewBuilder(
 		ctx,
 		options,
+		creators.PackageGroupPackage,
 		btree.Summarizer[model_starlark_pb.PackageGroup_PackageView, model_starlark_pb.PackageGroupPackageNodeSummaryView, string](packageGroupPackageNodeSummarizer),
 	)
 	defer overridesBuilder.Discard()
 	for _, component := range slices.Sorted(maps.Keys(n.subpackages)) {
 		nChild := n.subpackages[component]
-		childSubpackages, err := packageGroupNodeToBuilder(ctx, nChild, options)
+		childSubpackages, err := packageGroupNodeToBuilder(ctx, nChild, options, creators)
 		if err != nil {
 			return model_core.PatchedMessage[*model_starlark_pb.PackageGroup_SubpackagesBuilder, TMetadata]{}, err
 		}
@@ -147,10 +146,9 @@ func packageGroupNodeToBuilder[TMetadata model_core.ReferenceMetadata](ctx conte
 		ctx,
 		spill.Options[TMetadata]{
 			Capturer:         options.Capturer,
-			Encoder:          options.Encoder,
-			ReferenceFormat:  options.ChunkingParameters.GetReferenceFormat(),
 			MinimumSizeBytes: options.ChunkingParameters.GetMinimumSizeBytes(),
 		},
+		creators.PackageGroupSubpackages,
 		subpackages,
 		spill.NewListField(
 			(*model_starlark_pb.PackageGroup_SubpackagesBuilder).SetOverrides,
@@ -163,7 +161,7 @@ func packageGroupNodeToBuilder[TMetadata model_core.ReferenceMetadata](ctx conte
 // on a sequence of "visibility" labels provided to repo(), package(),
 // or rule targets. Labels //visibility:private and //visibility:public
 // are not supported, as these don't refer to actual targets.
-func NewPackageGroupFromVisibility[TMetadata model_core.ReferenceMetadata](ctx context.Context, visibility []pg_label.CanonicalLabel, encoder model_encoding.DeterministicBinaryEncoder, chunkingParameters chunking.Parameters, objectCapturer model_core.CreatedObjectCapturer[TMetadata]) (model_core.PatchedMessage[*model_starlark_pb.PackageGroupBuilder, TMetadata], error) {
+func NewPackageGroupFromVisibility[TMetadata model_core.ReferenceMetadata](ctx context.Context, visibility []pg_label.CanonicalLabel, creators *ValueCreators[TMetadata], chunkingParameters chunking.Parameters, objectCapturer model_core.CreatedObjectCapturer[TMetadata]) (model_core.PatchedMessage[*model_starlark_pb.PackageGroupBuilder, TMetadata], error) {
 	tree := packageGroupNode{
 		subpackages: map[string]*packageGroupNode{},
 	}
@@ -193,7 +191,7 @@ func NewPackageGroupFromVisibility[TMetadata model_core.ReferenceMetadata](ctx c
 		}
 	}
 
-	treeBuilder, err := packageGroupNodeToBuilder(ctx, &tree, newPackageGroupBTreeOptions(encoder, chunkingParameters, objectCapturer))
+	treeBuilder, err := packageGroupNodeToBuilder(ctx, &tree, newPackageGroupBTreeOptions(chunkingParameters, objectCapturer), creators)
 	if err != nil {
 		return model_core.PatchedMessage[*model_starlark_pb.PackageGroupBuilder, TMetadata]{}, err
 	}
@@ -383,7 +381,7 @@ func AddPackageToPackageGroup[TReference object.BasicReference, TMetadata model_
 	readers *ValueReaders[TReference],
 	packageGroup model_core.Message[model_starlark_pb.PackageGroupView, TReference],
 	canonicalPackage pg_label.CanonicalPackage,
-	encoder model_encoding.DeterministicBinaryEncoder,
+	creators *ValueCreators[TMetadata],
 	chunkingParameters chunking.Parameters,
 	objectCapturer model_core.ObjectCapturer[TReference, TMetadata],
 ) (model_core.PatchedMessage[protorecord.Built[model_starlark_pb.PackageGroupView], TMetadata], error) {
@@ -402,7 +400,7 @@ func AddPackageToPackageGroup[TReference object.BasicReference, TMetadata model_
 	}
 	n.includePackage = true
 
-	treeBuilder, err := packageGroupNodeToBuilder(ctx, tree, newPackageGroupBTreeOptions[TMetadata](encoder, chunkingParameters, objectCapturer))
+	treeBuilder, err := packageGroupNodeToBuilder(ctx, tree, newPackageGroupBTreeOptions[TMetadata](chunkingParameters, objectCapturer), creators)
 	if err != nil {
 		return model_core.PatchedMessage[protorecord.Built[model_starlark_pb.PackageGroupView], TMetadata]{}, err
 	}

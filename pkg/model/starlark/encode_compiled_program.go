@@ -102,6 +102,7 @@ func EncodeCompiledProgram[TReference any, TMetadata model_core.ReferenceMetadat
 	return spill.Build(
 		options.Context,
 		options.spillOptions(),
+		options.ObjectCreators.CompiledProgram,
 		model_core.NewSimplePatchedMessage[TMetadata](
 			(&model_starlark_pb.CompiledProgramBuilder{}).SetTopLevelFunctionLines(protorecord.BuildRepeatedInt[uint32](lines...)),
 		),
@@ -195,6 +196,7 @@ func encodeCompiledProgramFunctions[TReference any, TMetadata model_core.Referen
 	treeBuilder := btree.NewBuilder(
 		options.Context,
 		options.btreeOptions(),
+		options.ObjectCreators.CompiledProgramFunctions,
 		btree.Summarizer[model_starlark_pb.CompiledProgram_FunctionEntryView, model_starlark_pb.CompiledProgramFunctionListSummaryView, compiledFunctionSummary](compiledFunctionSummarizer{}),
 	)
 	defer treeBuilder.Discard()

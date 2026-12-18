@@ -111,7 +111,7 @@ func TestEncodeValueShared(t *testing.T) {
 		objectManager := model_core.NewLeakCheckingObjectManager[object.LocalReference, model_core.NoopReferenceMetadata](base)
 		options := &model_starlark.ValueEncodingOptions[object.LocalReference, leakCheckingMetadata]{
 			Context:                  t.Context(),
-			ObjectEncoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+			ObjectCreators:           model_starlark.NewValueCreators[leakCheckingMetadata](object.SHA256V1ReferenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 			ObjectManager:            objectManager,
 			ObjectChunkingParameters: util.Must(chunking.NewParameters(1024, 8*1024, object.SHA256V1ReferenceFormat)),
 		}
@@ -173,7 +173,7 @@ func TestEncodeValueShared(t *testing.T) {
 		}
 		options := &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.NoopReferenceMetadata]{
 			Context:                  t.Context(),
-			ObjectEncoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+			ObjectCreators:           model_starlark.NewValueCreators[model_core.NoopReferenceMetadata](object.SHA256V1ReferenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 			ObjectManager:            objectManager,
 			ObjectChunkingParameters: util.Must(chunking.NewParameters(1024, 8*1024, object.SHA256V1ReferenceFormat)),
 		}
@@ -196,7 +196,7 @@ func TestEncodeValueShared(t *testing.T) {
 		objectManager := &countingObjectManager{}
 		_, err := model_starlark.EncodeValue(thread, list, nil, model_starlark.NewValueEncodingContext(&model_starlark.ValueEncodingOptions[object.LocalReference, model_core.NoopReferenceMetadata]{
 			Context:                  t.Context(),
-			ObjectEncoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+			ObjectCreators:           model_starlark.NewValueCreators[model_core.NoopReferenceMetadata](object.SHA256V1ReferenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 			ObjectManager:            objectManager,
 			ObjectChunkingParameters: util.Must(chunking.NewParameters(1024, 8*1024, object.SHA256V1ReferenceFormat)),
 		}))

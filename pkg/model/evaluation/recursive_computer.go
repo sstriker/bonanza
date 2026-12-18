@@ -93,16 +93,20 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	lookupResultReader                 model_parser.MessageObjectReader[TReference, model_evaluation_cache_pb.LookupResultView]
 	lookupResultInitialReader          model_parser.MessageObjectReader[TReference, model_evaluation_cache_pb.LookupResult_InitialView]
 	keysReader                         model_parser.MessageObjectReader[TReference, list_pb.ListView[model_evaluation_pb.KeysView]]
-	cacheDeterministicEncoder          model_encoding.DeterministicBinaryEncoder
 	lookupResultCreator                model_core.KeyedMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResultView]
 	clock                              clock.Clock
 	hoistedKeys                        *HoistedKeys
 
-	// Options that are needed to construct B-trees and messages
-	// containing Spillable fields that are stored in evaluation
-	// results.
-	btreeOptions btree.Options[TMetadata]
-	spillOptions spill.Options[TMetadata]
+	// Options and creators that are needed to construct B-trees and
+	// messages containing Spillable fields that are stored in
+	// evaluation results.
+	btreeOptions               btree.Options[TMetadata]
+	spillOptions               spill.Options[TMetadata]
+	evaluationCreator          model_core.DeterministicMessageObjectCreator[TMetadata, model_evaluation_pb.EvaluationView]
+	evaluationsCreator         model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_evaluation_pb.EvaluationsView]]
+	graphletCreator            model_core.DeterministicMessageObjectCreator[TMetadata, model_evaluation_pb.GraphletView]
+	keysCreator                model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_evaluation_pb.KeysView]]
+	lookupResultInitialCreator model_core.DeterministicMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResult_InitialView]
 
 	// The maximum amount of time an initial lookup result may
 	// indicate that it contains indirection. After this amount of
@@ -167,7 +171,6 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		lookupResultReader:                 lookupResultReader,
 		lookupResultInitialReader:          lookupResultInitialReader,
 		keysReader:                         keysReader,
-		cacheDeterministicEncoder:          cacheDeterministicEncoder,
 		lookupResultCreator:                model_core.NewKeyedMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResultView](referenceFormat, cacheKeyedEncoder),
 		clock:                              clock,
 		hoistedKeys:                        hoistedKeys,
@@ -176,15 +179,17 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 
 		btreeOptions: btree.Options[TMetadata]{
 			Capturer:           objectManager,
-			Encoder:            cacheDeterministicEncoder,
 			ChunkingParameters: chunkingParameters,
 		},
 		spillOptions: spill.Options[TMetadata]{
 			Capturer:         objectManager,
-			Encoder:          cacheDeterministicEncoder,
-			ReferenceFormat:  referenceFormat,
 			MinimumSizeBytes: chunkingParameters.GetMinimumSizeBytes(),
 		},
+		evaluationCreator:          model_core.NewDeterministicMessageObjectCreator[TMetadata, model_evaluation_pb.EvaluationView](referenceFormat, cacheDeterministicEncoder),
+		evaluationsCreator:         model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_evaluation_pb.EvaluationsView]](referenceFormat, cacheDeterministicEncoder),
+		graphletCreator:            model_core.NewDeterministicMessageObjectCreator[TMetadata, model_evaluation_pb.GraphletView](referenceFormat, cacheDeterministicEncoder),
+		keysCreator:                model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_evaluation_pb.KeysView]](referenceFormat, cacheDeterministicEncoder),
+		lookupResultInitialCreator: model_core.NewDeterministicMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResult_InitialView](referenceFormat, cacheDeterministicEncoder),
 
 		keys: map[object.LocalReference]*KeyState[TReference, TMetadata]{},
 	}
@@ -693,6 +698,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getEvaluationsForSortedList(
 	evaluationsBuilder := btree.NewBuilder(
 		ctx,
 		rc.btreeOptions,
+		rc.evaluationsCreator,
 		btree.Summarizer[model_evaluation_pb.EvaluatedKeyView, model_evaluation_pb.EvaluationsSummaryView, []byte](EvaluationsSummarizer),
 	)
 	defer evaluationsBuilder.Discard()
@@ -744,6 +750,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getKeysForSortedList(ctx con
 	keysBuilder := btree.NewBuilder(
 		ctx,
 		rc.btreeOptions,
+		rc.keysCreator,
 		btree.Summarizer[model_core_pb.AnyView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_core_pb.AnyView]{}),
 	)
 	defer keysBuilder.Discard()
@@ -1002,6 +1009,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) buildEvaluation(ctx context.
 	return spill.Build(
 		ctx,
 		rc.spillOptions,
+		rc.evaluationCreator,
 		evaluation,
 		spill.NewListField(
 			(*model_evaluation_pb.EvaluationBuilder).SetDirectVariableDependencyKeys,
@@ -1028,6 +1036,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) buildGraphlet(
 	return spill.Build(
 		ctx,
 		rc.spillOptions,
+		rc.graphletCreator,
 		model_core.NewSimplePatchedMessage[TMetadata](&model_evaluation_pb.GraphletBuilder{}),
 		spill.NewField((*model_evaluation_pb.GraphletBuilder).SetEvaluation, model_core.NewPatchedMessage(evaluation.Message.Build(), evaluation.Patcher)),
 		spill.NewListField(
@@ -2596,6 +2605,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeInitialLookupResult(
 	lookupResultInitial, err := spill.Build(
 		ctx,
 		rc.spillOptions,
+		rc.lookupResultInitialCreator,
 		model_core.NewPatchedMessage(
 			(&model_evaluation_cache_pb.LookupResult_InitialBuilder{}).
 				SetContainsIndirectionSince(containsIndirectionSince.Message),

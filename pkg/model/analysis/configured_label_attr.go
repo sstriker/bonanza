@@ -351,7 +351,7 @@ func configureResolvedLabelAttrs[TReference object.BasicReference, TMetadata mod
 	ctx context.Context,
 	e configuredTargetReferenceCreatorEnvironment[TReference, TMetadata],
 	thread *eval.Thread,
-	starlarkValueEncoders *StarlarkValueEncoders[TReference],
+	starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata],
 	namedAttrs model_core.Message[iter.Seq[model_starlark_pb.NamedAttrView], TReference],
 	configuredAttrs model_core.Message[iter.Seq[model_analysis_pb.ConfiguredLabelAttrView], TReference],
 	files *labelAttrFiles[TReference, TMetadata],

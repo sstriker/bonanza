@@ -546,6 +546,7 @@ func NewMacroExpansionContextListBuilder[TReference any, TMetadata model_core.Re
 	return btree.NewBuilder(
 		options.Context,
 		options.btreeOptions(),
+		options.ObjectCreators.MacroExpansionContext,
 		btree.Summarizer[model_starlark_pb.MacroExpansionContextView, model_starlark_pb.MacroExpansionContextListSummaryView, string](MacroExpansionContextListSummarizer),
 	)
 }
@@ -560,6 +561,7 @@ func NewMacroInstanceListBuilder[TReference any, TMetadata model_core.ReferenceM
 	return btree.NewBuilder(
 		options.Context,
 		options.btreeOptions(),
+		options.ObjectCreators.MacroInstance,
 		btree.Summarizer[model_starlark_pb.MacroInstanceView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_starlark_pb.MacroInstanceView]{}),
 	)
 }

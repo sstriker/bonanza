@@ -153,7 +153,8 @@ func (c *baseComputer[TReference, TMetadata]) ComputeModuleExtensionReposValue(c
 	}
 	treeBuilder := btree.NewBuilder(
 		ctx,
-		c.btreeOptions(e, analysisEncoders),
+		c.btreeOptions(e),
+		analysisEncoders.Creators.ModuleExtensionReposValueRepo,
 		btree.Summarizer[model_starlark_pb.RepoView, model_analysis_pb.RepoListSummaryView, string](repoListSummarizer),
 	)
 	defer treeBuilder.Discard()

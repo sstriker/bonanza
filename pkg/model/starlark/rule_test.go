@@ -42,7 +42,7 @@ analysis_test = rule(implementation = _impl, test = True, analysis_test = True)
 	referenceFormat := util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1))
 	options := &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
 		Context:                  t.Context(),
-		ObjectEncoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 		ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, referenceFormat)),
 	}
 	definition := func(name string) model_core.Message[model_starlark_pb.Rule_DefinitionView, object.LocalReference] {
@@ -91,7 +91,7 @@ default_rule = rule(implementation = _impl)
 
 	options := &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
 		Context:                  t.Context(),
-		ObjectEncoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](object.SHA256V1ReferenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 		ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, object.SHA256V1ReferenceFormat)),
 	}
 	encodeTransition := func(name string) model_starlark_pb.TransitionView {
@@ -166,7 +166,7 @@ my_test = rule(
 
 	options := &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
 		Context:                  t.Context(),
-		ObjectEncoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](object.SHA256V1ReferenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 		ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, object.SHA256V1ReferenceFormat)),
 	}
 	identifier := util.Must(label.NewCanonicalStarlarkIdentifier(filename.String() + "%my_test"))
@@ -295,7 +295,7 @@ func TestRuleCallTest(t *testing.T) {
 		objectManager := NewMockObjectManagerForTesting(ctrl)
 		targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
 			ctx,
-			encoder,
+			model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
 			util.Must(chunking.NewParameters(16*1024, 8*(16*1024), referenceFormat)),
 			objectManager,
 			&model_starlark.ValueReaders[object.LocalReference]{},
@@ -308,7 +308,7 @@ func TestRuleCallTest(t *testing.T) {
 		thread.SetLocal(model_starlark.CanonicalPackageKey, util.Must(label.NewCanonicalPackage("@@main+//foo")))
 		thread.SetLocal(model_starlark.ValueEncodingOptionsKey, &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
 			Context:                  ctx,
-			ObjectEncoder:            encoder,
+			ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
 			ObjectManager:            objectManager,
 			ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, referenceFormat)),
 		})
@@ -433,7 +433,7 @@ func TestRuleCallOutputAttr(t *testing.T) {
 	encoder := model_encoding.NewChainedDeterministicBinaryEncoder(nil)
 	valueEncodingOptions := &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
 		Context:                  ctx,
-		ObjectEncoder:            encoder,
+		ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
 		ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, referenceFormat)),
 	}
 	attr := model_starlark.NewAttr[object.LocalReference, model_core.CreatedObjectTree](
@@ -448,7 +448,7 @@ func TestRuleCallOutputAttr(t *testing.T) {
 		objectManager := NewMockObjectManagerForTesting(ctrl)
 		targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
 			ctx,
-			encoder,
+			model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
 			util.Must(chunking.NewParameters(16*1024, 8*(16*1024), referenceFormat)),
 			objectManager,
 			&model_starlark.ValueReaders[object.LocalReference]{},
@@ -505,7 +505,7 @@ func TestRuleCallBuildSetting(t *testing.T) {
 		objectManager := NewMockObjectManagerForTesting(ctrl)
 		targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
 			ctx,
-			encoder,
+			model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
 			util.Must(chunking.NewParameters(16*1024, 8*(16*1024), referenceFormat)),
 			objectManager,
 			&model_starlark.ValueReaders[object.LocalReference]{},
@@ -519,7 +519,7 @@ func TestRuleCallBuildSetting(t *testing.T) {
 		thread.SetLocal(model_starlark.LabelResolverKey, NewMockLabelResolver(ctrl))
 		thread.SetLocal(model_starlark.ValueEncodingOptionsKey, &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
 			Context:                  ctx,
-			ObjectEncoder:            encoder,
+			ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
 			ObjectManager:            objectManager,
 			ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, referenceFormat)),
 		})
@@ -612,7 +612,7 @@ func TestRuleCallDiscardsEncodedAttrsOnError(t *testing.T) {
 	objectManager := model_core.NewLeakCheckingObjectManager[object.LocalReference, model_core.NoopReferenceMetadata](discardingObjectManager{})
 	targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, metadata](
 		ctx,
-		encoder,
+		model_starlark.NewValueCreators[metadata](chunkingParameters.GetReferenceFormat(), encoder),
 		chunkingParameters,
 		objectManager,
 		&model_starlark.ValueReaders[object.LocalReference]{},
@@ -625,7 +625,7 @@ func TestRuleCallDiscardsEncodedAttrsOnError(t *testing.T) {
 	thread.SetLocal(model_starlark.CanonicalPackageKey, util.Must(label.NewCanonicalPackage("@@main+//foo")))
 	thread.SetLocal(model_starlark.ValueEncodingOptionsKey, &model_starlark.ValueEncodingOptions[object.LocalReference, metadata]{
 		Context:                  ctx,
-		ObjectEncoder:            encoder,
+		ObjectCreators:           model_starlark.NewValueCreators[metadata](chunkingParameters.GetReferenceFormat(), encoder),
 		ObjectManager:            objectManager,
 		ObjectChunkingParameters: chunkingParameters,
 	})
@@ -677,7 +677,7 @@ func TestRuleNeedsWorkspaceStatus(t *testing.T) {
 	// no explicit "needs", or if it contains "workspace_status".
 	valueEncodingOptions := &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
 		Context:                  t.Context(),
-		ObjectEncoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](object.SHA256V1ReferenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 		ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, object.SHA256V1ReferenceFormat)),
 	}
 	for args, expected := range map[string]bool{
