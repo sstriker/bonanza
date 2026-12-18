@@ -81,6 +81,7 @@ local statePath = std.extVar('STATE_PATH');
   objectStoreConcurrency: std.extVar('NCPU'),
   cacheLookupResultIndirectionMaximumAge: '86400s',
   maximumHoistedDependenciesCount: 64,
+  writeEvaluationCacheResults: true,
   cacheTagSignaturePrivateKey: |||
     -----BEGIN PRIVATE KEY-----
     MC4CAQAwBQYDK2VwBCIEIB02dlibU4cQ7kQaoTg3f4VeXtrM0aM5q6VYslB+1UNE
