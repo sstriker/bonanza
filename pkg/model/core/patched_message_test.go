@@ -16,6 +16,7 @@ import (
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
 	"go.uber.org/mock/gomock"
@@ -258,9 +259,51 @@ func TestMessageObjectWriter(t *testing.T) {
 		)
 		require.NoError(t, err)
 		require.Equal(t, expectedObject.Value.Contents, capturedObject.Contents)
+		require.Same(t, expectedObject.Value.WriterMetrics, capturedObject.WriterMetrics)
 		require.Equal(t, expectedObject.Value.GetLocalReference(), metadataEntry.Value.LocalReference)
 		require.Equal(t, expectedObject.GetDecodingParameters(), metadataEntry.GetDecodingParameters())
 	})
+
+	t.Run("Metrics", func(t *testing.T) {
+		// Objects should be counted under the name of the
+		// message type, both when they are created, and when
+		// capturers report that they were provided to storage.
+		writer := model_core.NewMessageObjectWriter[model_core.NoopReferenceMetadata, model_core_pb.OpaqueView](
+			referenceFormat,
+			model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		)
+		const typeName = "bonanza.model.core.Opaque"
+		createdBefore := getObjectWriterCounter(t, "bonanza_object_writer_objects_created_total", typeName)
+		providedBefore := getObjectWriterCounter(t, "bonanza_object_writer_objects_provided_total", typeName)
+		providedBytesBefore := getObjectWriterCounter(t, "bonanza_object_writer_objects_provided_bytes_total", typeName)
+
+		createdObject, err := writer.EncodeObject(model_core.BuildPatched(newReferenceListForTesting(3)))
+		require.NoError(t, err)
+		createdObject.Value.WriterMetrics.ReportProvided(len(createdObject.Value.GetFullData()))
+
+		require.Equal(t, createdBefore+1, getObjectWriterCounter(t, "bonanza_object_writer_objects_created_total", typeName))
+		require.Equal(t, providedBefore+1, getObjectWriterCounter(t, "bonanza_object_writer_objects_provided_total", typeName))
+		require.Equal(t, providedBytesBefore+float64(len(createdObject.Value.GetFullData())), getObjectWriterCounter(t, "bonanza_object_writer_objects_provided_bytes_total", typeName))
+	})
+}
+
+// getObjectWriterCounter returns the value of one of the counters of
+// MessageObjectWriter for a given type of message.
+func getObjectWriterCounter(t *testing.T, name, typeName string) float64 {
+	metricFamilies, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	for _, metricFamily := range metricFamilies {
+		if metricFamily.GetName() == name {
+			for _, metric := range metricFamily.GetMetric() {
+				for _, label := range metric.GetLabel() {
+					if label.GetName() == "type" && label.GetValue() == typeName {
+						return metric.GetCounter().GetValue()
+					}
+				}
+			}
+		}
+	}
+	return 0
 }
 
 func TestMessageObjectWriterInvalidDecodingParameters(t *testing.T) {

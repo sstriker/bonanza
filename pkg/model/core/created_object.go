@@ -11,9 +11,14 @@ import (
 // ReferencePatcher. It also holds the metadata that was provided
 // to ReferencePatcher.AddReference(), provided in the same order
 // as the outgoing references of the created object.
+//
+// WriterMetrics holds the counters of the writer that created the
+// object, if any. Capturers that write objects to storage use them to
+// report which objects storage did not have yet.
 type CreatedObject[TMetadata ReferenceMetadata] struct {
 	*object.Contents
-	Metadata []TMetadata
+	Metadata      []TMetadata
+	WriterMetrics *ObjectWriterMetrics
 }
 
 // Capture the contents of a created object, returning the metadata of

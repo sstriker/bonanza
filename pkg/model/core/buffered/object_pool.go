@@ -65,6 +65,10 @@ type objectState struct {
 	contents *object.Contents
 	state    objectStateType
 
+	// Counters of the writer that created the object, which are
+	// used to report that its contents were provided to storage.
+	writerMetrics *model_core.ObjectWriterMetrics
+
 	// Closed when the server reports that the object and all of
 	// its children have been written to storage. If writing fails,
 	// this channel is never closed. Instead, SendQueuedObjects()
@@ -374,6 +378,7 @@ func (op *ObjectPool) provideObjectContentsLocked(p pendingProvide) (*dag_pb.Upl
 			}.Build(),
 		}.Build(), nil
 	}
+	os.writerMetrics.ReportProvided(len(contents.GetFullData()))
 	return dag_pb.UploadDagsRequest_builder{
 		ProvideObjectContents: dag_pb.UploadDagsRequest_ProvideObjectContents_builder{
 			LowestReferenceIndex: p.lowestReferenceIndex,
@@ -770,9 +775,10 @@ func (om *objectManager) CaptureCreatedObject(ctx context.Context, createdObject
 	}
 
 	os := &objectState{
-		contents:  contents,
-		done:      make(chan struct{}),
-		heapIndex: -1,
+		contents:      contents,
+		writerMetrics: createdObject.WriterMetrics,
+		done:          make(chan struct{}),
+		heapIndex:     -1,
 	}
 	op.objects[reference] = os
 	if _, ok := op.referencesByReference[reference]; ok {

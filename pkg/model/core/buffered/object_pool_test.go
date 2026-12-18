@@ -18,6 +18,7 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/eviction"
 	"github.com/buildbarn/bb-storage/pkg/testutil"
 	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
 	"google.golang.org/genproto/googleapis/rpc/status"
@@ -49,6 +50,10 @@ type objectPoolHarness struct {
 	responses     chan *dag_pb.UploadDagsResponse
 	cancel        context.CancelFunc
 	errChan       chan error
+
+	// Counters of the writer that is reported to have created the
+	// objects that are captured, if any.
+	writerMetrics *model_core.ObjectWriterMetrics
 }
 
 // newObjectPoolHarness creates an ObjectPool and calls
@@ -126,10 +131,33 @@ func newObjectPoolHarness(t *testing.T, ctrl *gomock.Controller, limit object.Li
 
 func (h *objectPoolHarness) capture(contents *object.Contents) buffered.Reference {
 	metadataEntry, err := model_core.CreatedObject[buffered.ReferenceMetadata]{
-		Contents: contents,
+		Contents:      contents,
+		WriterMetrics: h.writerMetrics,
 	}.Capture(context.Background(), h.objectManager)
 	require.NoError(h.t, err)
 	return h.objectManager.ReferenceObject(metadataEntry)
+}
+
+// getProvidedCounters returns the number of objects and bytes that
+// writers of a given type of contents reported as provided to storage.
+func getProvidedCounters(t *testing.T, typeName string) (provided, providedBytes float64) {
+	metricFamilies, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	for _, metricFamily := range metricFamilies {
+		for _, metric := range metricFamily.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				if label.GetName() == "type" && label.GetValue() == typeName {
+					switch metricFamily.GetName() {
+					case "bonanza_object_writer_objects_provided_total":
+						provided = metric.GetCounter().GetValue()
+					case "bonanza_object_writer_objects_provided_bytes_total":
+						providedBytes = metric.GetCounter().GetValue()
+					}
+				}
+			}
+		}
+	}
+	return provided, providedBytes
 }
 
 func (h *objectPoolHarness) expectRequest() *dag_pb.UploadDagsRequest {
@@ -295,9 +323,13 @@ func TestObjectPool(t *testing.T) {
 	t.Run("RequestObjectChildren", func(t *testing.T) {
 		// The server may request that the children of an
 		// object are assigned reference indices, without the
-		// object's contents being sent.
+		// object's contents being sent. Only objects whose
+		// contents are sent should be reported as provided.
+		const writerTypeName = "RequestObjectChildren"
+		providedBefore, providedBytesBefore := getProvidedCounters(t, writerTypeName)
 		var leaf1Reference, leaf2Reference, parentReference buffered.Reference
 		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 1, func(h *objectPoolHarness) {
+			h.writerMetrics = model_core.NewObjectWriterMetrics(writerTypeName)
 			leaf1Reference = h.capture(leaf1)
 			leaf2Reference = h.capture(leaf2)
 			parentReference = h.capture(parent)
@@ -314,6 +346,9 @@ func TestObjectPool(t *testing.T) {
 				LowestReferenceIndex: 0,
 			}.Build(),
 		}.Build(), h.expectRequest())
+		provided, providedBytes := getProvidedCounters(t, writerTypeName)
+		require.Equal(t, providedBefore, provided)
+		require.Equal(t, providedBytesBefore, providedBytes)
 
 		// Both children are assigned reference indices. Only
 		// the second child is absent.
@@ -331,6 +366,10 @@ func TestObjectPool(t *testing.T) {
 		h.finalizeObject(0, 0, nil)
 		h.requireWritten(parentReference)
 		h.close()
+
+		provided, providedBytes = getProvidedCounters(t, writerTypeName)
+		require.Equal(t, providedBefore+1, provided)
+		require.Equal(t, providedBytesBefore+float64(len(secondChild.GetFullData())), providedBytes)
 	})
 
 	t.Run("ParentAlreadyExists", func(t *testing.T) {

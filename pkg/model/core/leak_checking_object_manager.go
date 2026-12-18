@@ -103,8 +103,9 @@ func (om *LeakCheckingObjectManager[TReference, TMetadata]) CaptureCreatedObject
 	base, err := om.base.CaptureCreatedObject(
 		ctx,
 		CreatedObject[TMetadata]{
-			Contents: createdObject.Contents,
-			Metadata: unwrappedMetadata,
+			Contents:      createdObject.Contents,
+			Metadata:      unwrappedMetadata,
+			WriterMetrics: createdObject.WriterMetrics,
 		},
 	)
 	if err != nil {

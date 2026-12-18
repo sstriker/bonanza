@@ -37,7 +37,8 @@ func (chunkDiscardingFileMerkleTreeCapturer) CaptureChunk(ctx context.Context, c
 
 func (chunkDiscardingFileMerkleTreeCapturer) CaptureFileContentsList(ctx context.Context, createdObject model_core.CreatedObject[model_core.CreatedObjectTree]) (model_core.CreatedObjectTree, error) {
 	o := model_core.CreatedObjectTree{
-		Contents: createdObject.Contents,
+		Contents:      createdObject.Contents,
+		WriterMetrics: createdObject.WriterMetrics,
 	}
 	if createdObject.GetHeight() > 1 {
 		o.Metadata = createdObject.Metadata
@@ -59,7 +60,10 @@ func NewSimpleFileMerkleTreeCapturer[TMetadata model_core.ReferenceMetadata](cap
 }
 
 func (c simpleFileMerkleTreeCapturer[TMetadata]) CaptureChunk(ctx context.Context, contents *object.Contents) (TMetadata, error) {
-	return c.capturer.CaptureCreatedObject(ctx, model_core.CreatedObject[TMetadata]{Contents: contents})
+	return c.capturer.CaptureCreatedObject(ctx, model_core.CreatedObject[TMetadata]{
+		Contents:      contents,
+		WriterMetrics: fileChunkWriterMetrics,
+	})
 }
 
 func (c simpleFileMerkleTreeCapturer[TMetadata]) CaptureFileContentsList(ctx context.Context, createdObject model_core.CreatedObject[TMetadata]) (TMetadata, error) {

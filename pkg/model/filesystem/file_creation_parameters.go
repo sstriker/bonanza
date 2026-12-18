@@ -19,6 +19,11 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// fileChunkWriterMetrics holds the counters of objects containing chunks
+// of files. Unlike other objects, these don't contain messages, so
+// they are reported under a fixed name.
+var fileChunkWriterMetrics = model_core.NewObjectWriterMetrics("file chunk")
+
 // FileCreationParameters contains parameters such as encoders, and
 // minimum object sizes that need to be considered when creating
 // Merkle trees of files.

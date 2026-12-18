@@ -50,6 +50,9 @@ type walkableCreatedObjectCapturer struct{}
 var WalkableCreatedObjectCapturer CreatedObjectCapturer[dag.ObjectContentsWalker] = walkableCreatedObjectCapturer{}
 
 func (walkableCreatedObjectCapturer) CaptureCreatedObject(ctx context.Context, createdObject CreatedObject[dag.ObjectContentsWalker]) (dag.ObjectContentsWalker, error) {
+	// TODO: Let the walker carry createdObject.WriterMetrics, so
+	// that dag.Uploader can report objects whose contents storage
+	// requests, like the buffered object pool does.
 	return dag.NewSimpleObjectContentsWalker(createdObject.Contents, createdObject.Metadata), nil
 }
 

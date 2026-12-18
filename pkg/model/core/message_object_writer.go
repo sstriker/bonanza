@@ -19,9 +19,16 @@ import (
 // Writers can thus be converted to writers for other types of metadata
 // (e.g., MessageObjectWriter[TOther, TView](w)), which allows them to be
 // stored in places that are not specific to a type of metadata.
+//
+// The writer counts the objects it creates in Prometheus metrics,
+// labeled with the name of the message type (e.g.,
+// "bonanza.model.command.Action"). Created objects refer to these
+// counters, so that capturers can report which objects they wrote to
+// storage.
 type MessageObjectWriter[TMetadata ReferenceMetadata, TView any] struct {
 	referenceFormat object.ReferenceFormat
 	encoder         model_encoding.DeterministicBinaryEncoder
+	metrics         *ObjectWriterMetrics
 }
 
 // NewMessageObjectWriter creates a MessageObjectWriter for messages of
@@ -33,9 +40,11 @@ func NewMessageObjectWriter[
 	referenceFormat object.ReferenceFormat,
 	encoder model_encoding.DeterministicBinaryEncoder,
 ) MessageObjectWriter[TMetadata, TView] {
+	var view TView
 	return MessageObjectWriter[TMetadata, TView]{
 		referenceFormat: referenceFormat,
 		encoder:         encoder,
+		metrics:         NewObjectWriterMetrics(messagetype.Name(view.Type())),
 	}
 }
 
@@ -55,7 +64,13 @@ func (w MessageObjectWriter[TMetadata, TView]) GetDecodingParametersSizeBytes() 
 // object without capturing it. This can be used if the object needs to
 // be inspected before it is captured.
 func (w MessageObjectWriter[TMetadata, TView]) EncodeObject(m PatchedMessage[protorecord.Built[TView], TMetadata]) (Decodable[CreatedObject[TMetadata]], error) {
-	return marshalAndEncodeDeterministic(m, w.referenceFormat, w.encoder)
+	createdObject, err := marshalAndEncodeDeterministic(m, w.referenceFormat, w.encoder)
+	if err != nil {
+		return Decodable[CreatedObject[TMetadata]]{}, err
+	}
+	createdObject.Value.WriterMetrics = w.metrics
+	w.metrics.ReportCreated()
+	return createdObject, nil
 }
 
 // WriteObject marshals and encodes a message, and captures the
@@ -83,9 +98,12 @@ func (w MessageObjectWriter[TMetadata, TView]) WriteObject(
 // provided by the caller. This is needed when the decoding parameters
 // of an object must be derivable from something other than its
 // contents, as is the case for objects referenced by tags.
+//
+// Like MessageObjectWriter, it counts the objects it creates.
 type KeyedMessageObjectWriter[TMetadata ReferenceMetadata, TView any] struct {
 	referenceFormat object.ReferenceFormat
 	encoder         model_encoding.KeyedBinaryEncoder
+	metrics         *ObjectWriterMetrics
 }
 
 // NewKeyedMessageObjectWriter creates a KeyedMessageObjectWriter for
@@ -97,9 +115,11 @@ func NewKeyedMessageObjectWriter[
 	referenceFormat object.ReferenceFormat,
 	encoder model_encoding.KeyedBinaryEncoder,
 ) KeyedMessageObjectWriter[TMetadata, TView] {
+	var view TView
 	return KeyedMessageObjectWriter[TMetadata, TView]{
 		referenceFormat: referenceFormat,
 		encoder:         encoder,
+		metrics:         NewObjectWriterMetrics(messagetype.Name(view.Type())),
 	}
 }
 
@@ -107,7 +127,13 @@ func NewKeyedMessageObjectWriter[
 // decoding parameters, returning the resulting object without capturing
 // it.
 func (w KeyedMessageObjectWriter[TMetadata, TView]) EncodeObject(m PatchedMessage[protorecord.Built[TView], TMetadata], decodingParameters []byte) (CreatedObject[TMetadata], error) {
-	return marshalAndEncodeKeyed(m, w.referenceFormat, w.encoder, decodingParameters)
+	createdObject, err := marshalAndEncodeKeyed(m, w.referenceFormat, w.encoder, decodingParameters)
+	if err != nil {
+		return CreatedObject[TMetadata]{}, err
+	}
+	createdObject.WriterMetrics = w.metrics
+	w.metrics.ReportCreated()
+	return createdObject, nil
 }
 
 // WriteObject marshals and encodes a message using the provided
