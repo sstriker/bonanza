@@ -1,0 +1,32 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "credentialhelper",
+    srcs = [
+        "grpc_credentials.go",
+        "provider.go",
+    ],
+    importpath = "bonanza.build/pkg/bazelclient/credentialhelper",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkg/credentials",
+        "@com_github_buildbarn_bb_storage//pkg/clock",
+        "@com_github_buildbarn_bb_storage//pkg/filesystem/path",
+        "@org_golang_google_grpc//credentials",
+    ],
+)
+
+go_test(
+    name = "credentialhelper_test",
+    srcs = [
+        "grpc_credentials_test.go",
+        "provider_test.go",
+    ],
+    deps = [
+        ":credentialhelper",
+        "@com_github_buildbarn_bb_storage//pkg/clock",
+        "@com_github_buildbarn_bb_storage//pkg/filesystem/path",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

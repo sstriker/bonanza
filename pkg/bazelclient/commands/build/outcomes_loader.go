@@ -10,6 +10,7 @@ import (
 
 	"bonanza.build/pkg/bazelclient/arguments"
 	"bonanza.build/pkg/bazelclient/commands"
+	"bonanza.build/pkg/bazelclient/credentialhelper"
 	"bonanza.build/pkg/bazelclient/formatted"
 	"bonanza.build/pkg/bazelclient/logging"
 	"bonanza.build/pkg/encoding/protorecord"
@@ -47,6 +48,7 @@ const recordingArchiveExtension = ".bar"
 type outcomesLoader struct {
 	logger             logging.Logger
 	commonFlags        *arguments.CommonFlags
+	credentialHelpers  *credentialhelper.Provider
 	referenceFormat    object.ReferenceFormat
 	evaluationEncoders protorecord.RepeatedMessage[model_encoding_pb.BinaryEncoderView]
 	evaluationEncoder  model_encoding.DeterministicBinaryEncoder
@@ -57,7 +59,7 @@ type outcomesLoader struct {
 	getRemoteCacheClient func() (grpc.ClientConnInterface, error)
 }
 
-func newOutcomesLoader(logger logging.Logger, commonFlags *arguments.CommonFlags) *outcomesLoader {
+func newOutcomesLoader(logger logging.Logger, commonFlags *arguments.CommonFlags, credentialHelpers *credentialhelper.Provider) *outcomesLoader {
 	referenceFormat := util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1))
 	encryptionSeed, err := base64.StdEncoding.DecodeString(commonFlags.RemoteEncryptionSeed)
 	if err != nil {
@@ -78,12 +80,13 @@ func newOutcomesLoader(logger logging.Logger, commonFlags *arguments.CommonFlags
 	return &outcomesLoader{
 		logger:             logger,
 		commonFlags:        commonFlags,
+		credentialHelpers:  credentialHelpers,
 		referenceFormat:    referenceFormat,
 		evaluationEncoders: evaluationEncoders,
 		evaluationEncoder:  evaluationEncoder,
 		chunkingParameters: util.Must(chunking.NewParameters(8*1024, 8*8*1024, referenceFormat)),
 		getRemoteCacheClient: sync.OnceValues(func() (grpc.ClientConnInterface, error) {
-			return commands.NewGRPCClient(commonFlags.RemoteCache, commonFlags)
+			return commands.NewGRPCClient(commonFlags.RemoteCache, credentialHelpers)
 		}),
 	}
 }
@@ -271,6 +274,7 @@ func (l *outcomesLoader) loadFromStorage(ctx context.Context, argument string, c
 		// storage server any further than it does by itself.
 		maximumUnfinalizedParentsLimit: object.Unlimited,
 		remoteCacheClient:              remoteCacheClient,
+		credentialHelpers:              l.credentialHelpers,
 		referenceFormat:                l.referenceFormat,
 		evaluationEncoders:             l.evaluationEncoders,
 		evaluationEncoder:              l.evaluationEncoder,

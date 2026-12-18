@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 
 	"bonanza.build/pkg/bazelclient/arguments"
+	"bonanza.build/pkg/bazelclient/commands"
 	"bonanza.build/pkg/bazelclient/formatted"
 	"bonanza.build/pkg/bazelclient/logging"
 	"bonanza.build/pkg/encoding/protorecord"
@@ -21,6 +22,7 @@ import (
 	"bonanza.build/pkg/storage/dag"
 	"bonanza.build/pkg/storage/object"
 
+	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 	"github.com/buildbarn/bb-storage/pkg/util"
 
 	"google.golang.org/grpc/codes"
@@ -37,7 +39,7 @@ import (
 //
 // Training always starts from scratch. Any keys that are already present
 // in the file are discarded.
-func DoTrainHoistedKeys(args *arguments.TrainHoistedKeysCommand) {
+func DoTrainHoistedKeys(args *arguments.TrainHoistedKeysCommand, workspacePath path.Parser) {
 	commonFlags := &args.CommonFlags
 	logger := logging.NewLoggerFromFlags(commonFlags)
 	if len(args.Arguments) < 1 {
@@ -51,7 +53,7 @@ func DoTrainHoistedKeys(args *arguments.TrainHoistedKeysCommand) {
 	}
 	if err := trainHoistedKeys(
 		context.Background(),
-		newOutcomesLoader(logger, commonFlags),
+		newOutcomesLoader(logger, commonFlags, commands.NewCredentialHelperProviderFromFlags(logger, commonFlags, workspacePath)),
 		args.TrainHoistedKeysFlags.MaximumHoistedKeys,
 		outputPath,
 		args.Arguments,
@@ -98,6 +100,7 @@ func trainHoistedKeys(ctx context.Context, outcomesLoader *outcomesLoader, maxim
 		// any limit may be insufficient to upload the action.
 		maximumUnfinalizedParentsLimit: object.Unlimited,
 		remoteCacheClient:              remoteCacheClient,
+		credentialHelpers:              outcomesLoader.credentialHelpers,
 		referenceFormat:                outcomesLoader.referenceFormat,
 		evaluationEncoders:             outcomesLoader.evaluationEncoders,
 		evaluationEncoder:              outcomesLoader.evaluationEncoder,
