@@ -13,6 +13,7 @@ import (
 	dag_namespacemapping "bonanza.build/pkg/storage/dag/namespacemapping"
 	"bonanza.build/pkg/storage/object/bar"
 
+	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 	"github.com/buildbarn/bb-storage/pkg/util"
 
 	"golang.org/x/sync/semaphore"
@@ -26,7 +27,7 @@ const maximumConcurrentDAGs = 10
 // DoImportArchive implements the "bazel import-archive" command, which
 // copies all DAGs and tags contained in a Bonanza Archive (BAR) that was
 // created using "bazel export-archive" to storage.
-func DoImportArchive(args *arguments.ImportArchiveCommand) {
+func DoImportArchive(args *arguments.ImportArchiveCommand, workspacePath path.Parser) {
 	logger := logging.NewLoggerFromFlags(&args.CommonFlags)
 	if len(args.Arguments) != 1 {
 		logger.Fatal(formatted.Text("The \"import-archive\" command requires the path of the archive to import as its only argument"))
@@ -34,7 +35,7 @@ func DoImportArchive(args *arguments.ImportArchiveCommand) {
 	archivePath := args.Arguments[0]
 	if err := importArchive(
 		newInterruptibleContext(),
-		newStorageClientFromFlags(logger, &args.CommonFlags),
+		newStorageClientFromFlags(logger, &args.CommonFlags, workspacePath),
 		archivePath,
 	); err != nil {
 		logger.Fatal(formatted.Textf("Failed to import archive %#v: %s", archivePath, err))

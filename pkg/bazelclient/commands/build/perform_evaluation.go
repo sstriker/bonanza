@@ -9,6 +9,7 @@ import (
 
 	"bonanza.build/pkg/bazelclient/arguments"
 	"bonanza.build/pkg/bazelclient/commands"
+	"bonanza.build/pkg/bazelclient/credentialhelper"
 	"bonanza.build/pkg/bazelclient/formatted"
 	"bonanza.build/pkg/bazelclient/logging"
 	"bonanza.build/pkg/crypto"
@@ -64,6 +65,7 @@ type evaluationRequest struct {
 	workerPKIXPublicKeyFlagName string
 
 	remoteCacheClient  grpc.ClientConnInterface
+	credentialHelpers  *credentialhelper.Provider
 	referenceFormat    object.ReferenceFormat
 	evaluationEncoders protorecord.RepeatedMessage[model_encoding_pb.BinaryEncoderView]
 	evaluationEncoder  model_encoding.DeterministicBinaryEncoder
@@ -215,7 +217,7 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 		logger.Fatal(formatted.Textf("Failed to parse --remote_executor_client_certificate_chain=%#v: %s", commonFlags.RemoteExecutorClientCertificateChain, err))
 	}
 
-	remoteExecutorClient, err := commands.NewGRPCClient(commonFlags.RemoteExecutor, commonFlags)
+	remoteExecutorClient, err := commands.NewGRPCClient(commonFlags.RemoteExecutor, request.credentialHelpers)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create gRPC client for --remote_executor=%#v: %s", commonFlags.RemoteExecutor, err))
 	}

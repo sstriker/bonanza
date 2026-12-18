@@ -30,6 +30,7 @@ func TestRecordBuildGraphs(t *testing.T) {
 		&arguments.CommonFlags{
 			RemoteEncryptionSeed: base64.StdEncoding.EncodeToString(make([]byte, 32)),
 		},
+		/* credentialHelpers = */ nil,
 	)
 	directory := t.TempDir()
 	writeArchive := func(filename, name string, valueReference uint64) string {

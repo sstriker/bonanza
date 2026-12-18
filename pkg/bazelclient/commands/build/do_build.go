@@ -418,7 +418,8 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		logger.Fatal(formatted.Textf("Failed to read --remote_hoisted_keys_file=%#v: %s", commonFlags.RemoteHoistedKeysFile, err))
 	}
 
-	remoteCacheClient, err := commands.NewGRPCClient(commonFlags.RemoteCache, commonFlags)
+	credentialHelpers := commands.NewCredentialHelperProviderFromFlags(logger, commonFlags, workspacePath)
+	remoteCacheClient, err := commands.NewGRPCClient(commonFlags.RemoteCache, credentialHelpers)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create gRPC client for --remote_cache=%#v: %s", commonFlags.RemoteCache, err))
 	}
@@ -969,6 +970,7 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 			SizeBytes: 1 << 20,
 		}.Build()),
 		remoteCacheClient:  remoteCacheClient,
+		credentialHelpers:  credentialHelpers,
 		referenceFormat:    referenceFormat,
 		evaluationEncoders: evaluationEncoders,
 		evaluationEncoder:  evaluationEncoder,

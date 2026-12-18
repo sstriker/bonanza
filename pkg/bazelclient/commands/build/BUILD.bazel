@@ -27,6 +27,7 @@ go_library(
     deps = [
         "//pkg/bazelclient/arguments",
         "//pkg/bazelclient/commands",
+        "//pkg/bazelclient/credentialhelper",
         "//pkg/bazelclient/embeddedmodules",
         "//pkg/bazelclient/formatted",
         "//pkg/bazelclient/logging",

@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "commands",
     srcs = [
+        "new_credential_helper_provider.go",
         "new_grpc_client.go",
         "util.go",
     ],
@@ -10,8 +11,10 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//pkg/bazelclient/arguments",
+        "//pkg/bazelclient/credentialhelper",
         "//pkg/bazelclient/formatted",
         "//pkg/bazelclient/logging",
+        "@com_github_buildbarn_bb_storage//pkg/clock",
         "@com_github_buildbarn_bb_storage//pkg/filesystem/path",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//credentials",

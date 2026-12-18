@@ -27,6 +27,7 @@ go_library(
         "//pkg/storage/object/namespacemapping",
         "//pkg/storage/tag",
         "//pkg/storage/tag/grpc",
+        "@com_github_buildbarn_bb_storage//pkg/filesystem/path",
         "@com_github_buildbarn_bb_storage//pkg/util",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",

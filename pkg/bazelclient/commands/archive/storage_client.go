@@ -13,6 +13,7 @@ import (
 	object_pb "bonanza.build/pkg/proto/storage/object"
 	"bonanza.build/pkg/storage/object"
 
+	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 	"github.com/buildbarn/bb-storage/pkg/util"
 
 	"google.golang.org/grpc"
@@ -37,8 +38,9 @@ type storageClient struct {
 	namespace  object.Namespace
 }
 
-func newStorageClientFromFlags(logger logging.Logger, commonFlags *arguments.CommonFlags) *storageClient {
-	grpcClient, err := commands.NewGRPCClient(commonFlags.RemoteCache, commonFlags)
+func newStorageClientFromFlags(logger logging.Logger, commonFlags *arguments.CommonFlags, workspacePath path.Parser) *storageClient {
+	credentialHelpers := commands.NewCredentialHelperProviderFromFlags(logger, commonFlags, workspacePath)
+	grpcClient, err := commands.NewGRPCClient(commonFlags.RemoteCache, credentialHelpers)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create gRPC client for --remote_cache=%#v: %s", commonFlags.RemoteCache, err))
 	}
