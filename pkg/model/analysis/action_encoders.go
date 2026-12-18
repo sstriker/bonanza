@@ -4,7 +4,6 @@ import (
 	"context"
 
 	model_core "bonanza.build/pkg/model/core"
-	model_encoding "bonanza.build/pkg/model/encoding"
 	"bonanza.build/pkg/model/evaluation"
 	model_parser "bonanza.build/pkg/model/parser"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
@@ -40,18 +39,20 @@ type ActionReaders[TReference any] struct {
 // create objects that are encoded using the action encoders that are
 // part of the BuildSpecification.
 type ActionCreators[TMetadata model_core.ReferenceMetadata] struct {
-	CommandAction  model_core.DeterministicMessageObjectCreator[TMetadata, model_command_pb.ActionView]
-	CommandCommand model_core.DeterministicMessageObjectCreator[TMetadata, model_command_pb.CommandView]
+	CommandAction                  model_core.DeterministicMessageObjectCreator[TMetadata, model_command_pb.ActionView]
+	CommandArgumentList            model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_command_pb.Command_ArgumentNodeView]]
+	CommandCommand                 model_core.DeterministicMessageObjectCreator[TMetadata, model_command_pb.CommandView]
+	CommandEnvironmentVariableList model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_command_pb.EnvironmentVariableListView]]
+	CommandPathPattern             model_core.DeterministicMessageObjectCreator[TMetadata, model_command_pb.PathPatternView]
+	CommandPathPatternChildList    model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_command_pb.PathPattern_ChildNodeView]]
 
 	FetchAction model_core.DeterministicMessageObjectCreator[TMetadata, model_fetch_pb.ActionView]
 }
 
-// ActionEncoders contains the encoder that needs to be used to create
-// objects belonging to actions, and readers and creators for accessing
-// and creating such objects. All of them are derived from the action
-// encoders that are part of the BuildSpecification.
+// ActionEncoders contains readers and creators for accessing and
+// creating objects belonging to actions. All of them are derived from
+// the action encoders that are part of the BuildSpecification.
 type ActionEncoders[TReference any, TMetadata model_core.ReferenceMetadata] struct {
-	Encoder  model_encoding.DeterministicBinaryEncoder
 	Readers  ActionReaders[TReference]
 	Creators ActionCreators[TMetadata]
 }
@@ -66,7 +67,6 @@ func (c *baseComputer[TReference, TMetadata]) ComputeActionEncodersObject(value 
 	}
 	encodedObjectParser := model_parser.NewEncodedObjectParser[TReference](actionEncoder)
 	return &ActionEncoders[TReference, TMetadata]{
-		Encoder: actionEncoder,
 		Readers: ActionReaders[TReference]{
 			CommandAction: model_parser.LookupParsedObjectReader(
 				c.parsedObjectPoolIngester,
@@ -106,8 +106,12 @@ func (c *baseComputer[TReference, TMetadata]) ComputeActionEncodersObject(value 
 			),
 		},
 		Creators: ActionCreators[TMetadata]{
-			CommandAction:  model_core.NewDeterministicMessageObjectCreator[TMetadata, model_command_pb.ActionView](c.referenceFormat, actionEncoder),
-			CommandCommand: model_core.NewDeterministicMessageObjectCreator[TMetadata, model_command_pb.CommandView](c.referenceFormat, actionEncoder),
+			CommandAction:                  model_core.NewDeterministicMessageObjectCreator[TMetadata, model_command_pb.ActionView](c.referenceFormat, actionEncoder),
+			CommandArgumentList:            model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_command_pb.Command_ArgumentNodeView]](c.referenceFormat, actionEncoder),
+			CommandCommand:                 model_core.NewDeterministicMessageObjectCreator[TMetadata, model_command_pb.CommandView](c.referenceFormat, actionEncoder),
+			CommandEnvironmentVariableList: model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_command_pb.EnvironmentVariableListView]](c.referenceFormat, actionEncoder),
+			CommandPathPattern:             model_core.NewDeterministicMessageObjectCreator[TMetadata, model_command_pb.PathPatternView](c.referenceFormat, actionEncoder),
+			CommandPathPatternChildList:    model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_command_pb.PathPattern_ChildNodeView]](c.referenceFormat, actionEncoder),
 
 			FetchAction: model_core.NewDeterministicMessageObjectCreator[TMetadata, model_fetch_pb.ActionView](c.referenceFormat, actionEncoder),
 		},

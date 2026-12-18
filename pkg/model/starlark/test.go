@@ -288,6 +288,7 @@ func NewStringListBuilder[TReference any, TMetadata model_core.ReferenceMetadata
 	return btree.NewBuilder(
 		options.Context,
 		options.btreeOptions(),
+		options.ObjectCreators.StringList,
 		btree.Summarizer[wellknown.StringValueView, wellknown.EmptyView, struct{}](btree.NoSummarizer[wellknown.StringValueView]{}),
 	)
 }

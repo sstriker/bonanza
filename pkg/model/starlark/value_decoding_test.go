@@ -54,7 +54,7 @@ func TestDecodeValue(t *testing.T) {
 	store := &inMemoryObjectStore{objects: map[object.LocalReference]*object.Contents{}}
 	encodingOptions := &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.NoopReferenceMetadata]{
 		Context:                  ctx,
-		ObjectEncoder:            encoder,
+		ObjectCreators:           model_starlark.NewValueCreators[model_core.NoopReferenceMetadata](util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)), encoder),
 		ObjectCapturer:           store,
 		ObjectChunkingParameters: util.Must(chunking.NewParameters(1024, 8*1024, util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)))),
 	}

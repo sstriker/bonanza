@@ -5,7 +5,6 @@ import (
 
 	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
-	model_encoding "bonanza.build/pkg/model/encoding"
 	"bonanza.build/pkg/model/evaluation"
 	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_parser "bonanza.build/pkg/model/parser"
@@ -30,19 +29,18 @@ func (baseComputer[TReference, TMetadata]) ComputeStarlarkValueEncodersValue(ctx
 	return model_core.NewPatchedMessage(value, patcher), nil
 }
 
-// StarlarkValueEncoders contains the encoder that needs to be used to
-// create objects containing Starlark values, and readers that can be
-// used to follow references to such objects.
-type StarlarkValueEncoders[TReference any] struct {
-	Encoder model_encoding.DeterministicBinaryEncoder
-	Readers model_starlark.ValueReaders[TReference]
+// StarlarkValueEncoders contains readers and creators that can be used
+// to access and create objects containing Starlark values.
+type StarlarkValueEncoders[TReference any, TMetadata model_core.ReferenceMetadata] struct {
+	Readers  model_starlark.ValueReaders[TReference]
+	Creators *model_starlark.ValueCreators[TMetadata]
 
 	bzlFileBuiltins map[string]eval.Value
 }
 
 // newValueDecodingOptions creates ValueDecodingOptions that can be used
 // to decode Starlark values.
-func (sve *StarlarkValueEncoders[TReference]) newValueDecodingOptions(labelCreator func(label.ResolvedLabel) (eval.Value, error)) *model_starlark.ValueDecodingOptions[TReference] {
+func (sve *StarlarkValueEncoders[TReference, TMetadata]) newValueDecodingOptions(labelCreator func(label.ResolvedLabel) (eval.Value, error)) *model_starlark.ValueDecodingOptions[TReference] {
 	return &model_starlark.ValueDecodingOptions[TReference]{
 		Readers:         &sve.Readers,
 		LabelCreator:    labelCreator,
@@ -50,7 +48,7 @@ func (sve *StarlarkValueEncoders[TReference]) newValueDecodingOptions(labelCreat
 	}
 }
 
-func (c *baseComputer[TReference, TMetadata]) ComputeStarlarkValueEncodersObject(value model_core.Message[model_analysis_pb.StarlarkValueEncoders_ValueView, TReference]) (*StarlarkValueEncoders[TReference], error) {
+func (c *baseComputer[TReference, TMetadata]) ComputeStarlarkValueEncodersObject(value model_core.Message[model_analysis_pb.StarlarkValueEncoders_ValueView, TReference]) (*StarlarkValueEncoders[TReference, TMetadata], error) {
 	fileReader, err := model_filesystem.NewFileReaderFromView(
 		value.Message.GetFileAccessParameters(),
 		c.referenceFormat,
@@ -84,8 +82,8 @@ func (c *baseComputer[TReference, TMetadata]) ComputeStarlarkValueEncodersObject
 			model_parser.NewProtoObjectParser[TReference, list_pb.ListView[model_starlark_pb.ValueListView]](),
 		),
 	)
-	return &StarlarkValueEncoders[TReference]{
-		Encoder: encoder,
+	return &StarlarkValueEncoders[TReference, TMetadata]{
+		Creators: model_starlark.NewValueCreators[TMetadata](c.referenceFormat, encoder),
 		Readers: model_starlark.ValueReaders[TReference]{
 			CompiledProgram: model_parser.LookupParsedObjectReader(
 				c.parsedObjectPoolIngester,
@@ -123,17 +121,17 @@ func (c *baseComputer[TReference, TMetadata]) ComputeStarlarkValueEncodersObject
 	}, nil
 }
 
-// getStarlarkValueEncoders returns the encoders and readers that need
-// to be used to access objects containing Starlark values. If they are
-// not available yet, ok is set to false.
-func getStarlarkValueEncoders[TReference object.BasicReference](e StarlarkValueEncodersObjectGetter[TReference]) (*StarlarkValueEncoders[TReference], bool) {
+// getStarlarkValueEncoders returns the readers and creators that need
+// to be used to access and create objects containing Starlark values.
+// If they are not available yet, ok is set to false.
+func getStarlarkValueEncoders[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](e StarlarkValueEncodersObjectGetter[TReference, TMetadata]) (*StarlarkValueEncoders[TReference, TMetadata], bool) {
 	return e.GetStarlarkValueEncodersObject(&model_analysis_pb.StarlarkValueEncoders_KeyBuilder{})
 }
 
 // getStarlarkValueReaders returns readers that can be used to follow
 // references to objects containing Starlark values. If they are not
 // available yet, ok is set to false.
-func getStarlarkValueReaders[TReference object.BasicReference](e StarlarkValueEncodersObjectGetter[TReference]) (*model_starlark.ValueReaders[TReference], bool) {
+func getStarlarkValueReaders[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](e StarlarkValueEncodersObjectGetter[TReference, TMetadata]) (*model_starlark.ValueReaders[TReference], bool) {
 	encoders, ok := getStarlarkValueEncoders(e)
 	if !ok {
 		return nil, false

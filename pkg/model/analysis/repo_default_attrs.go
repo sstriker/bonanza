@@ -64,7 +64,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoDefaultAttrsValue(ctx c
 			thread,
 			string(repoFileData),
 			repoFileLabel,
-			starlarkValueEncoders.Encoder,
+			starlarkValueEncoders.Creators,
 			c.chunkingParameters,
 			e,
 		)

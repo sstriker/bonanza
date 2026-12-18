@@ -144,7 +144,7 @@ func getConfiguredRuleUsageExplicitPublicAttrIndices(
 type ruleUsageTransitionAttr[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	ruleDefinition        model_core.Message[model_starlark_pb.Rule_DefinitionView, TReference]
 	explicitAttrs         map[string]struct{}
-	starlarkValueEncoders *StarlarkValueEncoders[TReference]
+	starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata]
 	decodedAttrs          map[string]eval.Value
 }
 
@@ -228,7 +228,7 @@ func (ruleUsageTransitionAttr[TReference, TMetadata]) AttrNames(*eval.Thread) ([
 func newRuleUsageTransitionAttr[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
 	ruleDefinition model_core.Message[model_starlark_pb.Rule_DefinitionView, TReference],
 	explicitPublicAttrIndices []uint32,
-	starlarkValueEncoders *StarlarkValueEncoders[TReference],
+	starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata],
 ) (*ruleUsageTransitionAttr[TReference, TMetadata], error) {
 	explicitAttrs := make(map[string]struct{}, len(explicitPublicAttrIndices))
 	publicAttrIndex := uint32(0)

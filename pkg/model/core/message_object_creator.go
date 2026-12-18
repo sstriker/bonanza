@@ -14,6 +14,12 @@ import (
 // counterpart of MessageObjectReader: a creator is constructed once for
 // a given message type and encoder, after which it can be used to
 // create any number of objects.
+//
+// TMetadata only determines the signatures of the creator's methods.
+// Creators can thus be converted to creators for other types of
+// metadata (e.g., DeterministicMessageObjectCreator[TOther, TView](c)),
+// which allows them to be stored in places that are not specific to a
+// type of metadata.
 type DeterministicMessageObjectCreator[TMetadata ReferenceMetadata, TView any] struct {
 	referenceFormat object.ReferenceFormat
 	encoder         model_encoding.DeterministicBinaryEncoder
@@ -33,6 +39,18 @@ func NewDeterministicMessageObjectCreator[
 		referenceFormat: referenceFormat,
 		encoder:         encoder,
 	}
+}
+
+// GetReferenceSizeBytes returns the size of references to the objects
+// created by the creator.
+func (c DeterministicMessageObjectCreator[TMetadata, TView]) GetReferenceSizeBytes() int {
+	return c.referenceFormat.GetReferenceSizeBytes()
+}
+
+// GetDecodingParametersSizeBytes returns the size of the decoding
+// parameters of the objects created by the creator.
+func (c DeterministicMessageObjectCreator[TMetadata, TView]) GetDecodingParametersSizeBytes() int {
+	return c.encoder.GetDecodingParametersSizeBytes()
 }
 
 // CreateObject marshals and encodes a message, returning the resulting

@@ -19,7 +19,6 @@ import (
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
 	"bonanza.build/pkg/model/core/spill"
-	model_encoding "bonanza.build/pkg/model/encoding"
 	"bonanza.build/pkg/model/evaluation"
 	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_starlark "bonanza.build/pkg/model/starlark"
@@ -52,7 +51,7 @@ type ruleTargetAnalysis[TReference object.BasicReference, TMetadata model_core.R
 	context                context.Context
 	environment            ConfiguredTargetEnvironment[TReference, TMetadata]
 	thread                 *eval.Thread
-	starlarkValueEncoders  *StarlarkValueEncoders[TReference]
+	starlarkValueEncoders  *StarlarkValueEncoders[TReference, TMetadata]
 	analysisEncoders       *Encoders[TReference, TMetadata]
 	targetLabel            label.CanonicalLabel
 	ruleIdentifier         label.CanonicalStarlarkIdentifier
@@ -841,7 +840,7 @@ func (c *baseComputer[TReference, TMetadata]) configureRuleTargetAttrs(
 	ctx context.Context,
 	e ConfiguredTargetEnvironment[TReference, TMetadata],
 	thread *eval.Thread,
-	starlarkValueEncoders *StarlarkValueEncoders[TReference],
+	starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata],
 	analysisEncoders *Encoders[TReference, TMetadata],
 	targetLabel label.CanonicalLabel,
 	ruleIdentifier label.CanonicalStarlarkIdentifier,
@@ -988,7 +987,7 @@ func (c *baseComputer[TReference, TMetadata]) computeRuleTargetValue(
 	targetLabel label.CanonicalLabel,
 	ruleTarget model_core.Message[model_starlark_pb.RuleTargetView, TReference],
 	analysisEncoders *Encoders[TReference, TMetadata],
-	starlarkValueEncoders *StarlarkValueEncoders[TReference],
+	starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata],
 	valueEncodingOptionsFactory *valueEncodingOptionsFactory[TReference, TMetadata],
 	emptyDefaultInfo model_core.Message[model_starlark_pb.StructView, TReference],
 ) (PatchedConfiguredTargetValue[TMetadata], error) {
@@ -1077,7 +1076,7 @@ func (c *baseComputer[TReference, TMetadata]) computeRuleTargetValue(
 			execGroups:                  execGroups,
 			executableFileToFilesToRun:  a.files.executableFileToFilesToRun,
 			outputRegistrar:             outputRegistrar,
-			actionEncoder:               actionEncoders.Encoder,
+			actionCreators:              &actionEncoders.Creators,
 			directoryCreationParameters: directoryCreationParameters,
 			fileCreationParameters:      fileCreationParameters,
 		},
@@ -1167,10 +1166,11 @@ func (c *baseComputer[TReference, TMetadata]) encodeTargetOutputsAndActions(
 	value model_core.PatchedMessage[*model_analysis_pb.ConfiguredTarget_ValueBuilder, TMetadata],
 ) error {
 	// Construct list of outputs of the target.
-	btreeOptions := c.btreeOptions(e, analysisEncoders)
+	btreeOptions := c.btreeOptions(e)
 	outputsTreeBuilder := btree.NewBuilder(
 		ctx,
 		btreeOptions,
+		analysisEncoders.Creators.ConfiguredTargetOutput,
 		btree.Summarizer[model_analysis_pb.ConfiguredTarget_Value_OutputView, model_analysis_pb.ConfiguredTargetOutputListSummaryView, string](configuredTargetOutputListSummarizer),
 	)
 	defer outputsTreeBuilder.Discard()
@@ -1206,6 +1206,7 @@ func (c *baseComputer[TReference, TMetadata]) encodeTargetOutputsAndActions(
 	actionsTreeBuilder := btree.NewBuilder(
 		ctx,
 		btreeOptions,
+		analysisEncoders.Creators.ConfiguredTargetAction,
 		btree.Summarizer[model_analysis_pb.ConfiguredTarget_Value_ActionView, model_analysis_pb.ConfiguredTargetActionListSummaryView, []byte](configuredTargetActionListSummarizer),
 	)
 	defer actionsTreeBuilder.Discard()
@@ -1372,7 +1373,7 @@ func getAttrValueParts[TReference object.BasicReference, TMetadata model_core.Re
 //     are provided as plain labels.
 func getConfigurationFreeAttrValues[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
 	thread *eval.Thread,
-	starlarkValueEncoders *StarlarkValueEncoders[TReference],
+	starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata],
 	targetLabel label.CanonicalLabel,
 	ruleTarget model_core.Message[model_starlark_pb.RuleTargetView, TReference],
 	ruleDefinition model_core.Message[model_starlark_pb.Rule_DefinitionView, TReference],
@@ -1621,7 +1622,7 @@ type targetContext[TReference object.BasicReference, TMetadata model_core.Refere
 	context                     context.Context
 	environment                 ConfiguredTargetEnvironment[TReference, TMetadata]
 	valueEncodingOptionsFactory *valueEncodingOptionsFactory[TReference, TMetadata]
-	starlarkValueEncoders       *StarlarkValueEncoders[TReference]
+	starlarkValueEncoders       *StarlarkValueEncoders[TReference, TMetadata]
 	analysisEncoders            *Encoders[TReference, TMetadata]
 	targetLabel                 label.CanonicalLabel
 	configurationReference      model_core.Message[model_core_pb.DecodableReferenceView, TReference]
@@ -1629,7 +1630,7 @@ type targetContext[TReference object.BasicReference, TMetadata model_core.Refere
 	execGroups                  []targetContextExecGroupState
 	executableFileToFilesToRun  map[*model_starlark.File[TReference, TMetadata]]model_core.Message[model_starlark_pb.StructView, TReference]
 	outputRegistrar             *targetOutputRegistrar[TReference, TMetadata]
-	actionEncoder               model_encoding.DeterministicBinaryEncoder
+	actionCreators              *ActionCreators[TMetadata]
 	directoryCreationParameters *model_filesystem.DirectoryCreationParameters
 	fileCreationParameters      *model_filesystem.FileCreationParameters
 	actions                     model_core.PatchedMessageList[*model_analysis_pb.ConfiguredTarget_Value_ActionBuilder, TMetadata]
@@ -1889,7 +1890,7 @@ func (targetContextActions[TReference, TMetadata]) AttrNames(*eval.Thread) ([]st
 
 func (rca *targetContextActions[TReference, TMetadata]) doArgs(thread *eval.Thread, b *eval.Builtin, arguments eval.Args) (eval.Value, error) {
 	return &args[TReference, TMetadata]{
-		encoder:         rca.targetContext.analysisEncoders.Encoder,
+		addsCreator:     rca.targetContext.analysisEncoders.Creators.ArgsAdd,
 		paramFileFormat: model_analysis_pb.Args_UseParamFile_SHELL,
 	}, nil
 }
@@ -2076,10 +2077,9 @@ func (rc *targetContext[TReference, TMetadata]) newFilesToRunProviderFromStruct(
 		rc.context,
 		spill.Options[TMetadata]{
 			Capturer:         valueEncodingOptions.ObjectCapturer,
-			Encoder:          rc.analysisEncoders.Encoder,
-			ReferenceFormat:  valueEncodingOptions.ObjectChunkingParameters.GetReferenceFormat(),
 			MinimumSizeBytes: rc.computer.chunkingParameters.GetMinimumSizeBytes(),
 		},
+		rc.analysisEncoders.Creators.FilesToRunProvider,
 		model_core.NewPatchedMessage(
 			(&model_analysis_pb.FilesToRunProviderBuilder{}).SetExecutable(executable.Message),
 			executable.Patcher,
@@ -2166,13 +2166,13 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 	var inputsDirect []eval.Value
 	btreeOptions := btree.Options[TMetadata]{
 		Capturer:           valueEncodingOptions.ObjectCapturer,
-		Encoder:            rc.analysisEncoders.Encoder,
 		ChunkingParameters: valueEncodingOptions.ObjectChunkingParameters,
 	}
 	toolsSummarizer := btree.NoSummarizer[model_analysis_pb.FilesToRunProviderView]{}
 	toolsBuilder := btree.NewBuilder(
 		rc.context,
 		btreeOptions,
+		rc.analysisEncoders.Creators.FilesToRunProviderList,
 		btree.Summarizer[model_analysis_pb.FilesToRunProviderView, wellknown.EmptyView, struct{}](toolsSummarizer),
 	)
 	defer toolsBuilder.Discard()
@@ -2245,6 +2245,7 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 	argsListBuilder := btree.NewBuilder(
 		rc.context,
 		btreeOptions,
+		rc.analysisEncoders.Creators.Args,
 		btree.Summarizer[model_analysis_pb.ArgsView, wellknown.EmptyView, struct{}](argsSummarizer),
 	)
 	defer argsListBuilder.Discard()
@@ -2303,7 +2304,7 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 	envList, err := convertDictToEnvironmentVariableList(
 		rc.context,
 		env,
-		rc.actionEncoder,
+		rc.actionCreators,
 		valueEncodingOptions.ObjectChunkingParameters.GetReferenceFormat(),
 		rc.environment,
 	)
@@ -2338,7 +2339,9 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 	}
 	outputPathPattern, err := outputPathPatternSet.Build(
 		rc.context,
-		newActionBTreeOptions(rc.actionEncoder, valueEncodingOptions.ObjectChunkingParameters.GetReferenceFormat(), rc.environment),
+		newActionBTreeOptions(valueEncodingOptions.ObjectChunkingParameters.GetReferenceFormat(), rc.environment),
+		rc.actionCreators.CommandPathPattern,
+		rc.actionCreators.CommandPathPatternChildList,
 	)
 	if err != nil {
 		return nil, err
@@ -2440,10 +2443,9 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 		rc.context,
 		spill.Options[TMetadata]{
 			Capturer:         valueEncodingOptions.ObjectCapturer,
-			Encoder:          rc.analysisEncoders.Encoder,
-			ReferenceFormat:  valueEncodingOptions.ObjectChunkingParameters.GetReferenceFormat(),
 			MinimumSizeBytes: rc.computer.chunkingParameters.GetMinimumSizeBytes(),
 		},
+		rc.analysisEncoders.Creators.TargetActionDefinition,
 		model_core.NewSimplePatchedMessage[TMetadata](
 			(&model_analysis_pb.TargetActionDefinitionBuilder{}).
 				SetPlatformPkixPublicKey(rc.execGroups[execGroupIndex].platformPkixPublicKey).
@@ -2862,7 +2864,7 @@ type argsUseParamFile struct {
 // args records the state of an Args object created through
 // ctx.actions.args().
 type args[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
-	encoder         model_encoding.DeterministicBinaryEncoder
+	addsCreator     model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.Args_AddNodeView]]
 	adds            []argsAdd[TReference, TMetadata]
 	paramFileFormat model_analysis_pb.Args_UseParamFile_Format
 	useParamFile    *argsUseParamFile
@@ -2926,9 +2928,9 @@ func (a *args[TReference, TMetadata]) Encode(thread *eval.Thread, path []eval.Va
 		options.Context,
 		btree.Options[TMetadata]{
 			Capturer:           options.ObjectCapturer,
-			Encoder:            a.encoder,
 			ChunkingParameters: options.ObjectChunkingParameters,
 		},
+		a.addsCreator,
 		btree.Summarizer[model_analysis_pb.Args_AddView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_analysis_pb.Args_AddView]{}),
 	)
 	defer addsListBuilder.Discard()

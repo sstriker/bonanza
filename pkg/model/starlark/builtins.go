@@ -2309,7 +2309,7 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 					b,
 					args,
 					targetRegistrar.defaultInheritableAttrs,
-					targetRegistrar.encoder,
+					targetRegistrar.creators,
 					targetRegistrar.chunkingParameters,
 					targetRegistrar.objectManager,
 				)

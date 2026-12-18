@@ -6,6 +6,7 @@ import (
 
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
+	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_graphanalysis_pb "bonanza.build/pkg/proto/model/evaluation/graphanalysis"
 )
 
@@ -40,9 +41,9 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRecordingFromEvaluationsVal
 		outcomes,
 		btree.Options[TMetadata]{
 			Capturer:           e,
-			Encoder:            encoder,
 			ChunkingParameters: c.chunkingParameters,
 		},
+		model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_graphanalysis_pb.RecordedKeysView]](c.referenceFormat, encoder),
 	)
 	if err != nil {
 		return PatchedRecordingFromEvaluationsValue[TMetadata]{}, fmt.Errorf("failed to create recording: %w", err)

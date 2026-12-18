@@ -24,7 +24,7 @@ func (c *baseComputer[TReference, TMetadata]) getTopLevelAspects(
 	e BuildResultEnvironment[TReference, TMetadata],
 	thread *eval.Thread,
 	analysisEncoders *Encoders[TReference, TMetadata],
-	starlarkValueEncoders *StarlarkValueEncoders[TReference],
+	starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata],
 	rootRepo label.CanonicalRepo,
 	key model_analysis_pb.BuildResult_KeyView,
 ) (model_core.PatchedMessage[protorecord.Built[protorecord.RepeatedMessage[model_starlark_pb.AppliedAspectView]], TMetadata], error) {

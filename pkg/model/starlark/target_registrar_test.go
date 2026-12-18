@@ -221,7 +221,7 @@ func TestTargetRegistrarLeaks(t *testing.T) {
 	declareAndExtract := func(t *testing.T, callPackage bool, encoder model_encoding.DeterministicBinaryEncoder, objectManager model_core.ObjectManager[object.LocalReference, metadata]) error {
 		targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, metadata](
 			ctx,
-			encoder,
+			model_starlark.NewValueCreators[metadata](chunkingParameters.GetReferenceFormat(), encoder),
 			chunkingParameters,
 			objectManager,
 			valueReaders,
@@ -231,7 +231,7 @@ func TestTargetRegistrarLeaks(t *testing.T) {
 
 		valueEncodingOptions := &model_starlark.ValueEncodingOptions[object.LocalReference, metadata]{
 			Context:                  ctx,
-			ObjectEncoder:            encoder,
+			ObjectCreators:           model_starlark.NewValueCreators[metadata](chunkingParameters.GetReferenceFormat(), encoder),
 			ObjectCapturer:           objectManager,
 			ObjectChunkingParameters: chunkingParameters,
 		}

@@ -27,8 +27,12 @@ func TestEncodeTargetOutputsAndActions(t *testing.T) {
 		referenceFormat:    object.SHA256V1ReferenceFormat,
 		chunkingParameters: util.Must(chunking.NewParameters(1024, 8*1024, object.SHA256V1ReferenceFormat)),
 	}
+	encoder := model_encoding.NewChainedDeterministicBinaryEncoder(nil)
 	analysisEncoders := &Encoders[object.LocalReference, model_core.CreatedObjectTree]{
-		Encoder: model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		Creators: Creators[model_core.CreatedObjectTree]{
+			ConfiguredTargetAction: model_core.NewDeterministicMessageObjectCreator[model_core.CreatedObjectTree, list_pb.ListView[model_analysis_pb.ConfiguredTarget_Value_ActionNodeView]](object.SHA256V1ReferenceFormat, encoder),
+			ConfiguredTargetOutput: model_core.NewDeterministicMessageObjectCreator[model_core.CreatedObjectTree, list_pb.ListView[model_analysis_pb.ConfiguredTarget_Value_OutputNodeView]](object.SHA256V1ReferenceFormat, encoder),
+		},
 	}
 	capturer := model_core.CreatedObjectCapturerFunc[model_core.CreatedObjectTree](
 		func(ctx context.Context, createdObject model_core.CreatedObject[model_core.CreatedObjectTree]) (model_core.CreatedObjectTree, error) {

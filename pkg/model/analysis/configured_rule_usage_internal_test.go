@@ -116,7 +116,7 @@ func newTestRuleDefinition() model_core.Message[model_starlark_pb.Rule_Definitio
 
 func TestNewRuleUsageTransitionAttr(t *testing.T) {
 	ruleDefinition := newTestRuleDefinition()
-	starlarkValueEncoders := &StarlarkValueEncoders[model_core.CreatedObjectTree]{}
+	starlarkValueEncoders := &StarlarkValueEncoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{}
 
 	t.Run("Valid", func(t *testing.T) {
 		// Indices only count public attrs, so index 1 refers to
@@ -155,7 +155,7 @@ func TestRuleUsageTransitionAttr(t *testing.T) {
 		a, err := newRuleUsageTransitionAttr[model_core.CreatedObjectTree, model_core.CreatedObjectTree](
 			newTestRuleDefinition(),
 			/* explicitPublicAttrIndices = */ []uint32{1},
-			&StarlarkValueEncoders[model_core.CreatedObjectTree]{},
+			&StarlarkValueEncoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{},
 		)
 		require.NoError(t, err)
 		return a
@@ -211,7 +211,7 @@ func TestRuleUsageTransitionAttr(t *testing.T) {
 		a, err := newRuleUsageTransitionAttr[model_core.CreatedObjectTree, model_core.CreatedObjectTree](
 			newTestRuleDefinition(),
 			/* explicitPublicAttrIndices = */ nil,
-			&StarlarkValueEncoders[model_core.CreatedObjectTree]{},
+			&StarlarkValueEncoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{},
 		)
 		require.NoError(t, err)
 		_, err = a.Attr(thread, "c_mandatory")
@@ -447,7 +447,7 @@ func TestConfiguredRuleUsageResolvesDefaultValue(t *testing.T) {
 		a, err := newRuleUsageTransitionAttr[model_core.CreatedObjectTree, model_core.CreatedObjectTree](
 			ruleDefinition,
 			indices,
-			&StarlarkValueEncoders[model_core.CreatedObjectTree]{},
+			&StarlarkValueEncoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{},
 		)
 		require.NoError(t, err)
 

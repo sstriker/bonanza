@@ -257,7 +257,7 @@ func TestExistingRules(t *testing.T) {
 			/* currentIdentifier = */ nil,
 			&model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
 				Context:                  t.Context(),
-				ObjectEncoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+				ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)), model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 				ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)))),
 			},
 		))

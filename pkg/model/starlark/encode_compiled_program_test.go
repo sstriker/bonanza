@@ -99,7 +99,7 @@ my_transition = transition(implementation = _transition_impl, inputs = [], outpu
 	encodedProgram, err := compiledProgramView(model_starlark.EncodeCompiledProgram(thread, program, globals, &model_starlark.ValueEncodingOptions[object.LocalReference, metadata]{
 		CurrentFilename:          &filename,
 		Context:                  t.Context(),
-		ObjectEncoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		ObjectCreators:           model_starlark.NewValueCreators[metadata](object.SHA256V1ReferenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 		ObjectCapturer:           objectManager,
 		ObjectChunkingParameters: util.Must(chunking.NewParameters(1024, 8*1024, object.SHA256V1ReferenceFormat)),
 	}))

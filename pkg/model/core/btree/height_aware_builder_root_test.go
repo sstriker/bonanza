@@ -60,9 +60,9 @@ func TestHeightAwareBuilderRootSize(t *testing.T) {
 						return model_core.CreatedObjectTree(createdObject), nil
 					},
 				),
-				Encoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
 				ChunkingParameters: parameters,
 			},
+			model_core.NewDeterministicMessageObjectCreator[model_core.CreatedObjectTree, list_pb.ListView[model_filesystem_pb.FileContentsView]](object.SHA256V1ReferenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 			btree.Summarizer[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView, uint64](sizeSummarizer{}),
 		)
 	}
