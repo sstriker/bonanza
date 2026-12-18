@@ -7,10 +7,16 @@ import (
 	"testing"
 	"time"
 
+	model_core "bonanza.build/pkg/model/core"
 	model_evaluation "bonanza.build/pkg/model/evaluation"
+	"bonanza.build/pkg/storage/object"
 
+	"github.com/buildbarn/bb-storage/pkg/testutil"
 	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // newImpureTestHarness creates a harness for testing builds that
@@ -126,4 +132,159 @@ func TestRecursiveComputerImpureKeys(t *testing.T) {
 	require.Zero(t, evaluations[impureTestKeyJ])
 	require.Zero(t, evaluations[impureTestKeyRoot])
 	require.NotZero(t, evaluations[impureTestKeyL])
+}
+
+func TestRecursiveComputerSupersededRestarts(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Unix(1700000000, 0)
+
+	t.Run("RestartOnLoss", func(t *testing.T) {
+		// Build A evaluates K to 1, but its value of K arrives
+		// late. Build B evaluates K to 2 in the meantime. When
+		// it writes its value of K, storage reports that it
+		// kept the older value written by build A. Build B is
+		// restarted, and completes using K = 1. Only K needed to
+		// be evaluated during the first attempt.
+		storage := newCacheTestStorage()
+		hA := newImpureTestHarness(storage, t0)
+		hA.holdResultTags = true
+		value, _ := hA.build(ctx, t, newImpureTestFunctions(1), impureTestOverrides, impureTestKeyRoot)
+		require.Equal(t, impureTestRootValue(1), value)
+
+		hB := newImpureTestHarness(storage, t0.Add(time.Minute))
+		hB.concurrentUploaders = 0
+		hB.inspect = func(*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+			hA.releaseResultTags()
+		}
+		lostBefore := model_evaluation.ImpureResultVerificationsForTesting("lost")
+		value, evaluations := hB.build(ctx, t, newImpureTestFunctions(2), impureTestOverrides, impureTestKeyRoot)
+		require.Equal(t, impureTestRootValue(1), value)
+		require.Equal(t, uint32(1), hB.restarts)
+		require.Equal(t, 1, evaluations[impureTestKeyK])
+		// Before restarting, the values of K that build B wrote
+		// were verified and found to be superseded.
+		require.Greater(t, model_evaluation.ImpureResultVerificationsForTesting("lost"), lostBefore)
+	})
+
+	t.Run("NoRestartForSameValue", func(t *testing.T) {
+		// If build B obtains the same value as build A, storage
+		// keeps a value having the same reference. Build B is
+		// not superseded.
+		storage := newCacheTestStorage()
+		hA := newImpureTestHarness(storage, t0)
+		hA.holdResultTags = true
+		hA.build(ctx, t, newImpureTestFunctions(1), impureTestOverrides, impureTestKeyRoot)
+
+		hB := newImpureTestHarness(storage, t0.Add(time.Minute))
+		hB.concurrentUploaders = 0
+		hB.inspect = func(*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+			hA.releaseResultTags()
+		}
+		value, evaluations := hB.build(ctx, t, newImpureTestFunctions(1), impureTestOverrides, impureTestKeyRoot)
+		require.Equal(t, impureTestRootValue(1), value)
+		require.Zero(t, hB.restarts)
+		require.Equal(t, 1, evaluations[impureTestKeyK])
+	})
+
+	t.Run("RepeatedLosses", func(t *testing.T) {
+		// Build B is superseded by build A. After the value of
+		// build A is evicted, its restarted evaluation evaluates
+		// K once more, and is superseded by build C, whose value
+		// is even older. After restarting once more, it completes
+		// using K = 3. No value is older, so restarting ends.
+		storage := newCacheTestStorage()
+		hA := newImpureTestHarness(storage, t0)
+		hA.holdResultTags = true
+		hA.build(ctx, t, newImpureTestFunctions(1), impureTestOverrides, impureTestKeyRoot)
+		hC := newImpureTestHarness(storage, t0.Add(-time.Minute))
+		hC.holdResultTags = true
+		hC.build(ctx, t, newImpureTestFunctions(3), impureTestOverrides, impureTestKeyRoot)
+
+		hB := newImpureTestHarness(storage, t0.Add(time.Minute))
+		hB.concurrentUploaders = 0
+		hB.beforeAttempt = func(attempt int) {
+			if attempt == 2 {
+				storage.evictResultTags()
+			}
+		}
+		attempts := 0
+		hB.inspect = func(*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+			attempts++
+			switch attempts {
+			case 1:
+				hA.releaseResultTags()
+			case 2:
+				hC.releaseResultTags()
+			}
+		}
+		value, evaluations := hB.build(ctx, t, newImpureTestFunctions(2), impureTestOverrides, impureTestKeyRoot)
+		require.Equal(t, impureTestRootValue(3), value)
+		require.Equal(t, uint32(2), hB.restarts)
+		require.Equal(t, 3, attempts)
+		require.Equal(t, 2, evaluations[impureTestKeyK])
+	})
+
+	t.Run("DisplacedAfterCompletion", func(t *testing.T) {
+		// A value that is displaced after the evaluation wrote
+		// it, but before the evaluation completes, does not
+		// cause a restart, as no work remains to be saved. The
+		// evaluation used K = 2 throughout. The next build
+		// obtains K = 1.
+		storage := newCacheTestStorage()
+		hA := newImpureTestHarness(storage, t0)
+		hA.holdResultTags = true
+		hA.build(ctx, t, newImpureTestFunctions(1), impureTestOverrides, impureTestKeyRoot)
+
+		hB := newImpureTestHarness(storage, t0.Add(time.Minute))
+		hB.concurrentUploaders = 0
+		hB.afterUpload = func(*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+			hA.releaseResultTags()
+		}
+		value, _ := hB.build(ctx, t, newImpureTestFunctions(2), impureTestOverrides, impureTestKeyRoot)
+		require.Equal(t, impureTestRootValue(2), value)
+		require.Zero(t, hB.restarts)
+
+		h := newImpureTestHarness(storage, t0.Add(2*time.Minute))
+		value, evaluations := h.build(ctx, t, newImpureTestFunctions(3), impureTestOverrides, impureTestKeyRoot)
+		require.Equal(t, impureTestRootValue(1), value)
+		require.Zero(t, evaluations[impureTestKeyK])
+	})
+
+	t.Run("EntryOfAnotherKind", func(t *testing.T) {
+		// If storage keeps an entry of another kind that was
+		// written without an epoch, results can't replace it.
+		// As it doesn't provide another value of the key, the
+		// evaluation is not superseded.
+		storage := newCacheTestStorage()
+		hA := newImpureTestHarness(storage, t0)
+		hA.build(ctx, t, newImpureTestFunctions(1), impureTestOverrides, impureTestKeyRoot)
+		for keyHash := range storage.resultTimestamps {
+			require.NoError(t, storage.UpdateTag(ctx, keyHash, cacheTestKeyReference(0)))
+		}
+
+		hB := newImpureTestHarness(storage, t0.Add(time.Minute))
+		value, evaluations := hB.build(ctx, t, newImpureTestFunctions(2), impureTestOverrides, impureTestKeyRoot)
+		require.Equal(t, impureTestRootValue(2), value)
+		require.Zero(t, hB.restarts)
+		require.Equal(t, 1, evaluations[impureTestKeyK])
+	})
+
+	t.Run("MaximumRestartsExceeded", func(t *testing.T) {
+		// Restarting terminates, as evaluations are only
+		// superseded by older values. If storage nevertheless
+		// keeps reporting that values were superseded, the
+		// evaluation fails.
+		previous := model_evaluation.SetMaximumSupersededRestartsForTesting(3)
+		defer model_evaluation.SetMaximumSupersededRestartsForTesting(previous)
+
+		storage := newCacheTestStorage()
+		h := newImpureTestHarness(storage, t0)
+		h.reportResultTagsSuperseded = true
+		h.beforeAttempt = func(int) {
+			// Let every attempt evaluate and write K.
+			storage.evictResultTags()
+		}
+		_, _, err := h.tryBuild(ctx, newImpureTestFunctions(1), impureTestOverrides, impureTestKeyRoot)
+		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Evaluation was superseded by values written by other builds 4 times, which should not happen, as values only supersede ones that are newer"), err)
+	})
 }

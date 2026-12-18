@@ -155,6 +155,18 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// Keys for which overrides are present. These form the cut of
 	// deep entries for the empty stop set.
 	overriddenKeys map[*KeyState[TReference, TMetadata]]struct{}
+
+	// Closed when storage kept a value written by another build for
+	// a key of a function that is not pure, instead of the value
+	// written by this evaluation.
+	superseded     chan struct{}
+	supersededOnce sync.Once
+
+	// The references of the graphlets and values of keys of
+	// functions that are not pure that were obtained from the cache
+	// or written to it, indexed by tag key hash.
+	impureResultsLock sync.Mutex
+	impureResults     map[[sha256.Size]byte]TReference
 }
 
 // NewRecursiveComputer creates a new RecursiveComputer that is in the
@@ -215,6 +227,8 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 
 		keys:           map[object.LocalReference]*KeyState[TReference, TMetadata]{},
 		overriddenKeys: map[*KeyState[TReference, TMetadata]]struct{}{},
+		superseded:     make(chan struct{}),
+		impureResults:  map[[sha256.Size]byte]TReference{},
 	}
 	if frontier != nil {
 		registerDeepEntriesMetrics()
@@ -915,7 +929,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeHitLookupResult(ctx con
 		tagKeyHash.Value,
 		lookupResultReference,
 		func(kept TReference, keptIsResult bool) {
-			rc.receiveImpureResult(lookupResultReference, kept, keptIsResult)
+			rc.receiveImpureResult(tagKeyHash.Value, lookupResultReference, kept, keptIsResult)
 		},
 	)
 }
@@ -2218,6 +2232,9 @@ func (initialValueState[TReference, TMetadata]) evaluateInitialLookup(ctx contex
 		// It turns out the current key does not have any
 		// dependencies. This means that the initial lookup
 		// returned a value immediately.
+		if ks.impure {
+			rc.recordImpureResult(rootTagKeyHash.Value, rootLookupResultReference.Value)
+		}
 		return &noDependenciesUploadedValueState[TReference, TMetadata]{
 			hitValueLookupResultReference: rootLookupResultReference,
 		}, nil
@@ -2344,6 +2361,9 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			if err != nil {
 				return vs.fallBackToValueLookup(ctx, rc, ks)
 			}
+			if ks.impure {
+				rc.recordImpureResult(tagKeyHash.Value, lookupResultReference.Value)
+			}
 			variableDependencyValueState := rc.newVariableDependencyValueState(ks.keyReference, value)
 			rc.lock.RLock()
 			settledVariableDependencies := computeSettledDependencies(variableDependencyValueState.dependenciesHashRecordReference, dependencies, rc.maximumHoistedDependenciesCount)
@@ -2361,6 +2381,10 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			value, err := model_core.FlattenOpaque(model_core.Nested(lookupResult, lookupResult.Message.GetHitValue()))
 			if err != nil {
 				return vs.fallBackToValueLookup(ctx, rc, ks)
+			}
+
+			if ks.impure {
+				rc.recordImpureResult(tagKeyHash.Value, lookupResultReference.Value)
 			}
 
 			// We only obtained the value of the key, not its

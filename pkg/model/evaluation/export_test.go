@@ -1,6 +1,7 @@
 package evaluation
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 
@@ -11,6 +12,39 @@ import (
 
 	dto "github.com/prometheus/client_model/go"
 )
+
+// EvaluateRestartingIfSupersededForTesting exposes
+// evaluateRestartingIfSuperseded() to tests.
+func EvaluateRestartingIfSupersededForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	newRecursiveComputer func() (*RecursiveComputer[TReference, TMetadata], error),
+	run func(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata]) error,
+	flushTags func(ctx context.Context) error,
+) (*RecursiveComputer[TReference, TMetadata], uint32, error) {
+	return evaluateRestartingIfSuperseded(ctx, newRecursiveComputer, run, flushTags)
+}
+
+// SupersededForTesting returns a channel that is closed when an
+// evaluation is superseded, and the error that functions performing an
+// evaluation return when they stop because of that.
+func SupersededForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](rc *RecursiveComputer[TReference, TMetadata]) (<-chan struct{}, error) {
+	return rc.superseded, errSuperseded
+}
+
+// ImpureResultVerificationsForTesting returns the number of values of
+// keys of functions that are not pure that were verified before
+// restarting superseded evaluations, having a given outcome.
+func ImpureResultVerificationsForTesting(outcome string) float64 {
+	return sumCounterVecForTesting(impureResultVerificationsTotal, "outcome", outcome)
+}
+
+// SetMaximumSupersededRestartsForTesting sets the number of times an
+// evaluation may be restarted. The previous value is returned.
+func SetMaximumSupersededRestartsForTesting(restarts uint32) uint32 {
+	previous := maximumSupersededRestarts
+	maximumSupersededRestarts = restarts
+	return previous
+}
 
 // SetCoverDeepEntriesForTesting controls whether deep entries refer to
 // the deep entries of keys below them. Tests disable it to show what
