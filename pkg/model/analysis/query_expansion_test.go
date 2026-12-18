@@ -2582,13 +2582,54 @@ func TestQueryExpansion(t *testing.T) {
 		require.EqualError(t, err, "argument set of some() is empty")
 	})
 
-	t.Run("Unsupported", func(t *testing.T) {
+	t.Run("LoadFilesAndBuildFiles", func(t *testing.T) {
+		// Package //p is declared by BUILD.bazel, and package
+		// //q by BUILD. The BUILD files load .bzl files in
+		// packages //p and @@rules+//r, which loads another
+		// from a directory that is not a package.
 		e := NewMockQueryExpansionEnvironmentForTesting(ctrl)
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
 		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
 		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
-		_, err := computeQueryExpansion(e, "buildfiles(@@main+//:a)")
-		require.EqualError(t, err, "buildfiles() is not supported yet")
+		expectQueryExpansion(e, "set(@@main+//p:a @@main+//p:b @@main+//q:c)", newQueryExpansionValue("@@main+//p:a", "@@main+//p:b", "@@main+//q:c")).AnyTimes()
+		expectFile := func(l string, exists bool, transitiveLoads ...string) {
+			e.EXPECT().GetFileTransitiveLoadsValue(
+				eqKey((&model_analysis_pb.FileTransitiveLoads_KeyBuilder{}).SetLabel(l)),
+			).Return(testMessageBuilderView[model_analysis_pb.FileTransitiveLoads_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](
+				(&model_analysis_pb.FileTransitiveLoads_ValueBuilder{}).
+					SetExists(exists).
+					SetTransitiveLoads(protorecord.BuildRepeatedString(transitiveLoads...)),
+			))).AnyTimes()
+		}
+		expectFile("@@main+//p:BUILD.bazel", true, "@@main+//p:defs.bzl", "@@rules+//r:defs.bzl", "@@rules+//r/private:impl.bzl")
+		expectFile("@@main+//q:BUILD.bazel", false)
+		expectFile("@@main+//q:BUILD", true, "@@rules+//r:defs.bzl", "@@rules+//r/private:impl.bzl")
+		expectFile("@@rules+//r:BUILD.bazel", true, "@@other+//:unrelated.bzl")
+		expectFile("@@rules+//r/private:BUILD.bazel", false)
+		expectFile("@@rules+//r/private:BUILD", false)
+
+		labels, err := computeQueryExpansion(e, "loadfiles(set(@@main+//p:a @@main+//p:b @@main+//q:c))")
+		require.NoError(t, err)
+		require.Equal(t, []string{
+			"@@main+//p:defs.bzl",
+			"@@rules+//r:defs.bzl",
+			"@@rules+//r/private:impl.bzl",
+		}, labels)
+
+		// buildfiles() also yields the BUILD files of the
+		// packages containing the .bzl files, but not the files
+		// these BUILD files load. Directories containing .bzl
+		// files that are not packages are skipped.
+		labels, err = computeQueryExpansion(e, "buildfiles(set(@@main+//p:a @@main+//p:b @@main+//q:c))")
+		require.NoError(t, err)
+		require.Equal(t, []string{
+			"@@main+//p:BUILD.bazel",
+			"@@main+//p:defs.bzl",
+			"@@main+//q:BUILD",
+			"@@rules+//r:BUILD.bazel",
+			"@@rules+//r:defs.bzl",
+			"@@rules+//r/private:impl.bzl",
+		}, labels)
 	})
 }
 
