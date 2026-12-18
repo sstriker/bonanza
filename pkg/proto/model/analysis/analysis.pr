@@ -2503,6 +2503,13 @@ message RawActionResult {
   }
 
   message Value {
+    // Reference to a copy of the Result returned by the worker that
+    // only contains the fields describing the outcome of the action:
+    // status, exit_code and outputs_reference. Fields that differ
+    // between runs of the same action, such as worker_id,
+    // auxiliary_metadata and log_timings, are omitted, so that an
+    // action that is run again with identical outputs yields an
+    // identical value.
     bonanza.model.core.DecodableReference result_reference = 2
         [(bonanza.model.core.object_type) = .bonanza.model.command.Result];
   }
