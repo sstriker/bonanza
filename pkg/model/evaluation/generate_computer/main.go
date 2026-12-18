@@ -45,7 +45,11 @@ type functionDefinition struct {
 	// If set, the function is not pure: its value does not only
 	// depend on its key and the values of its dependencies (e.g.,
 	// because it executes commands or fetches files). The value
-	// describes why.
+	// describes why. Different evaluations of the same key may
+	// therefore yield different values. Such functions must belong
+	// to a tier of the frontier that is part of every non-empty deep
+	// stop set, so that cache entries derived from their values are
+	// always keyed by those values.
 	Impure string `json:"impure"`
 }
 
@@ -61,8 +65,19 @@ func validateComputerDefinition(computerDefinition *computerDefinition) error {
 	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
 		functionDefinition := computerDefinition.Functions[functionName]
 		for _, dependencyName := range functionDefinition.DependsOn {
-			if _, ok := computerDefinition.Functions[dependencyName]; !ok {
+			dependency, ok := computerDefinition.Functions[dependencyName]
+			if !ok {
 				return fmt.Errorf("function %s depends on unknown function %s", functionName, dependencyName)
+			}
+			// A deep entry for the empty stop set is keyed
+			// by the overrides of the build alone, and may
+			// thus embed values of impure functions that
+			// differ from the ones obtained by other keys
+			// in the same build. This is only consistent if
+			// a hit on it yields a value that nothing else
+			// in the build depends on.
+			if tierHasEmptyStopSet(computerDefinition, dependency.FrontierTier) {
+				return fmt.Errorf("function %s cannot depend on function %s, as the latter belongs to frontier tier %#v, which has an empty deep stop set", functionName, dependencyName, dependency.FrontierTier)
 			}
 		}
 		if frontierTier := functionDefinition.FrontierTier; frontierTier != "" {
@@ -70,48 +85,55 @@ func validateComputerDefinition(computerDefinition *computerDefinition) error {
 				return fmt.Errorf("function %s belongs to unknown frontier tier %#v", functionName, frontierTier)
 			}
 		}
-		if functionDefinition.NeverCached {
-			if functionDefinition.Impure != "" {
-				return fmt.Errorf("function %s cannot be never cached, as it is not pure: %s", functionName, functionDefinition.Impure)
+		if impure := functionDefinition.Impure; impure != "" {
+			if functionDefinition.NeverCached {
+				return fmt.Errorf("function %s cannot be never cached, as it is not pure: %s", functionName, impure)
 			}
-			if impureFunctionName := getHoistedImpureFunction(computerDefinition, functionName); impureFunctionName != "" {
-				return fmt.Errorf("function %s cannot be never cached, as its parents would then look up the results of impure function %s, which is not part of the frontier, whenever they are looked up themselves", functionName, impureFunctionName)
+			// Keys of impure functions may have different
+			// values in different evaluations. Cache entries
+			// of keys depending on them must therefore be
+			// keyed by their values. They are, if the keys
+			// are never nested, and if the cut of every deep
+			// entry stops at them.
+			if functionDefinition.FrontierTier == "" {
+				return fmt.Errorf("function %s must belong to a tier of the frontier, as it is not pure: %s", functionName, impure)
+			}
+			if stopSetTier, stopSet := getStopSetWithoutTier(computerDefinition, functionDefinition.FrontierTier); stopSet != nil {
+				return fmt.Errorf("function %s must belong to a tier of the frontier that is part of every non-empty deep stop set, as it is not pure (%s), while deep stop set %#v of tier %#v does not contain tier %#v", functionName, impure, stopSet, stopSetTier, functionDefinition.FrontierTier)
 			}
 		}
 	}
 	return nil
 }
 
-// getHoistedImpureFunction returns the name of an impure function that
-// is not part of the frontier, on which a function that is never
-// cached depends, either directly or through other functions that are
-// never cached. Keys whose values are never cached are hoisted by their
-// parents, meaning that the parents would look up the results of such
-// a function whenever they are looked up themselves. An empty string is
-// returned if no such function exists.
-func getHoistedImpureFunction(computerDefinition *computerDefinition, functionName string) string {
-	seen := map[string]struct{}{functionName: {}}
-	pending := []string{functionName}
-	for len(pending) > 0 {
-		currentName := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		for _, dependencyName := range computerDefinition.Functions[currentName].DependsOn {
-			if _, ok := seen[dependencyName]; ok {
-				continue
-			}
-			seen[dependencyName] = struct{}{}
-			dependency := computerDefinition.Functions[dependencyName]
-			if dependency.FrontierTier == "" {
-				if dependency.Impure != "" {
-					return dependencyName
-				}
-				if dependency.NeverCached {
-					pending = append(pending, dependencyName)
+// tierHasEmptyStopSet returns whether keys of a tier of the frontier
+// have a deep entry for the empty stop set.
+func tierHasEmptyStopSet(computerDefinition *computerDefinition, tierName string) bool {
+	for _, frontierTier := range computerDefinition.FrontierTiers {
+		if frontierTier.Name == tierName {
+			for _, stopSet := range frontierTier.DeepStopSets {
+				if len(stopSet) == 0 {
+					return true
 				}
 			}
 		}
 	}
-	return ""
+	return false
+}
+
+// getStopSetWithoutTier returns a non-empty deep stop set that does not
+// contain a given tier, and the name of the tier to which the stop set
+// belongs. Nil is returned if every non-empty deep stop set contains
+// the tier.
+func getStopSetWithoutTier(computerDefinition *computerDefinition, tierName string) (string, []string) {
+	for _, frontierTier := range computerDefinition.FrontierTiers {
+		for _, stopSet := range frontierTier.DeepStopSets {
+			if len(stopSet) > 0 && !slices.Contains(stopSet, tierName) {
+				return frontierTier.Name, stopSet
+			}
+		}
+	}
+	return "", nil
 }
 
 func getMessageName(s string) string {

@@ -21,6 +21,7 @@ func TestFrontierTiers(t *testing.T) {
 	for _, tier := range analysis.FrontierTiers {
 		tiers[tier.Name] = tier.KeyTypes
 	}
+	require.Contains(t, tiers["source"], "bonanza.model.analysis.RawActionResult.Key")
 	require.Contains(t, tiers["loading"], "bonanza.model.analysis.Package.Key")
 	require.Contains(t, tiers["analysis"], "bonanza.model.analysis.ConfiguredTarget.Key")
 	require.Contains(t, tiers["execution"], "bonanza.model.analysis.TargetActionResult.Key")

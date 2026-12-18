@@ -75,6 +75,17 @@ func (s *StopSet) isSubsetOf(other *StopSet) bool {
 // so that they can be changed without invalidating other entries.
 // Which deep entries a key has only depends on its type, so that what
 // is stored only depends on the keys and values involved.
+//
+// Keys of functions that are not pure (e.g., ones that execute
+// commands) may have different values in different builds. Their
+// types are part of a tier that every non-empty stop set contains,
+// which is checked when generating the computer. Cache entries of
+// keys depending on them, deep entries included, are therefore keyed
+// by their values. Entries derived from different values are thus
+// never combined. Deep entries for the empty stop set are the
+// exception. They are only permitted for keys that no other key
+// depends on, so that nothing else in a build depends on the values
+// they embed.
 type Frontier struct {
 	tiers    []FrontierTier
 	keyTypes map[string]int8

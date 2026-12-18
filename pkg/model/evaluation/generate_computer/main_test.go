@@ -44,44 +44,61 @@ func TestValidateComputerDefinition(t *testing.T) {
 		}), "function RawActionResult cannot be never cached, as it is not pure: executes commands")
 	})
 
-	t.Run("NeverCachedHoistingImpure", func(t *testing.T) {
-		// Parents of keys that are never cached would look up
-		// RawActionResult whenever they are looked up, even if
-		// it is only reached through another function that is
-		// never cached.
+	t.Run("ImpureNotInFrontier", func(t *testing.T) {
+		// Keys of impure functions must never be nested, so
+		// that the cache entries of their parents are keyed by
+		// their values.
 		require.EqualError(t, validateComputerDefinition(&computerDefinition{
 			Functions: map[string]functionDefinition{
-				"ActionResult":    {DependsOn: []string{"RawActionResult"}, NeverCached: true},
+				"ActionResult":    {DependsOn: []string{"RawActionResult"}},
 				"RawActionResult": {Impure: "executes commands"},
 			},
-		}), "function ActionResult cannot be never cached, as its parents would then look up the results of impure function RawActionResult, which is not part of the frontier, whenever they are looked up themselves")
-		require.Equal(t, "RawActionResult", getHoistedImpureFunction(&computerDefinition{
-			Functions: map[string]functionDefinition{
-				"ActionResult":           {DependsOn: []string{"RawActionResult"}, NeverCached: true},
-				"RawActionResult":        {Impure: "executes commands"},
-				"SuccessfulActionResult": {DependsOn: []string{"ActionResult"}, NeverCached: true},
-			},
-		}, "SuccessfulActionResult"))
+		}), "function RawActionResult must belong to a tier of the frontier, as it is not pure: executes commands")
+	})
 
-		// Parents of SuccessfulActionResult look up ActionResult,
-		// which is cached.
-		require.NoError(t, validateComputerDefinition(&computerDefinition{
+	t.Run("ImpureNotInEveryStopSet", func(t *testing.T) {
+		// The cut of a deep entry for stop set ["source"] would
+		// pass through keys of ModuleExtensionRepos, meaning
+		// that the entry would not be keyed by their values.
+		require.EqualError(t, validateComputerDefinition(&computerDefinition{
 			Functions: map[string]functionDefinition{
-				"ActionResult":           {DependsOn: []string{"RawActionResult"}},
-				"RawActionResult":        {Impure: "executes commands"},
-				"SuccessfulActionResult": {DependsOn: []string{"ActionResult"}, NeverCached: true},
-			},
-		}))
-
-		// Impure functions that are part of the frontier are
-		// never nested, regardless of whether keys above them
-		// are cached.
-		require.NoError(t, validateComputerDefinition(&computerDefinition{
-			Functions: map[string]functionDefinition{
-				"ModuleExtensionRepo":  {DependsOn: []string{"ModuleExtensionRepos"}, NeverCached: true},
 				"ModuleExtensionRepos": {FrontierTier: "repo", Impure: "runs module extensions"},
 			},
-			FrontierTiers: []frontierTierDefinition{{Name: "repo"}},
+			FrontierTiers: []frontierTierDefinition{
+				{Name: "source"},
+				{Name: "repo", DeepStopSets: [][]string{{"source"}}},
+			},
+		}), "function ModuleExtensionRepos must belong to a tier of the frontier that is part of every non-empty deep stop set, as it is not pure (runs module extensions), while deep stop set []string{\"source\"} of tier \"repo\" does not contain tier \"repo\"")
+	})
+
+	t.Run("DependingOnEmptyStopSet", func(t *testing.T) {
+		// A deep entry for the empty stop set is not keyed by
+		// the values of impure functions. Other keys in the
+		// same build may therefore not depend on its value.
+		require.EqualError(t, validateComputerDefinition(&computerDefinition{
+			Functions: map[string]functionDefinition{
+				"BuildResult": {FrontierTier: "top"},
+				"TestSummary": {DependsOn: []string{"BuildResult"}},
+			},
+			FrontierTiers: []frontierTierDefinition{
+				{Name: "top", DeepStopSets: [][]string{{}}},
+			},
+		}), "function TestSummary cannot depend on function BuildResult, as the latter belongs to frontier tier \"top\", which has an empty deep stop set")
+	})
+
+	t.Run("ImpureInEveryStopSet", func(t *testing.T) {
+		// The empty stop set yields an entry for the build as a
+		// whole, which nothing depends on. It does not need to
+		// be keyed by values of impure functions.
+		require.NoError(t, validateComputerDefinition(&computerDefinition{
+			Functions: map[string]functionDefinition{
+				"BuildResult":     {DependsOn: []string{"RawActionResult"}, FrontierTier: "top"},
+				"RawActionResult": {FrontierTier: "source", Impure: "executes commands"},
+			},
+			FrontierTiers: []frontierTierDefinition{
+				{Name: "source"},
+				{Name: "top", DeepStopSets: [][]string{{}, {"source"}}},
+			},
 		}))
 	})
 }

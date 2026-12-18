@@ -448,6 +448,7 @@
             "FileCreationParameters",
             "RegisteredFetchPlatform"
          ],
+         "frontierTier": "source",
          "hasProgress": true,
          "impure": "fetches files"
       },
@@ -529,7 +530,7 @@
             "SuccessfulActionResult",
             "UsedModuleExtension"
          ],
-         "frontierTier": "repo",
+         "frontierTier": "source",
          "impure": "runs module extensions"
       },
       "ModuleFinalBuildList": {
@@ -700,6 +701,7 @@
          "dependsOn": [
             "ActionEncoders"
          ],
+         "frontierTier": "source",
          "hasProgress": true,
          "impure": "executes commands",
          "keyContainsReferences": true
