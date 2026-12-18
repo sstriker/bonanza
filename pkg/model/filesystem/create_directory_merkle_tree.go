@@ -710,10 +710,8 @@ func (cd *CreatedDirectory[TDirectory]) CaptureDirectoryReference(
 		cd.Discard()
 		return model_core.NewSimplePatchedMessage[TDirectory](cd.ToDirectoryReference(nil)), nil
 	}
-	metadataEntry, err := model_core.NewMessageObjectWriter[TDirectory, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](
-		parameters.referenceFormat,
-		parameters.GetEncoder(),
-	).WriteObject(ctx, capturer, model_core.BuildPatched(cd.MoveContents()))
+	metadataEntry, err := model_core.MessageObjectWriter[TDirectory, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](parameters.directoryEntriesWriter).
+		WriteObject(ctx, capturer, model_core.BuildPatched(cd.MoveContents()))
 	if err != nil {
 		return model_core.PatchedMessage[*model_filesystem_pb.DirectoryReferenceBuilder, TDirectory]{}, err
 	}

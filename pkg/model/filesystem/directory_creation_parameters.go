@@ -19,7 +19,6 @@ import (
 // trees of directories.
 type DirectoryCreationParameters struct {
 	*DirectoryAccessParameters
-	referenceFormat       object.ReferenceFormat
 	directoriesParameters chunking.Parameters
 
 	// Writer of lists of directory entries, which is converted to
@@ -46,7 +45,6 @@ func NewDirectoryCreationParameters(m model_filesystem_pb.DirectoryCreationParam
 
 	return &DirectoryCreationParameters{
 		DirectoryAccessParameters: accessParameters,
-		referenceFormat:           referenceFormat,
 		directoriesParameters:     directoriesParameters,
 		directoryEntriesWriter:    model_core.NewMessageObjectWriter[model_core.ReferenceMetadata, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](referenceFormat, accessParameters.encoder),
 	}, nil
