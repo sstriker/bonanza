@@ -139,6 +139,9 @@ message UploadDagsRequest {
 
       // Cryptographic signature of the tag.
       bytes signature = 3;
+
+      // See bonanza.storage.tag.Value.epoch.
+      google.protobuf.Timestamp epoch = 4;
     }
 
     // If set, assign a tag to the root of the DAG, so that it can

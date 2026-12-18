@@ -35,18 +35,23 @@ var (
 
 type store struct {
 	clock                 clock.Clock
+	getWatermark          func() time.Time
 	getLeaseRenewalCutoff func() time.Time
 	maximumTimestampSkew  time.Duration
 
 	lock    sync.RWMutex
 	tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}]
 
-	updatesInserted               prometheus.Counter
-	updatesRenewed                prometheus.Counter
-	updatesKeptSameReference      prometheus.Counter
-	updatesKeptDifferentReference prometheus.Counter
-	updatesReplacedNewer          prometheus.Counter
-	updatesReplacedSameTimestamp  prometheus.Counter
+	updatesInserted                          prometheus.Counter
+	updatesRenewed                           prometheus.Counter
+	updatesKeptSameReference                 prometheus.Counter
+	updatesKeptDifferentReference            prometheus.Counter
+	updatesReplacedNewer                     prometheus.Counter
+	updatesReplacedSameTimestamp             prometheus.Counter
+	updatesReplacedOlderSameReference        prometheus.Counter
+	updatesReplacedOlderDifferentReference   prometheus.Counter
+	updatesReplacedNotLiveSameReference      prometheus.Counter
+	updatesReplacedNotLiveDifferentReference prometheus.Counter
 }
 
 // ValueWithLease contains all of the properties of a tag that are
@@ -88,30 +93,42 @@ func ReplaceExistingValue(oldValue, newValue *ValueWithLease) bool {
 // Tags are reported as being complete if the lease of the object they
 // reference is at or above the cutoff returned by
 // getLeaseRenewalCutoff. This cutoff must not be below the watermark
-// of the cluster. Tags with leases below it are reported as being
-// incomplete, so that the caller renews them before they expire.
+// of the cluster, which is returned by getWatermark. Tags with leases
+// below the cutoff are reported as being incomplete, so that the caller
+// renews them before they expire.
 //
-// Values whose timestamp lies further in the future than
-// maximumTimestampSkew are rejected. As tags prefer values with higher
-// timestamps, such values would otherwise prevent the tag from being
-// updated until the current time catches up with them.
-func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clock.Clock, getLeaseRenewalCutoff func() time.Time, maximumTimestampSkew time.Duration) tag.Store[object.Namespace, object_flatbacked.Lease] {
+// If a value is written for a tag that already has a value, the value
+// whose lease is valid (i.e., at or above the watermark) is preferred.
+// The objects referenced by such values are guaranteed to be present.
+// If both or neither of the values have a valid lease, the value that
+// is preferred by tag.CompareValues() is kept.
+//
+// Values whose timestamp or epoch lies further in the future than
+// maximumTimestampSkew are rejected. Such values would otherwise
+// prevent the tag from being updated until the current time catches up
+// with them.
+func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clock.Clock, getWatermark, getLeaseRenewalCutoff func() time.Time, maximumTimestampSkew time.Duration) tag.Store[object.Namespace, object_flatbacked.Lease] {
 	storePrometheusMetrics.Do(func() {
 		prometheus.MustRegister(storeUpdatesTotal)
 	})
 
 	return &store{
 		clock:                 clock,
+		getWatermark:          getWatermark,
 		getLeaseRenewalCutoff: getLeaseRenewalCutoff,
 		maximumTimestampSkew:  maximumTimestampSkew,
 		tagsMap:               tagsMap,
 
-		updatesInserted:               storeUpdatesTotal.WithLabelValues("inserted"),
-		updatesRenewed:                storeUpdatesTotal.WithLabelValues("renewed"),
-		updatesKeptSameReference:      storeUpdatesTotal.WithLabelValues("kept_same_reference"),
-		updatesKeptDifferentReference: storeUpdatesTotal.WithLabelValues("kept_different_reference"),
-		updatesReplacedNewer:          storeUpdatesTotal.WithLabelValues("replaced_newer"),
-		updatesReplacedSameTimestamp:  storeUpdatesTotal.WithLabelValues("replaced_same_timestamp"),
+		updatesInserted:                          storeUpdatesTotal.WithLabelValues("inserted"),
+		updatesRenewed:                           storeUpdatesTotal.WithLabelValues("renewed"),
+		updatesKeptSameReference:                 storeUpdatesTotal.WithLabelValues("kept_same_reference"),
+		updatesKeptDifferentReference:            storeUpdatesTotal.WithLabelValues("kept_different_reference"),
+		updatesReplacedNewer:                     storeUpdatesTotal.WithLabelValues("replaced_newer"),
+		updatesReplacedSameTimestamp:             storeUpdatesTotal.WithLabelValues("replaced_same_timestamp"),
+		updatesReplacedOlderSameReference:        storeUpdatesTotal.WithLabelValues("replaced_older_same_reference"),
+		updatesReplacedOlderDifferentReference:   storeUpdatesTotal.WithLabelValues("replaced_older_different_reference"),
+		updatesReplacedNotLiveSameReference:      storeUpdatesTotal.WithLabelValues("replaced_not_live_same_reference"),
+		updatesReplacedNotLiveDifferentReference: storeUpdatesTotal.WithLabelValues("replaced_not_live_different_reference"),
 	}
 }
 
@@ -130,7 +147,9 @@ func (s *store) ResolveTag(ctx context.Context, namespace object.Namespace, key 
 func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease object_flatbacked.Lease) (tag.SignedValue, bool, error) {
 	var badSignedValue tag.SignedValue
 	now := s.clock.Now()
-	timestampInFuture := value.Value.Timestamp.After(now.Add(s.maximumTimestampSkew))
+	maximumTimestamp := now.Add(s.maximumTimestampSkew)
+	timestampInFuture := value.Value.Timestamp.After(maximumTimestamp) ||
+		(value.Value.Epoch != nil && value.Value.Epoch.After(maximumTimestamp))
 
 	// Leases are computed by the storage shard holding the object
 	// the tag references, based on its own clock. Prevent clock
@@ -140,6 +159,7 @@ func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key t
 	if leaseNow := object_flatbacked.NewLeaseFromTime(now); lease > leaseNow {
 		lease = leaseNow
 	}
+	leaseInvalidCutoff := object_flatbacked.NewLeaseFromTime(s.getWatermark())
 	leaseIncompleteCutoff := object_flatbacked.NewLeaseFromTime(s.getLeaseRenewalCutoff())
 
 	s.lock.Lock()
@@ -155,44 +175,66 @@ func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key t
 	}
 
 	if timestampInFuture && (!found || !existingValue.SignedValue.Equal(value)) {
-		// Reject values whose timestamp lies too far in the
-		// future. Only permit them if the value is already
-		// stored, so that values stored before this check was
-		// introduced can still have their leases renewed.
-		return badSignedValue, false, status.Errorf(codes.InvalidArgument, "Timestamp of value lies %s in the future, which exceeds the maximum permitted clock skew of %s", value.Value.Timestamp.Sub(now), s.maximumTimestampSkew)
+		// Reject values whose timestamp or epoch lies too far
+		// in the future. Only permit them if the value is
+		// already stored, so that values stored before this
+		// check was introduced can still have their leases
+		// renewed.
+		return badSignedValue, false, status.Errorf(codes.InvalidArgument, "Timestamp or epoch of value lies in the future, beyond the maximum permitted clock skew of %s", s.maximumTimestampSkew)
 	}
 
-	// Determine whether the provided value should replace the
-	// existing one. Values having a higher timestamp are preferred.
-	// If the timestamps are equal, the one having the higher lease
-	// is preferred. Without the latter, renewing the lease of a
-	// tag, which stores the same signed value with a higher lease,
-	// would be discarded, causing every subsequent resolution of the
-	// tag to renew it again.
-	keepExisting := func(outcome prometheus.Counter) (tag.SignedValue, bool, error) {
-		outcome.Inc()
-		return existingValue.SignedValue, existingValue.Lease != 0 && existingValue.Lease >= leaseIncompleteCutoff, nil
-	}
 	if found {
+		keepExisting := func(outcome prometheus.Counter) (tag.SignedValue, bool, error) {
+			outcome.Inc()
+			return existingValue.SignedValue, existingValue.Lease != 0 && existingValue.Lease >= leaseIncompleteCutoff, nil
+		}
 		if existingValue.SignedValue.Equal(value) {
+			// The same value is written with a different
+			// lease. Keep the highest lease. Without this,
+			// renewing the lease of a tag would be
+			// discarded, causing every subsequent
+			// resolution of the tag to renew it again.
 			if lease <= existingValue.Lease {
 				return keepExisting(s.updatesKeptSameReference)
 			}
 			s.updatesRenewed.Inc()
 		} else {
-			switch existingValue.SignedValue.Value.Timestamp.Compare(value.Value.Timestamp) {
-			case -1:
-				s.updatesReplacedNewer.Inc()
-			case 0:
-				if lease <= existingValue.Lease {
-					return keepExisting(s.updatesKeptDifferentReference)
-				}
-				s.updatesReplacedSameTimestamp.Inc()
-			case 1:
-				if existingValue.SignedValue.Value.Reference == value.Value.Reference {
+			// Prefer values whose lease is valid, as the
+			// objects referenced by them are guaranteed to
+			// be present. Values whose leases are invalid
+			// may refer to objects that no longer exist.
+			//
+			// Replacements are reported separately depending
+			// on whether the reference changes, as only
+			// those that change it affect what readers of
+			// the tag obtain.
+			sameReference := existingValue.SignedValue.Value.Reference == value.Value.Reference
+			existingLive := existingValue.Lease != 0 && existingValue.Lease >= leaseInvalidCutoff
+			newLive := lease != 0 && lease >= leaseInvalidCutoff
+			if existingLive && !newLive {
+				if sameReference {
 					return keepExisting(s.updatesKeptSameReference)
 				}
 				return keepExisting(s.updatesKeptDifferentReference)
+			} else if !existingLive && newLive {
+				if sameReference {
+					s.updatesReplacedNotLiveSameReference.Inc()
+				} else {
+					s.updatesReplacedNotLiveDifferentReference.Inc()
+				}
+			} else if tag.CompareValues(&value, &existingValue.SignedValue) < 0 {
+				if sameReference {
+					return keepExisting(s.updatesKeptSameReference)
+				}
+				return keepExisting(s.updatesKeptDifferentReference)
+			} else if value.Value.GetEffectiveEpoch().After(existingValue.SignedValue.Value.GetEffectiveEpoch()) {
+				s.updatesReplacedNewer.Inc()
+			} else if !value.Value.Timestamp.Before(existingValue.SignedValue.Value.Timestamp) {
+				s.updatesReplacedSameTimestamp.Inc()
+			} else if sameReference {
+				s.updatesReplacedOlderSameReference.Inc()
+			} else {
+				s.updatesReplacedOlderDifferentReference.Inc()
 			}
 		}
 	} else {
