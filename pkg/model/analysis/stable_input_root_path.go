@@ -42,7 +42,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeStableInputRootPathValue(ct
 
 	command, err := buildCommand(
 		ctx,
-		actionEncoders.Encoder,
+		&actionEncoders.Writers,
 		referenceFormat,
 		e,
 		(&model_command_pb.CommandBuilder{}).

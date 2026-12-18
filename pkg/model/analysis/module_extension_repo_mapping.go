@@ -59,7 +59,8 @@ func (c *baseComputer[TReference, TMetadata]) ComputeModuleExtensionRepoMappingV
 	// declare many repos.
 	treeBuilder := btree.NewBuilder(
 		ctx,
-		c.btreeOptions(e, analysisEncoders),
+		c.btreeOptions(e),
+		analysisEncoders.Writers.ModuleExtensionRepoMappingValueMapping,
 		btree.Summarizer[model_analysis_pb.RepoMappingView, model_analysis_pb.RepoMappingListSummaryView, string](repoMappingListSummarizer),
 	)
 	defer treeBuilder.Discard()

@@ -35,7 +35,7 @@ func TestNewPackageGroupFromVisibility(t *testing.T) {
 		packageGroup, err := model_starlark.NewPackageGroupFromVisibility(
 			ctx,
 			nil,
-			encoder,
+			model_starlark.NewValueWriters[model_core.CreatedObjectTree](util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)), encoder),
 			util.Must(chunking.NewParameters(1024, 8*1024, util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)))),
 			NewMockObjectManagerForTesting(ctrl),
 		)
@@ -80,7 +80,7 @@ func TestNewPackageGroupFromVisibility(t *testing.T) {
 				util.Must(label.NewCanonicalLabel("@@packagegroups+//:group4")),
 				util.Must(label.NewCanonicalLabel("@@packagegroups+//:group4")),
 			},
-			encoder,
+			model_starlark.NewValueWriters[model_core.CreatedObjectTree](util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)), encoder),
 			util.Must(chunking.NewParameters(1<<19, 8*(1<<19), util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)))),
 			objectManager,
 		)
@@ -138,7 +138,7 @@ func newPackageGroupFromLabels(t *testing.T, labels ...string) *model_starlark_p
 	packageGroup, err := model_starlark.NewPackageGroupFromVisibility[model_core.CreatedObjectTree](
 		t.Context(),
 		canonicalLabels,
-		model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		model_starlark.NewValueWriters[model_core.CreatedObjectTree](object.SHA256V1ReferenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 		util.Must(chunking.NewParameters(1<<19, 8*(1<<19), object.SHA256V1ReferenceFormat)),
 		NewMockObjectManagerForTesting(gomock.NewController(t)),
 	)
@@ -246,7 +246,7 @@ func TestAddPackageToPackageGroup(t *testing.T) {
 					&model_starlark.ValueReaders[object.LocalReference]{},
 					model_core.NewSimpleMessage[object.LocalReference](model_core.MustBuildView[model_starlark_pb.PackageGroupView](newPackageGroup(testCase.labels...))),
 					util.Must(label.NewCanonicalPackage(testCase.canonicalPackage)),
-					encoder,
+					model_starlark.NewValueWriters[model_core.CreatedObjectTree](chunkingParameters.GetReferenceFormat(), encoder),
 					chunkingParameters,
 					NewMockObjectManagerForTesting(ctrl),
 				)
@@ -281,7 +281,7 @@ func TestAddPackageToPackageGroup(t *testing.T) {
 				},
 				packageGroup,
 				util.Must(label.NewCanonicalPackage("@@a+//y")),
-				encoder,
+				model_starlark.NewValueWriters[model_core.CreatedObjectTree](chunkingParameters.GetReferenceFormat(), encoder),
 				chunkingParameters,
 				NewMockObjectManagerForTesting(ctrl),
 			)
@@ -297,7 +297,7 @@ func TestAddPackageToPackageGroup(t *testing.T) {
 				},
 				packageGroup,
 				util.Must(label.NewCanonicalPackage("@@a+//y")),
-				encoder,
+				model_starlark.NewValueWriters[model_core.CreatedObjectTree](chunkingParameters.GetReferenceFormat(), encoder),
 				chunkingParameters,
 				NewMockObjectManagerForTesting(ctrl),
 			)

@@ -47,10 +47,9 @@ func TestGraphletGetEvaluation(t *testing.T) {
 	store := &graphletTestStore{objects: map[object.LocalReference]*object.Contents{}}
 	spillOptions := spill.Options[model_core.NoopReferenceMetadata]{
 		Capturer:         store,
-		Encoder:          encoder,
-		ReferenceFormat:  object.SHA256V1ReferenceFormat,
 		MinimumSizeBytes: 1024,
 	}
+	graphletWriter := model_core.NewMessageObjectWriter[model_core.NoopReferenceMetadata, model_evaluation_pb.GraphletView](object.SHA256V1ReferenceFormat, encoder)
 	graphletReader := model_parser.NewParsedObjectReader(
 		store,
 		model_parser.NewChainedObjectParser(
@@ -69,6 +68,7 @@ func TestGraphletGetEvaluation(t *testing.T) {
 		graphlet, err := spill.Build(
 			t.Context(),
 			spillOptions,
+			graphletWriter,
 			model_core.NewSimplePatchedMessage[model_core.NoopReferenceMetadata](&model_evaluation_pb.GraphletBuilder{}),
 			spill.NewField((*model_evaluation_pb.GraphletBuilder).SetEvaluation, model_core.NewSimplePatchedMessage[model_core.NoopReferenceMetadata](evaluation)),
 			spill.NewListField(
@@ -78,10 +78,7 @@ func TestGraphletGetEvaluation(t *testing.T) {
 		)
 		require.NoError(t, err)
 
-		createdObject := util.Must(model_core.NewMessageObjectWriter[model_core.NoopReferenceMetadata, model_evaluation_pb.GraphletView](
-			spillOptions.ReferenceFormat,
-			spillOptions.Encoder,
-		).EncodeObject(model_core.BuildPatched(graphlet)))
+		createdObject := util.Must(graphletWriter.EncodeObject(model_core.BuildPatched(graphlet)))
 		capturedObject := util.Must(createdObject.Value.Capture(t.Context(), store))
 		return util.Must(graphletReader.ReadObject(t.Context(), model_core.CopyDecodable(createdObject, capturedObject.LocalReference)))
 	}

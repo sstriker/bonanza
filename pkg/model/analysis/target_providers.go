@@ -227,7 +227,7 @@ func (c *baseComputer[TReference, TMetadata]) computeTargetProvidersValueWithAsp
 			valueReaders,
 			&model_starlark.ValueEncodingOptions[TReference, TMetadata]{
 				Context:                  ctx,
-				ObjectEncoder:            starlarkValueEncoders.Encoder,
+				ObjectWriters:            starlarkValueEncoders.Writers,
 				ObjectCapturer:           e,
 				ObjectChunkingParameters: c.chunkingParameters,
 			},

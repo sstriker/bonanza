@@ -73,8 +73,12 @@ func TestBuildToolchainTypes(t *testing.T) {
 		referenceFormat:    object.SHA256V1ReferenceFormat,
 		chunkingParameters: util.Must(chunking.NewParameters(1024, 8*1024, object.SHA256V1ReferenceFormat)),
 	}
+	encoder := model_encoding.NewChainedDeterministicBinaryEncoder(nil)
 	analysisEncoders := &Encoders[object.LocalReference, model_core.CreatedObjectTree]{
-		Encoder: model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		Writers: Writers[model_core.CreatedObjectTree]{
+			RegisteredToolchain:     model_core.NewMessageObjectWriter[model_core.CreatedObjectTree, list_pb.ListView[model_analysis_pb.RegisteredToolchainNodeView]](object.SHA256V1ReferenceFormat, encoder),
+			RegisteredToolchainType: model_core.NewMessageObjectWriter[model_core.CreatedObjectTree, list_pb.ListView[model_analysis_pb.RegisteredToolchainTypeNodeView]](object.SHA256V1ReferenceFormat, encoder),
+		},
 	}
 	capturer := struct {
 		model_core.CreatedObjectCapturerFunc[model_core.CreatedObjectTree]

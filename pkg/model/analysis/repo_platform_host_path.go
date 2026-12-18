@@ -46,7 +46,9 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoPlatformHostPathValue(c
 	// encountered can be captured as well.
 	outputPathPattern, err := model_command.PrependDirectoryToPathPattern(
 		ctx,
-		newActionBTreeOptions(actionEncoders.Encoder, referenceFormat, e),
+		newActionBTreeOptions(referenceFormat, e),
+		actionEncoders.Writers.CommandPathPattern,
+		actionEncoders.Writers.CommandPathPatternChildList,
 		repoPlatformHostPathOutputFilename,
 		model_command.NewPathPatternMatchingEverything[TMetadata](),
 	)
@@ -56,7 +58,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoPlatformHostPathValue(c
 	}
 	command, err := buildCommand(
 		ctx,
-		actionEncoders.Encoder,
+		&actionEncoders.Writers,
 		referenceFormat,
 		e,
 		(&model_command_pb.CommandBuilder{}).

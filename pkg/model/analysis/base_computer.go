@@ -154,22 +154,21 @@ type valueEncodingOptionsFactory[TReference object.BasicReference, TMetadata mod
 	computer               *baseComputer[TReference, TMetadata]
 	objectCapturer         model_core.ObjectCapturer[TReference, TMetadata]
 	fileCreationParameters *model_filesystem.FileCreationParameters
-	objectEncoder          model_encoding.DeterministicBinaryEncoder
+	objectWriters          *model_starlark.ValueWriters[TMetadata]
 }
 
 // btreeOptions returns the options that are needed to construct B-trees
 // that are stored in analysis objects.
-func (c *baseComputer[TReference, TMetadata]) btreeOptions(capturer model_core.CreatedObjectCapturer[TMetadata], analysisEncoders *Encoders[TReference, TMetadata]) btree.Options[TMetadata] {
+func (c *baseComputer[TReference, TMetadata]) btreeOptions(capturer model_core.CreatedObjectCapturer[TMetadata]) btree.Options[TMetadata] {
 	return btree.Options[TMetadata]{
 		Capturer:           capturer,
-		Encoder:            analysisEncoders.Encoder,
 		ChunkingParameters: c.chunkingParameters,
 	}
 }
 
 // newValueEncodingOptionsFactory creates a valueEncodingOptionsFactory,
 // obtaining all of its dependencies from the environment.
-func (c *baseComputer[TReference, TMetadata]) newValueEncodingOptionsFactory(e valueEncodingEnvironment[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference]) (*valueEncodingOptionsFactory[TReference, TMetadata], error) {
+func (c *baseComputer[TReference, TMetadata]) newValueEncodingOptionsFactory(e valueEncodingEnvironment[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata]) (*valueEncodingOptionsFactory[TReference, TMetadata], error) {
 	// Strings that are too large to be stored inline are stored
 	// using the same parameters as files, so that they can share
 	// data with files.
@@ -181,7 +180,7 @@ func (c *baseComputer[TReference, TMetadata]) newValueEncodingOptionsFactory(e v
 		computer:               c,
 		objectCapturer:         e,
 		fileCreationParameters: fileCreationParameters,
-		objectEncoder:          starlarkValueEncoders.Encoder,
+		objectWriters:          starlarkValueEncoders.Writers,
 	}, nil
 }
 
@@ -191,7 +190,7 @@ func (f *valueEncodingOptionsFactory[TReference, TMetadata]) newValueEncodingOpt
 	return &model_starlark.ValueEncodingOptions[TReference, TMetadata]{
 		CurrentFilename:          currentFilename,
 		Context:                  ctx,
-		ObjectEncoder:            f.objectEncoder,
+		ObjectWriters:            f.objectWriters,
 		ObjectCapturer:           f.objectCapturer,
 		ObjectChunkingParameters: f.computer.chunkingParameters,
 		FileCreationParameters:   f.fileCreationParameters,
@@ -370,7 +369,7 @@ func trimBuiltinModuleNames(builtinsModuleNames []string, module label.Module) [
 // CompiledBzlFile, while predeclared names are resolved against the
 // builtins of .bzl files, including the ones declared by builtins
 // modules. These builtins are only computed when needed.
-func (c *baseComputer[TReference, TMetadata]) newStarlarkThread(ctx context.Context, e loadBzlGlobalsEnvironment[TReference], starlarkValueEncoders *StarlarkValueEncoders[TReference], builtinsModuleNames []string) (*eval.Thread, error) {
+func (c *baseComputer[TReference, TMetadata]) newStarlarkThread(ctx context.Context, e loadBzlGlobalsEnvironment[TReference], starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata], builtinsModuleNames []string) (*eval.Thread, error) {
 	valueReaders := &starlarkValueEncoders.Readers
 
 	thread := eval.NewThread(ctx, eval.Universe())

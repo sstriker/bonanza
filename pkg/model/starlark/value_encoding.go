@@ -33,6 +33,37 @@ import (
 // ValueEncodingOptions must be available.
 const ValueEncodingOptionsKey = "value_encoding_options"
 
+// ValueWriters contains MessageObjectWriters that can be used to create
+// the objects in which parts of Starlark values are stored. It is the
+// counterpart of ValueReaders.
+type ValueWriters[TMetadata model_core.ReferenceMetadata] struct {
+	CompiledProgram          model_core.MessageObjectWriter[TMetadata, model_starlark_pb.CompiledProgramView]
+	CompiledProgramFunctions model_core.MessageObjectWriter[TMetadata, list_pb.ListView[model_starlark_pb.CompiledProgram_FunctionNodeView]]
+	Dict                     model_core.MessageObjectWriter[TMetadata, list_pb.ListView[model_starlark_pb.Dict_EntryNodeView]]
+	List                     model_core.MessageObjectWriter[TMetadata, list_pb.ListView[model_starlark_pb.ValueListView]]
+	MacroExpansionContext    model_core.MessageObjectWriter[TMetadata, list_pb.ListView[model_starlark_pb.MacroExpansionContextListView]]
+	MacroInstance            model_core.MessageObjectWriter[TMetadata, list_pb.ListView[model_starlark_pb.MacroExpansionContext_Definition_MacroInstanceNodeView]]
+	PackageGroupPackage      model_core.MessageObjectWriter[TMetadata, list_pb.ListView[model_starlark_pb.PackageGroup_PackageNodeView]]
+	PackageGroupSubpackages  model_core.MessageObjectWriter[TMetadata, model_starlark_pb.PackageGroup_SubpackagesView]
+	StringList               model_core.MessageObjectWriter[TMetadata, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]]
+}
+
+// NewValueWriters creates ValueWriters that create objects using the
+// provided encoder.
+func NewValueWriters[TMetadata model_core.ReferenceMetadata](referenceFormat object.ReferenceFormat, encoder model_encoding.DeterministicBinaryEncoder) *ValueWriters[TMetadata] {
+	return &ValueWriters[TMetadata]{
+		CompiledProgram:          model_core.NewMessageObjectWriter[TMetadata, model_starlark_pb.CompiledProgramView](referenceFormat, encoder),
+		CompiledProgramFunctions: model_core.NewMessageObjectWriter[TMetadata, list_pb.ListView[model_starlark_pb.CompiledProgram_FunctionNodeView]](referenceFormat, encoder),
+		Dict:                     model_core.NewMessageObjectWriter[TMetadata, list_pb.ListView[model_starlark_pb.Dict_EntryNodeView]](referenceFormat, encoder),
+		List:                     model_core.NewMessageObjectWriter[TMetadata, list_pb.ListView[model_starlark_pb.ValueListView]](referenceFormat, encoder),
+		MacroExpansionContext:    model_core.NewMessageObjectWriter[TMetadata, list_pb.ListView[model_starlark_pb.MacroExpansionContextListView]](referenceFormat, encoder),
+		MacroInstance:            model_core.NewMessageObjectWriter[TMetadata, list_pb.ListView[model_starlark_pb.MacroExpansionContext_Definition_MacroInstanceNodeView]](referenceFormat, encoder),
+		PackageGroupPackage:      model_core.NewMessageObjectWriter[TMetadata, list_pb.ListView[model_starlark_pb.PackageGroup_PackageNodeView]](referenceFormat, encoder),
+		PackageGroupSubpackages:  model_core.NewMessageObjectWriter[TMetadata, model_starlark_pb.PackageGroup_SubpackagesView](referenceFormat, encoder),
+		StringList:               model_core.NewMessageObjectWriter[TMetadata, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]](referenceFormat, encoder),
+	}
+}
+
 // ValueEncodingOptions contains parameters that always need to be
 // passed along when recursively encoding Starlark value objects.
 type ValueEncodingOptions[TReference any, TMetadata model_core.ReferenceMetadata] struct {
@@ -40,7 +71,7 @@ type ValueEncodingOptions[TReference any, TMetadata model_core.ReferenceMetadata
 
 	// Options to use when storing Starlark values in separate objects.
 	Context                  context.Context
-	ObjectEncoder            model_encoding.DeterministicBinaryEncoder
+	ObjectWriters            *ValueWriters[TMetadata]
 	ObjectCapturer           model_core.ObjectCapturer[TReference, TMetadata]
 	ObjectChunkingParameters chunking.Parameters
 
@@ -114,7 +145,6 @@ func newListElementFromProto[TReference object.BasicReference, TMetadata model_c
 func (o *ValueEncodingOptions[TReference, TMetadata]) btreeOptions() btree.Options[TMetadata] {
 	return btree.Options[TMetadata]{
 		Capturer:           o.ObjectCapturer,
-		Encoder:            o.ObjectEncoder,
 		ChunkingParameters: o.ObjectChunkingParameters,
 	}
 }
@@ -125,8 +155,6 @@ func (o *ValueEncodingOptions[TReference, TMetadata]) btreeOptions() btree.Optio
 func (o *ValueEncodingOptions[TReference, TMetadata]) spillOptions() spill.Options[TMetadata] {
 	return spill.Options[TMetadata]{
 		Capturer:         o.ObjectCapturer,
-		Encoder:          o.ObjectEncoder,
-		ReferenceFormat:  o.ObjectChunkingParameters.GetReferenceFormat(),
 		MinimumSizeBytes: o.ObjectChunkingParameters.GetMinimumSizeBytes(),
 	}
 }
@@ -134,7 +162,7 @@ func (o *ValueEncodingOptions[TReference, TMetadata]) spillOptions() spill.Optio
 // NewListBuilder creates a B-tree builder for writing Starlark lists to
 // storage.
 func NewListBuilder[TReference any, TMetadata model_core.ReferenceMetadata](options *ValueEncodingOptions[TReference, TMetadata]) btree.Builder[model_starlark_pb.ValueView, model_starlark_pb.ValueListSummaryView, uint64, TMetadata] {
-	return btree.NewBuilder(options.Context, options.btreeOptions(), btree.Summarizer[model_starlark_pb.ValueView, model_starlark_pb.ValueListSummaryView, uint64](ValueListSummarizer{}))
+	return btree.NewBuilder(options.Context, options.btreeOptions(), options.ObjectWriters.List, btree.Summarizer[model_starlark_pb.ValueView, model_starlark_pb.ValueListSummaryView, uint64](ValueListSummarizer{}))
 }
 
 // BuildListElements combines the elements of a Starlark list under
@@ -317,6 +345,7 @@ func encodeDict[TReference any, TMetadata model_core.ReferenceMetadata](thread *
 	treeBuilder := btree.NewBuilder(
 		options.Context,
 		options.btreeOptions(),
+		options.ObjectWriters.Dict,
 		btree.Summarizer[model_starlark_pb.Dict_EntryView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_starlark_pb.Dict_EntryView]{}),
 	)
 	defer treeBuilder.Discard()

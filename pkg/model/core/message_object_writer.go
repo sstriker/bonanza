@@ -14,6 +14,11 @@ import (
 // MessageObjectReader: a writer is created once for a given message
 // type and encoder, after which it can be used to create any number of
 // objects.
+//
+// TMetadata only determines the signatures of the writer's methods.
+// Writers can thus be converted to writers for other types of metadata
+// (e.g., MessageObjectWriter[TOther, TView](w)), which allows them to be
+// stored in places that are not specific to a type of metadata.
 type MessageObjectWriter[TMetadata ReferenceMetadata, TView any] struct {
 	referenceFormat object.ReferenceFormat
 	encoder         model_encoding.DeterministicBinaryEncoder
@@ -32,6 +37,18 @@ func NewMessageObjectWriter[
 		referenceFormat: referenceFormat,
 		encoder:         encoder,
 	}
+}
+
+// GetReferenceSizeBytes returns the size of references to the objects
+// created by the writer.
+func (w MessageObjectWriter[TMetadata, TView]) GetReferenceSizeBytes() int {
+	return w.referenceFormat.GetReferenceSizeBytes()
+}
+
+// GetDecodingParametersSizeBytes returns the size of the decoding
+// parameters of the objects created by the writer.
+func (w MessageObjectWriter[TMetadata, TView]) GetDecodingParametersSizeBytes() int {
+	return w.encoder.GetDecodingParametersSizeBytes()
 }
 
 // EncodeObject marshals and encodes a message, returning the resulting

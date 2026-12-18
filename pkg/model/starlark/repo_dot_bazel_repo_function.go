@@ -9,7 +9,6 @@ import (
 	pg_label "bonanza.build/pkg/label"
 	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
-	model_encoding "bonanza.build/pkg/model/encoding"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/starlark/eval"
 	"bonanza.build/pkg/starlark/unpack"
@@ -34,7 +33,7 @@ func ParseRepoDotBazel[TReference object.BasicReference, TMetadata model_core.Re
 	thread *eval.Thread,
 	contents string,
 	filename pg_label.CanonicalLabel,
-	encoder model_encoding.DeterministicBinaryEncoder,
+	writers *ValueWriters[TMetadata],
 	chunkingParameters chunking.Parameters,
 	objectCapturer model_core.ObjectCapturer[TReference, TMetadata],
 ) (model_core.PatchedMessage[*model_starlark_pb.InheritableAttrsBuilder, TMetadata], error) {
@@ -54,7 +53,7 @@ func ParseRepoDotBazel[TReference object.BasicReference, TMetadata model_core.Re
 				b,
 				args,
 				model_core.NewSimpleMessage[TReference](protorecord.ToView(NewDefaultInheritableAttrsBuilder().Build())),
-				encoder,
+				writers,
 				chunkingParameters,
 				objectCapturer,
 			)
@@ -83,7 +82,7 @@ func getDefaultInheritableAttrs[TReference object.BasicReference, TMetadata mode
 	b *eval.Builtin,
 	args eval.Args,
 	previousInheritableAttrs model_core.Message[model_starlark_pb.InheritableAttrsView, TReference],
-	encoder model_encoding.DeterministicBinaryEncoder,
+	writers *ValueWriters[TMetadata],
 	chunkingParameters chunking.Parameters,
 	objectCapturer model_core.ObjectCapturer[TReference, TMetadata],
 ) (model_core.PatchedMessage[*model_starlark_pb.InheritableAttrsBuilder, TMetadata], error) {
@@ -142,7 +141,7 @@ func getDefaultInheritableAttrs[TReference object.BasicReference, TMetadata mode
 	patcher := model_core.NewReferencePatcher[TMetadata]()
 	var visibilityPackageGroup protorecord.Built[model_starlark_pb.PackageGroupView]
 	if visibility != nil {
-		group, err := visibility.getPackageGroup(ctx, encoder, chunkingParameters, objectCapturer)
+		group, err := visibility.getPackageGroup(ctx, writers, chunkingParameters, objectCapturer)
 		if err != nil {
 			return model_core.PatchedMessage[*model_starlark_pb.InheritableAttrsBuilder, TMetadata]{}, err
 		}

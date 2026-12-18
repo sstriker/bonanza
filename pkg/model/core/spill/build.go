@@ -19,7 +19,9 @@ import (
 
 // Build a message by storing the values of its fields whose types are
 // instances of the bonanza.model.core.spill.Spillable template either
-// inline, or in spill objects.
+// inline, or in spill objects. Spill objects contain messages of the
+// same type as the message itself, and are created using the provided
+// writer.
 //
 // The message is provided with all fields that are not spillable set.
 // Ownership of the message and of the values of the fields is
@@ -68,11 +70,13 @@ func Build[
 ](
 	ctx context.Context,
 	options Options[TMetadata],
+	writer model_core.MessageObjectWriter[TMetadata, TOuterView],
 	message model_core.PatchedMessage[TBuilderPtr, TMetadata],
 	fields ...Field[TBuilderPtr, TOuterView, TMetadata],
 ) (model_core.PatchedMessage[TBuilderPtr, TMetadata], error) {
 	b := builder[TBuilder, TBuilderPtr, TOuterView, TMetadata]{
 		options: options,
+		writer:  writer,
 		message: message,
 		fields:  fields,
 	}
@@ -95,6 +99,7 @@ type builder[
 	TMetadata model_core.ReferenceMetadata,
 ] struct {
 	options Options[TMetadata]
+	writer  model_core.MessageObjectWriter[TMetadata, TOuterView]
 	message model_core.PatchedMessage[TBuilderPtr, TMetadata]
 	fields  []Field[TBuilderPtr, TOuterView, TMetadata]
 
@@ -220,7 +225,7 @@ func (b *builder[TBuilder, TBuilderPtr, TOuterView, TMetadata]) build(ctx contex
 		SetSpilled(
 			(&model_core_pb.DecodableReferenceBuilder{}).
 				SetReference(new(model_core_pb.Reference)).
-				SetDecodingParameters(make([]byte, b.options.Encoder.GetDecodingParametersSizeBytes())).
+				SetDecodingParameters(make([]byte, b.writer.GetDecodingParametersSizeBytes())).
 				Build(),
 		).
 		Build().
@@ -309,7 +314,7 @@ func (b *builder[TBuilder, TBuilderPtr, TOuterView, TMetadata]) build(ctx contex
 // multiple values refer to the same object, but is deterministic.
 func (b *builder[TBuilder, TBuilderPtr, TOuterView, TMetadata]) computeSize(spilled fieldSet) (int, fieldSet) {
 	spillObjectStarts := b.placeInSpillObjects(spilled)
-	sizeBytes := b.sizeBytes + spillObjectStarts.count()*b.options.ReferenceFormat.GetReferenceSizeBytes()
+	sizeBytes := b.sizeBytes + spillObjectStarts.count()*b.writer.GetReferenceSizeBytes()
 	for i := range spilled.indices() {
 		sizeBytes -= b.spilledSavingsSizeBytes[i]
 	}
@@ -421,8 +426,7 @@ func (b *builder[TBuilder, TBuilderPtr, TOuterView, TMetadata]) createSpillObjec
 		field.setInline(message)
 		patcher.Merge(field.getPatcher())
 	}
-	metadataEntry, err := model_core.NewMessageObjectWriter[TMetadata, TOuterView](b.options.ReferenceFormat, b.options.Encoder).
-		WriteObject(ctx, b.options.Capturer, model_core.NewPatchedMessage(message.Build(), patcher))
+	metadataEntry, err := b.writer.WriteObject(ctx, b.options.Capturer, model_core.NewPatchedMessage(message.Build(), patcher))
 	if err != nil {
 		return protorecord.Built[model_core_pb.DecodableReferenceView]{}, util.StatusWrap(err, "Failed to create spill object")
 	}

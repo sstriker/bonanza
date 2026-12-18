@@ -29,7 +29,6 @@ func TestRuleTargetAnalysisGetAspectParameters(t *testing.T) {
 		},
 		thread: eval.NewThread(t.Context(), nil),
 		analysisEncoders: &Encoders[object.LocalReference, model_core.CreatedObjectTree]{
-			Encoder: encoder,
 			Writers: Writers[model_core.CreatedObjectTree]{
 				AspectParameters: model_core.NewMessageObjectWriter[model_core.CreatedObjectTree, model_starlark_pb.Struct_FieldsView](referenceFormat, encoder),
 			},
@@ -43,7 +42,7 @@ func TestRuleTargetAnalysisGetAspectParameters(t *testing.T) {
 	}
 	valueEncodingOptions := &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
 		Context:                  t.Context(),
-		ObjectEncoder:            encoder,
+		ObjectWriters:            model_starlark.NewValueWriters[model_core.CreatedObjectTree](referenceFormat, encoder),
 		ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, referenceFormat)),
 	}
 	boolAttr := func(defaultValue bool) *model_starlark_pb.AttrBuilder {

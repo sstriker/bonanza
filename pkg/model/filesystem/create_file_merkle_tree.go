@@ -10,6 +10,7 @@ import (
 	"bonanza.build/pkg/encoding/utf8stat"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
+	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	"bonanza.build/pkg/storage/dag"
@@ -75,9 +76,9 @@ func CreateFileMerkleTree[T model_core.ReferenceMetadata](ctx context.Context, p
 		ctx,
 		btree.Options[T]{
 			Capturer:           model_core.CreatedObjectCapturerFunc[T](capturer.CaptureFileContentsList),
-			Encoder:            parameters.fileContentsListEncoder,
 			ChunkingParameters: parameters.fileContentsListParameters,
 		},
+		model_core.MessageObjectWriter[T, list_pb.ListView[model_filesystem_pb.FileContentsView]](parameters.fileContentsListWriter),
 		btree.Summarizer[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView, fileContentsSummary](fileContentsSummarizer{}),
 	)
 	defer treeBuilder.Discard()

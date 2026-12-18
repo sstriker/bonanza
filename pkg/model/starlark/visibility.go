@@ -8,7 +8,6 @@ import (
 	pg_label "bonanza.build/pkg/label"
 	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
-	model_encoding "bonanza.build/pkg/model/encoding"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/starlark/eval"
 	"bonanza.build/pkg/starlark/syntax"
@@ -49,14 +48,14 @@ func (MacroVisibility) Truth(*eval.Thread) (bool, error) {
 // or of the default visibility that is provided to repo() or package().
 // It is nil if no visibility is provided explicitly.
 type visibilityArgument[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] interface {
-	getPackageGroup(ctx context.Context, encoder model_encoding.DeterministicBinaryEncoder, chunkingParameters chunking.Parameters, objectCapturer model_core.ObjectCapturer[TReference, TMetadata]) (model_core.PatchedMessage[protorecord.Built[model_starlark_pb.PackageGroupView], TMetadata], error)
+	getPackageGroup(ctx context.Context, writers *ValueWriters[TMetadata], chunkingParameters chunking.Parameters, objectCapturer model_core.ObjectCapturer[TReference, TMetadata]) (model_core.PatchedMessage[protorecord.Built[model_starlark_pb.PackageGroupView], TMetadata], error)
 }
 
 // publicVisibilityArgument is the value of a "visibility" argument that
 // is set to ["//visibility:public"].
 type publicVisibilityArgument[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct{}
 
-func (publicVisibilityArgument[TReference, TMetadata]) getPackageGroup(context.Context, model_encoding.DeterministicBinaryEncoder, chunking.Parameters, model_core.ObjectCapturer[TReference, TMetadata]) (model_core.PatchedMessage[protorecord.Built[model_starlark_pb.PackageGroupView], TMetadata], error) {
+func (publicVisibilityArgument[TReference, TMetadata]) getPackageGroup(context.Context, *ValueWriters[TMetadata], chunking.Parameters, model_core.ObjectCapturer[TReference, TMetadata]) (model_core.PatchedMessage[protorecord.Built[model_starlark_pb.PackageGroupView], TMetadata], error) {
 	return model_core.NewSimplePatchedMessage[TMetadata](
 		(&model_starlark_pb.PackageGroupBuilder{}).
 			SetTree((&model_starlark_pb.PackageGroup_SubpackagesBuilder{}).SetIncludeSubpackages(true).Build()).
@@ -73,8 +72,8 @@ type specificVisibilityArgument[TReference object.BasicReference, TMetadata mode
 	labels []pg_label.CanonicalLabel
 }
 
-func (v specificVisibilityArgument[TReference, TMetadata]) getPackageGroup(ctx context.Context, encoder model_encoding.DeterministicBinaryEncoder, chunkingParameters chunking.Parameters, objectCapturer model_core.ObjectCapturer[TReference, TMetadata]) (model_core.PatchedMessage[protorecord.Built[model_starlark_pb.PackageGroupView], TMetadata], error) {
-	group, err := NewPackageGroupFromVisibility[TMetadata](ctx, v.labels, encoder, chunkingParameters, objectCapturer)
+func (v specificVisibilityArgument[TReference, TMetadata]) getPackageGroup(ctx context.Context, writers *ValueWriters[TMetadata], chunkingParameters chunking.Parameters, objectCapturer model_core.ObjectCapturer[TReference, TMetadata]) (model_core.PatchedMessage[protorecord.Built[model_starlark_pb.PackageGroupView], TMetadata], error) {
+	group, err := NewPackageGroupFromVisibility[TMetadata](ctx, v.labels, writers, chunkingParameters, objectCapturer)
 	if err != nil {
 		return model_core.PatchedMessage[protorecord.Built[model_starlark_pb.PackageGroupView], TMetadata]{}, err
 	}
@@ -176,11 +175,11 @@ type macroVisibilityArgument[TReference object.BasicReference, TMetadata model_c
 	definitionPackage pg_label.CanonicalPackage
 }
 
-func (v macroVisibilityArgument[TReference, TMetadata]) getPackageGroup(ctx context.Context, encoder model_encoding.DeterministicBinaryEncoder, chunkingParameters chunking.Parameters, objectCapturer model_core.ObjectCapturer[TReference, TMetadata]) (model_core.PatchedMessage[protorecord.Built[model_starlark_pb.PackageGroupView], TMetadata], error) {
+func (v macroVisibilityArgument[TReference, TMetadata]) getPackageGroup(ctx context.Context, writers *ValueWriters[TMetadata], chunkingParameters chunking.Parameters, objectCapturer model_core.ObjectCapturer[TReference, TMetadata]) (model_core.PatchedMessage[protorecord.Built[model_starlark_pb.PackageGroupView], TMetadata], error) {
 	// Targets and macro instances declared by symbolic macros are
 	// always visible to the package containing the macro's
 	// definition.
-	return AddPackageToPackageGroup(ctx, v.valueReaders, v.visibility, v.definitionPackage, encoder, chunkingParameters, objectCapturer)
+	return AddPackageToPackageGroup(ctx, v.valueReaders, v.visibility, v.definitionPackage, writers, chunkingParameters, objectCapturer)
 }
 
 // macroVisibilityUnpackerInto is an unpacker for visibilities that are

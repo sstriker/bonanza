@@ -11,6 +11,7 @@ import (
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
 	model_encoding "bonanza.build/pkg/model/encoding"
+	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	"bonanza.build/pkg/storage/object"
 
@@ -43,9 +44,9 @@ func TestParentNodeComputerCombineFailure(t *testing.T) {
 					panic("object should not be captured")
 				},
 			),
-			Encoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
 			ChunkingParameters: util.Must(chunking.NewParameters(1024, 8*1024, object.SHA256V1ReferenceFormat)),
 		},
+		model_core.NewMessageObjectWriter[*MockReferenceMetadata, list_pb.ListView[model_filesystem_pb.FileContentsView]](object.SHA256V1ReferenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 		btree.Summarizer[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView, uint64](failingSummarizer{}),
 	)
 

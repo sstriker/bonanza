@@ -9,6 +9,7 @@ import (
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
 	model_encoding "bonanza.build/pkg/model/encoding"
+	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	messagetype_pb "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_graphanalysis_pb "bonanza.build/pkg/proto/model/evaluation/graphanalysis"
@@ -52,8 +53,8 @@ type recordingArchiveEntry struct {
 //
 // All objects are held in memory until the archive is written.
 type RecordingArchiveWriter struct {
-	encoder            model_encoding.DeterministicBinaryEncoder
 	chunkingParameters chunking.Parameters
+	keysWriter         RecordedKeysWriter[model_core.NoopReferenceMetadata]
 	recordingWriter    model_core.MessageObjectWriter[model_core.NoopReferenceMetadata, model_graphanalysis_pb.RecordingView]
 	manifestWriter     model_core.MessageObjectWriter[model_core.NoopReferenceMetadata, model_core_pb.TopLevelAnyView]
 
@@ -66,8 +67,8 @@ type RecordingArchiveWriter struct {
 // objects, except for the manifest.
 func NewRecordingArchiveWriter(referenceFormat object.ReferenceFormat, encoder model_encoding.DeterministicBinaryEncoder, chunkingParameters chunking.Parameters) *RecordingArchiveWriter {
 	return &RecordingArchiveWriter{
-		encoder:            encoder,
 		chunkingParameters: chunkingParameters,
+		keysWriter:         model_core.NewMessageObjectWriter[model_core.NoopReferenceMetadata, list_pb.ListView[model_graphanalysis_pb.RecordedKeysView]](referenceFormat, encoder),
 		recordingWriter:    model_core.NewMessageObjectWriter[model_core.NoopReferenceMetadata, model_graphanalysis_pb.RecordingView](referenceFormat, encoder),
 		manifestWriter: model_core.NewMessageObjectWriter[model_core.NoopReferenceMetadata, model_core_pb.TopLevelAnyView](
 			referenceFormat,
@@ -88,9 +89,9 @@ func (w *RecordingArchiveWriter) Append(ctx context.Context, name string, outcom
 		outcomes,
 		btree.Options[model_core.NoopReferenceMetadata]{
 			Capturer:           &w.objects,
-			Encoder:            w.encoder,
 			ChunkingParameters: w.chunkingParameters,
 		},
+		w.keysWriter,
 	)
 	if err != nil {
 		return util.StatusWrap(err, "Failed to create recording")

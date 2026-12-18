@@ -88,7 +88,8 @@ func newTargetLabelLeafViews[TReference any](labels []label.CanonicalLabel) mode
 func (c *baseComputer[TReference, TMetadata]) newTargetLabelTreeBuilder(ctx context.Context, analysisEncoders *Encoders[TReference, TMetadata], capturer model_core.CreatedObjectCapturer[TMetadata]) btree.Builder[wellknown.StringValueView, model_analysis_pb.TargetLabelListSummaryView, targetLabelListSummary, TMetadata] {
 	return btree.NewBuilder(
 		ctx,
-		c.btreeOptions(capturer, analysisEncoders),
+		c.btreeOptions(capturer),
+		analysisEncoders.Writers.TargetLabel,
 		btree.Summarizer[wellknown.StringValueView, model_analysis_pb.TargetLabelListSummaryView, targetLabelListSummary](targetLabelListSummarizer{}),
 	)
 }

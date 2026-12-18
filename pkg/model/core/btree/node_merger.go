@@ -2,11 +2,9 @@ package btree
 
 import (
 	model_core "bonanza.build/pkg/model/core"
-	model_encoding "bonanza.build/pkg/model/encoding"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	"bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
-	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
 )
@@ -29,11 +27,9 @@ func newObjectCreatingNodeMerger[
 	TSummary any,
 	TMetadata model_core.ReferenceMetadata,
 ](
-	encoder model_encoding.DeterministicBinaryEncoder,
-	referenceFormat object.ReferenceFormat,
+	writer model_core.MessageObjectWriter[TMetadata, list_pb.ListView[model_core_btree_pb.NodeView[TLeafView, TSummaryView]]],
 	computeParentNode parentNodeComputer[Node[TLeafView, TSummaryView, TSummary], TMetadata],
 ) NodeMerger[Node[TLeafView, TSummaryView, TSummary], TMetadata] {
-	writer := model_core.NewMessageObjectWriter[TMetadata, list_pb.ListView[model_core_btree_pb.NodeView[TLeafView, TSummaryView]]](referenceFormat, encoder)
 	return func(list model_core.PatchedMessage[[]Node[TLeafView, TSummaryView, TSummary], TMetadata]) (model_core.PatchedMessage[Node[TLeafView, TSummaryView, TSummary], TMetadata], error) {
 		// Store the nodes in a List<Node<TLeaf, TSummary>> message.
 		createdObject, err := writer.EncodeObject(

@@ -269,7 +269,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetActionCommandValue(ct
 	// Construct the list of command line arguments.
 	// TODO: Respect use_param_file().
 	referenceFormat := c.referenceFormat
-	argumentsBuilder := newArgumentsBuilder(ctx, actionEncoders.Encoder, referenceFormat, e)
+	argumentsBuilder := newArgumentsBuilder(ctx, &actionEncoders.Writers, referenceFormat, e)
 
 	if !gotAnalysisReaders || !gotStarlarkValueEncoders {
 		return PatchedTargetActionCommandValue[TMetadata]{}, evaluation.ErrMissingDependency
@@ -575,13 +575,15 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetActionCommandValue(ct
 	if packageRelativeOutputPathPattern.Message.IsSet() {
 		outputPathPattern = model_core.Patch(e, packageRelativeOutputPathPattern)
 	}
-	actionBTreeOptions := newActionBTreeOptions(actionEncoders.Encoder, referenceFormat, e)
+	actionBTreeOptions := newActionBTreeOptions(referenceFormat, e)
 	targetPackage := targetLabel.GetCanonicalPackage()
 	packageComponents := strings.FieldsFunc(targetPackage.GetPackagePath(), func(r rune) bool { return r == '/' })
 	for i := len(packageComponents) - 1; i >= 0; i-- {
 		outputPathPattern, err = model_command.PrependDirectoryToPathPattern(
 			ctx,
 			actionBTreeOptions,
+			actionEncoders.Writers.CommandPathPattern,
+			actionEncoders.Writers.CommandPathPatternChildList,
 			packageComponents[i],
 			outputPathPattern,
 		)
@@ -603,6 +605,8 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetActionCommandValue(ct
 		outputPathPattern, err = model_command.PrependDirectoryToPathPattern(
 			ctx,
 			actionBTreeOptions,
+			actionEncoders.Writers.CommandPathPattern,
+			actionEncoders.Writers.CommandPathPatternChildList,
 			component,
 			outputPathPattern,
 		)
@@ -614,7 +618,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetActionCommandValue(ct
 	// Construct the command of the action.
 	command, err := buildCommand(
 		ctx,
-		actionEncoders.Encoder,
+		&actionEncoders.Writers,
 		referenceFormat,
 		e,
 		(&model_command_pb.CommandBuilder{}).

@@ -36,7 +36,7 @@ func TestVisibility(t *testing.T) {
 		objectManager := NewMockObjectManagerForTesting(ctrl)
 		targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
 			ctx,
-			encoder,
+			model_starlark.NewValueWriters[model_core.CreatedObjectTree](chunkingParameters.GetReferenceFormat(), encoder),
 			chunkingParameters,
 			objectManager,
 			&model_starlark.ValueReaders[object.LocalReference]{},
@@ -54,7 +54,7 @@ func TestVisibility(t *testing.T) {
 		thread.SetLocal(model_starlark.LabelResolverKey, labelResolver)
 		thread.SetLocal(model_starlark.ValueEncodingOptionsKey, &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
 			Context:                  ctx,
-			ObjectEncoder:            encoder,
+			ObjectWriters:            model_starlark.NewValueWriters[model_core.CreatedObjectTree](chunkingParameters.GetReferenceFormat(), encoder),
 			ObjectCapturer:           objectManager,
 			ObjectChunkingParameters: chunkingParameters,
 		})

@@ -43,10 +43,14 @@ func readKeys(references protorecord.RepeatedInt[uint64]) []Key {
 	return keys
 }
 
+// RecordedKeysWriter is capable of writing objects of the B-tree in
+// which the keys of a recording are stored.
+type RecordedKeysWriter[TMetadata model_core.ReferenceMetadata] = model_core.MessageObjectWriter[TMetadata, list_pb.ListView[model_graphanalysis_pb.RecordedKeysView]]
+
 // NewRecording converts outcomes to a recording that can be placed in
 // storage. Its keys are stored in a B-tree, as recordings of large
 // builds don't fit in a single object.
-func NewRecording[TMetadata model_core.ReferenceMetadata](ctx context.Context, outcomes *Outcomes, btreeOptions btree.Options[TMetadata]) (model_core.PatchedMessage[*model_graphanalysis_pb.RecordingBuilder, TMetadata], error) {
+func NewRecording[TMetadata model_core.ReferenceMetadata](ctx context.Context, outcomes *Outcomes, btreeOptions btree.Options[TMetadata], keysWriter RecordedKeysWriter[TMetadata]) (model_core.PatchedMessage[*model_graphanalysis_pb.RecordingBuilder, TMetadata], error) {
 	var bad model_core.PatchedMessage[*model_graphanalysis_pb.RecordingBuilder, TMetadata]
 	if len(outcomes.KeyReferenceTypes) == 0 {
 		return bad, status.Error(codes.InvalidArgument, "No key reference types are provided")
@@ -55,6 +59,7 @@ func NewRecording[TMetadata model_core.ReferenceMetadata](ctx context.Context, o
 	keysBuilder := btree.NewBuilder(
 		ctx,
 		btreeOptions,
+		keysWriter,
 		btree.Summarizer[model_graphanalysis_pb.RecordedKeyView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_graphanalysis_pb.RecordedKeyView]{}),
 	)
 	defer keysBuilder.Discard()

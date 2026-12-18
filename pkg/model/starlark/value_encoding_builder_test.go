@@ -26,7 +26,7 @@ func TestEncodeValueMatchesProto(t *testing.T) {
 	// includes members of oneofs containing zero values, which
 	// protobuf-go always emits.
 	options := &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.NoopReferenceMetadata]{
-		ObjectEncoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		ObjectWriters:            model_starlark.NewValueWriters[model_core.NoopReferenceMetadata](object.SHA256V1ReferenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 		ObjectChunkingParameters: util.Must(chunking.NewParameters(1024, 8*1024, object.SHA256V1ReferenceFormat)),
 	}
 	for _, tc := range []struct {

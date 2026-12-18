@@ -53,7 +53,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputePackageValue(ctx context.Co
 // for the top level of a package. It evaluates the package's
 // BUILD.bazel file to obtain the targets and macro instances declared
 // within.
-func (c *baseComputer[TReference, TMetadata]) computeTopLevelPackageValue(ctx context.Context, canonicalPackage label.CanonicalPackage, e PackageEnvironment[TReference, TMetadata], analysisEncoders *Encoders[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference]) (PatchedPackageValue[TMetadata], error) {
+func (c *baseComputer[TReference, TMetadata]) computeTopLevelPackageValue(ctx context.Context, canonicalPackage label.CanonicalPackage, e PackageEnvironment[TReference, TMetadata], analysisEncoders *Encoders[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata]) (PatchedPackageValue[TMetadata], error) {
 	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
 	if err != nil {
 		return PatchedPackageValue[TMetadata]{}, err
@@ -143,7 +143,7 @@ func (c *baseComputer[TReference, TMetadata]) computeTopLevelPackageValue(ctx co
 
 		targetRegistrar := model_starlark.NewTargetRegistrar(
 			ctx,
-			starlarkValueEncoders.Encoder,
+			starlarkValueEncoders.Writers,
 			c.chunkingParameters,
 			e,
 			&starlarkValueEncoders.Readers,
@@ -222,7 +222,8 @@ func (c *baseComputer[TReference, TMetadata]) newPackageTargetsTreeBuilder(ctx c
 	// TODO: Use a proper encoder!
 	return btree.NewBuilder(
 		ctx,
-		c.btreeOptions(capturer, analysisEncoders),
+		c.btreeOptions(capturer),
+		analysisEncoders.Writers.PackageValueTarget,
 		btree.Summarizer[model_starlark_pb.TargetView, model_analysis_pb.TargetListSummaryView, targetListSummary](targetListSummarizer{}),
 	)
 }
@@ -429,7 +430,7 @@ func (r *existingRulesResolver[TReference, TMetadata]) ForEachExistingRule(yield
 // key for a macro instance. It invokes the macro's implementation
 // function to obtain the targets and macro instances declared by the
 // macro instance.
-func (c *baseComputer[TReference, TMetadata]) computeMacroInstancePackageValue(ctx context.Context, canonicalPackage label.CanonicalPackage, macroInstanceNameSuffixes []string, e PackageEnvironment[TReference, TMetadata], analysisEncoders *Encoders[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference]) (PatchedPackageValue[TMetadata], error) {
+func (c *baseComputer[TReference, TMetadata]) computeMacroInstancePackageValue(ctx context.Context, canonicalPackage label.CanonicalPackage, macroInstanceNameSuffixes []string, e PackageEnvironment[TReference, TMetadata], analysisEncoders *Encoders[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata]) (PatchedPackageValue[TMetadata], error) {
 	analysisReaders := &analysisEncoders.Readers
 	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
 	if err != nil {
@@ -503,7 +504,7 @@ func (c *baseComputer[TReference, TMetadata]) computeMacroInstancePackageValue(c
 	// implicitly.
 	targetRegistrar := model_starlark.NewMacroTargetRegistrar(
 		ctx,
-		starlarkValueEncoders.Encoder,
+		starlarkValueEncoders.Writers,
 		c.chunkingParameters,
 		e,
 		valueReaders,

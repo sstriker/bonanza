@@ -16,7 +16,6 @@ import (
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
 	"bonanza.build/pkg/model/core/spill"
-	model_encoding "bonanza.build/pkg/model/encoding"
 	"bonanza.build/pkg/model/evaluation"
 	model_executewithstorage "bonanza.build/pkg/model/executewithstorage"
 	"bonanza.build/pkg/proto/encoding/protorecord/messagetype"
@@ -113,13 +112,14 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 func convertDictToEnvironmentVariableList[TMetadata model_core.ReferenceMetadata](
 	ctx context.Context,
 	environment map[string]string,
-	actionEncoder model_encoding.DeterministicBinaryEncoder,
+	actionWriters *ActionWriters[TMetadata],
 	referenceFormat object.ReferenceFormat,
 	capturer model_core.CreatedObjectCapturer[TMetadata],
 ) (model_core.PatchedMessage[protorecord.Built[protorecord.RepeatedMessage[model_command_pb.EnvironmentVariableListView]], TMetadata], error) {
 	environmentVariablesBuilder := btree.NewBuilder(
 		ctx,
-		newActionBTreeOptions(actionEncoder, referenceFormat, capturer),
+		newActionBTreeOptions(referenceFormat, capturer),
+		actionWriters.CommandEnvironmentVariableList,
 		btree.Summarizer[model_command_pb.EnvironmentVariableView, model_command_pb.EnvironmentVariableListSummaryView, string](model_command.EnvironmentVariableListSummarizer),
 	)
 	defer environmentVariablesBuilder.Discard()
@@ -146,10 +146,9 @@ func convertDictToEnvironmentVariableList[TMetadata model_core.ReferenceMetadata
 // newActionBTreeOptions returns the options that are needed to
 // construct B-trees that are stored in commands of actions. These use
 // fixed chunking parameters.
-func newActionBTreeOptions[TMetadata model_core.ReferenceMetadata](actionEncoder model_encoding.DeterministicBinaryEncoder, referenceFormat object.ReferenceFormat, capturer model_core.CreatedObjectCapturer[TMetadata]) btree.Options[TMetadata] {
+func newActionBTreeOptions[TMetadata model_core.ReferenceMetadata](referenceFormat object.ReferenceFormat, capturer model_core.CreatedObjectCapturer[TMetadata]) btree.Options[TMetadata] {
 	return btree.Options[TMetadata]{
 		Capturer:           capturer,
-		Encoder:            actionEncoder,
 		ChunkingParameters: newActionChunkingParameters(referenceFormat),
 	}
 }
@@ -163,11 +162,9 @@ func newActionChunkingParameters(referenceFormat object.ReferenceFormat) chunkin
 // newActionSpillOptions returns the options that are needed to
 // construct messages containing Spillable fields that are stored in
 // commands of actions.
-func newActionSpillOptions[TMetadata model_core.ReferenceMetadata](actionEncoder model_encoding.DeterministicBinaryEncoder, referenceFormat object.ReferenceFormat, capturer model_core.CreatedObjectCapturer[TMetadata]) spill.Options[TMetadata] {
+func newActionSpillOptions[TMetadata model_core.ReferenceMetadata](referenceFormat object.ReferenceFormat, capturer model_core.CreatedObjectCapturer[TMetadata]) spill.Options[TMetadata] {
 	return spill.Options[TMetadata]{
 		Capturer:         capturer,
-		Encoder:          actionEncoder,
-		ReferenceFormat:  referenceFormat,
 		MinimumSizeBytes: newActionChunkingParameters(referenceFormat).GetMinimumSizeBytes(),
 	}
 }
@@ -190,7 +187,7 @@ func newPlainArgumentList[TMetadata model_core.ReferenceMetadata](arguments ...s
 // large. Ownership of the values is transferred to buildCommand().
 func buildCommand[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
 	ctx context.Context,
-	actionEncoder model_encoding.DeterministicBinaryEncoder,
+	actionWriters *ActionWriters[TMetadata],
 	referenceFormat object.ReferenceFormat,
 	capturer model_core.ObjectCapturer[TReference, TMetadata],
 	command *model_command_pb.CommandBuilder,
@@ -206,7 +203,8 @@ func buildCommand[TReference object.BasicReference, TMetadata model_core.Referen
 		SetFileCreationParameters(model_core.Patch(capturer, fileCreationParameters).Merge(patcher))
 	return spill.Build(
 		ctx,
-		newActionSpillOptions(actionEncoder, referenceFormat, capturer),
+		newActionSpillOptions(referenceFormat, capturer),
+		actionWriters.CommandCommand,
 		model_core.NewPatchedMessage(command, patcher),
 		spill.NewListField((*model_command_pb.CommandBuilder).SetArguments, arguments),
 		spill.NewListField((*model_command_pb.CommandBuilder).SetEnvironmentVariables, environmentVariables),
@@ -241,10 +239,11 @@ func newArgumentListLeaf(argument string) argumentListNode {
 	return btree.NewLeaf[model_command_pb.StringTemplateView, wellknown.EmptyView](model_command.NewPlainStringTemplate(argument), struct{}{})
 }
 
-func newArgumentsBuilder[TMetadata model_core.ReferenceMetadata](ctx context.Context, actionEncoder model_encoding.DeterministicBinaryEncoder, referenceFormat object.ReferenceFormat, objectCapturer model_core.CreatedObjectCapturer[TMetadata]) btree.Builder[model_command_pb.StringTemplateView, wellknown.EmptyView, struct{}, TMetadata] {
+func newArgumentsBuilder[TMetadata model_core.ReferenceMetadata](ctx context.Context, actionWriters *ActionWriters[TMetadata], referenceFormat object.ReferenceFormat, objectCapturer model_core.CreatedObjectCapturer[TMetadata]) btree.Builder[model_command_pb.StringTemplateView, wellknown.EmptyView, struct{}, TMetadata] {
 	return btree.NewBuilder(
 		ctx,
-		newActionBTreeOptions(actionEncoder, referenceFormat, objectCapturer),
+		newActionBTreeOptions(referenceFormat, objectCapturer),
+		actionWriters.CommandArgumentList,
 		btree.Summarizer[model_command_pb.StringTemplateView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_command_pb.StringTemplateView]{}),
 	)
 }

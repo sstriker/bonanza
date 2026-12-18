@@ -52,7 +52,7 @@ func TestRepositoryRuleReference(t *testing.T) {
 	thread.SetLocal(model_starlark.CanonicalPackageKey, util.Must(label.NewCanonicalPackage("@@rules+")))
 	thread.SetLocal(model_starlark.ValueEncodingOptionsKey, &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.NoopReferenceMetadata]{
 		Context:                  t.Context(),
-		ObjectEncoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		ObjectWriters:            model_starlark.NewValueWriters[model_core.NoopReferenceMetadata](object.SHA256V1ReferenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 		ObjectCapturer:           model_core.NewDiscardingObjectCapturer[object.LocalReference](),
 		ObjectChunkingParameters: util.Must(chunking.NewParameters(1024, 8*1024, object.SHA256V1ReferenceFormat)),
 	})

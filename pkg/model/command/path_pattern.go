@@ -39,6 +39,8 @@ func NewPathPatternMatchingEverything[TMetadata model_core.ReferenceMetadata]() 
 func newPathPattern[TMetadata model_core.ReferenceMetadata](
 	ctx context.Context,
 	options btree.Options[TMetadata],
+	patternWriter model_core.MessageObjectWriter[TMetadata, model_command_pb.PathPatternView],
+	childListWriter model_core.MessageObjectWriter[TMetadata, list_pb.ListView[model_command_pb.PathPattern_ChildNodeView]],
 	children []pathPatternChild[TMetadata],
 ) (model_core.PatchedMessage[protorecord.Built[model_command_pb.PathPatternView], TMetadata], error) {
 	if len(children) == 0 {
@@ -48,6 +50,7 @@ func newPathPattern[TMetadata model_core.ReferenceMetadata](
 	childrenBuilder := btree.NewBuilder(
 		ctx,
 		options,
+		childListWriter,
 		btree.Summarizer[model_command_pb.PathPattern_ChildView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_command_pb.PathPattern_ChildView]{}),
 	)
 	defer childrenBuilder.Discard()
@@ -77,10 +80,9 @@ func newPathPattern[TMetadata model_core.ReferenceMetadata](
 		ctx,
 		spill.Options[TMetadata]{
 			Capturer:         options.Capturer,
-			Encoder:          options.Encoder,
-			ReferenceFormat:  options.ChunkingParameters.GetReferenceFormat(),
 			MinimumSizeBytes: options.ChunkingParameters.GetMinimumSizeBytes(),
 		},
+		patternWriter,
 		model_core.NewSimplePatchedMessage[TMetadata](&model_command_pb.PathPatternBuilder{}),
 		spill.NewListField(
 			(*model_command_pb.PathPatternBuilder).SetChildren,
@@ -103,10 +105,12 @@ func newPathPattern[TMetadata model_core.ReferenceMetadata](
 func PrependDirectoryToPathPattern[TMetadata model_core.ReferenceMetadata](
 	ctx context.Context,
 	options btree.Options[TMetadata],
+	patternWriter model_core.MessageObjectWriter[TMetadata, model_command_pb.PathPatternView],
+	childListWriter model_core.MessageObjectWriter[TMetadata, list_pb.ListView[model_command_pb.PathPattern_ChildNodeView]],
 	name string,
 	pattern model_core.PatchedMessage[protorecord.Built[model_command_pb.PathPatternView], TMetadata],
 ) (model_core.PatchedMessage[protorecord.Built[model_command_pb.PathPatternView], TMetadata], error) {
-	return newPathPattern(ctx, options, []pathPatternChild[TMetadata]{{
+	return newPathPattern(ctx, options, patternWriter, childListWriter, []pathPatternChild[TMetadata]{{
 		name:    name,
 		pattern: pattern,
 	}})
@@ -141,6 +145,8 @@ func (s *PathPatternSet[TMetadata]) Add(path iter.Seq[string]) {
 func (s *PathPatternSet[TMetadata]) Build(
 	ctx context.Context,
 	options btree.Options[TMetadata],
+	patternWriter model_core.MessageObjectWriter[TMetadata, model_command_pb.PathPatternView],
+	childListWriter model_core.MessageObjectWriter[TMetadata, list_pb.ListView[model_command_pb.PathPattern_ChildNodeView]],
 ) (model_core.PatchedMessage[protorecord.Built[model_command_pb.PathPatternView], TMetadata], error) {
 	if s.included {
 		return NewPathPatternMatchingEverything[TMetadata](), nil
@@ -151,7 +157,7 @@ func (s *PathPatternSet[TMetadata]) Build(
 
 	children := make([]pathPatternChild[TMetadata], 0, len(s.children))
 	for _, name := range slices.Sorted(maps.Keys(s.children)) {
-		pattern, err := s.children[name].Build(ctx, options)
+		pattern, err := s.children[name].Build(ctx, options, patternWriter, childListWriter)
 		if err != nil {
 			for _, child := range children {
 				child.pattern.Discard()
@@ -163,7 +169,7 @@ func (s *PathPatternSet[TMetadata]) Build(
 			pattern: pattern,
 		})
 	}
-	return newPathPattern(ctx, options, children)
+	return newPathPattern(ctx, options, patternWriter, childListWriter, children)
 }
 
 // PathPatternGetChildren returns the children of a path pattern,

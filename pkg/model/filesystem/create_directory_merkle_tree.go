@@ -548,9 +548,9 @@ func newDirectoryEntriesBTreeBuilder[TMetadata model_core.ReferenceMetadata](
 		ctx,
 		btree.Options[TMetadata]{
 			Capturer:           capturer,
-			Encoder:            parameters.encoder,
 			ChunkingParameters: parameters.directoriesParameters,
 		},
+		model_core.MessageObjectWriter[TMetadata, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](parameters.directoryEntriesWriter),
 		btree.Summarizer[model_filesystem_pb.DirectoryLeafView, model_filesystem_pb.DirectorySummaryView, directoryEntrySummary](directoryEntrySummarizer{}),
 	)
 }
