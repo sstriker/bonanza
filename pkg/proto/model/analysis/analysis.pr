@@ -2453,11 +2453,36 @@ message QueryResult {
     // be returned. Returning less detail significantly reduces the
     // size of the results.
     QueryTarget.DefinitionDetail definition_detail = 3;
+
+    // The order in which targets should be returned.
+    Order order = 4;
+  }
+
+  // The order in which the targets yielded by a query expression are
+  // returned.
+  enum Order {
+    // Return targets in the order defined by
+    // label.CanonicalLabel.Compare().
+    LABEL = 0;
+
+    // Return targets in dependency order, so that every target is
+    // returned before the targets yielded by the query expression on
+    // which it depends directly, unless they are part of a cycle. The
+    // order is computed as done by Bazel's --order_output=full: from
+    // each target in label order, a depth-first search is performed
+    // that follows dependencies on unvisited targets in label order.
+    // Targets are returned in the reverse of the order in which the
+    // search finishes visiting them.
+    //
+    // For this purpose, labels are ordered as done by Bazel: targets
+    // in the root module's repo come first, and other targets are
+    // ordered by canonical repo name. Package paths and target names
+    // are compared as strings.
+    DEPENDENCIES = 1;
   }
 
   message Value {
-    // Targets yielded by the query expression, in the order defined by
-    // label.CanonicalLabel.Compare().
+    // Targets yielded by the query expression, in the requested order.
     repeated QueryTargetList targets = 1;
   }
 }

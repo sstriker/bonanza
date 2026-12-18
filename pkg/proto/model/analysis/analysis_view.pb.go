@@ -146,6 +146,41 @@ func (x Args_UseParamFile_Format) String() string {
 	return strconv.Itoa(int(x))
 }
 
+type QueryResult_Order int32
+
+const (
+	QueryResult_LABEL        QueryResult_Order = 0
+	QueryResult_DEPENDENCIES QueryResult_Order = 1
+)
+
+// Enum value maps for QueryResult_Order.
+var (
+	QueryResult_Order_name = map[int32]string{
+		0: "LABEL",
+		1: "DEPENDENCIES",
+	}
+	QueryResult_Order_value = map[string]int32{
+		"LABEL":        0,
+		"DEPENDENCIES": 1,
+	}
+)
+
+// Enum returns a pointer to a copy of the enum value.
+func (x QueryResult_Order) Enum() *QueryResult_Order {
+	p := new(QueryResult_Order)
+	*p = x
+	return p
+}
+
+// String returns the name of the enum value, or its number if it
+// does not have a name.
+func (x QueryResult_Order) String() string {
+	if name, ok := QueryResult_Order_name[int32(x)]; ok {
+		return name
+	}
+	return strconv.Itoa(int(x))
+}
+
 type QueryTarget_DefinitionDetail int32
 
 const (
@@ -22326,6 +22361,15 @@ func (QueryResult_KeyView) validate(r protorecord.Region, maximumDepth, linkTabl
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.QueryResult.Key", "definition_detail", err)
 			}
+		case 4:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateInt(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedInt(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.QueryResult.Key", "order", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -22355,6 +22399,12 @@ func (v QueryResult_KeyView) GetDefinitionDetail() QueryTarget_DefinitionDetail 
 	return QueryTarget_DefinitionDetail(protorecord.DecodeInt(payload))
 }
 
+// GetOrder returns the value of field order.
+func (v QueryResult_KeyView) GetOrder() QueryResult_Order {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 4)
+	return QueryResult_Order(protorecord.DecodeInt(payload))
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v QueryResult_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -22371,7 +22421,7 @@ func (v QueryResult_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v QueryResult_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0, nil)
+	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0, nil)
 }
 
 // QueryResult_ValueView is a read-only view of message bonanza.model.analysis.QueryResult.Value.
