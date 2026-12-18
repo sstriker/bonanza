@@ -49,7 +49,9 @@ type functionDefinition struct {
 	// therefore yield different values. Such functions must belong
 	// to a tier of the frontier that is part of every non-empty deep
 	// stop set, so that cache entries derived from their values are
-	// always keyed by those values.
+	// always keyed by those values. As their graphlets and values are
+	// written such that the first one is kept, while deep entries are
+	// not, keys in that tier may not have deep entries.
 	Impure string `json:"impure"`
 }
 
@@ -101,6 +103,12 @@ func validateComputerDefinition(computerDefinition *computerDefinition) error {
 			if stopSetTier, stopSet := getStopSetWithoutTier(computerDefinition, functionDefinition.FrontierTier); stopSet != nil {
 				return fmt.Errorf("function %s must belong to a tier of the frontier that is part of every non-empty deep stop set, as it is not pure (%s), while deep stop set %#v of tier %#v does not contain tier %#v", functionName, impure, stopSet, stopSetTier, functionDefinition.FrontierTier)
 			}
+			// Only the graphlets and values of such keys
+			// are written such that the first value written
+			// is kept, not their deep entries.
+			if getDeepStopSetsCount(computerDefinition, functionDefinition.FrontierTier) > 0 {
+				return fmt.Errorf("function %s cannot belong to frontier tier %#v, as keys in that tier have deep entries, while it is not pure: %s", functionName, functionDefinition.FrontierTier, impure)
+			}
 		}
 	}
 	return nil
@@ -119,6 +127,17 @@ func tierHasEmptyStopSet(computerDefinition *computerDefinition, tierName string
 		}
 	}
 	return false
+}
+
+// getDeepStopSetsCount returns the number of deep stop sets of a tier
+// of the frontier.
+func getDeepStopSetsCount(computerDefinition *computerDefinition, tierName string) int {
+	for _, frontierTier := range computerDefinition.FrontierTiers {
+		if frontierTier.Name == tierName {
+			return len(frontierTier.DeepStopSets)
+		}
+	}
+	return 0
 }
 
 // getStopSetWithoutTier returns a non-empty deep stop set that does not
@@ -460,6 +479,18 @@ func main() {
 	fmt.Printf("var NeverCachedKeyTypes = []string{\n")
 	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
 		if computerDefinition.Functions[functionName].NeverCached {
+			fmt.Printf("\tkeyMessageName%s,\n", functionName)
+		}
+	}
+	fmt.Printf("}\n")
+
+	// Key types of functions that are not pure.
+	fmt.Printf("// ImpureKeyTypes contains the key types of functions that are not\n")
+	fmt.Printf("// pure, meaning that different evaluations of the same key may\n")
+	fmt.Printf("// yield different values.\n")
+	fmt.Printf("var ImpureKeyTypes = []string{\n")
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		if computerDefinition.Functions[functionName].Impure != "" {
 			fmt.Printf("\tkeyMessageName%s,\n", functionName)
 		}
 	}

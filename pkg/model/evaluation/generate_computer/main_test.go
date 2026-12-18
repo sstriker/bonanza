@@ -71,6 +71,20 @@ func TestValidateComputerDefinition(t *testing.T) {
 		}), "function ModuleExtensionRepos must belong to a tier of the frontier that is part of every non-empty deep stop set, as it is not pure (runs module extensions), while deep stop set []string{\"source\"} of tier \"repo\" does not contain tier \"repo\"")
 	})
 
+	t.Run("ImpureWithDeepEntries", func(t *testing.T) {
+		// Deep entries are written such that the last value
+		// written is kept. Keys of impure functions may thus
+		// not have them.
+		require.EqualError(t, validateComputerDefinition(&computerDefinition{
+			Functions: map[string]functionDefinition{
+				"ModuleExtensionRepos": {FrontierTier: "repo", Impure: "runs module extensions"},
+			},
+			FrontierTiers: []frontierTierDefinition{
+				{Name: "repo", DeepStopSets: [][]string{{"repo"}}},
+			},
+		}), "function ModuleExtensionRepos cannot belong to frontier tier \"repo\", as keys in that tier have deep entries, while it is not pure: runs module extensions")
+	})
+
 	t.Run("DependingOnEmptyStopSet", func(t *testing.T) {
 		// A deep entry for the empty stop set is not keyed by
 		// the values of impure functions. Other keys in the

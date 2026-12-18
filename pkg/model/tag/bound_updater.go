@@ -16,5 +16,26 @@ import (
 //   - References can be of an arbitrary type, instead of just
 //     object.LocalReference as contained in tag.SignedValue.
 type BoundUpdater[TReference any] interface {
+	// UpdateTag writes a value without an epoch. If the tag is
+	// written multiple times, storage keeps the value having the
+	// highest timestamp.
 	UpdateTag(ctx context.Context, keyHash [sha256.Size]byte, reference TReference) error
+
+	// UpdateResultTag writes a value having epoch zero. If the tag
+	// is written multiple times, storage keeps the value having the
+	// lowest timestamp, unless a value without an epoch is stored.
+	// See bonanza.storage.tag.Value.epoch.
+	//
+	// Once storage has processed the write, the reference of the
+	// value that storage kept is passed to the receiver. It differs
+	// from the provided reference if another value was preferred.
+	// The receiver is also told whether the value that storage kept
+	// was written as a result, as opposed to a value without an
+	// epoch, which is preferred over any result.
+	UpdateResultTag(ctx context.Context, keyHash [sha256.Size]byte, reference TReference, receiver ResultTagReceiver[TReference]) error
 }
+
+// ResultTagReceiver is called by BoundUpdater.UpdateResultTag() to
+// report the reference of the value that storage kept, and whether
+// that value was written as a result. It must not block.
+type ResultTagReceiver[TReference any] func(kept TReference, keptIsResult bool)

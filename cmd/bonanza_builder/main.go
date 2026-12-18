@@ -200,6 +200,7 @@ func main() {
 						configuration.GetMaximumHoistedDependenciesCount(),
 						frontier,
 						neverCached,
+						model_analysis.ImpureKeyTypes,
 						binaryEncoderFactory,
 						clock.SystemClock,
 						keyRegistry,

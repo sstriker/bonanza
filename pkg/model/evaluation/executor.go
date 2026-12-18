@@ -69,6 +69,7 @@ type executor struct {
 	maximumHoistedDependenciesCount        uint32
 	frontier                               *Frontier
 	neverCached                            *NeverCachedKeyTypes
+	impureKeyTypes                         []string
 	binaryEncoderFactory                   model_encoding.BinaryEncoderFactory
 	clock                                  clock.Clock
 	registry                               *reflection.Registry
@@ -91,6 +92,7 @@ func NewExecutor(
 	maximumHoistedDependenciesCount uint32,
 	frontier *Frontier,
 	neverCached *NeverCachedKeyTypes,
+	impureKeyTypes []string,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
 	clock clock.Clock,
 	registry *reflection.Registry,
@@ -110,6 +112,7 @@ func NewExecutor(
 		maximumHoistedDependenciesCount:        maximumHoistedDependenciesCount,
 		frontier:                               frontier,
 		neverCached:                            neverCached,
+		impureKeyTypes:                         impureKeyTypes,
 		binaryEncoderFactory:                   binaryEncoderFactory,
 		clock:                                  clock,
 		registry:                               registry,
@@ -356,6 +359,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			int(e.maximumHoistedDependenciesCount),
 			e.frontier,
 			e.neverCached,
+			e.impureKeyTypes,
 		)
 
 		// Create KeyState for keys for which overrides are present.

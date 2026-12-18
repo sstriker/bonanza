@@ -19,6 +19,7 @@ import (
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_evaluation "bonanza.build/pkg/model/evaluation"
 	model_parser "bonanza.build/pkg/model/parser"
+	model_tag "bonanza.build/pkg/model/tag"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
@@ -43,6 +44,9 @@ type cacheTestStorage struct {
 	lock    sync.Mutex
 	objects map[object.LocalReference]*object.Contents
 	tags    map[[sha256.Size]byte]object.LocalReference
+	// The timestamps of the values of tags that were written
+	// through UpdateResultTag().
+	resultTimestamps map[[sha256.Size]byte]time.Time
 
 	// The number of tags that were resolved, and the number of
 	// those that were resolved successfully.
@@ -64,6 +68,7 @@ func newCacheTestStorage() *cacheTestStorage {
 	return &cacheTestStorage{
 		objects:                 map[object.LocalReference]*object.Contents{},
 		tags:                    map[[sha256.Size]byte]object.LocalReference{},
+		resultTimestamps:        map[[sha256.Size]byte]time.Time{},
 		resolvedTags:            map[[sha256.Size]byte]struct{}{},
 		keyedDecodingParameters: map[[sha256.Size]byte][]byte{},
 	}
@@ -114,8 +119,59 @@ func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]
 func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) error {
 	s.lock.Lock()
 	s.tags[keyHash] = reference
+	delete(s.resultTimestamps, keyHash)
 	s.writes = append(s.writes, keyHash)
 	s.lock.Unlock()
+	return nil
+}
+
+func (s *cacheTestStorage) UpdateResultTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference, receiver model_tag.ResultTagReceiver[object.LocalReference]) error {
+	receiver(s.updateResultTag(keyHash, reference, time.Unix(0, 0)))
+	return nil
+}
+
+// updateResultTag writes a value with epoch zero, like storage does:
+// a value written without an epoch is kept, and among values with
+// epoch zero, the one having the lowest timestamp is kept. The
+// reference of the value that is kept is returned, and whether it was
+// written as a result.
+func (s *cacheTestStorage) updateResultTag(keyHash [sha256.Size]byte, reference object.LocalReference, timestamp time.Time) (object.LocalReference, bool) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.writes = append(s.writes, keyHash)
+	if existing, ok := s.tags[keyHash]; ok {
+		existingTimestamp, isResult := s.resultTimestamps[keyHash]
+		if !isResult || !timestamp.Before(existingTimestamp) {
+			return existing, isResult
+		}
+	}
+	s.tags[keyHash] = reference
+	s.resultTimestamps[keyHash] = timestamp
+	return reference, true
+}
+
+// cacheTestTagStore is the tag store of a cacheTestHarness. It writes
+// values through UpdateResultTag() with the time of the harness's
+// clock as their timestamp. It can hold these writes back, so that
+// tests can let them arrive after writes of other builds.
+type cacheTestTagStore struct {
+	*cacheTestStorage
+	harness *cacheTestHarness
+}
+
+func (s cacheTestTagStore) UpdateResultTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference, receiver model_tag.ResultTagReceiver[object.LocalReference]) error {
+	h := s.harness
+	timestamp := h.clock.now
+	write := func() {
+		receiver(s.updateResultTag(keyHash, reference, timestamp))
+	}
+	h.heldResultTagsLock.Lock()
+	defer h.heldResultTagsLock.Unlock()
+	if h.holdResultTags {
+		h.heldResultTags = append(h.heldResultTags, write)
+	} else {
+		write()
+	}
 	return nil
 }
 
@@ -244,6 +300,14 @@ type cacheTestHarness struct {
 	// The key types that are never cached during the next build,
 	// if any.
 	neverCached *model_evaluation.NeverCachedKeyTypes
+	// The key types of functions that are not pure during the next
+	// build, if any.
+	impureKeyTypes []string
+	// If set, writes through UpdateResultTag() are held back until
+	// releaseResultTags() is called.
+	holdResultTags     bool
+	heldResultTagsLock sync.Mutex
+	heldResultTags     []func()
 
 	// If set, called by build() after evaluation completes and
 	// before results are uploaded.
@@ -407,7 +471,7 @@ func (h *cacheTestHarness) build(
 		object.SHA256V1ReferenceFormat,
 		testChunkingParameters,
 		h.storage,
-		h.storage,
+		cacheTestTagStore{cacheTestStorage: h.storage, harness: h},
 		/* actionTagKeyReference = */ object.MustNewSHA256V1LocalReference("9aa6b4ec3b3a1b6c3c4d7b0b07dcb1f3ee5e2e2a59a4b2e5e1f4e0de8d0e5c1a", 100, 0, 0, 0),
 		h.graphletReader,
 		h.lookupResultReader,
@@ -420,6 +484,7 @@ func (h *cacheTestHarness) build(
 		h.maximumHoistedDependenciesCount,
 		h.frontier,
 		h.neverCached,
+		h.impureKeyTypes,
 	)
 
 	for key, value := range overrides {
@@ -478,6 +543,18 @@ func (h *cacheTestHarness) build(
 		h.afterUpload(recursiveComputer)
 	}
 	return computer.rootValue, computer.evaluations
+}
+
+// releaseResultTags applies the writes through UpdateResultTag() that
+// were held back, and stops holding back writes.
+func (h *cacheTestHarness) releaseResultTags() {
+	h.heldResultTagsLock.Lock()
+	defer h.heldResultTagsLock.Unlock()
+	for _, write := range h.heldResultTags {
+		write()
+	}
+	h.heldResultTags = nil
+	h.holdResultTags = false
 }
 
 // getProbeName returns the name of the probe key of the next build.
@@ -1309,6 +1386,7 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		/* maximumHoistedDependenciesCount = */ math.MaxInt,
 		/* frontier = */ nil,
 		/* neverCached = */ nil,
+		/* impureKeyTypes = */ nil,
 	)
 	for key := uint32(1); key <= overriddenKeys; key++ {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(key)))
