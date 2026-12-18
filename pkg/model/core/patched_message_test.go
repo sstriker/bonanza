@@ -16,6 +16,7 @@ import (
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
 	"go.uber.org/mock/gomock"
@@ -258,9 +259,51 @@ func TestDeterministicMessageObjectCreator(t *testing.T) {
 		)
 		require.NoError(t, err)
 		require.Equal(t, expectedObject.Value.Contents, capturedObject.Contents)
+		require.Same(t, expectedObject.Value.Monitor, capturedObject.Monitor)
 		require.Equal(t, expectedObject.Value.GetLocalReference(), metadataEntry.Value.LocalReference)
 		require.Equal(t, expectedObject.GetDecodingParameters(), metadataEntry.GetDecodingParameters())
 	})
+
+	t.Run("Metrics", func(t *testing.T) {
+		// Objects should be counted under the name of the
+		// message type, both when they are created, and when
+		// capturers report that they were written to storage.
+		creator := model_core.NewDeterministicMessageObjectCreator[model_core.NoopReferenceMetadata, model_core_pb.OpaqueView](
+			referenceFormat,
+			model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		)
+		const typeName = "bonanza.model.core.Opaque"
+		createdBefore := getObjectCreatorCounter(t, "bonanza_object_creator_objects_created_total", typeName)
+		writtenBefore := getObjectCreatorCounter(t, "bonanza_object_creator_objects_written_total", typeName)
+		writtenBytesBefore := getObjectCreatorCounter(t, "bonanza_object_creator_objects_written_bytes_total", typeName)
+
+		createdObject, err := creator.CreateObject(model_core.BuildPatched(newReferenceListForTesting(3)))
+		require.NoError(t, err)
+		createdObject.Value.Monitor.ReportWritten(len(createdObject.Value.GetFullData()))
+
+		require.Equal(t, createdBefore+1, getObjectCreatorCounter(t, "bonanza_object_creator_objects_created_total", typeName))
+		require.Equal(t, writtenBefore+1, getObjectCreatorCounter(t, "bonanza_object_creator_objects_written_total", typeName))
+		require.Equal(t, writtenBytesBefore+float64(len(createdObject.Value.GetFullData())), getObjectCreatorCounter(t, "bonanza_object_creator_objects_written_bytes_total", typeName))
+	})
+}
+
+// getObjectCreatorCounter returns the value of one of the counters of
+// DeterministicMessageObjectCreator for a given type of message.
+func getObjectCreatorCounter(t *testing.T, name, typeName string) float64 {
+	metricFamilies, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	for _, metricFamily := range metricFamilies {
+		if metricFamily.GetName() == name {
+			for _, metric := range metricFamily.GetMetric() {
+				for _, label := range metric.GetLabel() {
+					if label.GetName() == "type" && label.GetValue() == typeName {
+						return metric.GetCounter().GetValue()
+					}
+				}
+			}
+		}
+	}
+	return 0
 }
 
 func TestDeterministicMessageObjectCreatorInvalidDecodingParameters(t *testing.T) {

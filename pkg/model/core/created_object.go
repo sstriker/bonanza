@@ -11,9 +11,27 @@ import (
 // ReferencePatcher. It also holds the metadata that was provided
 // to ReferencePatcher.AddReference(), provided in the same order
 // as the outgoing references of the created object.
+//
+// Monitor is notified of events in the lifetime of the object, such as
+// it being written to storage. It may be nil.
 type CreatedObject[TMetadata ReferenceMetadata] struct {
 	*object.Contents
 	Metadata []TMetadata
+	Monitor  CreatedObjectMonitor
+}
+
+// CreatedObjectMonitor is notified of events in the lifetime of created
+// objects. A single monitor is typically shared by all objects of a
+// given type, meaning it may be used to collect metrics per type.
+type CreatedObjectMonitor interface {
+	// ReportCreated is called by the code that creates an object,
+	// after creating it.
+	ReportCreated()
+
+	// ReportWritten is called by capturers when they write the
+	// contents of an object to storage, because storage did not
+	// have them yet.
+	ReportWritten(sizeBytes int)
 }
 
 // Capture the contents of a created object, returning the metadata of
