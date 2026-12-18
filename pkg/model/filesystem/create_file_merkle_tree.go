@@ -118,6 +118,7 @@ func CreateFileMerkleTree[T model_core.ReferenceMetadata](ctx context.Context, p
 			if err != nil {
 				return model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], T]{}, err
 			}
+			fileChunkMonitor.ReportCreated()
 			chunkMetadata, err := capturer.CaptureChunk(ctx, encodedChunk.Value)
 			if err != nil {
 				return model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], T]{}, err

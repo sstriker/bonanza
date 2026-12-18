@@ -19,6 +19,11 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// fileChunkMonitor counts objects containing chunks of files. Unlike
+// other objects, these don't contain messages, so they are counted
+// under a fixed name.
+var fileChunkMonitor = model_core.NewMetricsCreatedObjectMonitor("file chunk")
+
 // FileCreationParameters contains parameters such as encoders, and
 // minimum object sizes that need to be considered when creating
 // Merkle trees of files.

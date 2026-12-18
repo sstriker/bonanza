@@ -2,11 +2,46 @@ package core
 
 import (
 	"context"
+	"sync"
 
 	"bonanza.build/pkg/encoding/protorecord"
 	model_encoding "bonanza.build/pkg/model/encoding"
 	"bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	"bonanza.build/pkg/storage/object"
+
+	"github.com/prometheus/client_golang/prometheus"
+)
+
+var (
+	objectCreatorPrometheusMetrics sync.Once
+
+	objectCreatorObjectsCreated = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "object_creator",
+			Name:      "objects_created_total",
+			Help:      "Number of objects created, by type of contents.",
+		},
+		[]string{"type"},
+	)
+	objectCreatorObjectsWritten = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "object_creator",
+			Name:      "objects_written_total",
+			Help:      "Number of created objects whose contents were written to storage, because storage did not have them yet, by type of contents.",
+		},
+		[]string{"type"},
+	)
+	objectCreatorObjectsWrittenBytes = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "object_creator",
+			Name:      "objects_written_bytes_total",
+			Help:      "Combined size of created objects whose contents were written to storage, because storage did not have them yet, by type of contents.",
+		},
+		[]string{"type"},
+	)
 )
 
 // DeterministicMessageObjectCreator creates objects containing messages
@@ -20,9 +55,16 @@ import (
 // metadata (e.g., DeterministicMessageObjectCreator[TOther, TView](c)),
 // which allows them to be stored in places that are not specific to a
 // type of metadata.
+//
+// The creator counts the objects it creates in Prometheus metrics,
+// labeled with the name of the message type (e.g.,
+// "bonanza.model.command.Action"). Created objects carry a
+// CreatedObjectMonitor through which capturers report which objects
+// they wrote to storage.
 type DeterministicMessageObjectCreator[TMetadata ReferenceMetadata, TView any] struct {
 	referenceFormat object.ReferenceFormat
 	encoder         model_encoding.DeterministicBinaryEncoder
+	monitor         *metricsCreatedObjectMonitor
 }
 
 // NewDeterministicMessageObjectCreator creates a
@@ -35,9 +77,11 @@ func NewDeterministicMessageObjectCreator[
 	referenceFormat object.ReferenceFormat,
 	encoder model_encoding.DeterministicBinaryEncoder,
 ) DeterministicMessageObjectCreator[TMetadata, TView] {
+	var view TView
 	return DeterministicMessageObjectCreator[TMetadata, TView]{
 		referenceFormat: referenceFormat,
 		encoder:         encoder,
+		monitor:         newMetricsCreatedObjectMonitor(messagetype.Name(view.Type())),
 	}
 }
 
@@ -78,6 +122,7 @@ func (c DeterministicMessageObjectCreator[TMetadata, TView]) CreateObject(m Patc
 		CreatedObject[TMetadata]{
 			Contents: contents,
 			Metadata: metadata,
+			Monitor:  c.monitor,
 		},
 		decodingParameters,
 	)
@@ -85,6 +130,7 @@ func (c DeterministicMessageObjectCreator[TMetadata, TView]) CreateObject(m Patc
 		m.Discard()
 		return Decodable[CreatedObject[TMetadata]]{}, err
 	}
+	c.monitor.ReportCreated()
 	return createdObject, nil
 }
 
@@ -113,9 +159,13 @@ func (c DeterministicMessageObjectCreator[TMetadata, TView]) WriteObject(
 // provided by the caller. This is needed when the decoding parameters
 // of an object must be derivable from something other than its
 // contents, as is the case for objects referenced by tags.
+//
+// Like DeterministicMessageObjectCreator, it counts the objects it
+// creates.
 type KeyedMessageObjectCreator[TMetadata ReferenceMetadata, TView any] struct {
 	referenceFormat object.ReferenceFormat
 	encoder         model_encoding.KeyedBinaryEncoder
+	monitor         *metricsCreatedObjectMonitor
 }
 
 // NewKeyedMessageObjectCreator creates a KeyedMessageObjectCreator for
@@ -127,9 +177,11 @@ func NewKeyedMessageObjectCreator[
 	referenceFormat object.ReferenceFormat,
 	encoder model_encoding.KeyedBinaryEncoder,
 ) KeyedMessageObjectCreator[TMetadata, TView] {
+	var view TView
 	return KeyedMessageObjectCreator[TMetadata, TView]{
 		referenceFormat: referenceFormat,
 		encoder:         encoder,
+		monitor:         newMetricsCreatedObjectMonitor(messagetype.Name(view.Type())),
 	}
 }
 
@@ -154,9 +206,11 @@ func (c KeyedMessageObjectCreator[TMetadata, TView]) CreateObject(m PatchedMessa
 		m.Discard()
 		return CreatedObject[TMetadata]{}, err
 	}
+	c.monitor.ReportCreated()
 	return CreatedObject[TMetadata]{
 		Contents: contents,
 		Metadata: metadata,
+		Monitor:  c.monitor,
 	}, nil
 }
 
@@ -173,4 +227,46 @@ func (c KeyedMessageObjectCreator[TMetadata, TView]) WriteObject(
 		return MetadataEntry[TMetadata]{}, err
 	}
 	return createdObject.Capture(ctx, capturer)
+}
+
+// metricsCreatedObjectMonitor is an implementation of
+// CreatedObjectMonitor that counts objects in Prometheus metrics,
+// labeled with the type of their contents.
+type metricsCreatedObjectMonitor struct {
+	created      prometheus.Counter
+	written      prometheus.Counter
+	writtenBytes prometheus.Counter
+}
+
+// NewMetricsCreatedObjectMonitor creates a CreatedObjectMonitor that
+// counts objects whose contents are of a given type in Prometheus
+// metrics. As this requires looking up the counters, it should be
+// called once per type, instead of once per object.
+// MessageObjectCreators construct one for their type of message. Other
+// code that creates objects (e.g., chunks of files) may use it to have
+// its objects counted in the same way.
+func NewMetricsCreatedObjectMonitor(typeName string) CreatedObjectMonitor {
+	return newMetricsCreatedObjectMonitor(typeName)
+}
+
+func newMetricsCreatedObjectMonitor(typeName string) *metricsCreatedObjectMonitor {
+	objectCreatorPrometheusMetrics.Do(func() {
+		prometheus.MustRegister(objectCreatorObjectsCreated)
+		prometheus.MustRegister(objectCreatorObjectsWritten)
+		prometheus.MustRegister(objectCreatorObjectsWrittenBytes)
+	})
+	return &metricsCreatedObjectMonitor{
+		created:      objectCreatorObjectsCreated.WithLabelValues(typeName),
+		written:      objectCreatorObjectsWritten.WithLabelValues(typeName),
+		writtenBytes: objectCreatorObjectsWrittenBytes.WithLabelValues(typeName),
+	}
+}
+
+func (m *metricsCreatedObjectMonitor) ReportCreated() {
+	m.created.Inc()
+}
+
+func (m *metricsCreatedObjectMonitor) ReportWritten(sizeBytes int) {
+	m.written.Inc()
+	m.writtenBytes.Add(float64(sizeBytes))
 }

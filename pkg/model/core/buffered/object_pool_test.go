@@ -49,6 +49,9 @@ type objectPoolHarness struct {
 	responses     chan *dag_pb.UploadDagsResponse
 	cancel        context.CancelFunc
 	errChan       chan error
+
+	// Monitor of the objects that are captured, if any.
+	monitor model_core.CreatedObjectMonitor
 }
 
 // newObjectPoolHarness creates an ObjectPool and calls
@@ -127,6 +130,7 @@ func newObjectPoolHarness(t *testing.T, ctrl *gomock.Controller, limit object.Li
 func (h *objectPoolHarness) capture(contents *object.Contents) buffered.Reference {
 	metadataEntry, err := model_core.CreatedObject[buffered.ReferenceMetadata]{
 		Contents: contents,
+		Monitor:  h.monitor,
 	}.Capture(context.Background(), h.objectManager)
 	require.NoError(h.t, err)
 	return h.objectManager.ReferenceObject(metadataEntry)
@@ -295,9 +299,12 @@ func TestObjectPool(t *testing.T) {
 	t.Run("RequestObjectChildren", func(t *testing.T) {
 		// The server may request that the children of an
 		// object are assigned reference indices, without the
-		// object's contents being sent.
+		// object's contents being sent. Only objects whose
+		// contents are sent should be reported as written.
+		monitor := NewMockCreatedObjectMonitor(ctrl)
 		var leaf1Reference, leaf2Reference, parentReference buffered.Reference
 		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 1, func(h *objectPoolHarness) {
+			h.monitor = monitor
 			leaf1Reference = h.capture(leaf1)
 			leaf2Reference = h.capture(leaf2)
 			parentReference = h.capture(parent)
@@ -325,6 +332,7 @@ func TestObjectPool(t *testing.T) {
 		}
 		h.finalizeObject(1, 0, nil)
 		h.requireWritten(firstChildReference)
+		monitor.EXPECT().ReportWritten(len(secondChild.GetFullData()))
 		h.requestAndExpectContents(2, secondChild)
 		h.finalizeObject(2, 0, nil)
 		h.requireWritten(secondChildReference)
