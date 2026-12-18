@@ -8,6 +8,7 @@ import (
 	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
 	model_encoding "bonanza.build/pkg/model/encoding"
+	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	"bonanza.build/pkg/storage/object"
 
@@ -27,9 +28,10 @@ type FileCreationParameters struct {
 	contentDefinedChunker      cdc.ContentDefinedChunker
 	fileContentsListParameters chunking.Parameters
 
-	// Creator of chunks of files, which is converted to the type of
-	// metadata used by the caller.
-	chunkCreator model_core.DeterministicMessageObjectCreator[model_core.ReferenceMetadata, wellknown.BytesValueView]
+	// Creators of chunks and file contents lists, which are converted
+	// to the type of metadata used by the caller.
+	chunkCreator            model_core.DeterministicMessageObjectCreator[model_core.ReferenceMetadata, wellknown.BytesValueView]
+	fileContentsListCreator model_core.DeterministicMessageObjectCreator[model_core.ReferenceMetadata, list_pb.ListView[model_filesystem_pb.FileContentsView]]
 }
 
 // NewFileCreationParameters validates the file creation parameters
@@ -63,6 +65,7 @@ func NewFileCreationParameters(m model_filesystem_pb.FileCreationParametersView,
 		),
 		fileContentsListParameters: fileContentsListParameters,
 		chunkCreator:               model_core.NewDeterministicMessageObjectCreator[model_core.ReferenceMetadata, wellknown.BytesValueView](referenceFormat, accessParameters.chunkEncoder),
+		fileContentsListCreator:    model_core.NewDeterministicMessageObjectCreator[model_core.ReferenceMetadata, list_pb.ListView[model_filesystem_pb.FileContentsView]](referenceFormat, accessParameters.fileContentsListEncoder),
 	}, nil
 }
 

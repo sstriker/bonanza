@@ -27,7 +27,6 @@ go_library(
         "//pkg/encoding/protorecord/wellknown",
         "//pkg/model/chunking",
         "//pkg/model/core",
-        "//pkg/model/encoding",
         "//pkg/model/parser",
         "//pkg/proto/encoding/protorecord/list",
         "//pkg/proto/encoding/protorecord/messagetype",

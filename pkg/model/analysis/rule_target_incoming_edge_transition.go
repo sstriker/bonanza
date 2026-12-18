@@ -140,7 +140,7 @@ func addSelectEdgeTransitionAttrValues[TReference object.BasicReference, TMetada
 	ctx context.Context,
 	e addSelectEdgeTransitionAttrValuesEnvironment[TReference, TMetadata],
 	thread *eval.Thread,
-	starlarkValueEncoders *StarlarkValueEncoders[TReference],
+	starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata],
 	targetPackage label.CanonicalPackage,
 	ruleTarget model_core.Message[model_starlark_pb.RuleTargetView, TReference],
 	ruleDefinition model_core.Message[model_starlark_pb.Rule_DefinitionView, TReference],

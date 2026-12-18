@@ -315,7 +315,8 @@ func (c *baseComputer[TReference, TMetadata]) applyTransition(
 
 	treeBuilder := btree.NewBuilder(
 		ctx,
-		c.btreeOptions(e, analysisEncoders),
+		c.btreeOptions(e),
+		analysisEncoders.Creators.BuildSettingOverride,
 		btree.Summarizer[model_starlark_pb.BuildSettingOverrideView, model_starlark_pb.BuildSettingOverrideListSummaryView, string](buildSettingOverrideListSummarizer),
 	)
 	defer treeBuilder.Discard()
@@ -779,7 +780,7 @@ func (c *baseComputer[TReference, TMetadata]) performDynamicTransition(
 
 type performAndApplyUserDefinedTransitionResult[TMetadata model_core.ReferenceMetadata] = model_core.PatchedMessage[*model_analysis_pb.UserDefinedTransition_Value_SuccessBuilder, TMetadata]
 
-func (c *baseComputer[TReference, TMetadata]) performAndApplyUserDefinedTransition(ctx context.Context, e performUserDefinedTransitionEnvironment[TReference, TMetadata], analysisEncoders *Encoders[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference], transition model_core.Message[model_starlark_pb.Transition_UserDefinedView, TReference], configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference], attrParameter eval.Value) (performAndApplyUserDefinedTransitionResult[TMetadata], error) {
+func (c *baseComputer[TReference, TMetadata]) performAndApplyUserDefinedTransition(ctx context.Context, e performUserDefinedTransitionEnvironment[TReference, TMetadata], analysisEncoders *Encoders[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata], transition model_core.Message[model_starlark_pb.Transition_UserDefinedView, TReference], configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference], attrParameter eval.Value) (performAndApplyUserDefinedTransitionResult[TMetadata], error) {
 	analysisReaders := &analysisEncoders.Readers
 	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
 	if err != nil {
@@ -850,7 +851,7 @@ func (c *baseComputer[TReference, TMetadata]) performUserDefinedTransitionCached
 	ctx context.Context,
 	e performUserDefinedTransitionCachedEnvironment[TReference, TMetadata],
 	analysisEncoders *Encoders[TReference, TMetadata],
-	starlarkValueEncoders *StarlarkValueEncoders[TReference],
+	starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata],
 	transition model_core.Message[model_starlark_pb.Transition_UserDefinedView, TReference],
 	configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference],
 	attrParameter eval.Value,
@@ -918,7 +919,7 @@ func (c *baseComputer[TReference, TMetadata]) performTransition(
 	ctx context.Context,
 	e performTransitionEnvironment[TReference, TMetadata],
 	analysisEncoders *Encoders[TReference, TMetadata],
-	starlarkValueEncoders *StarlarkValueEncoders[TReference],
+	starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata],
 	transition model_core.Message[model_starlark_pb.TransitionView, TReference],
 	configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference],
 	attrParameter eval.Value,

@@ -2,8 +2,6 @@ package spill
 
 import (
 	model_core "bonanza.build/pkg/model/core"
-	model_encoding "bonanza.build/pkg/model/encoding"
-	"bonanza.build/pkg/storage/object"
 )
 
 // Options contains the properties that are needed to create spill
@@ -17,7 +15,5 @@ import (
 // objects are formed by cutting at fixed positions.
 type Options[TMetadata model_core.ReferenceMetadata] struct {
 	Capturer         model_core.CreatedObjectCapturer[TMetadata]
-	Encoder          model_encoding.DeterministicBinaryEncoder
-	ReferenceFormat  object.ReferenceFormat
 	MinimumSizeBytes int
 }

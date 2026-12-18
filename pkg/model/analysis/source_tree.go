@@ -1039,7 +1039,7 @@ func (c *baseComputer[TReference, TMetadata]) applyPatches(
 	)
 }
 
-func (c *baseComputer[TReference, TMetadata]) fetchModuleExtensionRepo(ctx context.Context, canonicalRepo label.CanonicalRepo, apparentRepo label.ApparentRepo, e SourceTreeEnvironment[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference]) (PatchedSourceTreeValue[TMetadata], error) {
+func (c *baseComputer[TReference, TMetadata]) fetchModuleExtensionRepo(ctx context.Context, canonicalRepo label.CanonicalRepo, apparentRepo label.ApparentRepo, e SourceTreeEnvironment[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata]) (PatchedSourceTreeValue[TMetadata], error) {
 	// Obtain the definition of the declared repo.
 	repoValue := e.GetModuleExtensionRepoValue((&model_analysis_pb.ModuleExtensionRepo_KeyBuilder{}).
 		SetCanonicalRepo(canonicalRepo.String()))
@@ -1060,7 +1060,7 @@ func (c *baseComputer[TReference, TMetadata]) fetchModuleExtensionRepo(ctx conte
 	)
 }
 
-func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, canonicalRepo label.CanonicalRepo, apparentRepo label.ApparentRepo, repo model_core.Message[model_starlark_pb.Repo_DefinitionView, TReference], e SourceTreeEnvironment[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference]) (PatchedSourceTreeValue[TMetadata], error) {
+func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, canonicalRepo label.CanonicalRepo, apparentRepo label.ApparentRepo, repo model_core.Message[model_starlark_pb.Repo_DefinitionView, TReference], e SourceTreeEnvironment[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata]) (PatchedSourceTreeValue[TMetadata], error) {
 	valueReaders := &starlarkValueEncoders.Readers
 	// Obtain the definition of the repository rule used by the repo.
 	rootModuleValue := e.GetRootModuleValue(&model_analysis_pb.RootModule_KeyBuilder{})

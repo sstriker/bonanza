@@ -191,7 +191,7 @@ func getTargetCompatibleWithConstraints[TReference object.BasicReference, TMetad
 func (c *baseComputer[TReference, TMetadata]) mapStructFields(
 	ctx context.Context,
 	e ConfiguredTargetEnvironment[TReference, TMetadata],
-	starlarkValueEncoders *StarlarkValueEncoders[TReference],
+	starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata],
 	in model_core.Message[model_starlark_pb.StructView, TReference],
 	fieldMapper func(name string, value model_core.Message[model_starlark_pb.ValueView, TReference]) (any, error),
 ) (model_core.PatchedMessage[*model_starlark_pb.StructBuilder, TMetadata], error) {
@@ -242,7 +242,7 @@ func (c *baseComputer[TReference, TMetadata]) mapStructFields(
 func (c *baseComputer[TReference, TMetadata]) getSingleFileConfiguredTargetValue(
 	ctx context.Context,
 	e ConfiguredTargetEnvironment[TReference, TMetadata],
-	starlarkValueEncoders *StarlarkValueEncoders[TReference],
+	starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata],
 	emptyDefaultInfo model_core.Message[model_starlark_pb.StructView, TReference],
 	file model_core.Message[model_starlark_pb.FileView, TReference],
 	identifierGenerator model_starlark.ReferenceEqualIdentifierGenerator,

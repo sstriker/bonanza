@@ -41,6 +41,18 @@ func NewDeterministicMessageObjectCreator[
 	}
 }
 
+// GetReferenceSizeBytes returns the size of references to the objects
+// created by the creator.
+func (c DeterministicMessageObjectCreator[TMetadata, TView]) GetReferenceSizeBytes() int {
+	return c.referenceFormat.GetReferenceSizeBytes()
+}
+
+// GetDecodingParametersSizeBytes returns the size of the decoding
+// parameters of the objects created by the creator.
+func (c DeterministicMessageObjectCreator[TMetadata, TView]) GetDecodingParametersSizeBytes() int {
+	return c.encoder.GetDecodingParametersSizeBytes()
+}
+
 // CreateObject marshals and encodes a message, returning the resulting
 // object without capturing it. This can be used if the object needs to
 // be inspected before it is captured.

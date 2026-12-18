@@ -39,7 +39,7 @@ func parseRepoDotBazel[TMetadata model_core.ReferenceMetadata](
 		thread,
 		contents,
 		util.Must(label.NewCanonicalLabel("@@foo+//:REPO.bazel")),
-		encoder,
+		model_starlark.NewValueCreators[TMetadata](util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)), encoder),
 		util.Must(chunking.NewParameters(1024, 8*1024, util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)))),
 		objectCapturer,
 	)

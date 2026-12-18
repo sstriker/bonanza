@@ -11,7 +11,6 @@ import (
 	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
-	model_encoding "bonanza.build/pkg/model/encoding"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/starlark/unpack"
 	"bonanza.build/pkg/storage/object"
@@ -41,7 +40,7 @@ type registeredMacroExpansionContext[TMetadata model_core.ReferenceMetadata] str
 type TargetRegistrar[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	// Immutable fields.
 	context            context.Context
-	encoder            model_encoding.DeterministicBinaryEncoder
+	creators           *ValueCreators[TMetadata]
 	chunkingParameters chunking.Parameters
 	objectManager      model_core.ObjectManager[TReference, TMetadata]
 	valueReaders       *ValueReaders[TReference]
@@ -82,10 +81,10 @@ type registrarMacro[TReference any] struct {
 // creation contains no targets. The caller needs to provide default
 // values for attributes that are provided to calls to repo() in
 // REPO.bazel, so that they can be inherited by registered targets.
-func NewTargetRegistrar[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ctx context.Context, encoder model_encoding.DeterministicBinaryEncoder, chunkingParameters chunking.Parameters, objectManager model_core.ObjectManager[TReference, TMetadata], valueReaders *ValueReaders[TReference], defaultInheritableAttrs model_core.Message[model_starlark_pb.InheritableAttrsView, TReference]) *TargetRegistrar[TReference, TMetadata] {
+func NewTargetRegistrar[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ctx context.Context, creators *ValueCreators[TMetadata], chunkingParameters chunking.Parameters, objectManager model_core.ObjectManager[TReference, TMetadata], valueReaders *ValueReaders[TReference], defaultInheritableAttrs model_core.Message[model_starlark_pb.InheritableAttrsView, TReference]) *TargetRegistrar[TReference, TMetadata] {
 	return &TargetRegistrar[TReference, TMetadata]{
 		context:                 ctx,
-		encoder:                 encoder,
+		creators:                creators,
 		chunkingParameters:      chunkingParameters,
 		objectManager:           objectManager,
 		valueReaders:            valueReaders,
@@ -115,9 +114,9 @@ func NewTargetRegistrar[TReference object.BasicReference, TMetadata model_core.R
 // whose namespace is contained in the namespace of the macro instance,
 // are provided by the macro expansion context. These need to be
 // registered by calling RegisterNestedMacroInstance().
-func NewMacroTargetRegistrar[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ctx context.Context, encoder model_encoding.DeterministicBinaryEncoder, chunkingParameters chunking.Parameters, objectManager model_core.ObjectManager[TReference, TMetadata], valueReaders *ValueReaders[TReference], macroName string, macroDefinitionPackage pg_label.CanonicalPackage, macroExpansionContextDefinition model_core.Message[model_starlark_pb.MacroExpansionContext_DefinitionView, TReference]) *TargetRegistrar[TReference, TMetadata] {
+func NewMacroTargetRegistrar[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ctx context.Context, creators *ValueCreators[TMetadata], chunkingParameters chunking.Parameters, objectManager model_core.ObjectManager[TReference, TMetadata], valueReaders *ValueReaders[TReference], macroName string, macroDefinitionPackage pg_label.CanonicalPackage, macroExpansionContextDefinition model_core.Message[model_starlark_pb.MacroExpansionContext_DefinitionView, TReference]) *TargetRegistrar[TReference, TMetadata] {
 	inheritableAttrs := model_core.Nested(macroExpansionContextDefinition, macroExpansionContextDefinition.Message.GetRootMacroInstanceDefinition().GetInheritableAttrs())
-	tr := NewTargetRegistrar(ctx, encoder, chunkingParameters, objectManager, valueReaders, inheritableAttrs)
+	tr := NewTargetRegistrar(ctx, creators, chunkingParameters, objectManager, valueReaders, inheritableAttrs)
 	tr.macro = &registrarMacro[TReference]{
 		name:                        macroName,
 		definitionPackage:           macroDefinitionPackage,
@@ -302,7 +301,7 @@ func (tr *TargetRegistrar[TReference, TMetadata]) getEffectiveVisibility(visibil
 			},
 		}
 	}
-	return visibility.getPackageGroup(tr.context, tr.encoder, tr.chunkingParameters, tr.objectManager)
+	return visibility.getPackageGroup(tr.context, tr.creators, tr.chunkingParameters, tr.objectManager)
 }
 
 // getEffectiveMacroInstanceVisibility returns the visibility of a macro
@@ -321,7 +320,7 @@ func (tr *TargetRegistrar[TReference, TMetadata]) getEffectiveMacroInstanceVisib
 			tr.valueReaders,
 			tr.getDefaultVisibility(),
 			currentPackage,
-			tr.encoder,
+			tr.creators,
 			tr.chunkingParameters,
 			tr.objectManager,
 		)

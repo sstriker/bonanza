@@ -63,7 +63,7 @@ func TestPackageFunction(t *testing.T) {
 		objectManager := NewMockObjectManagerForTesting(ctrl)
 		targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
 			ctx,
-			encoder,
+			model_starlark.NewValueCreators[model_core.CreatedObjectTree](object.SHA256V1ReferenceFormat, encoder),
 			util.Must(chunking.NewParameters(16*1024, 8*(16*1024), object.SHA256V1ReferenceFormat)),
 			objectManager,
 			&model_starlark.ValueReaders[object.LocalReference]{},
@@ -78,7 +78,7 @@ func TestPackageFunction(t *testing.T) {
 		canonicalPackage := util.Must(label.NewCanonicalPackage("@@main+//foo"))
 		valueEncodingOptions := &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
 			Context:                  ctx,
-			ObjectEncoder:            encoder,
+			ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](object.SHA256V1ReferenceFormat, encoder),
 			ObjectManager:            objectManager,
 			ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, object.SHA256V1ReferenceFormat)),
 		}

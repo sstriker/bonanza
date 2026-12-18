@@ -724,9 +724,9 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 			ctx,
 			btree.Options[dag.ObjectContentsWalker]{
 				Capturer:           model_core.WalkableCreatedObjectCapturer,
-				Encoder:            actionEncoder,
 				ChunkingParameters: chunkingParameters,
 			},
+			model_core.NewDeterministicMessageObjectCreator[dag.ObjectContentsWalker, list_pb.ListView[model_command_pb.EnvironmentVariableListView]](referenceFormat, actionEncoder),
 			btree.Summarizer[model_command_pb.EnvironmentVariableView, model_command_pb.EnvironmentVariableListSummaryView, string](model_command.EnvironmentVariableListSummarizer),
 		)
 		for _, name := range slices.Sorted(maps.Keys(repoEnvironment)) {

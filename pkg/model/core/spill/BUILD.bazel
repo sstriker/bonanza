@@ -15,13 +15,11 @@ go_library(
         "//pkg/encoding/protorecord",
         "//pkg/encoding/protorecord/wellknown",
         "//pkg/model/core",
-        "//pkg/model/encoding",
         "//pkg/model/parser",
         "//pkg/proto/encoding/protorecord/list",
         "//pkg/proto/encoding/protorecord/messagetype",
         "//pkg/proto/model/core",
         "//pkg/proto/model/core/spill",
-        "//pkg/storage/object",
         "@com_github_buildbarn_bb_storage//pkg/util",
     ],
 )

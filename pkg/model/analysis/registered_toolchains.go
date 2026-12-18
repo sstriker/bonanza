@@ -119,7 +119,8 @@ func (c *baseComputer[TReference, TMetadata]) buildToolchainTypes(
 ) (model_core.PatchedMessage[[]registeredToolchainTypeNode, TMetadata], error) {
 	toolchainTypesBuilder := btree.NewBuilder(
 		ctx,
-		c.btreeOptions(e, analysisEncoders),
+		c.btreeOptions(e),
+		analysisEncoders.Creators.RegisteredToolchainType,
 		btree.Summarizer[model_analysis_pb.RegisteredToolchainTypeView, model_analysis_pb.RegisteredToolchainTypeListSummaryView, string](registeredToolchainTypeListSummarizer),
 	)
 	defer toolchainTypesBuilder.Discard()
@@ -148,7 +149,8 @@ func (c *baseComputer[TReference, TMetadata]) buildToolchainType(
 	summarizer := btree.NoSummarizer[model_analysis_pb.RegisteredToolchainView]{}
 	toolchainsBuilder := btree.NewBuilder(
 		ctx,
-		c.btreeOptions(e, analysisEncoders),
+		c.btreeOptions(e),
+		analysisEncoders.Creators.RegisteredToolchain,
 		btree.Summarizer[model_analysis_pb.RegisteredToolchainView, wellknown.EmptyView, struct{}](summarizer),
 	)
 	defer toolchainsBuilder.Discard()

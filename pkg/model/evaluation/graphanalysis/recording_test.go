@@ -199,9 +199,9 @@ func TestNewRecordingSharesObjects(t *testing.T) {
 			outcomes,
 			btree.Options[model_core.ReferenceMetadata]{
 				Capturer:           e,
-				Encoder:            encoder,
 				ChunkingParameters: util.Must(chunking.NewParameters(1024, 8*1024, object.SHA256V1ReferenceFormat)),
 			},
+			model_core.NewDeterministicMessageObjectCreator[model_core.ReferenceMetadata, list_pb.ListView[model_graphanalysis_pb.RecordedKeysView]](object.SHA256V1ReferenceFormat, encoder),
 		)
 		require.NoError(t, err)
 		recording.Discard()

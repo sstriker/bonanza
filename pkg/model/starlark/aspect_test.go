@@ -26,7 +26,7 @@ func TestAspect(t *testing.T) {
 	referenceFormat := util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1))
 	valueEncodingOptions := &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
 		Context:                  t.Context(),
-		ObjectEncoder:            model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+		ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
 		ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, referenceFormat)),
 	}
 	const preamble = "A = provider()\nB = provider()\nC = provider()\ndef _impl(target, ctx):\n    pass\n"

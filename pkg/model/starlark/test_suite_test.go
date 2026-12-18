@@ -43,7 +43,7 @@ func TestTestSuite(t *testing.T) {
 		objectManager := NewMockObjectManagerForTesting(ctrl)
 		targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
 			ctx,
-			encoder,
+			model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
 			util.Must(chunking.NewParameters(16*1024, 8*(16*1024), referenceFormat)),
 			objectManager,
 			&model_starlark.ValueReaders[object.LocalReference]{},
@@ -57,7 +57,7 @@ func TestTestSuite(t *testing.T) {
 		thread.SetLocal(model_starlark.LabelResolverKey, labelResolver)
 		thread.SetLocal(model_starlark.ValueEncodingOptionsKey, &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
 			Context:                  ctx,
-			ObjectEncoder:            encoder,
+			ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
 			ObjectManager:            objectManager,
 			ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, referenceFormat)),
 		})

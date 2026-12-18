@@ -19,7 +19,6 @@ import (
 	model_command "bonanza.build/pkg/model/command"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
-	model_encoding "bonanza.build/pkg/model/encoding"
 	"bonanza.build/pkg/model/evaluation"
 	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_parser "bonanza.build/pkg/model/parser"
@@ -96,7 +95,6 @@ type moduleOrRepositoryContext[TReference object.BasicReference, TMetadata model
 	environment            moduleOrRepositoryContextEnvironment[TReference, TMetadata]
 	subdirectoryComponents []path.Component
 
-	actionEncoder                      model_encoding.DeterministicBinaryEncoder
 	actionCreators                     *ActionCreators[TMetadata]
 	actionReaders                      *ActionReaders[TReference]
 	defaultWorkingDirectoryPath        *model_starlark.BarePath
@@ -163,9 +161,8 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) resolveRepoDirector
 }
 
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeGetActionEncoder() {
-	if mrc.actionEncoder == nil {
+	if mrc.actionCreators == nil {
 		if v, ok := mrc.environment.GetActionEncodersObject(&model_analysis_pb.ActionEncoders_KeyBuilder{}); ok {
-			mrc.actionEncoder = v.Encoder
 			mrc.actionReaders = &v.Readers
 			mrc.actionCreators = &v.Creators
 		}
@@ -901,7 +898,8 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) newCommandEnvironme
 	var badMessage model_core.PatchedMessage[protorecord.Built[protorecord.RepeatedMessage[model_command_pb.EnvironmentVariableListView]], TMetadata]
 	builder := btree.NewBuilder(
 		mrc.context,
-		newActionBTreeOptions(mrc.actionEncoder, mrc.computer.referenceFormat, mrc.environment),
+		newActionBTreeOptions(mrc.computer.referenceFormat, mrc.environment),
+		mrc.actionCreators.CommandEnvironmentVariableList,
 		btree.Summarizer[model_command_pb.EnvironmentVariableView, model_command_pb.EnvironmentVariableListSummaryView, string](model_command.EnvironmentVariableListSummarizer),
 	)
 	defer builder.Discard()
@@ -968,7 +966,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 	mrc.maybeGetFileReader()
 	mrc.maybeGetRepoPlatform()
 	stableInputRootPathError := mrc.maybeGetStableInputRootPath()
-	if mrc.actionEncoder == nil ||
+	if mrc.actionCreators == nil ||
 		mrc.directoryCreationParameters == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
 		mrc.directoryReaders == nil ||
@@ -1007,7 +1005,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 	// variables to B-trees, so that they can
 	// be attached to the Command message.
 	referenceFormat := mrc.computer.referenceFormat
-	argumentsBuilder := newArgumentsBuilder(mrc.context, mrc.actionEncoder, referenceFormat, mrc.environment)
+	argumentsBuilder := newArgumentsBuilder(mrc.context, mrc.actionCreators, referenceFormat, mrc.environment)
 	for _, argument := range arguments {
 		var argumentStr string
 		switch typedArgument := argument.(type) {
@@ -1063,7 +1061,9 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 	for i := len(mrc.subdirectoryComponents); i > 0; i-- {
 		outputPathPattern, err = model_command.PrependDirectoryToPathPattern(
 			mrc.context,
-			newActionBTreeOptions(mrc.actionEncoder, referenceFormat, mrc.environment),
+			newActionBTreeOptions(referenceFormat, mrc.environment),
+			mrc.actionCreators.CommandPathPattern,
+			mrc.actionCreators.CommandPathPatternChildList,
 			mrc.subdirectoryComponents[i-1].String(),
 			outputPathPattern,
 		)
@@ -1074,7 +1074,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 
 	command, err := buildCommand(
 		mrc.context,
-		mrc.actionEncoder,
+		mrc.actionCreators,
 		referenceFormat,
 		mrc.environment,
 		(&model_command_pb.CommandBuilder{}).
@@ -1550,7 +1550,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doRead(thread *eval
 	mrc.maybeGetFileCreationParametersMessage()
 	mrc.maybeGetRepoPlatform()
 	stableInputRootPathError := mrc.maybeGetStableInputRootPath()
-	if mrc.actionEncoder == nil ||
+	if mrc.actionCreators == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
 		mrc.fileCreationParameters == nil ||
 		!mrc.fileCreationParametersMessage.IsSet() ||
@@ -1567,7 +1567,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doRead(thread *eval
 
 	command, err := buildCommand(
 		mrc.context,
-		mrc.actionEncoder,
+		mrc.actionCreators,
 		referenceFormat,
 		mrc.environment,
 		(&model_command_pb.CommandBuilder{}).
@@ -1676,7 +1676,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doWhich(thread *eva
 	mrc.maybeGetFileCreationParametersMessage()
 	mrc.maybeGetFileReader()
 	mrc.maybeGetRepoPlatform()
-	if mrc.actionEncoder == nil ||
+	if mrc.actionCreators == nil ||
 		mrc.directoryCreationParameters == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
 		mrc.directoryReaders == nil ||
@@ -1699,7 +1699,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doWhich(thread *eva
 
 	command, err := buildCommand(
 		mrc.context,
-		mrc.actionEncoder,
+		mrc.actionCreators,
 		referenceFormat,
 		mrc.environment,
 		(&model_command_pb.CommandBuilder{}).
@@ -1850,7 +1850,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) newHostCommandExecu
 	mrc.maybeGetFileCreationParameters()
 	mrc.maybeGetFileCreationParametersMessage()
 	mrc.maybeGetRepoPlatform()
-	if mrc.actionEncoder == nil ||
+	if mrc.actionCreators == nil ||
 		mrc.directoryCreationParameters == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
 		mrc.directoryReaders == nil ||
@@ -1865,7 +1865,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) newHostCommandExecu
 
 	command, err := buildCommand(
 		mrc.context,
-		mrc.actionEncoder,
+		mrc.actionCreators,
 		referenceFormat,
 		mrc.environment,
 		(&model_command_pb.CommandBuilder{}).

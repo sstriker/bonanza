@@ -96,7 +96,7 @@ adder = make_adder(3)
 			encodingOptions := &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.NoopReferenceMetadata]{
 				CurrentFilename:          &filename,
 				Context:                  t.Context(),
-				ObjectEncoder:            encoder,
+				ObjectCreators:           model_starlark.NewValueCreators[model_core.NoopReferenceMetadata](util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)), encoder),
 				ObjectManager:            store,
 				ObjectChunkingParameters: util.Must(chunking.NewParameters(uint32(minimumSizeBytes), uint32(8*minimumSizeBytes), util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)))),
 			}
@@ -230,7 +230,7 @@ func TestFunctionStorageLines(t *testing.T) {
 		encodedProgram, err := compiledProgramView(model_starlark.EncodeCompiledProgram(newTestThread(t), program, module.Globals(), &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.NoopReferenceMetadata]{
 			CurrentFilename:          &filename,
 			Context:                  t.Context(),
-			ObjectEncoder:            encoder,
+			ObjectCreators:           model_starlark.NewValueCreators[model_core.NoopReferenceMetadata](util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)), encoder),
 			ObjectManager:            store,
 			ObjectChunkingParameters: util.Must(chunking.NewParameters(uint32(objectMinimumSizeBytes), uint32(8*objectMinimumSizeBytes), util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)))),
 		}))
@@ -365,7 +365,7 @@ def factorial(n):
 		encodedProgram, err := compiledProgramView(model_starlark.EncodeCompiledProgram(newTestThread(t), program, module.Globals(), &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.NoopReferenceMetadata]{
 			CurrentFilename:          &filename,
 			Context:                  t.Context(),
-			ObjectEncoder:            encoder,
+			ObjectCreators:           model_starlark.NewValueCreators[model_core.NoopReferenceMetadata](util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)), encoder),
 			ObjectManager:            store,
 			ObjectChunkingParameters: util.Must(chunking.NewParameters(1024, 8*1024, util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)))),
 		}))
@@ -418,7 +418,7 @@ func TestFunctionNamePaths(t *testing.T) {
 	encodingOptions := &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.NoopReferenceMetadata]{
 		CurrentFilename:          &filename,
 		Context:                  t.Context(),
-		ObjectEncoder:            encoder,
+		ObjectCreators:           model_starlark.NewValueCreators[model_core.NoopReferenceMetadata](util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)), encoder),
 		ObjectManager:            store,
 		ObjectChunkingParameters: util.Must(chunking.NewParameters(1024, 8*1024, util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)))),
 	}
