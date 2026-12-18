@@ -23,6 +23,8 @@ func TestQueryResult(t *testing.T) {
 	e := NewMockQueryResultEnvironmentForTesting(ctrl)
 	targetDefinitions := expectTargetDefinitions(e.EXPECT())
 	e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+	e.EXPECT().GetDirectoryAccessParametersObject(gomock.Any()).Return(bct.newDirectoryReaders(), true).AnyTimes()
+	e.EXPECT().GetSourceTreeValue(gomock.Any()).Return(newTestSourceTreeValue("foo+/BUILD.bazel")).AnyTimes()
 	e.EXPECT().GetRootModuleValue(
 		eqKey(&model_analysis_pb.RootModule_KeyBuilder{}),
 	).Return(testMessageBuilderView[model_analysis_pb.RootModule_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.RootModule_ValueBuilder{}).

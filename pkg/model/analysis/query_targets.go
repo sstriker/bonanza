@@ -15,6 +15,7 @@ import (
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
+	"bonanza.build/pkg/storage/object"
 )
 
 // pruneQueryTargetDefinition returns a copy of the definition of a
@@ -64,18 +65,46 @@ func (c *baseComputer[TReference, TMetadata]) newQueryTargetTreeBuilder(ctx cont
 	)
 }
 
+// queryPackageExists returns whether a directory is a package, meaning
+// that it contains a BUILD file. As the values of Package and
+// PackageDependencies can't be computed for directories that are not
+// packages, such as the ones containing .bzl files yielded by
+// loadfiles(), this needs to be checked before requesting them. The
+// results are stored in packagesExist, so that each package is checked
+// once.
+func queryPackageExists[TReference object.BasicReference](ctx context.Context, e getSourceFilePropertiesEnvironment[TReference], packagesExist map[label.CanonicalPackage]bool, canonicalPackage label.CanonicalPackage) (bool, error) {
+	if packageExists, ok := packagesExist[canonicalPackage]; ok {
+		return packageExists, nil
+	}
+	_, buildFileProperties, err := getBuildFileProperties(ctx, e, canonicalPackage)
+	if err != nil {
+		return false, err
+	}
+	packagesExist[canonicalPackage] = buildFileProperties.IsSet()
+	return buildFileProperties.IsSet(), nil
+}
+
 type newQueryTargetLeafEnvironment[TReference any, TMetadata model_core.ReferenceMetadata] interface {
 	model_core.ExistingObjectCapturer[TReference, TMetadata]
+	getSourceFilePropertiesEnvironment[TReference]
 	CompiledBzlFileGlobalValueGetter[TReference]
 	PackageValueGetter[TReference]
 }
 
 // newQueryTargetLeaf creates a QueryTarget message for a single target,
 // containing its definition with the requested amount of detail.
+//
+// Like Bazel, files that are not declared as targets, such as the
+// BUILD files and .bzl files yielded by buildfiles() and loadfiles(),
+// are returned as source files. As .bzl files may be loaded from
+// directories that are not packages, whether the package of a target
+// exists is checked using queryPackageExists() before requesting its
+// value of Package.
 func (c *baseComputer[TReference, TMetadata]) newQueryTargetLeaf(
 	ctx context.Context,
 	e newQueryTargetLeafEnvironment[TReference, TMetadata],
 	analysisReaders *Readers[TReference],
+	packagesExist map[label.CanonicalPackage]bool,
 	targetLabel string,
 	definitionDetail model_analysis_pb.QueryTarget_DefinitionDetail,
 ) (model_core.PatchedMessage[queryTargetNode, TMetadata], error) {
@@ -93,12 +122,30 @@ func (c *baseComputer[TReference, TMetadata]) newQueryTargetLeaf(
 	if err != nil {
 		return model_core.PatchedMessage[queryTargetNode, TMetadata]{}, fmt.Errorf("invalid target label: %w", err)
 	}
-	definition, err := c.lookupTargetDefinitionInPackage(ctx, e, analysisReaders, canonicalLabel)
+	packageExists, err := queryPackageExists(ctx, e, packagesExist, canonicalLabel.GetCanonicalPackage())
 	if err != nil {
 		return model_core.PatchedMessage[queryTargetNode, TMetadata]{}, err
 	}
+	var definition model_core.Message[model_starlark_pb.Target_DefinitionView, TReference]
+	if packageExists {
+		definition, err = c.lookupTargetDefinitionInPackage(ctx, e, analysisReaders, canonicalLabel)
+		if err != nil {
+			return model_core.PatchedMessage[queryTargetNode, TMetadata]{}, err
+		}
+	}
 	if !definition.IsSet() {
-		return model_core.PatchedMessage[queryTargetNode, TMetadata]{}, fmt.Errorf("target %#v does not exist", targetLabel)
+		fileProperties, err := getSourceFileProperties(ctx, e, canonicalLabel)
+		if err != nil {
+			return model_core.PatchedMessage[queryTargetNode, TMetadata]{}, err
+		}
+		if !fileProperties.IsSet() {
+			return model_core.PatchedMessage[queryTargetNode, TMetadata]{}, fmt.Errorf("target %#v does not exist", targetLabel)
+		}
+		definition = model_core.NewSimpleMessage[TReference](protorecord.ToView(
+			(&model_starlark_pb.Target_DefinitionBuilder{}).
+				SetSourceFileTarget((&model_starlark_pb.SourceFileTargetBuilder{}).Build()).
+				Build(),
+		))
 	}
 	if definitionDetail == model_analysis_pb.QueryTarget_KIND {
 		prunedDefinition, err := pruneQueryTargetDefinition(definition.Message)
@@ -153,7 +200,8 @@ type buildQueryTargetsEnvironment[TReference any, TMetadata model_core.Reference
 
 // buildQueryTargets creates a B-tree of QueryTarget messages that
 // contains the labels and definitions of the targets whose labels are
-// contained in a list of TargetLabel messages.
+// contained in a list of TargetLabel messages. packagesExist is used
+// by queryPackageExists().
 //
 // Labels stored in the list itself are processed directly, while
 // labels stored in child objects are processed by requesting
@@ -167,6 +215,7 @@ func (c *baseComputer[TReference, TMetadata]) buildQueryTargets(
 	analysisEncoders *Encoders[TReference, TMetadata],
 	targetLabels model_core.Message[protorecord.RepeatedMessage[model_analysis_pb.TargetLabelListView], TReference],
 	definitionDetail model_analysis_pb.QueryTarget_DefinitionDetail,
+	packagesExist map[label.CanonicalPackage]bool,
 ) (model_core.PatchedMessage[[]queryTargetNode, TMetadata], error) {
 	switch definitionDetail {
 	case model_analysis_pb.QueryTarget_NONE, model_analysis_pb.QueryTarget_KIND, model_analysis_pb.QueryTarget_FULL:
@@ -181,7 +230,7 @@ func (c *baseComputer[TReference, TMetadata]) buildQueryTargets(
 		switch targetLabel.WhichLevel() {
 		case model_core_btree_pb.Node_Leaf_case:
 			leaf := targetLabel.GetLeaf().GetValue()
-			queryTarget, err := c.newQueryTargetLeaf(ctx, e, &analysisEncoders.Readers, leaf, definitionDetail)
+			queryTarget, err := c.newQueryTargetLeaf(ctx, e, &analysisEncoders.Readers, packagesExist, leaf, definitionDetail)
 			if err != nil {
 				if errors.Is(err, evaluation.ErrMissingDependency) {
 					missingDependencies = true
@@ -247,7 +296,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeQueryTargetsValue(ctx conte
 	if err != nil {
 		return PatchedQueryTargetsValue[TMetadata]{}, err
 	}
-	targets, err := c.buildQueryTargets(ctx, e, analysisEncoders, targetLabels, key.Message.GetDefinitionDetail())
+	targets, err := c.buildQueryTargets(ctx, e, analysisEncoders, targetLabels, key.Message.GetDefinitionDetail(), map[label.CanonicalPackage]bool{})
 	if err != nil {
 		return PatchedQueryTargetsValue[TMetadata]{}, err
 	}

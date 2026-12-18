@@ -3,6 +3,8 @@ package analysis
 import (
 	"context"
 
+	"bonanza.build/pkg/label"
+
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
 	"bonanza.build/pkg/model/evaluation"
@@ -27,6 +29,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeQueryResultValue(ctx contex
 		analysisEncoders,
 		model_core.Nested(queryExpansion, queryExpansion.Message.GetTargetLabels()),
 		key.GetDefinitionDetail(),
+		map[label.CanonicalPackage]bool{},
 	)
 	if err != nil {
 		return PatchedQueryResultValue[TMetadata]{}, err

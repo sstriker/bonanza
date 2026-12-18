@@ -7,6 +7,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -231,6 +232,45 @@ func (bct *baseComputerTester) expectGetDirectoryAccessParametersObject(t *testi
 			model_parser.NewProtoObjectParser[model_core.CreatedObjectTree, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](),
 		),
 	}, true)
+}
+
+// newDirectoryReaders creates the readers that analysis functions
+// obtain through DirectoryAccessParameters.
+func (bct *baseComputerTester) newDirectoryReaders() *model_analysis.DirectoryReaders[model_core.CreatedObjectTree] {
+	return &model_analysis.DirectoryReaders[model_core.CreatedObjectTree]{
+		DirectoryEntries: model_parser.LookupParsedObjectReader(
+			bct.parsedObjectPoolIngester,
+			model_parser.NewProtoObjectParser[model_core.CreatedObjectTree, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](),
+		),
+	}
+}
+
+// newTestSourceTreeValue creates a value of SourceTree whose root
+// directory contains empty files at the provided paths.
+func newTestSourceTreeValue(filePaths ...string) model_core.Message[model_analysis_pb.SourceTree_ValueView, model_core.CreatedObjectTree] {
+	var newDirectory func(filePaths []string) []*model_filesystem_pb.DirectoryEntryBuilder
+	newDirectory = func(filePaths []string) []*model_filesystem_pb.DirectoryEntryBuilder {
+		leaves := &testLeaves{}
+		children := map[string][]string{}
+		for _, filePath := range filePaths {
+			if name, remainder, ok := strings.Cut(filePath, "/"); ok {
+				children[name] = append(children[name], remainder)
+			} else {
+				leaves.Files = append(leaves.Files, &testFileNode{
+					Name:       filePath,
+					Properties: &model_filesystem_pb.FilePropertiesBuilder{},
+				})
+			}
+		}
+		var directories []testDirectoryNode
+		for _, name := range slices.Sorted(maps.Keys(children)) {
+			directories = append(directories, directoryNode(name, newDirectory(children[name])))
+		}
+		return withDirectories(newTestDirectory(leaves), directories...)
+	}
+	return newBuilderView[model_analysis_pb.SourceTree_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.SourceTree_ValueBuilder {
+		return setTestMessages(&model_analysis_pb.SourceTree_ValueBuilder{}, newDirectory(filePaths), (*model_analysis_pb.SourceTree_ValueBuilder).SetRootDirectory)
+	})
 }
 
 // newMessage creates a new message as part of tests.

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"bonanza.build/pkg/dotbazel"
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	"bonanza.build/pkg/label"
@@ -927,6 +928,55 @@ func (*baseComputer[TReference, TMetadata]) querySamePackageDirectReverseDeps(ct
 	return results, nil
 }
 
+// queryPackageFiles returns the labels of the BUILD files of the
+// packages of a set of targets, and of the .bzl files that these BUILD
+// files load, either directly or indirectly. The BUILD files of all
+// packages are requested before returning ErrMissingDependency.
+func (*baseComputer[TReference, TMetadata]) queryPackageFiles(e FileTransitiveLoadsValueGetter[TReference], labels []label.CanonicalLabel) (labelSet, error) {
+	packages := map[label.CanonicalPackage]struct{}{}
+	for _, l := range labels {
+		packages[l.GetCanonicalPackage()] = struct{}{}
+	}
+
+	results := labelSet{}
+	missingDependencies := false
+	for canonicalPackage := range packages {
+		// Packages are declared by BUILD.bazel, or by BUILD if
+		// BUILD.bazel does not exist.
+		found := false
+		for _, buildFileName := range dotbazel.BuildTargetNames {
+			buildFileLabel := canonicalPackage.AppendTargetName(buildFileName)
+			buildFile := e.GetFileTransitiveLoadsValue((&model_analysis_pb.FileTransitiveLoads_KeyBuilder{}).
+				SetLabel(buildFileLabel.String()))
+			if !buildFile.IsSet() {
+				missingDependencies = true
+				found = true
+				break
+			}
+			if !buildFile.Message.GetExists() {
+				continue
+			}
+			found = true
+			results[buildFileLabel] = struct{}{}
+			for l := range buildFile.Message.GetTransitiveLoads().Values() {
+				canonicalLabel, err := label.NewCanonicalLabel(l)
+				if err != nil {
+					return nil, fmt.Errorf("invalid label %#v loaded by %#v: %w", l, buildFileLabel.String(), err)
+				}
+				results[canonicalLabel] = struct{}{}
+			}
+			break
+		}
+		if !found {
+			return nil, fmt.Errorf("package %#v does not have a BUILD file", canonicalPackage.String())
+		}
+	}
+	if missingDependencies {
+		return nil, evaluation.ErrMissingDependency
+	}
+	return results, nil
+}
+
 // isQueryRuleTarget returns whether a target is matched by rules(),
 // and by target patterns like "//foo:all". In addition to rule targets,
 // this includes targets declared using built-in functions that behave
@@ -1642,9 +1692,68 @@ func (c *baseComputer[TReference, TMetadata]) evaluateQuery(ctx context.Context,
 		}
 		return c.querySamePackageDirectReverseDeps(ctx, e, analysisReaders, labels, includeImplicitDeps)
 	case *label.QueryBuildFiles[label.CanonicalTargetPattern]:
-		return nil, errors.New("buildfiles() is not supported yet")
+		// The BUILD files of the packages of the targets, the
+		// .bzl files they load, and the BUILD files of the
+		// packages containing those .bzl files.
+		labels, err := getOperand(expression.Expression)
+		if err != nil {
+			return nil, err
+		}
+		results, err := c.queryPackageFiles(e, labels)
+		if err != nil {
+			return nil, err
+		}
+
+		// For the packages containing the .bzl files whose BUILD
+		// files are not part of the results yet, only the
+		// existence of the BUILD files is checked, as their
+		// loads are not part of the results.
+		//
+		// Unlike Bazel, .bzl files can be loaded from
+		// directories that don't contain a BUILD file, as is
+		// the case for some of the files in bazel_tools.
+		// Such directories are not packages, so they don't
+		// contribute any BUILD files.
+		loadPackages := map[label.CanonicalPackage]struct{}{}
+		for l := range results {
+			loadPackages[l.GetCanonicalPackage()] = struct{}{}
+		}
+		for l := range results {
+			if slices.Contains(dotbazel.BuildTargetNames, l.GetTargetName()) {
+				delete(loadPackages, l.GetCanonicalPackage())
+			}
+		}
+		missingDependencies := false
+		for canonicalPackage := range loadPackages {
+			buildFileLabel, buildFileProperties, err := getBuildFileProperties(ctx, e, canonicalPackage)
+			if err != nil {
+				if errors.Is(err, evaluation.ErrMissingDependency) {
+					missingDependencies = true
+					continue
+				}
+				return nil, err
+			}
+			if buildFileProperties.IsSet() {
+				results[buildFileLabel] = struct{}{}
+			}
+		}
+		if missingDependencies {
+			return nil, evaluation.ErrMissingDependency
+		}
+		return results, nil
 	case *label.QueryLoadFiles[label.CanonicalTargetPattern]:
-		return nil, errors.New("loadfiles() is not supported yet")
+		labels, err := getOperand(expression.Expression)
+		if err != nil {
+			return nil, err
+		}
+		results, err := c.queryPackageFiles(e, labels)
+		if err != nil {
+			return nil, err
+		}
+		maps.DeleteFunc(results, func(l label.CanonicalLabel, _ struct{}) bool {
+			return slices.Contains(dotbazel.BuildTargetNames, l.GetTargetName())
+		})
+		return results, nil
 	default:
 		return nil, errors.New("unknown query expression type")
 	}
