@@ -31,6 +31,16 @@ var (
 		},
 		[]string{"outcome"},
 	)
+
+	storeFirstValueReplacementsTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "tag_local_store",
+			Name:      "first_value_replacements_total",
+			Help:      "Number of values having epoch zero that were replaced by a value referencing another object, partitioned by whether the lease of the replaced value was no longer valid, or the other value also has epoch zero and was created earlier.",
+		},
+		[]string{"reason"},
+	)
 )
 
 type store struct {
@@ -48,6 +58,8 @@ type store struct {
 	updatesKeptDifferentReference            prometheus.Counter
 	updatesReplacedNewer                     prometheus.Counter
 	updatesReplacedSameTimestamp             prometheus.Counter
+	updatesReplacedOlderSameReference        prometheus.Counter
+	updatesReplacedOlderDifferentReference   prometheus.Counter
 	updatesReplacedNotLiveSameReference      prometheus.Counter
 	updatesReplacedNotLiveDifferentReference prometheus.Counter
 }
@@ -98,16 +110,17 @@ func ReplaceExistingValue(oldValue, newValue *ValueWithLease) bool {
 // If a value is written for a tag that already has a value, the value
 // whose lease is valid (i.e., at or above the watermark) is preferred.
 // The objects referenced by such values are guaranteed to be present.
-// If both or neither of the values have a valid lease, the value having
-// the highest timestamp is kept.
+// If both or neither of the values have a valid lease, the value that
+// is preferred by tag.CompareValues() is kept.
 //
-// Values whose timestamp lies further in the future than
-// maximumTimestampSkew are rejected. As tags prefer values with higher
-// timestamps, such values would otherwise prevent the tag from being
-// updated until the current time catches up with them.
+// Values whose timestamp or epoch lies further in the future than
+// maximumTimestampSkew are rejected. Such values would otherwise
+// prevent the tag from being updated until the current time catches up
+// with them.
 func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clock.Clock, getWatermark, getLeaseRenewalCutoff func() time.Time, maximumTimestampSkew time.Duration) tag.Store[object.Namespace, object_flatbacked.Lease] {
 	storePrometheusMetrics.Do(func() {
 		prometheus.MustRegister(storeUpdatesTotal)
+		prometheus.MustRegister(storeFirstValueReplacementsTotal)
 	})
 
 	return &store{
@@ -123,6 +136,8 @@ func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clo
 		updatesKeptDifferentReference:            storeUpdatesTotal.WithLabelValues("kept_different_reference"),
 		updatesReplacedNewer:                     storeUpdatesTotal.WithLabelValues("replaced_newer"),
 		updatesReplacedSameTimestamp:             storeUpdatesTotal.WithLabelValues("replaced_same_timestamp"),
+		updatesReplacedOlderSameReference:        storeUpdatesTotal.WithLabelValues("replaced_older_same_reference"),
+		updatesReplacedOlderDifferentReference:   storeUpdatesTotal.WithLabelValues("replaced_older_different_reference"),
 		updatesReplacedNotLiveSameReference:      storeUpdatesTotal.WithLabelValues("replaced_not_live_same_reference"),
 		updatesReplacedNotLiveDifferentReference: storeUpdatesTotal.WithLabelValues("replaced_not_live_different_reference"),
 	}
@@ -143,7 +158,9 @@ func (s *store) ResolveTag(ctx context.Context, namespace object.Namespace, key 
 func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease object_flatbacked.Lease) (tag.SignedValue, bool, error) {
 	var badSignedValue tag.SignedValue
 	now := s.clock.Now()
-	timestampInFuture := value.Value.Timestamp.After(now.Add(s.maximumTimestampSkew))
+	maximumTimestamp := now.Add(s.maximumTimestampSkew)
+	timestampInFuture := value.Value.Timestamp.After(maximumTimestamp) ||
+		(value.Value.Epoch != nil && value.Value.Epoch.After(maximumTimestamp))
 
 	// Leases are computed by the storage shard holding the object
 	// the tag references, based on its own clock. Prevent clock
@@ -169,31 +186,30 @@ func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key t
 	}
 
 	if timestampInFuture && (!found || !existingValue.SignedValue.Equal(value)) {
-		// Reject values whose timestamp lies too far in the
-		// future. Only permit them if the value is already
-		// stored, so that values stored before this check was
-		// introduced can still have their leases renewed.
+		// Reject values whose timestamp or epoch lies too far
+		// in the future. Only permit them if the value is
+		// already stored, so that values stored before this
+		// check was introduced can still have their leases
+		// renewed.
 		//
 		// OUT_OF_RANGE is used, as opposed to
 		// INVALID_ARGUMENT, as the same value is accepted once
 		// the current time has caught up with it. Clients can
 		// use it to distinguish this from malformed requests.
-		return badSignedValue, false, status.Errorf(codes.OutOfRange, "Timestamp of value lies %s in the future, which exceeds the maximum permitted clock skew of %s", value.Value.Timestamp.Sub(now), s.maximumTimestampSkew)
+		return badSignedValue, false, status.Errorf(codes.OutOfRange, "Timestamp or epoch of value lies in the future, beyond the maximum permitted clock skew of %s", s.maximumTimestampSkew)
 	}
 
-	// Determine whether the provided value should replace the
-	// existing one. Values having a higher timestamp are preferred.
-	// If the timestamps are equal, the one having the higher lease
-	// is preferred. Without the latter, renewing the lease of a
-	// tag, which stores the same signed value with a higher lease,
-	// would be discarded, causing every subsequent resolution of the
-	// tag to renew it again.
-	keepExisting := func(outcome prometheus.Counter) (tag.SignedValue, bool, error) {
-		outcome.Inc()
-		return existingValue.SignedValue, existingValue.Lease != 0 && existingValue.Lease >= leaseIncompleteCutoff, nil
-	}
 	if found {
+		keepExisting := func(outcome prometheus.Counter) (tag.SignedValue, bool, error) {
+			outcome.Inc()
+			return existingValue.SignedValue, existingValue.Lease != 0 && existingValue.Lease >= leaseIncompleteCutoff, nil
+		}
 		if existingValue.SignedValue.Equal(value) {
+			// The same value is written with a different
+			// lease. Keep the highest lease. Without this,
+			// renewing the lease of a tag would be
+			// discarded, causing every subsequent
+			// resolution of the tag to renew it again.
 			if lease <= existingValue.Lease {
 				return keepExisting(s.updatesKeptSameReference)
 			}
@@ -222,20 +238,34 @@ func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key t
 				} else {
 					s.updatesReplacedNotLiveDifferentReference.Inc()
 				}
+			} else if tag.CompareValues(&value, &existingValue.SignedValue) < 0 {
+				if sameReference {
+					return keepExisting(s.updatesKeptSameReference)
+				}
+				return keepExisting(s.updatesKeptDifferentReference)
+			} else if value.Value.GetEffectiveEpoch().After(existingValue.SignedValue.Value.GetEffectiveEpoch()) {
+				s.updatesReplacedNewer.Inc()
+			} else if !value.Value.Timestamp.Before(existingValue.SignedValue.Value.Timestamp) {
+				s.updatesReplacedSameTimestamp.Inc()
+			} else if sameReference {
+				s.updatesReplacedOlderSameReference.Inc()
 			} else {
-				switch existingValue.SignedValue.Value.Timestamp.Compare(value.Value.Timestamp) {
-				case -1:
-					s.updatesReplacedNewer.Inc()
-				case 0:
-					if lease <= existingValue.Lease {
-						return keepExisting(s.updatesKeptDifferentReference)
-					}
-					s.updatesReplacedSameTimestamp.Inc()
-				case 1:
-					if sameReference {
-						return keepExisting(s.updatesKeptSameReference)
-					}
-					return keepExisting(s.updatesKeptDifferentReference)
+				s.updatesReplacedOlderDifferentReference.Inc()
+			}
+
+			// Values having epoch zero are expected to keep
+			// the first value written. Replacing them by
+			// another object happens if the lease of the
+			// existing value expired, or if a value is
+			// received that was created earlier, which is
+			// only the case within the clock skew between
+			// clients, or when replicating values written
+			// elsewhere.
+			if epoch := existingValue.SignedValue.Value.Epoch; epoch != nil && epoch.Equal(time.Unix(0, 0)) && !sameReference {
+				if !existingLive && newLive {
+					storeFirstValueReplacementsTotal.WithLabelValues("not_live").Inc()
+				} else if value.Value.Epoch != nil && value.Value.Epoch.Equal(*epoch) && value.Value.Timestamp.Before(existingValue.SignedValue.Value.Timestamp) {
+					storeFirstValueReplacementsTotal.WithLabelValues("created_earlier").Inc()
 				}
 			}
 		}

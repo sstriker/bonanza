@@ -152,7 +152,7 @@ func TestStoreFutureTimestamp(t *testing.T) {
 		signedValue := tag.SignedValue{
 			Value: tag.Value{Timestamp: now.Add(time.Hour)},
 		}
-		testutil.RequirePrefixedStatus(t, status.Error(codes.OutOfRange, "Timestamp of value lies "), updateTagError(store.UpdateTag(ctx, namespace, key, signedValue, lease)))
+		testutil.RequirePrefixedStatus(t, status.Error(codes.OutOfRange, "Timestamp or epoch of value lies in the future"), updateTagError(store.UpdateTag(ctx, namespace, key, signedValue, lease)))
 		storedValue, _, err := store.ResolveTag(ctx, namespace, key, nil)
 		require.NoError(t, err)
 		require.True(t, storedValue.Value.Timestamp.Equal(now.Add(30*time.Second)))

@@ -34,6 +34,7 @@ go_test(
         "//pkg/proto/storage/object",
         "//pkg/storage/dag",  # keep
         "//pkg/storage/object",
+        "//pkg/storage/tag",
         "@com_github_buildbarn_bb_storage//pkg/testutil",
         "@com_github_buildbarn_bb_storage//pkg/util",
         "@com_github_stretchr_testify//require",
@@ -41,6 +42,7 @@ go_test(
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//metadata",  # keep
         "@org_golang_google_grpc//status",
+        "@org_golang_google_protobuf//types/known/timestamppb",
         "@org_golang_x_sync//semaphore",
         "@org_uber_go_mock//gomock",
     ],

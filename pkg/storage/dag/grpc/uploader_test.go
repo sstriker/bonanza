@@ -2,14 +2,17 @@ package grpc_test
 
 import (
 	"context"
+	"crypto/ed25519"
 	"io"
 	"testing"
+	"time"
 
 	dag_pb "bonanza.build/pkg/proto/storage/dag"
 	object_pb "bonanza.build/pkg/proto/storage/object"
 	"bonanza.build/pkg/storage/dag"
 	dag_grpc "bonanza.build/pkg/storage/dag/grpc"
 	"bonanza.build/pkg/storage/object"
+	"bonanza.build/pkg/storage/tag"
 
 	"github.com/buildbarn/bb-storage/pkg/testutil"
 	"github.com/buildbarn/bb-storage/pkg/util"
@@ -19,6 +22,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.uber.org/mock/gomock"
 )
@@ -143,6 +147,93 @@ func TestRemoteUploader(t *testing.T) {
 		require.NoError(t, uploader.UploadDAG(
 			ctx,
 			object.MustNewSHA256V1GlobalReference("hello/world", "ca3d70c749a21a8a6bd60ef74b7fc988e149881e48fde520abe665d6a5995344", 85845, 7, 1, 599552),
+			rootObjectContentsWalker,
+		))
+	})
+
+	t.Run("TaggedDAG", func(t *testing.T) {
+		// All fields of the value of the tag that are covered by
+		// its signature should be sent to the server.
+		privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		key := tag.Key{
+			SignaturePublicKey: [ed25519.PublicKeySize]byte(privateKey.Public().(ed25519.PublicKey)),
+			Hash:               [32]byte{1, 2, 3},
+		}
+		epoch := time.Unix(0, 0)
+		value := tag.Value{
+			Reference: object.MustNewSHA256V1LocalReference("ca3d70c749a21a8a6bd60ef74b7fc988e149881e48fde520abe665d6a5995344", 85845, 7, 1, 599552),
+			Timestamp: time.Unix(1766044800, 123456789),
+			Epoch:     &epoch,
+		}
+		signedValue, err := value.Sign(privateKey, key.Hash)
+		require.NoError(t, err)
+
+		stream := NewMockUploader_UploadDagsClient(ctrl)
+		client.EXPECT().UploadDags(gomock.Any()).Return(stream, nil)
+		rootObjectContentsWalker := NewMockObjectContentsWalker(ctrl)
+		rootObjectContentsWalker.EXPECT().Discard()
+		gomock.InOrder(
+			stream.EXPECT().Send(testutil.EqProto(t, dag_pb.UploadDagsRequest_builder{
+				Handshake: dag_pb.UploadDagsRequest_Handshake_builder{
+					Namespace: object_pb.Namespace_builder{
+						InstanceName:    "hello/world",
+						ReferenceFormat: object_pb.ReferenceFormat_SHA256_V1,
+					}.Build(),
+					MaximumUnfinalizedParentsLimit: object_pb.Limit_builder{
+						Count:     100,
+						SizeBytes: 1 << 20,
+					}.Build(),
+				}.Build(),
+			}.Build())),
+			stream.EXPECT().Recv().Return(dag_pb.UploadDagsResponse_builder{
+				Handshake: dag_pb.UploadDagsResponse_Handshake_builder{
+					MaximumUnfinalizedDagsCount: 5,
+				}.Build(),
+			}.Build(), nil),
+			stream.EXPECT().Send(testutil.EqProto(t, dag_pb.UploadDagsRequest_builder{
+				InitiateDag: dag_pb.UploadDagsRequest_InitiateDag_builder{
+					RootReference: []byte{
+						// SHA-256 hash.
+						0xca, 0x3d, 0x70, 0xc7, 0x49, 0xa2, 0x1a, 0x8a,
+						0x6b, 0xd6, 0x0e, 0xf7, 0x4b, 0x7f, 0xc9, 0x88,
+						0xe1, 0x49, 0x88, 0x1e, 0x48, 0xfd, 0xe5, 0x20,
+						0xab, 0xe6, 0x65, 0xd6, 0xa5, 0x99, 0x53, 0x44,
+						// Size in bytes.
+						0x55, 0x4f, 0x01,
+						// Height.
+						0x07,
+						// Degree.
+						0x01, 0x00,
+						// Maximum parents total size in bytes.
+						0x26, 0x49,
+					},
+					RootTag: dag_pb.UploadDagsRequest_InitiateDag_Tag_builder{
+						Key:       util.Must(key.ToProto()),
+						Timestamp: &timestamppb.Timestamp{Seconds: 1766044800, Nanos: 123456789},
+						Signature: signedValue.Signature[:],
+						Epoch:     &timestamppb.Timestamp{},
+					}.Build(),
+				}.Build(),
+			}.Build())),
+			stream.EXPECT().Recv().Return(dag_pb.UploadDagsResponse_builder{
+				FinalizeObject: dag_pb.UploadDagsResponse_FinalizeObject_builder{
+					LowestReferenceIndex: 0,
+				}.Build(),
+			}.Build(), nil),
+			stream.EXPECT().CloseSend(),
+			stream.EXPECT().Recv().Return(dag_pb.UploadDagsResponse_builder{
+				FinalizeTag: dag_pb.UploadDagsResponse_FinalizeTag_builder{
+					RootReferenceIndex: 0,
+				}.Build(),
+			}.Build(), nil),
+			stream.EXPECT().Recv().Return(nil, io.EOF).MinTimes(1),
+		)
+
+		require.NoError(t, uploader.UploadTaggedDAG(
+			ctx,
+			util.Must(object.NewInstanceName("hello/world")),
+			key,
+			signedValue,
 			rootObjectContentsWalker,
 		))
 	})
