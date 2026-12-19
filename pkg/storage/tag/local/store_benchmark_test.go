@@ -52,7 +52,7 @@ func newBenchmarkStore(b *testing.B, onBlockDevice bool) tag.Store[object.Namesp
 		lossymap.WithSameKeyReplacer(tag_local.ReplaceExistingValue),
 	)
 	now := time.Now()
-	return tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return now.Add(-time.Hour) }, time.Minute)
+	return tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return now.Add(-time.Hour) }, func() time.Time { return now.Add(-time.Hour) }, time.Minute)
 }
 
 func newBenchmarkTags(b *testing.B, timestamp time.Time) []benchmarkTag {
