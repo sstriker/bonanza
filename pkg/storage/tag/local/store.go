@@ -56,21 +56,23 @@ type ValueWithLease struct {
 	Lease       object_flatbacked.Lease
 }
 
-// CompareValuesWithLease is the value comparator that should be used
+// CompareValuesForEviction is the value comparator that should be used
 // for hash maps of tags. If records of different tags collide in the
-// hash map, the record pointing to the oldest value is displaced first.
-// For tags with the same timestamp, the one with the oldest lease is
-// displaced first.
+// hash map, the record having the oldest lease is displaced first.
+// Leases of tags that are in use are renewed, regardless of when their
+// value was created. Ordering records by the timestamp of their value
+// would cause tags that have not been updated for a long time to be
+// displaced first, even if they are used frequently.
 //
 // Whether the value of an existing tag is replaced by a new value is
 // not determined by this comparator, but by the store itself. Hash maps
 // of tags must therefore be created with
 // lossymap.WithSameKeyReplacer(ReplaceExistingValue).
-func CompareValuesWithLease(a, b *ValueWithLease) int {
-	if c := a.SignedValue.Value.Timestamp.Compare(b.SignedValue.Value.Timestamp); c != 0 {
+func CompareValuesForEviction(a, b *ValueWithLease) int {
+	if c := cmp.Compare(a.Lease, b.Lease); c != 0 {
 		return c
 	}
-	return cmp.Compare(a.Lease, b.Lease)
+	return a.SignedValue.Value.Timestamp.Compare(b.SignedValue.Value.Timestamp)
 }
 
 // ReplaceExistingValue is the same key replacer that should be used for

@@ -45,7 +45,7 @@ func newBenchmarkStore(b *testing.B, onBlockDevice bool) tag.Store[object.Namesp
 			return binary.LittleEndian.Uint64(k.Key.Hash[:]) + uint64(k.Attempt)
 		},
 		recordCount,
-		tag_local.CompareValuesWithLease,
+		tag_local.CompareValuesForEviction,
 		16,
 		64,
 		"benchmark",
