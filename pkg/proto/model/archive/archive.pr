@@ -27,6 +27,10 @@ message Manifest {
     // Cryptographic signature of the tag. The message that is signed is
     // bonanza.storage.tag.ValueSigningInput.
     bytes signature = 4;
+
+    // Determines which value is kept if multiple values are written for
+    // the same tag. See bonanza.storage.tag.Value.epoch.
+    google.protobuf.Timestamp epoch = 5;
   }
 
   // Tags to create when restoring the backup, and the DAGs that are

@@ -90,11 +90,10 @@ func (r *resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamesp
 // over a different value stored in replica B. Similar to the local
 // store, values whose lease is valid are preferred. As replicas only
 // report whether values are complete, this is used as an
-// approximation. Otherwise, values having the highest timestamp are
-// preferred.
+// approximation.
 func isPreferred(signedValueA *tag.SignedValue, completeA bool, signedValueB *tag.SignedValue, completeB bool) bool {
 	if completeA != completeB {
 		return completeA
 	}
-	return signedValueA.Value.Timestamp.After(signedValueB.Value.Timestamp)
+	return tag.CompareValues(signedValueA, signedValueB) > 0
 }
