@@ -138,6 +138,7 @@ func main() {
 			},
 			/* valueComparator = */ tag_local.CompareValuesWithLease,
 			/* persistent = */ true,
+			lossymap.WithSameKeyReplacer(tag_local.ReplaceExistingValue),
 		)
 		if err != nil {
 			return util.StatusWrap(err, "Failed to create tags map")
