@@ -189,6 +189,10 @@ func (ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize int)
 			if err := protorecord.ValidateMessageField[wellknown.TimestampView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.storage.tag.Value", "timestamp", err)
 			}
+		case 3:
+			if err := protorecord.ValidateMessageField[wellknown.TimestampView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.storage.tag.Value", "epoch", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -211,6 +215,11 @@ func (v ValueView) GetTimestamp() wellknown.TimestampView {
 	return wellknown.TimestampView{Message: protorecord.GetRecordMessage(v.Message, 2)}
 }
 
+// GetEpoch returns the value of field epoch.
+func (v ValueView) GetEpoch() wellknown.TimestampView {
+	return wellknown.TimestampView{Message: protorecord.GetRecordMessage(v.Message, 3)}
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -227,9 +236,11 @@ func (v ValueView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ValueView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x18, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
+			return wellknown.TimestampView{Message: element}.HasUnknownFields()
+		case 3:
 			return wellknown.TimestampView{Message: element}.HasUnknownFields()
 		}
 		return false
@@ -246,6 +257,9 @@ func (v ValueView) ToProto() *Value {
 	m.SetReference(protorecord.CloneBytes(v.GetReference()))
 	if value := v.GetTimestamp().ToProto(); value != nil {
 		m.SetTimestamp(value)
+	}
+	if value := v.GetEpoch().ToProto(); value != nil {
+		m.SetEpoch(value)
 	}
 	return m
 }

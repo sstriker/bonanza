@@ -337,6 +337,14 @@ func (u *uploader) UploadTaggedDAG(ctx context.Context, instanceName object.Inst
 		return util.StatusWrap(err, "Invalid root tag key")
 	}
 
+	rootTag := dag_pb.UploadDagsRequest_InitiateDag_Tag_builder{
+		Key:       rootTagKeyMessage,
+		Timestamp: timestamppb.New(rootTagSignedValue.Value.Timestamp),
+		Signature: rootTagSignedValue.Signature[:],
+	}.Build()
+	if epoch := rootTagSignedValue.Value.Epoch; epoch != nil {
+		rootTag.SetEpoch(timestamppb.New(*epoch))
+	}
 	return u.uploadDAG(
 		ctx,
 		object.GlobalReference{
@@ -344,10 +352,6 @@ func (u *uploader) UploadTaggedDAG(ctx context.Context, instanceName object.Inst
 			LocalReference: rootTagSignedValue.Value.Reference,
 		},
 		rootObjectContentsWalker,
-		dag_pb.UploadDagsRequest_InitiateDag_Tag_builder{
-			Key:       rootTagKeyMessage,
-			Timestamp: timestamppb.New(rootTagSignedValue.Value.Timestamp),
-			Signature: rootTagSignedValue.Signature[:],
-		}.Build(),
+		rootTag,
 	)
 }

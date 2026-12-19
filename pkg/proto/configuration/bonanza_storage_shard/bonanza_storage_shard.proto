@@ -120,14 +120,15 @@ message ApplicationConfiguration {
   google.protobuf.Duration watermark_lookahead = 8;
 
   // Tag values contain the time at which they were created, as
-  // reported by the clock of the client that created them. If a tag is
-  // written multiple times, the value having the highest timestamp is
-  // preserved. A value whose timestamp lies in the future would
-  // therefore prevent the tag from being updated until the current
-  // time catches up with it.
+  // reported by the clock of the client that created them, and
+  // optionally an epoch. If a tag is written multiple times, the value
+  // having the highest epoch is preserved. Values without an epoch use
+  // their timestamp as the epoch. A value whose timestamp or epoch lies
+  // in the future would therefore prevent the tag from being updated
+  // until the current time catches up with it.
   //
-  // Requests to update tags are rejected if the timestamp of the
-  // provided value lies further in the future than this amount of
+  // Requests to update tags are rejected if the timestamp or epoch of
+  // the provided value lies further in the future than this amount of
   // time, according to the clock of the storage shard. It should be
   // set to the maximum clock skew that is permitted between storage
   // shards and their clients.
@@ -136,6 +137,13 @@ message ApplicationConfiguration {
   // must therefore be synchronized (e.g., using NTP), to well within
   // this amount of time. Clients whose clocks run ahead further have
   // their values rejected.
+  //
+  // Values whose timestamp lies in the past are not rejected, as
+  // replication between sites writes values that were created
+  // earlier. Among values having the same epoch, the one having the
+  // lowest timestamp is preserved. A client whose clock runs behind
+  // thus wins races against other clients that it should lose, for as
+  // long as the lease of its value remains valid.
   //
   // If unset, a maximum of one minute is used.
   google.protobuf.Duration maximum_tag_timestamp_skew = 9;
