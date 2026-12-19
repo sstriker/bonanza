@@ -38,7 +38,7 @@ func TestStoreLeaseClockSkew(t *testing.T) {
 		lossymap.WithSameKeyReplacer(tag_local.ReplaceExistingValue),
 	)
 	var watermark time.Time
-	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return watermark }, time.Minute)
+	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return watermark }, func() time.Time { return watermark }, time.Minute)
 
 	ctx := context.Background()
 	var namespace object.Namespace
@@ -83,7 +83,7 @@ func TestStoreLeaseRenewal(t *testing.T) {
 	)
 	now := time.Now()
 	cutoff := now.Add(-time.Hour)
-	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return cutoff }, time.Minute)
+	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return cutoff }, func() time.Time { return cutoff }, time.Minute)
 	oldLease := object_flatbacked.NewLeaseFromTime(now.Add(-90 * time.Minute))
 	newLease := object_flatbacked.NewLeaseFromTime(now.Add(-time.Minute))
 
@@ -131,7 +131,7 @@ func TestStoreFutureTimestamp(t *testing.T) {
 	)
 	now := time.Now()
 	cutoff := now.Add(-time.Hour)
-	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return cutoff }, time.Minute)
+	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return cutoff }, func() time.Time { return cutoff }, time.Minute)
 	lease := object_flatbacked.NewLeaseFromTime(now.Add(-time.Minute))
 
 	ctx := context.Background()
@@ -165,7 +165,7 @@ func TestStoreFutureTimestamp(t *testing.T) {
 		signedValue := tag.SignedValue{
 			Value: tag.Value{Timestamp: now.Add(time.Hour)},
 		}
-		permissiveStore := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return cutoff }, 2*time.Hour)
+		permissiveStore := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return cutoff }, func() time.Time { return cutoff }, 2*time.Hour)
 		require.NoError(t, updateTagError(permissiveStore.UpdateTag(ctx, namespace, otherKey, signedValue, object_flatbacked.NewLeaseFromTime(now.Add(-90*time.Minute)))))
 
 		require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, otherKey, signedValue, lease)))
@@ -188,7 +188,7 @@ func TestStoreUpdateOutcomes(t *testing.T) {
 	)
 	now := time.Now()
 	cutoff := now.Add(-time.Hour)
-	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return cutoff }, time.Minute)
+	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return cutoff }, func() time.Time { return cutoff }, time.Minute)
 	oldLease := object_flatbacked.NewLeaseFromTime(now.Add(-2 * time.Minute))
 	newLease := object_flatbacked.NewLeaseFromTime(now.Add(-time.Minute))
 
@@ -265,6 +265,24 @@ func TestStoreUpdateOutcomes(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, complete)
 	})
+
+	t.Run("NotLive", func(t *testing.T) {
+		// Values whose lease is valid are preferred over values
+		// whose lease is not, regardless of their timestamps, as
+		// the objects referenced by the latter may be gone.
+		otherKey := tag.Key{Hash: [...]byte{2, 31: 0}}
+		notLiveLease := object_flatbacked.NewLeaseFromTime(now.Add(-2 * time.Hour))
+		require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, otherKey, newer, notLiveLease)))
+		requireOutcome(t, "replaced_not_live_different_reference", func() {
+			require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, otherKey, older, oldLease)))
+		})
+		requireOutcome(t, "kept_different_reference", func() {
+			require.NoError(t, updateTagError(store.UpdateTag(ctx, namespace, otherKey, newer, notLiveLease)))
+		})
+		actual, _, err := store.ResolveTag(ctx, namespace, otherKey, nil)
+		require.NoError(t, err)
+		require.True(t, actual.Equal(older))
+	})
 }
 
 func getUpdatesTotal(t *testing.T, outcome string) float64 {
@@ -302,7 +320,7 @@ func TestStoreEvictionByLease(t *testing.T) {
 		lossymap.WithSameKeyReplacer(tag_local.ReplaceExistingValue),
 	)
 	now := time.Now()
-	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return now.Add(-time.Hour) }, time.Minute)
+	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return now.Add(-time.Hour) }, func() time.Time { return now.Add(-time.Hour) }, time.Minute)
 
 	ctx := context.Background()
 	var namespace object.Namespace
