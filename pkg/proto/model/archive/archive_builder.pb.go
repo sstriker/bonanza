@@ -106,6 +106,7 @@ type Manifest_TagBuilder struct {
 	f2    *core.Reference
 	f3    protorecord.Built[wellknown.TimestampView]
 	f4    []byte
+	f5    protorecord.Built[wellknown.TimestampView]
 	state uint8
 }
 
@@ -143,6 +144,13 @@ func (b *Manifest_TagBuilder) SetSignature(value []byte) *Manifest_TagBuilder {
 	return b
 }
 
+// SetEpoch sets field epoch. Providing an unset value clears the field.
+func (b *Manifest_TagBuilder) SetEpoch(value protorecord.Built[wellknown.TimestampView]) *Manifest_TagBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f5 = value
+	return b
+}
+
 // HasKey returns whether field key is set.
 func (b *Manifest_TagBuilder) HasKey() bool {
 	return b.f1.IsSet()
@@ -161,6 +169,11 @@ func (b *Manifest_TagBuilder) HasTimestamp() bool {
 // GetSignature returns the value of field signature.
 func (b *Manifest_TagBuilder) GetSignature() []byte {
 	return b.f4
+}
+
+// HasEpoch returns whether field epoch is set.
+func (b *Manifest_TagBuilder) HasEpoch() bool {
+	return b.f5.IsSet()
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -188,14 +201,19 @@ func (b *Manifest_TagBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		mask |= 0x20
 		payloadsSize += uint64(len(b.f4))
 	}
+	if b.f5.IsSet() {
+		mask |= 0x40
+		payloadsSize += uint64(b.f5.SizeBytes())
+		flags |= b.f5.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *Manifest_TagBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [4]int
-	var layouts [4]protorecord.FieldLayout
+	var sizes [5]int
+	var layouts [5]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -223,6 +241,14 @@ func (b *Manifest_TagBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = len(b.f4)
 		n++
 	}
+	if b.f5.IsSet() {
+		mask |= 0x40
+		sizes[n] = int(b.f5.SizeBytes())
+		if b.f5.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -238,6 +264,9 @@ func (b *Manifest_TagBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x20 != 0 {
 		dst = append(dst, b.f4...)
+	}
+	if mask&0x40 != 0 {
+		dst = b.f5.AppendTo(dst)
 	}
 	return dst
 }

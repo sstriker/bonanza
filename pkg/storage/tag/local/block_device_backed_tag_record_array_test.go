@@ -85,3 +85,47 @@ func TestBlockDeviceBackedTagRecordArray(t *testing.T) {
 		require.Equal(t, lossymap.ErrRecordInvalidOrExpired, err)
 	})
 }
+
+func TestBlockDeviceBackedTagRecordArrayEpoch(t *testing.T) {
+	// Records must preserve whether the value has an epoch, and its
+	// value. Otherwise signature verification fails.
+	recordSize := tag_local.TagRecordArrayFactory.GetBlockDeviceBackedRecordSize()
+	require.Equal(t, 193, recordSize)
+	blockDevice, _, _, err := blockdevice.NewBlockDeviceFromFile(filepath.Join(t.TempDir(), "tags"), 4*recordSize, true)
+	require.NoError(t, err)
+	recordArray := tag_local.TagRecordArrayFactory.NewBlockDeviceBackedRecordArray(blockDevice)
+
+	_, privateKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	key := tag.Key{
+		SignaturePublicKey: *(*[ed25519.PublicKeySize]byte)(privateKey.Public().(ed25519.PublicKey)),
+		Hash:               sha256.Sum256([]byte("key")),
+	}
+	zero := time.Unix(0, 0)
+	nonZero := time.Unix(1234, 5678)
+	for i, epoch := range []*time.Time{nil, &zero, &nonZero} {
+		value := tag.Value{
+			Reference: object.MustNewSHA256V1LocalReference("8b1a9953c4611296a827abf8c47804d7e6c49c6b0b9d0a6a6e7d5b6c4fbe1a2b", 100, 0, 0, 0),
+			Timestamp: time.Unix(1000, 123),
+			Epoch:     epoch,
+		}
+		signedValue, err := value.Sign(privateKey, key.Hash)
+		require.NoError(t, err)
+		require.NoError(t, recordArray.Put(uint64(i), lossymap.Record[tag.Key, tag_local.ValueWithLease]{
+			RecordKey: lossymap.RecordKey[tag.Key]{Key: key},
+			Value: tag_local.ValueWithLease{
+				SignedValue: signedValue,
+				Lease:       1,
+			},
+		}, struct{}{}))
+
+		readRecord, err := recordArray.Get(uint64(i), struct{}{})
+		require.NoError(t, err)
+		require.True(t, readRecord.Value.SignedValue.Equal(signedValue))
+		if epoch == nil {
+			require.Nil(t, readRecord.Value.SignedValue.Value.Epoch)
+		} else {
+			require.True(t, readRecord.Value.SignedValue.Value.Epoch.Equal(*epoch))
+		}
+	}
+}

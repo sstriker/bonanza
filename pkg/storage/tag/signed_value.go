@@ -1,6 +1,7 @@
 package tag
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"time"
@@ -17,12 +18,27 @@ import (
 )
 
 // Value of a tag. Tags can refer to a single root object, and they also
-// keep track of a timestamp at which the tag's value was created. The
-// timestamp is used to support overwriting tags reliably, as it may be
-// used to determine which value is the newest.
+// keep track of a timestamp at which the tag's value was created.
+//
+// If multiple values are written for the same tag, the epoch and
+// timestamp determine which value is kept. See CompareValues().
 type Value struct {
 	Reference object.LocalReference
 	Timestamp time.Time
+
+	// Epoch of the value. If nil, the epoch is equal to the
+	// timestamp, meaning that the most recently created value is
+	// preferred.
+	Epoch *time.Time
+}
+
+// GetEffectiveEpoch returns the epoch of the value, which is equal to
+// the timestamp if no epoch is set explicitly.
+func (v *Value) GetEffectiveEpoch() time.Time {
+	if v.Epoch != nil {
+		return *v.Epoch
+	}
+	return v.Timestamp
 }
 
 // NewValueFromProto converts the value of a tag stored in a Protobuf
@@ -42,25 +58,50 @@ func NewValueFromProto(m *tag_pb.Value, referenceFormat object.ReferenceFormat) 
 		return Value{}, util.StatusWrapWithCode(err, codes.InvalidArgument, "Invalid timestamp")
 	}
 
-	return Value{
+	value := Value{
 		Reference: reference,
 		Timestamp: timestamp.AsTime(),
-	}, nil
+	}
+	if m.HasEpoch() {
+		epoch := m.GetEpoch()
+		if err := epoch.CheckValid(); err != nil {
+			return Value{}, util.StatusWrapWithCode(err, codes.InvalidArgument, "Invalid epoch")
+		}
+		epochTime := epoch.AsTime()
+		if epochTime.Before(time.Unix(0, 0)) {
+			// Storage backends may use negative values to
+			// encode the absence of an epoch.
+			return Value{}, status.Error(codes.InvalidArgument, "Epoch lies before the Unix epoch")
+		}
+		value.Epoch = &epochTime
+	}
+	return value, nil
 }
 
 // Equal returns whether two tag values are equal, namely if they refer
-// to the same object and were created at the same point in time.
+// to the same object, were created at the same point in time, and have
+// the same epoch.
 func (v *Value) Equal(other Value) bool {
-	return v.Reference == other.Reference && v.Timestamp.Equal(other.Timestamp)
+	if v.Reference != other.Reference || !v.Timestamp.Equal(other.Timestamp) {
+		return false
+	}
+	if v.Epoch == nil || other.Epoch == nil {
+		return v.Epoch == nil && other.Epoch == nil
+	}
+	return v.Epoch.Equal(*other.Epoch)
 }
 
 // ToProto converts the value of a tag from the native type to a
 // Protobuf message.
 func (v *Value) ToProto() *tag_pb.Value {
-	return tag_pb.Value_builder{
+	m := tag_pb.Value_builder{
 		Reference: v.Reference.GetRawReference(),
 		Timestamp: timestamppb.New(v.Timestamp),
 	}.Build()
+	if v.Epoch != nil {
+		m.SetEpoch(timestamppb.New(*v.Epoch))
+	}
+	return m
 }
 
 func (v *Value) getSigningInput(keyHash [sha256.Size]byte) ([]byte, error) {
@@ -134,4 +175,31 @@ func (sv *SignedValue) ToProto() *tag_pb.SignedValue {
 		Value:     sv.Value.ToProto(),
 		Signature: sv.Signature[:],
 	}.Build()
+}
+
+// CompareValues compares two signed values of the same tag, returning a
+// positive value if a is preferred over b, a negative value if b is
+// preferred over a, and zero if they are equal.
+//
+// Values having a higher epoch are preferred. Among values having the
+// same epoch, the one created first is preferred. Remaining ties are
+// broken by comparing the references and signatures, so that the order
+// is total. Because the outcome only depends on the values, keeping
+// the preferred value yields the same result regardless of the order
+// in which values are received.
+//
+// The validity of leases is not taken into account. Storage backends
+// prefer values whose lease is valid over values whose lease is not,
+// before calling this function.
+func CompareValues(a, b *SignedValue) int {
+	if c := a.Value.GetEffectiveEpoch().Compare(b.Value.GetEffectiveEpoch()); c != 0 {
+		return c
+	}
+	if c := b.Value.Timestamp.Compare(a.Value.Timestamp); c != 0 {
+		return c
+	}
+	if c := bytes.Compare(b.Value.Reference.GetRawReference(), a.Value.Reference.GetRawReference()); c != 0 {
+		return c
+	}
+	return bytes.Compare(b.Signature[:], a.Signature[:])
 }

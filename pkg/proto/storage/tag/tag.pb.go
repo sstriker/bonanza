@@ -103,6 +103,7 @@ type Value struct {
 	state                protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Reference []byte                 `protobuf:"bytes,1,opt,name=reference"`
 	xxx_hidden_Timestamp *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=timestamp"`
+	xxx_hidden_Epoch     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=epoch"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -146,6 +147,13 @@ func (x *Value) GetTimestamp() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Value) GetEpoch() *timestamppb.Timestamp {
+	if x != nil {
+		return x.xxx_hidden_Epoch
+	}
+	return nil
+}
+
 func (x *Value) SetReference(v []byte) {
 	if v == nil {
 		v = []byte{}
@@ -157,6 +165,10 @@ func (x *Value) SetTimestamp(v *timestamppb.Timestamp) {
 	x.xxx_hidden_Timestamp = v
 }
 
+func (x *Value) SetEpoch(v *timestamppb.Timestamp) {
+	x.xxx_hidden_Epoch = v
+}
+
 func (x *Value) HasTimestamp() bool {
 	if x == nil {
 		return false
@@ -164,8 +176,19 @@ func (x *Value) HasTimestamp() bool {
 	return x.xxx_hidden_Timestamp != nil
 }
 
+func (x *Value) HasEpoch() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Epoch != nil
+}
+
 func (x *Value) ClearTimestamp() {
 	x.xxx_hidden_Timestamp = nil
+}
+
+func (x *Value) ClearEpoch() {
+	x.xxx_hidden_Epoch = nil
 }
 
 type Value_builder struct {
@@ -173,6 +196,7 @@ type Value_builder struct {
 
 	Reference []byte
 	Timestamp *timestamppb.Timestamp
+	Epoch     *timestamppb.Timestamp
 }
 
 func (b0 Value_builder) Build() *Value {
@@ -181,6 +205,7 @@ func (b0 Value_builder) Build() *Value {
 	_, _ = b, x
 	x.xxx_hidden_Reference = b.Reference
 	x.xxx_hidden_Timestamp = b.Timestamp
+	x.xxx_hidden_Epoch = b.Epoch
 	return m0
 }
 
@@ -842,10 +867,11 @@ const file_bonanza_build_pkg_proto_storage_tag_tag_proto_rawDesc = "" +
 	"-bonanza.build/pkg/proto/storage/tag/tag.proto\x12\x13bonanza.storage.tag\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"K\n" +
 	"\x03Key\x120\n" +
 	"\x14signature_public_key\x18\x01 \x01(\fR\x12signaturePublicKey\x12\x12\n" +
-	"\x04hash\x18\x02 \x01(\fR\x04hash\"_\n" +
+	"\x04hash\x18\x02 \x01(\fR\x04hash\"\x91\x01\n" +
 	"\x05Value\x12\x1c\n" +
 	"\treference\x18\x01 \x01(\fR\treference\x128\n" +
-	"\ttimestamp\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\"]\n" +
+	"\ttimestamp\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\x120\n" +
+	"\x05epoch\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x05epoch\"]\n" +
 	"\vSignedValue\x120\n" +
 	"\x05value\x18\x01 \x01(\v2\x1a.bonanza.storage.tag.ValueR\x05value\x12\x1c\n" +
 	"\tsignature\x18\x02 \x01(\fR\tsignature\"\xba\x01\n" +
@@ -893,28 +919,29 @@ var file_bonanza_build_pkg_proto_storage_tag_tag_proto_goTypes = []any{
 }
 var file_bonanza_build_pkg_proto_storage_tag_tag_proto_depIdxs = []int32{
 	8,  // 0: bonanza.storage.tag.Value.timestamp:type_name -> google.protobuf.Timestamp
-	1,  // 1: bonanza.storage.tag.SignedValue.value:type_name -> bonanza.storage.tag.Value
-	9,  // 2: bonanza.storage.tag.ValueSigningInput.reference_format:type_name -> bonanza.storage.object.ReferenceFormat.Value
-	1,  // 3: bonanza.storage.tag.ValueSigningInput.value:type_name -> bonanza.storage.tag.Value
-	10, // 4: bonanza.storage.tag.ResolveTagRequest.namespace:type_name -> bonanza.storage.object.Namespace
-	0,  // 5: bonanza.storage.tag.ResolveTagRequest.key:type_name -> bonanza.storage.tag.Key
-	8,  // 6: bonanza.storage.tag.ResolveTagRequest.minimum_timestamp:type_name -> google.protobuf.Timestamp
-	11, // 7: bonanza.storage.tag.ResolveTagRequest.lease_validation_context:type_name -> bonanza.storage.object.LeaseValidationContext
-	2,  // 8: bonanza.storage.tag.ResolveTagResponse.signed_value:type_name -> bonanza.storage.tag.SignedValue
-	10, // 9: bonanza.storage.tag.UpdateTagRequest.namespace:type_name -> bonanza.storage.object.Namespace
-	0,  // 10: bonanza.storage.tag.UpdateTagRequest.key:type_name -> bonanza.storage.tag.Key
-	2,  // 11: bonanza.storage.tag.UpdateTagRequest.signed_value:type_name -> bonanza.storage.tag.SignedValue
-	11, // 12: bonanza.storage.tag.UpdateTagRequest.lease_validation_context:type_name -> bonanza.storage.object.LeaseValidationContext
-	2,  // 13: bonanza.storage.tag.UpdateTagResponse.signed_value:type_name -> bonanza.storage.tag.SignedValue
-	4,  // 14: bonanza.storage.tag.Resolver.ResolveTag:input_type -> bonanza.storage.tag.ResolveTagRequest
-	6,  // 15: bonanza.storage.tag.Updater.UpdateTag:input_type -> bonanza.storage.tag.UpdateTagRequest
-	5,  // 16: bonanza.storage.tag.Resolver.ResolveTag:output_type -> bonanza.storage.tag.ResolveTagResponse
-	7,  // 17: bonanza.storage.tag.Updater.UpdateTag:output_type -> bonanza.storage.tag.UpdateTagResponse
-	16, // [16:18] is the sub-list for method output_type
-	14, // [14:16] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	8,  // 1: bonanza.storage.tag.Value.epoch:type_name -> google.protobuf.Timestamp
+	1,  // 2: bonanza.storage.tag.SignedValue.value:type_name -> bonanza.storage.tag.Value
+	9,  // 3: bonanza.storage.tag.ValueSigningInput.reference_format:type_name -> bonanza.storage.object.ReferenceFormat.Value
+	1,  // 4: bonanza.storage.tag.ValueSigningInput.value:type_name -> bonanza.storage.tag.Value
+	10, // 5: bonanza.storage.tag.ResolveTagRequest.namespace:type_name -> bonanza.storage.object.Namespace
+	0,  // 6: bonanza.storage.tag.ResolveTagRequest.key:type_name -> bonanza.storage.tag.Key
+	8,  // 7: bonanza.storage.tag.ResolveTagRequest.minimum_timestamp:type_name -> google.protobuf.Timestamp
+	11, // 8: bonanza.storage.tag.ResolveTagRequest.lease_validation_context:type_name -> bonanza.storage.object.LeaseValidationContext
+	2,  // 9: bonanza.storage.tag.ResolveTagResponse.signed_value:type_name -> bonanza.storage.tag.SignedValue
+	10, // 10: bonanza.storage.tag.UpdateTagRequest.namespace:type_name -> bonanza.storage.object.Namespace
+	0,  // 11: bonanza.storage.tag.UpdateTagRequest.key:type_name -> bonanza.storage.tag.Key
+	2,  // 12: bonanza.storage.tag.UpdateTagRequest.signed_value:type_name -> bonanza.storage.tag.SignedValue
+	11, // 13: bonanza.storage.tag.UpdateTagRequest.lease_validation_context:type_name -> bonanza.storage.object.LeaseValidationContext
+	2,  // 14: bonanza.storage.tag.UpdateTagResponse.signed_value:type_name -> bonanza.storage.tag.SignedValue
+	4,  // 15: bonanza.storage.tag.Resolver.ResolveTag:input_type -> bonanza.storage.tag.ResolveTagRequest
+	6,  // 16: bonanza.storage.tag.Updater.UpdateTag:input_type -> bonanza.storage.tag.UpdateTagRequest
+	5,  // 17: bonanza.storage.tag.Resolver.ResolveTag:output_type -> bonanza.storage.tag.ResolveTagResponse
+	7,  // 18: bonanza.storage.tag.Updater.UpdateTag:output_type -> bonanza.storage.tag.UpdateTagResponse
+	17, // [17:19] is the sub-list for method output_type
+	15, // [15:17] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_bonanza_build_pkg_proto_storage_tag_tag_proto_init() }

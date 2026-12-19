@@ -80,7 +80,7 @@ func (s *memoryStorage) UploadTaggedDAG(ctx context.Context, namespace struct{},
 	return nil
 }
 
-func newTag(t *testing.T, seed, hash byte, reference object.LocalReference) model_archive.Tag {
+func newTag(t *testing.T, seed, hash byte, reference object.LocalReference, epoch *time.Time) model_archive.Tag {
 	privateKey := ed25519.NewKeyFromSeed(append(make([]byte, 31), seed))
 	key := tag.Key{
 		SignaturePublicKey: [ed25519.PublicKeySize]byte(privateKey.Public().(ed25519.PublicKey)),
@@ -89,6 +89,7 @@ func newTag(t *testing.T, seed, hash byte, reference object.LocalReference) mode
 	value := tag.Value{
 		Reference: reference,
 		Timestamp: time.Unix(1766044800, 123456789).UTC(),
+		Epoch:     epoch,
 	}
 	signedValue, err := value.Sign(privateKey, key.Hash)
 	require.NoError(t, err)
@@ -124,11 +125,12 @@ func TestExportAndImport(t *testing.T) {
 	root1 := source.add("root1", shared)
 	root2 := source.add("root2", root1)
 	root3 := source.add("root3", shared)
+	epoch := time.Unix(0, 0).UTC()
 	manifest := &model_archive.Manifest{
 		Tags: []model_archive.Tag{
-			newTag(t, 1, 2, root1),
-			newTag(t, 1, 1, root2),
-			newTag(t, 2, 1, root1),
+			newTag(t, 1, 2, root1, nil),
+			newTag(t, 1, 1, root2, &epoch),
+			newTag(t, 2, 1, root1, nil),
 		},
 		UntaggedRoots: []object.LocalReference{
 			root3,
@@ -201,14 +203,14 @@ func TestManifestDuplicates(t *testing.T) {
 	testutil.RequireEqualStatus(t, status.Errorf(codes.InvalidArgument, "Multiple untagged roots have reference %s", root), err)
 
 	_, err = (&model_archive.Manifest{
-		Tags: []model_archive.Tag{newTag(t, 1, 1, root), newTag(t, 1, 1, root)},
+		Tags: []model_archive.Tag{newTag(t, 1, 1, root, nil), newTag(t, 1, 1, root, nil)},
 	}).ToContents(object.SHA256V1ReferenceFormat)
 	require.Equal(t, codes.InvalidArgument, status.Code(err))
 }
 
 func TestManifestInvalidSignature(t *testing.T) {
 	storage := newMemoryStorage()
-	invalidTag := newTag(t, 1, 1, storage.add("root"))
+	invalidTag := newTag(t, 1, 1, storage.add("root"), nil)
 	invalidTag.SignedValue.Signature[0] ^= 1
 	contents, err := (&model_archive.Manifest{Tags: []model_archive.Tag{invalidTag}}).ToContents(object.SHA256V1ReferenceFormat)
 	require.NoError(t, err)

@@ -180,6 +180,10 @@ func (Manifest_TagView) validate(r protorecord.Region, maximumDepth, linkTableSi
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.archive.Manifest.Tag", "signature", err)
 			}
+		case 5:
+			if err := protorecord.ValidateMessageField[wellknown.TimestampView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.archive.Manifest.Tag", "epoch", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -213,6 +217,11 @@ func (v Manifest_TagView) GetSignature() []byte {
 	return payload
 }
 
+// GetEpoch returns the value of field epoch.
+func (v Manifest_TagView) GetEpoch() wellknown.TimestampView {
+	return wellknown.TimestampView{Message: protorecord.GetRecordMessage(v.Message, 5)}
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v Manifest_TagView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -229,11 +238,13 @@ func (v Manifest_TagView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v Manifest_TagView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0x14, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x7c, 0x54, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return tag.KeyView{Message: element}.HasUnknownFields()
 		case 3:
+			return wellknown.TimestampView{Message: element}.HasUnknownFields()
+		case 5:
 			return wellknown.TimestampView{Message: element}.HasUnknownFields()
 		}
 		return false

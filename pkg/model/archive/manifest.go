@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"slices"
+	"time"
 
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
@@ -90,15 +91,23 @@ func newTagFromView(m model_core.Message[model_archive_pb.Manifest_TagView, obje
 	if !ok {
 		return Tag{}, status.Error(codes.InvalidArgument, "Invalid timestamp")
 	}
+	value := tag.Value{
+		Reference: m.OutgoingReferences.GetOutgoingReference(rootIndex),
+		Timestamp: timestamp,
+	}
+	if epochMessage := m.Message.GetEpoch(); epochMessage.IsSet() {
+		epoch, ok := epochMessage.Time()
+		if !ok || epoch.Before(time.Unix(0, 0)) {
+			return Tag{}, status.Error(codes.InvalidArgument, "Invalid epoch")
+		}
+		value.Epoch = &epoch
+	}
 	signature := m.Message.GetSignature()
 	if len(signature) != ed25519.SignatureSize {
 		return Tag{}, status.Errorf(codes.InvalidArgument, "Signature is %d bytes in size, while %d bytes were expected", len(signature), ed25519.SignatureSize)
 	}
 	signedValue, err := key.VerifySignature(
-		tag.Value{
-			Reference: m.OutgoingReferences.GetOutgoingReference(rootIndex),
-			Timestamp: timestamp,
-		},
+		value,
 		(*[ed25519.SignatureSize]byte)(signature),
 	)
 	if err != nil {
@@ -141,12 +150,15 @@ func (m *Manifest) ToContents(referenceFormat object.ReferenceFormat) (*object.C
 			}
 			tagMessages := make([]protorecord.Built[model_archive_pb.Manifest_TagView], 0, len(tags))
 			for _, t := range tags {
-				tagMessages = append(tagMessages, (&model_archive_pb.Manifest_TagBuilder{}).
+				tagMessage := (&model_archive_pb.Manifest_TagBuilder{}).
 					SetKey(t.Key.ToBuilder().Build()).
 					SetRoot(addRoot(t.SignedValue.Value.Reference)).
 					SetTimestamp(wellknown.NewTimestampBuilderFromTime(t.SignedValue.Value.Timestamp).Build()).
-					SetSignature(t.SignedValue.Signature[:]).
-					Build())
+					SetSignature(t.SignedValue.Signature[:])
+				if epoch := t.SignedValue.Value.Epoch; epoch != nil {
+					tagMessage.SetEpoch(wellknown.NewTimestampBuilderFromTime(*epoch).Build())
+				}
+				tagMessages = append(tagMessages, tagMessage.Build())
 			}
 			untaggedRootReferences := make([]*model_core_pb.Reference, 0, len(untaggedRoots))
 			for _, root := range untaggedRoots {
