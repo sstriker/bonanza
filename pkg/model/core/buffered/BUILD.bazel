@@ -11,6 +11,7 @@ go_library(
         "//pkg/model/parser",
         "//pkg/model/tag",
         "//pkg/proto/storage/dag",
+        "//pkg/proto/storage/tag",
         "//pkg/storage/object",
         "//pkg/storage/tag",
         "//pkg/sync",
