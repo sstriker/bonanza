@@ -609,6 +609,37 @@ func TestObjectPool(t *testing.T) {
 		h.close()
 	})
 
+	t.Run("TagTimestampInFuture", func(t *testing.T) {
+		// Storage rejects values of tags whose timestamp lies
+		// too far in the future, which happens if the clock of
+		// the builder is ahead. Tags are only written to speed up
+		// subsequent builds, so this should not cause uploading
+		// to fail.
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 10, nil)
+		privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		tagUpdater := buffered.NewTagBoundUpdater(h.pool, privateKey, clock.SystemClock)
+
+		require.NoError(t, tagUpdater.UpdateTag(context.Background(), [32]byte{}, buffered.Reference{
+			LocalReference: leaf1.LocalReference,
+		}))
+		require.NotNil(t, h.expectRequest().GetInitiateDag())
+
+		h.finalizeObject(0, 0, nil)
+		h.respond(dag_pb.UploadDagsResponse_builder{
+			FinalizeTag: dag_pb.UploadDagsResponse_FinalizeTag_builder{
+				RootReferenceIndex: 0,
+				Status:             grpc_status.New(codes.OutOfRange, "Timestamp of value lies in the future").Proto(),
+			}.Build(),
+		}.Build())
+
+		require.NoError(t, h.pool.FlushTags(context.Background()))
+		require.NoError(t, tagUpdater.UpdateTag(context.Background(), [32]byte{1}, buffered.Reference{
+			LocalReference: leaf1.LocalReference,
+		}))
+		require.NotNil(t, h.expectRequest().GetInitiateDag())
+		h.close()
+	})
+
 	t.Run("FailedFinalizeTag", func(t *testing.T) {
 		// Failures to create tags should be reported by
 		// SendQueuedObjects(), and cause FlushTags() to fail.

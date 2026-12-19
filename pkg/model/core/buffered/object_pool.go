@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"log"
 	"sync"
 
 	model_core "bonanza.build/pkg/model/core"
@@ -19,6 +20,7 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/eviction"
 	"github.com/buildbarn/bb-storage/pkg/program"
 	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -190,6 +192,10 @@ type ObjectPool struct {
 	unfinalizedTags uint64
 	tagsWakeup      pg_sync.ConditionVariable
 
+	// Whether storage rejected a tag because its timestamp lies too
+	// far in the future, which is only logged once.
+	loggedRejectedTag bool
+
 	// State of the UploadDags() stream.
 	connected               bool
 	nextReferenceIndex      uint64
@@ -200,6 +206,19 @@ type ObjectPool struct {
 	unfinalizedRootsByIndex map[uint64]*tagRequest
 	pendingProvides         []pendingProvide
 }
+
+var (
+	objectPoolPrometheusMetrics sync.Once
+
+	objectPoolRejectedTagsTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "buffered_object_pool",
+			Name:      "rejected_tags_total",
+			Help:      "Number of tags that storage rejected, because their timestamp lies too far in the future.",
+		},
+	)
+)
 
 // NewObjectPool creates an ObjectPool that is empty. The provided limit
 // controls the maximum number of objects and their combined size that
@@ -212,6 +231,10 @@ type ObjectPool struct {
 // they are captured or read, as both operations may be satisfied
 // without issuing any RPCs if the object is still present in the pool.
 func NewObjectPool(limit object.Limit, evictionSet eviction.Set[object.LocalReference]) *ObjectPool {
+	objectPoolPrometheusMetrics.Do(func() {
+		prometheus.MustRegister(objectPoolRejectedTagsTotal)
+	})
+
 	return &ObjectPool{
 		maximumLimit:   limit,
 		remainingLimit: limit,
@@ -526,7 +549,20 @@ func (op *ObjectPool) processResponseLocked(response *dag_pb.UploadDagsResponse)
 			return status.Errorf(codes.Internal, "Server finalized tag with root reference index %d, which was not expected", finalizeTag.GetRootReferenceIndex())
 		}
 		if err := status.ErrorProto(finalizeTag.GetStatus()); err != nil {
-			return util.StatusWrapf(err, "Server failed to write tag for object with reference %s", tr.reference)
+			if status.Code(err) != codes.OutOfRange {
+				return util.StatusWrapf(err, "Server failed to write tag for object with reference %s", tr.reference)
+			}
+
+			// Storage rejects values whose timestamp lies
+			// too far in the future, which happens if the
+			// clock of this process is ahead of the one of
+			// storage. Tags are only written to speed up
+			// subsequent builds, so continue without it.
+			objectPoolRejectedTagsTotal.Inc()
+			if !op.loggedRejectedTag {
+				op.loggedRejectedTag = true
+				log.Printf("Storage rejected the tag for object with reference %s, which is not written: %s. Further rejections are only counted by bonanza_buffered_object_pool_rejected_tags_total", tr.reference, err)
+			}
 		}
 		delete(op.unfinalizedRootsByIndex, finalizeTag.GetRootReferenceIndex())
 		op.unfinalizedDAGs--
