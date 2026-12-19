@@ -136,7 +136,7 @@ func main() {
 				}
 				return (h ^ uint64(k.Attempt)) * 1099511628211
 			},
-			/* valueComparator = */ tag_local.CompareValuesWithLease,
+			/* valueComparator = */ tag_local.CompareValuesForEviction,
 			/* persistent = */ true,
 			lossymap.WithSameKeyReplacer(tag_local.ReplaceExistingValue),
 		)
