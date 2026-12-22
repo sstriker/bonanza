@@ -42,7 +42,7 @@ func (h *cacheTestHarness) readOutcomes(ctx context.Context, t *testing.T) *grap
 			SetRequestedKeys(protorecord.BuildRepeatedMessage(
 				(&model_evaluation_pb.KeysBuilder{}).
 					SetLeaf((&model_core_pb.AnyBuilder{}).
-						SetValue(newTestKey(&wrapperspb.StringValue{Value: fmt.Sprintf("probe-%d", h.builds)})).
+						SetValue(newTestKey(&wrapperspb.StringValue{Value: fmt.Sprintf("probe-%d", h.storage.buildsCount.Load())})).
 						Build()).
 					Build(),
 			)).
