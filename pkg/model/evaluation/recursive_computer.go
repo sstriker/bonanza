@@ -136,6 +136,25 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// Total number of keys for which evaluation should be attempted.
 	evaluatableKeysCount uint64
 
+	// Values of keys of functions that are not pure that storage
+	// kept instead of ones having a different outcome that were
+	// written by this evaluation, or by evaluations that were
+	// restarted because of it. If set to nil, the evaluation can't be
+	// superseded.
+	supersedingResults map[supersedingResult]struct{}
+	// Values of such keys that describe successful outcomes, for
+	// which storage kept failures instead. They were written by this
+	// evaluation, or by evaluations that were restarted. They are
+	// referenced by LookupResults, keyed by the hash of the tag key.
+	retainedResults map[[sha256.Size]byte]TReference
+
+	// Set if the evaluation was superseded, meaning that it no
+	// longer starts evaluating any keys (see supersedeLocked()).
+	superseded bool
+	// Closed once the evaluation was superseded, and no keys are
+	// being evaluated anymore.
+	drained chan struct{}
+
 	evaluatedKeys       keyStateList[TReference, TMetadata]
 	shouldStopUploading bool
 	evaluatedKeysWait   bonanza_sync.ConditionVariable
@@ -214,7 +233,9 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 			MinimumSizeBytes: chunkingParameters.GetMinimumSizeBytes(),
 		},
 
-		keys: map[object.LocalReference]*KeyState[TReference, TMetadata]{},
+		keys:            map[object.LocalReference]*KeyState[TReference, TMetadata]{},
+		retainedResults: map[[sha256.Size]byte]TReference{},
+		drained:         make(chan struct{}),
 
 		outcomeComparisonsContext: context.Background(),
 	}
@@ -233,10 +254,20 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 }
 
 // ProcessNextEvaluatableKey blocks until one or more keys are queued for
-// evaluation. After that it will attempt to evaluate it.
+// evaluation. After that it will attempt to evaluate it. It returns
+// false if no more keys should be evaluated.
 func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ctx context.Context, rceq *RecursiveComputerEvaluationQueue[TReference, TMetadata]) bool {
 	rc.lock.Lock()
 	for {
+		if rc.superseded {
+			// The evaluation is going to be restarted. There
+			// is no need to wake up goroutines that are
+			// already waiting for keys to be queued, as their
+			// context is cancelled once
+			// WaitForEvaluation() returns.
+			rc.lock.Unlock()
+			return false
+		}
 		if !rceq.queuedKeys.empty() {
 			// One or more keys are available for evaluation.
 			break
@@ -413,6 +444,9 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 				rc.enqueueForEvaluation(ks)
 			}
 		}
+	}
+	if rc.superseded && rc.evaluatingKeys.empty() {
+		close(rc.drained)
 	}
 	rc.lock.Unlock()
 	return true
@@ -711,7 +745,9 @@ func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReferenc
 }
 
 // WaitForEvaluation blocks until a given key has evaluated. Once
-// evaluated, any errors evaluating the key are returned.
+// evaluated, any errors evaluating the key are returned. If the
+// evaluation is superseded before that happens, errSuperseded is
+// returned once no keys are being evaluated anymore.
 func (rc *RecursiveComputer[TReference, TMetadata]) WaitForEvaluation(ctx context.Context, ks *KeyState[TReference, TMetadata]) error {
 	rc.lock.Lock()
 	if !ks.valueState.isEvaluated() {
@@ -725,10 +761,15 @@ func (rc *RecursiveComputer[TReference, TMetadata]) WaitForEvaluation(ctx contex
 		rc.lock.Unlock()
 		select {
 		case <-evaluatedWait:
+		case <-rc.drained:
 		case <-ctx.Done():
 			return util.StatusFromContext(ctx)
 		}
 		rc.lock.Lock()
+		if !ks.valueState.isEvaluated() {
+			rc.lock.Unlock()
+			return errSuperseded
+		}
 	}
 	valueState := ks.valueState
 	rc.lock.Unlock()
@@ -1058,6 +1099,14 @@ func (rc *RecursiveComputer[TReference, TMetadata]) readLookupResult(ctx context
 		}
 		return badLookupResult, badReference, false, err
 	}
+	return rc.readLookupResultByReference(ctx, lookupResultReference)
+}
+
+// readLookupResultByReference reads a LookupResult message. If the
+// object does not exist, found is set to false.
+func (rc *RecursiveComputer[TReference, TMetadata]) readLookupResultByReference(ctx context.Context, lookupResultReference model_core.Decodable[TReference]) (model_core.Message[model_evaluation_cache_pb.LookupResultView, TReference], model_core.Decodable[TReference], bool, error) {
+	var badLookupResult model_core.Message[model_evaluation_cache_pb.LookupResultView, TReference]
+	var badReference model_core.Decodable[TReference]
 	lookupResult, err := rc.lookupResultReader.ReadObject(ctx, lookupResultReference)
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
@@ -2248,7 +2297,14 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 				err: err,
 			}, nil
 		}
-		lookupResult, lookupResultReference, found, err := rc.readLookupResult(ctx, tagKeyHash)
+		var lookupResult model_core.Message[model_evaluation_cache_pb.LookupResultView, TReference]
+		var lookupResultReference model_core.Decodable[TReference]
+		var found, retained bool
+		if ks.impure {
+			lookupResult, lookupResultReference, found, retained, err = rc.readRetainedLookupResult(ctx, tagKeyHash)
+		} else {
+			lookupResult, lookupResultReference, found, err = rc.readLookupResult(ctx, tagKeyHash)
+		}
 		if err != nil {
 			return &earlyFailedValueState[TReference, TMetadata]{
 				err: err,
@@ -2291,7 +2347,7 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 				return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
 			}
 			if ks.impure {
-				rc.confirmImpureValue(ks, lookupResultReference.Value)
+				rc.confirmImpureValue(ks, lookupResultReference.Value, retained)
 			}
 
 			if !rc.storesGraphlets(ks) {

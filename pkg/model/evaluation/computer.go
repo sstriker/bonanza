@@ -69,6 +69,10 @@ const (
 	// OutcomeSame indicates that both values describe the same
 	// outcome.
 	OutcomeSame
+	// OutcomeKeptFailure indicates that the value that was computed
+	// describes a successful outcome, while the one that was kept
+	// describes a failure that may be transient.
+	OutcomeKeptFailure
 )
 
 // ComputerForTesting is used to generate mocks that are used by

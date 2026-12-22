@@ -3,11 +3,14 @@ package evaluation
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"errors"
 	"log"
 	"sync"
 
 	model_core "bonanza.build/pkg/model/core"
 	model_tag "bonanza.build/pkg/model/tag"
+	model_evaluation_cache_pb "bonanza.build/pkg/proto/model/evaluation/cache"
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
@@ -22,22 +25,41 @@ var (
 			Namespace: "bonanza",
 			Subsystem: "evaluation",
 			Name:      "impure_results_total",
-			Help:      "Number of values of keys of functions that are not pure that were written to the cache, partitioned by whether storage kept a value having the same reference, a value that another build wrote first describing the same outcome, a different one, or one that could not be compared, or a cache entry of a different kind, or rejected the value.",
+			Help:      "Number of values of keys of functions that are not pure that were written to the cache, partitioned by whether storage kept a value having the same reference, a value that another build wrote first describing the same outcome, a different one, or a failure where this build was successful, one that could not be compared, or a cache entry of a different kind, or rejected the value.",
 		},
 		[]string{"outcome"},
 	)
 	impureResultsSameReference    = impureResultsTotal.WithLabelValues("same_reference")
 	impureResultsSameOutcome      = impureResultsTotal.WithLabelValues("same_outcome")
 	impureResultsDifferentOutcome = impureResultsTotal.WithLabelValues("different_outcome")
+	impureResultsKeptFailure      = impureResultsTotal.WithLabelValues("kept_failure")
 	impureResultsComparisonFailed = impureResultsTotal.WithLabelValues("comparison_failed")
 	impureResultsDifferentKind    = impureResultsTotal.WithLabelValues("different_kind")
 	impureResultsRejected         = impureResultsTotal.WithLabelValues("rejected")
+
+	supersededEvaluationRestartsTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "evaluation",
+			Name:      "superseded_evaluation_restarts_total",
+			Help:      "Number of times evaluations were restarted, because storage kept values of keys of functions that are not pure that were written by other builds, describing different outcomes.",
+		},
+	)
 )
 
 func registerImpureResultsMetrics() {
 	impureResultsPrometheusMetrics.Do(func() {
 		prometheus.MustRegister(impureResultsTotal)
+		prometheus.MustRegister(supersededEvaluationRestartsTotal)
 	})
+}
+
+// supersedingResult identifies a value of a key of a function that is not
+// pure that storage kept instead of one having a different outcome.
+type supersedingResult struct {
+	tagKeyHash [sha256.Size]byte
+	// The reference of the LookupResult containing the value.
+	reference object.LocalReference
 }
 
 // impureValueConfirmation indicates whether the value of a key of a
@@ -54,7 +76,9 @@ const (
 	// that the evaluation adopted.
 	impureValueConfirmed
 	// Storage kept another value or rejected the value, or the value
-	// was not written.
+	// was not written. This includes values describing successful
+	// outcomes that an evaluation that was restarted retained, as
+	// storage kept a failure in their place.
 	impureValueUnconfirmed
 )
 
@@ -102,12 +126,18 @@ type impureKeyState[TReference object.BasicReference, TMetadata model_core.Refer
 
 // confirmImpureValue is called when the value of a key of a function
 // that is not pure is obtained from the cache. As storage only keeps the
-// first value written, it is the one that other builds obtain as well.
-func (rc *RecursiveComputer[TReference, TMetadata]) confirmImpureValue(ks *KeyState[TReference, TMetadata], reference TReference) {
+// first value written, it is the one that other builds obtain as well,
+// unless it was retained by an evaluation that was restarted (see
+// readRetainedLookupResult()).
+func (rc *RecursiveComputer[TReference, TMetadata]) confirmImpureValue(ks *KeyState[TReference, TMetadata], reference TReference, retained bool) {
 	rc.lock.Lock()
 	defer rc.lock.Unlock()
 	ks.impureState.ownResult = reference
-	rc.resolveImpureValueLocked(ks, impureValueConfirmed)
+	if retained {
+		rc.resolveImpureValueLocked(ks, impureValueUnconfirmed)
+	} else {
+		rc.resolveImpureValueLocked(ks, impureValueConfirmed)
+	}
 }
 
 // writingImpureValue is called right before the value of a key of a
@@ -132,7 +162,15 @@ type impureValueAdoption[TReference any] struct {
 // value that another build wrote first, subsequent builds obtain that
 // one. If both values describe the same outcome, this evaluation adopts
 // the value that was kept, so that results that it derives from it are
-// keyed by it. Otherwise it continues to use its own value.
+// keyed by it. Otherwise it continues to use its own value, and the
+// evaluation is superseded.
+//
+// The exception is if this evaluation obtained a successful outcome,
+// while the value that was kept describes a failure. Restarting could
+// then cause the evaluation to fail, or to continue without the outcome.
+// The value is retained in that case, even if evaluation is restarted
+// for another reason. If the values can't be compared, evaluation also
+// continues, as restarting it merely prevents duplicate work.
 //
 // Storage may also keep a list of missing dependencies that was written
 // by an evaluation having a different set of dependencies, as described
@@ -177,9 +215,30 @@ func (rc *RecursiveComputer[TReference, TMetadata]) receiveImpureResult(ks *KeyS
 			rc.answerImpureValue(ks, impureValueUnconfirmed, nil)
 			return
 		}
-		if comparison != OutcomeSame {
+		switch comparison {
+		case OutcomeSame:
+		case OutcomeKeptFailure:
+			impureResultsKeptFailure.Inc()
+			rc.lock.Lock()
+			rc.retainedResults[tagKeyHash.Value] = own
+			rc.answerImpureValueLocked(ks, impureValueUnconfirmed)
+			rc.lock.Unlock()
+			return
+		default:
 			impureResultsDifferentOutcome.Inc()
-			rc.answerImpureValue(ks, impureValueUnconfirmed, nil)
+			result := supersedingResult{
+				tagKeyHash: tagKeyHash.Value,
+				reference:  kept.GetLocalReference(),
+			}
+			rc.lock.Lock()
+			if rc.supersedingResults != nil {
+				if _, ok := rc.supersedingResults[result]; !ok {
+					rc.supersedingResults[result] = struct{}{}
+					rc.supersedeLocked()
+				}
+			}
+			rc.answerImpureValueLocked(ks, impureValueUnconfirmed)
+			rc.lock.Unlock()
 			return
 		}
 		impureResultsSameOutcome.Inc()
@@ -339,4 +398,125 @@ func (rc *RecursiveComputer[TReference, TMetadata]) impureValuesConfirmed(depend
 		}
 	}
 	return true
+}
+
+// readRetainedLookupResult reads the LookupResult message of a key of a
+// function that is not pure. It is identical to readLookupResult(),
+// except that it returns the result that was obtained by an evaluation
+// that was restarted, if storage kept a failure in its place.
+//
+// Whether the result was retained is returned as well. The value it
+// contains is not the one that storage kept.
+func (rc *RecursiveComputer[TReference, TMetadata]) readRetainedLookupResult(ctx context.Context, tagKeyHash model_tag.DecodableKeyHash) (model_core.Message[model_evaluation_cache_pb.LookupResultView, TReference], model_core.Decodable[TReference], bool, bool, error) {
+	rc.lock.RLock()
+	retained, ok := rc.retainedResults[tagKeyHash.Value]
+	rc.lock.RUnlock()
+	if !ok {
+		lookupResult, lookupResultReference, found, err := rc.readLookupResult(ctx, tagKeyHash)
+		return lookupResult, lookupResultReference, found, false, err
+	}
+	lookupResult, lookupResultReference, found, err := rc.readLookupResultByReference(ctx, model_core.CopyDecodable(tagKeyHash, retained))
+	return lookupResult, lookupResultReference, found, true, err
+}
+
+// supersedeLocked is called if storage kept a value of a key of a
+// function that is not pure that was written by another build,
+// describing a different outcome than the one used by this evaluation.
+// Continuing would yield results that other builds don't use, while
+// they already have or are computing results for the value that was
+// kept. The evaluation should therefore be restarted (see
+// evaluateRestartingIfSuperseded()).
+//
+// No more keys are evaluated from this point on. Keys that are
+// currently being evaluated are permitted to complete, so that their
+// results can be used by the restarted evaluation.
+//
+// TODO: Cancel actions whose results will be discarded on completion,
+// because their inputs depend on the outcome that was superseded.
+func (rc *RecursiveComputer[TReference, TMetadata]) supersedeLocked() {
+	if !rc.superseded {
+		rc.superseded = true
+		if rc.evaluatingKeys.empty() {
+			close(rc.drained)
+		}
+	}
+}
+
+// errSuperseded is returned when an evaluation did not complete, because
+// it was superseded.
+var errSuperseded = errors.New("evaluation was superseded by values written by other builds")
+
+// evaluateRestartingIfSuperseded evaluates keys using a
+// RecursiveComputer returned by newRecursiveComputer. If run returns
+// errSuperseded, evaluation is restarted using a new RecursiveComputer.
+// It obtains the values that were kept by storage from the cache, and
+// any other results that don't depend on the ones that were superseded.
+//
+// Restarts are not repeated indefinitely, even if maximumRestarts is
+// zero. A restarted evaluation obtains the values that were kept, so it
+// can only be superseded by yet another value that a different build
+// wrote. The same value does not cause more than one restart, so that
+// evaluation completes if a restarted evaluation is unable to obtain it
+// (e.g., because it can't be read).
+//
+// If maximumRestarts is non-zero, it limits the number of restarts. The
+// last evaluation can't be superseded, meaning that it completes using
+// its own values.
+//
+// An evaluation that is superseded after all requested keys have been
+// evaluated is not restarted, as there is no more work that can be
+// saved.
+//
+// The same holds if any of the requested keys failed to evaluate.
+//
+// TODO: Restart evaluations in the latter case as well, as the failure
+// may be caused by the outcome that was superseded. For example, if an
+// action failed to execute while storage kept a successful result, the
+// failure tends to reach the requested key before storage has reported
+// which value it kept. This requires that uploads are completed if
+// evaluation fails.
+//
+// TODO: If storage kept a failure while this evaluation obtained a
+// successful outcome, subsequent builds still obtain the failure. Most
+// of these no longer occur once results of actions that did not run to
+// completion are not cached:
+// https://github.com/bonanzabuild/bonanza/pull/118. For the remaining
+// ones, let storage prefer successes over failures (e.g., by using
+// different epochs).
+//
+// The RecursiveComputer that was used last is returned, so that the
+// outcomes of the evaluation can be obtained.
+func evaluateRestartingIfSuperseded[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	newRecursiveComputer func() (*RecursiveComputer[TReference, TMetadata], error),
+	run func(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata]) error,
+	flushTags func(ctx context.Context) error,
+	maximumRestarts uint32,
+) (*RecursiveComputer[TReference, TMetadata], error) {
+	supersedingResults := map[supersedingResult]struct{}{}
+	retainedResults := map[[sha256.Size]byte]TReference{}
+	for restarts := uint32(0); ; restarts++ {
+		rc, err := newRecursiveComputer()
+		if err != nil {
+			return nil, err
+		}
+		rc.outcomeComparisonsContext = ctx
+		rc.retainedResults = retainedResults
+		if maximumRestarts == 0 || restarts < maximumRestarts {
+			rc.supersedingResults = supersedingResults
+		}
+		if err := run(ctx, rc); err != errSuperseded {
+			return rc, err
+		}
+
+		// Ensure that the restarted evaluation is able to obtain
+		// all results from the cache. Also wait for any other
+		// outcomes to be compared, as those comparisons access
+		// the maps of results that are shared with it.
+		if err := flushTags(ctx); err != nil {
+			return rc, util.StatusWrap(err, "Failed to write cached evaluation results")
+		}
+		rc.outcomeComparisons.Wait()
+		supersededEvaluationRestartsTotal.Inc()
+	}
 }

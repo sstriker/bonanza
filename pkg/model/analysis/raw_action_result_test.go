@@ -14,6 +14,7 @@ import (
 	model_command_pb "bonanza.build/pkg/proto/model/command"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_encoding_pb "bonanza.build/pkg/proto/model/encoding"
+	model_fetch_pb "bonanza.build/pkg/proto/model/fetch"
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
@@ -134,8 +135,12 @@ func TestComputerCompareOutcomes(t *testing.T) {
 				b: result{worker: "1", duration: time.Second},
 			},
 			"DifferentStatusCode": {
-				a: success,
-				b: failure,
+				// Successful outcomes are not superseded by
+				// failures.
+				a:         success,
+				b:         failure,
+				ownAKeptB: evaluation.OutcomeKeptFailure,
+				ownBKeptA: evaluation.OutcomeDifferent,
 			},
 			"DifferentFailureStatusCode": {
 				a: failure,
@@ -157,6 +162,40 @@ func TestComputerCompareOutcomes(t *testing.T) {
 				comparison, err = computer.CompareOutcomes(ctx, key, b, a, environment)
 				require.NoError(t, err)
 				require.Equal(t, testCase.ownBKeptA, comparison)
+			})
+		}
+	})
+
+	t.Run("HTTPFileContents", func(t *testing.T) {
+		// Values don't record how the file was obtained. This
+		// function is only called if they differ.
+		key := newKey(model_core.NewTopLevelAny((model_analysis_pb.HttpFileContents_KeyView{}).Type(), &model_analysis_pb.HttpFileContents_KeyBuilder{}))
+		newFile := func(sha256 string) model_core.TopLevelMessage[[]byte, model_core.CreatedObjectTree] {
+			return model_core.NewTopLevelMessage[[]byte, model_core.CreatedObjectTree](
+				util.Must(protorecord.Marshal(
+					(&model_analysis_pb.HttpFileContents_ValueBuilder{}).
+						SetExists((&model_fetch_pb.Result_SuccessBuilder{}).SetSha256([]byte(sha256)).Build()).
+						Build(),
+				)),
+				object.OutgoingReferencesList[model_core.CreatedObjectTree]{},
+			)
+		}
+		missing := model_core.NewTopLevelMessage[[]byte, model_core.CreatedObjectTree](
+			util.Must(protorecord.Marshal((&model_analysis_pb.HttpFileContents_ValueBuilder{}).Build())),
+			object.OutgoingReferencesList[model_core.CreatedObjectTree]{},
+		)
+		for name, testCase := range map[string]struct {
+			own, kept model_core.TopLevelMessage[[]byte, model_core.CreatedObjectTree]
+			expected  evaluation.OutcomeComparison
+		}{
+			"DifferentFile": {own: newFile("a"), kept: newFile("b"), expected: evaluation.OutcomeDifferent},
+			"KeptMissing":   {own: newFile("a"), kept: missing, expected: evaluation.OutcomeKeptFailure},
+			"KeptFile":      {own: missing, kept: newFile("a"), expected: evaluation.OutcomeDifferent},
+		} {
+			t.Run(name, func(t *testing.T) {
+				comparison, err := computer.CompareOutcomes(ctx, key, testCase.own, testCase.kept, environment)
+				require.NoError(t, err)
+				require.Equal(t, testCase.expected, comparison)
 			})
 		}
 	})

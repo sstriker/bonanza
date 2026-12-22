@@ -124,6 +124,10 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 // outputs), or if it fails with the same status code for both of them.
 // As ActionResult is the only function that depends on RawActionResult,
 // all keys depending on the action then obtain the same values.
+//
+// Only results of actions that did not run to completion are considered
+// to be failures. A command that terminated with a non-zero exit code is
+// an outcome like any other.
 func (*baseComputer[TReference, TMetadata]) CompareRawActionResultOutcomes(ctx context.Context, key model_core.Message[model_analysis_pb.RawActionResult_KeyView, TReference], own, kept model_core.Message[model_analysis_pb.RawActionResult_ValueView, TReference], e RawActionResultEnvironment[TReference, TMetadata]) (evaluation.OutcomeComparison, error) {
 	actionEncoders, gotActionEncoders := e.GetActionEncodersObject(&model_analysis_pb.ActionEncoders_KeyBuilder{})
 	if !gotActionEncoders {
@@ -144,6 +148,9 @@ func (*baseComputer[TReference, TMetadata]) CompareRawActionResultOutcomes(ctx c
 	ownCode := codes.Code(ownResult.Message.GetStatus().GetCode())
 	keptCode := codes.Code(keptResult.Message.GetStatus().GetCode())
 	if ownCode != keptCode {
+		if ownCode == codes.OK {
+			return evaluation.OutcomeKeptFailure, nil
+		}
 		return evaluation.OutcomeDifferent, nil
 	}
 	if ownCode != codes.OK {

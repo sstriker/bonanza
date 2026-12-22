@@ -377,6 +377,7 @@
          "isLookup": true
       },
       "HTTPFileContents": {
+         "comparesOutcomes": true,
          "dependsOn": [
             "ActionEncoders",
             "FileCreationParameters",

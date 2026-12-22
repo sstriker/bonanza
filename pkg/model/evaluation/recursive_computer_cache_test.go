@@ -52,6 +52,12 @@ type cacheTestStorage struct {
 	// If set, UpdateResultTag() calls it with a function that reports
 	// which value was kept, instead of reporting it immediately.
 	reportResult func(report func())
+	// If set, only report which values were kept once FlushTags() is
+	// called.
+	holdReceivers bool
+	// If set, results are rejected.
+	rejectResults bool
+	heldReceivers []func()
 
 	// The number of times ResolveTag() was called.
 	resolvedTagsCount int
@@ -168,12 +174,32 @@ func (s *cacheTestStorage) UpdateResultTag(ctx context.Context, keyHash [sha256.
 	}
 	_, keptIsResult := s.resultTags[keyHash]
 	s.updatedTags = append(s.updatedTags, keyHash)
+	report := func() { receiver(kept, keptIsResult, nil) }
+	if s.rejectResults {
+		report = func() {
+			receiver(object.LocalReference{}, false, status.Error(codes.OutOfRange, "Timestamp or epoch of value lies in the future"))
+		}
+	}
+	if s.holdReceivers {
+		s.heldReceivers = append(s.heldReceivers, report)
+		report = func() {}
+	}
 	reportResult := s.reportResult
 	s.lock.Unlock()
-	report := func() { receiver(kept, keptIsResult, nil) }
 	if reportResult != nil {
 		reportResult(report)
 	} else {
+		report()
+	}
+	return nil
+}
+
+func (s *cacheTestStorage) FlushTags(ctx context.Context) error {
+	s.lock.Lock()
+	heldReceivers := s.heldReceivers
+	s.heldReceivers = nil
+	s.lock.Unlock()
+	for _, report := range heldReceivers {
 		report()
 	}
 	return nil
@@ -207,6 +233,7 @@ type cacheTestComputer struct {
 	root            uint32
 	isLookup        func(key uint32) bool
 	compareOutcomes func(get func(uint32) (uint32, bool), own, kept uint32) (model_evaluation.OutcomeComparison, error)
+	getFailure      func(key uint32) error
 
 	lock        sync.Mutex
 	evaluations map[uint32]int
@@ -254,6 +281,11 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 	if !ok {
 		return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, model_evaluation.ErrMissingDependency
 	}
+	if c.getFailure != nil {
+		if err := c.getFailure(n); err != nil {
+			return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, err
+		}
+	}
 	return protoValue(
 		&wrapperspb.UInt32Value{Value: v},
 	), nil
@@ -298,9 +330,8 @@ type cacheTestHarness struct {
 	// The evaluations returned by the last build.
 	evaluations model_core.TopLevelMessage[list_pb.ListView[model_evaluation_pb.EvaluationsView], object.LocalReference]
 
-	// Queues to use for the next build. If unset, build() creates
-	// its own.
-	queues model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata]
+	// If set, called to create the queues to use for the next build.
+	newQueues func() model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata]
 
 	// The keys that should be hoisted during the next build. All
 	// other keys are nested, except for ones of functions that are
@@ -332,6 +363,20 @@ type cacheTestHarness struct {
 	// before results are uploaded.
 	inspect func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
 
+	// If set, evaluate and upload keys at the same time, restarting
+	// the evaluation if it is superseded, in the same way as the
+	// executor does. The function is called at the start of every
+	// attempt. If not set, evaluations can't be superseded.
+	startAttempt func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
+
+	// The number of times the evaluation may be restarted, if
+	// startAttempt is set.
+	maximumRestarts uint32
+
+	// If set, called after computing the value of a key. If it
+	// returns an error, evaluation of the key fails.
+	getFailure func(key uint32) error
+
 	// If set, called to determine whether two values of a key of a
 	// function that is not pure describe the same outcome. If not
 	// set, they are considered to describe different outcomes.
@@ -360,6 +405,9 @@ func newCacheTestHarnessWithStorage(storage *cacheTestStorage) *cacheTestHarness
 	))
 	return &cacheTestHarness{
 		storage: storage,
+		compareOutcomes: func(get func(uint32) (uint32, bool), own, kept uint32) (model_evaluation.OutcomeComparison, error) {
+			return model_evaluation.OutcomeDifferent, nil
+		},
 		clock: &cacheTestClock{
 			Clock: clock.SystemClock,
 			now:   time.Unix(1700000000, 0),
@@ -509,86 +557,122 @@ func (h *cacheTestHarness) tryBuild(
 		root:            root,
 		isLookup:        h.isLookup,
 		compareOutcomes: h.compareOutcomes,
+		getFailure:      h.getFailure,
 		evaluations:     map[uint32]int{},
 	}
-	queues := h.queues
-	if queues == nil {
-		queues = model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](4).NewQueues()
-	}
 	hoistedKeys, graphletGranularityTagKeyReference := h.getHoistedKeys()
-	recursiveComputer := model_evaluation.NewRecursiveComputer(
-		computer,
-		queues,
-		object.SHA256V1ReferenceFormat,
-		testChunkingParameters,
-		h.storage,
-		h.storage,
-		cacheTestValueGranularityTagKeyReference,
-		graphletGranularityTagKeyReference,
-		h.graphletReader,
-		h.lookupResultReader,
-		h.lookupResultInitialReader,
-		h.keysReader,
-		h.cacheDeterministicEncoder,
-		h.cacheKeyedEncoder,
-		h.clock,
-		cacheTestIndirectionMaximumAge,
-		cacheTestMinimumCachedGraphletHeight,
-		hoistedKeys,
-		cacheTestImpureKeyTypes,
-	)
-	h.recursiveComputer = recursiveComputer
-
-	for key, value := range overrides {
-		if err := recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)); err != nil {
-			return 0, nil, err
-		}
-	}
-
-	for _, key := range h.requestedKeys {
-		if _, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(key)); err != nil {
-			return 0, nil, err
-		}
-	}
-
-	probeKeyState, err := recursiveComputer.GetOrCreateKeyState(
-		util.Must(
-			marshalTestTopLevelAny(
-				model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
-					&wrapperspb.StringValue{Value: fmt.Sprintf("probe-%d", h.storage.buildsCount.Add(1))},
-				),
-			),
+	probeKey, err := marshalTestTopLevelAny(
+		model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
+			&wrapperspb.StringValue{Value: fmt.Sprintf("probe-%d", h.storage.buildsCount.Add(1))},
 		),
 	)
 	if err != nil {
 		return 0, nil, err
 	}
 
-	if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-		queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
-		return recursiveComputer.WaitForEvaluation(ctx, probeKeyState)
-	}); err != nil {
-		return 0, nil, err
+	var queues model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata]
+	var probeKeyState *model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]
+	newRecursiveComputer := func() (*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], error) {
+		if h.newQueues != nil {
+			queues = h.newQueues()
+		} else {
+			queues = model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](4).NewQueues()
+		}
+		recursiveComputer := model_evaluation.NewRecursiveComputer(
+			computer,
+			queues,
+			object.SHA256V1ReferenceFormat,
+			testChunkingParameters,
+			h.storage,
+			h.storage,
+			cacheTestValueGranularityTagKeyReference,
+			graphletGranularityTagKeyReference,
+			h.graphletReader,
+			h.lookupResultReader,
+			h.lookupResultInitialReader,
+			h.keysReader,
+			h.cacheDeterministicEncoder,
+			h.cacheKeyedEncoder,
+			h.clock,
+			cacheTestIndirectionMaximumAge,
+			cacheTestMinimumCachedGraphletHeight,
+			hoistedKeys,
+			cacheTestImpureKeyTypes,
+		)
+		h.recursiveComputer = recursiveComputer
+		for key, value := range overrides {
+			if err := recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)); err != nil {
+				return nil, err
+			}
+		}
+		for _, key := range h.requestedKeys {
+			if _, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(key)); err != nil {
+				return nil, err
+			}
+		}
+		var err error
+		probeKeyState, err = recursiveComputer.GetOrCreateKeyState(probeKey)
+		return recursiveComputer, err
 	}
 
-	if h.inspect != nil {
-		h.inspect(recursiveComputer)
-	}
-
-	// Upload all results into the cache.
-	requestedKeyStates := []*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{probeKeyState}
-	recursiveComputer.GracefullyStopUploading(requestedKeyStates)
-	for {
-		shouldContinue, err := recursiveComputer.ProcessNextUploadableKey(ctx)
+	var recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]
+	if h.startAttempt == nil {
+		recursiveComputer, err = newRecursiveComputer()
 		if err != nil {
 			return 0, nil, err
 		}
-		if !shouldContinue {
-			break
+		if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
+			return recursiveComputer.WaitForEvaluation(ctx, probeKeyState)
+		}); err != nil {
+			return 0, nil, err
+		}
+
+		if h.inspect != nil {
+			h.inspect(recursiveComputer)
+		}
+
+		// Upload all results into the cache.
+		recursiveComputer.GracefullyStopUploading([]*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{probeKeyState})
+		for {
+			shouldContinue, err := recursiveComputer.ProcessNextUploadableKey(ctx)
+			if err != nil {
+				return 0, nil, err
+			}
+			if !shouldContinue {
+				break
+			}
+		}
+	} else {
+		recursiveComputer, err = model_evaluation.EvaluateRestartingIfSupersededForTesting(
+			ctx,
+			newRecursiveComputer,
+			func(ctx context.Context, recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) error {
+				h.startAttempt(recursiveComputer)
+				return model_evaluation.EvaluateAndUploadForTesting(
+					ctx,
+					recursiveComputer,
+					queues,
+					[]*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{probeKeyState},
+					/* uploadConcurrency = */ 2,
+				)
+			},
+			h.storage.FlushTags,
+			h.maximumRestarts,
+		)
+		if err != nil {
+			return 0, nil, err
 		}
 	}
+	if err := h.storage.FlushTags(ctx); err != nil {
+		return 0, nil, err
+	}
 	model_evaluation.WaitForOutcomeComparisonsForTesting(recursiveComputer)
-	evaluations, err := recursiveComputer.GetEvaluations(ctx, requestedKeyStates)
+
+	evaluations, err := recursiveComputer.GetEvaluations(
+		ctx,
+		[]*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{probeKeyState},
+	)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -892,12 +976,14 @@ type cacheLookupTestQueues struct {
 	evaluate         bool
 }
 
-func newCacheLookupTestQueues(evaluate bool) *cacheLookupTestQueues {
-	return &cacheLookupTestQueues{
-		probeQueue:       model_evaluation.NewRecursiveComputerEvaluationQueue[object.LocalReference, model_core.ReferenceMetadata](),
-		cacheLookupQueue: model_evaluation.NewRecursiveComputerEvaluationQueue[object.LocalReference, model_core.ReferenceMetadata](),
-		evaluationQueue:  model_evaluation.NewRecursiveComputerEvaluationQueue[object.LocalReference, model_core.ReferenceMetadata](),
-		evaluate:         evaluate,
+func newCacheLookupTestQueuesFactory(evaluate bool) func() model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata] {
+	return func() model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata] {
+		return &cacheLookupTestQueues{
+			probeQueue:       model_evaluation.NewRecursiveComputerEvaluationQueue[object.LocalReference, model_core.ReferenceMetadata](),
+			cacheLookupQueue: model_evaluation.NewRecursiveComputerEvaluationQueue[object.LocalReference, model_core.ReferenceMetadata](),
+			evaluationQueue:  model_evaluation.NewRecursiveComputerEvaluationQueue[object.LocalReference, model_core.ReferenceMetadata](),
+			evaluate:         evaluate,
+		}
 	}
 }
 
@@ -946,7 +1032,7 @@ func TestRecursiveComputerCacheLookupQueue(t *testing.T) {
 	h := newCacheTestHarness(t)
 
 	// Populate the cache.
-	h.queues = newCacheLookupTestQueues(true)
+	h.newQueues = newCacheLookupTestQueuesFactory(true)
 	value, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyA: 5}, keyRoot)
 	require.Equal(t, uint32(11), value)
 	require.NotZero(t, evaluations[keyB])
@@ -955,7 +1041,7 @@ func TestRecursiveComputerCacheLookupQueue(t *testing.T) {
 	// Rebuilding should yield cache hits for all keys. As nothing
 	// needs to be evaluated, the build must complete without any
 	// workers for the evaluation queue.
-	h.queues = newCacheLookupTestQueues(false)
+	h.newQueues = newCacheLookupTestQueuesFactory(false)
 	value, evaluations = h.build(ctx, t, functions, map[uint32]uint32{keyA: 5}, keyRoot)
 	require.Equal(t, uint32(11), value)
 	require.Zero(t, evaluations[keyB])
@@ -963,7 +1049,7 @@ func TestRecursiveComputerCacheLookupQueue(t *testing.T) {
 
 	// Changing the value of A causes misses, meaning that keys
 	// are moved to the evaluation queue.
-	h.queues = newCacheLookupTestQueues(true)
+	h.newQueues = newCacheLookupTestQueuesFactory(true)
 	value, evaluations = h.build(ctx, t, functions, map[uint32]uint32{keyA: 6}, keyRoot)
 	require.Equal(t, uint32(13), value)
 	require.NotZero(t, evaluations[keyB])
