@@ -1,0 +1,51 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+
+go_library(
+    name = "bonanza_replay_lib",
+    srcs = [
+        "export.go",
+        "flags.go",
+        "key_types.go",
+        "main.go",
+        "perturb.go",
+        "replay.go",
+        "sequence_replayer.go",
+        "synth.go",
+    ],
+    importpath = "bonanza.build/cmd/bonanza_replay",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//pkg/bazelclient/commands/build",
+        "//pkg/encoding/protorecord",
+        "//pkg/model/analysis/keytypes",
+        "//pkg/model/evaluation",
+        "//pkg/model/evaluation/graphanalysis",
+        "//pkg/model/evaluation/graphanalysis/buildersim",
+        "//pkg/proto/model/evaluation",
+        "//pkg/proto/storage/object",
+        "//pkg/storage/object",
+    ],
+)
+
+go_binary(
+    name = "bonanza_replay",
+    embed = [":bonanza_replay_lib"],
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "bonanza_replay_test",
+    srcs = [
+        "export_test.go",
+        "flags_test.go",
+        "key_types_test.go",
+        "perturb_test.go",
+    ],
+    embed = [":bonanza_replay_lib"],
+    deps = [
+        "//pkg/model/evaluation/graphanalysis",
+        "//pkg/model/evaluation/graphanalysis/buildersim",
+        "//pkg/proto/model/evaluation",
+        "@com_github_stretchr_testify//require",
+    ],
+)
