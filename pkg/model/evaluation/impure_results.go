@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"log"
+	"slices"
 	"sync"
 
 	model_core "bonanza.build/pkg/model/core"
@@ -62,6 +63,16 @@ type supersedingResult struct {
 	reference object.LocalReference
 }
 
+// impureResult is a value of a key of a function that is not pure that is
+// used by an evaluation.
+type impureResult[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	keyState *KeyState[TReference, TMetadata]
+	// The hash of the key of the tag under which the value is stored.
+	tagKeyHash model_tag.DecodableKeyHash
+	// The reference of the LookupResult containing the value.
+	reference TReference
+}
+
 // supersededEvaluationState contains the results that need to be retained
 // when an evaluation is superseded, so that they can be provided to the
 // one that replaces it. The maps are identical to the ones having the
@@ -82,12 +93,28 @@ func newSupersededEvaluationState[TReference object.BasicReference]() *supersede
 // containing the value of a key of a function that is not pure, right
 // after obtaining it from the cache or before writing it. If one was
 // recorded for the same tag previously, it is retained.
-func (rc *RecursiveComputer[TReference, TMetadata]) recordImpureResult(tagKeyHash model_tag.DecodableKeyHash, reference TReference) {
+func (rc *RecursiveComputer[TReference, TMetadata]) recordImpureResult(ks *KeyState[TReference, TMetadata], tagKeyHash model_tag.DecodableKeyHash, reference TReference) {
 	rc.lock.Lock()
 	defer rc.lock.Unlock()
 	if _, ok := rc.impureResults[tagKeyHash.Value]; !ok {
 		rc.impureResults[tagKeyHash.Value] = reference
+		rc.impureResultsOfRun = append(rc.impureResultsOfRun, impureResult[TReference, TMetadata]{
+			keyState:   ks,
+			tagKeyHash: tagKeyHash,
+			reference:  reference,
+		})
 	}
+}
+
+// getImpureResultsOfRun returns the values of keys of functions that are
+// not pure that the evaluation used, leaving out ones that were already
+// used during previous runs. Results of keys depending on these are keyed
+// by them. This allows other evaluations that use these results to
+// determine whether they use the same values.
+func (rc *RecursiveComputer[TReference, TMetadata]) getImpureResultsOfRun() []impureResult[TReference, TMetadata] {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	return slices.Clone(rc.impureResultsOfRun)
 }
 
 // receiveImpureResult is called when storage has processed a write of
