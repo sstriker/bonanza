@@ -3,7 +3,6 @@ package evaluation
 import (
 	"context"
 	"crypto/ed25519"
-	"errors"
 	"time"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -18,7 +17,6 @@ import (
 	model_parser "bonanza.build/pkg/model/parser"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	messagetype_pb "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
-	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	model_evaluation_cache_pb "bonanza.build/pkg/proto/model/evaluation/cache"
 	remoteworker_pb "bonanza.build/pkg/proto/remoteworker"
@@ -164,6 +162,13 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			setFailure(status.Convert(err))
 			return result
 		}
+		fanOut := actionMessage.Message.GetFanOut()
+		if fanOut.IsSet() {
+			if err := checkFanOutDeadline(fanOut, e.clock.Now()); err != nil {
+				setFailure(status.Convert(err))
+				return result
+			}
+		}
 		if err := s.loadAction(ctx, actionMessage); err != nil {
 			setFailure(status.Convert(err))
 			return result
@@ -184,6 +189,14 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			recursiveComputer, err := s.newRecursiveComputer(queues)
 			if err != nil {
 				return nil, err
+			}
+			if fanOut.IsSet() {
+				recursiveComputer.setFanOutRole(fanOutRoleTask)
+				requestedKeyStates, err = recursiveComputer.requestTaskKeys(requestedKeys)
+				if err != nil {
+					return nil, err
+				}
+				return recursiveComputer, nil
 			}
 			requestedKeyStates = make([]*KeyState[buffered.Reference, buffered.ReferenceMetadata], 0, len(requestedKeys))
 			for _, requestedKey := range requestedKeys {
@@ -274,6 +287,28 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			return result
 		}
 
+		if fanOut.IsSet() {
+			// Only report what the builder that evaluates
+			// the build can't obtain from the cache.
+			taskResult, err := recursiveComputer.getTaskResult(ctx, requestedKeyStates, errComputeAndUpload)
+			if err != nil {
+				setFailure(status.Convert(err))
+				return result
+			}
+			if err := encodeFanOutTaskResult(
+				ctx,
+				recursiveComputer.btreeOptions,
+				s.referenceFormat,
+				resultPatcher,
+				s.objectManager,
+				taskResult,
+				result,
+			); err != nil {
+				setFailure(status.Convert(err))
+			}
+			return result
+		}
+
 		outcomes, err := recursiveComputer.GetEvaluations(ctx, requestedKeyStates)
 		if err != nil {
 			setFailure(status.Convert(err))
@@ -302,26 +337,12 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 		}
 
 		if errComputeAndUpload != nil {
-			var stackTraceKeys []protorecord.Built[model_core_pb.AnyView]
-			for {
-				var nestedErr NestedError[buffered.Reference, buffered.ReferenceMetadata]
-				if !errors.As(errComputeAndUpload, &nestedErr) {
-					break
-				}
-
-				key, err := recursiveComputer.GetKeyStateKeyMessage(ctx, nestedErr.KeyState)
-				if err != nil {
-					setFailure(status.Convert(err))
-					return result
-				}
-				stackTraceKeys = append(stackTraceKeys, model_core.EmbedTopLevelAny(resultPatcher, s.objectManager, key).Build())
-
-				errComputeAndUpload = nestedErr.Err
+			failure, err := recursiveComputer.getFailure(ctx, errComputeAndUpload)
+			if err != nil {
+				setFailure(status.Convert(err))
+				return result
 			}
-
-			result.SetFailure((&model_evaluation_pb.Result_FailureBuilder{}).
-				SetStackTraceKeys(protorecord.BuildRepeatedMessage(stackTraceKeys...)).
-				SetStatus(wellknown.NewStatusBuilderFromProto(status.Convert(errComputeAndUpload).Proto()).Build()).Build())
+			encodeFailure(resultPatcher, s.objectManager, failure, result)
 			return result
 		}
 		return result

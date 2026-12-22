@@ -24,7 +24,7 @@ const rawCacheFileDescriptor = "" +
 	"\f\xd2\x00bonanza.model.evaluation.cache.GranularityTagKeyData\x04*B" +
 	"\x1c@DactionTagKeyData\x01\r" +
 	"\\\x14\x18\x1cvalue\x02\r\b" +
-	"\xdc\x01 $(,graphlet\x03\r\x06\n" +
+	"\xdc\x01 $(,graphlet\x03\r\x06\r" +
 	"\f\xd6\x00bonanza.model.evaluation.cache.DependenciesHashRecord\x02&" +
 	"\\048keyReference\x01\r\x04" +
 	"\xdc\x01\x14\x18\x1c value\x02\r\x04\x05" +

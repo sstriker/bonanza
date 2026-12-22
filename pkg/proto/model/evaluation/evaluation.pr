@@ -228,6 +228,40 @@ message Action {
   // to be hoisted based on the height of their graphlets.
   bonanza.model.core.DecodableReference hoisted_keys_reference = 4
       [(bonanza.model.core.object_type) = HoistedKeys];
+
+  // FanOut contains options for actions that evaluate keys on behalf of
+  // another evaluation. See docs/fanout.md for details.
+  message FanOut {
+    // Identifier of the build on whose behalf keys are evaluated. It
+    // is chosen randomly by the worker that evaluates the build.
+    bytes build_id = 1;
+
+    // The number of times the build was restarted, because the value of
+    // a key turned out to be different from the one that was used up to
+    // that point.
+    uint32 attempt = 2;
+
+    // The time after which evaluation should no longer be started. By
+    // then, the worker that evaluates the build no longer waits for this
+    // action, and evaluates the keys itself.
+    google.protobuf.Timestamp deadline = 3;
+  }
+
+  // If set, the requested keys are evaluated on behalf of another
+  // evaluation. This has the following effect:
+  //
+  // - Keys that are units of fan-out are only evaluated if they are
+  //   requested. If any others are needed, but are not present in the
+  //   cache, evaluation stops once there is nothing left to evaluate
+  //   that doesn't depend on them. These keys are returned through
+  //   Result.needed_keys and Result.waiting_keys.
+  // - Values of keys that may differ between evaluations are returned
+  //   through Result.impure_results_reference.
+  // - Outcomes are not returned, as they can be obtained from the cache.
+  // - If the deadline has passed, evaluation fails with status code
+  //   DEADLINE_EXCEEDED, without any stack trace. This allows it to be
+  //   distinguished from all keys having been evaluated.
+  FanOut fan_out = 5;
 }
 
 message Progress {
@@ -288,7 +322,32 @@ message Progress {
   // The number of keys for which evaluation and uploading has
   // completed.
   uint64 completed_keys_count = 7;
+
+  // The number of keys that are currently being evaluated by other
+  // workers.
+  uint64 delegated_keys_count = 8;
 }
+
+// ImpureResult is the value of a key that was used by an evaluation, and
+// that may be different if the key is evaluated repeatedly (e.g., because
+// evaluating it runs an action).
+message ImpureResult {
+  // The key to which the value belongs.
+  bonanza.model.core.Any key = 1;
+
+  // The hash of the key of the tag under which the value is stored.
+  bytes tag_key_hash = 2;
+
+  // Reference of the object containing the value. Evaluations that use
+  // the same object for a given tag also share the results of keys
+  // depending on the value. The object is a
+  // bonanza.model.evaluation.cache.LookupResult.
+  bonanza.model.core.DecodableReference lookup_result_reference = 3;
+}
+
+// ImpureResults is a list of values of keys that may be different if
+// these keys are evaluated repeatedly, stored as a B-tree.
+alias ImpureResults = bonanza.model.core.btree.Node<ImpureResult, google.protobuf.Empty>;
 
 message Result {
   message Failure {
@@ -312,6 +371,32 @@ message Result {
   // they depend on keys for which overrides are provided).
   bonanza.model.core.DecodableReference outcomes_reference = 2
       [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.evaluation.Evaluations>];
+
+  // If Action.fan_out is set, the keys that need to be evaluated by
+  // others before evaluation of all of the requested keys can complete.
+  // Keys are sorted by reference, and don't contain duplicates.
+  repeated Keys needed_keys = 3;
+
+  message WaitingKey {
+    // Reference of the requested key.
+    bytes key_reference = 1;
+
+    // Zero-based indices of the keys in needed_keys on which the key
+    // depends, in increasing order. This list may be empty if the key
+    // is part of a cycle.
+    repeated uint32 needed_keys_indices = 2;
+  }
+
+  // If Action.fan_out is set, the requested keys whose evaluation did
+  // not complete, because of keys that need to be evaluated by others.
+  // They are provided in the order in which they were requested.
+  repeated WaitingKey waiting_keys = 4;
+
+  // If Action.fan_out is set, the values of keys that were used that may
+  // be different if these keys are evaluated repeatedly. These are sorted
+  // by the hash of the key of the tag, which is unique.
+  bonanza.model.core.DecodableReference impure_results_reference = 5
+      [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.evaluation.ImpureResults>];
 }
 
 // HoistedKeys describes the keys that should be hoisted when storing the
