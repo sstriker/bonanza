@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	model_encoding "bonanza.build/pkg/model/encoding"
 	"bonanza.build/pkg/model/evaluation"
 	model_executewithstorage "bonanza.build/pkg/model/executewithstorage"
+	model_parser "bonanza.build/pkg/model/parser"
 	"bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	encryptedaction_pb "bonanza.build/pkg/proto/encryptedaction"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
@@ -29,6 +31,8 @@ import (
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
+
+	"google.golang.org/grpc/codes"
 )
 
 var commandActionObjectType = util.Must(protorecord.NewKey(model_command_pb.ActionView{}.Type()))
@@ -108,6 +112,68 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 			),
 		).Build())
 	}), nil
+}
+
+// CompareRawActionResultOutcomes compares the outcomes of two results of
+// the same action. Properties of the result that only describe how the
+// outcome was obtained are ignored, such as the worker on which the
+// action ran, and its resource usage.
+//
+// Only results of actions that did not run to completion are considered
+// to be failures. A command that terminated with a non-zero exit code is
+// an outcome like any other.
+func (*baseComputer[TReference, TMetadata]) CompareRawActionResultOutcomes(ctx context.Context, key model_core.Message[model_analysis_pb.RawActionResult_KeyView, TReference], own, kept model_core.Message[model_analysis_pb.RawActionResult_ValueView, TReference], e RawActionResultEnvironment[TReference, TMetadata]) (evaluation.OutcomeComparison, error) {
+	actionEncoders, gotActionEncoders := e.GetActionEncodersObject(&model_analysis_pb.ActionEncoders_KeyBuilder{})
+	if !gotActionEncoders {
+		return evaluation.OutcomeDifferent, evaluation.ErrMissingDependency
+	}
+	ownResult, err := model_parser.Dereference(ctx, actionEncoders.Readers.CommandResult, model_core.Nested(own, own.Message.GetResultReference()))
+	if err != nil {
+		return evaluation.OutcomeDifferent, fmt.Errorf("failed to read own result: %w", err)
+	}
+	keptResult, err := model_parser.Dereference(ctx, actionEncoders.Readers.CommandResult, model_core.Nested(kept, kept.Message.GetResultReference()))
+	if err != nil {
+		return evaluation.OutcomeDifferent, fmt.Errorf("failed to read kept result: %w", err)
+	}
+
+	// If execution failed, the message of the status may describe
+	// how it was obtained (e.g., the worker that reported the
+	// error), and the exit code and outputs may be incomplete.
+	ownCode := codes.Code(ownResult.Message.GetStatus().GetCode())
+	keptCode := codes.Code(keptResult.Message.GetStatus().GetCode())
+	if ownCode != keptCode {
+		if ownCode == codes.OK {
+			return evaluation.OutcomeKeptFailure, nil
+		}
+		return evaluation.OutcomeDifferent, nil
+	}
+	if ownCode != codes.OK {
+		return evaluation.OutcomeSame, nil
+	}
+
+	if ownResult.Message.GetExitCode() != keptResult.Message.GetExitCode() {
+		return evaluation.OutcomeDifferent, nil
+	}
+	ownOutputs, keptOutputs := ownResult.Message.GetOutputsReference(), keptResult.Message.GetOutputsReference()
+	if !ownOutputs.IsSet() || !keptOutputs.IsSet() {
+		if ownOutputs.IsSet() != keptOutputs.IsSet() {
+			return evaluation.OutcomeDifferent, nil
+		}
+		return evaluation.OutcomeSame, nil
+	}
+	ownOutputsReference, err := model_core.FlattenDecodableReference(model_core.Nested(ownResult, ownOutputs))
+	if err != nil {
+		return evaluation.OutcomeDifferent, fmt.Errorf("invalid outputs reference in own result: %w", err)
+	}
+	keptOutputsReference, err := model_core.FlattenDecodableReference(model_core.Nested(keptResult, keptOutputs))
+	if err != nil {
+		return evaluation.OutcomeDifferent, fmt.Errorf("invalid outputs reference in kept result: %w", err)
+	}
+	if !bytes.Equal(ownOutputsReference.Value.GetRawReference(), keptOutputsReference.Value.GetRawReference()) ||
+		!bytes.Equal(ownOutputsReference.GetDecodingParameters(), keptOutputsReference.GetDecodingParameters()) {
+		return evaluation.OutcomeDifferent, nil
+	}
+	return evaluation.OutcomeSame, nil
 }
 
 func convertDictToEnvironmentVariableList[TMetadata model_core.ReferenceMetadata](

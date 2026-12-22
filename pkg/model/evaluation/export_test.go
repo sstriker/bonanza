@@ -1,5 +1,49 @@
 package evaluation
 
+import (
+	"context"
+
+	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/storage/object"
+)
+
 // GetCacheGranularitiesForTesting exposes getCacheGranularities() to
 // tests.
 var GetCacheGranularitiesForTesting = getCacheGranularities
+
+// EvaluateAndUploadForTesting exposes evaluateAndUpload() to tests.
+func EvaluateAndUploadForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	recursiveComputer *RecursiveComputer[TReference, TMetadata],
+	queues RecursiveComputerEvaluationQueues[TReference, TMetadata],
+	requestedKeyStates []*KeyState[TReference, TMetadata],
+	uploadConcurrency uint32,
+) error {
+	return evaluateAndUpload(ctx, recursiveComputer, queues, requestedKeyStates, uploadConcurrency /* reportProgress = */, nil)
+}
+
+// EvaluateRestartingIfSupersededForTesting exposes
+// evaluateRestartingIfSuperseded() to tests.
+func EvaluateRestartingIfSupersededForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	newRecursiveComputer func() (*RecursiveComputer[TReference, TMetadata], error),
+	run func(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata]) error,
+	flushTags func(ctx context.Context) error,
+	maximumRestarts uint32,
+) (*RecursiveComputer[TReference, TMetadata], error) {
+	return evaluateRestartingIfSuperseded(ctx, newRecursiveComputer, run, flushTags, maximumRestarts)
+}
+
+// IsSupersededForTesting returns whether an evaluation was superseded.
+func IsSupersededForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](rc *RecursiveComputer[TReference, TMetadata]) bool {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	return rc.superseded
+}
+
+// WaitForOutcomeComparisonsForTesting waits until the values that were
+// kept by storage have been compared against the ones that are used by
+// an evaluation.
+func WaitForOutcomeComparisonsForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](rc *RecursiveComputer[TReference, TMetadata]) {
+	rc.outcomeComparisons.Wait()
+}

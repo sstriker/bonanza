@@ -68,6 +68,7 @@ type executor struct {
 	uploadConcurrency                      uint32
 	cacheLookupResultIndirectionMaximumAge time.Duration
 	impureKeyTypes                         []messagetype_pb.TypeView
+	maximumSupersededEvaluationRestarts    uint32
 	binaryEncoderFactory                   model_encoding.BinaryEncoderFactory
 	clock                                  clock.Clock
 	registry                               *reflection.Registry
@@ -77,7 +78,10 @@ type executor struct {
 // remote evaluation requests.
 //
 // Keys whose type is part of impureKeyTypes may yield different values
-// if they are evaluated repeatedly. They are always hoisted.
+// if they are evaluated repeatedly. They are always hoisted. If another
+// build wrote a value for such a key first, describing a different
+// outcome, evaluation is restarted. If maximumSupersededEvaluationRestarts
+// is non-zero, it limits the number of times this is done.
 func NewExecutor(
 	objectDownloader object.Downloader[object.GlobalReference],
 	computerFactory ComputerFactory[buffered.Reference, *model_core.LeakCheckingReferenceMetadata[buffered.ReferenceMetadata]],
@@ -91,6 +95,7 @@ func NewExecutor(
 	uploadConcurrency uint32,
 	cacheLookupResultIndirectionMaximumAge time.Duration,
 	impureKeyTypes []messagetype_pb.TypeView,
+	maximumSupersededEvaluationRestarts uint32,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
 	clock clock.Clock,
 	registry *reflection.Registry,
@@ -108,6 +113,7 @@ func NewExecutor(
 		uploadConcurrency:                      uploadConcurrency,
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
 		impureKeyTypes:                         impureKeyTypes,
+		maximumSupersededEvaluationRestarts:    maximumSupersededEvaluationRestarts,
 		binaryEncoderFactory:                   binaryEncoderFactory,
 		clock:                                  clock,
 		registry:                               registry,
@@ -173,6 +179,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 
 	objectManager := buffered.NewObjectManager(objectPool)
 	objectExporter := buffered.ObjectExporter
+	var recursiveComputer *RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata]
 	resultMessage := model_core.MustBuildPatchedMessage(func(resultPatcher *model_core.ReferencePatcher[buffered.ReferenceMetadata]) *model_evaluation_pb.ResultBuilder {
 		result := &model_evaluation_pb.ResultBuilder{}
 		setFailure := func(s *status.Status) {
@@ -381,9 +388,10 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			return result
 		}
 
-		// Create a RecursiveComputer. Register the keys for which
-		// overrides are present and the ones that are requested,
-		// so that the values of the latter will be computed.
+		// Create a RecursiveComputer for every attempt to perform
+		// the build. Register the keys for which overrides are
+		// present and the ones that are requested, so that the
+		// values of the latter will be computed.
 		var queues RecursiveComputerEvaluationQueues[buffered.Reference, buffered.ReferenceMetadata]
 		var requestedKeyStates []*KeyState[buffered.Reference, buffered.ReferenceMetadata]
 		newRecursiveComputer := func() (*RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata], error) {
@@ -464,73 +472,80 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			return recursiveComputer, nil
 		}
 
-		recursiveComputer, err := newRecursiveComputer()
-		if err != nil {
-			setFailure(status.Convert(err))
+		// Perform the build, reporting progress periodically.
+		var errComputeAndUpload error
+		recursiveComputer, errComputeAndUpload = evaluateRestartingIfSuperseded(
+			ctx,
+			newRecursiveComputer,
+			func(ctx context.Context, recursiveComputer *RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata]) error {
+				return evaluateAndUpload(
+					ctx,
+					recursiveComputer,
+					queues,
+					requestedKeyStates,
+					e.uploadConcurrency,
+					func(ctx context.Context) error {
+						for {
+							t, tChan := e.clock.NewTimer(2 * time.Second)
+							select {
+							case <-ctx.Done():
+								t.Stop()
+								return nil
+							case <-tChan:
+							}
+
+							progress, err := recursiveComputer.GetProgress(ctx)
+							if err != nil {
+								return err
+							}
+
+							// Store the progress in an object. As
+							// objects cannot be empty, don't provide
+							// a reference if the progress message is
+							// empty (e.g., if all counters are zero).
+							var progressReference *model_core.Decodable[object.LocalReference]
+							if builtProgress := model_core.BuildPatched(progress); builtProgress.Message.SizeBytes() > 0 {
+								createdProgress, err := model_core.MarshalAndEncodeDeterministic(
+									builtProgress,
+									referenceFormat,
+									deterministicActionEncoder,
+								)
+								if err != nil {
+									return err
+								}
+								capturedProgress, err := createdProgress.Value.Capture(ctx, objectManager)
+								if err != nil {
+									if ctx.Err() != nil {
+										return nil
+									}
+									return err
+								}
+								exportedProgressReference, err := objectExporter.ExportReference(ctx, objectManager.ReferenceObject(capturedProgress))
+								if err != nil {
+									if ctx.Err() != nil {
+										return nil
+									}
+									return err
+								}
+								decodableProgressReference := model_core.CopyDecodable(createdProgress, exportedProgressReference)
+								progressReference = &decodableProgressReference
+							}
+
+							select {
+							case <-ctx.Done():
+							case executionEvents <- progressReference:
+							}
+						}
+					},
+				)
+			},
+			objectPool.FlushTags,
+			e.maximumSupersededEvaluationRestarts,
+		)
+		if recursiveComputer == nil {
+			setFailure(status.Convert(errComputeAndUpload))
 			return result
 		}
-
-		// Perform the build, reporting progress periodically.
-		errComputeAndUpload := evaluateAndUpload(
-			ctx,
-			recursiveComputer,
-			queues,
-			requestedKeyStates,
-			e.uploadConcurrency,
-			func(ctx context.Context) error {
-				for {
-					t, tChan := e.clock.NewTimer(2 * time.Second)
-					select {
-					case <-ctx.Done():
-						t.Stop()
-						return nil
-					case <-tChan:
-					}
-
-					progress, err := recursiveComputer.GetProgress(ctx)
-					if err != nil {
-						return err
-					}
-
-					// Store the progress in an object. As
-					// objects cannot be empty, don't provide
-					// a reference if the progress message is
-					// empty (e.g., if all counters are zero).
-					var progressReference *model_core.Decodable[object.LocalReference]
-					if builtProgress := model_core.BuildPatched(progress); builtProgress.Message.SizeBytes() > 0 {
-						createdProgress, err := model_core.MarshalAndEncodeDeterministic(
-							builtProgress,
-							referenceFormat,
-							deterministicActionEncoder,
-						)
-						if err != nil {
-							return err
-						}
-						capturedProgress, err := createdProgress.Value.Capture(ctx, objectManager)
-						if err != nil {
-							if ctx.Err() != nil {
-								return nil
-							}
-							return err
-						}
-						exportedProgressReference, err := objectExporter.ExportReference(ctx, objectManager.ReferenceObject(capturedProgress))
-						if err != nil {
-							if ctx.Err() != nil {
-								return nil
-							}
-							return err
-						}
-						decodableProgressReference := model_core.CopyDecodable(createdProgress, exportedProgressReference)
-						progressReference = &decodableProgressReference
-					}
-
-					select {
-					case <-ctx.Done():
-					case executionEvents <- progressReference:
-					}
-				}
-			},
-		)
 
 		outcomes, err := recursiveComputer.GetEvaluations(ctx, requestedKeyStates)
 		if err != nil {
@@ -617,6 +632,9 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 	if err := objectPool.FlushTags(ctx); err != nil {
 		return nil, 0, util.StatusWrap(err, "Failed to write cached evaluation results")
 	}
+	if recursiveComputer != nil {
+		recursiveComputer.outcomeComparisons.Wait()
+	}
 
 	resultCode := remoteworker_pb.CurrentState_Completed_SUCCEEDED
 	if resultMessage.Message.HasFailure() {
@@ -686,6 +704,10 @@ func getCacheGranularities(
 // requested keys have been evaluated, the remaining keys are uploaded
 // before returning.
 //
+// If the evaluation is superseded, errSuperseded is returned once keys
+// that are being evaluated have completed, and all keys that have been
+// evaluated are uploaded.
+//
 // If reportProgress is not nil, it is run in the background while
 // evaluation is in progress. Its context is cancelled when evaluation
 // completes.
@@ -697,7 +719,8 @@ func evaluateAndUpload[TReference object.BasicReference, TMetadata model_core.Re
 	uploadConcurrency uint32,
 	reportProgress func(ctx context.Context) error,
 ) error {
-	return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+	superseded := false
+	if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 		if reportProgress != nil {
 			dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 				return reportProgress(ctx)
@@ -718,14 +741,16 @@ func evaluateAndUpload[TReference object.BasicReference, TMetadata model_core.Re
 			})
 		}
 
-		return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+		if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 			// Launch goroutines for performing evaluation.
 			queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
 
 			// Launch goroutines for waiting for build completion.
 			for i, requestedKeyState := range requestedKeyStates {
 				siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-					if err := recursiveComputer.WaitForEvaluation(ctx, requestedKeyState); err != nil {
+					if err := recursiveComputer.WaitForEvaluation(ctx, requestedKeyState); err == errSuperseded {
+						return err
+					} else if err != nil {
 						return NestedError[TReference, TMetadata]{
 							KeyState: requestedKeyStates[i],
 							Err:      err,
@@ -749,6 +774,18 @@ func evaluateAndUpload[TReference object.BasicReference, TMetadata model_core.Re
 				return nil
 			})
 			return nil
-		})
-	})
+		}); err != errSuperseded {
+			return err
+		}
+		// Don't let this function fail, as that would interrupt
+		// the uploading of keys that have been evaluated.
+		superseded = true
+		return nil
+	}); err != nil {
+		return err
+	}
+	if superseded {
+		return errSuperseded
+	}
+	return nil
 }

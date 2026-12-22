@@ -147,4 +147,21 @@ message ApplicationConfiguration {
   // rejected, ensuring that this process only reads and writes
   // encrypted objects on behalf of clients.
   bool permit_unencrypted_binary_encoders = 24;
+
+  // The value of some keys may differ every time they are evaluated
+  // (e.g., because they execute commands). If multiple builds evaluate
+  // such a key, only the value that is written first is retained in the
+  // cache. Builds whose value describes a different outcome are
+  // restarted, so that they use the value that was retained, together
+  // with any results that were derived from it. Results that do not
+  // depend on the outcome are obtained from the cache. This is not done
+  // if the value that was retained describes a failure (e.g., an action
+  // that timed out, or a file that could not be downloaded), while the
+  // build obtained a successful outcome.
+  //
+  // This option limits the number of times a build may be restarted.
+  // After that, the build completes using its own values. If zero, the
+  // number of restarts is not limited. As the same value does not cause
+  // a build to be restarted more than once, builds still complete.
+  uint32 maximum_superseded_evaluation_restarts = 25;
 }
