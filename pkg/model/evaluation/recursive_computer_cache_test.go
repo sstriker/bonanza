@@ -45,6 +45,8 @@ type cacheTestStorage struct {
 	lock    sync.Mutex
 	objects map[object.LocalReference]*object.Contents
 	tags    map[[sha256.Size]byte]object.LocalReference
+	// Tags whose values were written using UpdateResultTag().
+	resultTags map[[sha256.Size]byte]struct{}
 
 	// The number of times ResolveTag() was called.
 	resolvedTagsCount int
@@ -56,8 +58,9 @@ type cacheTestStorage struct {
 
 func newCacheTestStorage() *cacheTestStorage {
 	return &cacheTestStorage{
-		objects: map[object.LocalReference]*object.Contents{},
-		tags:    map[[sha256.Size]byte]object.LocalReference{},
+		objects:    map[object.LocalReference]*object.Contents{},
+		tags:       map[[sha256.Size]byte]object.LocalReference{},
+		resultTags: map[[sha256.Size]byte]struct{}{},
 	}
 }
 
@@ -106,12 +109,28 @@ func (s *cacheTestStorage) evictTags() {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 	clear(s.tags)
+	clear(s.resultTags)
 }
 
 func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) error {
 	s.lock.Lock()
 	s.tags[keyHash] = reference
+	delete(s.resultTags, keyHash)
 	s.lock.Unlock()
+	return nil
+}
+
+func (s *cacheTestStorage) UpdateResultTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference, receiver model_tag.ResultTagReceiver[object.LocalReference]) error {
+	s.lock.Lock()
+	kept, ok := s.tags[keyHash]
+	if !ok {
+		kept = reference
+		s.tags[keyHash] = reference
+		s.resultTags[keyHash] = struct{}{}
+	}
+	_, keptIsResult := s.resultTags[keyHash]
+	s.lock.Unlock()
+	receiver(kept, keptIsResult, nil)
 	return nil
 }
 
