@@ -40,6 +40,7 @@ go_test(
         "//pkg/proto/storage/dag",
         "//pkg/proto/storage/object",
         "//pkg/storage/object",
+        "//pkg/storage/tag",
         "@com_github_buildbarn_bb_storage//pkg/clock",
         "@com_github_buildbarn_bb_storage//pkg/eviction",
         "@com_github_buildbarn_bb_storage//pkg/testutil",

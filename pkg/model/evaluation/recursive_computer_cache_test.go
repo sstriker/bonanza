@@ -45,6 +45,13 @@ type cacheTestStorage struct {
 	lock    sync.Mutex
 	objects map[object.LocalReference]*object.Contents
 	tags    map[[sha256.Size]byte]object.LocalReference
+	// Tags whose values were written using UpdateResultTag().
+	resultTags map[[sha256.Size]byte]struct{}
+	// Key hashes of all tags that were written, in order.
+	updatedTags [][sha256.Size]byte
+	// If set, UpdateResultTag() calls it with a function that reports
+	// which value was kept, instead of reporting it immediately.
+	reportResult func(report func())
 
 	// The number of times ResolveTag() was called.
 	resolvedTagsCount int
@@ -59,8 +66,9 @@ type cacheTestStorage struct {
 
 func newCacheTestStorage() *cacheTestStorage {
 	return &cacheTestStorage{
-		objects: map[object.LocalReference]*object.Contents{},
-		tags:    map[[sha256.Size]byte]object.LocalReference{},
+		objects:    map[object.LocalReference]*object.Contents{},
+		tags:       map[[sha256.Size]byte]object.LocalReference{},
+		resultTags: map[[sha256.Size]byte]struct{}{},
 	}
 }
 
@@ -109,6 +117,25 @@ func (s *cacheTestStorage) evictTags() {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 	clear(s.tags)
+	clear(s.resultTags)
+}
+
+// evictResultTags removes all tags whose values were written using
+// UpdateResultTag(), as if their leases expired.
+func (s *cacheTestStorage) evictResultTags() {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	for keyHash := range s.resultTags {
+		delete(s.tags, keyHash)
+	}
+	clear(s.resultTags)
+}
+
+// getUpdatedTagsCount returns the number of tags that have been written.
+func (s *cacheTestStorage) getUpdatedTagsCount() int {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	return len(s.updatedTags)
 }
 
 func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) error {
@@ -117,7 +144,30 @@ func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]b
 	}
 	s.lock.Lock()
 	s.tags[keyHash] = reference
+	delete(s.resultTags, keyHash)
+	s.updatedTags = append(s.updatedTags, keyHash)
 	s.lock.Unlock()
+	return nil
+}
+
+func (s *cacheTestStorage) UpdateResultTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference, receiver model_tag.ResultTagReceiver[object.LocalReference]) error {
+	s.lock.Lock()
+	kept, ok := s.tags[keyHash]
+	if !ok {
+		kept = reference
+		s.tags[keyHash] = reference
+		s.resultTags[keyHash] = struct{}{}
+	}
+	_, keptIsResult := s.resultTags[keyHash]
+	s.updatedTags = append(s.updatedTags, keyHash)
+	reportResult := s.reportResult
+	s.lock.Unlock()
+	report := func() { receiver(kept, keptIsResult, nil) }
+	if reportResult != nil {
+		reportResult(report)
+	} else {
+		report()
+	}
 	return nil
 }
 
