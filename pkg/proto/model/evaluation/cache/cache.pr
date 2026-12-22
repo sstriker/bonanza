@@ -46,6 +46,10 @@ message GranularityTagKeyData {
     // set of hoisted keys affects how graphlets are laid out, but not
     // the values of keys, graphlets are only shared between actions
     // that use the same set, while values are shared regardless.
+    //
+    // Graphlets are not stored for keys that may yield different values
+    // if they are evaluated repeatedly, so that all actions agree on the
+    // value of such a key.
     bonanza.model.evaluation.HoistedKeys graphlet = 3;
   }
 }

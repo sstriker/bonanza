@@ -19,6 +19,7 @@ import (
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_evaluation "bonanza.build/pkg/model/evaluation"
 	model_parser "bonanza.build/pkg/model/parser"
+	model_tag "bonanza.build/pkg/model/tag"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	messagetype_pb "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
@@ -47,6 +48,10 @@ type cacheTestStorage struct {
 
 	// The number of times ResolveTag() was called.
 	resolvedTagsCount int
+
+	// The number of builds that were started. This is used to give
+	// the probe keys of all builds sharing the storage a unique name.
+	buildsCount atomic.Uint32
 }
 
 func newCacheTestStorage() *cacheTestStorage {
@@ -94,6 +99,13 @@ func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]
 		return object.LocalReference{}, status.Error(codes.NotFound, "Tag not found")
 	}
 	return reference, nil
+}
+
+// evictTags removes all tags, as if their leases expired.
+func (s *cacheTestStorage) evictTags() {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	clear(s.tags)
 }
 
 func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) error {
@@ -200,7 +212,6 @@ type cacheTestHarness struct {
 	keysReader                model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_pb.KeysView]]
 	cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder
 	cacheKeyedEncoder         model_encoding.KeyedBinaryEncoder
-	builds                    int
 
 	// The evaluations returned by the last build.
 	evaluations model_core.TopLevelMessage[list_pb.ListView[model_evaluation_pb.EvaluationsView], object.LocalReference]
@@ -233,8 +244,13 @@ type cacheTestHarness struct {
 
 const cacheTestIndirectionMaximumAge = time.Hour
 
+var cacheTestValueGranularityTagKeyReference = object.MustNewSHA256V1LocalReference("9aa6b4ec3b3a1b6c3c4d7b0b07dcb1f3ee5e2e2a59a4b2e5e1f4e0de8d0e5c1a", 100, 0, 0, 0)
+
 func newCacheTestHarness(t *testing.T) *cacheTestHarness {
-	storage := newCacheTestStorage()
+	return newCacheTestHarnessWithStorage(newCacheTestStorage())
+}
+
+func newCacheTestHarnessWithStorage(storage *cacheTestStorage) *cacheTestHarness {
 	cacheDeterministicEncoder := util.Must(model_encoding.NewEncryptingDeterministicBinaryEncoder(
 		bytes.Repeat([]byte{0x42}, 32),
 		nil,
@@ -329,6 +345,55 @@ func cacheTestKeyReference(n uint32) object.LocalReference {
 	return util.Must(model_core.ComputeTopLevelMessageReference(cacheTestKey(n), object.SHA256V1ReferenceFormat))
 }
 
+// getInitialTagKeyHash returns the key hash of the tag of the initial
+// lookup result of a key at a given granularity.
+func (h *cacheTestHarness) getInitialTagKeyHash(granularityTagKeyReference object.LocalReference, key uint32) [sha256.Size]byte {
+	tagKeyData, _ := model_core.SortAndSetReferences(model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[model_core.NoopReferenceMetadata]) protorecord.Built[model_evaluation_cache_pb.LookupTagKeyDataView] {
+		return (&model_evaluation_cache_pb.LookupTagKeyDataBuilder{}).
+			SetGranularityTagKeyReference(patcher.AddReference(model_core.MetadataEntry[model_core.NoopReferenceMetadata]{
+				LocalReference: granularityTagKeyReference,
+			})).
+			SetEvaluationKeyReference(patcher.AddReference(model_core.MetadataEntry[model_core.NoopReferenceMetadata]{
+				LocalReference: cacheTestKeyReference(key),
+			})).
+			Build()
+	}))
+	return util.Must(model_tag.NewDecodableKeyHash(tagKeyData, h.lookupResultReader.GetDecodingParametersSizeBytes())).Value
+}
+
+// getHoistedKeys returns the set of hoisted keys that is used by the
+// next build, and the reference from which tag keys of graphlets are
+// derived.
+func (h *cacheTestHarness) getHoistedKeys() (*model_evaluation.HoistedKeys, object.LocalReference) {
+	var hoistedKeys *model_evaluation.HoistedKeys
+	if !h.noHoistedKeys {
+		var erasedKeyReferences []uint64
+		for _, n := range h.hoistedKeys {
+			erasedKeyReferences = append(erasedKeyReferences, uint64(util.Must(model_evaluation.GetErasedKeyReference(cacheTestKey(n), object.SHA256V1ReferenceFormat))))
+		}
+		var keyTypeReferences []uint64
+		if h.hoistedAlwaysHoistedKeyTypes {
+			for _, keyType := range slices.Concat(cacheTestImpureKeyTypes, cacheTestOutcomeKeyTypes) {
+				keyTypeReferences = append(keyTypeReferences, uint64(util.Must(model_evaluation.NewKeyTypeReference(keyType, object.SHA256V1ReferenceFormat))))
+			}
+		}
+		hoistedKeys = model_evaluation.NewHoistedKeys(map[model_evaluation_pb.KeyReferenceType][]uint64{
+			model_evaluation_pb.KeyReferenceType_ERASED_KEY: erasedKeyReferences,
+			model_evaluation_pb.KeyReferenceType_KEY_TYPE:   keyTypeReferences,
+		})
+	}
+	_, graphletGranularityTagKeyReference, err := model_evaluation.GetCacheGranularitiesForTesting(
+		hoistedKeys,
+		slices.Concat(cacheTestImpureKeyTypes, cacheTestOutcomeKeyTypes),
+		&model_evaluation_cache_pb.ActionTagKeyDataBuilder{},
+		object.SHA256V1ReferenceFormat,
+	)
+	if err != nil {
+		panic(err)
+	}
+	return hoistedKeys, graphletGranularityTagKeyReference
+}
+
 // build performs a single build, using the provided values for keys
 // for which overrides are present. It returns the value of the root
 // key, and the number of times each key was evaluated.
@@ -339,6 +404,20 @@ func (h *cacheTestHarness) build(
 	overrides map[uint32]uint32,
 	root uint32,
 ) (uint32, map[uint32]int) {
+	value, evaluations, err := h.tryBuild(ctx, functions, overrides, root)
+	require.NoError(t, err)
+	return value, evaluations
+}
+
+// tryBuild is identical to build(), except that it returns the error
+// with which the build failed. This also permits it to be called while
+// evaluating keys of another build.
+func (h *cacheTestHarness) tryBuild(
+	ctx context.Context,
+	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
+	overrides map[uint32]uint32,
+	root uint32,
+) (uint32, map[uint32]int, error) {
 	computer := &cacheTestComputer{
 		functions:   functions,
 		root:        root,
@@ -348,34 +427,7 @@ func (h *cacheTestHarness) build(
 	if queues == nil {
 		queues = model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](4).NewQueues()
 	}
-	var hoistedKeys *model_evaluation.HoistedKeys
-	if !h.noHoistedKeys {
-		var erasedKeyReferences []uint64
-		for _, n := range h.hoistedKeys {
-			erasedKeyReference, err := model_evaluation.GetErasedKeyReference(cacheTestKey(n), object.SHA256V1ReferenceFormat)
-			require.NoError(t, err)
-			erasedKeyReferences = append(erasedKeyReferences, uint64(erasedKeyReference))
-		}
-		var keyTypeReferences []uint64
-		if h.hoistedAlwaysHoistedKeyTypes {
-			for _, keyType := range slices.Concat(cacheTestImpureKeyTypes, cacheTestOutcomeKeyTypes) {
-				keyTypeReference, err := model_evaluation.NewKeyTypeReference(keyType, object.SHA256V1ReferenceFormat)
-				require.NoError(t, err)
-				keyTypeReferences = append(keyTypeReferences, uint64(keyTypeReference))
-			}
-		}
-		hoistedKeys = model_evaluation.NewHoistedKeys(map[model_evaluation_pb.KeyReferenceType][]uint64{
-			model_evaluation_pb.KeyReferenceType_ERASED_KEY: erasedKeyReferences,
-			model_evaluation_pb.KeyReferenceType_KEY_TYPE:   keyTypeReferences,
-		})
-	}
-	valueGranularityTagKeyReference, graphletGranularityTagKeyReference, err := model_evaluation.GetCacheGranularitiesForTesting(
-		hoistedKeys,
-		slices.Concat(cacheTestImpureKeyTypes, cacheTestOutcomeKeyTypes),
-		&model_evaluation_cache_pb.ActionTagKeyDataBuilder{},
-		object.SHA256V1ReferenceFormat,
-	)
-	require.NoError(t, err)
+	hoistedKeys, graphletGranularityTagKeyReference := h.getHoistedKeys()
 	recursiveComputer := model_evaluation.NewRecursiveComputer(
 		computer,
 		queues,
@@ -383,7 +435,7 @@ func (h *cacheTestHarness) build(
 		testChunkingParameters,
 		h.storage,
 		h.storage,
-		valueGranularityTagKeyReference,
+		cacheTestValueGranularityTagKeyReference,
 		graphletGranularityTagKeyReference,
 		h.graphletReader,
 		h.lookupResultReader,
@@ -399,30 +451,36 @@ func (h *cacheTestHarness) build(
 	)
 
 	for key, value := range overrides {
-		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))
+		if err := recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)); err != nil {
+			return 0, nil, err
+		}
 	}
 
 	for _, key := range h.requestedKeys {
-		_, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(key))
-		require.NoError(t, err)
+		if _, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(key)); err != nil {
+			return 0, nil, err
+		}
 	}
 
-	h.builds++
 	probeKeyState, err := recursiveComputer.GetOrCreateKeyState(
 		util.Must(
 			marshalTestTopLevelAny(
 				model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
-					&wrapperspb.StringValue{Value: fmt.Sprintf("probe-%d", h.builds)},
+					&wrapperspb.StringValue{Value: fmt.Sprintf("probe-%d", h.storage.buildsCount.Add(1))},
 				),
 			),
 		),
 	)
-	require.NoError(t, err)
+	if err != nil {
+		return 0, nil, err
+	}
 
-	require.NoError(t, program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+	if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 		queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
 		return recursiveComputer.WaitForEvaluation(ctx, probeKeyState)
-	}))
+	}); err != nil {
+		return 0, nil, err
+	}
 
 	if h.inspect != nil {
 		h.inspect(recursiveComputer)
@@ -432,7 +490,9 @@ func (h *cacheTestHarness) build(
 	recursiveComputer.GracefullyStopUploading()
 	for {
 		shouldContinue, err := recursiveComputer.ProcessNextUploadableKey(ctx)
-		require.NoError(t, err)
+		if err != nil {
+			return 0, nil, err
+		}
 		if !shouldContinue {
 			break
 		}
@@ -441,7 +501,9 @@ func (h *cacheTestHarness) build(
 		ctx,
 		[]*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{probeKeyState},
 	)
-	require.NoError(t, err)
+	if err != nil {
+		return 0, nil, err
+	}
 	h.evaluations = model_core.Unpatch(
 		h.storage,
 		model_core.NewPatchedMessage(
@@ -451,7 +513,7 @@ func (h *cacheTestHarness) build(
 			evaluations.Patcher,
 		),
 	)
-	return computer.rootValue, computer.evaluations
+	return computer.rootValue, computer.evaluations, nil
 }
 
 func TestRecursiveComputerCache(t *testing.T) {
@@ -1145,7 +1207,7 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		testChunkingParameters,
 		h.storage,
 		h.storage,
-		/* valueGranularityTagKeyReference = */ object.MustNewSHA256V1LocalReference("9aa6b4ec3b3a1b6c3c4d7b0b07dcb1f3ee5e2e2a59a4b2e5e1f4e0de8d0e5c1a", 100, 0, 0, 0),
+		cacheTestValueGranularityTagKeyReference,
 		/* graphletGranularityTagKeyReference = */ object.LocalReference{},
 		h.graphletReader,
 		h.lookupResultReader,
