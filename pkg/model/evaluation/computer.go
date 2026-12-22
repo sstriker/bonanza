@@ -42,6 +42,16 @@ type Computer[TReference any, TMetadata model_core.ReferenceMetadata] interface 
 	// worker executed a command). The environment only provides
 	// access to keys on which the computation of the value depended.
 	CompareOutcomes(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], own, kept model_core.TopLevelMessage[[]byte, TReference], e Environment[TReference, TMetadata]) (OutcomeComparison, error)
+
+	// IsPotentialFanOutCutPoint returns whether keys of a given
+	// type are potential fan-out cut points, meaning that a builder
+	// may stop expanding the graph at these keys, and let other
+	// builders evaluate them. This should be the case for keys that
+	// take a relevant amount of time to evaluate together with the
+	// dependencies that are not potential cut points themselves,
+	// and that don't have many of these dependencies in common with
+	// other potential cut points.
+	IsPotentialFanOutCutPoint(keyTypeName string) bool
 }
 
 // OutcomeComparison is the result of Computer.CompareOutcomes().

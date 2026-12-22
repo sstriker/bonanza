@@ -107,7 +107,8 @@
             "RootModule",
             "SourceTree",
             "StarlarkValueEncoders"
-         ]
+         ],
+         "isPotentialFanOutCutPoint": true
       },
       "CompiledBzlFileGlobal": {
          "dependsOn": [
@@ -198,6 +199,7 @@
             "UserDefinedTransition",
             "VisibleTarget"
          ],
+         "isPotentialFanOutCutPoint": true,
          "keyContainsReferences": true
       },
       "DeclaredToolchain": {
@@ -510,7 +512,8 @@
             "SourceTree",
             "StarlarkValueEncoders",
             "Target"
-         ]
+         ],
+         "isPotentialFanOutCutPoint": true
       },
       "PackageGroupContains": {
          "dependsOn": [
@@ -821,6 +824,7 @@
             "TargetActionCommand",
             "TargetActionInputRoot"
          ],
+         "isPotentialFanOutCutPoint": true,
          "keyContainsReferences": true
       },
       "TargetCompletion": {
