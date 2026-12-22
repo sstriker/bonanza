@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"iter"
 	"maps"
 	"slices"
 	"sync"
@@ -135,6 +136,16 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// ProcessNextEvaluatableKey().
 	evaluatingKeys keyStateList[TReference, TMetadata]
 
+	// The role of this evaluation if the build is evaluated by
+	// multiple builders. If this evaluation is a task, waitingKeys
+	// contains the cut points that need to be evaluated by others.
+	// stalled is closed once there is nothing left to evaluate that
+	// does not depend on these.
+	fanOutRole  fanOutRole
+	waitingKeys keyStateList[TReference, TMetadata]
+	isStalled   bool
+	stalled     chan struct{}
+
 	// Total number of keys for which evaluation should be attempted.
 	evaluatableKeysCount uint64
 
@@ -237,6 +248,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		impureResults:   map[[sha256.Size]byte]TReference{},
 		retainedResults: map[[sha256.Size]byte]TReference{},
 		drained:         make(chan struct{}),
+		stalled:         make(chan struct{}),
 
 		outcomeComparisonsContext: context.Background(),
 	}
@@ -248,6 +260,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		rc.getKeyTypePropertiesLocked(keyType.String()).impure = true
 	}
 	rc.blockedKeys.init()
+	rc.waitingKeys.init()
 	rc.evaluatingKeys.init()
 	rc.evaluatedKeys.init()
 	rc.uploadingKeys.init()
@@ -295,6 +308,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) beginRun(evaluationQueuePick
 	}
 	rc.evaluatableKeysCount = 0
 	rc.blockedKeys.init()
+	rc.waitingKeys.init()
+	if rc.isStalled {
+		rc.isStalled = false
+		rc.stalled = make(chan struct{})
+	}
 	rc.shouldStopUploading = false
 	rc.impureResultsOfRun = nil
 	return true
@@ -407,13 +425,32 @@ func (rc *RecursiveComputer[TReference, TMetadata]) completeKeyLocked(ks *KeySta
 			}
 		}
 	}
+	rc.resolveLackOfProgressLocked()
+}
 
-	// If there are no keys queued for evaluation, we are currently
-	// evaluating none of them, but there are keys blocking others,
-	// it means we have one or more cycles. Breaking cycles either
-	// causes keys to be queued for evaluation, or reduces the number
-	// of blocked keys.
-	for !rc.superseded && rc.evaluatableKeysCount == 0 && rc.evaluatingKeys.empty() && !rc.blockedKeys.empty() {
+// resolveLackOfProgressLocked is called after processing the outcome of
+// an attempt to evaluate a key. It checks whether there are any keys
+// left that can be evaluated.
+func (rc *RecursiveComputer[TReference, TMetadata]) resolveLackOfProgressLocked() {
+	for !rc.superseded && rc.evaluatableKeysCount == 0 && rc.evaluatingKeys.empty() {
+		if !rc.waitingKeys.empty() {
+			// There are cut points that need to be
+			// evaluated by other builders. Even if there
+			// are cycles, don't report them, as they may no
+			// longer exist once those cut points have been
+			// evaluated.
+			rc.stallLocked()
+			return
+		}
+		if rc.blockedKeys.empty() {
+			return
+		}
+
+		// There are keys blocking others, even though none of
+		// them are queued or being evaluated. This means we
+		// have one or more cycles. Breaking cycles either
+		// causes keys to be queued for evaluation, or reduces
+		// the number of blocked keys.
 		rc.breakCyclesLocked()
 	}
 }
@@ -428,7 +465,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) breakCyclesLocked() {
 	// after a cache miss and evaluation turn out to
 	// be non-existent.
 	blockedOn := make(map[*KeyState[TReference, TMetadata]][]*KeyState[TReference, TMetadata], rc.blockedKeys.count)
-	for ks := rc.blockedKeys.head.nextKey; ks != &rc.blockedKeys.head; ks = ks.nextKey {
+	for ks := range rc.blockedKeys.all() {
 		for _, ksBlocked := range ks.blocking {
 			blockedOn[ksBlocked] = append(blockedOn[ksBlocked], ks)
 		}
@@ -655,6 +692,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getKeyTypePropertiesLocked(k
 	properties, ok := rc.keyTypes[keyTypeName]
 	if !ok {
 		properties = newKeyTypeProperties(keyTypeName, rc.evaluationQueuePicker)
+		properties.isPotentialFanOutCutPoint = rc.fanOutRole != fanOutRoleNone && rc.base.IsPotentialFanOutCutPoint(keyTypeName)
 		rc.keyTypes[keyTypeName] = properties
 	}
 	return properties
@@ -766,7 +804,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReferenc
 // WaitForEvaluation blocks until a given key has evaluated. Once
 // evaluated, any errors evaluating the key are returned. If the
 // evaluation is superseded before that happens, errSuperseded is
-// returned once no keys are being evaluated anymore.
+// returned once no keys are being evaluated anymore. If the evaluation
+// stalls, errStalled is returned.
 func (rc *RecursiveComputer[TReference, TMetadata]) WaitForEvaluation(ctx context.Context, ks *KeyState[TReference, TMetadata]) error {
 	rc.lock.Lock()
 	if !ks.valueState.isEvaluated() {
@@ -781,13 +820,18 @@ func (rc *RecursiveComputer[TReference, TMetadata]) WaitForEvaluation(ctx contex
 		select {
 		case <-evaluatedWait:
 		case <-rc.drained:
+		case <-rc.stalled:
 		case <-ctx.Done():
 			return util.StatusFromContext(ctx)
 		}
 		rc.lock.Lock()
 		if !ks.valueState.isEvaluated() {
+			superseded := rc.superseded
 			rc.lock.Unlock()
-			return errSuperseded
+			if superseded {
+				return errSuperseded
+			}
+			return errStalled
 		}
 	}
 	valueState := ks.valueState
@@ -804,7 +848,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetProgress(ctx context.Cont
 	rc.lock.Lock()
 	evaluatingKeys := make([]*KeyState[TReference, TMetadata], 0, rc.evaluatingKeys.count)
 	evaluatingKeysProgress := make([][]byte, 0, rc.evaluatingKeys.count)
-	for ks := rc.evaluatingKeys.head.nextKey; ks != &rc.evaluatingKeys.head; ks = ks.nextKey {
+	for ks := range rc.evaluatingKeys.all() {
 		evaluatingKeys = append(evaluatingKeys, ks)
 		evaluatingKeysProgress = append(evaluatingKeysProgress, ks.progress)
 	}
@@ -844,6 +888,9 @@ func (rc *RecursiveComputer[TReference, TMetadata]) enqueueForEvaluation(ks *Key
 	rceq := ks.keyType.evaluationQueue
 	if ks.valueState.isCacheLookup() {
 		rceq = ks.keyType.cacheLookupQueue
+	} else if ks.keyType.isPotentialFanOutCutPoint && !ks.evaluateCutPointLocally {
+		rc.enqueueCutPointLocked(ks)
+		return
 	}
 	rceq.queuedKeys.pushLast(ks)
 	rc.evaluatableKeysCount++
@@ -1503,6 +1550,18 @@ func (ksl *keyStateList[TReference, TMetadata]) init() {
 	ksl.count = 0
 }
 
+// all iterates over all elements in the list. The list may not be altered
+// while iterating.
+func (ksl *keyStateList[TReference, TMetadata]) all() iter.Seq[*KeyState[TReference, TMetadata]] {
+	return func(yield func(*KeyState[TReference, TMetadata]) bool) {
+		for ks := ksl.head.nextKey; ks != &ksl.head; ks = ks.nextKey {
+			if !yield(ks) {
+				return
+			}
+		}
+	}
+}
+
 func (ksl *keyStateList[TReference, TMetadata]) empty() bool {
 	return ksl.head.nextKey == &ksl.head
 }
@@ -1580,6 +1639,9 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// is not set for keys that are overridden, as those are not
 	// evaluated.
 	impure bool
+	// Whether the key should be evaluated by this builder, even if
+	// it is a potential cut point.
+	evaluateCutPointLocally bool
 	// Keys that are overridden are created without a message
 	// fetcher. It is set with the RecursiveComputer's lock held
 	// when the key is first requested as a dependency, which is

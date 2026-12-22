@@ -38,6 +38,7 @@ var (
 	keysCountEvaluated   = keysCount.WithLabelValues("evaluated")
 	keysCountUploading   = keysCount.WithLabelValues("uploading")
 	keysCountCompleted   = keysCount.WithLabelValues("completed")
+	keysCountWaiting     = keysCount.WithLabelValues("waiting")
 	keysCountOverridden  = keysCount.WithLabelValues("overridden")
 
 	liveHeapBytes = prometheus.NewGaugeFunc(
@@ -78,6 +79,10 @@ func getLiveHeapBytes() uint64 {
 type keyTypeProperties[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	// Whether the keys belong to a function that is not pure.
 	impure bool
+	// Whether the keys are potential cut points, meaning that other
+	// builders may evaluate them. This is only set if the build is
+	// evaluated by multiple builders.
+	isPotentialFanOutCutPoint bool
 
 	computedKeysTotal prometheus.Counter
 	cachedKeysTotal   prometheus.Counter
@@ -109,5 +114,6 @@ func (rc *RecursiveComputer[TReference, TMetadata]) exportKeysCount() {
 	keysCountEvaluated.Set(float64(rc.evaluatedKeys.count))
 	keysCountUploading.Set(float64(rc.uploadingKeys.count))
 	keysCountCompleted.Set(float64(rc.completedKeys.count))
+	keysCountWaiting.Set(float64(rc.waitingKeys.count))
 	keysCountOverridden.Set(float64(rc.overriddenKeysCount))
 }

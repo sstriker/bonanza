@@ -433,7 +433,9 @@ func getCacheGranularities(
 //
 // If the evaluation is superseded, errSuperseded is returned once keys
 // that are being evaluated have completed, and all keys that have been
-// evaluated are uploaded.
+// evaluated are uploaded. The same holds for errStalled, and for any
+// failure that occurs while evaluating keys on behalf of another
+// builder, as that builder can use the results of the other keys.
 //
 // If reportProgress is not nil, it is run in the background while
 // evaluation is in progress. Its context is cancelled when evaluation
@@ -446,7 +448,7 @@ func evaluateAndUpload[TReference object.BasicReference, TMetadata model_core.Re
 	uploadConcurrency uint32,
 	reportProgress func(ctx context.Context) error,
 ) error {
-	superseded := false
+	var errEvaluation error
 	if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 		if reportProgress != nil {
 			dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
@@ -475,7 +477,7 @@ func evaluateAndUpload[TReference object.BasicReference, TMetadata model_core.Re
 			// Launch goroutines for waiting for build completion.
 			for i, requestedKeyState := range requestedKeyStates {
 				siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-					if err := recursiveComputer.WaitForEvaluation(ctx, requestedKeyState); err == errSuperseded {
+					if err := recursiveComputer.WaitForEvaluation(ctx, requestedKeyState); err == errSuperseded || err == errStalled {
 						return err
 					} else if err != nil {
 						return NestedError[TReference, TMetadata]{
@@ -501,18 +503,17 @@ func evaluateAndUpload[TReference object.BasicReference, TMetadata model_core.Re
 				return nil
 			})
 			return nil
-		}); err != errSuperseded {
+		}); err != errSuperseded && err != errStalled && recursiveComputer.fanOutRole != fanOutRoleTask {
 			return err
+		} else {
+			// Don't let this function fail, as that would
+			// interrupt the uploading of keys that have
+			// been evaluated.
+			errEvaluation = err
+			return nil
 		}
-		// Don't let this function fail, as that would interrupt
-		// the uploading of keys that have been evaluated.
-		superseded = true
-		return nil
 	}); err != nil {
 		return err
 	}
-	if superseded {
-		return errSuperseded
-	}
-	return nil
+	return errEvaluation
 }

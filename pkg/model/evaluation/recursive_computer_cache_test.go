@@ -183,7 +183,9 @@ func (c *cacheTestClock) Now() time.Time {
 // track of the number of times each key is evaluated.
 //
 // Keys starting at cacheTestImpureKeyBase are UInt64Values instead,
-// which are treated as keys of a function that is not pure.
+// which are treated as keys of a function that is not pure. Keys starting
+// at cacheTestCutPointKeyBase are Int32Values, which are potential
+// fan-out cut points.
 //
 // In addition to that, it supports StringValue keys that return the
 // value of the key that is requested by the test. Tests should use a
@@ -218,6 +220,8 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 	case *wrapperspb.UInt32Value:
 		n = keyMessage.Value
 	case *wrapperspb.UInt64Value:
+		n = uint32(keyMessage.Value)
+	case *wrapperspb.Int32Value:
 		n = uint32(keyMessage.Value)
 	case *wrapperspb.StringValue:
 		v, ok := c.getValue(e, c.root)
@@ -265,7 +269,7 @@ func (c *cacheTestComputer) CompareOutcomes(ctx context.Context, key model_core.
 }
 
 func (*cacheTestComputer) IsPotentialFanOutCutPoint(keyTypeName string) bool {
-	return false
+	return keyTypeName == "google.protobuf.Int32Value"
 }
 
 func (*cacheTestComputer) ComputeObject(keyTypeName string, value model_core.TopLevelMessage[[]byte, object.LocalReference]) (any, error) {
@@ -392,6 +396,10 @@ func newCacheTestHarnessWithStorage(storage *cacheTestStorage) *cacheTestHarness
 // cacheTestImpureKeyBase is the lowest key whose function is not pure.
 const cacheTestImpureKeyBase = 1 << 20
 
+// cacheTestCutPointKeyBase is the lowest key that is a potential
+// fan-out cut point.
+const cacheTestCutPointKeyBase = 1 << 21
+
 // cacheTestImpureKeyTypes contains the types of keys starting at
 // cacheTestImpureKeyBase.
 var cacheTestImpureKeyTypes = []messagetype_pb.TypeView{
@@ -399,6 +407,9 @@ var cacheTestImpureKeyTypes = []messagetype_pb.TypeView{
 }
 
 func cacheTestKeyMessage(n uint32) proto.Message {
+	if n >= cacheTestCutPointKeyBase {
+		return &wrapperspb.Int32Value{Value: int32(n)}
+	}
 	if n >= cacheTestImpureKeyBase {
 		return &wrapperspb.UInt64Value{Value: uint64(n)}
 	}
