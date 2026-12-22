@@ -177,6 +177,7 @@ This ends up launching a bunch of processes:
 ```
 $ ps u | grep -e '\<bonanza_' -e '\<bb_' | sort -k 11
 ed   38907   0.0  0.0 416177744  30368 s002  S+    2:09PM   0:00.03 /.../cmd/bonanza_builder/bonanza_builder_/bonanza_builder ...
+ed   38908   0.0  0.0 416177744  30368 s002  S+    2:09PM   0:00.03 /.../cmd/bonanza_builder/bonanza_builder_/bonanza_builder ...
 ed   38914   0.0  0.0 411957840  24704 s002  S+    2:09PM   0:00.03 /.../cmd/bonanza_scheduler/bonanza_scheduler_/bonanza_scheduler ...
 ed   38904   0.0  0.0 411949360  25056 s002  S+    2:09PM   0:00.03 /.../cmd/bonanza_storage_frontend/bonanza_storage_frontend_/bonanza_storage_frontend ...
 ed   38869   0.0  0.0 411890496  21040 s002  S+    2:09PM   0:00.02 /.../cmd/bonanza_storage_shard/bonanza_storage_shard_/bonanza_storage_shard ...
@@ -196,6 +197,9 @@ where it uses a separate runner process to actually launch build
 actions. In fact, it is still the same protocol for this, meaning that
 the demo deployment also runs a stock copy of bb\_runner coming from the
 bb-remote-execution repository.
+
+Two copies of bonanza\_builder are launched, so that a build may be
+[evaluated by both of them](fanout.md).
 
 # Step 5: Run the actual build
 

@@ -15,7 +15,7 @@ source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null || \
 set -eu
 
 export STATE_PATH="${HOME}/bonanza_demo"
-rm -rf "${STATE_PATH}/bonanza_builder_filepool" "${STATE_PATH}/bonanza_worker_filepool"
+rm -rf "${STATE_PATH}"/bonanza_builder_{a,b}_filepool "${STATE_PATH}/bonanza_worker_filepool"
 umount "${STATE_PATH}/bonanza_worker_mount" || true
 mkdir -p "${STATE_PATH}/bonanza_worker_mount" || true
 
@@ -53,9 +53,13 @@ done
 
 # Launch processes that should be killed first.
 set +m
-"$(rlocation build_bonanza/cmd/bonanza_builder/bonanza_builder_/bonanza_builder)" \
-    "$(rlocation build_bonanza/deployments/demo/bonanza_builder.jsonnet)" &
-builder_pid=$!
+builder_pids=()
+for replica in a b; do
+  REPLICA="${replica}" \
+  "$(rlocation build_bonanza/cmd/bonanza_builder/bonanza_builder_/bonanza_builder)" \
+      "$(rlocation build_bonanza/deployments/demo/bonanza_builder.jsonnet)" &
+  builder_pids+=($!)
+done
 "$(rlocation build_bonanza/cmd/bonanza_fetcher/bonanza_fetcher_/bonanza_fetcher)" \
     "$(rlocation build_bonanza/deployments/demo/bonanza_fetcher.jsonnet)" &
 fetcher_pid=$!
@@ -66,8 +70,8 @@ worker_pid=$!
     "$(rlocation build_bonanza/deployments/demo/bonanza_graph_analyzer.jsonnet)" &
 graph_analyzer_pid=$!
 
-# Install trap handler that first kills the builder, fetcher, worker and
+# Install trap handler that first kills the builders, fetcher, worker and
 # graph analyzer, and only kills the rest afterwards.
-trap 'trap - EXIT INT TERM; wait ${builder_pid} ${fetcher_pid} ${worker_pid} ${graph_analyzer_pid} || true; kill $(jobs -p); wait' EXIT INT TERM
+trap 'trap - EXIT INT TERM; wait ${builder_pids[@]} ${fetcher_pid} ${worker_pid} ${graph_analyzer_pid} || true; kill $(jobs -p); wait' EXIT INT TERM
 
 wait
