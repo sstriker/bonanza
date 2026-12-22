@@ -1,0 +1,29 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "buildersim",
+    srcs = [
+        "build.go",
+        "cache.go",
+        "cache_policy.go",
+        "replayer.go",
+    ],
+    importpath = "bonanza.build/pkg/model/evaluation/graphanalysis/buildersim",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkg/model/evaluation",
+        "//pkg/model/evaluation/graphanalysis",
+    ],
+)
+
+go_test(
+    name = "buildersim_test",
+    srcs = ["replayer_test.go"],
+    deps = [
+        ":buildersim",
+        "//pkg/model/evaluation",
+        "//pkg/model/evaluation/graphanalysis",
+        "//pkg/proto/model/evaluation",
+        "@com_github_stretchr_testify//require",
+    ],
+)
