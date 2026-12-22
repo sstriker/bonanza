@@ -25,6 +25,7 @@ import (
 	object_namespacemapping "bonanza.build/pkg/storage/object/namespacemapping"
 	tag_namespacemapping "bonanza.build/pkg/storage/tag/namespacemapping"
 
+	"github.com/buildbarn/bb-storage/pkg/eviction"
 	"github.com/buildbarn/bb-storage/pkg/util"
 
 	"google.golang.org/grpc/codes"
@@ -38,7 +39,9 @@ type overrideValue struct {
 }
 
 // executorSession contains everything that the executor derives from an
-// action, except for the keys that are requested.
+// action, except for the keys that are requested. If the action evaluates
+// keys on behalf of another builder, it is reused by subsequent actions
+// that do so for the same build.
 type executorSession struct {
 	executor        *executor
 	action          *model_executewithstorage.NamespacedAction
@@ -54,18 +57,30 @@ type executorSession struct {
 	keysReader           model_parser.MessageObjectReader[buffered.Reference, list_pb.ListView[model_evaluation_pb.KeysView]]
 	graphletReader       model_parser.MessageObjectReader[buffered.Reference, model_evaluation_pb.GraphletView]
 
+	// Cancels the goroutine that writes objects to storage.
+	stopSendingObjects context.CancelFunc
+	// Closed when that goroutine terminates. Any error with which it
+	// failed is stored in sendingObjectsError.
+	sendingObjectsStopped chan struct{}
+	sendingObjectsError   error
+
 	// Fields below are set by loadAction().
+	isLoaded                           bool
 	chunkingParameters                 chunking.Parameters
 	hoistedKeys                        *HoistedKeys
 	valueGranularityTagKeyReference    object.LocalReference
 	graphletGranularityTagKeyReference object.LocalReference
 	overrideValues                     []overrideValue
+
+	// The RecursiveComputer that was used by the previous action, and
+	// the state it shares with ones that replace it.
+	recursiveComputer         *RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata]
+	supersededEvaluationState *supersededEvaluationState[buffered.Reference]
 }
 
 // newExecutorSession creates an executorSession for an action, without
-// reading the action itself. Objects that are created are stored in the
-// provided object pool.
-func (e *executor) newExecutorSession(action *model_executewithstorage.NamespacedAction, objectPool *buffered.ObjectPool) (*executorSession, error) {
+// reading the action itself.
+func (e *executor) newExecutorSession(action *model_executewithstorage.NamespacedAction) (*executorSession, error) {
 	if action.Type != actionObjectType {
 		return nil, status.Error(codes.InvalidArgument, "This worker cannot execute actions of this type")
 	}
@@ -85,6 +100,17 @@ func (e *executor) newExecutorSession(action *model_executewithstorage.Namespace
 	if err != nil {
 		return nil, util.StatusWrap(err, "Failed to create keyed action encoder")
 	}
+
+	// Objects created during evaluation are buffered in memory, and
+	// written to storage in the background.
+	evictionSet, err := eviction.NewSetFromConfiguration[object.LocalReference](e.bufferedObjectsCacheReplacementPolicy)
+	if err != nil {
+		return nil, util.StatusWrap(err, "Failed to create eviction set for buffered objects")
+	}
+	objectPool := buffered.NewObjectPool(
+		e.bufferedObjectsLimit,
+		eviction.NewMetricsSet(evictionSet, "BufferedObjectPool"),
+	)
 
 	parsedObjectPoolIngester := model_parser.NewParsedObjectPoolIngester[buffered.Reference](
 		e.parsedObjectPool,
@@ -121,6 +147,71 @@ func (e *executor) newExecutorSession(action *model_executewithstorage.Namespace
 				model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_pb.GraphletView](),
 			),
 		),
+
+		supersededEvaluationState: newSupersededEvaluationState[buffered.Reference](),
+	}, nil
+}
+
+// startSendingObjects starts writing objects to storage. This continues
+// until close() is called, as a pool can only do this once. It may thus
+// outlive the action for which the session was created.
+func (s *executorSession) startSendingObjects() {
+	ctx, cancel := context.WithCancel(context.Background())
+	s.stopSendingObjects = cancel
+	s.sendingObjectsStopped = make(chan struct{})
+	go func() {
+		s.sendingObjectsError = s.objectPool.SendQueuedObjects(ctx, s.executor.dagUploaderClient, s.action.Namespace)
+		close(s.sendingObjectsStopped)
+	}()
+}
+
+// isSendingObjects returns whether objects are still being written to
+// storage. This is not the case if the connection to storage was lost
+// while no action was using the session.
+func (s *executorSession) isSendingObjects() bool {
+	select {
+	case <-s.sendingObjectsStopped:
+		return false
+	default:
+		return true
+	}
+}
+
+// waitForSendingObjectsError blocks until writing objects to storage
+// fails, or the context is cancelled.
+func (s *executorSession) waitForSendingObjectsError(ctx context.Context) error {
+	select {
+	case <-s.sendingObjectsStopped:
+		return s.sendingObjectsError
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+// close stops writing objects to storage. Objects that have not been
+// written yet are discarded.
+func (s *executorSession) close() {
+	s.stopSendingObjects()
+	<-s.sendingObjectsStopped
+}
+
+// getFanOutKey returns the key under which the session can be stored in
+// fanOutSessionCache. Other parameters of the action, such as overrides,
+// are identical for all actions that are created by the same build.
+func (s *executorSession) getFanOutKey(fanOut model_evaluation_pb.Action_FanOutView) (fanOutSessionKey, error) {
+	objectFormat, err := protorecord.Marshal(
+		(&model_tag_pb.CommonKeyDataBuilder{}).
+			SetReferenceFormat(s.referenceFormat.ToProto()).
+			SetObjectEncoders(protorecord.NewEmbedded(s.action.Encoders, func(int) *int { panic("binary encoder configurations cannot contain links") })).
+			Build(),
+	)
+	if err != nil {
+		return fanOutSessionKey{}, err
+	}
+	return fanOutSessionKey{
+		buildID:      string(fanOut.GetBuildId()),
+		instanceName: s.action.Namespace.InstanceName.String(),
+		objectFormat: string(objectFormat),
 	}, nil
 }
 
@@ -261,6 +352,7 @@ func (s *executorSession) loadAction(ctx context.Context, actionMessage model_co
 	if errIterRegisterOverrides != nil {
 		return errIterRegisterOverrides
 	}
+	s.isLoaded = true
 	return nil
 }
 

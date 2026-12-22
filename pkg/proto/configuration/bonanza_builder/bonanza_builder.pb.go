@@ -520,6 +520,7 @@ type ApplicationConfiguration_FanOutConfiguration struct {
 	xxx_hidden_MaximumConcurrentTasks uint32                 `protobuf:"varint,1,opt,name=maximum_concurrent_tasks,json=maximumConcurrentTasks"`
 	xxx_hidden_MaximumTaskSize        uint32                 `protobuf:"varint,2,opt,name=maximum_task_size,json=maximumTaskSize"`
 	xxx_hidden_HeapBudgetBytes        uint64                 `protobuf:"varint,3,opt,name=heap_budget_bytes,json=heapBudgetBytes"`
+	xxx_hidden_SessionIdleTimeout     *durationpb.Duration   `protobuf:"bytes,4,opt,name=session_idle_timeout,json=sessionIdleTimeout"`
 	unknownFields                     protoimpl.UnknownFields
 	sizeCache                         protoimpl.SizeCache
 }
@@ -570,6 +571,13 @@ func (x *ApplicationConfiguration_FanOutConfiguration) GetHeapBudgetBytes() uint
 	return 0
 }
 
+func (x *ApplicationConfiguration_FanOutConfiguration) GetSessionIdleTimeout() *durationpb.Duration {
+	if x != nil {
+		return x.xxx_hidden_SessionIdleTimeout
+	}
+	return nil
+}
+
 func (x *ApplicationConfiguration_FanOutConfiguration) SetMaximumConcurrentTasks(v uint32) {
 	x.xxx_hidden_MaximumConcurrentTasks = v
 }
@@ -582,12 +590,28 @@ func (x *ApplicationConfiguration_FanOutConfiguration) SetHeapBudgetBytes(v uint
 	x.xxx_hidden_HeapBudgetBytes = v
 }
 
+func (x *ApplicationConfiguration_FanOutConfiguration) SetSessionIdleTimeout(v *durationpb.Duration) {
+	x.xxx_hidden_SessionIdleTimeout = v
+}
+
+func (x *ApplicationConfiguration_FanOutConfiguration) HasSessionIdleTimeout() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_SessionIdleTimeout != nil
+}
+
+func (x *ApplicationConfiguration_FanOutConfiguration) ClearSessionIdleTimeout() {
+	x.xxx_hidden_SessionIdleTimeout = nil
+}
+
 type ApplicationConfiguration_FanOutConfiguration_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	MaximumConcurrentTasks uint32
 	MaximumTaskSize        uint32
 	HeapBudgetBytes        uint64
+	SessionIdleTimeout     *durationpb.Duration
 }
 
 func (b0 ApplicationConfiguration_FanOutConfiguration_builder) Build() *ApplicationConfiguration_FanOutConfiguration {
@@ -597,6 +621,7 @@ func (b0 ApplicationConfiguration_FanOutConfiguration_builder) Build() *Applicat
 	x.xxx_hidden_MaximumConcurrentTasks = b.MaximumConcurrentTasks
 	x.xxx_hidden_MaximumTaskSize = b.MaximumTaskSize
 	x.xxx_hidden_HeapBudgetBytes = b.HeapBudgetBytes
+	x.xxx_hidden_SessionIdleTimeout = b.SessionIdleTimeout
 	return m0
 }
 
@@ -604,7 +629,7 @@ var File_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_p
 
 const file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_rawDesc = "" +
 	"\n" +
-	"Kbonanza.build/pkg/proto/configuration/bonanza_builder/bonanza_builder.proto\x12%bonanza.configuration.bonanza_builder\x1a?bonanza.build/pkg/proto/configuration/model/parser/parser.proto\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1a\\github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/filesystem.proto\x1aOgithub.com/buildbarn/bb-storage/pkg/proto/configuration/eviction/eviction.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/x509/x509.proto\x1a\x1egoogle/protobuf/duration.proto\"\x95\x12\n" +
+	"Kbonanza.build/pkg/proto/configuration/bonanza_builder/bonanza_builder.proto\x12%bonanza.configuration.bonanza_builder\x1a?bonanza.build/pkg/proto/configuration/model/parser/parser.proto\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1a\\github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/filesystem.proto\x1aOgithub.com/buildbarn/bb-storage/pkg/proto/configuration/eviction/eviction.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/x509/x509.proto\x1a\x1egoogle/protobuf/duration.proto\"\xe2\x12\n" +
 	"\x18ApplicationConfiguration\x12E\n" +
 	"\x06global\x18\x01 \x01(\v2-.buildbarn.configuration.global.ConfigurationR\x06global\x12a\n" +
 	"\x13storage_grpc_client\x18\x03 \x01(\v21.buildbarn.configuration.grpc.ClientConfigurationR\x11storageGrpcClient\x12V\n" +
@@ -632,11 +657,12 @@ const file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder
 	"\afan_out\x18\x1a \x01(\v2S.bonanza.configuration.bonanza_builder.ApplicationConfiguration.FanOutConfigurationR\x06fanOut\x1a;\n" +
 	"\rWorkerIdEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a\xa7\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a\xf4\x01\n" +
 	"\x13FanOutConfiguration\x128\n" +
 	"\x18maximum_concurrent_tasks\x18\x01 \x01(\rR\x16maximumConcurrentTasks\x12*\n" +
 	"\x11maximum_task_size\x18\x02 \x01(\rR\x0fmaximumTaskSize\x12*\n" +
-	"\x11heap_budget_bytes\x18\x03 \x01(\x04R\x0fheapBudgetBytesB<Z5bonanza.build/pkg/proto/configuration/bonanza_builder\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"\x11heap_budget_bytes\x18\x03 \x01(\x04R\x0fheapBudgetBytes\x12K\n" +
+	"\x14session_idle_timeout\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\x12sessionIdleTimeoutB<Z5bonanza.build/pkg/proto/configuration/bonanza_builder\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_goTypes = []any{
@@ -667,11 +693,12 @@ var file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_p
 	10, // 10: bonanza.configuration.bonanza_builder.ApplicationConfiguration.buffered_objects_cache_replacement_policy:type_name -> buildbarn.configuration.eviction.CacheReplacementPolicy
 	11, // 11: bonanza.configuration.bonanza_builder.ApplicationConfiguration.cache_lookup_result_indirection_maximum_age:type_name -> google.protobuf.Duration
 	2,  // 12: bonanza.configuration.bonanza_builder.ApplicationConfiguration.fan_out:type_name -> bonanza.configuration.bonanza_builder.ApplicationConfiguration.FanOutConfiguration
-	13, // [13:13] is the sub-list for method output_type
-	13, // [13:13] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	11, // 13: bonanza.configuration.bonanza_builder.ApplicationConfiguration.FanOutConfiguration.session_idle_timeout:type_name -> google.protobuf.Duration
+	14, // [14:14] is the sub-list for method output_type
+	14, // [14:14] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_init() }
