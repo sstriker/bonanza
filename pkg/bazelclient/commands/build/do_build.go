@@ -709,6 +709,9 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	if err != nil {
 		logger.Fatal(formatted.Textf("Invalid repo platforms: %s", err))
 	}
+	for _, secretVariable := range getSecretVariables(repoEnvironment, repoPlatforms) {
+		logger.Warning(formatted.Textf("%s variable %#v looks like it holds credentials, while its value is stored with the build, readable by anyone with the encryption seed. Provide credentials for a host through --credential_host instead", secretVariable.flag, secretVariable.name))
+	}
 	actionEncoder, err := binaryEncoderFactory.NewDeterministicBinaryEncoder(
 		actionEncoders,
 		uint32(referenceFormat.GetMaximumObjectSizeBytes()),
