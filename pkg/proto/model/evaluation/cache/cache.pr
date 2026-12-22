@@ -41,7 +41,8 @@ message GranularityTagKeyData {
 
     // The graphlet rooted at the key is being looked up, using its
     // hoisted dependencies. The set of hoisted keys that was specified
-    // in the bonanza.model.evaluation.Action message is stored. As the
+    // in the bonanza.model.evaluation.Action message is stored,
+    // extended with the types of keys that are always hoisted. As the
     // set of hoisted keys affects how graphlets are laid out, but not
     // the values of keys, graphlets are only shared between actions
     // that use the same set, while values are shared regardless.

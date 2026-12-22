@@ -8,6 +8,7 @@ import (
 
 	"bonanza.build/pkg/encoding/protorecord"
 	model_core "bonanza.build/pkg/model/core"
+	messagetype_pb "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	"bonanza.build/pkg/storage/object"
@@ -120,6 +121,29 @@ func (hk *HoistedKeys) HasType(keyReferenceType model_evaluation_pb.KeyReference
 func (hk *HoistedKeys) Contains(keyReferenceType model_evaluation_pb.KeyReferenceType, keyReference uint64) bool {
 	_, ok := slices.BinarySearch(hk.keyReferences[keyReferenceType], keyReference)
 	return ok
+}
+
+// WithKeyTypes returns a set that contains the same references, in
+// addition to those of a list of key types. The result is identical to
+// the original set if it already contains these.
+//
+// If no set is present (i.e., hk is nil), all keys are hoisted already.
+// Nil is returned in that case.
+func (hk *HoistedKeys) WithKeyTypes(keyTypes []messagetype_pb.TypeView, referenceFormat object.ReferenceFormat) (*HoistedKeys, error) {
+	if hk == nil {
+		return nil, nil
+	}
+	keyReferences := maps.Clone(hk.keyReferences)
+	keyTypeReferences := slices.Clone(keyReferences[model_evaluation_pb.KeyReferenceType_KEY_TYPE])
+	for _, keyType := range keyTypes {
+		keyTypeReference, err := NewKeyTypeReference(keyType, referenceFormat)
+		if err != nil {
+			return nil, err
+		}
+		keyTypeReferences = append(keyTypeReferences, uint64(keyTypeReference))
+	}
+	keyReferences[model_evaluation_pb.KeyReferenceType_KEY_TYPE] = keyTypeReferences
+	return NewHoistedKeys(keyReferences), nil
 }
 
 // HoistedKeysContainsKey returns whether any of the references by which

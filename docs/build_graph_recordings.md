@@ -392,6 +392,10 @@ Builds read the keys to hoist from the file that is provided through
 in the workspace. The file can be placed under version control, so that
 all users of a project store graphlets in the same way.
 
+Keys that may yield different values if they are evaluated repeatedly,
+such as ones that run actions, are always hoisted. Builders add the types
+of these keys to the set, so the file does not need to contain them.
+
 As the set determines how graphlets are laid out, graphlets are only
 reused by builds that use the same set. This ensures that identical
 results are always stored as identical objects. Replacing the file thus

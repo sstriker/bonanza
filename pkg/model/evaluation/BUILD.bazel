@@ -67,6 +67,7 @@ go_test(
     name = "evaluation_test",
     srcs = [
         "erased_key_reference_test.go",
+        "export_test.go",
         "graphlet_layout_test.go",
         "graphlet_test.go",
         "hoisted_keys_test.go",
@@ -76,6 +77,7 @@ go_test(
         "mocks_encoding_test.go",
         "mocks_evaluation_test.go",
         "recursive_computer_cache_test.go",
+        "recursive_computer_impure_test.go",
         "recursive_computer_outcomes_test.go",
         "recursive_computer_test.go",
         "wellknown_test.go",
