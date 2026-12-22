@@ -10,6 +10,7 @@ go_library(
         "executor.go",
         "executor_session.go",
         "fan_out.go",
+        "fan_out_task.go",
         "graphlet.go",
         "graphlet_layout.go",
         "hoisted_keys.go",

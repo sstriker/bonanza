@@ -67,7 +67,7 @@ const rawGraphanalysisFileDescriptor = "" +
 	" on the shape of build graphs" +
 	"\f\x1a\x01bonanza.model.evaluation.graphanalysis.HoistedKeysFromRecordi" +
 	"ngs.Value\x02*" +
-	"\xdc\x01,048hoistedKeys\x01\r\x06\n" +
+	"\xdc\x01,048hoistedKeys\x01\r\x06\r" +
 	"\xbc\x01\x1c $(replays\x02\r\x01\n" +
 	"\f\x1e\x01bonanza.model.evaluation.graphanalysis.HoistedKeysFromRecordi" +
 	"ngs.Replay\x04\"V" +

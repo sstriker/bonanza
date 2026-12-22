@@ -48,7 +48,7 @@ func fanOutTestSum(dependencies ...uint32) func(get func(uint32) (uint32, bool))
 // fanOutTestTask is the outcome of evaluating keys as part of a task.
 type fanOutTestTask struct {
 	evaluations map[uint32]int
-	neededUnits map[object.LocalReference][]object.LocalReference
+	result      model_evaluation.TaskResultForTesting
 	err         error
 }
 
@@ -70,9 +70,12 @@ func (h *cacheTestHarness) runTask(ctx context.Context, t *testing.T, functions 
 	keyStates, err := model_evaluation.StartTaskForTesting(recursiveComputer, keys)
 	require.NoError(t, err)
 	err = model_evaluation.EvaluateAndUploadForTesting(ctx, recursiveComputer, queues, keyStates /* uploadConcurrency = */, 2)
+	result, decodedResult, errResult := model_evaluation.GetTaskResultForTesting(ctx, recursiveComputer, keyStates, err, h.storage)
+	require.NoError(t, errResult)
+	require.Equal(t, result, decodedResult)
 	return fanOutTestTask{
 		evaluations: computer.evaluations,
-		neededUnits: model_evaluation.GetNeededUnitsForTesting(recursiveComputer, keyStates),
+		result:      result,
 		err:         err,
 	}
 }
@@ -101,7 +104,7 @@ func TestTaskNeededUnits(t *testing.T) {
 		require.Equal(t, model_evaluation.ErrStalledForTesting, task.err)
 		require.Equal(t, map[object.LocalReference][]object.LocalReference{
 			cacheTestKeyReference(fanOutTestKeyUnitA): {cacheTestKeyReference(fanOutTestKeyUnitC)},
-		}, task.neededUnits)
+		}, task.result.WaitingKeys)
 		require.NotContains(t, task.evaluations, uint32(fanOutTestKeyUnitB))
 		require.NotContains(t, task.evaluations, uint32(fanOutTestKeyUnitC))
 		task = h.runTask(ctx, t, functions, fanOutTestKeyUnitD)
@@ -135,14 +138,14 @@ func TestTaskNeededUnits(t *testing.T) {
 			cacheTestKeyReference(fanOutTestKeyUnitA): {},
 			cacheTestKeyReference(fanOutTestKeyUnitB): {},
 			cacheTestKeyReference(fanOutTestKeyUnitC): {cacheTestKeyReference(fanOutTestKeyUnitD)},
-		}, task.neededUnits)
+		}, task.result.WaitingKeys)
 
 		// If only A is requested, B should not be evaluated.
 		task = h.runTask(ctx, t, functions, fanOutTestKeyUnitA)
 		require.Equal(t, model_evaluation.ErrStalledForTesting, task.err)
 		require.Equal(t, map[object.LocalReference][]object.LocalReference{
 			cacheTestKeyReference(fanOutTestKeyUnitA): {cacheTestKeyReference(fanOutTestKeyUnitB)},
-		}, task.neededUnits)
+		}, task.result.WaitingKeys)
 	})
 
 	t.Run("Failure", func(t *testing.T) {
@@ -167,9 +170,34 @@ func TestTaskNeededUnits(t *testing.T) {
 			fanOutTestKeyUnitB: fanOutTestSum(fanOutTestKeyI),
 			fanOutTestKeyP:     fanOutTestSum(fanOutTestKeyUnitB),
 		}
-		require.ErrorContains(t, h.runTask(ctx, t, functions, fanOutTestKeyUnitA, fanOutTestKeyUnitB, fanOutTestKeyP).err, "A is broken")
-		task := h.runTask(ctx, t, functions, fanOutTestKeyUnitB)
+		task := h.runTask(ctx, t, functions, fanOutTestKeyUnitA, fanOutTestKeyUnitB, fanOutTestKeyP)
+		require.Contains(t, task.result.Err, "A is broken")
+		require.Equal(t, []object.LocalReference{cacheTestKeyReference(fanOutTestKeyUnitA)}, task.result.StackTrace)
+		task = h.runTask(ctx, t, functions, fanOutTestKeyUnitB)
 		require.NoError(t, task.err)
 		require.Empty(t, task.evaluations)
+	})
+
+	t.Run("ImpureResults", func(t *testing.T) {
+		// The value of K that was used should be reported,
+		// regardless of whether it was computed by the task.
+		h := newCacheTestHarness(t)
+		functions := fanOutTestFunctions{
+			fanOutTestKeyUnitA:     fanOutTestSum(cacheTestImpureKeyBase, fanOutTestKeyUnitC),
+			fanOutTestKeyUnitB:     fanOutTestSum(cacheTestImpureKeyBase),
+			cacheTestImpureKeyBase: fanOutTestSum(fanOutTestKeyI),
+			fanOutTestKeyUnitC:     fanOutTestSum(fanOutTestKeyI),
+		}
+		task := h.runTask(ctx, t, functions, fanOutTestKeyUnitA, fanOutTestKeyUnitB)
+		require.Equal(t, model_evaluation.ErrStalledForTesting, task.err)
+		require.Equal(t, []object.LocalReference{cacheTestKeyReference(fanOutTestKeyUnitC)}, task.result.NeededKeys)
+		impureResults := task.result.ImpureResults
+		require.Len(t, impureResults, 1)
+		require.Equal(t, cacheTestKeyReference(cacheTestImpureKeyBase), impureResults[0].KeyReference)
+		require.Equal(t, h.storage.tags[impureResults[0].TagKeyHash], impureResults[0].Reference)
+
+		task = h.runTask(ctx, t, functions, fanOutTestKeyUnitA)
+		require.NotContains(t, task.evaluations, uint32(cacheTestImpureKeyBase))
+		require.Equal(t, impureResults, task.result.ImpureResults)
 	})
 }
