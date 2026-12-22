@@ -34,6 +34,10 @@ type functionDefinition struct {
 	// record how an outcome was obtained, or if they can describe
 	// failures. May only be set for functions that are not pure.
 	ComparesOutcomes bool `json:"comparesOutcomes"`
+	// Whether keys of the function are units of fan-out, meaning that
+	// a builder may let other builders evaluate them (see
+	// docs/fanout.md).
+	FanOutUnit bool `json:"fanOutUnit"`
 }
 
 func getMessageName(s string) string {
@@ -400,6 +404,19 @@ func main() {
 	fmt.Printf("\t\t// outcomes. Different values thus describe\n")
 	fmt.Printf("\t\t// different outcomes.\n")
 	fmt.Printf("\t\treturn evaluation.OutcomeDifferent, nil\n")
+	fmt.Printf("\t}\n")
+	fmt.Printf("}\n")
+
+	fmt.Printf("func (*typedComputer[TReference, TMetadata]) IsFanOutUnit(keyTypeName string) bool {\n")
+	fmt.Printf("\tswitch keyTypeName {\n")
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		if computerDefinition.Functions[functionName].FanOutUnit {
+			fmt.Printf("\tcase keyMessageName%s:\n", functionName)
+			fmt.Printf("\t\treturn true\n")
+		}
+	}
+	fmt.Printf("\tdefault:\n")
+	fmt.Printf("\t\treturn false\n")
 	fmt.Printf("\t}\n")
 	fmt.Printf("}\n")
 

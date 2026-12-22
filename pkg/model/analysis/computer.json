@@ -107,7 +107,8 @@
             "RootModule",
             "SourceTree",
             "StarlarkValueEncoders"
-         ]
+         ],
+         "fanOutUnit": true
       },
       "CompiledBzlFileGlobal": {
          "dependsOn": [
@@ -198,6 +199,7 @@
             "UserDefinedTransition",
             "VisibleTarget"
          ],
+         "fanOutUnit": true,
          "keyContainsReferences": true
       },
       "DeclaredToolchain": {
@@ -510,7 +512,8 @@
             "SourceTree",
             "StarlarkValueEncoders",
             "Target"
-         ]
+         ],
+         "fanOutUnit": true
       },
       "PackageGroupContains": {
          "dependsOn": [
@@ -732,7 +735,8 @@
             "StableInputRootPath",
             "StarlarkValueEncoders",
             "SuccessfulActionResult"
-         ]
+         ],
+         "fanOutUnit": true
       },
       "StableInputRootPath": {
          "dependsOn": [
@@ -821,6 +825,7 @@
             "TargetActionCommand",
             "TargetActionInputRoot"
          ],
+         "fanOutUnit": true,
          "keyContainsReferences": true
       },
       "TargetCompletion": {

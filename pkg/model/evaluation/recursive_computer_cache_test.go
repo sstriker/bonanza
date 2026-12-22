@@ -264,6 +264,10 @@ func (c *cacheTestComputer) CompareOutcomes(ctx context.Context, key model_core.
 	return c.compareOutcomes(func(key uint32) (uint32, bool) { return c.getValue(e, key) }, values[0], values[1])
 }
 
+func (*cacheTestComputer) IsFanOutUnit(keyTypeName string) bool {
+	return false
+}
+
 func (*cacheTestComputer) ComputeObject(keyTypeName string, value model_core.TopLevelMessage[[]byte, object.LocalReference]) (any, error) {
 	panic("values do not have objects")
 }
