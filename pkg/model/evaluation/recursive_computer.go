@@ -142,6 +142,9 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// is not pure, the reference of the LookupResult whose value is
 	// used by this evaluation, keyed by the hash of the tag key.
 	impureResults map[[sha256.Size]byte]TReference
+	// The entries that were added to impureResults since the start
+	// of the current run, in the order in which they were added.
+	impureResultsOfRun []impureResult[TReference, TMetadata]
 	// Values of such keys that storage kept instead of ones having a
 	// different outcome that were written by this evaluation, or by
 	// evaluations that were restarted because of it. If set to nil,
@@ -293,6 +296,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) beginRun(evaluationQueuePick
 	rc.evaluatableKeysCount = 0
 	rc.blockedKeys.init()
 	rc.shouldStopUploading = false
+	rc.impureResultsOfRun = nil
 	return true
 }
 
@@ -1061,7 +1065,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeHitLookupResult(ctx con
 	if err != nil {
 		return lookupResultReference, err
 	}
-	rc.recordImpureResult(tagKeyHash, lookupResultReference)
+	rc.recordImpureResult(ks, tagKeyHash, lookupResultReference)
 	return lookupResultReference, rc.tagStore.UpdateResultTag(
 		ctx,
 		tagKeyHash.Value,
@@ -2291,7 +2295,7 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 				return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
 			}
 			if ks.impure {
-				rc.recordImpureResult(tagKeyHash, lookupResultReference.Value)
+				rc.recordImpureResult(ks, tagKeyHash, lookupResultReference.Value)
 			}
 
 			if !rc.storesGraphlets(ks) {

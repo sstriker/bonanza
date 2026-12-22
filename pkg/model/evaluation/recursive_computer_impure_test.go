@@ -806,3 +806,31 @@ func TestRecursiveComputerImpureKeysRestart(t *testing.T) {
 		require.Equal(t, 1, rt.attempts)
 	})
 }
+
+func TestRecursiveComputerImpureResultsOfRun(t *testing.T) {
+	// Evaluations should report which value of K they used,
+	// regardless of whether it was computed or obtained from the
+	// cache.
+	ctx := context.Background()
+	h := newCacheTestHarness(t)
+	var recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]
+	h.startAttempt = func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+		recursiveComputer = rc
+	}
+	h.build(ctx, t, newImpureTestFunctions(1), impureTestOverrides, impureTestKeyK)
+	computed := model_evaluation.GetImpureResultsOfRunForTesting(recursiveComputer)
+	require.Len(t, computed, 1)
+	require.Equal(t, cacheTestKeyReference(impureTestKeyK), computed[0].KeyReference)
+	require.Equal(t, h.storage.tags[computed[0].TagKeyHash], computed[0].Reference)
+
+	_, evaluations := h.build(ctx, t, newImpureTestFunctions(2), impureTestOverrides, impureTestKeyRoot)
+	require.Zero(t, evaluations[impureTestKeyK])
+	require.Equal(t, computed, model_evaluation.GetImpureResultsOfRunForTesting(recursiveComputer))
+
+	// Results used during previous runs should not be reported.
+	require.True(t, model_evaluation.BeginRunForTesting[object.LocalReference, model_core.ReferenceMetadata](
+		recursiveComputer,
+		model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](1).NewQueues(),
+	))
+	require.Empty(t, model_evaluation.GetImpureResultsOfRunForTesting(recursiveComputer))
+}
