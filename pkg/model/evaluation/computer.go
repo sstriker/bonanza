@@ -34,7 +34,31 @@ var ErrMissingDependency = errors.New("missing dependency")
 type Computer[TReference any, TMetadata model_core.ReferenceMetadata] interface {
 	ComputeValue(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], e Environment[TReference, TMetadata]) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata], error)
 	ComputeObject(keyTypeName string, value model_core.TopLevelMessage[[]byte, TReference]) (any, error)
+
+	// CompareOutcomes compares the value of a key that was computed
+	// against a different one that storage kept in its place. It is
+	// called for keys of functions that are not pure, whose values
+	// may also record how the outcome was obtained (e.g., which
+	// worker executed a command). The environment only provides
+	// access to keys on which the computation of the value depended.
+	CompareOutcomes(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], own, kept model_core.TopLevelMessage[[]byte, TReference], e Environment[TReference, TMetadata]) (OutcomeComparison, error)
 }
+
+// OutcomeComparison is the result of Computer.CompareOutcomes().
+type OutcomeComparison int
+
+const (
+	// OutcomeDifferent indicates that both values describe different
+	// outcomes.
+	OutcomeDifferent OutcomeComparison = iota
+	// OutcomeSame indicates that both values describe the same
+	// outcome.
+	OutcomeSame
+	// OutcomeKeptFailure indicates that the value that was computed
+	// describes a successful outcome, while the one that was kept
+	// describes a failure that may be transient.
+	OutcomeKeptFailure
+)
 
 // ComputerForTesting is used to generate mocks that are used by
 // RecursiveComputer's unit tests.

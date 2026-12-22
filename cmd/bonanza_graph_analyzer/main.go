@@ -142,6 +142,7 @@ func main() {
 						configuration.GetUploadConcurrency(),
 						cacheLookupResultIndirectionMaximumAge.AsDuration(),
 						model_graphanalysis.ImpureKeyTypes,
+						/* maximumSupersededEvaluationRestarts = */ 0,
 						binaryEncoderFactory,
 						clock.SystemClock,
 						keyRegistry,

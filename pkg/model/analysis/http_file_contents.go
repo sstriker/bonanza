@@ -152,3 +152,13 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 		return PatchedHTTPFileContentsValue[TMetadata]{}, errors.New("unknown fetch result type")
 	}
 }
+
+// CompareHTTPFileContentsOutcomes compares the outcomes of fetching the
+// same file twice. If errors are allowed, the value does not distinguish
+// files that don't exist from ones that temporarily can't be fetched.
+func (*baseComputer[TReference, TMetadata]) CompareHTTPFileContentsOutcomes(ctx context.Context, key model_analysis_pb.HttpFileContents_KeyView, own, kept model_core.Message[model_analysis_pb.HttpFileContents_ValueView, TReference], e HTTPFileContentsEnvironment[TReference, TMetadata]) (evaluation.OutcomeComparison, error) {
+	if own.Message.GetExists().IsSet() && !kept.Message.GetExists().IsSet() {
+		return evaluation.OutcomeKeptFailure, nil
+	}
+	return evaluation.OutcomeDifferent, nil
+}
