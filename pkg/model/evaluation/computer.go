@@ -42,6 +42,14 @@ type Computer[TReference any, TMetadata model_core.ReferenceMetadata] interface 
 	// worker executed a command). The environment only provides
 	// access to keys on which the computation of the value depended.
 	CompareOutcomes(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], own, kept model_core.TopLevelMessage[[]byte, TReference], e Environment[TReference, TMetadata]) (OutcomeComparison, error)
+
+	// IsFanOutUnit returns whether keys of a given type are units of
+	// fan-out, meaning that a builder may let other builders evaluate
+	// them. This should be the case for keys that take a relevant
+	// amount of time to evaluate together with the dependencies that
+	// are not units themselves, and that don't have many of these
+	// dependencies in common with other units.
+	IsFanOutUnit(keyTypeName string) bool
 }
 
 // OutcomeComparison is the result of Computer.CompareOutcomes().
