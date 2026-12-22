@@ -203,6 +203,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			newSupersededEvaluationState[buffered.Reference](),
 			newRecursiveComputer,
 			func(ctx context.Context, recursiveComputer *RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata]) error {
+				defer recursiveComputer.exportKeysCount()
 				return evaluateAndUpload(
 					ctx,
 					recursiveComputer,
@@ -219,6 +220,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 							case <-tChan:
 							}
 
+							recursiveComputer.exportKeysCount()
 							progress, err := recursiveComputer.GetProgress(ctx)
 							if err != nil {
 								return err
