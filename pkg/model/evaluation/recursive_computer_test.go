@@ -1414,7 +1414,7 @@ func lookupResultView(result *model_evaluation_cache_pb.LookupResultBuilder) mod
 }
 
 // decodeTestKey converts a key used by the tests to a regular message.
-func decodeTestKey(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) proto.Message {
+func decodeTestKey[TReference any](key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) proto.Message {
 	messageType := util.Must(protoregistry.GlobalTypes.FindMessageByName(protoreflect.FullName(key.Message.GetType().String())))
 	message := messageType.New().Interface()
 	if err := unmarshalTestMessage(key.Message.GetValue(), message); err != nil {

@@ -164,4 +164,40 @@ message ApplicationConfiguration {
   // number of restarts is not limited. As the same value does not cause
   // a build to be restarted more than once, builds still complete.
   uint32 maximum_superseded_evaluation_restarts = 25;
+
+  // Builders may let other builders evaluate a part of the keys of a
+  // build, if they have more work than they can process. This is only
+  // done if the client provides a set of keys that should be hoisted, as
+  // storing results of evaluations is not efficient enough otherwise.
+  // Work is only given to builders that are idle.
+  //
+  // For this to work, the certificate in
+  // 'execution_client_certificate_chain' must be accepted by the
+  // 'client_certificate_verifier' of all builders that share the same
+  // platform private keys. These builders must also use the same
+  // 'cache_tag_signature_private_key'. If certificates are not accepted,
+  // builds are evaluated by a single builder.
+  message FanOutConfiguration {
+    // The maximum number of tasks that a single build may let other
+    // builders execute at the same time. Every task occupies a single
+    // builder. If zero, 32 tasks are permitted.
+    uint32 maximum_concurrent_tasks = 1;
+
+    // The maximum number of keys that a single task may contain. If
+    // zero, 64 keys are permitted. Keys on which these depend are not
+    // included in this number.
+    uint32 maximum_task_size = 2;
+
+    // The size of the heap above which this builder leaves keys to
+    // other builders, as long as there are ones that are idle. It
+    // should be set to a value well below the amount of memory that is
+    // available, as it does not affect keys that are already being
+    // evaluated. If zero, the size of the heap is not taken into
+    // account.
+    uint64 heap_budget_bytes = 3;
+  }
+
+  // Options for letting other builders evaluate a part of the keys of a
+  // build. If not set, default values are used.
+  FanOutConfiguration fan_out = 26;
 }

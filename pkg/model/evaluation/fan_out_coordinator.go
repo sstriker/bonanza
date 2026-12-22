@@ -1,0 +1,778 @@
+package evaluation
+
+import (
+	"context"
+	"log"
+	"slices"
+	"sync"
+	"time"
+
+	model_core "bonanza.build/pkg/model/core"
+	model_core_pb "bonanza.build/pkg/proto/model/core"
+	"bonanza.build/pkg/storage/object"
+	bonanza_sync "bonanza.build/pkg/sync"
+
+	"github.com/buildbarn/bb-storage/pkg/clock"
+	"github.com/buildbarn/bb-storage/pkg/program"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+const (
+	// fanOutProbeTime is the amount of time to wait for another
+	// builder to start a task. If none does, it is assumed that all
+	// of them are busy.
+	fanOutProbeTime = 5 * time.Second
+
+	// The amount of time to wait after a task was not started before
+	// trying to use more builders. It is doubled every time this
+	// happens again, up to the maximum.
+	fanOutMinimumRetryInterval = 5 * time.Second
+	fanOutMaximumRetryInterval = time.Minute
+
+	// fanOutHeapPollInterval is the interval at which the size of the
+	// heap is compared against its budget.
+	fanOutHeapPollInterval = time.Second
+
+	// fanOutMaximumLostTasks is the number of times a unit may be part
+	// of a task that did not run to completion before this builder
+	// evaluates it itself.
+	fanOutMaximumLostTasks = 2
+)
+
+var (
+	fanOutPrometheusMetrics sync.Once
+
+	fanOutTasksTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "evaluation",
+			Name:      "fan_out_tasks_total",
+			Help:      "Number of tasks that were submitted to let other builders evaluate units, partitioned by whether the task completed, failed because one of its keys failed to evaluate, was abandoned because no builder started it in time, was lost, or was refused.",
+		},
+		[]string{"outcome"},
+	)
+	fanOutTasksCompleted = fanOutTasksTotal.WithLabelValues("completed")
+	fanOutTasksFailed    = fanOutTasksTotal.WithLabelValues("failed")
+	fanOutTasksAbandoned = fanOutTasksTotal.WithLabelValues("abandoned")
+	fanOutTasksLost      = fanOutTasksTotal.WithLabelValues("lost")
+	fanOutTasksRefused   = fanOutTasksTotal.WithLabelValues("refused")
+
+	fanOutUnitsTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "evaluation",
+			Name:      "fan_out_units_total",
+			Help:      "Number of units that were part of tasks that other builders completed, partitioned by whether they were evaluated, or are waiting for other units.",
+		},
+		[]string{"outcome"},
+	)
+	fanOutUnitsEvaluated = fanOutUnitsTotal.WithLabelValues("evaluated")
+	fanOutUnitsWaiting   = fanOutUnitsTotal.WithLabelValues("waiting")
+
+	fanOutDuplicateUnitsTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "evaluation",
+			Name:      "fan_out_duplicate_units_total",
+			Help:      "Number of units that this builder started to evaluate while a task containing them was queued, and that task was subsequently started by another builder.",
+		},
+	)
+	fanOutUnitsNotFoundTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "evaluation",
+			Name:      "fan_out_units_not_found_total",
+			Help:      "Number of units that other builders evaluated, but for which no value could be obtained from the cache.",
+		},
+	)
+	fanOutOverBudgetUnitsTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "evaluation",
+			Name:      "fan_out_over_budget_units_total",
+			Help:      "Number of units that this builder evaluated even though its heap exceeded the budget, because no other builders were available.",
+		},
+	)
+)
+
+func registerFanOutMetrics() {
+	fanOutPrometheusMetrics.Do(func() {
+		prometheus.MustRegister(fanOutTasksTotal)
+		prometheus.MustRegister(fanOutUnitsTotal)
+		prometheus.MustRegister(fanOutDuplicateUnitsTotal)
+		prometheus.MustRegister(fanOutUnitsNotFoundTotal)
+		prometheus.MustRegister(fanOutOverBudgetUnitsTotal)
+	})
+}
+
+// fanOutTaskRunner lets another builder evaluate units.
+type fanOutTaskRunner[TReference object.BasicReference] interface {
+	// runTask evaluates a set of keys on another builder.
+	// reportExecuting must be called once a builder starts doing so.
+	// If no builder does so before the deadline, the context is
+	// cancelled.
+	runTask(ctx context.Context, keys []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], deadline time.Time, reportExecuting func()) (*fanOutTaskResult[TReference], error)
+}
+
+// fanOutLimits contains limits on the use of resources when other
+// builders evaluate units, and on how long to wait for them.
+type fanOutLimits struct {
+	maximumConcurrentTasks uint32
+	maximumTaskSize        uint32
+	// The size of the heap above which this builder no longer
+	// evaluates units itself. If zero, there is no limit.
+	heapBudgetBytes uint64
+
+	probeTime            time.Duration
+	minimumRetryInterval time.Duration
+	maximumRetryInterval time.Duration
+}
+
+// fanOutCoordinator contains the state that RecursiveComputer needs to
+// let other builders evaluate units. All fields are protected by the
+// lock of the RecursiveComputer.
+//
+// Units whose values are not present in the cache are stored in a
+// separate list of the evaluation queue. Goroutines of this builder take
+// units from the front of the list, while a dispatcher creates tasks from
+// ones at the back. Tasks are only created for units that can't be
+// evaluated by this builder right away. As units remain in the list until
+// another builder starts the task, evaluation is not slowed down if
+// there are none.
+type fanOutCoordinator[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	runner fanOutTaskRunner[TReference]
+	limits fanOutLimits
+	clock  clock.Clock
+
+	nextQueueSequenceNumber uint64
+	// Queues that contained units at any point.
+	queues []*RecursiveComputerEvaluationQueue[TReference, TMetadata]
+	// Units that are being evaluated by other builders.
+	delegatedKeys keyStateList[TReference, TMetadata]
+
+	// Woken up if a task may need to be created.
+	wait bonanza_sync.ConditionVariable
+	// The number of tasks that may exist. This number is increased if
+	// tasks are started quickly, and decreased if they are not.
+	slots               uint32
+	queuedTasksCount    uint32
+	executingTasksCount uint32
+	// Set if tasks were recently not started in time. While this is
+	// the case, the number of slots is not increased.
+	isBackingOff  bool
+	retryInterval time.Duration
+	// Set if no task was started since one was abandoned. In contrast
+	// to isBackingOff, this remains set while waiting for the next task
+	// to be started.
+	noBuildersAvailable bool
+	// Set if other builders refuse to evaluate units.
+	refused bool
+	// Set once the heap exceeded its budget. As memory is only
+	// released when evaluation completes, this is never undone.
+	isOverHeapBudget bool
+}
+
+type fanOutTaskState int
+
+const (
+	fanOutTaskStateQueued fanOutTaskState = iota
+	fanOutTaskStateExecuting
+	fanOutTaskStateAbandoned
+)
+
+// fanOutTask is a set of units that another builder is requested to
+// evaluate.
+type fanOutTask[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	keyStates []*KeyState[TReference, TMetadata]
+	state     fanOutTaskState
+}
+
+// unitDelegation contains the state of a unit that is offered to other
+// builders.
+type unitDelegation[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	// The task that the unit is a part of. It is cleared if this
+	// builder starts to evaluate the unit.
+	task *fanOutTask[TReference, TMetadata]
+	// The number of tasks containing the unit that did not run to
+	// completion.
+	lostTasksCount int
+	// Whether another builder reported that it evaluated the unit.
+	reportedEvaluated bool
+	// Whether another builder reported that the unit needs a unit
+	// that this builder already evaluated.
+	reportedEvaluatedNeed bool
+}
+
+// setFanOutCoordinator permits units to be evaluated by other builders.
+// It must be called before requesting any keys.
+func (rc *RecursiveComputer[TReference, TMetadata]) setFanOutCoordinator(runner fanOutTaskRunner[TReference], limits fanOutLimits) {
+	registerFanOutMetrics()
+	rc.setFanOutRole(fanOutRoleCoordinator)
+	c := &fanOutCoordinator[TReference, TMetadata]{
+		runner:        runner,
+		limits:        limits,
+		clock:         rc.clock,
+		slots:         min(1, limits.maximumConcurrentTasks),
+		retryInterval: limits.minimumRetryInterval,
+	}
+	c.delegatedKeys.init()
+	rc.fanOutCoordinator = c
+}
+
+// getDelegatedKeysCountLocked returns the number of units that are being
+// evaluated by other builders.
+func (rc *RecursiveComputer[TReference, TMetadata]) getDelegatedKeysCountLocked() uint64 {
+	if rc.fanOutCoordinator == nil {
+		return 0
+	}
+	return rc.fanOutCoordinator.delegatedKeys.count
+}
+
+// enqueueUnitForDelegationLocked makes a unit available for evaluation
+// by both this builder and others. It returns false if this builder needs
+// to evaluate the unit.
+func (rc *RecursiveComputer[TReference, TMetadata]) enqueueUnitForDelegationLocked(ks *KeyState[TReference, TMetadata]) bool {
+	c := rc.fanOutCoordinator
+	if ks.delegation != nil && ks.delegation.reportedEvaluated {
+		// Another builder evaluated the unit, but its value
+		// can't be obtained from the cache. This may, for
+		// example, happen if this builder used different values
+		// for keys of functions that are not pure. As the same
+		// would happen again, evaluate the unit here.
+		fanOutUnitsNotFoundTotal.Inc()
+		ks.evaluateUnitLocally = true
+		return false
+	}
+
+	rceq := ks.keyType.evaluationQueue
+	if !slices.Contains(c.queues, rceq) {
+		c.queues = append(c.queues, rceq)
+	}
+	rceq.unitKeys.pushLast(ks)
+	rc.evaluatableKeysCount++
+	rceq.queuedKeysWait.Broadcast()
+	rc.maybeWakeUpDispatcherLocked(rceq)
+	return true
+}
+
+// canTakeUnitLocked returns whether a goroutine that evaluates keys that
+// are part of a queue may evaluate a unit.
+func (rc *RecursiveComputer[TReference, TMetadata]) canTakeUnitLocked(rceq *RecursiveComputerEvaluationQueue[TReference, TMetadata]) bool {
+	return !rceq.unitKeys.empty() && rc.fanOutCoordinator.canEvaluateUnitsLocally()
+}
+
+// canEvaluateUnitsLocally returns whether this builder may evaluate units
+// itself. If this requires too much memory, they are left for others to
+// evaluate, unless there are no others.
+func (c *fanOutCoordinator[TReference, TMetadata]) canEvaluateUnitsLocally() bool {
+	return !c.isOverHeapBudget || c.refused || ((c.isBackingOff || c.noBuildersAvailable) && c.executingTasksCount == 0)
+}
+
+// takeUnitLocked removes the first unit from a queue, so that it can be
+// evaluated by this builder. If the unit is part of a task that has not
+// been started yet, it may be evaluated twice.
+func (rc *RecursiveComputer[TReference, TMetadata]) takeUnitLocked(rceq *RecursiveComputerEvaluationQueue[TReference, TMetadata]) *KeyState[TReference, TMetadata] {
+	ks := rceq.unitKeys.popFirst()
+	if ks.delegation != nil && ks.delegation.task != nil {
+		ks.delegation.task = nil
+		rceq.offeredUnitsCount--
+	}
+	if rc.fanOutCoordinator.isOverHeapBudget {
+		fanOutOverBudgetUnitsTotal.Inc()
+	}
+	return ks
+}
+
+// getSurplusUnitsCount returns the number of units in a queue that are
+// not part of a task, and that this builder is not able to evaluate right
+// away.
+func (c *fanOutCoordinator[TReference, TMetadata]) getSurplusUnitsCount(rceq *RecursiveComputerEvaluationQueue[TReference, TMetadata]) uint64 {
+	unitsCount := rceq.unitKeys.count - rceq.offeredUnitsCount
+	if !c.canEvaluateUnitsLocally() {
+		return unitsCount
+	}
+	keysCount := rceq.queuedKeys.count + unitsCount
+	if keysCount <= rceq.idleGoroutinesCount {
+		return 0
+	}
+	return min(unitsCount, keysCount-rceq.idleGoroutinesCount)
+}
+
+// getFreeSlotsCount returns the number of tasks that may be created.
+func (c *fanOutCoordinator[TReference, TMetadata]) getFreeSlotsCount() uint32 {
+	if tasksCount := c.queuedTasksCount + c.executingTasksCount; !c.refused && c.slots > tasksCount {
+		return c.slots - tasksCount
+	}
+	return 0
+}
+
+func (rc *RecursiveComputer[TReference, TMetadata]) maybeWakeUpDispatcherLocked(rceq *RecursiveComputerEvaluationQueue[TReference, TMetadata]) {
+	if c := rc.fanOutCoordinator; c.getFreeSlotsCount() > 0 && c.getSurplusUnitsCount(rceq) > 0 {
+		c.wait.Broadcast()
+	}
+}
+
+// wakeUpAllLocked is called if a change is made that may affect whether
+// this builder may evaluate units.
+func (c *fanOutCoordinator[TReference, TMetadata]) wakeUpAllLocked() {
+	c.wait.Broadcast()
+	for _, rceq := range c.queues {
+		rceq.queuedKeysWait.Broadcast()
+	}
+}
+
+// dispatchTasks creates tasks that let other builders evaluate units,
+// until the context is cancelled.
+func (rc *RecursiveComputer[TReference, TMetadata]) dispatchTasks(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+	if rc.fanOutCoordinator.limits.heapBudgetBytes > 0 {
+		siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			rc.monitorHeap(ctx)
+			return nil
+		})
+	}
+	for {
+		task := rc.createNextTask(ctx)
+		if task == nil {
+			return nil
+		}
+		siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			rc.runTask(ctx, task)
+			return nil
+		})
+	}
+}
+
+// sleep for a given amount of time. It returns false if the context is
+// cancelled.
+func (c *fanOutCoordinator[TReference, TMetadata]) sleep(ctx context.Context, d time.Duration) bool {
+	timer, timerChannel := c.clock.NewTimer(d)
+	select {
+	case <-timerChannel:
+		return true
+	case <-ctx.Done():
+		timer.Stop()
+		return false
+	}
+}
+
+// monitorHeap waits until the size of the heap exceeds the budget. From
+// that point on, this builder leaves units for others to evaluate.
+//
+// The size of the heap is only known at the end of garbage collection
+// cycles. Ignore sizes that may include objects of previous builds. As a
+// cycle may already be in progress, this requires two of them to complete.
+func (rc *RecursiveComputer[TReference, TMetadata]) monitorHeap(ctx context.Context) {
+	c := rc.fanOutCoordinator
+	initialCycles := getGarbageCollectionCycles()
+	for getGarbageCollectionCycles() < initialCycles+2 || getLiveHeapBytes() <= c.limits.heapBudgetBytes {
+		if !c.sleep(ctx, fanOutHeapPollInterval) {
+			return
+		}
+	}
+	rc.lock.Lock()
+	c.isOverHeapBudget = true
+	c.wakeUpAllLocked()
+	rc.lock.Unlock()
+}
+
+// createNextTask blocks until there are units that this builder is unable
+// to evaluate right away, and another task may be created. It returns nil
+// if no more tasks should be created.
+//
+// Tasks are kept small if there are few units. As units that are queued
+// last are picked, they are the ones that this builder would evaluate
+// last.
+//
+// TODO: Only a small number of units tends to be queued at the start of
+// a build. Delaying the creation of tasks may lead to better batching.
+func (rc *RecursiveComputer[TReference, TMetadata]) createNextTask(ctx context.Context) *fanOutTask[TReference, TMetadata] {
+	c := rc.fanOutCoordinator
+	rc.lock.Lock()
+	for !rc.superseded && ctx.Err() == nil {
+		if freeSlotsCount := uint64(c.getFreeSlotsCount()); freeSlotsCount > 0 {
+			for _, rceq := range c.queues {
+				surplusUnitsCount := c.getSurplusUnitsCount(rceq)
+				if surplusUnitsCount == 0 {
+					continue
+				}
+				taskSize := min(uint64(c.limits.maximumTaskSize), (surplusUnitsCount+freeSlotsCount-1)/freeSlotsCount)
+				task := &fanOutTask[TReference, TMetadata]{
+					keyStates: make([]*KeyState[TReference, TMetadata], 0, taskSize),
+				}
+				for ks := rceq.unitKeys.head.previousKey; ks != &rceq.unitKeys.head && uint64(len(task.keyStates)) < taskSize; ks = ks.previousKey {
+					if ks.delegation == nil {
+						ks.delegation = &unitDelegation[TReference, TMetadata]{}
+					}
+					if ks.delegation.task == nil {
+						ks.delegation.task = task
+						task.keyStates = append(task.keyStates, ks)
+					}
+				}
+				rceq.offeredUnitsCount += uint64(len(task.keyStates))
+				c.queuedTasksCount++
+				rc.lock.Unlock()
+				return task
+			}
+		}
+		if err := c.wait.Wait(ctx, &rc.lock); err != nil {
+			return nil
+		}
+	}
+	rc.lock.Unlock()
+	return nil
+}
+
+// runTask lets another builder evaluate the units that are part of a
+// task.
+func (rc *RecursiveComputer[TReference, TMetadata]) runTask(ctx context.Context, task *fanOutTask[TReference, TMetadata]) {
+	c := rc.fanOutCoordinator
+	taskCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	// Stop waiting for the task if it isn't started in time. It may
+	// still be started afterwards, because builders may pick up the
+	// task before the scheduler removes it from its queue. Providing
+	// a deadline prevents that builder from evaluating the units.
+	//
+	// TODO: This includes the time it takes to write the action to
+	// storage. If many results still need to be written, tasks may be
+	// abandoned even though other builders are idle. As the deadline is
+	// part of the action, it can't be based on when writing completes.
+	deadline := c.clock.Now().Add(c.limits.probeTime)
+	var probeGroup sync.WaitGroup
+	probeCtx, cancelProbe := context.WithCancel(ctx)
+	probeGroup.Go(func() {
+		if c.sleep(probeCtx, c.limits.probeTime) && rc.setTaskAbandoned(task) {
+			cancel()
+		}
+	})
+
+	keys := make([]model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], 0, len(task.keyStates))
+	var result *fanOutTaskResult[TReference]
+	var err error
+	for _, ks := range task.keyStates {
+		key, errKey := rc.GetKeyStateKeyMessage(taskCtx, ks)
+		if errKey != nil {
+			err = errKey
+			break
+		}
+		keys = append(keys, key)
+	}
+	if err == nil {
+		result, err = c.runner.runTask(taskCtx, keys, deadline, func() { rc.setTaskExecuting(task) })
+		if err == nil {
+			// The builder may have completed the task before
+			// it was reported that it started.
+			rc.setTaskExecuting(task)
+		}
+	}
+	cancelProbe()
+	probeGroup.Wait()
+	if ctx.Err() != nil {
+		return
+	}
+
+	if err != nil {
+		if isRefusal(err) {
+			rc.refuseTasks(err)
+			rc.setTaskAbandoned(task)
+		} else if rc.setTaskAbandoned(task) {
+			log.Printf("Failed to let another builder evaluate units: %s", err)
+		}
+	}
+	if rc.completeTask(task, result, err) {
+		// The task was not started in time. Only attempt to use
+		// more builders after some time has passed.
+		rc.lock.Lock()
+		if c.isBackingOff {
+			rc.lock.Unlock()
+			return
+		}
+		c.isBackingOff = true
+		retryInterval := c.retryInterval
+		c.retryInterval = min(2*retryInterval, c.limits.maximumRetryInterval)
+		c.wakeUpAllLocked()
+		rc.lock.Unlock()
+
+		if c.sleep(ctx, retryInterval) {
+			rc.lock.Lock()
+			c.isBackingOff = false
+			c.slots = min(max(c.slots, c.executingTasksCount+1), c.limits.maximumConcurrentTasks)
+			c.wakeUpAllLocked()
+			rc.lock.Unlock()
+		}
+	}
+}
+
+// isRefusal returns whether an error indicates that other builders don't
+// permit this builder to submit tasks.
+func isRefusal(err error) bool {
+	code := status.Code(err)
+	return code == codes.PermissionDenied || code == codes.Unauthenticated
+}
+
+// refuseTasks is called if other builders don't permit this builder to
+// submit tasks. As it is unlikely that this resolves itself, continue
+// without letting other builders evaluate units.
+func (rc *RecursiveComputer[TReference, TMetadata]) refuseTasks(err error) {
+	c := rc.fanOutCoordinator
+	rc.lock.Lock()
+	defer rc.lock.Unlock()
+	if !c.refused {
+		log.Printf("Other builders refuse to evaluate units, continuing without: %s", err)
+		c.refused = true
+		c.wakeUpAllLocked()
+	}
+}
+
+// setTaskExecuting is called when another builder starts to evaluate the
+// units of a task. From this point on, this builder no longer evaluates
+// them.
+func (rc *RecursiveComputer[TReference, TMetadata]) setTaskExecuting(task *fanOutTask[TReference, TMetadata]) {
+	rc.lock.Lock()
+	defer rc.lock.Unlock()
+	if task.state != fanOutTaskStateQueued {
+		return
+	}
+	task.state = fanOutTaskStateExecuting
+
+	c := rc.fanOutCoordinator
+	c.queuedTasksCount--
+	c.executingTasksCount++
+	c.noBuildersAvailable = false
+	if !c.isBackingOff {
+		// There may be more builders that are idle.
+		c.retryInterval = c.limits.minimumRetryInterval
+		c.slots = min(c.slots+1, c.limits.maximumConcurrentTasks)
+	}
+	for _, ks := range task.keyStates {
+		if ks.delegation.task == task {
+			ks.keyType.evaluationQueue.unitKeys.remove(ks)
+			ks.keyType.evaluationQueue.offeredUnitsCount--
+			rc.evaluatableKeysCount--
+			c.delegatedKeys.pushLast(ks)
+		} else {
+			fanOutDuplicateUnitsTotal.Inc()
+		}
+	}
+	c.wakeUpAllLocked()
+}
+
+// setTaskAbandoned is called if a task was not started by another
+// builder. It returns false if the task was started after all, or was
+// already abandoned.
+func (rc *RecursiveComputer[TReference, TMetadata]) setTaskAbandoned(task *fanOutTask[TReference, TMetadata]) bool {
+	rc.lock.Lock()
+	defer rc.lock.Unlock()
+	if task.state != fanOutTaskStateQueued {
+		return false
+	}
+	task.state = fanOutTaskStateAbandoned
+
+	c := rc.fanOutCoordinator
+	c.queuedTasksCount--
+	c.slots = c.executingTasksCount
+	c.noBuildersAvailable = true
+	for _, ks := range task.keyStates {
+		if ks.delegation.task == task {
+			ks.delegation.task = nil
+			ks.keyType.evaluationQueue.offeredUnitsCount--
+		}
+	}
+	return true
+}
+
+// completeTask processes the result of a task. It returns true if the
+// task was abandoned.
+func (rc *RecursiveComputer[TReference, TMetadata]) completeTask(task *fanOutTask[TReference, TMetadata], result *fanOutTaskResult[TReference], err error) bool {
+	// Compute these without holding the lock.
+	var neededKeyReferences []object.LocalReference
+	if err == nil {
+		neededKeyReferences = make([]object.LocalReference, 0, len(result.neededKeys))
+		for _, key := range result.neededKeys {
+			keyReference, errReference := model_core.ComputeTopLevelMessageReference(key, rc.referenceFormat)
+			if errReference != nil {
+				err = errReference
+				break
+			}
+			neededKeyReferences = append(neededKeyReferences, keyReference)
+		}
+	}
+
+	c := rc.fanOutCoordinator
+	rc.lock.Lock()
+	defer rc.lock.Unlock()
+	if task.state == fanOutTaskStateAbandoned {
+		if c.refused {
+			fanOutTasksRefused.Inc()
+			return false
+		}
+		fanOutTasksAbandoned.Inc()
+		return true
+	}
+	c.executingTasksCount--
+	c.wakeUpAllLocked()
+	if rc.superseded {
+		return false
+	}
+
+	// Obtain the units that this builder did not start to evaluate
+	// before the task was started.
+	var keyStates []*KeyState[TReference, TMetadata]
+	for _, ks := range task.keyStates {
+		if ks.delegation.task == task {
+			ks.delegation.task = nil
+			c.delegatedKeys.remove(ks)
+			keyStates = append(keyStates, ks)
+		}
+	}
+	if err != nil {
+		if isRefusal(err) {
+			// Builders only validate the certificate after
+			// the scheduler assigned the task to them.
+			fanOutTasksRefused.Inc()
+		} else {
+			fanOutTasksLost.Inc()
+			log.Printf("Failed to let another builder evaluate units: %s", err)
+		}
+		rc.retryLostUnitsLocked(keyStates)
+	} else if result.failure != nil {
+		fanOutTasksFailed.Inc()
+		rc.processTaskFailureLocked(keyStates, result.failure)
+	} else {
+		fanOutTasksCompleted.Inc()
+		rc.processTaskSuccessLocked(keyStates, result, neededKeyReferences)
+	}
+	rc.resolveLackOfProgressLocked()
+	return false
+}
+
+// retryLostUnitsLocked is called for units that are part of a task that
+// did not run to completion. Other units of the task may have been the
+// cause of this.
+func (rc *RecursiveComputer[TReference, TMetadata]) retryLostUnitsLocked(keyStates []*KeyState[TReference, TMetadata]) {
+	for _, ks := range keyStates {
+		ks.delegation.lostTasksCount++
+		if ks.delegation.lostTasksCount >= fanOutMaximumLostTasks {
+			ks.evaluateUnitLocally = true
+		}
+		// The unit may have been evaluated before the task was
+		// lost.
+		ks.valueState = initialValueState[TReference, TMetadata]{}
+		rc.enqueueForEvaluation(ks)
+	}
+}
+
+// processTaskFailureLocked is called if one of the units of a task failed
+// to evaluate. The other ones may have been evaluated.
+//
+// Let this builder evaluate the unit that failed, instead of assuming that
+// it would also fail. The build only fails if this builder is unable to
+// evaluate it as well. Failures may be caused by values of keys of functions
+// that are not pure that this build does not use. This also ensures that
+// the error and the outcomes of the build are the same as when using a
+// single builder. This is inexpensive, as only the keys that failed are not
+// cached.
+func (rc *RecursiveComputer[TReference, TMetadata]) processTaskFailureLocked(keyStates []*KeyState[TReference, TMetadata], failure *fanOutFailure[TReference]) {
+	log.Printf("Another builder failed to evaluate units: %s", failure.err)
+	if len(failure.stackTraceKeys) > 0 {
+		if keyReference, err := model_core.ComputeTopLevelMessageReference(failure.stackTraceKeys[0], rc.referenceFormat); err == nil {
+			if i := slices.IndexFunc(keyStates, func(ks *KeyState[TReference, TMetadata]) bool {
+				return ks.keyReference == keyReference
+			}); i >= 0 {
+				ksFailed := keyStates[i]
+				keyStates = slices.Delete(keyStates, i, i+1)
+				ksFailed.evaluateUnitLocally = true
+				ksFailed.valueState = initialValueState[TReference, TMetadata]{}
+				rc.enqueueForEvaluation(ksFailed)
+			}
+		}
+	}
+	rc.retryLostUnitsLocked(keyStates)
+}
+
+// processTaskSuccessLocked is called if a task ran to completion. Its
+// units have either been evaluated, or are waiting for others.
+func (rc *RecursiveComputer[TReference, TMetadata]) processTaskSuccessLocked(keyStates []*KeyState[TReference, TMetadata], result *fanOutTaskResult[TReference], neededKeyReferences []object.LocalReference) {
+	waitingKeys := make(map[object.LocalReference]fanOutWaitingKey, len(result.waitingKeys))
+	for _, waitingKey := range result.waitingKeys {
+		waitingKeys[waitingKey.keyReference] = waitingKey
+	}
+
+	for _, ks := range keyStates {
+		waitingKey, ok := waitingKeys[ks.keyReference]
+		if !ok {
+			// The unit has been evaluated. Obtain its value
+			// from the cache.
+			//
+			// TODO: Let tasks return references of the values,
+			// so that they don't need to be looked up.
+			fanOutUnitsEvaluated.Inc()
+			ks.delegation.reportedEvaluated = true
+			ks.valueState = initialValueState[TReference, TMetadata]{}
+			rc.enqueueForEvaluation(ks)
+			continue
+		}
+
+		fanOutUnitsWaiting.Inc()
+		ks.valueState = &delegatedValueState[TReference, TMetadata]{}
+		needsEvaluatedUnit := false
+		neededKeyStates := make([]*KeyState[TReference, TMetadata], 0, len(waitingKey.neededKeysIndices))
+		for _, index := range waitingKey.neededKeysIndices {
+			neededKey := result.neededKeys[index]
+			ksNeeded := rc.getOrCreateKeyStateLocked(neededKeyReferences[index], neededKey, &staticMessageFetcher[TReference, TMetadata]{
+				message: neededKey,
+			})
+			if ksNeeded.valueState.isEvaluated() {
+				// The unit that is needed was evaluated
+				// while the task was running. Another
+				// builder is likely able to obtain its
+				// value by now. However, it may also
+				// have failed, or not have been uploaded
+				// yet. Only try this once.
+				if ksNeeded.valueState.getError() != nil || ks.delegation.reportedEvaluatedNeed {
+					ks.evaluateUnitLocally = true
+				}
+				needsEvaluatedUnit = true
+			} else {
+				neededKeyStates = append(neededKeyStates, ksNeeded)
+			}
+		}
+		if needsEvaluatedUnit {
+			ks.delegation.reportedEvaluatedNeed = true
+		} else if len(neededKeyStates) == 0 {
+			// The unit is part of a cycle that involves
+			// other units in the same task.
+			ks.evaluateUnitLocally = true
+		}
+		if ks.evaluateUnitLocally || len(neededKeyStates) == 0 {
+			rc.enqueueForEvaluation(ks)
+			continue
+		}
+		for _, ksNeeded := range neededKeyStates {
+			ksNeeded.blocking = append(ksNeeded.blocking, ks)
+		}
+		ks.blockedCount = uint32(len(neededKeyStates))
+		rc.blockedKeys.pushLast(ks)
+	}
+}
+
+// delegatedValueState is the value state of a unit that another builder
+// attempted to evaluate, but that is waiting for other units.
+type delegatedValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	computingValueState[TReference, TMetadata]
+}
+
+func (delegatedValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
+	return (&computingValueState[TReference, TMetadata]{}).evaluate(ctx, rc, ks)
+}
+
+// disableCacheLookup causes the unit to be evaluated by this builder if
+// it is part of a cycle. As the units that the other builder needs may be
+// indirect dependencies, not all keys on the cycle are known.
+func (delegatedValueState[TReference, TMetadata]) disableCacheLookup() valueState[TReference, TMetadata] {
+	return &computingValueState[TReference, TMetadata]{}
+}

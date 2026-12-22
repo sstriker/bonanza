@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"os"
@@ -44,6 +45,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+// fanOutTaskPriority is the priority of actions that let other builders
+// evaluate keys on behalf of a build. As lower values are executed first,
+// this causes builders to prefer builds over these actions.
+const fanOutTaskPriority = 1000
 
 func main() {
 	program.RunMain(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
@@ -145,6 +151,35 @@ func main() {
 		// can be displayed when leaks of metadata are detected.
 		keyRegistry := util.Must(reflection.NewRegistry(model_analysis_pb.AnalysisFileDescriptor))
 
+		executionClient := remoteexecution_pb.NewExecutionClient(executionGRPCClient)
+		newExecuteWithStorageClient := func(priority int32) remoteexecution.Client[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]] {
+			return model_executewithstorage.NewClient(
+				remoteexecution.NewProtoClient[*model_executewithstorage_pb.ActionBuilder, model_executewithstorage_pb.EventView, model_executewithstorage_pb.ResultView](
+					remoteexecution.NewRemoteClient(
+						executionClient,
+						executionClientPrivateKey,
+						executionClientCertificateChain,
+						priority,
+					),
+					(model_executewithstorage_pb.ActionView{}).Type(),
+				),
+			)
+		}
+
+		// Let other builders evaluate a part of the keys of
+		// builds. These builders use the same platform key.
+		var fanOutOptions *model_evaluation.FanOutOptions
+		if len(platformPrivateKeys) > 0 {
+			fanOutConfiguration := configuration.GetFanOut()
+			fanOutOptions = &model_evaluation.FanOutOptions{
+				Client:                 newExecuteWithStorageClient(fanOutTaskPriority),
+				PlatformPublicKey:      platformPrivateKeys[0].PublicKey(),
+				MaximumConcurrentTasks: cmp.Or(fanOutConfiguration.GetMaximumConcurrentTasks(), 32),
+				MaximumTaskSize:        cmp.Or(fanOutConfiguration.GetMaximumTaskSize(), 64),
+				HeapBudgetBytes:        fanOutConfiguration.GetHeapBudgetBytes(),
+			}
+		}
+
 		bzlFileBuiltins, buildFileBuiltins := model_starlark.GetBuiltins[buffered.Reference, *model_core.LeakCheckingReferenceMetadata[buffered.ReferenceMetadata]]()
 		client, err := remoteworker.NewClient(
 			remoteWorkerClient,
@@ -154,17 +189,7 @@ func main() {
 						objectDownloader,
 						model_analysis.NewBaseComputerFactory[buffered.Reference, *model_core.LeakCheckingReferenceMetadata[buffered.ReferenceMetadata]](
 							filePool,
-							model_executewithstorage.NewClient(
-								remoteexecution.NewProtoClient[*model_executewithstorage_pb.ActionBuilder, model_executewithstorage_pb.EventView, model_executewithstorage_pb.ResultView](
-									remoteexecution.NewRemoteClient(
-										remoteexecution_pb.NewExecutionClient(executionGRPCClient),
-										executionClientPrivateKey,
-										executionClientCertificateChain,
-										/* priority = */ 0,
-									),
-									(model_executewithstorage_pb.ActionView{}).Type(),
-								),
-							),
+							newExecuteWithStorageClient( /* priority = */ 0),
 							bzlFileBuiltins,
 							buildFileBuiltins,
 							semaphore.NewWeighted(configuration.GetObjectStoreConcurrency()),
@@ -190,6 +215,7 @@ func main() {
 						binaryEncoderFactory,
 						clock.SystemClock,
 						keyRegistry,
+						fanOutOptions,
 					),
 				),
 			),
