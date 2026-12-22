@@ -39,6 +39,7 @@ var (
 	keysCountUploading   = keysCount.WithLabelValues("uploading")
 	keysCountCompleted   = keysCount.WithLabelValues("completed")
 	keysCountWaiting     = keysCount.WithLabelValues("waiting")
+	keysCountDelegated   = keysCount.WithLabelValues("delegated")
 	keysCountOverridden  = keysCount.WithLabelValues("overridden")
 
 	liveHeapBytes = prometheus.NewGaugeFunc(
@@ -65,7 +66,17 @@ func registerStatisticsMetrics() {
 // collection cycle. In contrast to runtime.ReadMemStats(), this does not
 // stop the world.
 func getLiveHeapBytes() uint64 {
-	samples := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	return readRuntimeMetric("/gc/heap/live:bytes")
+}
+
+// getGarbageCollectionCycles returns the number of garbage collection
+// cycles that have been completed.
+func getGarbageCollectionCycles() uint64 {
+	return readRuntimeMetric("/gc/cycles/total:gc-cycles")
+}
+
+func readRuntimeMetric(name string) uint64 {
+	samples := []metrics.Sample{{Name: name}}
 	metrics.Read(samples)
 	if samples[0].Value.Kind() != metrics.KindUint64 {
 		return 0
@@ -115,5 +126,6 @@ func (rc *RecursiveComputer[TReference, TMetadata]) exportKeysCount() {
 	keysCountUploading.Set(float64(rc.uploadingKeys.count))
 	keysCountCompleted.Set(float64(rc.completedKeys.count))
 	keysCountWaiting.Set(float64(rc.waitingKeys.count))
+	keysCountDelegated.Set(float64(rc.getDelegatedKeysCountLocked()))
 	keysCountOverridden.Set(float64(rc.overriddenKeysCount))
 }

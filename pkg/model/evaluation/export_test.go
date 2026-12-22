@@ -3,6 +3,8 @@ package evaluation
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
+	"time"
 
 	model_core "bonanza.build/pkg/model/core"
 	model_parser "bonanza.build/pkg/model/parser"
@@ -217,3 +219,101 @@ func GetTaskResultForTesting[TReference object.BasicReference, TMetadata model_c
 
 // ErrStalledForTesting exposes errStalled to tests.
 var ErrStalledForTesting = errStalled
+
+// FanOutTaskResultForTesting is the result of a task that is returned by
+// FanOutTaskRunnerForTesting.
+type FanOutTaskResultForTesting = fanOutTaskResult[object.LocalReference]
+
+// NewFailedTaskResultForTesting returns the result of a task that failed
+// for a reason that isn't related to any of its keys.
+func NewFailedTaskResultForTesting(err error) *FanOutTaskResultForTesting {
+	return &FanOutTaskResultForTesting{failure: &fanOutFailure[object.LocalReference]{err: err}}
+}
+
+// FanOutTaskRunnerForTesting is a function that evaluates units on behalf
+// of a build.
+type FanOutTaskRunnerForTesting func(ctx context.Context, keys []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], deadline time.Time, reportExecuting func()) (*FanOutTaskResultForTesting, error)
+
+func (f FanOutTaskRunnerForTesting) runTask(ctx context.Context, keys []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], deadline time.Time, reportExecuting func()) (*FanOutTaskResultForTesting, error) {
+	return f(ctx, keys, deadline, reportExecuting)
+}
+
+// SetFanOutCoordinatorForTesting exposes
+// RecursiveComputer.setFanOutCoordinator() to tests.
+func SetFanOutCoordinatorForTesting[TMetadata model_core.ReferenceMetadata](rc *RecursiveComputer[object.LocalReference, TMetadata], runner FanOutTaskRunnerForTesting, maximumConcurrentTasks, maximumTaskSize uint32, heapBudgetBytes uint64, isOverHeapBudget bool) {
+	rc.setFanOutCoordinator(runner, fanOutLimits{
+		maximumConcurrentTasks: maximumConcurrentTasks,
+		maximumTaskSize:        maximumTaskSize,
+		heapBudgetBytes:        heapBudgetBytes,
+		probeTime:              fanOutProbeTime,
+		minimumRetryInterval:   time.Millisecond,
+		maximumRetryInterval:   10 * time.Millisecond,
+	})
+	rc.fanOutCoordinator.isOverHeapBudget = isOverHeapBudget
+}
+
+// IsOverHeapBudgetForTesting returns whether units are left for other
+// builders to evaluate, because the heap has become too large.
+func IsOverHeapBudgetForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](rc *RecursiveComputer[TReference, TMetadata]) bool {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	return rc.fanOutCoordinator.isOverHeapBudget
+}
+
+// EvaluateTaskForTesting evaluates keys in the same way as a builder does
+// if it executes a task.
+func EvaluateTaskForTesting[TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	rc *RecursiveComputer[object.LocalReference, TMetadata],
+	queues RecursiveComputerEvaluationQueues[object.LocalReference, TMetadata],
+	keys []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference],
+	objectReader model_parser.ObjectReader[object.LocalReference, model_core.Message[[]byte, object.LocalReference]],
+) (*FanOutTaskResultForTesting, error) {
+	keyStates, err := StartTaskForTesting(rc, keys)
+	if err != nil {
+		return nil, err
+	}
+	_, result, err := getTransferredTaskResult(
+		ctx,
+		rc,
+		keyStates,
+		EvaluateAndUploadForTesting(ctx, rc, queues, keyStates /* uploadConcurrency = */, 2),
+		objectReader,
+	)
+	return result, err
+}
+
+// IsEvaluatedForTesting returns whether a key has been evaluated.
+func IsEvaluatedForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](rc *RecursiveComputer[TReference, TMetadata], keyReference object.LocalReference) bool {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	ks, ok := rc.keys[keyReference]
+	return ok && ks.valueState.isEvaluated()
+}
+
+// GetStackTraceForTesting returns the references of the keys leading up to
+// a failure.
+func GetStackTraceForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](err error) []object.LocalReference {
+	var keyReferences []object.LocalReference
+	for {
+		var nestedErr NestedError[TReference, TMetadata]
+		if !errors.As(err, &nestedErr) {
+			return keyReferences
+		}
+		keyReferences = append(keyReferences, nestedErr.KeyState.keyReference)
+		err = nestedErr.Err
+	}
+}
+
+var (
+	// FanOutProbeTimeForTesting exposes fanOutProbeTime to tests.
+	FanOutProbeTimeForTesting = fanOutProbeTime
+	// FanOutHeapPollIntervalForTesting exposes fanOutHeapPollInterval
+	// to tests.
+	FanOutHeapPollIntervalForTesting = fanOutHeapPollInterval
+	// ShouldFanOutForTesting exposes shouldFanOut() to tests.
+	ShouldFanOutForTesting = shouldFanOut
+	// CheckFanOutDeadlineForTesting exposes checkFanOutDeadline() to
+	// tests.
+	CheckFanOutDeadlineForTesting = checkFanOutDeadline
+)

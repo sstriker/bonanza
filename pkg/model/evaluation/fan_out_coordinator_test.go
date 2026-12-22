@@ -1,0 +1,767 @@
+package evaluation_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"runtime"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"bonanza.build/pkg/encoding/protorecord"
+	"bonanza.build/pkg/encoding/protorecord/wellknown"
+	model_core "bonanza.build/pkg/model/core"
+	model_evaluation "bonanza.build/pkg/model/evaluation"
+	model_core_pb "bonanza.build/pkg/proto/model/core"
+	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
+	"bonanza.build/pkg/storage/object"
+
+	"github.com/buildbarn/bb-storage/pkg/clock"
+	"github.com/buildbarn/bb-storage/pkg/program"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/require"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// fanOutTestRunner runs tasks of a build in place of another builder.
+type fanOutTestRunner func(ctx context.Context, task *fanOutTestRunnerTask) (*model_evaluation.FanOutTaskResultForTesting, error)
+
+type fanOutTestRunnerTask struct {
+	harness         *fanOutTestHarness
+	keys            []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]
+	reportExecuting func()
+}
+
+func (task *fanOutTestRunnerTask) contains(key uint32) bool {
+	return slices.ContainsFunc(task.keys, func(k model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
+		return fanOutTestKeyNumber(k) == key
+	})
+}
+
+// evaluate the keys of the task in a separate RecursiveComputer that uses
+// the same storage.
+func (task *fanOutTestRunnerTask) evaluate(ctx context.Context) (*model_evaluation.FanOutTaskResultForTesting, error) {
+	h := task.harness
+	computer := &cacheTestComputer{
+		functions:   h.taskFunctions,
+		getFailure:  h.getFailure,
+		evaluations: map[uint32]int{},
+	}
+	queues := model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](2).NewQueues()
+	recursiveComputer, err := h.newRecursiveComputer(computer, queues, h.taskOverrides)
+	if err != nil {
+		return nil, err
+	}
+	result, err := model_evaluation.EvaluateTaskForTesting(ctx, recursiveComputer, queues, task.keys, h.storage)
+	h.lock.Lock()
+	for key, count := range computer.evaluations {
+		h.taskEvaluations[key] += count
+	}
+	h.lock.Unlock()
+	return result, err
+}
+
+func fanOutTestKeyNumber(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) uint32 {
+	view, err := protorecord.Parse[wellknown.Int32ValueView](key.Message.GetValue(), protorecord.UnknownLinkTableSize)
+	if err != nil {
+		panic(err)
+	}
+	return uint32(view.GetValue())
+}
+
+// runImmediately is a runner that behaves like an idle builder.
+func runImmediately(ctx context.Context, task *fanOutTestRunnerTask) (*model_evaluation.FanOutTaskResultForTesting, error) {
+	task.reportExecuting()
+	return task.evaluate(ctx)
+}
+
+// fanOutTestHarness can be used to perform builds in which other builders
+// evaluate units.
+type fanOutTestHarness struct {
+	*cacheTestHarness
+	recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]
+	runner            fanOutTestRunner
+	taskFunctions     fanOutTestFunctions
+	taskOverrides     map[uint32]uint32
+
+	// If set, units are not evaluated by the build, for as long as
+	// other builders are available.
+	leaveUnitsToOthers     bool
+	heapBudgetBytes        uint64
+	maximumTaskSize        uint32
+	maximumConcurrentTasks uint32
+
+	// Closed when builds need to stop waiting for tasks to be started.
+	probeTimer chan time.Time
+
+	lock sync.Mutex
+	// The keys of all tasks that were created.
+	tasks [][]uint32
+	// The number of times keys were evaluated by tasks.
+	taskEvaluations map[uint32]int
+}
+
+func newFanOutTestHarness(t *testing.T, localConcurrency uint32, runner fanOutTestRunner) *fanOutTestHarness {
+	h := &fanOutTestHarness{
+		cacheTestHarness:       newCacheTestHarness(t),
+		runner:                 runner,
+		taskOverrides:          fanOutTestOverrides,
+		maximumTaskSize:        64,
+		maximumConcurrentTasks: 32,
+		probeTimer:             make(chan time.Time),
+		taskEvaluations:        map[uint32]int{},
+	}
+	h.newQueues = model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](localConcurrency).NewQueues
+	h.clock.newTimer = func(d time.Duration) (clock.Timer, <-chan time.Time) {
+		if d == model_evaluation.FanOutProbeTimeForTesting {
+			return time.NewTimer(time.Hour), h.probeTimer
+		}
+		if d == model_evaluation.FanOutHeapPollIntervalForTesting {
+			d = time.Millisecond
+		}
+		return clock.SystemClock.NewTimer(d)
+	}
+	h.configure = func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+		h.recursiveComputer = recursiveComputer
+		model_evaluation.SetFanOutCoordinatorForTesting(
+			recursiveComputer,
+			func(ctx context.Context, keys []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], deadline time.Time, reportExecuting func()) (*model_evaluation.FanOutTaskResultForTesting, error) {
+				var keyNumbers []uint32
+				for _, key := range keys {
+					keyNumbers = append(keyNumbers, fanOutTestKeyNumber(key))
+				}
+				h.lock.Lock()
+				h.tasks = append(h.tasks, keyNumbers)
+				h.lock.Unlock()
+				return h.runner(ctx, &fanOutTestRunnerTask{
+					harness:         h,
+					keys:            keys,
+					reportExecuting: reportExecuting,
+				})
+			},
+			h.maximumConcurrentTasks,
+			h.maximumTaskSize,
+			h.heapBudgetBytes,
+			h.leaveUnitsToOthers,
+		)
+	}
+	h.startAttempt = func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+	}
+	return h
+}
+
+func (h *fanOutTestHarness) buildUnits(ctx context.Context, functions fanOutTestFunctions, root uint32) (uint32, map[uint32]int, error) {
+	h.taskFunctions = functions
+	return h.tryBuild(ctx, functions, h.taskOverrides, root)
+}
+
+// getTasksCount returns the number of tasks that contained a given key.
+func (h *fanOutTestHarness) getTasksCount(key uint32) int {
+	h.lock.Lock()
+	defer h.lock.Unlock()
+	count := 0
+	for _, task := range h.tasks {
+		if slices.Contains(task, key) {
+			count++
+		}
+	}
+	return count
+}
+
+// getTotalTasksCount returns the number of tasks that were created.
+func (h *fanOutTestHarness) getTotalTasksCount() int {
+	h.lock.Lock()
+	defer h.lock.Unlock()
+	return len(h.tasks)
+}
+
+func getFanOutStackTrace(err error) []object.LocalReference {
+	return model_evaluation.GetStackTraceForTesting[object.LocalReference, model_core.ReferenceMetadata](err)
+}
+
+func getFanOutUnitsNotFoundCount(t *testing.T) float64 {
+	metricFamilies, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	for _, metricFamily := range metricFamilies {
+		if metricFamily.GetName() == "bonanza_evaluation_fan_out_units_not_found_total" {
+			return metricFamily.GetMetric()[0].GetCounter().GetValue()
+		}
+	}
+	return 0
+}
+
+// fanOutTestQueues performs cache lookups separately from other work, in
+// the same way as bonanza_builder. Both are done using a single goroutine.
+type fanOutTestQueues struct {
+	model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata]
+	cacheLookups model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata]
+}
+
+func newFanOutTestQueues() model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata] {
+	factory := model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](1)
+	return &fanOutTestQueues{
+		RecursiveComputerEvaluationQueues: factory.NewQueues(),
+		cacheLookups:                      factory.NewQueues(),
+	}
+}
+
+func (q *fanOutTestQueues) PickQueue(keyTypeName string, isCacheLookup bool) *model_evaluation.RecursiveComputerEvaluationQueue[object.LocalReference, model_core.ReferenceMetadata] {
+	if isCacheLookup {
+		return q.cacheLookups.PickQueue(keyTypeName, isCacheLookup)
+	}
+	return q.RecursiveComputerEvaluationQueues.PickQueue(keyTypeName, isCacheLookup)
+}
+
+func (q *fanOutTestQueues) ProcessAllEvaluatableKeys(group program.Group, computer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+	q.RecursiveComputerEvaluationQueues.ProcessAllEvaluatableKeys(group, computer)
+	q.cacheLookups.ProcessAllEvaluatableKeys(group, computer)
+}
+
+const fanOutTestKeyRoot = 2000
+
+func TestFanOutCycle(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	t.Run("Exists", func(t *testing.T) {
+		// A and B depend on each other, while C does not depend
+		// on either. As A and B are evaluated by different
+		// builders, neither of these is able to observe the
+		// cycle. After the last task completes, all keys are
+		// blocked. The build should report the same stack trace
+		// as when all keys are evaluated by a single builder.
+		functions := fanOutTestFunctions{
+			fanOutTestKeyRoot:  fanOutTestSum(fanOutTestKeyUnitA),
+			fanOutTestKeyUnitA: fanOutTestSum(fanOutTestKeyI, fanOutTestKeyP),
+			fanOutTestKeyP:     fanOutTestSum(fanOutTestKeyUnitB),
+			fanOutTestKeyUnitB: fanOutTestSum(fanOutTestKeyUnitA),
+		}
+		_, _, errSingle := newCacheTestHarness(t).tryBuild(ctx, functions, fanOutTestOverrides, fanOutTestKeyRoot)
+		require.ErrorContains(t, errSingle, "cyclic dependency detected")
+
+		h := newFanOutTestHarness(t, 4, runImmediately)
+		h.leaveUnitsToOthers = true
+		_, _, err := h.buildUnits(ctx, functions, fanOutTestKeyRoot)
+		require.ErrorContains(t, err, "cyclic dependency detected")
+		require.Equal(t, 1, h.getTasksCount(fanOutTestKeyUnitA))
+		require.Equal(t, 1, h.getTasksCount(fanOutTestKeyUnitB))
+
+		// The position at which the cycle is entered depends on
+		// the order in which keys got blocked.
+		stackTrace := getFanOutStackTrace(err)
+		cycle := []object.LocalReference{
+			cacheTestKeyReference(fanOutTestKeyUnitA),
+			cacheTestKeyReference(fanOutTestKeyP),
+			cacheTestKeyReference(fanOutTestKeyUnitB),
+		}
+		getCycle := func(stackTrace []object.LocalReference) []object.LocalReference {
+			first := slices.Index(stackTrace, stackTrace[len(stackTrace)-1])
+			return stackTrace[first : len(stackTrace)-1]
+		}
+		for _, trace := range [][]object.LocalReference{getFanOutStackTrace(errSingle), stackTrace} {
+			require.ElementsMatch(t, cycle, getCycle(trace))
+			for i := range trace[:len(trace)-1] {
+				if position := slices.Index(cycle, trace[i]); position >= 0 {
+					require.Equal(t, cycle[(position+1)%len(cycle)], trace[i+1])
+				}
+			}
+		}
+	})
+
+	t.Run("Stale", func(t *testing.T) {
+		// Whether A depends on B or the other way around depends
+		// on the value of I. The cache contains the dependencies
+		// of A from a previous build, leading to a cycle that
+		// doesn't exist.
+		functions := fanOutTestFunctions{
+			fanOutTestKeyRoot: fanOutTestSum(fanOutTestKeyUnitA, fanOutTestKeyUnitB),
+			fanOutTestKeyUnitA: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				i, ok := get(fanOutTestKeyI)
+				if ok && i == 1 {
+					return get(fanOutTestKeyUnitB)
+				}
+				return i, ok
+			},
+			fanOutTestKeyUnitB: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				i, ok := get(fanOutTestKeyI)
+				if ok && i == 2 {
+					return get(fanOutTestKeyUnitA)
+				}
+				return i, ok
+			},
+		}
+		h := newFanOutTestHarness(t, 4, runImmediately)
+		h.leaveUnitsToOthers = true
+		for _, i := range []uint32{1, 2, 3} {
+			h.taskOverrides = map[uint32]uint32{fanOutTestKeyI: i}
+			value, _, err := h.buildUnits(ctx, functions, fanOutTestKeyRoot)
+			require.NoError(t, err)
+			require.Equal(t, 2*i, value)
+		}
+	})
+}
+
+func TestFanOutNeededKeyEvaluatedByBuild(t *testing.T) {
+	// A depends on D. D is evaluated by the build, while A is evaluated
+	// by another builder. The latter reports that D is needed, but by the
+	// time this is received, D has already been evaluated. As other
+	// builders may not be able to obtain the value of D from the cache,
+	// A should be evaluated by another builder at most once more.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	build := func(t *testing.T, errD error) (uint32, error) {
+		taskCompleted := make(chan struct{})
+		var taskCompletedOnce sync.Once
+		h := newFanOutTestHarness(t, 1, func(ctx context.Context, task *fanOutTestRunnerTask) (*model_evaluation.FanOutTaskResultForTesting, error) {
+			if task.contains(fanOutTestKeyUnitD) {
+				// The build has not started evaluating D
+				// yet. Give it some more time to do so.
+				return nil, status.Error(codes.Unavailable, "No workers exist")
+			}
+			task.reportExecuting()
+			result, err := task.evaluate(ctx)
+			taskCompletedOnce.Do(func() { close(taskCompleted) })
+			for !model_evaluation.IsEvaluatedForTesting(task.harness.recursiveComputer, cacheTestKeyReference(fanOutTestKeyUnitD)) {
+				time.Sleep(time.Millisecond)
+			}
+			return result, err
+		})
+		// Ensure that the build evaluates D, leaving it unable to
+		// evaluate A.
+		h.newQueues = newFanOutTestQueues
+		h.requestedKeys = []uint32{fanOutTestKeyUnitD, fanOutTestKeyUnitA}
+		h.getFailure = func(key uint32) error {
+			if key == fanOutTestKeyUnitD {
+				return errD
+			}
+			return nil
+		}
+		value, _, err := h.buildUnits(ctx, fanOutTestFunctions{
+			fanOutTestKeyUnitA: fanOutTestSum(fanOutTestKeyI, fanOutTestKeyP),
+			fanOutTestKeyP:     fanOutTestSum(fanOutTestKeyUnitD),
+			fanOutTestKeyUnitD: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				<-taskCompleted
+				return get(fanOutTestKeyI)
+			},
+		}, fanOutTestKeyUnitA)
+		require.LessOrEqual(t, h.getTasksCount(fanOutTestKeyUnitA), 2)
+		return value, err
+	}
+
+	t.Run("Failed", func(t *testing.T) {
+		_, err := build(t, errors.New("D is broken"))
+		require.ErrorContains(t, err, "D is broken")
+		require.Equal(t, []object.LocalReference{
+			cacheTestKeyReference(fanOutTestKeyUnitA),
+			cacheTestKeyReference(fanOutTestKeyP),
+			cacheTestKeyReference(fanOutTestKeyUnitD),
+		}, getFanOutStackTrace(err)[1:])
+	})
+
+	t.Run("Succeeded", func(t *testing.T) {
+		value, err := build(t, nil)
+		require.NoError(t, err)
+		require.Equal(t, uint32(10), value)
+	})
+}
+
+func TestFanOutDependencyFailsWhileBlocked(t *testing.T) {
+	// Another builder reports that A needs D before D is evaluated. D
+	// then fails. As failures are not stored in the cache, A should not
+	// be evaluated by another builder once more.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	h := newFanOutTestHarness(t, 4, runImmediately)
+	h.leaveUnitsToOthers = true
+	h.getFailure = func(key uint32) error {
+		if key == fanOutTestKeyUnitD {
+			return errors.New("D is broken")
+		}
+		return nil
+	}
+	_, _, err := h.buildUnits(ctx, fanOutTestFunctions{
+		fanOutTestKeyUnitA: fanOutTestSum(fanOutTestKeyI, fanOutTestKeyP),
+		fanOutTestKeyP:     fanOutTestSum(fanOutTestKeyUnitD),
+		fanOutTestKeyUnitD: fanOutTestSum(fanOutTestKeyI),
+	}, fanOutTestKeyUnitA)
+	require.ErrorContains(t, err, "D is broken")
+	require.Equal(t, []object.LocalReference{
+		cacheTestKeyReference(fanOutTestKeyUnitA),
+		cacheTestKeyReference(fanOutTestKeyP),
+		cacheTestKeyReference(fanOutTestKeyUnitD),
+	}, getFanOutStackTrace(err)[1:])
+	require.Equal(t, 1, h.getTasksCount(fanOutTestKeyUnitA))
+	require.Equal(t, 1, h.getTasksCount(fanOutTestKeyUnitD))
+}
+
+func TestFanOutTaskFailure(t *testing.T) {
+	// If a key fails to evaluate as part of a task, the stack trace
+	// should be the same as when a single builder is used. The unit
+	// should only be evaluated by a single task.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	functions := fanOutTestFunctions{
+		fanOutTestKeyRoot:  fanOutTestSum(fanOutTestKeyUnitA),
+		fanOutTestKeyUnitA: fanOutTestSum(fanOutTestKeyP),
+		fanOutTestKeyP:     fanOutTestSum(fanOutTestKeyI),
+	}
+	getFailure := func(key uint32) error {
+		if key == fanOutTestKeyP {
+			return status.Error(codes.NotFound, "P is broken")
+		}
+		return nil
+	}
+	hSingle := newCacheTestHarness(t)
+	hSingle.getFailure = getFailure
+	_, _, errSingle := hSingle.tryBuild(ctx, functions, fanOutTestOverrides, fanOutTestKeyRoot)
+
+	h := newFanOutTestHarness(t, 4, runImmediately)
+	h.leaveUnitsToOthers = true
+	h.getFailure = getFailure
+	_, evaluations, err := h.buildUnits(ctx, functions, fanOutTestKeyRoot)
+	require.EqualError(t, err, errSingle.Error())
+	// The first element of a stack trace is the key that obtains the
+	// value of the root key. It differs between builds.
+	require.Equal(t, append([]object.LocalReference{}, getFanOutStackTrace(errSingle)[len(getFanOutStackTrace(errSingle))-3:]...), getFanOutStackTrace(err)[1:])
+	require.Equal(t, 1, evaluations[fanOutTestKeyP])
+	require.Equal(t, [][]uint32{{fanOutTestKeyUnitA}}, h.tasks)
+}
+
+func TestFanOutProbe(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	t.Run("Abandoned", func(t *testing.T) {
+		// B can't be evaluated by the build, as evaluating A
+		// occupies its only goroutine. If no other builder starts
+		// evaluating B in time, the build should no longer wait
+		// for it.
+		abandoned := make(chan struct{})
+		h := newFanOutTestHarness(t, 1, nil)
+		h.runner = func(ctx context.Context, task *fanOutTestRunnerTask) (*model_evaluation.FanOutTaskResultForTesting, error) {
+			// If B is still not being evaluated after some
+			// time, another task may be created for it.
+			isFirstTask := h.getTotalTasksCount() == 1
+			if isFirstTask {
+				close(h.probeTimer)
+			}
+			<-ctx.Done()
+			if isFirstTask {
+				close(abandoned)
+			}
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+		value, evaluations, err := h.buildUnits(ctx, fanOutTestFunctions{
+			fanOutTestKeyRoot: fanOutTestSum(fanOutTestKeyUnitA, fanOutTestKeyUnitB),
+			fanOutTestKeyUnitA: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				<-abandoned
+				return get(fanOutTestKeyI)
+			},
+			fanOutTestKeyUnitB: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				<-abandoned
+				return get(fanOutTestKeyI)
+			},
+		}, fanOutTestKeyRoot)
+		require.NoError(t, err)
+		require.Equal(t, uint32(10), value)
+		require.Equal(t, 1, evaluations[fanOutTestKeyUnitA])
+		require.Equal(t, 1, evaluations[fanOutTestKeyUnitB])
+	})
+
+	t.Run("OverHeapBudget", func(t *testing.T) {
+		// Even if the build should leave units to others, it
+		// should evaluate them if there are no other builders.
+		h := newFanOutTestHarness(t, 1, func(ctx context.Context, task *fanOutTestRunnerTask) (*model_evaluation.FanOutTaskResultForTesting, error) {
+			return nil, status.Error(codes.FailedPrecondition, "No workers exist")
+		})
+		h.leaveUnitsToOthers = true
+		value, evaluations, err := h.buildUnits(ctx, fanOutTestFunctions{
+			fanOutTestKeyUnitA: fanOutTestSum(fanOutTestKeyUnitB),
+			fanOutTestKeyUnitB: fanOutTestSum(fanOutTestKeyI),
+		}, fanOutTestKeyUnitA)
+		require.NoError(t, err)
+		require.Equal(t, uint32(5), value)
+		require.Equal(t, 1, evaluations[fanOutTestKeyUnitB])
+	})
+
+	t.Run("OverHeapBudgetWhileWaiting", func(t *testing.T) {
+		// If no builder started the previous task, the build
+		// should not stop evaluating units while waiting for the
+		// next one to be started. Let the second task remain
+		// queued until all units have been evaluated.
+		secondTask := make(chan struct{})
+		h := newFanOutTestHarness(t, 1, nil)
+		h.leaveUnitsToOthers = true
+		h.runner = func(ctx context.Context, task *fanOutTestRunnerTask) (*model_evaluation.FanOutTaskResultForTesting, error) {
+			if h.getTotalTasksCount() == 1 {
+				return nil, status.Error(codes.Unavailable, "No workers exist")
+			}
+			close(secondTask)
+			<-ctx.Done()
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+		value, evaluations, err := h.buildUnits(ctx, fanOutTestFunctions{
+			fanOutTestKeyRoot: fanOutTestSum(fanOutTestKeyUnitA, fanOutTestKeyUnitB, fanOutTestKeyUnitC),
+			fanOutTestKeyUnitA: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				<-secondTask
+				return get(fanOutTestKeyI)
+			},
+			fanOutTestKeyUnitB: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				<-secondTask
+				return get(fanOutTestKeyI)
+			},
+			fanOutTestKeyUnitC: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				<-secondTask
+				return get(fanOutTestKeyI)
+			},
+		}, fanOutTestKeyRoot)
+		require.NoError(t, err)
+		require.Equal(t, uint32(15), value)
+		for _, unit := range []uint32{fanOutTestKeyUnitA, fanOutTestKeyUnitB, fanOutTestKeyUnitC} {
+			require.Equal(t, 1, evaluations[unit])
+		}
+	})
+
+	t.Run("Deadline", func(t *testing.T) {
+		// Builders should not evaluate tasks that they start
+		// after the deadline.
+		deadline := time.Unix(1700000000, 0)
+		fanOut := protorecord.ToView((&model_evaluation_pb.Action_FanOutBuilder{}).
+			SetDeadline(wellknown.NewTimestampBuilderFromTime(deadline).Build()).
+			Build())
+		require.NoError(t, model_evaluation.CheckFanOutDeadlineForTesting(fanOut, deadline))
+		require.Equal(t, codes.DeadlineExceeded, status.Code(model_evaluation.CheckFanOutDeadlineForTesting(fanOut, deadline.Add(1))))
+		require.Equal(t, codes.InvalidArgument, status.Code(model_evaluation.CheckFanOutDeadlineForTesting(model_evaluation_pb.Action_FanOutView{}, deadline)))
+	})
+}
+
+func TestFanOutHeapBudget(t *testing.T) {
+	// Once the heap exceeds the budget, units should only be evaluated by
+	// other builders.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	h := newFanOutTestHarness(t, 4, runImmediately)
+	h.heapBudgetBytes = 1
+	value, evaluations, err := h.buildUnits(ctx, fanOutTestFunctions{
+		fanOutTestKeyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			for !model_evaluation.IsOverHeapBudgetForTesting(h.recursiveComputer) {
+				runtime.GC()
+			}
+			return get(fanOutTestKeyUnitA)
+		},
+		fanOutTestKeyUnitA: fanOutTestSum(fanOutTestKeyI),
+	}, fanOutTestKeyRoot)
+	require.NoError(t, err)
+	require.Equal(t, uint32(5), value)
+	require.NotContains(t, evaluations, uint32(fanOutTestKeyUnitA))
+	require.Equal(t, 1, h.taskEvaluations[fanOutTestKeyUnitA])
+}
+
+func TestFanOutLocalWorkNotTaken(t *testing.T) {
+	// If other builders don't start any tasks, every unit should be
+	// evaluated as early as would have been the case otherwise. Units
+	// only complete if as many of them are being evaluated as possible,
+	// and at least one task has been created.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	const unitsCount, localConcurrency = 17, 4
+	var lock sync.Mutex
+	startedCount := 0
+	wakeup := sync.NewCond(&lock)
+	taskCreated := make(chan struct{})
+	var taskCreatedOnce sync.Once
+	functions := fanOutTestFunctions{}
+	var units []uint32
+	for i := range uint32(unitsCount) {
+		unit := cacheTestUnitKeyBase + 100 + i
+		units = append(units, unit)
+		functions[unit] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			lock.Lock()
+			startedCount++
+			wakeup.Broadcast()
+			for wave := (startedCount + localConcurrency - 1) / localConcurrency; startedCount < min(unitsCount, wave*localConcurrency); {
+				wakeup.Wait()
+			}
+			lock.Unlock()
+			<-taskCreated
+			return get(fanOutTestKeyI)
+		}
+	}
+	functions[fanOutTestKeyRoot] = fanOutTestSum(units...)
+
+	h := newFanOutTestHarness(t, localConcurrency, func(ctx context.Context, task *fanOutTestRunnerTask) (*model_evaluation.FanOutTaskResultForTesting, error) {
+		taskCreatedOnce.Do(func() { close(taskCreated) })
+		<-ctx.Done()
+		return nil, status.FromContextError(ctx.Err()).Err()
+	})
+	value, evaluations, err := h.buildUnits(ctx, functions, fanOutTestKeyRoot)
+	require.NoError(t, err)
+	require.Equal(t, uint32(5*unitsCount), value)
+	for _, unit := range units {
+		require.Equal(t, 1, evaluations[unit])
+	}
+	require.NotEmpty(t, h.tasks)
+}
+
+func TestFanOutTaskNotCompleted(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	functions := fanOutTestFunctions{
+		fanOutTestKeyUnitA: fanOutTestSum(fanOutTestKeyI),
+	}
+
+	t.Run("Lost", func(t *testing.T) {
+		// If a builder that evaluates units disappears, let others
+		// evaluate the units at most once more.
+		h := newFanOutTestHarness(t, 4, func(ctx context.Context, task *fanOutTestRunnerTask) (*model_evaluation.FanOutTaskResultForTesting, error) {
+			task.reportExecuting()
+			return nil, status.Error(codes.Unavailable, "Worker disappeared")
+		})
+		h.leaveUnitsToOthers = true
+		value, evaluations, err := h.buildUnits(ctx, functions, fanOutTestKeyUnitA)
+		require.NoError(t, err)
+		require.Equal(t, uint32(5), value)
+		require.Equal(t, 1, evaluations[fanOutTestKeyUnitA])
+		require.Equal(t, 2, h.getTasksCount(fanOutTestKeyUnitA))
+	})
+
+	t.Run("StartedTooLate", func(t *testing.T) {
+		// Builders don't evaluate units if a task is started after
+		// its deadline. If the build still waits for the task,
+		// this should be treated in the same way.
+		h := newFanOutTestHarness(t, 4, nil)
+		h.runner = func(ctx context.Context, task *fanOutTestRunnerTask) (*model_evaluation.FanOutTaskResultForTesting, error) {
+			task.reportExecuting()
+			if h.getTotalTasksCount() == 1 {
+				return model_evaluation.NewFailedTaskResultForTesting(status.Error(codes.DeadlineExceeded, "Evaluation was started after the deadline")), nil
+			}
+			return task.evaluate(ctx)
+		}
+		h.leaveUnitsToOthers = true
+		value, evaluations, err := h.buildUnits(ctx, functions, fanOutTestKeyUnitA)
+		require.NoError(t, err)
+		require.Equal(t, uint32(5), value)
+		require.NotContains(t, evaluations, uint32(fanOutTestKeyUnitA))
+		require.Equal(t, 2, h.getTasksCount(fanOutTestKeyUnitA))
+	})
+
+	t.Run("Refused", func(t *testing.T) {
+		// The certificate is only validated after the task has been
+		// assigned to a builder.
+		h := newFanOutTestHarness(t, 4, func(ctx context.Context, task *fanOutTestRunnerTask) (*model_evaluation.FanOutTaskResultForTesting, error) {
+			task.reportExecuting()
+			return nil, status.Error(codes.PermissionDenied, "Certificate not accepted")
+		})
+		h.leaveUnitsToOthers = true
+		value, _, err := h.buildUnits(ctx, fanOutTestFunctions{
+			fanOutTestKeyUnitA: fanOutTestSum(fanOutTestKeyUnitB),
+			fanOutTestKeyUnitB: fanOutTestSum(fanOutTestKeyI),
+		}, fanOutTestKeyUnitA)
+		require.NoError(t, err)
+		require.Equal(t, uint32(5), value)
+		require.Len(t, h.tasks, 1)
+	})
+
+	t.Run("NotFound", func(t *testing.T) {
+		// If a unit is reported as being evaluated, but its value
+		// can't be obtained, it should be evaluated by the build.
+		h := newFanOutTestHarness(t, 4, func(ctx context.Context, task *fanOutTestRunnerTask) (*model_evaluation.FanOutTaskResultForTesting, error) {
+			return &model_evaluation.FanOutTaskResultForTesting{}, nil
+		})
+		h.leaveUnitsToOthers = true
+		notFoundBefore := getFanOutUnitsNotFoundCount(t)
+		value, evaluations, err := h.buildUnits(ctx, functions, fanOutTestKeyUnitA)
+		require.NoError(t, err)
+		require.Equal(t, uint32(5), value)
+		require.Equal(t, 1, evaluations[fanOutTestKeyUnitA])
+		require.Equal(t, 1, h.getTasksCount(fanOutTestKeyUnitA))
+		require.Equal(t, notFoundBefore+1, getFanOutUnitsNotFoundCount(t))
+	})
+}
+
+func TestFanOutIdenticalResults(t *testing.T) {
+	// Results that are stored and returned should not depend on which
+	// builders evaluate units. Use layers of units that depend on units
+	// in previous layers, both directly and through other keys.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	const layersCount, layerSize = 6, 12
+	random := rand.New(rand.NewPCG(1, 2))
+	functions := fanOutTestFunctions{}
+	var hoistedKeys, previousLayer []uint32
+	for layer := range uint32(layersCount) {
+		var currentLayer []uint32
+		for i := range uint32(layerSize) {
+			offset := 10000 + layer*layerSize + i
+			unit, intermediate, impure := cacheTestUnitKeyBase+offset, offset, cacheTestImpureKeyBase+offset
+			functions[impure] = fanOutTestSum(fanOutTestKeyI)
+			dependencies := []uint32{fanOutTestKeyI}
+			if i%4 == 0 {
+				dependencies = append(dependencies, impure)
+			}
+			for range 2 {
+				if len(previousLayer) > 0 {
+					dependencies = append(dependencies, previousLayer[random.IntN(len(previousLayer))])
+				}
+			}
+			functions[intermediate] = fanOutTestSum(dependencies...)
+			functions[unit] = fanOutTestSum(dependencies[len(dependencies)-1], intermediate)
+			if i%3 == 0 {
+				hoistedKeys = append(hoistedKeys, unit)
+			}
+			currentLayer = append(currentLayer, unit)
+		}
+		previousLayer = currentLayer
+	}
+	functions[fanOutTestKeyRoot] = fanOutTestSum(previousLayer...)
+
+	hSingle := newCacheTestHarness(t)
+	hSingle.hoistedKeys = hoistedKeys
+	expectedValue, _ := hSingle.build(ctx, t, functions, fanOutTestOverrides, fanOutTestKeyRoot)
+
+	check := func(t *testing.T, h *fanOutTestHarness) {
+		h.hoistedKeys = hoistedKeys
+		value, _, err := h.buildUnits(ctx, functions, fanOutTestKeyRoot)
+		require.NoError(t, err)
+		require.Equal(t, expectedValue, value)
+		require.Equal(t, hSingle.storage.tags, h.storage.tags)
+		require.Equal(t, hSingle.evaluations.Message, h.evaluations.Message)
+		require.Equal(t, hSingle.evaluations.OutgoingReferences, h.evaluations.OutgoingReferences)
+	}
+	t.Run("AllUnits", func(t *testing.T) {
+		h := newFanOutTestHarness(t, 4, runImmediately)
+		h.leaveUnitsToOthers = true
+		check(t, h)
+		require.NotEmpty(t, h.tasks)
+	})
+	for i := range uint64(20) {
+		t.Run(fmt.Sprintf("Random%d", i), func(t *testing.T) {
+			random := rand.New(rand.NewPCG(i, i))
+			h := newFanOutTestHarness(t, 1+random.Uint32N(3), runImmediately)
+			h.maximumTaskSize = 1 + random.Uint32N(10)
+			h.maximumConcurrentTasks = 1 + random.Uint32N(5)
+			check(t, h)
+		})
+	}
+}
+
+func TestShouldFanOut(t *testing.T) {
+	// Units should only be evaluated by other builders if the client
+	// provides a set of hoisted keys, even if the set is empty.
+	options := &model_evaluation.FanOutOptions{}
+	hoistedKeys := model_evaluation.NewHoistedKeys(nil)
+	require.True(t, model_evaluation.ShouldFanOutForTesting(options, hoistedKeys))
+	require.False(t, model_evaluation.ShouldFanOutForTesting(options, nil))
+	require.False(t, model_evaluation.ShouldFanOutForTesting(nil, hoistedKeys))
+}

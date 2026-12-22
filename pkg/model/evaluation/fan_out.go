@@ -20,6 +20,9 @@ const (
 	// are requested, and any key that is not a unit. All other units
 	// are only looked up in the cache.
 	fanOutRoleTask
+	// fanOutRoleCoordinator means that this builder evaluates the
+	// build, and may let other builders evaluate units.
+	fanOutRoleCoordinator
 )
 
 // setFanOutRole sets the role of the RecursiveComputer. It must be called
@@ -54,13 +57,16 @@ func (rc *RecursiveComputer[TReference, TMetadata]) requestTaskKeys(keys []model
 	return keyStates, nil
 }
 
-// enqueueUnitLocked is called instead of placing a key in its evaluation
-// queue, if the key is a unit that this builder should not simply
-// evaluate itself.
-func (rc *RecursiveComputer[TReference, TMetadata]) enqueueUnitLocked(ks *KeyState[TReference, TMetadata]) {
+// enqueueUnitLocked is called before placing a unit in its evaluation
+// queue, unless this builder must evaluate it. It returns false if the
+// unit should be placed in its evaluation queue nonetheless.
+func (rc *RecursiveComputer[TReference, TMetadata]) enqueueUnitLocked(ks *KeyState[TReference, TMetadata]) bool {
 	switch rc.fanOutRole {
 	case fanOutRoleTask:
 		rc.waitingKeys.pushLast(ks)
+		return true
+	case fanOutRoleCoordinator:
+		return rc.enqueueUnitForDelegationLocked(ks)
 	default:
 		panic("units should be evaluated by this builder")
 	}
