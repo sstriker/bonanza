@@ -23,6 +23,21 @@ type functionDefinition struct {
 	// Whether the function reports progress while evaluating keys,
 	// using a message named ${functionName}.Progress.
 	HasProgress bool `json:"hasProgress"`
+	// If set, the function is not pure: its value does not only
+	// depend on its key and the values of its dependencies (e.g.,
+	// because it executes commands or fetches files). The value
+	// describes why. Different evaluations of the same key may
+	// therefore yield different values.
+	Impure string `json:"impure"`
+	// If set, the function reduces values of a function that is not
+	// pure to their outcome (e.g., the exit code and outputs of an
+	// action), leaving out how they were obtained (e.g., which worker
+	// executed the action, and how long it took). The value names
+	// that function, which must be one of its dependencies. Keys of
+	// such functions are always hoisted, so that keys depending on
+	// them are keyed by the outcome, as opposed to the value of the
+	// function that is not pure.
+	OutcomeOf string `json:"outcomeOf"`
 }
 
 func getMessageName(s string) string {
@@ -139,6 +154,20 @@ func main() {
 	var computerDefinition computerDefinition
 	if err := json.Unmarshal(computerDefinitionData, &computerDefinition); err != nil {
 		log.Fatal("Failed to unmarshal computer definition: ", err)
+	}
+
+	for functionName, functionDefinition := range computerDefinition.Functions {
+		if outcomeOf := functionDefinition.OutcomeOf; outcomeOf != "" {
+			if functionDefinition.Impure != "" {
+				log.Fatalf("Function %s is not pure, meaning it cannot describe outcomes of function %s", functionName, outcomeOf)
+			}
+			if computerDefinition.Functions[outcomeOf].Impure == "" {
+				log.Fatalf("Function %s describes outcomes of function %s, which is pure or does not exist", functionName, outcomeOf)
+			}
+			if !slices.Contains(functionDefinition.DependsOn, outcomeOf) {
+				log.Fatalf("Function %s describes outcomes of function %s, but does not depend on it", functionName, outcomeOf)
+			}
+		}
 	}
 
 	fmt.Printf("package %s\n", computerDefinition.GoPackage)
@@ -307,6 +336,32 @@ func main() {
 		fmt.Printf("var keyMessageType%s = (pb.%s_KeyView{}).Type()\n", functionName, getMessageName(functionName))
 		fmt.Printf("var keyMessageName%s = messagetype_pb.Name(keyMessageType%s)\n", functionName, functionName)
 	}
+
+	// Key types of functions that are not pure.
+	fmt.Printf("// ImpureKeyTypes contains the types of keys of functions that are\n")
+	fmt.Printf("// not pure, meaning that different evaluations of the same key may\n")
+	fmt.Printf("// yield different values.\n")
+	fmt.Printf("var ImpureKeyTypes = []messagetype_pb.TypeView{\n")
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		if computerDefinition.Functions[functionName].Impure != "" {
+			fmt.Printf("\tprotorecord.ToView(keyMessageType%s),\n", functionName)
+		}
+	}
+	fmt.Printf("}\n")
+
+	// Key types of functions describing the outcomes of functions
+	// that are not pure.
+	fmt.Printf("// OutcomeKeyTypes contains the types of keys of functions that\n")
+	fmt.Printf("// reduce values of functions that are not pure to their outcome,\n")
+	fmt.Printf("// leaving out how they were obtained.\n")
+	fmt.Printf("var OutcomeKeyTypes = []messagetype_pb.TypeView{\n")
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		if computerDefinition.Functions[functionName].OutcomeOf != "" {
+			fmt.Printf("\tprotorecord.ToView(keyMessageType%s),\n", functionName)
+		}
+	}
+	fmt.Printf("}\n")
+
 	fmt.Printf("type typedComputer[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {\n")
 	fmt.Printf("\tbase Computer[TReference, TMetadata]\n")
 	fmt.Printf("}\n")

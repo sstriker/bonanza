@@ -207,9 +207,13 @@ message Action {
   // values of their hoisted dependencies.
   //
   // Keys that are part of the set are hoisted, and so are keys for which
-  // overrides are provided. Other keys are nested, unless their graphlet
-  // is taller than those of all other dependencies. This prevents long
-  // chains of dependencies from leading to deeply nested graphlets.
+  // overrides are provided, keys that may yield different values if
+  // they are evaluated repeatedly (e.g., because evaluating them runs an
+  // action), and keys that reduce such values to their outcome (e.g.,
+  // the exit code and outputs of an action, but not which worker ran
+  // it). Other keys are nested, unless their graphlet is taller than
+  // those of all other dependencies. This prevents long chains of
+  // dependencies from leading to deeply nested graphlets.
   // Clients can thus use the set to control the shape of graphlets, by
   // providing keys that are suitable for performing cache lookups
   // (e.g., ones whose values rarely change, even if the values of their

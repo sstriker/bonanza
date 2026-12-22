@@ -20,6 +20,7 @@ import (
 	model_evaluation "bonanza.build/pkg/model/evaluation"
 	model_parser "bonanza.build/pkg/model/parser"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
+	messagetype_pb "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	model_evaluation_cache_pb "bonanza.build/pkg/proto/model/evaluation/cache"
@@ -117,6 +118,11 @@ func (c *cacheTestClock) Now() time.Time {
 // computed by calling into a function provided by the test. It keeps
 // track of the number of times each key is evaluated.
 //
+// Keys starting at cacheTestImpureKeyBase are UInt64Values instead,
+// which are treated as keys of a function that is not pure. Keys
+// starting at cacheTestOutcomeKeyBase are Int64Values, which are treated
+// as keys of a function that describes the outcomes of such keys.
+//
 // In addition to that, it supports StringValue keys that return the
 // value of the key that is requested by the test. Tests should use a
 // different StringValue key during every build, so that it is always
@@ -133,9 +139,7 @@ type cacheTestComputer struct {
 
 func (*cacheTestComputer) getValue(e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata], key uint32) (uint32, bool) {
 	value := e.GetValue(
-		model_core.NewSimplePatchedMessage[model_core.ReferenceMetadata](newTestKey(
-			&wrapperspb.UInt32Value{Value: key},
-		)),
+		model_core.NewSimplePatchedMessage[model_core.ReferenceMetadata](newTestKey(cacheTestKeyMessage(key))),
 		uint32ValueUnmarshaler,
 	)
 	if !value.IsSet() {
@@ -145,7 +149,15 @@ func (*cacheTestComputer) getValue(e model_evaluation.Environment[object.LocalRe
 }
 
 func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {
-	if _, ok := decodeTestKey(key).(*wrapperspb.StringValue); ok {
+	var n uint32
+	switch keyMessage := decodeTestKey(key).(type) {
+	case *wrapperspb.UInt32Value:
+		n = keyMessage.Value
+	case *wrapperspb.UInt64Value:
+		n = uint32(keyMessage.Value)
+	case *wrapperspb.Int64Value:
+		n = uint32(keyMessage.Value)
+	case *wrapperspb.StringValue:
 		v, ok := c.getValue(e, c.root)
 		if !ok {
 			return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, model_evaluation.ErrMissingDependency
@@ -158,7 +170,6 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 		), nil
 	}
 
-	n := decodeTestKey(key).(*wrapperspb.UInt32Value).Value
 	c.lock.Lock()
 	c.evaluations[n]++
 	c.lock.Unlock()
@@ -199,8 +210,13 @@ type cacheTestHarness struct {
 	queues model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata]
 
 	// The keys that should be hoisted during the next build. All
-	// other keys are nested.
+	// other keys are nested, except for ones that are always hoisted
+	// (see cacheTestImpureKeyBase and cacheTestOutcomeKeyBase).
 	hoistedKeys []uint32
+
+	// Whether the client provides a set of hoisted keys that
+	// contains the types of keys that are always hoisted.
+	hoistedAlwaysHoistedKeyTypes bool
 
 	// If set, no set of hoisted keys is provided during the next
 	// build, causing all keys to be hoisted.
@@ -266,12 +282,39 @@ func newCacheTestHarness(t *testing.T) *cacheTestHarness {
 	}
 }
 
+// cacheTestImpureKeyBase is the lowest key whose function is not pure.
+const cacheTestImpureKeyBase = 1 << 20
+
+// cacheTestOutcomeKeyBase is the lowest key whose function describes
+// the outcomes of keys of functions that are not pure.
+const cacheTestOutcomeKeyBase = 1 << 21
+
+// cacheTestImpureKeyTypes contains the types of keys starting at
+// cacheTestImpureKeyBase, and below cacheTestOutcomeKeyBase.
+var cacheTestImpureKeyTypes = []messagetype_pb.TypeView{
+	protorecord.ToView(protoMessageType((*wrapperspb.UInt64Value)(nil).ProtoReflect().Descriptor())),
+}
+
+// cacheTestOutcomeKeyTypes contains the types of keys starting at
+// cacheTestOutcomeKeyBase.
+var cacheTestOutcomeKeyTypes = []messagetype_pb.TypeView{
+	protorecord.ToView(protoMessageType((*wrapperspb.Int64Value)(nil).ProtoReflect().Descriptor())),
+}
+
+func cacheTestKeyMessage(n uint32) proto.Message {
+	if n >= cacheTestOutcomeKeyBase {
+		return &wrapperspb.Int64Value{Value: int64(n)}
+	}
+	if n >= cacheTestImpureKeyBase {
+		return &wrapperspb.UInt64Value{Value: uint64(n)}
+	}
+	return &wrapperspb.UInt32Value{Value: n}
+}
+
 func cacheTestKey(n uint32) model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference] {
 	return util.Must(
 		marshalTestTopLevelAny(
-			model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
-				&wrapperspb.UInt32Value{Value: n},
-			),
+			model_core.NewSimpleTopLevelMessage[object.LocalReference](cacheTestKeyMessage(n)),
 		),
 	)
 }
@@ -306,7 +349,6 @@ func (h *cacheTestHarness) build(
 		queues = model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](4).NewQueues()
 	}
 	var hoistedKeys *model_evaluation.HoistedKeys
-	var graphletGranularityTagKeyReference object.LocalReference
 	if !h.noHoistedKeys {
 		var erasedKeyReferences []uint64
 		for _, n := range h.hoistedKeys {
@@ -314,22 +356,26 @@ func (h *cacheTestHarness) build(
 			require.NoError(t, err)
 			erasedKeyReferences = append(erasedKeyReferences, uint64(erasedKeyReference))
 		}
+		var keyTypeReferences []uint64
+		if h.hoistedAlwaysHoistedKeyTypes {
+			for _, keyType := range slices.Concat(cacheTestImpureKeyTypes, cacheTestOutcomeKeyTypes) {
+				keyTypeReference, err := model_evaluation.NewKeyTypeReference(keyType, object.SHA256V1ReferenceFormat)
+				require.NoError(t, err)
+				keyTypeReferences = append(keyTypeReferences, uint64(keyTypeReference))
+			}
+		}
 		hoistedKeys = model_evaluation.NewHoistedKeys(map[model_evaluation_pb.KeyReferenceType][]uint64{
 			model_evaluation_pb.KeyReferenceType_ERASED_KEY: erasedKeyReferences,
+			model_evaluation_pb.KeyReferenceType_KEY_TYPE:   keyTypeReferences,
 		})
-		// Derive the tag key reference of graphlets from the
-		// contents of the set, so that builds using different
-		// sets don't share graphlets. As an empty set marshals
-		// to an empty message and objects can't be empty,
-		// prepend a byte.
-		var err error
-		graphletGranularityTagKeyReference, err = object.NewLocalReferenceFromData(
-			object.SHA256V1ReferenceFormat,
-			object.OutgoingReferencesList[object.LocalReference]{},
-			append([]byte{0}, util.Must(protorecord.Marshal(hoistedKeys.ToBuilder().Build()))...),
-		)
-		require.NoError(t, err)
 	}
+	valueGranularityTagKeyReference, graphletGranularityTagKeyReference, err := model_evaluation.GetCacheGranularitiesForTesting(
+		hoistedKeys,
+		slices.Concat(cacheTestImpureKeyTypes, cacheTestOutcomeKeyTypes),
+		&model_evaluation_cache_pb.ActionTagKeyDataBuilder{},
+		object.SHA256V1ReferenceFormat,
+	)
+	require.NoError(t, err)
 	recursiveComputer := model_evaluation.NewRecursiveComputer(
 		computer,
 		queues,
@@ -337,7 +383,7 @@ func (h *cacheTestHarness) build(
 		testChunkingParameters,
 		h.storage,
 		h.storage,
-		/* valueGranularityTagKeyReference = */ object.MustNewSHA256V1LocalReference("9aa6b4ec3b3a1b6c3c4d7b0b07dcb1f3ee5e2e2a59a4b2e5e1f4e0de8d0e5c1a", 100, 0, 0, 0),
+		valueGranularityTagKeyReference,
 		graphletGranularityTagKeyReference,
 		h.graphletReader,
 		h.lookupResultReader,
@@ -348,6 +394,8 @@ func (h *cacheTestHarness) build(
 		h.clock,
 		cacheTestIndirectionMaximumAge,
 		hoistedKeys,
+		cacheTestImpureKeyTypes,
+		cacheTestOutcomeKeyTypes,
 	)
 
 	for key, value := range overrides {
@@ -1108,6 +1156,8 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		h.clock,
 		cacheTestIndirectionMaximumAge,
 		/* hoistedKeys = */ nil,
+		/* impureKeyTypes = */ nil,
+		/* outcomeKeyTypes = */ nil,
 	)
 	for key := uint32(1); key <= overriddenKeys; key++ {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(key)))

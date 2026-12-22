@@ -7,6 +7,7 @@ import (
 	"bonanza.build/pkg/encoding/protorecord"
 	model_core "bonanza.build/pkg/model/core"
 	model_evaluation "bonanza.build/pkg/model/evaluation"
+	messagetype_pb "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	"bonanza.build/pkg/storage/object"
@@ -126,6 +127,55 @@ func TestHoistedKeys(t *testing.T) {
 			testutil.RequireEqualStatus(t, status.Error(codes.InvalidArgument, testCase.message), err)
 		})
 	}
+}
+
+func TestHoistedKeysWithKeyTypes(t *testing.T) {
+	keyTypes := []messagetype_pb.TypeView{
+		protorecord.ToView((model_core_pb.AnyView{}).Type()),
+		protorecord.ToView((model_core_pb.OpaqueView{}).Type()),
+	}
+	keyTypeReference1 := uint64(util.Must(model_evaluation.NewKeyTypeReference(keyTypes[0], object.SHA256V1ReferenceFormat)))
+	keyTypeReference2 := uint64(util.Must(model_evaluation.NewKeyTypeReference(keyTypes[1], object.SHA256V1ReferenceFormat)))
+	expected := model_evaluation.NewHoistedKeys(map[model_evaluation_pb.KeyReferenceType][]uint64{
+		model_evaluation_pb.KeyReferenceType_KEY:      {5},
+		model_evaluation_pb.KeyReferenceType_KEY_TYPE: {7, keyTypeReference1, keyTypeReference2},
+	})
+
+	// The result should not depend on which of the types were already
+	// part of the set. The original set should not be altered.
+	for name, existingKeyTypeReferences := range map[string][]uint64{
+		"None": {7},
+		"Some": {7, keyTypeReference2},
+		"All":  {7, keyTypeReference2, keyTypeReference1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			newOriginal := func() *model_evaluation.HoistedKeys {
+				return model_evaluation.NewHoistedKeys(map[model_evaluation_pb.KeyReferenceType][]uint64{
+					model_evaluation_pb.KeyReferenceType_KEY:      {5},
+					model_evaluation_pb.KeyReferenceType_KEY_TYPE: existingKeyTypeReferences,
+				})
+			}
+			original := newOriginal()
+			extended, err := original.WithKeyTypes(keyTypes, object.SHA256V1ReferenceFormat)
+			require.NoError(t, err)
+			require.Equal(t, expected, extended)
+			require.Equal(t, newOriginal(), original)
+		})
+	}
+
+	t.Run("Empty", func(t *testing.T) {
+		extended, err := model_evaluation.NewHoistedKeys(nil).WithKeyTypes(nil, object.SHA256V1ReferenceFormat)
+		require.NoError(t, err)
+		require.Equal(t, model_evaluation.NewHoistedKeys(nil), extended)
+	})
+
+	t.Run("NoSet", func(t *testing.T) {
+		// If no set is present, all keys are hoisted. Creating
+		// one would cause all other keys to be nested.
+		extended, err := (*model_evaluation.HoistedKeys)(nil).WithKeyTypes(keyTypes, object.SHA256V1ReferenceFormat)
+		require.NoError(t, err)
+		require.Nil(t, extended)
+	})
 }
 
 func TestHoistedKeysContainsKey(t *testing.T) {

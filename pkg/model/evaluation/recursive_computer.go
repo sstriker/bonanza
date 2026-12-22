@@ -22,6 +22,7 @@ import (
 	model_parser "bonanza.build/pkg/model/parser"
 	model_tag "bonanza.build/pkg/model/tag"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
+	messagetype_pb "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_core_spill_pb "bonanza.build/pkg/proto/model/core/spill"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
@@ -97,6 +98,8 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	cacheKeyedEncoder                  model_encoding.KeyedBinaryEncoder
 	clock                              clock.Clock
 	hoistedKeys                        *HoistedKeys
+	impureKeyTypes                     map[string]struct{}
+	outcomeKeyTypes                    map[string]struct{}
 
 	// Options that are needed to construct B-trees and messages
 	// containing Spillable fields that are stored in evaluation
@@ -136,6 +139,13 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 
 // NewRecursiveComputer creates a new RecursiveComputer that is in the
 // initial state (i.e., having no queued or evaluated keys).
+//
+// Keys whose type is part of impureKeyTypes may yield different values
+// if they are evaluated repeatedly. Keys whose type is part of
+// outcomeKeyTypes reduce such values to their outcome, leaving out how
+// they were obtained. Both are always hoisted, even if they are not part
+// of the set of hoisted keys. The tag key of graphlets must therefore
+// depend on these types (see getCacheGranularities()).
 func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
 	base Computer[TReference, TMetadata],
 	evaluationQueuePicker RecursiveComputerEvaluationQueuePicker[TReference, TMetadata],
@@ -154,6 +164,8 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	clock clock.Clock,
 	cacheLookupResultIndirectionMaximumAge time.Duration,
 	hoistedKeys *HoistedKeys,
+	impureKeyTypes []messagetype_pb.TypeView,
+	outcomeKeyTypes []messagetype_pb.TypeView,
 ) *RecursiveComputer[TReference, TMetadata] {
 	rc := &RecursiveComputer[TReference, TMetadata]{
 		base:                               base,
@@ -171,6 +183,8 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		cacheKeyedEncoder:                  cacheKeyedEncoder,
 		clock:                              clock,
 		hoistedKeys:                        hoistedKeys,
+		impureKeyTypes:                     make(map[string]struct{}, len(impureKeyTypes)),
+		outcomeKeyTypes:                    make(map[string]struct{}, len(outcomeKeyTypes)),
 
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
 
@@ -187,6 +201,12 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		},
 
 		keys: map[object.LocalReference]*KeyState[TReference, TMetadata]{},
+	}
+	for _, keyType := range impureKeyTypes {
+		rc.impureKeyTypes[keyType.String()] = struct{}{}
+	}
+	for _, keyType := range outcomeKeyTypes {
+		rc.outcomeKeyTypes[keyType.String()] = struct{}{}
 	}
 	rc.blockedKeys.init()
 	rc.evaluatingKeys.init()
@@ -489,9 +509,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 	if !ok {
 		// Brand new key.
 		keyTypeName := key.Message.GetType().String()
+		_, impure := rc.impureKeyTypes[keyTypeName]
+		_, outcome := rc.outcomeKeyTypes[keyTypeName]
 		ks = &KeyState[TReference, TMetadata]{
 			keyReference:      keyReference,
-			hoisted:           rc.isHoistedKey(keyReference, key),
+			hoisted:           impure || outcome || rc.isHoistedKey(keyReference, key),
 			keyMessageFetcher: keyMessageFetcher,
 			valueState:        initialValueState[TReference, TMetadata]{},
 			evaluationQueue:   rc.evaluationQueuePicker.PickQueue(keyTypeName, false),
@@ -1334,7 +1356,9 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// Whether keys depending on this key hoist it, as opposed to
 	// nesting it into their graphlets. This is the case if the
 	// key is overridden, if it is part of the set of hoisted keys,
-	// or if no such set was provided.
+	// if no such set was provided, or if the key belongs to a
+	// function that is not pure or that describes the outcomes of
+	// one.
 	hoisted bool
 	// Keys that are overridden are created without a message
 	// fetcher. It is set with the RecursiveComputer's lock held
