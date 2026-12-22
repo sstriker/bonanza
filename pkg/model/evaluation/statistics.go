@@ -1,6 +1,7 @@
 package evaluation
 
 import (
+	"runtime"
 	"runtime/metrics"
 	"sync"
 
@@ -67,6 +68,15 @@ func registerStatisticsMetrics() {
 // stop the world.
 func getLiveHeapBytes() uint64 {
 	return readRuntimeMetric("/gc/heap/live:bytes")
+}
+
+// getHeapBytes returns the size of the heap as of the last garbage
+// collection cycle. If requested, garbage is collected first.
+func getHeapBytes(collectGarbage bool) uint64 {
+	if collectGarbage {
+		runtime.GC()
+	}
+	return getLiveHeapBytes()
 }
 
 // getGarbageCollectionCycles returns the number of garbage collection

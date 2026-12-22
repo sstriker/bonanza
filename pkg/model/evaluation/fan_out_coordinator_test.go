@@ -56,9 +56,37 @@ func (task *fanOutTestRunnerTask) evaluate(ctx context.Context) (*model_evaluati
 		evaluations:     map[uint32]int{},
 	}
 	queues := model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](2).NewQueues()
-	recursiveComputer, err := h.newRecursiveComputer(computer, queues, h.taskOverrides)
-	if err != nil {
-		return nil, err
+	var recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]
+	var err error
+	if h.sessions == nil {
+		recursiveComputer, err = h.newRecursiveComputer(computer, queues, h.taskOverrides)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		// Reuse the RecursiveComputer that was used by a previous
+		// task. The number of evaluations is tracked by the one
+		// that was created first.
+		session, ok := h.sessions.Acquire("build", 0)
+		if ok {
+			h.lock.Lock()
+			h.sessionsReusedCount++
+			h.lock.Unlock()
+		} else {
+			recursiveComputer, err = h.newRecursiveComputer(computer, queues, h.taskOverrides)
+			if err != nil {
+				return nil, err
+			}
+			session = &model_evaluation.SessionForTesting{
+				RecursiveComputer: recursiveComputer,
+				Closed:            func() {},
+			}
+		}
+		recursiveComputer = session.RecursiveComputer
+		if !model_evaluation.BeginRunForTesting(recursiveComputer, queues) {
+			return nil, errors.New("session was superseded")
+		}
+		defer h.sessions.Release("build", 0, session)
 	}
 	result, err := model_evaluation.EvaluateTaskForTesting(ctx, recursiveComputer, queues, task.keys, h.storage)
 	h.lock.Lock()
@@ -101,6 +129,10 @@ type fanOutTestHarness struct {
 
 	// The number of times evaluation was started.
 	attempts int
+
+	// If set, tasks reuse keys that were evaluated by previous ones.
+	sessions            *model_evaluation.SessionCacheForTesting
+	sessionsReusedCount int
 
 	// Closed when builds need to stop waiting for tasks to be started.
 	probeTimer chan time.Time
@@ -762,6 +794,26 @@ func TestFanOutIdenticalResults(t *testing.T) {
 		check(t, h)
 		require.NotEmpty(t, h.tasks)
 	})
+	for _, heapBytes := range []uint64{1000, 3000} {
+		t.Run(fmt.Sprintf("SessionsHeapBytes%d", heapBytes), func(t *testing.T) {
+			// If the heap exceeds the budget, no sessions
+			// should be reused. This should not affect the
+			// results.
+			h := newFanOutTestHarness(t, 4, runImmediately)
+			h.leaveUnitsToOthers = true
+			h.maximumTaskSize = 5
+			sessions := model_evaluation.NewSessionCacheForTesting(
+				clock.SystemClock,
+				time.Hour,
+				/* heapBudgetBytes = */ 2000,
+				func(collectGarbage bool) uint64 { return heapBytes },
+			)
+			h.sessions = &sessions
+			check(t, h)
+			require.Equal(t, heapBytes < 2000, h.sessionsReusedCount > 0)
+			sessions.DropAll()
+		})
+	}
 	for i := range uint64(20) {
 		t.Run(fmt.Sprintf("Random%d", i), func(t *testing.T) {
 			random := rand.New(rand.NewPCG(i, i))
@@ -846,7 +898,9 @@ func TestFanOutImpureResults(t *testing.T) {
 		require.NoError(t, err)
 		require.Contains(t, []uint32{1001, 2002}, value)
 		require.Equal(t, 2, h.attempts)
-		require.Equal(t, differentBefore+1, getFanOutMetric(t, "impure_results_total", "different_outcome"))
+		// The conflict may also be observed when the build obtains
+		// the value of K from the cache.
+		require.Greater(t, getFanOutMetric(t, "impure_results_total", "different_outcome"), differentBefore)
 		require.Equal(t, 2, h.taskEvaluations[keyK])
 	})
 

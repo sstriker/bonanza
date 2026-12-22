@@ -13,6 +13,7 @@ import (
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	"bonanza.build/pkg/storage/object"
 
+	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/util"
 
 	"google.golang.org/grpc/status"
@@ -324,4 +325,40 @@ func IsImpureResultRecordedForTesting[TReference object.BasicReference, TMetadat
 	rc.lock.RLock()
 	defer rc.lock.RUnlock()
 	return len(rc.impureResults) > 0
+}
+
+// SessionForTesting is a session that can be stored in a
+// SessionCacheForTesting.
+type SessionForTesting struct {
+	RecursiveComputer *RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]
+	Closed            func()
+}
+
+func (s *SessionForTesting) close() {
+	s.Closed()
+}
+
+// SessionCacheForTesting exposes fanOutSessionCache to tests.
+type SessionCacheForTesting struct {
+	cache *fanOutSessionCache[*SessionForTesting]
+}
+
+// NewSessionCacheForTesting exposes newFanOutSessionCache() to tests.
+func NewSessionCacheForTesting(clock clock.Clock, idleTimeout time.Duration, heapBudgetBytes uint64, getHeapBytes func(collectGarbage bool) uint64) SessionCacheForTesting {
+	return SessionCacheForTesting{cache: newFanOutSessionCache[*SessionForTesting](clock, idleTimeout, heapBudgetBytes, getHeapBytes)}
+}
+
+// Acquire exposes fanOutSessionCache.acquire() to tests.
+func (c SessionCacheForTesting) Acquire(buildID string, attempt uint32) (*SessionForTesting, bool) {
+	return c.cache.acquire(fanOutSessionKey{buildID: buildID}, attempt)
+}
+
+// Release exposes fanOutSessionCache.release() to tests.
+func (c SessionCacheForTesting) Release(buildID string, attempt uint32, session *SessionForTesting) {
+	c.cache.release(fanOutSessionKey{buildID: buildID}, attempt, session)
+}
+
+// DropAll exposes fanOutSessionCache.dropAll() to tests.
+func (c SessionCacheForTesting) DropAll() {
+	c.cache.dropAll()
 }

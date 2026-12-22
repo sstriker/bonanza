@@ -194,7 +194,17 @@ message ApplicationConfiguration {
     // available, as it does not affect keys that are already being
     // evaluated. If zero, the size of the heap is not taken into
     // account.
+    //
+    // It is also the size of the heap above which keys that were
+    // evaluated on behalf of other builders are removed from memory
+    // after completing a task.
     uint64 heap_budget_bytes = 3;
+
+    // The amount of time keys that were evaluated on behalf of another
+    // builder are kept in memory after completing a task. This allows
+    // subsequent tasks of the same build to reuse them. If not set,
+    // they are kept for one minute. If zero, they are not kept.
+    google.protobuf.Duration session_idle_timeout = 4;
   }
 
   // Options for letting other builders evaluate a part of the keys of a
