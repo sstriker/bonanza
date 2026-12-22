@@ -2,10 +2,13 @@ package evaluation_test
 
 import (
 	"context"
+	"maps"
+	"sync"
 	"testing"
 
 	"bonanza.build/pkg/storage/object"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 )
 
@@ -248,7 +251,9 @@ func TestRecursiveComputerImpureKeysDifferentHoistedKeys(t *testing.T) {
 	value, _ := newHarness().build(ctx, t, functions, impureTestOverrides, impureTestKeyRoot)
 	require.Equal(t, impureTestRootValue(1), value)
 
+	// The second build wrote its value first.
 	value1, evaluations1 := newHarness().build(ctx, t, newImpureTestFunctions(3), impureTestOverrides, impureTestKeyRoot)
+	require.Equal(t, impureTestRootValue(2), value1)
 	require.Empty(t, evaluations1)
 	value2, evaluations2 := newHarness(impureTestKeyD).build(ctx, t, newImpureTestFunctions(3), impureTestOverrides, impureTestKeyRoot)
 	require.Empty(t, evaluations2)
@@ -265,4 +270,215 @@ func TestRecursiveComputerImpureKeysConstant(t *testing.T) {
 	}
 	_, _, err := newCacheTestHarness(t).tryBuild(context.Background(), functions, impureTestOverrides, impureTestKeyRoot)
 	require.ErrorContains(t, err, "Key belongs to a function that is not pure, but does not depend on any keys for which overrides are present")
+}
+
+// getImpureResultsCount returns the number of values of keys of
+// functions that are not pure that were written to the cache, for which
+// storage reported a given outcome.
+func getImpureResultsCount(t *testing.T, outcome string) float64 {
+	metricFamilies, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	for _, metricFamily := range metricFamilies {
+		if metricFamily.GetName() == "bonanza_evaluation_impure_results_total" {
+			for _, metric := range metricFamily.GetMetric() {
+				if metric.GetLabel()[0].GetValue() == outcome {
+					return metric.GetCounter().GetValue()
+				}
+			}
+		}
+	}
+	return 0
+}
+
+func TestRecursiveComputerImpureKeysFirstValueKept(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("OtherBuildWroteFirst", func(t *testing.T) {
+		// If another build writes a different value of K while
+		// this build is evaluating it, this build continues to
+		// use its own value. Subsequent builds should use the
+		// value that was written first.
+		h := newCacheTestHarness(t)
+		functions := newImpureTestFunctions(1)
+		computeK := functions[impureTestKeyK]
+		functions[impureTestKeyK] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			value, ok := computeK(get)
+			if ok {
+				if _, _, err := h.tryBuild(ctx, newImpureTestFunctions(2), impureTestOverrides, impureTestKeyRoot); err != nil {
+					t.Errorf("Second build failed: %s", err)
+				}
+			}
+			return value, ok
+		}
+
+		sameBefore := getImpureResultsCount(t, "same_reference")
+		differentBefore := getImpureResultsCount(t, "different_reference")
+		value, _ := h.build(ctx, t, functions, impureTestOverrides, impureTestKeyRoot)
+		require.Equal(t, impureTestRootValue(1), value)
+		require.Equal(t, sameBefore+1, getImpureResultsCount(t, "same_reference"))
+		require.Equal(t, differentBefore+1, getImpureResultsCount(t, "different_reference"))
+
+		value, evaluations := h.build(ctx, t, newImpureTestFunctions(3), impureTestOverrides, impureTestKeyRoot)
+		require.Equal(t, impureTestRootValue(2), value)
+		require.Empty(t, evaluations)
+	})
+
+	t.Run("OnlyHitsOfImpureKeys", func(t *testing.T) {
+		// Only the hit of K should be written such that the first
+		// value is kept. Neither lists of missing dependencies of
+		// K nor lookup results of other keys should be.
+		h := newCacheTestHarness(t)
+		h.build(ctx, t, newImpureTestFunctions(1), impureTestOverrides, impureTestKeyRoot)
+		require.Len(t, h.storage.resultTags, 1)
+		require.NotContains(t, h.storage.resultTags, h.getInitialTagKeyHash(cacheTestValueGranularityTagKeyReference, impureTestKeyK))
+	})
+
+	t.Run("EntryOfAnotherKind", func(t *testing.T) {
+		// The first and third builds evaluate K without depending
+		// on Z, while the second one does depend on it. The third
+		// build completes first, writing a value. The second one
+		// replaces it by a list of missing dependencies, which
+		// storage keeps when the first build writes its value.
+		h := newCacheTestHarness(t)
+		newFunctions := func(valueOfK uint32, dependOnZ bool, duringK func() error) map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			functions := newImpureTestFunctions(valueOfK)
+			functions[impureTestKeyK] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				_, ok := get(impureTestKeyY)
+				if dependOnZ {
+					_, okZ := get(impureTestKeyZ)
+					ok = ok && okZ
+				}
+				if ok {
+					if err := duringK(); err != nil {
+						t.Errorf("Nested build failed: %s", err)
+					}
+				}
+				return valueOfK, ok
+			}
+			return functions
+		}
+
+		differentKindBefore := getImpureResultsCount(t, "different_kind")
+		value, _ := h.build(ctx, t, newFunctions(1, false, func() error {
+			_, _, err := h.tryBuild(ctx, newFunctions(2, true, func() error {
+				_, _, err := h.tryBuild(ctx, newFunctions(3, false, func() error { return nil }), impureTestOverrides, impureTestKeyK)
+				return err
+			}), impureTestOverrides, impureTestKeyK)
+			return err
+		}), impureTestOverrides, impureTestKeyK)
+		require.Equal(t, uint32(1), value)
+		require.Equal(t, differentKindBefore+1, getImpureResultsCount(t, "different_kind"))
+
+		// The list of missing dependencies leads to the value
+		// written by the second build.
+		value, evaluations := h.build(ctx, t, newImpureTestFunctions(4), impureTestOverrides, impureTestKeyK)
+		require.Equal(t, uint32(2), value)
+		require.Empty(t, evaluations)
+	})
+}
+
+func TestRecursiveComputerOutcomeKeysRace(t *testing.T) {
+	// Keys K1 and K2 belong to a function that is not pure, and O1
+	// and O2 describe their outcomes. Their values are 10 times the
+	// value of an overridden key, plus a number identifying the
+	// build that evaluated them. The outcomes leave out the latter.
+	// Key P depends on O1 and O2, and the root key depends on P.
+	//
+	// Three builds evaluate K1 and K2 at the same time, obtaining
+	// the same outcomes. Build C writes K1 first, and build B writes
+	// K2 first. Each build continues to use its own values, so no
+	// build derived P from the values that storage kept. As P is
+	// keyed by the values of O1 and O2, as opposed to the ones of
+	// K1 and K2, the graphlets written by the builds should still
+	// be usable. The next build should thus perform the same cache
+	// lookups and writes as the build after it, which has nothing
+	// left to do.
+	ctx := context.Background()
+	const keyI, keyJ, keyP, keyRoot = 1, 2, 1000, 1001
+	const keyK1, keyK2 = cacheTestImpureKeyBase, cacheTestImpureKeyBase + 1
+	const keyO1, keyO2 = cacheTestOutcomeKeyBase, cacheTestOutcomeKeyBase + 1
+	overrides := map[uint32]uint32{keyI: 1, keyJ: 2}
+	newFunctions := func(build uint32, duringK1, duringK2 func()) map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool) {
+		newK := func(keyOverride uint32, during func()) func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			return func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				v, ok := get(keyOverride)
+				if ok && during != nil {
+					during()
+				}
+				return 10*v + build, ok
+			}
+		}
+		newO := func(keyK uint32) func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			return func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				k, ok := get(keyK)
+				return k / 10, ok
+			}
+		}
+		return map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+			keyK1: newK(keyI, duringK1),
+			keyK2: newK(keyJ, duringK2),
+			keyO1: newO(keyK1),
+			keyO2: newO(keyK2),
+			keyP: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				o1, ok1 := get(keyO1)
+				o2, ok2 := get(keyO2)
+				return 10*o1 + o2, ok1 && ok2
+			},
+			keyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				return get(keyP)
+			},
+		}
+	}
+
+	h := newCacheTestHarness(t)
+	runBuild := func(functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool), root uint32) {
+		if _, _, err := h.tryBuild(ctx, functions, overrides, root); err != nil {
+			t.Errorf("Nested build failed: %s", err)
+		}
+	}
+
+	// Build A evaluates K1, and runs build B while evaluating K2.
+	// Build B runs build C while evaluating K1. Build C only
+	// requests O1. Builds only write their results once they
+	// complete, meaning that C writes first, followed by B and A.
+	var onceK1A sync.Once
+	evaluatedK1A := make(chan struct{})
+	functionsA := newFunctions(
+		1,
+		func() { onceK1A.Do(func() { close(evaluatedK1A) }) },
+		func() {
+			<-evaluatedK1A
+			runBuild(newFunctions(
+				2,
+				func() { runBuild(newFunctions(3, nil, nil), keyO1) },
+				nil,
+			), keyRoot)
+		},
+	)
+	differentBefore := getImpureResultsCount(t, "different_reference")
+	value, _ := h.build(ctx, t, functionsA, overrides, keyRoot)
+	require.Equal(t, uint32(12), value)
+	// B lost K1, and A lost K1 and K2.
+	require.Equal(t, differentBefore+3, getImpureResultsCount(t, "different_reference"))
+
+	// buildCounting performs a build, returning the number of tags
+	// that were resolved, and the number of tags that were written.
+	buildCounting := func(build uint32) (int, int) {
+		resolvedBefore := h.storage.resolvedTagsCount
+		tagsBefore := maps.Clone(h.storage.tags)
+		value, evaluations := h.build(ctx, t, newFunctions(build, nil, nil), overrides, keyRoot)
+		require.Equal(t, uint32(12), value)
+		require.Empty(t, evaluations)
+		written := 0
+		for keyHash, reference := range h.storage.tags {
+			if referenceBefore, ok := tagsBefore[keyHash]; !ok || referenceBefore != reference {
+				written++
+			}
+		}
+		return h.storage.resolvedTagsCount - resolvedBefore, written
+	}
+	resolvedAfterRace, writtenAfterRace := buildCounting(4)
+	resolvedNoop, writtenNoop := buildCounting(5)
+	require.Equal(t, resolvedNoop, resolvedAfterRace)
+	require.Equal(t, writtenNoop, writtenAfterRace)
 }
