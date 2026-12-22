@@ -2,6 +2,7 @@ package evaluation
 
 import (
 	"context"
+	"crypto/sha256"
 
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/storage/object"
@@ -51,4 +52,26 @@ func WaitForOutcomeComparisonsForTesting[TReference object.BasicReference, TMeta
 // BeginRunForTesting exposes RecursiveComputer.beginRun() to tests.
 func BeginRunForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](rc *RecursiveComputer[TReference, TMetadata], evaluationQueuePicker RecursiveComputerEvaluationQueuePicker[TReference, TMetadata]) bool {
 	return rc.beginRun(evaluationQueuePicker)
+}
+
+// ImpureResultForTesting is a value of a key of a function that is not
+// pure that is used by an evaluation.
+type ImpureResultForTesting struct {
+	KeyReference object.LocalReference
+	TagKeyHash   [sha256.Size]byte
+	Reference    object.LocalReference
+}
+
+// GetImpureResultsOfRunForTesting exposes
+// RecursiveComputer.getImpureResultsOfRun() to tests.
+func GetImpureResultsOfRunForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](rc *RecursiveComputer[TReference, TMetadata]) []ImpureResultForTesting {
+	var results []ImpureResultForTesting
+	for _, result := range rc.getImpureResultsOfRun() {
+		results = append(results, ImpureResultForTesting{
+			KeyReference: result.keyState.keyReference,
+			TagKeyHash:   result.tagKeyHash.Value,
+			Reference:    result.reference.GetLocalReference(),
+		})
+	}
+	return results
 }
