@@ -21,6 +21,7 @@ import (
 	model_parser "bonanza.build/pkg/model/parser"
 	model_tag "bonanza.build/pkg/model/tag"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
+	messagetype_pb "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	model_evaluation_cache_pb "bonanza.build/pkg/proto/model/evaluation/cache"
@@ -67,6 +68,7 @@ type executor struct {
 	uploadConcurrency                      uint32
 	cacheLookupResultIndirectionMaximumAge time.Duration
 	minimumCachedGraphletHeight            uint32
+	impureKeyTypes                         []messagetype_pb.TypeView
 	binaryEncoderFactory                   model_encoding.BinaryEncoderFactory
 	clock                                  clock.Clock
 	registry                               *reflection.Registry
@@ -74,6 +76,9 @@ type executor struct {
 
 // NewExecutor creates a remote worker that is capable of executing
 // remote evaluation requests.
+//
+// Keys whose type is part of impureKeyTypes may yield different values
+// if they are evaluated repeatedly. They are always hoisted.
 func NewExecutor(
 	objectDownloader object.Downloader[object.GlobalReference],
 	computerFactory ComputerFactory[buffered.Reference, *model_core.LeakCheckingReferenceMetadata[buffered.ReferenceMetadata]],
@@ -87,6 +92,7 @@ func NewExecutor(
 	uploadConcurrency uint32,
 	cacheLookupResultIndirectionMaximumAge time.Duration,
 	minimumCachedGraphletHeight uint32,
+	impureKeyTypes []messagetype_pb.TypeView,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
 	clock clock.Clock,
 	registry *reflection.Registry,
@@ -104,6 +110,7 @@ func NewExecutor(
 		uploadConcurrency:                      uploadConcurrency,
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
 		minimumCachedGraphletHeight:            minimumCachedGraphletHeight,
+		impureKeyTypes:                         impureKeyTypes,
 		binaryEncoderFactory:                   binaryEncoderFactory,
 		clock:                                  clock,
 		registry:                               registry,
@@ -294,37 +301,15 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			SetKeyReferencesWithOverridesHash(keyReferencesWithOverridesHasher.Sum(nil)).
 			SetChunkingParameters(protorecord.NewEmbedded(actionMessage.Message.GetChunkingParameters(), func(int) *int { panic("action tag key data cannot contain references") }))
 
-		// Compute the references of the GranularityTagKeyData messages
-		// from which tag key hashes of lookups of values and
-		// graphlets are derived. Graphlets are only looked up if
-		// a set of hoisted keys is provided. The set is rebuilt
-		// from its parsed form, so that different encodings of
-		// the same set yield the same tag keys.
-		computeGranularityTagKeyReference := func(granularityTagKeyData *model_evaluation_cache_pb.GranularityTagKeyDataBuilder) (object.LocalReference, error) {
-			return object.NewLocalReferenceFromData(
-				referenceFormat,
-				object.OutgoingReferencesList[object.LocalReference]{},
-				util.Must(protorecord.Marshal(granularityTagKeyData.SetActionTagKeyData(actionTagKeyData.Build()).Build())),
-			)
-		}
-		valueGranularityTagKeyReference, err := computeGranularityTagKeyReference(
-			(&model_evaluation_cache_pb.GranularityTagKeyDataBuilder{}).
-				SetValue((&wellknown.EmptyBuilder{}).Build()),
+		valueGranularityTagKeyReference, graphletGranularityTagKeyReference, err := getCacheGranularities(
+			hoistedKeys,
+			e.impureKeyTypes,
+			actionTagKeyData,
+			referenceFormat,
 		)
 		if err != nil {
 			setFailure(status.Convert(err))
 			return result
-		}
-		var graphletGranularityTagKeyReference object.LocalReference
-		if hoistedKeys != nil {
-			graphletGranularityTagKeyReference, err = computeGranularityTagKeyReference(
-				(&model_evaluation_cache_pb.GranularityTagKeyDataBuilder{}).
-					SetGraphlet(hoistedKeys.ToBuilder().Build()),
-			)
-			if err != nil {
-				setFailure(status.Convert(err))
-				return result
-			}
 		}
 
 		keysReader := model_parser.LookupParsedObjectReader(
@@ -465,6 +450,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				e.cacheLookupResultIndirectionMaximumAge,
 				e.minimumCachedGraphletHeight,
 				hoistedKeys,
+				e.impureKeyTypes,
 			)
 			for _, override := range overrideValues {
 				if err := recursiveComputer.OverrideKeyState(override.keyReference, override.value); err != nil {
@@ -641,6 +627,60 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 		resultCode = remoteworker_pb.CurrentState_Completed_FAILED
 	}
 	return resultReference, resultCode, nil
+}
+
+// getCacheGranularities returns the references of the
+// GranularityTagKeyData messages from which tag key hashes of lookups of
+// values and graphlets are derived.
+//
+// Graphlets are only looked up if a set of hoisted keys is provided. The
+// message containing the set is built from its parsed form, so that
+// different encodings of the same set yield the same tag keys.
+//
+// RecursiveComputer always hoists keys of functions that are not pure.
+// If such a key were nested, graphlets of keys depending on it would
+// contain its value without having it as part of their tag keys. Builds
+// that obtained different values would then overwrite each other's
+// graphlets. As this affects how graphlets are laid out, these types are
+// added to the set.
+//
+// TODO: Let the tool that generates sets of hoisted keys know that keys
+// of functions that are not pure are always hoisted, so that it can take
+// this into account when picking other keys.
+func getCacheGranularities(
+	hoistedKeys *HoistedKeys,
+	impureKeyTypes []messagetype_pb.TypeView,
+	actionTagKeyData *model_evaluation_cache_pb.ActionTagKeyDataBuilder,
+	referenceFormat object.ReferenceFormat,
+) (valueTagKeyReference, graphletTagKeyReference object.LocalReference, err error) {
+	computeReference := func(granularityTagKeyData *model_evaluation_cache_pb.GranularityTagKeyDataBuilder) (object.LocalReference, error) {
+		return object.NewLocalReferenceFromData(
+			referenceFormat,
+			object.OutgoingReferencesList[object.LocalReference]{},
+			util.Must(protorecord.Marshal(granularityTagKeyData.SetActionTagKeyData(actionTagKeyData.Build()).Build())),
+		)
+	}
+	valueTagKeyReference, err = computeReference(
+		(&model_evaluation_cache_pb.GranularityTagKeyDataBuilder{}).
+			SetValue((&wellknown.EmptyBuilder{}).Build()),
+	)
+	if err != nil {
+		return object.LocalReference{}, object.LocalReference{}, err
+	}
+	if hoistedKeys != nil {
+		effectiveHoistedKeys, err := hoistedKeys.WithKeyTypes(impureKeyTypes, referenceFormat)
+		if err != nil {
+			return object.LocalReference{}, object.LocalReference{}, util.StatusWrap(err, "Failed to add keys of functions that are not pure to set of hoisted keys")
+		}
+		graphletTagKeyReference, err = computeReference(
+			(&model_evaluation_cache_pb.GranularityTagKeyDataBuilder{}).
+				SetGraphlet(effectiveHoistedKeys.ToBuilder().Build()),
+		)
+		if err != nil {
+			return object.LocalReference{}, object.LocalReference{}, err
+		}
+	}
+	return valueTagKeyReference, graphletTagKeyReference, nil
 }
 
 // evaluateAndUpload evaluates a set of requested keys using a

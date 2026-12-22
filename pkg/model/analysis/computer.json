@@ -382,6 +382,7 @@
             "RegisteredFetchPlatform"
          ],
          "hasProgress": true,
+         "impure": "fetches files",
          "isLookup": false
       },
       "LabelAttrAspects": {
@@ -634,6 +635,7 @@
             "ActionEncoders"
          ],
          "hasProgress": true,
+         "impure": "executes commands",
          "isLookup": false,
          "keyContainsReferences": true
       },
