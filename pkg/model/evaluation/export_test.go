@@ -31,7 +31,7 @@ func EvaluateRestartingIfSupersededForTesting[TReference object.BasicReference, 
 	flushTags func(ctx context.Context) error,
 	maximumRestarts uint32,
 ) (*RecursiveComputer[TReference, TMetadata], error) {
-	return evaluateRestartingIfSuperseded(ctx, newRecursiveComputer, run, flushTags, maximumRestarts)
+	return evaluateRestartingIfSuperseded(ctx, newSupersededEvaluationState[TReference](), newRecursiveComputer, run, flushTags, maximumRestarts)
 }
 
 // IsSupersededForTesting returns whether an evaluation was superseded.
@@ -46,4 +46,9 @@ func IsSupersededForTesting[TReference object.BasicReference, TMetadata model_co
 // an evaluation.
 func WaitForOutcomeComparisonsForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](rc *RecursiveComputer[TReference, TMetadata]) {
 	rc.outcomeComparisons.Wait()
+}
+
+// BeginRunForTesting exposes RecursiveComputer.beginRun() to tests.
+func BeginRunForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](rc *RecursiveComputer[TReference, TMetadata], evaluationQueuePicker RecursiveComputerEvaluationQueuePicker[TReference, TMetadata]) bool {
+	return rc.beginRun(evaluationQueuePicker)
 }

@@ -82,6 +82,7 @@ go_test(
         "recursive_computer_cache_test.go",
         "recursive_computer_impure_test.go",
         "recursive_computer_outcomes_test.go",
+        "recursive_computer_runs_test.go",
         "recursive_computer_test.go",
         "wellknown_test.go",
     ],
