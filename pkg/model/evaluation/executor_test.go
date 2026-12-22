@@ -621,4 +621,53 @@ func TestExecutorFanOut(t *testing.T) {
 		require.Zero(t, lateTaskComputersCount)
 		require.LessOrEqual(t, c.coordinator.getUnitEvaluationsCount(), 3)
 	})
+
+	t.Run("ValueNotKept", func(t *testing.T) {
+		// While a task evaluates K, another build writes a
+		// different value that is kept by storage. The task should
+		// not report its own value, as the build would then use
+		// it as well.
+		const keyK = cacheTestImpureKeyBase + 1
+		getK := func(get func(uint32) (uint32, bool)) (uint32, bool) { return get(keyK) }
+		newComputeK := func(value uint32, during func()) func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			return func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				_, ok := get(fanOutTestKeyI)
+				if ok {
+					during()
+				}
+				return value, ok
+			}
+		}
+		singleBuilderFunctions := executorTestFunctions(getK)
+		singleBuilderFunctions[keyK] = newComputeK(1000, func() {})
+
+		c := newExecutorTestCluster(t)
+		otherBuilder := c.newBuilder(t /* fanOutOptions = */, nil)
+		otherBuilder.functions = singleBuilderFunctions
+		otherBuild := c.newBuild(t, keyK /* provideHoistedKeys = */, true)
+		// Storage prefers values having the lowest timestamp.
+		c.other.clock.offset.Store(int64(time.Second))
+		c.other.functions = executorTestFunctions(getK)
+		c.other.functions[keyK] = newComputeK(2000, func() {
+			if _, _, err := otherBuilder.execute(ctx, otherBuild); err != nil {
+				t.Errorf("Other build failed: %s", err)
+			}
+		})
+		var tasksCompleted atomic.Int32
+		c.runTask = func(ctx context.Context, action *executorTestAction) (executorTestResult, remoteworker_pb.CurrentState_Completed_Result, error) {
+			defer tasksCompleted.Add(1)
+			return c.other.execute(ctx, action)
+		}
+		c.coordinator.functions = executorTestFunctions(func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			c.waitUntil(func() bool { return tasksCompleted.Load() > 0 })
+			return get(keyK)
+		})
+		result, resultCode, err := c.coordinator.execute(ctx, c.newBuild(t, fanOutTestKeyRoot /* provideHoistedKeys = */, true))
+		require.NoError(t, err)
+		require.Equal(t, remoteworker_pb.CurrentState_Completed_SUCCEEDED, resultCode)
+		require.Equal(t, 1, c.other.evaluations[keyK])
+		require.Equal(t, int32(1), c.coordinator.computersCount.Load())
+		require.NotNil(t, result)
+		require.Equal(t, getSingleBuilderResult(ctx, t, singleBuilderFunctions, true), *result)
+	})
 }

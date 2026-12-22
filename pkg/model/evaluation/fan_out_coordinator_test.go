@@ -45,13 +45,15 @@ func (task *fanOutTestRunnerTask) contains(key uint32) bool {
 }
 
 // evaluate the keys of the task in a separate RecursiveComputer that uses
-// the same storage.
+// the same storage. Evaluation is not restarted if storage kept another
+// value of a key of a function that is not pure.
 func (task *fanOutTestRunnerTask) evaluate(ctx context.Context) (*model_evaluation.FanOutTaskResultForTesting, error) {
 	h := task.harness
 	computer := &cacheTestComputer{
-		functions:   h.taskFunctions,
-		getFailure:  h.getFailure,
-		evaluations: map[uint32]int{},
+		functions:       h.taskFunctions,
+		compareOutcomes: h.compareOutcomes,
+		getFailure:      h.getFailure,
+		evaluations:     map[uint32]int{},
 	}
 	queues := model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](2).NewQueues()
 	recursiveComputer, err := h.newRecursiveComputer(computer, queues, h.taskOverrides)
@@ -96,6 +98,9 @@ type fanOutTestHarness struct {
 	heapBudgetBytes        uint64
 	maximumTaskSize        uint32
 	maximumConcurrentTasks uint32
+
+	// The number of times evaluation was started.
+	attempts int
 
 	// Closed when builds need to stop waiting for tasks to be started.
 	probeTimer chan time.Time
@@ -152,6 +157,7 @@ func newFanOutTestHarness(t *testing.T, localConcurrency uint32, runner fanOutTe
 		)
 	}
 	h.startAttempt = func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+		h.attempts++
 	}
 	return h
 }
@@ -186,11 +192,21 @@ func getFanOutStackTrace(err error) []object.LocalReference {
 }
 
 func getFanOutUnitsNotFoundCount(t *testing.T) float64 {
+	return getFanOutMetric(t, "units_not_found_total", "")
+}
+
+// getFanOutMetric returns the value of a counter. If the counter is
+// partitioned by outcome, only a single one is considered.
+func getFanOutMetric(t *testing.T, name, outcome string) float64 {
 	metricFamilies, err := prometheus.DefaultGatherer.Gather()
 	require.NoError(t, err)
 	for _, metricFamily := range metricFamilies {
-		if metricFamily.GetName() == "bonanza_evaluation_fan_out_units_not_found_total" {
-			return metricFamily.GetMetric()[0].GetCounter().GetValue()
+		if metricFamily.GetName() == "bonanza_evaluation_fan_out_"+name {
+			for _, metric := range metricFamily.GetMetric() {
+				if outcome == "" || metric.GetLabel()[0].GetValue() == outcome {
+					return metric.GetCounter().GetValue()
+				}
+			}
 		}
 	}
 	return 0
@@ -758,6 +774,325 @@ func TestFanOutIdenticalResults(t *testing.T) {
 			check(t, h)
 		})
 	}
+}
+
+// waitForFanOutImpureResults blocks until values have been compared with a
+// given outcome. If it takes too long, it returns, so that assertions of
+// the test fail.
+func waitForFanOutImpureResults(t *testing.T, outcome string, before float64) {
+	for i := 0; i < 10000 && getFanOutMetric(t, "impure_results_total", outcome) == before; i++ {
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestFanOutImpureResults(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	// A and B both depend on K, which yields a different value every
+	// time it is evaluated. Let two builders evaluate them at the same
+	// time, so that neither of them can use the value of the other. The
+	// runner does not restart tasks, meaning that they always complete
+	// using their own value.
+	const keyK = cacheTestImpureKeyBase + 1
+	newHarness := func(t *testing.T) (*fanOutTestHarness, fanOutTestFunctions) {
+		var lock sync.Mutex
+		evaluationsOfK := uint32(0)
+		var bothEvaluatingK sync.WaitGroup
+		bothEvaluatingK.Add(2)
+		functions := fanOutTestFunctions{
+			fanOutTestKeyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				a, okA := get(fanOutTestKeyUnitA)
+				b, okB := get(fanOutTestKeyUnitB)
+				return 1000*a + b, okA && okB
+			},
+			fanOutTestKeyUnitA: fanOutTestSum(keyK),
+			fanOutTestKeyUnitB: fanOutTestSum(keyK),
+			keyK: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				if _, ok := get(fanOutTestKeyI); !ok {
+					return 0, false
+				}
+				lock.Lock()
+				evaluationsOfK++
+				value := evaluationsOfK
+				lock.Unlock()
+				if value <= 2 {
+					bothEvaluatingK.Done()
+					bothEvaluatingK.Wait()
+				}
+				return value, true
+			},
+		}
+		h := newFanOutTestHarness(t, 4, runImmediately)
+		h.leaveUnitsToOthers = true
+		h.maximumTaskSize = 1
+		return h, functions
+	}
+
+	t.Run("DifferentOutcome", func(t *testing.T) {
+		// Evaluation should be restarted once. Afterwards, A and B
+		// should have been evaluated using the same value of K.
+		h, functions := newHarness(t)
+		// Let the build complete after values have been compared.
+		// If it completes before that, it doesn't need to be
+		// restarted, as it only used a single value of K.
+		differentBefore := getFanOutMetric(t, "impure_results_total", "different_outcome")
+		computeRoot := functions[fanOutTestKeyRoot]
+		functions[fanOutTestKeyRoot] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			value, ok := computeRoot(get)
+			if ok {
+				waitForFanOutImpureResults(t, "different_outcome", differentBefore)
+			}
+			return value, ok
+		}
+		value, _, err := h.buildUnits(ctx, functions, fanOutTestKeyRoot)
+		require.NoError(t, err)
+		require.Contains(t, []uint32{1001, 2002}, value)
+		require.Equal(t, 2, h.attempts)
+		require.Equal(t, differentBefore+1, getFanOutMetric(t, "impure_results_total", "different_outcome"))
+		require.Equal(t, 2, h.taskEvaluations[keyK])
+	})
+
+	t.Run("SameOutcome", func(t *testing.T) {
+		// Evaluation should not be restarted. Whether comparing
+		// outcomes requires values of other keys should not matter.
+		h, functions := newHarness(t)
+		h.compareOutcomes = func(get func(uint32) (uint32, bool), own, kept uint32) (model_evaluation.OutcomeComparison, error) {
+			if _, ok := get(fanOutTestKeyP); !ok {
+				return model_evaluation.OutcomeDifferent, model_evaluation.ErrMissingDependency
+			}
+			return model_evaluation.OutcomeSame, nil
+		}
+		functions[fanOutTestKeyP] = fanOutTestSum(fanOutTestKeyI)
+		// Let the build complete after values have been compared.
+		sameBefore := getFanOutMetric(t, "impure_results_total", "same_outcome")
+		computeRoot := functions[fanOutTestKeyRoot]
+		functions[fanOutTestKeyRoot] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			value, ok := computeRoot(get)
+			if ok {
+				waitForFanOutImpureResults(t, "same_outcome", sameBefore)
+			}
+			return value, ok
+		}
+		_, _, err := h.buildUnits(ctx, functions, fanOutTestKeyRoot)
+		require.NoError(t, err)
+		require.Equal(t, 1, h.attempts)
+	})
+
+	// Let the build evaluate K at the same time as a task that evaluates
+	// A. The value of the task is the one that storage keeps. Values of
+	// at least 100 describe failures.
+	buildWithLocalK := func(t *testing.T, valueOfTask, valueOfBuild uint32, outcome string, configure func(h *fanOutTestHarness)) (*fanOutTestHarness, uint32) {
+		buildEvaluatingK := make(chan struct{})
+		functionsOfTask := fanOutTestFunctions{
+			fanOutTestKeyUnitA: fanOutTestSum(keyK),
+			keyK: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				_, ok := get(fanOutTestKeyI)
+				return valueOfTask, ok
+			},
+		}
+		h := newFanOutTestHarness(t, 4, nil)
+		h.leaveUnitsToOthers = true
+		h.compareOutcomes = func(get func(uint32) (uint32, bool), own, kept uint32) (model_evaluation.OutcomeComparison, error) {
+			if own < 100 && kept >= 100 {
+				return model_evaluation.OutcomeKeptFailure, nil
+			}
+			return model_evaluation.OutcomeDifferent, nil
+		}
+		h.runner = func(ctx context.Context, task *fanOutTestRunnerTask) (*model_evaluation.FanOutTaskResultForTesting, error) {
+			task.reportExecuting()
+			<-buildEvaluatingK
+			h.taskFunctions = functionsOfTask
+			return task.evaluate(ctx)
+		}
+		var evaluatingOnce sync.Once
+		comparedBefore := getFanOutMetric(t, "impure_results_total", outcome)
+		if configure != nil {
+			configure(h)
+		}
+		value, _, err := h.buildUnits(ctx, fanOutTestFunctions{
+			fanOutTestKeyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				// Don't complete until values were compared.
+				k, okK := get(keyK)
+				a, okA := get(fanOutTestKeyUnitA)
+				if okK && okA {
+					waitForFanOutImpureResults(t, outcome, comparedBefore)
+				}
+				return 1000*a + k, okK && okA
+			},
+			fanOutTestKeyUnitA: fanOutTestSum(keyK),
+			fanOutTestKeyP:     fanOutTestSum(fanOutTestKeyI),
+			keyK: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				if _, ok := get(fanOutTestKeyI); !ok {
+					return 0, false
+				}
+				evaluatingOnce.Do(func() { close(buildEvaluatingK) })
+				for !model_evaluation.IsImpureResultRecordedForTesting(h.recursiveComputer) {
+					time.Sleep(time.Millisecond)
+				}
+				return valueOfBuild, true
+			},
+		}, fanOutTestKeyRoot)
+		require.NoError(t, err)
+		require.Greater(t, getFanOutMetric(t, "impure_results_total", outcome), comparedBefore)
+		return h, value
+	}
+
+	t.Run("SameOutcomeValueOfBuild", func(t *testing.T) {
+		// The value of the task is known by the time the build
+		// starts to use its own. These should be compared, even
+		// though P, which is needed to do so, is not needed for
+		// anything else.
+		h, value := buildWithLocalK(t, 2, 1, "same_outcome", func(h *fanOutTestHarness) {
+			h.compareOutcomes = func(get func(uint32) (uint32, bool), own, kept uint32) (model_evaluation.OutcomeComparison, error) {
+				if _, ok := get(fanOutTestKeyP); !ok {
+					return model_evaluation.OutcomeDifferent, model_evaluation.ErrMissingDependency
+				}
+				return model_evaluation.OutcomeSame, nil
+			}
+		})
+		require.Equal(t, uint32(1001), value)
+		require.Equal(t, 1, h.attempts)
+	})
+
+	t.Run("OtherBuilderFailure", func(t *testing.T) {
+		// If the build obtained a successful outcome, it should
+		// continue to use it, even though storage kept a failure.
+		h, value := buildWithLocalK(t, 100, 1, "kept_failure", nil)
+		require.Equal(t, uint32(1001), value)
+		require.Equal(t, 1, h.attempts)
+	})
+
+	// Return a function for K that yields a value describing a success,
+	// while another build writes one that describes a failure first.
+	newComputeKNotKept := func(t *testing.T, h *fanOutTestHarness) func(get func(uint32) (uint32, bool)) (uint32, bool) {
+		var otherBuildOnce sync.Once
+		return func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			if _, ok := get(fanOutTestKeyI); !ok {
+				return 0, false
+			}
+			otherBuildOnce.Do(func() {
+				if _, _, err := newCacheTestHarnessWithStorage(h.storage).tryBuild(ctx, fanOutTestFunctions{
+					keyK: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+						_, ok := get(fanOutTestKeyI)
+						return 100, ok
+					},
+				}, fanOutTestOverrides, keyK); err != nil {
+					t.Errorf("Other build failed: %s", err)
+				}
+			})
+			return 1, true
+		}
+	}
+
+	t.Run("UnitFailure", func(t *testing.T) {
+		// The build uses a value of K that storage did not keep,
+		// while the task uses the one that was kept, causing A to
+		// fail. The build should not fail.
+		h := newFanOutTestHarness(t, 4, nil)
+		h.leaveUnitsToOthers = true
+		var isTaskEvaluating atomic.Bool
+		h.getFailure = func(key uint32) error {
+			if key == fanOutTestKeyUnitA && isTaskEvaluating.Load() {
+				return errors.New("K describes a failure")
+			}
+			return nil
+		}
+		h.compareOutcomes = func(get func(uint32) (uint32, bool), own, kept uint32) (model_evaluation.OutcomeComparison, error) {
+			if own < 100 && kept >= 100 {
+				return model_evaluation.OutcomeKeptFailure, nil
+			}
+			return model_evaluation.OutcomeDifferent, nil
+		}
+		h.runner = func(ctx context.Context, task *fanOutTestRunnerTask) (*model_evaluation.FanOutTaskResultForTesting, error) {
+			task.reportExecuting()
+			isTaskEvaluating.Store(true)
+			defer isTaskEvaluating.Store(false)
+			return task.evaluate(ctx)
+		}
+		value, evaluations, err := h.buildUnits(ctx, fanOutTestFunctions{
+			fanOutTestKeyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				k, ok := get(keyK)
+				if !ok {
+					return 0, false
+				}
+				a, ok := get(fanOutTestKeyUnitA)
+				return 1000*a + k, ok
+			},
+			fanOutTestKeyUnitA: fanOutTestSum(keyK),
+			keyK:               newComputeKNotKept(t, h),
+		}, fanOutTestKeyRoot)
+		require.NoError(t, err)
+		require.Equal(t, uint32(1001), value)
+		require.Equal(t, 1, h.attempts)
+		require.Equal(t, 1, h.getTasksCount(fanOutTestKeyUnitA))
+		require.Equal(t, 1, evaluations[fanOutTestKeyUnitA])
+	})
+
+	t.Run("ValueNotKept", func(t *testing.T) {
+		// Another build writes a failure while a task evaluates
+		// K. As the task uses its own value, so should the build.
+		// Otherwise it would not be able to find A.
+		h := newFanOutTestHarness(t, 4, runImmediately)
+		h.leaveUnitsToOthers = true
+		value, evaluations, err := h.buildUnits(ctx, fanOutTestFunctions{
+			fanOutTestKeyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				a, ok := get(fanOutTestKeyUnitA)
+				if !ok {
+					return 0, false
+				}
+				k, ok := get(keyK)
+				return 1000*a + k, ok
+			},
+			fanOutTestKeyUnitA: fanOutTestSum(keyK),
+			keyK:               newComputeKNotKept(t, h),
+		}, fanOutTestKeyRoot)
+		require.NoError(t, err)
+		require.Equal(t, uint32(1001), value)
+		require.Equal(t, 1, h.attempts)
+		require.NotContains(t, evaluations, uint32(fanOutTestKeyUnitA))
+	})
+
+	t.Run("OtherBuilderSuccess", func(t *testing.T) {
+		// In the opposite case evaluation should be restarted, so
+		// that it uses the successful outcome.
+		h, value := buildWithLocalK(t, 1, 100, "different_outcome", nil)
+		require.Equal(t, uint32(1001), value)
+		require.Equal(t, 2, h.attempts)
+	})
+
+	t.Run("TaskOfPreviousAttempt", func(t *testing.T) {
+		// Tasks that are executing when evaluation is restarted
+		// should be cancelled, and not prevent tasks from being
+		// created after evaluation is restarted.
+		h, functions := newHarness(t)
+		h.maximumConcurrentTasks = 3
+		functions[fanOutTestKeyRoot] = fanOutTestSum(fanOutTestKeyUnitA, fanOutTestKeyUnitB, fanOutTestKeyUnitC)
+		functions[fanOutTestKeyUnitC] = fanOutTestSum(fanOutTestKeyI)
+		cancelled := make(chan struct{})
+		cExecuting := make(chan struct{})
+		h.runner = func(ctx context.Context, task *fanOutTestRunnerTask) (*model_evaluation.FanOutTaskResultForTesting, error) {
+			if task.contains(fanOutTestKeyUnitC) {
+				task.reportExecuting()
+				if h.getTasksCount(fanOutTestKeyUnitC) == 1 {
+					close(cExecuting)
+					<-ctx.Done()
+					close(cancelled)
+					return nil, status.FromContextError(ctx.Err()).Err()
+				}
+				return task.evaluate(ctx)
+			}
+			task.reportExecuting()
+			<-cExecuting
+			return task.evaluate(ctx)
+		}
+		value, evaluations, err := h.buildUnits(ctx, functions, fanOutTestKeyRoot)
+		require.NoError(t, err)
+		require.Contains(t, []uint32{7, 9}, value)
+		require.Equal(t, 2, h.attempts)
+		require.NotContains(t, evaluations, uint32(fanOutTestKeyUnitC))
+		<-cancelled
+	})
 }
 
 func TestShouldFanOut(t *testing.T) {
