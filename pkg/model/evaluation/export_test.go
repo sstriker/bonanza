@@ -317,3 +317,11 @@ var (
 	// tests.
 	CheckFanOutDeadlineForTesting = checkFanOutDeadline
 )
+
+// IsImpureResultRecordedForTesting returns whether any values of keys of
+// functions that are not pure were used.
+func IsImpureResultRecordedForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](rc *RecursiveComputer[TReference, TMetadata]) bool {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	return len(rc.impureResults) > 0
+}
