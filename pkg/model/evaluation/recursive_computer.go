@@ -98,7 +98,6 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	cacheKeyedEncoder                  model_encoding.KeyedBinaryEncoder
 	clock                              clock.Clock
 	hoistedKeys                        *HoistedKeys
-	impureKeyTypes                     map[string]struct{}
 
 	// Options that are needed to construct B-trees and messages
 	// containing Spillable fields that are stored in evaluation
@@ -117,6 +116,11 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 
 	// Map of all keys that have been requested.
 	keys map[object.LocalReference]*KeyState[TReference, TMetadata]
+	// Number of keys that are overridden.
+	overriddenKeysCount uint64
+	// Properties of the types of these keys, keyed by the name of
+	// the type.
+	keyTypes map[string]*keyTypeProperties[TReference, TMetadata]
 
 	// Whether beginRun() is used to evaluate multiple sets of keys,
 	// and the keys that were created since it was last called.
@@ -210,7 +214,6 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		cacheKeyedEncoder:                  cacheKeyedEncoder,
 		clock:                              clock,
 		hoistedKeys:                        hoistedKeys,
-		impureKeyTypes:                     make(map[string]struct{}, len(impureKeyTypes)),
 
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
 
@@ -227,17 +230,19 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		},
 
 		keys:            map[object.LocalReference]*KeyState[TReference, TMetadata]{},
+		keyTypes:        map[string]*keyTypeProperties[TReference, TMetadata]{},
 		impureResults:   map[[sha256.Size]byte]TReference{},
 		retainedResults: map[[sha256.Size]byte]TReference{},
 		drained:         make(chan struct{}),
 
 		outcomeComparisonsContext: context.Background(),
 	}
+	registerStatisticsMetrics()
 	if len(impureKeyTypes) > 0 {
 		registerImpureResultsMetrics()
 	}
 	for _, keyType := range impureKeyTypes {
-		rc.impureKeyTypes[keyType.String()] = struct{}{}
+		rc.getKeyTypePropertiesLocked(keyType.String()).impure = true
 	}
 	rc.blockedKeys.init()
 	rc.evaluatingKeys.init()
@@ -281,6 +286,10 @@ func (rc *RecursiveComputer[TReference, TMetadata]) beginRun(evaluationQueuePick
 	rc.keysCreatedDuringRun = rc.keysCreatedDuringRun[:0]
 	rc.servesMultipleRuns = true
 	rc.evaluationQueuePicker = evaluationQueuePicker
+	for keyTypeName, keyType := range rc.keyTypes {
+		keyType.evaluationQueue = evaluationQueuePicker.PickQueue(keyTypeName, false)
+		keyType.cacheLookupQueue = evaluationQueuePicker.PickQueue(keyTypeName, true)
+	}
 	rc.evaluatableKeysCount = 0
 	rc.blockedKeys.init()
 	rc.shouldStopUploading = false
@@ -367,6 +376,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) completeKeyLocked(ks *KeySta
 			rc.enqueueForEvaluation(ks)
 		} else if len(missingDependencies) == 0 {
 			// Successful evaluation.
+			if oldValueState.isCacheLookup() {
+				ks.keyType.cachedKeysTotal.Inc()
+			} else {
+				ks.keyType.computedKeysTotal.Inc()
+			}
 			rc.evaluatedKeyState(ks)
 		} else {
 			if ks.blockedCount != 0 {
@@ -591,7 +605,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) evaluatedKeyState(ks *KeySta
 }
 
 func (rc *RecursiveComputer[TReference, TMetadata]) forceUnblockKeyState(ks *KeyState[TReference, TMetadata], blockedOn []*KeyState[TReference, TMetadata]) {
-	if ks.blockedCount != uint(len(blockedOn)) {
+	if ks.blockedCount != uint32(len(blockedOn)) {
 		panic("key blocked count does not match the provided number of blockers")
 	}
 	for _, ksBlocker := range blockedOn {
@@ -631,20 +645,30 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storesGraphlets(ks *KeyState
 	return rc.hoistedKeys != nil && !ks.impure
 }
 
+// getKeyTypePropertiesLocked returns the properties of all keys of a
+// given type.
+func (rc *RecursiveComputer[TReference, TMetadata]) getKeyTypePropertiesLocked(keyTypeName string) *keyTypeProperties[TReference, TMetadata] {
+	properties, ok := rc.keyTypes[keyTypeName]
+	if !ok {
+		properties = newKeyTypeProperties(keyTypeName, rc.evaluationQueuePicker)
+		rc.keyTypes[keyTypeName] = properties
+	}
+	return properties
+}
+
 func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(keyReference object.LocalReference, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], keyMessageFetcher messageFetcher[TReference, TMetadata]) *KeyState[TReference, TMetadata] {
 	ks, ok := rc.keys[keyReference]
 	if !ok {
 		// Brand new key.
 		keyTypeName := key.Message.GetType().String()
-		_, impure := rc.impureKeyTypes[keyTypeName]
+		keyType := rc.getKeyTypePropertiesLocked(keyTypeName)
 		ks = &KeyState[TReference, TMetadata]{
 			keyReference:      keyReference,
-			hoisted:           impure || rc.isHoistedKey(keyReference, key),
-			impure:            impure,
+			keyType:           keyType,
+			hoisted:           keyType.impure || rc.isHoistedKey(keyReference, key),
+			impure:            keyType.impure,
 			keyMessageFetcher: keyMessageFetcher,
 			valueState:        initialValueState[TReference, TMetadata]{},
-			evaluationQueue:   rc.evaluationQueuePicker.PickQueue(keyTypeName, false),
-			cacheLookupQueue:  rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
 		}
 		rc.keys[keyReference] = ks
 		if rc.servesMultipleRuns {
@@ -729,6 +753,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReferenc
 				value: value,
 			},
 		}
+		rc.overriddenKeysCount++
 	}
 	rc.lock.Unlock()
 	return nil
@@ -812,9 +837,9 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetProgress(ctx context.Cont
 }
 
 func (rc *RecursiveComputer[TReference, TMetadata]) enqueueForEvaluation(ks *KeyState[TReference, TMetadata]) {
-	rceq := ks.evaluationQueue
+	rceq := ks.keyType.evaluationQueue
 	if ks.valueState.isCacheLookup() {
-		rceq = ks.cacheLookupQueue
+		rceq = ks.keyType.cacheLookupQueue
 	}
 	rceq.queuedKeys.pushLast(ks)
 	rc.evaluatableKeysCount++
@@ -1537,6 +1562,9 @@ func (kf *staticMessageFetcher[TReference, TMetadata]) getAny(ctx context.Contex
 type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	// Constant fields.
 	keyReference object.LocalReference
+	// Properties of the key's type. This is not set for keys that
+	// are overridden.
+	keyType *keyTypeProperties[TReference, TMetadata]
 	// Whether keys depending on this key hoist it, as opposed to
 	// nesting it into their graphlets. This is the case if the
 	// key is overridden, if it is part of the set of hoisted keys,
@@ -1561,17 +1589,17 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// The number of keys on which this key depends that have not
 	// been computed yet. Keys may not be queued if this field is
 	// non-zero.
-	blockedCount uint
+	blockedCount uint32
+	// The number of times evaluation of the key was restarted.
+	restarts uint32
 
 	// If this key has not been evaluated, this field contains the
 	// list of other keys whose execution currently is blocked on
 	// the value of this key.
 	blocking []*KeyState[TReference, TMetadata]
 
-	evaluationQueue  *RecursiveComputerEvaluationQueue[TReference, TMetadata]
-	cacheLookupQueue *RecursiveComputerEvaluationQueue[TReference, TMetadata]
-	evaluatedWait    chan struct{}
-	valueState       valueState[TReference, TMetadata]
+	evaluatedWait chan struct{}
+	valueState    valueState[TReference, TMetadata]
 
 	// The object derived from the value, if requested. It is
 	// stored here instead of in valueState, as the value state is
@@ -1580,7 +1608,6 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 
 	firstEvaluationStart   time.Time
 	currentEvaluationStart time.Time
-	restarts               uint32
 
 	// The progress that the evaluation function reported most
 	// recently while evaluating the key. This field is cleared when

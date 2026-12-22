@@ -20,6 +20,7 @@ go_library(
         "message_description.go",
         "recursive_computer.go",
         "recursive_computer_evaluation_queues.go",
+        "statistics.go",
     ],
     importpath = "bonanza.build/pkg/model/evaluation",
     visibility = ["//visibility:public"],
