@@ -160,6 +160,7 @@ func main() {
 										remoteexecution_pb.NewExecutionClient(executionGRPCClient),
 										executionClientPrivateKey,
 										executionClientCertificateChain,
+										/* priority = */ 0,
 									),
 									(model_executewithstorage_pb.ActionView{}).Type(),
 								),

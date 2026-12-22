@@ -226,6 +226,7 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 					remoteexecution_pb.NewExecutionClient(remoteExecutorClient),
 					clientPrivateKey,
 					clientCertificateChain,
+					/* priority = */ 0,
 				),
 				(model_executewithstorage_pb.ActionView{}).Type(),
 			),

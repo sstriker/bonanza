@@ -20,19 +20,24 @@ type remoteClient struct {
 	executionClient        remoteexecution_pb.ExecutionClient
 	clientPrivateKey       *ecdh.PrivateKey
 	clientCertificateChain [][]byte
+	priority               int32
 }
 
 // NewRemoteClient creates a new remote execution client that uses a
-// provided gRPC client and X.509 client key pair.
+// provided gRPC client and X.509 client key pair. All actions are
+// submitted using the same priority, where lower values cause actions to
+// be run sooner. Zero corresponds to the default priority.
 func NewRemoteClient(
 	executionClient remoteexecution_pb.ExecutionClient,
 	clientPrivateKey *ecdh.PrivateKey,
 	clientCertificateChain [][]byte,
+	priority int32,
 ) Client[[]byte, []byte, []byte] {
 	return &remoteClient{
 		executionClient:        executionClient,
 		clientPrivateKey:       clientPrivateKey,
 		clientCertificateChain: clientCertificateChain,
+		priority:               priority,
 	}
 }
 
@@ -69,8 +74,8 @@ func (c *remoteClient) RunAction(ctx context.Context, platformECDHPublicKey *ecd
 		ctxWithCancel, cancel := context.WithCancel(ctx)
 		defer cancel()
 		client, err := c.executionClient.Execute(ctxWithCancel, remoteexecution_pb.ExecuteRequest_builder{
-			Action: action,
-			// TODO: Priority.
+			Action:   action,
+			Priority: c.priority,
 		}.Build())
 		if err != nil {
 			*errOut = err
