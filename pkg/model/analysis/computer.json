@@ -347,7 +347,8 @@
             "FileCreationParameters",
             "RegisteredFetchPlatform"
          ],
-         "hasProgress": true
+         "hasProgress": true,
+         "impure": "fetches files"
       },
       "LabelAttrAspects": {
          "dependsOn": [
@@ -575,6 +576,7 @@
             "ActionEncoders"
          ],
          "hasProgress": true,
+         "impure": "executes commands",
          "keyContainsReferences": true
       },
       "RegisteredExecutionPlatforms": {
