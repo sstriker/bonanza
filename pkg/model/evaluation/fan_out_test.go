@@ -48,9 +48,9 @@ func fanOutTestSum(dependencies ...uint32) func(get func(uint32) (uint32, bool))
 
 // fanOutTestTask is the outcome of evaluating keys as part of a task.
 type fanOutTestTask struct {
-	evaluations     map[uint32]int
-	neededCutPoints map[object.LocalReference][]object.LocalReference
-	err             error
+	evaluations map[uint32]int
+	result      model_evaluation.TaskResultForTesting
+	err         error
 }
 
 // runTask evaluates a set of keys in the same way as a builder does on
@@ -71,10 +71,13 @@ func (h *cacheTestHarness) runTask(ctx context.Context, t *testing.T, functions 
 	keyStates, err := model_evaluation.StartTaskForTesting(recursiveComputer, keys)
 	require.NoError(t, err)
 	err = model_evaluation.EvaluateAndUploadForTesting(ctx, recursiveComputer, queues, keyStates /* uploadConcurrency = */, 2)
+	result, decodedResult, errResult := model_evaluation.GetTaskResultForTesting(ctx, recursiveComputer, keyStates, err, h.storage)
+	require.NoError(t, errResult)
+	require.Equal(t, result, decodedResult)
 	return fanOutTestTask{
-		evaluations:     computer.evaluations,
-		neededCutPoints: model_evaluation.GetNeededCutPointsForTesting(recursiveComputer, keyStates),
-		err:             err,
+		evaluations: computer.evaluations,
+		result:      result,
+		err:         err,
 	}
 }
 
@@ -102,7 +105,7 @@ func TestTaskNeededCutPoints(t *testing.T) {
 		require.Equal(t, model_evaluation.ErrStalledForTesting, task.err)
 		require.Equal(t, map[object.LocalReference][]object.LocalReference{
 			cacheTestKeyReference(fanOutTestKeyCutPointA): {cacheTestKeyReference(fanOutTestKeyCutPointC)},
-		}, task.neededCutPoints)
+		}, task.result.WaitingKeys)
 		require.NotContains(t, task.evaluations, uint32(fanOutTestKeyCutPointB))
 		require.NotContains(t, task.evaluations, uint32(fanOutTestKeyCutPointC))
 		task = h.runTask(ctx, t, functions, fanOutTestKeyCutPointD)
@@ -136,14 +139,14 @@ func TestTaskNeededCutPoints(t *testing.T) {
 			cacheTestKeyReference(fanOutTestKeyCutPointA): {},
 			cacheTestKeyReference(fanOutTestKeyCutPointB): {},
 			cacheTestKeyReference(fanOutTestKeyCutPointC): {cacheTestKeyReference(fanOutTestKeyCutPointD)},
-		}, task.neededCutPoints)
+		}, task.result.WaitingKeys)
 
 		// If only A is requested, B should not be evaluated.
 		task = h.runTask(ctx, t, functions, fanOutTestKeyCutPointA)
 		require.Equal(t, model_evaluation.ErrStalledForTesting, task.err)
 		require.Equal(t, map[object.LocalReference][]object.LocalReference{
 			cacheTestKeyReference(fanOutTestKeyCutPointA): {cacheTestKeyReference(fanOutTestKeyCutPointB)},
-		}, task.neededCutPoints)
+		}, task.result.WaitingKeys)
 	})
 
 	t.Run("Failure", func(t *testing.T) {
@@ -168,9 +171,34 @@ func TestTaskNeededCutPoints(t *testing.T) {
 			fanOutTestKeyCutPointB: fanOutTestSum(fanOutTestKeyI),
 			fanOutTestKeyP:         fanOutTestSum(fanOutTestKeyCutPointB),
 		}
-		require.ErrorContains(t, h.runTask(ctx, t, functions, fanOutTestKeyCutPointA, fanOutTestKeyCutPointB, fanOutTestKeyP).err, "A is broken")
-		task := h.runTask(ctx, t, functions, fanOutTestKeyCutPointB)
+		task := h.runTask(ctx, t, functions, fanOutTestKeyCutPointA, fanOutTestKeyCutPointB, fanOutTestKeyP)
+		require.Contains(t, task.result.Err, "A is broken")
+		require.Equal(t, []object.LocalReference{cacheTestKeyReference(fanOutTestKeyCutPointA)}, task.result.StackTrace)
+		task = h.runTask(ctx, t, functions, fanOutTestKeyCutPointB)
 		require.NoError(t, task.err)
 		require.Empty(t, task.evaluations)
+	})
+
+	t.Run("ImpureResults", func(t *testing.T) {
+		// The value of K that was used should be reported,
+		// regardless of whether it was computed by the task.
+		h := newCacheTestHarness(t)
+		functions := fanOutTestFunctions{
+			fanOutTestKeyCutPointA: fanOutTestSum(cacheTestImpureKeyBase, fanOutTestKeyCutPointC),
+			fanOutTestKeyCutPointB: fanOutTestSum(cacheTestImpureKeyBase),
+			cacheTestImpureKeyBase: fanOutTestSum(fanOutTestKeyI),
+			fanOutTestKeyCutPointC: fanOutTestSum(fanOutTestKeyI),
+		}
+		task := h.runTask(ctx, t, functions, fanOutTestKeyCutPointA, fanOutTestKeyCutPointB)
+		require.Equal(t, model_evaluation.ErrStalledForTesting, task.err)
+		require.Equal(t, []object.LocalReference{cacheTestKeyReference(fanOutTestKeyCutPointC)}, task.result.NeededKeys)
+		impureResults := task.result.ImpureResults
+		require.Len(t, impureResults, 1)
+		require.Equal(t, cacheTestKeyReference(cacheTestImpureKeyBase), impureResults[0].KeyReference)
+		require.Equal(t, h.storage.tags[impureResults[0].TagKeyHash], impureResults[0].Reference)
+
+		task = h.runTask(ctx, t, functions, fanOutTestKeyCutPointA)
+		require.NotContains(t, task.evaluations, uint32(cacheTestImpureKeyBase))
+		require.Equal(t, impureResults, task.result.ImpureResults)
 	})
 }
