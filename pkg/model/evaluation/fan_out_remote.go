@@ -45,6 +45,9 @@ type FanOutOptions struct {
 	// The size of the heap above which cut points are left for
 	// other builders to evaluate. If zero, there is no limit.
 	HeapBudgetBytes uint64
+	// The amount of time keys that were evaluated on behalf of another
+	// builder are kept in memory after a task completes.
+	SessionIdleTimeout time.Duration
 }
 
 // fanOutBuild contains the parameters of tasks that are the same for all

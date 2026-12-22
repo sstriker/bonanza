@@ -99,19 +99,28 @@ func (s *executorTestStorage) ResolveTag(ctx context.Context, namespace object.N
 	return value, true, nil
 }
 
+// evictSignedTags removes all tags, as if their leases expired.
+func (s *executorTestStorage) evictSignedTags() {
+	s.tagsLock.Lock()
+	defer s.tagsLock.Unlock()
+	clear(s.signedTags)
+}
+
 // executorTestClock is a clock whose time can be adjusted. Timers that
-// would cause tasks to be abandoned never fire.
+// would cause tasks to be abandoned or sessions to be dropped never fire.
 type executorTestClock struct {
 	clock.Clock
 	offset atomic.Int64
 }
+
+const executorTestSessionIdleTimeout = 42 * time.Minute
 
 func (c *executorTestClock) Now() time.Time {
 	return time.Unix(1700000000, 0).Add(time.Duration(c.offset.Load()))
 }
 
 func (c *executorTestClock) NewTimer(d time.Duration) (clock.Timer, <-chan time.Time) {
-	if d == model_evaluation.FanOutProbeTimeForTesting {
+	if d == model_evaluation.FanOutProbeTimeForTesting || d == executorTestSessionIdleTimeout {
 		return time.NewTimer(time.Hour), nil
 	}
 	return c.Clock.NewTimer(d)
@@ -129,6 +138,9 @@ type executorTestBuilder struct {
 	// time keys are evaluated without reusing the ones that are in
 	// memory.
 	computersCount atomic.Int32
+	// The number of values of keys of functions that are not pure for
+	// which this builder requested storage to keep them.
+	impureResultsCount atomic.Int32
 
 	// Held while executing an action, as builders only execute a single
 	// one at a time.
@@ -146,6 +158,9 @@ func (b *executorTestBuilder) UpdateTag(ctx context.Context, namespace object.Na
 	defer s.tagsLock.Unlock()
 	if existing, ok := s.signedTags[key]; !ok || tag.CompareValues(&value, &existing) > 0 {
 		s.signedTags[key] = value
+	}
+	if value.Value.Epoch != nil {
+		b.impureResultsCount.Add(1)
 	}
 	return s.signedTags[key], true, nil
 }
@@ -298,11 +313,13 @@ func newExecutorTestCluster(t *testing.T) *executorTestCluster {
 		Client:                 c,
 		MaximumConcurrentTasks: 1,
 		MaximumTaskSize:        1,
+		SessionIdleTimeout:     executorTestSessionIdleTimeout,
 	})
 	c.other = c.newBuilder(t, &model_evaluation.FanOutOptions{
 		Client:                 executorTestUnusedClient{},
 		MaximumConcurrentTasks: 1,
 		MaximumTaskSize:        1,
+		SessionIdleTimeout:     executorTestSessionIdleTimeout,
 	})
 	return c
 }
@@ -670,6 +687,161 @@ func TestExecutorFanOut(t *testing.T) {
 		require.Equal(t, remoteworker_pb.CurrentState_Completed_SUCCEEDED, resultCode)
 		require.Equal(t, 1, c.other.evaluations[keyK])
 		require.Equal(t, int32(1), c.coordinator.computersCount.Load())
+		require.NotNil(t, result)
+		require.Equal(t, getSingleBuilderResult(ctx, t, singleBuilderFunctions, true), *result)
+	})
+}
+
+func TestExecutorSessions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	t.Run("RootAction", func(t *testing.T) {
+		// Tasks of the same build should reuse keys. If the
+		// builder evaluates a build itself, these should be
+		// dropped. This should not affect any results.
+		c := newExecutorTestCluster(t)
+		c.other.functions = executorTestFunctions(executorTestEvaluateCutPointImmediately)
+		var tasksCompleted atomic.Int32
+		c.runTask = func(ctx context.Context, action *executorTestAction) (executorTestResult, remoteworker_pb.CurrentState_Completed_Result, error) {
+			defer tasksCompleted.Add(1)
+			return c.other.execute(ctx, action)
+		}
+		tasksToWaitFor := int32(2)
+		c.coordinator.functions = executorTestFunctions(func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			c.waitUntil(func() bool { return tasksCompleted.Load() >= tasksToWaitFor })
+			return 0, true
+		})
+		build := c.newBuild(t, fanOutTestKeyRoot /* provideHoistedKeys = */, true)
+		result, _, err := c.coordinator.execute(ctx, build)
+		require.NoError(t, err)
+		require.NotNil(t, result)
+		require.Equal(t, getSingleBuilderResult(ctx, t, c.other.functions, true), *result)
+		require.LessOrEqual(t, c.coordinator.getCutPointEvaluationsCount(), 3)
+
+		// If the last task of the build got interrupted, its keys
+		// are not retained. Therefore execute one of them once
+		// more, before checking that keys are reused.
+		task := c.getTasks()[0]
+		_, _, err = c.other.execute(ctx, task)
+		require.NoError(t, err)
+		computersCount := c.other.computersCount.Load()
+		_, taskResultCode, err := c.other.execute(ctx, task)
+		require.NoError(t, err)
+		require.Equal(t, remoteworker_pb.CurrentState_Completed_SUCCEEDED, taskResultCode)
+		require.Equal(t, computersCount, c.other.computersCount.Load())
+
+		rootResult, _, err := c.other.execute(ctx, build)
+		require.NoError(t, err)
+		require.Equal(t, result, rootResult)
+		require.Equal(t, computersCount+1, c.other.computersCount.Load())
+
+		// Remove all tags, so that keys need to be evaluated
+		// once more.
+		c.storage.evictSignedTags()
+		evaluationsCount := c.other.getEvaluationsCount()
+		_, taskResultCode, err = c.other.execute(ctx, task)
+		require.NoError(t, err)
+		require.Equal(t, remoteworker_pb.CurrentState_Completed_SUCCEEDED, taskResultCode)
+		require.Equal(t, computersCount+2, c.other.computersCount.Load())
+		require.Greater(t, c.other.getEvaluationsCount(), evaluationsCount)
+
+		// The cut point evaluated by that task is not part of
+		// any tasks of the next build.
+		tasksToWaitFor = tasksCompleted.Load() + 1
+		resultAfterDropping, _, err := c.coordinator.execute(ctx, build)
+		require.NoError(t, err)
+		require.Equal(t, result, resultAfterDropping)
+	})
+
+	t.Run("NewAttempt", func(t *testing.T) {
+		// Let both builders evaluate K at the same time, yielding
+		// different values. As storage keeps the one of the other
+		// builder, the build should be restarted. Tasks that are
+		// created afterwards should not reuse keys of the previous
+		// attempt.
+		const keyK = cacheTestImpureKeyBase + 1
+		getK := func(get func(uint32) (uint32, bool)) (uint32, bool) { return get(keyK) }
+		c := newExecutorTestCluster(t)
+		var secondAttemptTasksCompleted atomic.Int32
+		c.runTask = func(ctx context.Context, action *executorTestAction) (executorTestResult, remoteworker_pb.CurrentState_Completed_Result, error) {
+			isSecondAttempt := c.coordinator.computersCount.Load() == 2
+			if !isSecondAttempt && len(c.getTasks()) > 1 {
+				// Leave cut points for the second
+				// attempt.
+				<-ctx.Done()
+				return nil, remoteworker_pb.CurrentState_Completed_FAILED, util.StatusFromContext(ctx)
+			}
+			// Let the task of the first attempt complete, even
+			// if restarting the build interrupts it. Otherwise
+			// its keys would not be retained.
+			result, resultCode, err := c.other.execute(context.WithoutCancel(ctx), action)
+			if isSecondAttempt {
+				secondAttemptTasksCompleted.Add(1)
+			}
+			return result, resultCode, err
+		}
+
+		// Storage prefers values having the lowest timestamp.
+		c.coordinator.clock.offset.Store(int64(time.Second))
+
+		var coordinatorEvaluatingK atomic.Bool
+		c.other.functions = executorTestFunctions(getK)
+		c.other.functions[keyK] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			if _, ok := get(fanOutTestKeyI); !ok {
+				return 0, false
+			}
+			c.waitUntil(coordinatorEvaluatingK.Load)
+			return 2000, true
+		}
+
+		// The conflict may either be reported by storage, or be
+		// observed when the task completes.
+		getConflictsCount := func() float64 {
+			return getFanOutMetric(t, "impure_results_total", "different_outcome") + getImpureResultsCount(t, "different_outcome")
+		}
+		conflictsBefore := getConflictsCount()
+		c.coordinator.functions = executorTestFunctions(func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			// Prevent all cut points from waiting for K
+			// before the other builder is asked to evaluate
+			// one.
+			c.waitUntil(func() bool { return len(c.getTasks()) > 0 })
+			k, ok := get(keyK)
+			if !ok {
+				return 0, false
+			}
+			if c.coordinator.computersCount.Load() == 1 {
+				c.waitUntil(func() bool { return getConflictsCount() > conflictsBefore })
+			} else {
+				c.waitUntil(func() bool { return secondAttemptTasksCompleted.Load() > 0 })
+			}
+			return k, true
+		})
+		c.coordinator.functions[keyK] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			if _, ok := get(fanOutTestKeyI); !ok {
+				return 0, false
+			}
+			coordinatorEvaluatingK.Store(true)
+			c.waitUntil(func() bool { return c.other.impureResultsCount.Load() > 0 })
+			return 1000, true
+		}
+
+		droppedBefore := getFanOutMetric(t, "sessions_dropped_total", "new_attempt")
+		result, resultCode, err := c.coordinator.execute(ctx, c.newBuild(t, fanOutTestKeyRoot /* provideHoistedKeys = */, true))
+		require.NoError(t, err)
+		require.Equal(t, remoteworker_pb.CurrentState_Completed_SUCCEEDED, resultCode)
+		require.Equal(t, int32(2), c.coordinator.computersCount.Load())
+		require.NotZero(t, secondAttemptTasksCompleted.Load())
+		require.Equal(t, droppedBefore+1, getFanOutMetric(t, "sessions_dropped_total", "new_attempt"))
+		c.other.lock.Lock()
+		require.Equal(t, 1, c.other.evaluations[keyK])
+		c.other.lock.Unlock()
+
+		singleBuilderFunctions := executorTestFunctions(getK)
+		singleBuilderFunctions[keyK] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			_, ok := get(fanOutTestKeyI)
+			return 2000, ok
+		}
 		require.NotNil(t, result)
 		require.Equal(t, getSingleBuilderResult(ctx, t, singleBuilderFunctions, true), *result)
 	})

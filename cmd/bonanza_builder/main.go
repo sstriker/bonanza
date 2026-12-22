@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"time"
 
 	"bonanza.build/pkg/crypto"
 	"bonanza.build/pkg/encoding/protorecord/reflection"
@@ -171,12 +172,20 @@ func main() {
 		var fanOutOptions *model_evaluation.FanOutOptions
 		if len(platformPrivateKeys) > 0 {
 			fanOutConfiguration := configuration.GetFanOut()
+			sessionIdleTimeout := time.Minute
+			if d := fanOutConfiguration.GetSessionIdleTimeout(); d != nil {
+				if err := d.CheckValid(); err != nil {
+					return util.StatusWrap(err, "Invalid session idle timeout")
+				}
+				sessionIdleTimeout = d.AsDuration()
+			}
 			fanOutOptions = &model_evaluation.FanOutOptions{
 				Client:                 newExecuteWithStorageClient(fanOutTaskPriority),
 				PlatformPublicKey:      platformPrivateKeys[0].PublicKey(),
 				MaximumConcurrentTasks: cmp.Or(fanOutConfiguration.GetMaximumConcurrentTasks(), 32),
 				MaximumTaskSize:        cmp.Or(fanOutConfiguration.GetMaximumTaskSize(), 64),
 				HeapBudgetBytes:        fanOutConfiguration.GetHeapBudgetBytes(),
+				SessionIdleTimeout:     sessionIdleTimeout,
 			}
 		}
 

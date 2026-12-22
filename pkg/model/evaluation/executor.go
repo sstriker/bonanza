@@ -26,7 +26,6 @@ import (
 	"bonanza.build/pkg/storage/tag"
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
-	"github.com/buildbarn/bb-storage/pkg/eviction"
 	"github.com/buildbarn/bb-storage/pkg/program"
 	eviction_pb "github.com/buildbarn/bb-storage/pkg/proto/configuration/eviction"
 	"github.com/buildbarn/bb-storage/pkg/util"
@@ -63,6 +62,7 @@ type executor struct {
 	clock                                  clock.Clock
 	registry                               *reflection.Registry
 	fanOutOptions                          *FanOutOptions
+	fanOutSessions                         *fanOutSessionCache[*executorSession]
 }
 
 // NewExecutor creates a remote worker that is capable of executing
@@ -95,6 +95,12 @@ func NewExecutor(
 	registry *reflection.Registry,
 	fanOutOptions *FanOutOptions,
 ) remoteworker.Executor[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]] {
+	var sessionIdleTimeout time.Duration
+	var heapBudgetBytes uint64
+	if fanOutOptions != nil {
+		sessionIdleTimeout = fanOutOptions.SessionIdleTimeout
+		heapBudgetBytes = fanOutOptions.HeapBudgetBytes
+	}
 	return &executor{
 		objectDownloader:                       objectDownloader,
 		computerFactory:                        computerFactory,
@@ -113,6 +119,7 @@ func NewExecutor(
 		clock:                                  clock,
 		registry:                               registry,
 		fanOutOptions:                          fanOutOptions,
+		fanOutSessions:                         newFanOutSessionCache[*executorSession](clock, sessionIdleTimeout, heapBudgetBytes, getHeapBytes),
 	}
 }
 
@@ -123,39 +130,66 @@ func (executor) CheckReadiness(ctx context.Context) error {
 var actionObjectType = util.Must(protorecord.NewKey(model_evaluation_pb.ActionView{}.Type()))
 
 func (e *executor) Execute(ctx context.Context, action *model_executewithstorage.NamespacedAction, executionTimeout time.Duration, executionEvents chan<- *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], time.Duration, remoteworker_pb.CurrentState_Completed_Result, error) {
-	// Objects created during evaluation are buffered in memory,
-	// and written to storage in the background. If writing fails,
-	// evaluation is interrupted and the error is returned.
-	evictionSet, err := eviction.NewSetFromConfiguration[object.LocalReference](e.bufferedObjectsCacheReplacementPolicy)
+	s, err := e.newExecutorSession(action)
 	if err != nil {
-		return nil, 0, 0, util.StatusWrap(err, "Failed to create eviction set for buffered objects")
+		return nil, 0, 0, err
 	}
-	objectPool := buffered.NewObjectPool(
-		e.bufferedObjectsLimit,
-		eviction.NewMetricsSet(evictionSet, "BufferedObjectPool"),
-	)
+	actionMessage, errAction := s.readAction(ctx, action)
+	fanOut := actionMessage.Message.GetFanOut()
+	releaseSession := (*executorSession).close
+	if fanOut.IsSet() {
+		// If a previous action evaluated keys on behalf of the
+		// same build, any keys on which these depend are likely
+		// still in memory.
+		key, err := s.getFanOutKey(fanOut)
+		if err != nil {
+			return nil, 0, 0, util.StatusWrap(err, "Failed to determine build of action")
+		}
+		attempt := fanOut.GetAttempt()
+		if existing, ok := e.fanOutSessions.acquire(key, attempt); ok {
+			if existing.isSendingObjects() {
+				s = existing
+			} else {
+				existing.close()
+			}
+		}
+		releaseSession = func(s *executorSession) {
+			e.fanOutSessions.release(key, attempt, s)
+		}
+	} else {
+		e.fanOutSessions.dropAll()
+	}
+	if s.sendingObjectsStopped == nil {
+		s.startSendingObjects()
+	}
+
 	var resultReference *model_core.Decodable[object.LocalReference]
 	var resultCode remoteworker_pb.CurrentState_Completed_Result
 	if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+		// If writing objects fails, evaluation is interrupted and
+		// the error is returned.
 		dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-			return objectPool.SendQueuedObjects(ctx, e.dagUploaderClient, action.Namespace)
+			return s.waitForSendingObjectsError(ctx)
 		})
 
 		var err error
-		resultReference, resultCode, err = e.execute(ctx, action, executionEvents, objectPool)
+		resultReference, resultCode, err = e.execute(ctx, s, actionMessage, errAction, executionEvents)
 		return err
 	}); err != nil {
+		s.close()
 		return nil, 0, 0, err
+	}
+	if ctx.Err() == nil && s.isLoaded {
+		releaseSession(s)
+	} else {
+		s.close()
 	}
 	return resultReference, 0, resultCode, nil
 }
 
-func (e *executor) execute(ctx context.Context, action *model_executewithstorage.NamespacedAction, executionEvents chan<- *model_core.Decodable[object.LocalReference], objectPool *buffered.ObjectPool) (*model_core.Decodable[object.LocalReference], remoteworker_pb.CurrentState_Completed_Result, error) {
-	s, err := e.newExecutorSession(action, objectPool)
-	if err != nil {
-		return nil, 0, err
-	}
-
+// execute an action using a session. Any error that occurred while reading
+// the action is provided as an argument, as it is part of the result.
+func (e *executor) execute(ctx context.Context, s *executorSession, actionMessage model_core.Message[model_evaluation_pb.ActionView, buffered.Reference], errAction error, executionEvents chan<- *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], remoteworker_pb.CurrentState_Completed_Result, error) {
 	var recursiveComputer *RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata]
 	resultMessage := model_core.MustBuildPatchedMessage(func(resultPatcher *model_core.ReferencePatcher[buffered.ReferenceMetadata]) *model_evaluation_pb.ResultBuilder {
 		result := &model_evaluation_pb.ResultBuilder{}
@@ -163,9 +197,8 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			result.SetFailure((&model_evaluation_pb.Result_FailureBuilder{}).
 				SetStatus(wellknown.NewStatusBuilderFromProto(s.Proto()).Build()).Build())
 		}
-		actionMessage, err := s.readAction(ctx, action)
-		if err != nil {
-			setFailure(status.Convert(err))
+		if errAction != nil {
+			setFailure(status.Convert(errAction))
 			return result
 		}
 		fanOut := actionMessage.Message.GetFanOut()
@@ -175,9 +208,11 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				return result
 			}
 		}
-		if err := s.loadAction(ctx, actionMessage); err != nil {
-			setFailure(status.Convert(err))
-			return result
+		if !s.isLoaded {
+			if err := s.loadAction(ctx, actionMessage); err != nil {
+				setFailure(status.Convert(err))
+				return result
+			}
 		}
 		requestedKeys, err := s.readRequestedKeys(ctx, actionMessage)
 		if err != nil {
@@ -197,17 +232,29 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 		var requestedKeyStates []*KeyState[buffered.Reference, buffered.ReferenceMetadata]
 		newRecursiveComputer := func() (*RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata], error) {
 			queues = e.evaluationQueuesFactory.NewQueues()
+			if fanOut.IsSet() {
+				// Reuse keys that were evaluated by the
+				// previous action, unless some of these
+				// turned out to be superseded.
+				recursiveComputer := s.recursiveComputer
+				s.recursiveComputer = nil
+				if recursiveComputer == nil || !recursiveComputer.beginRun(queues) {
+					var err error
+					recursiveComputer, err = s.newRecursiveComputer(queues)
+					if err != nil {
+						return nil, err
+					}
+					recursiveComputer.setFanOutRole(fanOutRoleTask)
+					recursiveComputer.beginRun(queues)
+				}
+				var err error
+				requestedKeyStates, err = recursiveComputer.requestTaskKeys(requestedKeys)
+				return recursiveComputer, err
+			}
+
 			recursiveComputer, err := s.newRecursiveComputer(queues)
 			if err != nil {
 				return nil, err
-			}
-			if fanOut.IsSet() {
-				recursiveComputer.setFanOutRole(fanOutRoleTask)
-				requestedKeyStates, err = recursiveComputer.requestTaskKeys(requestedKeys)
-				if err != nil {
-					return nil, err
-				}
-				return recursiveComputer, nil
 			}
 			if fanOutBuild != nil {
 				recursiveComputer.setFanOutCoordinator(
@@ -241,7 +288,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 		var errComputeAndUpload error
 		recursiveComputer, errComputeAndUpload = evaluateRestartingIfSuperseded(
 			ctx,
-			newSupersededEvaluationState[buffered.Reference](),
+			s.supersededEvaluationState,
 			newRecursiveComputer,
 			func(ctx context.Context, recursiveComputer *RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata]) error {
 				defer recursiveComputer.exportKeysCount()
@@ -307,7 +354,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 					},
 				)
 			},
-			objectPool.FlushTags,
+			s.objectPool.FlushTags,
 			e.maximumSupersededEvaluationRestarts,
 		)
 		if recursiveComputer == nil {
@@ -405,11 +452,12 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 	// Tags are created asynchronously. Wait for them to be written,
 	// so that subsequent builds can make use of the cached
 	// evaluation results.
-	if err := objectPool.FlushTags(ctx); err != nil {
+	if err := s.objectPool.FlushTags(ctx); err != nil {
 		return nil, 0, util.StatusWrap(err, "Failed to write cached evaluation results")
 	}
 	if recursiveComputer != nil {
 		recursiveComputer.outcomeComparisons.Wait()
+		s.recursiveComputer = recursiveComputer
 	}
 
 	resultCode := remoteworker_pb.CurrentState_Completed_SUCCEEDED
