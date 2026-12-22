@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 
 	model_core "bonanza.build/pkg/model/core"
+	model_core_pb "bonanza.build/pkg/proto/model/core"
 	"bonanza.build/pkg/storage/object"
 )
 
@@ -75,3 +76,27 @@ func GetImpureResultsOfRunForTesting[TReference object.BasicReference, TMetadata
 	}
 	return results
 }
+
+// StartTaskForTesting lets a RecursiveComputer evaluate a set of keys on
+// behalf of another builder.
+func StartTaskForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](rc *RecursiveComputer[TReference, TMetadata], requestedKeys []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) ([]*KeyState[TReference, TMetadata], error) {
+	rc.setFanOutRole(fanOutRoleTask)
+	return rc.requestTaskKeys(requestedKeys)
+}
+
+// GetNeededUnitsForTesting exposes RecursiveComputer.getNeededUnits() to
+// tests, returning references of keys.
+func GetNeededUnitsForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](rc *RecursiveComputer[TReference, TMetadata], keyStates []*KeyState[TReference, TMetadata]) map[object.LocalReference][]object.LocalReference {
+	neededUnits := map[object.LocalReference][]object.LocalReference{}
+	for ks, needed := range rc.getNeededUnits(keyStates) {
+		references := []object.LocalReference{}
+		for _, ksNeeded := range sortedKeyStates(needed) {
+			references = append(references, ksNeeded.keyReference)
+		}
+		neededUnits[ks.keyReference] = references
+	}
+	return neededUnits
+}
+
+// ErrStalledForTesting exposes errStalled to tests.
+var ErrStalledForTesting = errStalled
