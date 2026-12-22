@@ -6,6 +6,9 @@ go_library(
         "build.go",
         "cache.go",
         "cache_policy.go",
+        "fan_out.go",
+        "fan_out_graph.go",
+        "fan_out_session.go",
         "replayer.go",
     ],
     importpath = "bonanza.build/pkg/model/evaluation/graphanalysis/buildersim",
@@ -18,7 +21,10 @@ go_library(
 
 go_test(
     name = "buildersim_test",
-    srcs = ["replayer_test.go"],
+    srcs = [
+        "fan_out_test.go",
+        "replayer_test.go",
+    ],
     deps = [
         ":buildersim",
         "//pkg/model/evaluation",

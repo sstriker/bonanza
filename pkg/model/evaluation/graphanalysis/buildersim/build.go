@@ -8,6 +8,10 @@
 // lookups, the number of sequential lookup rounds and the number of
 // entries written, without running a cluster.
 //
+// FanOutGraph.Simulate() uses the same model of lookups and writes to
+// simulate a pool of builders that hand out keys of a cold build to
+// each other, measuring time and CPU.
+//
 // The results are estimates for our own analysis. Training sets of
 // hoisted keys does not use this package, as sets should not depend on
 // how a cluster configures its builders.
