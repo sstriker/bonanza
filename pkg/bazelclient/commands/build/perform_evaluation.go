@@ -340,10 +340,11 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 		progressLinesWritten = 0
 
 		logger.Info(formatted.Textf(
-			"🚧 %d   🚦 %d   🚗💨 %d   🏁 %d   📤 %d   🌍 %d",
+			"🚧 %d   🚦 %d   🚗💨 %d   👷 %d   🏁 %d   📤 %d   🌍 %d",
 			progress.Message.GetBlockedKeysCount(),
 			progress.Message.GetEvaluatableKeysCount(),
 			uint64(progress.Message.GetOldestEvaluatingKeys().Len())+progress.Message.GetAdditionalEvaluatingKeysCount(),
+			progress.Message.GetDelegatedKeysCount(),
 			progress.Message.GetEvaluatedKeysCount(),
 			progress.Message.GetUploadingKeysCount(),
 			progress.Message.GetCompletedKeysCount(),

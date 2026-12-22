@@ -1,9 +1,24 @@
 local statePath = std.extVar('STATE_PATH');
+local replica = std.extVar('REPLICA');
+
+// Certificate that this builder uses to run actions on workers. As it is
+// also used to let the other builder evaluate a part of a build, it needs
+// to be accepted by builders as well.
+local executionClientCertificate = |||
+  -----BEGIN CERTIFICATE-----
+  MIIBFjCByaADAgECAhQehgruMx6qQ/4f985cRD+3B5tBJDAFBgMrZXAwADAgFw0y
+  NTA3MjExNDAwNDNaGA8yMDUyMTIwNjE0MDA0M1owADAqMAUGAytlcAMhAOXY2Z9C
+  AQ0fEdGOBVNQNnpkSR/kDd6B/rvYogriKaTVo1MwUTAdBgNVHQ4EFgQUhxs9zWAB
+  5Hk8jy6sNKZd8ykNcd0wHwYDVR0jBBgwFoAUhxs9zWAB5Hk8jy6sNKZd8ykNcd0w
+  DwYDVR0TAQH/BAUwAwEB/zAFBgMrZXADQQC+/DhfeldkbnqWg0fBPV9HY39kL2lT
+  253seXn65SwVp5Kryf9bfFEfF715YIrcQjsyg3EDD8jw+qQho5bZ/pMF
+  -----END CERTIFICATE-----
+|||;
 
 {
   global: { diagnosticsHttpServer: {
     httpServers: [{
-      listenAddresses: [':9980'],
+      listenAddresses: [{ a: ':9980', b: ':9987' }[replica]],
       authenticationPolicy: { allow: {} },
     }],
     enablePrometheus: true,
@@ -25,7 +40,7 @@ local statePath = std.extVar('STATE_PATH');
   },
   bufferedObjectsCacheReplacementPolicy: 'LEAST_RECENTLY_USED',
   filePool: { blockDevice: { file: {
-    path: statePath + '/bonanza_builder_filepool',
+    path: '%s/bonanza_builder_%s_filepool' % [statePath, replica],
     sizeBytes: 1e9,
   } } },
 
@@ -38,16 +53,7 @@ local statePath = std.extVar('STATE_PATH');
     MC4CAQAwBQYDK2VwBCIEIC/NAtKkG4U54eK681lDSjLihao6xb4f0Z7klOddF4wb
     -----END PRIVATE KEY-----
   |||,
-  executionClientCertificateChain: |||
-    -----BEGIN CERTIFICATE-----
-    MIIBFjCByaADAgECAhQehgruMx6qQ/4f985cRD+3B5tBJDAFBgMrZXAwADAgFw0y
-    NTA3MjExNDAwNDNaGA8yMDUyMTIwNjE0MDA0M1owADAqMAUGAytlcAMhAOXY2Z9C
-    AQ0fEdGOBVNQNnpkSR/kDd6B/rvYogriKaTVo1MwUTAdBgNVHQ4EFgQUhxs9zWAB
-    5Hk8jy6sNKZd8ykNcd0wHwYDVR0jBBgwFoAUhxs9zWAB5Hk8jy6sNKZd8ykNcd0w
-    DwYDVR0TAQH/BAUwAwEB/zAFBgMrZXADQQC+/DhfeldkbnqWg0fBPV9HY39kL2lT
-    253seXn65SwVp5Kryf9bfFEfF715YIrcQjsyg3EDD8jw+qQho5bZ/pMF
-    -----END CERTIFICATE-----
-  |||,
+  executionClientCertificateChain: executionClientCertificate,
 
   // Connection to scheduler to pick up build requests from clients.
   remoteWorkerGrpcClient: {
@@ -70,11 +76,11 @@ local statePath = std.extVar('STATE_PATH');
       DwYDVR0TAQH/BAUwAwEB/zAFBgMrZXADQQDgJdQPpgGm+UDER+Kc/HzXJOyzWqAA
       sQ1zyHaR2bN9rxbDuTRSgsIZxvw/3UAyjEkwWz8uCI28kf2K+GWOcb0K
       -----END CERTIFICATE-----
-    |||,
+    ||| + executionClientCertificate,
     validationJmespathExpression: { expression: '`true`' },
     metadataExtractionJmespathExpression: { expression: '`{}`' },
   },
-  workerId: { host: std.extVar('HOSTNAME') },
+  workerId: { host: std.extVar('HOSTNAME'), replica: replica },
   localEvaluationConcurrency: std.extVar('NCPU'),
   remoteEvaluationConcurrency: 100,
   uploadConcurrency: std.extVar('NCPU'),
