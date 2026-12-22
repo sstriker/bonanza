@@ -197,6 +197,32 @@ func readSyntheticBuilds(dir string) ([]syntheticBuild, error) {
 	return builds, nil
 }
 
+// applyTrainingEdits applies the edits marked "train" one after the
+// other. If train is set, it returns a trainer that has observed the
+// graph before and after each of them.
+func (g *syntheticGraph) applyTrainingEdits(builds []syntheticBuild, train bool) (*graphanalysis.HoistedKeysTrainer, error) {
+	var trainer *graphanalysis.HoistedKeysTrainer
+	if train {
+		trainer = graphanalysis.NewHoistedKeysTrainer(model_evaluation_pb.KeyReferenceType_ERASED_KEY)
+		if err := trainer.Observe(g.getOutcomes()); err != nil {
+			return nil, err
+		}
+	}
+	for _, build := range builds {
+		if build.train {
+			if _, err := g.applyEdit(build.mask, 1); err != nil {
+				return nil, fmt.Errorf("edit %#v: %w", build.name, err)
+			}
+			if trainer != nil {
+				if err := trainer.Observe(g.getOutcomes()); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return trainer, nil
+}
+
 // doSynth replays edits of a synthetic build graph. The edits marked
 // "train" are applied one after the other, as a series of builds.
 // Every edit marked "eval" is then applied on top of the resulting
@@ -232,24 +258,9 @@ func doSynth(args []string) error {
 	// Apply the edits used for training. Only train if any set
 	// needs it, as it is expensive.
 	ctx := context.Background()
-	var trainer *graphanalysis.HoistedKeysTrainer
-	if replayFlags.usesTrained() {
-		trainer = graphanalysis.NewHoistedKeysTrainer(model_evaluation_pb.KeyReferenceType_ERASED_KEY)
-		if err := trainer.Observe(g.getOutcomes()); err != nil {
-			return err
-		}
-	}
-	for _, build := range builds {
-		if build.train {
-			if _, err := g.applyEdit(build.mask, 1); err != nil {
-				return fmt.Errorf("edit %#v: %w", build.name, err)
-			}
-			if trainer != nil {
-				if err := trainer.Observe(g.getOutcomes()); err != nil {
-					return err
-				}
-			}
-		}
+	trainer, err := g.applyTrainingEdits(builds, replayFlags.usesTrained())
+	if err != nil {
+		return err
 	}
 	sets, err := replayFlags.getSets(kt, func() (*model_evaluation.HoistedKeys, error) {
 		return trainer.GetHoistedKeys(ctx, *maximumHoistedKeys)
