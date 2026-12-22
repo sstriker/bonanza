@@ -50,6 +50,9 @@ type cacheTestStorage struct {
 	// If set, only report which values were kept once FlushTags() is
 	// called.
 	holdReceivers bool
+
+	// If set, the error that is returned when writing tags.
+	updateTagError error
 	// If set, results are rejected.
 	rejectResults bool
 	heldReceivers []func()
@@ -119,6 +122,9 @@ func (s *cacheTestStorage) evictTags() {
 }
 
 func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) error {
+	if s.updateTagError != nil {
+		return s.updateTagError
+	}
 	s.lock.Lock()
 	s.tags[keyHash] = reference
 	delete(s.resultTags, keyHash)
@@ -462,6 +468,42 @@ func (h *cacheTestHarness) getHoistedKeys() (*model_evaluation.HoistedKeys, obje
 	return hoistedKeys, graphletGranularityTagKeyReference
 }
 
+// newRecursiveComputer creates a RecursiveComputer that uses the
+// harness's storage, having overrides in place.
+func (h *cacheTestHarness) newRecursiveComputer(
+	computer *cacheTestComputer,
+	queues model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata],
+	overrides map[uint32]uint32,
+) (*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], error) {
+	hoistedKeys, graphletGranularityTagKeyReference := h.getHoistedKeys()
+	recursiveComputer := model_evaluation.NewRecursiveComputer(
+		computer,
+		queues,
+		object.SHA256V1ReferenceFormat,
+		testChunkingParameters,
+		h.storage,
+		h.storage,
+		cacheTestValueGranularityTagKeyReference,
+		graphletGranularityTagKeyReference,
+		h.graphletReader,
+		h.lookupResultReader,
+		h.lookupResultInitialReader,
+		h.keysReader,
+		h.cacheDeterministicEncoder,
+		h.cacheKeyedEncoder,
+		h.clock,
+		cacheTestIndirectionMaximumAge,
+		hoistedKeys,
+		cacheTestImpureKeyTypes,
+	)
+	for key, value := range overrides {
+		if err := recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)); err != nil {
+			return nil, err
+		}
+	}
+	return recursiveComputer, nil
+}
+
 // build performs a single build, using the provided values for keys
 // for which overrides are present. It returns the value of the root
 // key, and the number of times each key was evaluated.
@@ -493,7 +535,6 @@ func (h *cacheTestHarness) tryBuild(
 		root:            root,
 		evaluations:     map[uint32]int{},
 	}
-	hoistedKeys, graphletGranularityTagKeyReference := h.getHoistedKeys()
 	probeKey, err := marshalTestTopLevelAny(
 		model_core.NewSimpleTopLevelMessage[object.LocalReference, proto.Message](
 			&wrapperspb.StringValue{Value: fmt.Sprintf("probe-%d", h.storage.buildsCount.Add(1))},
@@ -511,37 +552,15 @@ func (h *cacheTestHarness) tryBuild(
 		} else {
 			queues = model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](4).NewQueues()
 		}
-		recursiveComputer := model_evaluation.NewRecursiveComputer(
-			computer,
-			queues,
-			object.SHA256V1ReferenceFormat,
-			testChunkingParameters,
-			h.storage,
-			h.storage,
-			cacheTestValueGranularityTagKeyReference,
-			graphletGranularityTagKeyReference,
-			h.graphletReader,
-			h.lookupResultReader,
-			h.lookupResultInitialReader,
-			h.keysReader,
-			h.cacheDeterministicEncoder,
-			h.cacheKeyedEncoder,
-			h.clock,
-			cacheTestIndirectionMaximumAge,
-			hoistedKeys,
-			cacheTestImpureKeyTypes,
-		)
-		for key, value := range overrides {
-			if err := recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)); err != nil {
-				return nil, err
-			}
+		recursiveComputer, err := h.newRecursiveComputer(computer, queues, overrides)
+		if err != nil {
+			return nil, err
 		}
 		for _, key := range h.requestedKeys {
 			if _, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(key)); err != nil {
 				return nil, err
 			}
 		}
-		var err error
 		probeKeyState, err = recursiveComputer.GetOrCreateKeyState(probeKey)
 		return recursiveComputer, err
 	}

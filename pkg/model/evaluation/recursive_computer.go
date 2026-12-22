@@ -118,6 +118,11 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// Map of all keys that have been requested.
 	keys map[object.LocalReference]*KeyState[TReference, TMetadata]
 
+	// Whether beginRun() is used to evaluate multiple sets of keys,
+	// and the keys that were created since it was last called.
+	servesMultipleRuns   bool
+	keysCreatedDuringRun []*KeyState[TReference, TMetadata]
+
 	// Keys which are currently blocked on one or more other keys.
 	blockedKeys keyStateList[TReference, TMetadata]
 
@@ -242,6 +247,46 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	return rc
 }
 
+// beginRun prepares the RecursiveComputer for evaluating another set of
+// keys, using a new set of queues. It must be called before requesting
+// any keys, and only if goroutines that evaluated keys during the
+// previous run have terminated.
+//
+// Keys that were evaluated successfully during previous runs remain
+// available. All others are discarded, so that they are looked up in the
+// cache and evaluated once more if they are still needed. This also
+// applies to keys that failed, as they may have done so because the
+// previous run was interrupted.
+//
+// If the evaluation was superseded, or if any results could not be
+// uploaded, the RecursiveComputer can't be used any longer, and false is
+// returned. In the latter case others would not be able to obtain these
+// results from the cache, even though they are treated as evaluated.
+func (rc *RecursiveComputer[TReference, TMetadata]) beginRun(evaluationQueuePicker RecursiveComputerEvaluationQueuePicker[TReference, TMetadata]) bool {
+	rc.lock.Lock()
+	defer rc.lock.Unlock()
+
+	if rc.superseded || !rc.uploadingKeys.empty() {
+		return false
+	}
+	if !rc.evaluatingKeys.empty() {
+		panic("previous run is still evaluating keys")
+	}
+	for _, ks := range rc.keysCreatedDuringRun {
+		if !ks.valueState.isEvaluated() || ks.valueState.getError() != nil {
+			delete(rc.keys, ks.keyReference)
+		}
+	}
+	clear(rc.keysCreatedDuringRun)
+	rc.keysCreatedDuringRun = rc.keysCreatedDuringRun[:0]
+	rc.servesMultipleRuns = true
+	rc.evaluationQueuePicker = evaluationQueuePicker
+	rc.evaluatableKeysCount = 0
+	rc.blockedKeys.init()
+	rc.shouldStopUploading = false
+	return true
+}
+
 // ProcessNextEvaluatableKey blocks until one or more keys are queued for
 // evaluation. After that it will attempt to evaluate it. It returns
 // false if no more keys should be evaluated.
@@ -275,6 +320,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) takeEvaluatableKey(ctx conte
 			// already waiting for keys to be queued, as their
 			// context is cancelled once
 			// WaitForEvaluation() returns.
+			rc.lock.Unlock()
+			return nil, nil, false
+		}
+		if rc.servesMultipleRuns && ctx.Err() != nil {
+			// The run has ended. Leave any remaining keys
+			// to subsequent runs.
 			rc.lock.Unlock()
 			return nil, nil, false
 		}
@@ -596,6 +647,9 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 			cacheLookupQueue:  rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
 		}
 		rc.keys[keyReference] = ks
+		if rc.servesMultipleRuns {
+			rc.keysCreatedDuringRun = append(rc.keysCreatedDuringRun, ks)
+		}
 		rc.enqueueForEvaluation(ks)
 	} else if ks.keyMessageFetcher == nil {
 		// Key for which an override was created, but the key
@@ -1417,6 +1471,7 @@ type keyStateList[TReference object.BasicReference, TMetadata model_core.Referen
 func (ksl *keyStateList[TReference, TMetadata]) init() {
 	ksl.head.previousKey = &ksl.head
 	ksl.head.nextKey = &ksl.head
+	ksl.count = 0
 }
 
 func (ksl *keyStateList[TReference, TMetadata]) empty() bool {

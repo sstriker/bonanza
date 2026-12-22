@@ -200,6 +200,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 		var errComputeAndUpload error
 		recursiveComputer, errComputeAndUpload = evaluateRestartingIfSuperseded(
 			ctx,
+			newSupersededEvaluationState[buffered.Reference](),
 			newRecursiveComputer,
 			func(ctx context.Context, recursiveComputer *RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata]) error {
 				return evaluateAndUpload(

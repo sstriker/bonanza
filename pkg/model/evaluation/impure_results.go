@@ -62,6 +62,22 @@ type supersedingResult struct {
 	reference object.LocalReference
 }
 
+// supersededEvaluationState contains the results that need to be retained
+// when an evaluation is superseded, so that they can be provided to the
+// one that replaces it. The maps are identical to the ones having the
+// same name in RecursiveComputer.
+type supersededEvaluationState[TReference object.BasicReference] struct {
+	supersedingResults map[supersedingResult]struct{}
+	retainedResults    map[[sha256.Size]byte]TReference
+}
+
+func newSupersededEvaluationState[TReference object.BasicReference]() *supersededEvaluationState[TReference] {
+	return &supersededEvaluationState[TReference]{
+		supersedingResults: map[supersedingResult]struct{}{},
+		retainedResults:    map[[sha256.Size]byte]TReference{},
+	}
+}
+
 // recordImpureResult records the reference of the LookupResult
 // containing the value of a key of a function that is not pure, right
 // after obtaining it from the cache or before writing it. If one was
@@ -249,25 +265,25 @@ var errSuperseded = errors.New("evaluation was superseded by values written by o
 // different epochs).
 //
 // The RecursiveComputer that was used last is returned, so that the
-// outcomes of the evaluation can be obtained.
+// outcomes of the evaluation can be obtained. The provided state should
+// be reused if that RecursiveComputer is used to evaluate more keys.
 func evaluateRestartingIfSuperseded[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
 	ctx context.Context,
+	state *supersededEvaluationState[TReference],
 	newRecursiveComputer func() (*RecursiveComputer[TReference, TMetadata], error),
 	run func(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata]) error,
 	flushTags func(ctx context.Context) error,
 	maximumRestarts uint32,
 ) (*RecursiveComputer[TReference, TMetadata], error) {
-	supersedingResults := map[supersedingResult]struct{}{}
-	retainedResults := map[[sha256.Size]byte]TReference{}
 	for restarts := uint32(0); ; restarts++ {
 		rc, err := newRecursiveComputer()
 		if err != nil {
 			return nil, err
 		}
 		rc.outcomeComparisonsContext = ctx
-		rc.retainedResults = retainedResults
+		rc.retainedResults = state.retainedResults
 		if maximumRestarts == 0 || restarts < maximumRestarts {
-			rc.supersedingResults = supersedingResults
+			rc.supersedingResults = state.supersedingResults
 		}
 		if err := run(ctx, rc); err != errSuperseded {
 			return rc, err
