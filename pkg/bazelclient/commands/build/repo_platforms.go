@@ -19,6 +19,10 @@ type repoPlatform struct {
 	osArch            string
 	osName            string
 	environment       map[string]string
+
+	// Names of the variables in environment that are set through
+	// --repo_platform_env, as opposed to propagated from --repo_env.
+	platformEnvironmentNames map[string]struct{}
 }
 
 // repoPlatformFlags holds the values of all flags that declare repo
@@ -63,8 +67,9 @@ func getRepoPlatforms(flags repoPlatformFlags, repoEnvironment map[string]string
 		}
 		if _, ok := platforms[name]; !ok {
 			platforms[name] = &repoPlatform{
-				name:        name,
-				environment: maps.Clone(repoEnvironment),
+				name:                     name,
+				environment:              maps.Clone(repoEnvironment),
+				platformEnvironmentNames: map[string]struct{}{},
 			}
 		}
 	}
@@ -114,7 +119,10 @@ func getRepoPlatforms(flags repoPlatformFlags, repoEnvironment map[string]string
 				if err != nil {
 					return err
 				}
-				maps.Copy(platform.environment, environment)
+				for name, value := range environment {
+					platform.environment[name] = value
+					platform.platformEnvironmentNames[name] = struct{}{}
+				}
 				return nil
 			},
 		},
