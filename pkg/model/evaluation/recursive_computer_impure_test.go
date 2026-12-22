@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"bonanza.build/pkg/storage/object"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -56,5 +58,161 @@ func TestRecursiveComputerImpureKeysHoisted(t *testing.T) {
 		h := newCacheTestHarness(t)
 		h.noHoistedKeys = true
 		require.Equal(t, []uint32{keyK, keyY, keyZ, keyD}, getTopLevelKeys(t, h))
+
+		// There should be no need to store graphlets.
+		hoistedKeys, graphletGranularityTagKeyReference := h.getHoistedKeys()
+		require.Nil(t, hoistedKeys)
+		require.Equal(t, object.LocalReference{}, graphletGranularityTagKeyReference)
+		for _, key := range []uint32{keyK, keyY, keyZ, keyD} {
+			require.Contains(t, h.storage.tags, h.getInitialTagKeyHash(cacheTestValueGranularityTagKeyReference, key))
+			require.NotContains(t, h.storage.tags, h.getInitialTagKeyHash(graphletGranularityTagKeyReference, key))
+		}
 	})
+}
+
+// Keys used by tests of keys of functions that are not pure.
+const (
+	// Keys for which overrides are provided.
+	impureTestKeyI = 1
+	impureTestKeyJ = 2
+	// Key of a function that is not pure. It depends on Y and Z.
+	impureTestKeyK = cacheTestImpureKeyBase
+	// Pure keys whose graphlets have the same height.
+	impureTestKeyY = 1000
+	impureTestKeyZ = 1001
+	// Pure key depending on K, Y and Z.
+	impureTestKeyD = 1002
+	// Pure key depending on D and K. Its value encodes the values of
+	// K that it observed through both of them.
+	impureTestKeyRoot = 1003
+)
+
+var impureTestOverrides = map[uint32]uint32{impureTestKeyI: 5, impureTestKeyJ: 6}
+
+// newImpureTestFunctions returns the functions of the keys used by
+// tests of keys of functions that are not pure, where K evaluates to a
+// given value.
+func newImpureTestFunctions(valueOfK uint32) map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool) {
+	return map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+		impureTestKeyK: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			_, okY := get(impureTestKeyY)
+			_, okZ := get(impureTestKeyZ)
+			return valueOfK, okY && okZ
+		},
+		impureTestKeyY: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			return get(impureTestKeyI)
+		},
+		impureTestKeyZ: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			return get(impureTestKeyJ)
+		},
+		impureTestKeyD: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			k, okK := get(impureTestKeyK)
+			_, okY := get(impureTestKeyY)
+			_, okZ := get(impureTestKeyZ)
+			return 10 * k, okK && okY && okZ
+		},
+		impureTestKeyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			d, okD := get(impureTestKeyD)
+			k, okK := get(impureTestKeyK)
+			return 1000*d + k, okD && okK
+		},
+	}
+}
+
+// impureTestRootValue returns the value of the root key if both D and
+// the root key itself observed the same value of K.
+func impureTestRootValue(k uint32) uint32 {
+	return 1000*10*k + k
+}
+
+func TestRecursiveComputerImpureKeysValueOnly(t *testing.T) {
+	// Only the value of K should be stored. Its graphlet should have
+	// height zero, regardless of whether K was computed or obtained
+	// from the cache, so that this does not affect the tags of the
+	// graphlets of keys depending on it. If its dependencies were
+	// nested, its graphlet would have height one when computed.
+	ctx := context.Background()
+
+	hComputed := newCacheTestHarness(t)
+	_, evaluations := hComputed.build(ctx, t, newImpureTestFunctions(3), impureTestOverrides, impureTestKeyK)
+	require.Equal(t, 1, evaluations[impureTestKeyY])
+	hComputed.storage.evictTags()
+	value, evaluations := hComputed.build(ctx, t, newImpureTestFunctions(3), impureTestOverrides, impureTestKeyRoot)
+	require.Equal(t, impureTestRootValue(3), value)
+	require.NotZero(t, evaluations[impureTestKeyK])
+
+	_, graphletGranularityTagKeyReference := hComputed.getHoistedKeys()
+	valueTagKeyHashK := hComputed.getInitialTagKeyHash(cacheTestValueGranularityTagKeyReference, impureTestKeyK)
+	require.Contains(t, hComputed.storage.tags, valueTagKeyHashK)
+	require.NotContains(t, hComputed.storage.tags, hComputed.getInitialTagKeyHash(graphletGranularityTagKeyReference, impureTestKeyK))
+	require.Contains(t, hComputed.storage.tags, hComputed.getInitialTagKeyHash(cacheTestValueGranularityTagKeyReference, impureTestKeyD))
+	require.Contains(t, hComputed.storage.tags, hComputed.getInitialTagKeyHash(graphletGranularityTagKeyReference, impureTestKeyD))
+
+	hHit := newCacheTestHarness(t)
+	hHit.build(ctx, t, newImpureTestFunctions(3), impureTestOverrides, impureTestKeyK)
+	value, evaluations = hHit.build(ctx, t, newImpureTestFunctions(4), impureTestOverrides, impureTestKeyRoot)
+	require.Equal(t, impureTestRootValue(3), value)
+	require.Zero(t, evaluations[impureTestKeyK])
+	require.Equal(t, hComputed.evaluations.Message.Raw(), hHit.evaluations.Message.Raw())
+	require.Subset(t, hHit.storage.tags, hComputed.storage.tags)
+
+	// The dependencies of K should be hoisted from its graphlet, even
+	// if its value has been computed, but has not been uploaded yet.
+	for _, h := range []*cacheTestHarness{newCacheTestHarness(t), hHit} {
+		var topLevelKeys []uint32
+		h.inspect = cacheTestGetTopLevelKeys(ctx, t, impureTestKeyK, []uint32{impureTestKeyK, impureTestKeyY, impureTestKeyZ}, &topLevelKeys)
+		h.build(ctx, t, newImpureTestFunctions(3), impureTestOverrides, impureTestKeyK)
+		require.Equal(t, []uint32{impureTestKeyK, impureTestKeyY, impureTestKeyZ}, topLevelKeys)
+	}
+}
+
+func TestRecursiveComputerImpureKeysDifferentHoistedKeys(t *testing.T) {
+	// Two builds using different sets of hoisted keys evaluate K at
+	// the same time, obtaining different values. Subsequent builds
+	// should agree on the value of K, regardless of which set they
+	// use. If graphlets of K were stored, builds would obtain the
+	// value written by the build using the same set.
+	ctx := context.Background()
+	storage := newCacheTestStorage()
+	newHarness := func(hoistedKeys ...uint32) *cacheTestHarness {
+		h := newCacheTestHarnessWithStorage(storage)
+		h.hoistedKeys = hoistedKeys
+		return h
+	}
+
+	functions := newImpureTestFunctions(1)
+	computeK := functions[impureTestKeyK]
+	functions[impureTestKeyK] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+		value, ok := computeK(get)
+		if ok {
+			// Perform the second build in its entirety while
+			// the first one is evaluating K.
+			if otherValue, _, err := newHarness(impureTestKeyD).tryBuild(ctx, newImpureTestFunctions(2), impureTestOverrides, impureTestKeyRoot); err != nil {
+				t.Errorf("Second build failed: %s", err)
+			} else if otherValue != impureTestRootValue(2) {
+				t.Errorf("Second build yielded %d", otherValue)
+			}
+		}
+		return value, ok
+	}
+	value, _ := newHarness().build(ctx, t, functions, impureTestOverrides, impureTestKeyRoot)
+	require.Equal(t, impureTestRootValue(1), value)
+
+	value1, evaluations1 := newHarness().build(ctx, t, newImpureTestFunctions(3), impureTestOverrides, impureTestKeyRoot)
+	require.Empty(t, evaluations1)
+	value2, evaluations2 := newHarness(impureTestKeyD).build(ctx, t, newImpureTestFunctions(3), impureTestOverrides, impureTestKeyRoot)
+	require.Empty(t, evaluations2)
+	require.Equal(t, value1, value2)
+}
+
+func TestRecursiveComputerImpureKeysConstant(t *testing.T) {
+	// Values of keys of functions that are not pure can't be
+	// constant, as keys depending on them would otherwise be stored
+	// without their tag keys depending on the value.
+	functions := newImpureTestFunctions(1)
+	functions[impureTestKeyK] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+		return 1, true
+	}
+	_, _, err := newCacheTestHarness(t).tryBuild(context.Background(), functions, impureTestOverrides, impureTestKeyRoot)
+	require.ErrorContains(t, err, "Key belongs to a function that is not pure, but does not depend on any keys for which overrides are present")
 }
