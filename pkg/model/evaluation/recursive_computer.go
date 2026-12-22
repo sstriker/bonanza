@@ -246,6 +246,27 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 // evaluation. After that it will attempt to evaluate it. It returns
 // false if no more keys should be evaluated.
 func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ctx context.Context, rceq *RecursiveComputerEvaluationQueue[TReference, TMetadata]) bool {
+	ks, valueState, ok := rc.takeEvaluatableKey(ctx, rceq)
+	if !ok {
+		return false
+	}
+	newValueState, missingDependencies := valueState.evaluate(ctx, rc, ks)
+
+	rc.lock.Lock()
+	rc.evaluatingKeys.remove(ks)
+	ks.progress = nil
+	rc.completeKeyLocked(ks, newValueState, missingDependencies)
+	if rc.superseded && rc.evaluatingKeys.empty() {
+		close(rc.drained)
+	}
+	rc.lock.Unlock()
+	return true
+}
+
+// takeEvaluatableKey blocks until one or more keys are queued for
+// evaluation, and marks the first one as being evaluated. The value state
+// against which evaluation needs to be performed is returned as well.
+func (rc *RecursiveComputer[TReference, TMetadata]) takeEvaluatableKey(ctx context.Context, rceq *RecursiveComputerEvaluationQueue[TReference, TMetadata]) (*KeyState[TReference, TMetadata], valueState[TReference, TMetadata], bool) {
 	rc.lock.Lock()
 	for {
 		if rc.superseded {
@@ -255,136 +276,14 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 			// context is cancelled once
 			// WaitForEvaluation() returns.
 			rc.lock.Unlock()
-			return false
+			return nil, nil, false
 		}
 		if !rceq.queuedKeys.empty() {
 			// One or more keys are available for evaluation.
 			break
 		}
-
-		if rc.evaluatableKeysCount == 0 && rc.evaluatingKeys.empty() && !rc.blockedKeys.empty() {
-			// If there are no keys queued for evaluation,
-			// we are currently evaluating none of them, but
-			// there are keys blocking others, it means we
-			// have one or more cycles.
-			//
-			// Due to the way cache lookups are performed,
-			// there may be dependencies between keys that
-			// after a cache miss and evaluation turn out to
-			// be non-existent.
-			blockedOn := make(map[*KeyState[TReference, TMetadata]][]*KeyState[TReference, TMetadata], rc.blockedKeys.count)
-			for ks := rc.blockedKeys.head.nextKey; ks != &rc.blockedKeys.head; ks = ks.nextKey {
-				for _, ksBlocked := range ks.blocking {
-					blockedOn[ksBlocked] = append(blockedOn[ksBlocked], ks)
-				}
-			}
-
-			blockedCyclic := make(map[*KeyState[TReference, TMetadata]]bool, rc.blockedKeys.count)
-			disabledCacheLookupOnAKey := false
-			for ksIter := &rc.blockedKeys.head.nextKey; *ksIter != &rc.blockedKeys.head; {
-				if ks := *ksIter; ks.isBlockedCyclic(blockedOn, blockedCyclic) {
-					if newValueState := ks.valueState.disableCacheLookup(); newValueState != nil {
-						ks.valueState = newValueState
-						rc.forceUnblockKeyState(ks, blockedOn[ks])
-						rc.enqueueForEvaluation(ks)
-						disabledCacheLookupOnAKey = true
-						continue
-					}
-				}
-				ksIter = &(*ksIter).nextKey
-			}
-
-			if !disabledCacheLookupOnAKey {
-				ksCyclic := rc.blockedKeys.head.nextKey
-				for !ksCyclic.isBlockedCyclic(blockedOn, blockedCyclic) {
-					ksCyclic = ksCyclic.nextKey
-					if ksCyclic == &rc.blockedKeys.head {
-						panic("no cyclic blocked keys found")
-					}
-				}
-
-				// isBlockedCyclic() also returns true for
-				// keys that are merely blocked on a cycle,
-				// such as the requested key. Such keys may
-				// not block any other keys, meaning that
-				// failing the keys they block would not
-				// make any progress. Follow blockers that
-				// are blocked on a cycle until a key is
-				// encountered twice. That key is part of
-				// the cycle, meaning it blocks at least one
-				// other key on the cycle.
-				//
-				// Keep track of the path that was followed,
-				// so that the keys on the cycle can be
-				// reported.
-				var path []*KeyState[TReference, TMetadata]
-				pathIndices := map[*KeyState[TReference, TMetadata]]int{}
-				for {
-					if index, ok := pathIndices[ksCyclic]; ok {
-						path = path[index:]
-						break
-					}
-					pathIndices[ksCyclic] = len(path)
-					path = append(path, ksCyclic)
-					i := slices.IndexFunc(blockedOn[ksCyclic], func(ksBlocker *KeyState[TReference, TMetadata]) bool {
-						return ksBlocker.isBlockedCyclic(blockedOn, blockedCyclic)
-					})
-					if i < 0 {
-						panic("cyclic blocked key is not blocked on any other cyclic blocked key")
-					}
-					ksCyclic = blockedOn[ksCyclic][i]
-				}
-
-				// Construct an error containing all keys on
-				// the cycle. path[0] is ksCyclic, which is
-				// blocked on path[1], and so on. The last key
-				// on the path is blocked on ksCyclic. This
-				// causes the stack trace to start and end
-				// with ksCyclic.
-				errCycle := NestedError[TReference, TMetadata]{
-					KeyState: ksCyclic,
-					Err:      errors.New("cyclic dependency detected"),
-				}
-				for i := len(path) - 1; i >= 0; i-- {
-					errCycle = NestedError[TReference, TMetadata]{
-						KeyState: path[i],
-						Err:      errCycle,
-					}
-				}
-
-				// Unblock all keys blocked by the cyclic key
-				// before marking any of them as failed. Keys
-				// may also be blocked on each other. Marking
-				// one of them as failed would decrement the
-				// blocked count of others, causing it to no
-				// longer match blockedOn. Unblocking a key
-				// removes it from the keys blocking it, so
-				// that this no longer happens.
-				//
-				// Iterate over a copy, as forceUnblockKeyState()
-				// removes entries from ksCyclic.blocking.
-				ksBlockedList := slices.Clone(ksCyclic.blocking)
-				for _, ksBlocked := range ksBlockedList {
-					rc.forceUnblockKeyState(ksBlocked, blockedOn[ksBlocked])
-				}
-				for _, ksBlocked := range ksBlockedList {
-					ksBlocked.valueState = ksBlocked.valueState.gotFailedDependency(
-						errCycle,
-					)
-					rc.evaluatedKeyState(ksBlocked)
-				}
-			}
-
-			// Breaking cycles either causes keys to be
-			// queued for evaluation, or reduces the number
-			// of blocked keys. Check whether keys were
-			// queued on this queue before waiting, as
-			// we won't be woken up for those.
-			continue
-		}
-
 		if err := rceq.queuedKeysWait.Wait(ctx, &rc.lock); err != nil {
-			return false
+			return nil, nil, false
 		}
 	}
 
@@ -398,12 +297,17 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 	}
 	valueState := ks.valueState
 	rc.lock.Unlock()
+	return ks, valueState, true
+}
 
-	newValueState, missingDependencies := valueState.evaluate(ctx, rc, ks)
-
-	rc.lock.Lock()
-	rc.evaluatingKeys.remove(ks)
-	ks.progress = nil
+// completeKeyLocked processes the outcome of an attempt to evaluate a
+// key. The key must no longer be part of the list of keys that are being
+// evaluated. This either causes the key to become evaluated, to be
+// blocked on its missing dependencies, or to be queued once more.
+//
+// If this causes all remaining keys to be blocked, there are cyclic
+// dependencies between them, which are broken.
+func (rc *RecursiveComputer[TReference, TMetadata]) completeKeyLocked(ks *KeyState[TReference, TMetadata], newValueState valueState[TReference, TMetadata], missingDependencies []*KeyState[TReference, TMetadata]) {
 	if oldValueState := ks.valueState; !oldValueState.isEvaluated() {
 		ks.valueState = newValueState
 		if len(missingDependencies) == 0 && !newValueState.isEvaluated() {
@@ -434,11 +338,128 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 			}
 		}
 	}
-	if rc.superseded && rc.evaluatingKeys.empty() {
-		close(rc.drained)
+
+	// If there are no keys queued for evaluation, we are currently
+	// evaluating none of them, but there are keys blocking others,
+	// it means we have one or more cycles. Breaking cycles either
+	// causes keys to be queued for evaluation, or reduces the number
+	// of blocked keys.
+	for !rc.superseded && rc.evaluatableKeysCount == 0 && rc.evaluatingKeys.empty() && !rc.blockedKeys.empty() {
+		rc.breakCyclesLocked()
 	}
-	rc.lock.Unlock()
-	return true
+}
+
+// breakCyclesLocked is called if all keys that have not been evaluated
+// are blocked, meaning that there are cyclic dependencies between them.
+// Cache lookups of keys on a cycle are disabled. If none of these keys
+// are performing a cache lookup, keys on the cycle are marked as failed.
+func (rc *RecursiveComputer[TReference, TMetadata]) breakCyclesLocked() {
+	// Due to the way cache lookups are performed,
+	// there may be dependencies between keys that
+	// after a cache miss and evaluation turn out to
+	// be non-existent.
+	blockedOn := make(map[*KeyState[TReference, TMetadata]][]*KeyState[TReference, TMetadata], rc.blockedKeys.count)
+	for ks := rc.blockedKeys.head.nextKey; ks != &rc.blockedKeys.head; ks = ks.nextKey {
+		for _, ksBlocked := range ks.blocking {
+			blockedOn[ksBlocked] = append(blockedOn[ksBlocked], ks)
+		}
+	}
+
+	blockedCyclic := make(map[*KeyState[TReference, TMetadata]]bool, rc.blockedKeys.count)
+	disabledCacheLookupOnAKey := false
+	for ksIter := &rc.blockedKeys.head.nextKey; *ksIter != &rc.blockedKeys.head; {
+		if ks := *ksIter; ks.isBlockedCyclic(blockedOn, blockedCyclic) {
+			if newValueState := ks.valueState.disableCacheLookup(); newValueState != nil {
+				ks.valueState = newValueState
+				rc.forceUnblockKeyState(ks, blockedOn[ks])
+				rc.enqueueForEvaluation(ks)
+				disabledCacheLookupOnAKey = true
+				continue
+			}
+		}
+		ksIter = &(*ksIter).nextKey
+	}
+
+	if !disabledCacheLookupOnAKey {
+		ksCyclic := rc.blockedKeys.head.nextKey
+		for !ksCyclic.isBlockedCyclic(blockedOn, blockedCyclic) {
+			ksCyclic = ksCyclic.nextKey
+			if ksCyclic == &rc.blockedKeys.head {
+				panic("no cyclic blocked keys found")
+			}
+		}
+
+		// isBlockedCyclic() also returns true for
+		// keys that are merely blocked on a cycle,
+		// such as the requested key. Such keys may
+		// not block any other keys, meaning that
+		// failing the keys they block would not
+		// make any progress. Follow blockers that
+		// are blocked on a cycle until a key is
+		// encountered twice. That key is part of
+		// the cycle, meaning it blocks at least one
+		// other key on the cycle.
+		//
+		// Keep track of the path that was followed,
+		// so that the keys on the cycle can be
+		// reported.
+		var path []*KeyState[TReference, TMetadata]
+		pathIndices := map[*KeyState[TReference, TMetadata]]int{}
+		for {
+			if index, ok := pathIndices[ksCyclic]; ok {
+				path = path[index:]
+				break
+			}
+			pathIndices[ksCyclic] = len(path)
+			path = append(path, ksCyclic)
+			i := slices.IndexFunc(blockedOn[ksCyclic], func(ksBlocker *KeyState[TReference, TMetadata]) bool {
+				return ksBlocker.isBlockedCyclic(blockedOn, blockedCyclic)
+			})
+			if i < 0 {
+				panic("cyclic blocked key is not blocked on any other cyclic blocked key")
+			}
+			ksCyclic = blockedOn[ksCyclic][i]
+		}
+
+		// Construct an error containing all keys on
+		// the cycle. path[0] is ksCyclic, which is
+		// blocked on path[1], and so on. The last key
+		// on the path is blocked on ksCyclic. This
+		// causes the stack trace to start and end
+		// with ksCyclic.
+		errCycle := NestedError[TReference, TMetadata]{
+			KeyState: ksCyclic,
+			Err:      errors.New("cyclic dependency detected"),
+		}
+		for i := len(path) - 1; i >= 0; i-- {
+			errCycle = NestedError[TReference, TMetadata]{
+				KeyState: path[i],
+				Err:      errCycle,
+			}
+		}
+
+		// Unblock all keys blocked by the cyclic key
+		// before marking any of them as failed. Keys
+		// may also be blocked on each other. Marking
+		// one of them as failed would decrement the
+		// blocked count of others, causing it to no
+		// longer match blockedOn. Unblocking a key
+		// removes it from the keys blocking it, so
+		// that this no longer happens.
+		//
+		// Iterate over a copy, as forceUnblockKeyState()
+		// removes entries from ksCyclic.blocking.
+		ksBlockedList := slices.Clone(ksCyclic.blocking)
+		for _, ksBlocked := range ksBlockedList {
+			rc.forceUnblockKeyState(ksBlocked, blockedOn[ksBlocked])
+		}
+		for _, ksBlocked := range ksBlockedList {
+			ksBlocked.valueState = ksBlocked.valueState.gotFailedDependency(
+				errCycle,
+			)
+			rc.evaluatedKeyState(ksBlocked)
+		}
+	}
 }
 
 // ProcessNextUploadableKey processes one of the recently evaluated keys
