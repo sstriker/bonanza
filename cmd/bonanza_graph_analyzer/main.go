@@ -146,6 +146,7 @@ func main() {
 						binaryEncoderFactory,
 						clock.SystemClock,
 						keyRegistry,
+						/* fanOutOptions = */ nil,
 					),
 				),
 			),

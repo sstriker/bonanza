@@ -21,6 +21,9 @@ const (
 	// point. All other potential cut points are only looked up in
 	// the cache.
 	fanOutRoleTask
+	// fanOutRoleCoordinator means that this builder evaluates the
+	// build, and may let other builders evaluate cut points.
+	fanOutRoleCoordinator
 )
 
 // setFanOutRole sets the role of the RecursiveComputer. It must be called
@@ -55,13 +58,17 @@ func (rc *RecursiveComputer[TReference, TMetadata]) requestTaskKeys(keys []model
 	return keyStates, nil
 }
 
-// enqueueCutPointLocked is called instead of placing a key in its
-// evaluation queue, if the key is a potential cut point that this
-// builder should not simply evaluate itself.
-func (rc *RecursiveComputer[TReference, TMetadata]) enqueueCutPointLocked(ks *KeyState[TReference, TMetadata]) {
+// enqueueCutPointLocked is called before placing a potential cut point
+// in its evaluation queue, unless this builder must evaluate it. It
+// returns false if the cut point should be placed in its evaluation
+// queue nonetheless.
+func (rc *RecursiveComputer[TReference, TMetadata]) enqueueCutPointLocked(ks *KeyState[TReference, TMetadata]) bool {
 	switch rc.fanOutRole {
 	case fanOutRoleTask:
 		rc.waitingKeys.pushLast(ks)
+		return true
+	case fanOutRoleCoordinator:
+		return rc.enqueueCutPointForDelegationLocked(ks)
 	default:
 		panic("cut points should be evaluated by this builder")
 	}

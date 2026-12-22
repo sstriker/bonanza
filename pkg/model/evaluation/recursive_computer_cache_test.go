@@ -171,6 +171,16 @@ func (s *cacheTestStorage) FlushTags(ctx context.Context) error {
 type cacheTestClock struct {
 	clock.Clock
 	now time.Time
+
+	// If set, called to create timers.
+	newTimer func(d time.Duration) (clock.Timer, <-chan time.Time)
+}
+
+func (c *cacheTestClock) NewTimer(d time.Duration) (clock.Timer, <-chan time.Time) {
+	if c.newTimer != nil {
+		return c.newTimer(d)
+	}
+	return c.Clock.NewTimer(d)
 }
 
 func (c *cacheTestClock) Now() time.Time {
@@ -320,6 +330,10 @@ type cacheTestHarness struct {
 	// executor does. The function is called at the start of every
 	// attempt. If not set, evaluations can't be superseded.
 	startAttempt func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
+
+	// If set, called right after creating a RecursiveComputer, before
+	// requesting any keys.
+	configure func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
 
 	// The number of times the evaluation may be restarted, if
 	// startAttempt is set.
@@ -571,6 +585,9 @@ func (h *cacheTestHarness) tryBuild(
 		if err != nil {
 			return nil, err
 		}
+		if h.configure != nil {
+			h.configure(recursiveComputer)
+		}
 		for _, key := range h.requestedKeys {
 			if _, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(key)); err != nil {
 				return nil, err
@@ -626,7 +643,7 @@ func (h *cacheTestHarness) tryBuild(
 			h.maximumRestarts,
 		)
 		if err != nil {
-			return 0, nil, err
+			return 0, computer.evaluations, err
 		}
 	}
 	if err := h.storage.FlushTags(ctx); err != nil {

@@ -52,6 +52,17 @@ import (
 type RecursiveComputerEvaluationQueue[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	queuedKeys     keyStateList[TReference, TMetadata]
 	queuedKeysWait bonanza_sync.ConditionVariable
+
+	// Fields below are only used by builders that let other builders
+	// evaluate cut points.
+
+	// Potential cut points that are ready to be evaluated by either
+	// this builder or another one, and the number of these that are
+	// part of a task that no builder has started yet.
+	cutPointKeys          keyStateList[TReference, TMetadata]
+	offeredCutPointsCount uint64
+	// The number of goroutines waiting for keys to be queued.
+	idleGoroutinesCount uint64
 }
 
 // NewRecursiveComputerEvaluationQueue creates a new
@@ -59,6 +70,7 @@ type RecursiveComputerEvaluationQueue[TReference object.BasicReference, TMetadat
 func NewRecursiveComputerEvaluationQueue[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata]() *RecursiveComputerEvaluationQueue[TReference, TMetadata] {
 	var rceq RecursiveComputerEvaluationQueue[TReference, TMetadata]
 	rceq.queuedKeys.init()
+	rceq.cutPointKeys.init()
 	return &rceq
 }
 
@@ -135,6 +147,9 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// equal to the number of goroutines calling
 	// ProcessNextEvaluatableKey().
 	evaluatingKeys keyStateList[TReference, TMetadata]
+
+	// If set, cut points may be evaluated by other builders.
+	fanOutCoordinator *fanOutCoordinator[TReference, TMetadata]
 
 	// The role of this evaluation if the build is evaluated by
 	// multiple builders. If this evaluation is a task, waitingKeys
@@ -360,17 +375,27 @@ func (rc *RecursiveComputer[TReference, TMetadata]) takeEvaluatableKey(ctx conte
 			rc.lock.Unlock()
 			return nil, nil, false
 		}
-		if !rceq.queuedKeys.empty() {
+		if !rceq.queuedKeys.empty() || rc.canTakeCutPointLocked(rceq) {
 			// One or more keys are available for evaluation.
 			break
 		}
+		// Failure to wait causes the lock to be released, which
+		// means the counter can't be decremented. This only
+		// happens if evaluation is about to terminate.
+		rceq.idleGoroutinesCount++
 		if err := rceq.queuedKeysWait.Wait(ctx, &rc.lock); err != nil {
 			return nil, nil, false
 		}
+		rceq.idleGoroutinesCount--
 	}
 
 	// Extract the first queued key.
-	ks := rceq.queuedKeys.popFirst()
+	var ks *KeyState[TReference, TMetadata]
+	if rc.canTakeCutPointLocked(rceq) && (rceq.queuedKeys.empty() || rceq.cutPointKeys.head.nextKey.queueSequenceNumber < rceq.queuedKeys.head.nextKey.queueSequenceNumber) {
+		ks = rc.takeCutPointLocked(rceq)
+	} else {
+		ks = rceq.queuedKeys.popFirst()
+	}
 	rc.evaluatableKeysCount--
 	rc.evaluatingKeys.pushLast(ks)
 	ks.currentEvaluationStart = rc.clock.Now()
@@ -432,7 +457,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) completeKeyLocked(ks *KeySta
 // an attempt to evaluate a key. It checks whether there are any keys
 // left that can be evaluated.
 func (rc *RecursiveComputer[TReference, TMetadata]) resolveLackOfProgressLocked() {
-	for !rc.superseded && rc.evaluatableKeysCount == 0 && rc.evaluatingKeys.empty() {
+	for !rc.superseded && rc.evaluatableKeysCount == 0 && rc.evaluatingKeys.empty() && rc.getDelegatedKeysCountLocked() == 0 {
 		if !rc.waitingKeys.empty() {
 			// There are cut points that need to be
 			// evaluated by other builders. Even if there
@@ -477,6 +502,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) breakCyclesLocked() {
 		if ks := *ksIter; ks.isBlockedCyclic(blockedOn, blockedCyclic) {
 			if newValueState := ks.valueState.disableCacheLookup(); newValueState != nil {
 				ks.valueState = newValueState
+				if rc.fanOutCoordinator != nil {
+					// Other builders can't determine
+					// whether a cycle exists, as each
+					// of them may only see a part.
+					ks.evaluateCutPointLocally = true
+				}
 				rc.forceUnblockKeyState(ks, blockedOn[ks])
 				rc.enqueueForEvaluation(ks)
 				disabledCacheLookupOnAKey = true
@@ -627,6 +658,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) evaluatedKeyState(ks *KeySta
 	for _, ksBlocked := range ks.blocking {
 		if ksBlocked.blockedCount == 0 {
 			panic("blocked key has invalid blocked count")
+		}
+		if rc.fanOutCoordinator != nil && ks.valueState.getError() != nil {
+			// Failures are not stored in the cache. Other
+			// builders would thus need to evaluate the
+			// failing key once more.
+			ksBlocked.evaluateCutPointLocally = true
 		}
 		ksBlocked.blockedCount--
 		if ksBlocked.blockedCount == 0 {
@@ -852,6 +889,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetProgress(ctx context.Cont
 		evaluatingKeys = append(evaluatingKeys, ks)
 		evaluatingKeysProgress = append(evaluatingKeysProgress, ks.progress)
 	}
+	delegatedKeysCount := rc.getDelegatedKeysCountLocked()
 	rc.lock.Unlock()
 
 	return model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (*model_evaluation_pb.ProgressBuilder, error) {
@@ -880,21 +918,30 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetProgress(ctx context.Cont
 			SetEvaluatableKeysCount(rc.evaluatableKeysCount).
 			SetEvaluatedKeysCount(rc.evaluatedKeys.count).
 			SetUploadingKeysCount(rc.uploadingKeys.count).
-			SetCompletedKeysCount(rc.completedKeys.count), nil
+			SetCompletedKeysCount(rc.completedKeys.count).
+			SetDelegatedKeysCount(delegatedKeysCount), nil
 	})
 }
 
 func (rc *RecursiveComputer[TReference, TMetadata]) enqueueForEvaluation(ks *KeyState[TReference, TMetadata]) {
+	if c := rc.fanOutCoordinator; c != nil {
+		ks.queueSequenceNumber = c.nextQueueSequenceNumber
+		c.nextQueueSequenceNumber++
+	}
 	rceq := ks.keyType.evaluationQueue
 	if ks.valueState.isCacheLookup() {
 		rceq = ks.keyType.cacheLookupQueue
-	} else if ks.keyType.isPotentialFanOutCutPoint && !ks.evaluateCutPointLocally {
-		rc.enqueueCutPointLocked(ks)
+	} else if ks.keyType.isPotentialFanOutCutPoint && !ks.evaluateCutPointLocally && rc.enqueueCutPointLocked(ks) {
 		return
 	}
 	rceq.queuedKeys.pushLast(ks)
 	rc.evaluatableKeysCount++
 	rceq.queuedKeysWait.Broadcast()
+	if rc.fanOutCoordinator != nil {
+		// Cut points that were left for this builder to
+		// evaluate may now need to wait.
+		rc.maybeWakeUpDispatcherLocked(rceq)
+	}
 }
 
 // EvaluationsSummarizer is the summarizer of B-trees of type
@@ -1642,6 +1689,14 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// Whether the key should be evaluated by this builder, even if
 	// it is a potential cut point.
 	evaluateCutPointLocally bool
+	// If this key was offered to other builders at any point, the
+	// state that is needed to track that.
+	delegation *cutPointDelegation[TReference, TMetadata]
+	// If cut points may be evaluated by other builders, the
+	// position at which the key was queued. This allows this
+	// builder to evaluate keys in the same order, regardless of
+	// whether they are potential cut points.
+	queueSequenceNumber uint64
 	// Keys that are overridden are created without a message
 	// fetcher. It is set with the RecursiveComputer's lock held
 	// when the key is first requested as a dependency, which is

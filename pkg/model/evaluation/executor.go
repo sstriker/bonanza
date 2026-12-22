@@ -62,6 +62,7 @@ type executor struct {
 	binaryEncoderFactory                   model_encoding.BinaryEncoderFactory
 	clock                                  clock.Clock
 	registry                               *reflection.Registry
+	fanOutOptions                          *FanOutOptions
 }
 
 // NewExecutor creates a remote worker that is capable of executing
@@ -72,6 +73,9 @@ type executor struct {
 // build wrote a value for such a key first, describing a different
 // outcome, evaluation is restarted. If maximumSupersededEvaluationRestarts
 // is non-zero, it limits the number of times this is done.
+//
+// If fanOutOptions is set, builds may let other builders evaluate some of
+// the keys.
 func NewExecutor(
 	objectDownloader object.Downloader[object.GlobalReference],
 	computerFactory ComputerFactory[buffered.Reference, *model_core.LeakCheckingReferenceMetadata[buffered.ReferenceMetadata]],
@@ -89,6 +93,7 @@ func NewExecutor(
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
 	clock clock.Clock,
 	registry *reflection.Registry,
+	fanOutOptions *FanOutOptions,
 ) remoteworker.Executor[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]] {
 	return &executor{
 		objectDownloader:                       objectDownloader,
@@ -107,6 +112,7 @@ func NewExecutor(
 		binaryEncoderFactory:                   binaryEncoderFactory,
 		clock:                                  clock,
 		registry:                               registry,
+		fanOutOptions:                          fanOutOptions,
 	}
 }
 
@@ -182,6 +188,11 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 		// Create a RecursiveComputer for every attempt to perform
 		// the build. Register the keys that are requested, so that
 		// their values will be computed.
+		var fanOutBuild *fanOutBuild
+		if !fanOut.IsSet() && shouldFanOut(e.fanOutOptions, s.hoistedKeys) {
+			fanOutBuild = s.newFanOutBuild(actionMessage)
+		}
+		attempt := uint32(0)
 		var queues RecursiveComputerEvaluationQueues[buffered.Reference, buffered.ReferenceMetadata]
 		var requestedKeyStates []*KeyState[buffered.Reference, buffered.ReferenceMetadata]
 		newRecursiveComputer := func() (*RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata], error) {
@@ -197,6 +208,23 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 					return nil, err
 				}
 				return recursiveComputer, nil
+			}
+			if fanOutBuild != nil {
+				recursiveComputer.setFanOutCoordinator(
+					&remoteFanOutTaskRunner{
+						build:   fanOutBuild,
+						attempt: attempt,
+					},
+					fanOutLimits{
+						maximumConcurrentTasks: e.fanOutOptions.MaximumConcurrentTasks,
+						maximumTaskSize:        e.fanOutOptions.MaximumTaskSize,
+						heapBudgetBytes:        e.fanOutOptions.HeapBudgetBytes,
+						probeTime:              fanOutProbeTime,
+						minimumRetryInterval:   fanOutMinimumRetryInterval,
+						maximumRetryInterval:   fanOutMaximumRetryInterval,
+					},
+				)
+				attempt++
 			}
 			requestedKeyStates = make([]*KeyState[buffered.Reference, buffered.ReferenceMetadata], 0, len(requestedKeys))
 			for _, requestedKey := range requestedKeys {
@@ -494,6 +522,11 @@ func evaluateAndUpload[TReference object.BasicReference, TMetadata model_core.Re
 		if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 			// Launch goroutines for performing evaluation.
 			queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
+			if recursiveComputer.fanOutCoordinator != nil {
+				// Let other builders evaluate some of the
+				// keys as well.
+				dependenciesGroup.Go(recursiveComputer.dispatchTasks)
+			}
 
 			// Launch goroutines for waiting for build completion.
 			for i, requestedKeyState := range requestedKeyStates {
