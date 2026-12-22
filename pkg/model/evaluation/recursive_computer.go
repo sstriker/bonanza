@@ -560,6 +560,22 @@ func (rc *RecursiveComputer[TReference, TMetadata]) isHoistedKey(keyReference ob
 	return util.Must(HoistedKeysContainsKey(rc.hoistedKeys, keyReference, key, rc.referenceFormat))
 }
 
+// storesGraphlets returns whether the graphlet of a key is stored in the
+// cache, in addition to its value.
+//
+// If no set of hoisted keys is provided, graphlets only consist of a
+// single evaluation. As these can be reconstructed from the value and
+// the dependencies of the key, storing them serves no purpose.
+//
+// The same is done for keys of functions that are not pure. Tag keys of
+// graphlets depend on the set of hoisted keys, while those of values
+// don't. If graphlets of such keys were stored, builds providing
+// different sets could each obtain a graphlet containing a different
+// value. Having a single entry causes all builds to agree on the value.
+func (rc *RecursiveComputer[TReference, TMetadata]) storesGraphlets(ks *KeyState[TReference, TMetadata]) bool {
+	return rc.hoistedKeys != nil && !ks.impure
+}
+
 func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(keyReference object.LocalReference, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], keyMessageFetcher messageFetcher[TReference, TMetadata]) *KeyState[TReference, TMetadata] {
 	ks, ok := rc.keys[keyReference]
 	if !ok {
@@ -570,6 +586,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 		ks = &KeyState[TReference, TMetadata]{
 			keyReference:       keyReference,
 			hoisted:            hoisted,
+			impure:             impure,
 			isLookup:           rc.base.IsLookup(key),
 			mustUploadGraphlet: hoisted,
 			keyMessageFetcher:  keyMessageFetcher,
@@ -905,11 +922,10 @@ const (
 // provided, the tag key hash of the initial lookup is returned.
 //
 // The granularity denotes whether the graphlet of the key is looked
-// up, or just its value. Graphlets are only looked up if a set of hoisted keys
-// is provided, as they only consist of a single evaluation otherwise.
-// As the set of hoisted keys affects how graphlets are laid out, the
-// tag key hashes of graphlets are derived from a separate
-// GranularityTagKeyData message that also contains it.
+// up, or just its value (see storesGraphlets()). As the set of hoisted
+// keys affects how graphlets are laid out, the tag key hashes of
+// graphlets are derived from a separate GranularityTagKeyData message
+// that also contains it.
 func (rc *RecursiveComputer[TReference, TMetadata]) getCacheLookupTagKeyHash(ks *KeyState[TReference, TMetadata], granularity cacheLookupGranularity, dependenciesHash []byte) (model_tag.DecodableKeyHash, error) {
 	var subsequentLookup *model_evaluation_cache_pb.LookupTagKeyData_SubsequentLookupBuilder
 	if dependenciesHash != nil {
@@ -1293,8 +1309,10 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) GetObject(patch
 // HoistedKeys). This allows clients to provide keys that are suitable
 // for looking up graphlets. Whether other dependencies are hoisted or
 // nested depends on the heights of their graphlets. Ones that are nested
-// are replaced by their own hoisted dependencies. If no set of hoisted
-// keys was provided, all dependencies are hoisted.
+// are replaced by their own hoisted dependencies. If the graphlet of
+// the key is not stored, all dependencies are hoisted. This causes the
+// graphlet to have height zero, regardless of whether its value is
+// computed or obtained from the cache.
 //
 // Results don't change once all dependencies have been evaluated. This
 // function may thus be called once more when constructing the graphlet,
@@ -1305,7 +1323,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getGraphletLayout(ks *KeySta
 	defer rc.lock.RUnlock()
 	return NewGraphletLayout(ks, directVariableDependencies, &GraphletLayoutParameters[*KeyState[TReference, TMetadata]]{
 		MustHoist: func(ksDep *KeyState[TReference, TMetadata]) bool {
-			return ksDep.valueState.isOverridden() || ksDep.hoisted
+			return ks.impure || ksDep.valueState.isOverridden() || ksDep.hoisted
 		},
 		GetHoistedDependencies: func(ksDep *KeyState[TReference, TMetadata]) []*KeyState[TReference, TMetadata] {
 			return ksDep.valueState.getHoistedDependencies()
@@ -1445,6 +1463,11 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// if no such set was provided, or if the key belongs to a
 	// function that is not pure.
 	hoisted bool
+	// Whether the key belongs to a function that is not pure, meaning
+	// that evaluating it repeatedly may yield different values. This
+	// is not set for keys that are overridden, as those are not
+	// evaluated.
+	impure bool
 	// Whether computing the value of the key is trivial, meaning
 	// that there is no point in looking up or storing its value in
 	// the cache.
@@ -1977,10 +2000,7 @@ type initialValueState[TReference object.BasicReference, TMetadata model_core.Re
 }
 
 func (initialValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
-	if rc.hoistedKeys == nil {
-		// All dependencies are hoisted, meaning that graphlets
-		// only consist of a single evaluation. There is no
-		// point in looking those up.
+	if !rc.storesGraphlets(ks) {
 		return rc.startCacheLookup(ctx, ks, cacheLookupGranularityValue)
 	}
 	// Start off by attempting to obtain a cache hit on the
@@ -2047,6 +2067,10 @@ func (rc *RecursiveComputer[TReference, TMetadata]) startCacheLookup(ctx context
 		}).evaluate(ctx, rc, ks)
 	case model_evaluation_cache_pb.LookupResult_HitValue_case:
 		if granularity != cacheLookupGranularityValue {
+			return rc.fallBackCacheLookup(ctx, ks, granularity)
+		}
+		if ks.impure {
+			// Values of such keys may not be constant.
 			return rc.fallBackCacheLookup(ctx, ks, granularity)
 		}
 		// It turns out the current key does not have any
@@ -2196,7 +2220,7 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 				return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
 			}
 
-			if rc.hoistedKeys == nil {
+			if !rc.storesGraphlets(ks) {
 				// All dependencies are hoisted, meaning
 				// that the graphlet only consists of
 				// the evaluation of the key. It can be
@@ -2306,6 +2330,17 @@ func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 	}
 	marshaledValue := model_core.UnpatchPayload(rc.objectManager, value)
 	if len(e.directVariableDependencies) == 0 {
+		if ks.impure {
+			// Keys whose values are constant are not
+			// tracked as dependencies. Results of keys
+			// depending on this one would be stored without
+			// their tag keys depending on its value, even
+			// though other builds may obtain a different
+			// one.
+			return &evaluationFailedValueState[TReference, TMetadata]{
+				err: status.Error(codes.Internal, "Key belongs to a function that is not pure, but does not depend on any keys for which overrides are present"),
+			}, nil
+		}
 		return &noDependenciesComputedValueState[TReference, TMetadata]{
 			computedValueState: computedValueState[TReference, TMetadata]{
 				value: marshaledValue,
@@ -2377,7 +2412,7 @@ func (vs *noDependenciesComputedValueState[TReference, TMetadata]) upload(ctx co
 }
 
 func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) (valueState[TReference, TMetadata], error) {
-	if rc.hoistedKeys == nil {
+	if !rc.storesGraphlets(ks) {
 		// All dependencies are hoisted, meaning that only the
 		// value needs to be uploaded.
 		if ks.isLookup {
@@ -2447,7 +2482,7 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload
 			},
 		), nil
 	}
-	if rc.hoistedKeys == nil {
+	if !rc.storesGraphlets(ks) {
 		// All dependencies are hoisted, meaning that only the
 		// value needs to be uploaded.
 		if ks.isLookup {
@@ -2934,10 +2969,11 @@ func (vs *variableDependenciesUploadedValueState[TReference, TMetadata]) getHois
 
 // variableDependenciesValueUploadedValueState is the value state of a
 // key having a non-empty set of variable dependencies, whose value is
-// stored in the cache. It is only used if all dependencies are hoisted,
-// meaning that the graphlet of the key only consists of its own
-// evaluation. This allows the graphlet to be reconstructed from the
-// cached value, which prevents the need for keeping it in memory.
+// stored in the cache. It is only used if the graphlet of the key is not
+// stored (see storesGraphlets()). As all dependencies are hoisted in
+// that case, the graphlet only consists of the evaluation of the key.
+// This allows it to be reconstructed from the cached value, which
+// prevents the need for keeping it in memory.
 type variableDependenciesValueUploadedValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	evaluatedValueState[TReference, TMetadata]
 	variableDependencyValueState[TReference, TMetadata]
