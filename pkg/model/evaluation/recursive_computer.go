@@ -129,6 +129,11 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// Total number of keys for which evaluation should be attempted.
 	evaluatableKeysCount uint64
 
+	// For every tag containing the value of a key of a function that
+	// is not pure, the reference of the LookupResult whose value is
+	// used by this evaluation, keyed by the hash of the tag key.
+	impureResults map[[sha256.Size]byte]TReference
+
 	evaluatedKeys       keyStateList[TReference, TMetadata]
 	shouldStopUploading bool
 	evaluatedKeysWait   bonanza_sync.ConditionVariable
@@ -195,7 +200,11 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 			MinimumSizeBytes: chunkingParameters.GetMinimumSizeBytes(),
 		},
 
-		keys: map[object.LocalReference]*KeyState[TReference, TMetadata]{},
+		keys:          map[object.LocalReference]*KeyState[TReference, TMetadata]{},
+		impureResults: map[[sha256.Size]byte]TReference{},
+	}
+	if len(impureKeyTypes) > 0 {
+		registerImpureResultsMetrics()
 	}
 	for _, keyType := range impureKeyTypes {
 		rc.impureKeyTypes[keyType.String()] = struct{}{}
@@ -883,6 +892,44 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getCacheLookupTagKeyHash(ks 
 // the resulting object is returned, making it possible to read the
 // object's contents without resolving the tag.
 func (rc *RecursiveComputer[TReference, TMetadata]) storeLookupResult(ctx context.Context, tagKeyHash model_tag.DecodableKeyHash, lookupResult model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata]) (TReference, error) {
+	lookupResultReference, err := rc.captureLookupResult(ctx, tagKeyHash, lookupResult)
+	if err != nil {
+		return lookupResultReference, err
+	}
+	return lookupResultReference, rc.tagStore.UpdateTag(ctx, tagKeyHash.Value, lookupResultReference)
+}
+
+// storeHitLookupResult is identical to storeLookupResult(), except that
+// it is used to store lookup results containing the graphlet or value
+// of a key.
+//
+// If the key belongs to a function that is not pure, the tag is written
+// such that storage keeps the value that was written first. As keys
+// depending on it are keyed by its value, builds that obtain the value
+// also obtain results that were derived from it. This would not be the
+// case if every build that evaluates the key replaced the value.
+func (rc *RecursiveComputer[TReference, TMetadata]) storeHitLookupResult(ctx context.Context, ks *KeyState[TReference, TMetadata], tagKeyHash model_tag.DecodableKeyHash, lookupResult model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata]) (TReference, error) {
+	if !ks.impure {
+		return rc.storeLookupResult(ctx, tagKeyHash, lookupResult)
+	}
+	lookupResultReference, err := rc.captureLookupResult(ctx, tagKeyHash, lookupResult)
+	if err != nil {
+		return lookupResultReference, err
+	}
+	rc.recordImpureResult(tagKeyHash, lookupResultReference)
+	return lookupResultReference, rc.tagStore.UpdateResultTag(
+		ctx,
+		tagKeyHash.Value,
+		lookupResultReference,
+		func(kept TReference, keptIsResult bool, err error) {
+			rc.receiveImpureResult(tagKeyHash, kept, keptIsResult, err)
+		},
+	)
+}
+
+// captureLookupResult writes an object containing a LookupResult message
+// to the object store, so that it can be referenced by a tag.
+func (rc *RecursiveComputer[TReference, TMetadata]) captureLookupResult(ctx context.Context, tagKeyHash model_tag.DecodableKeyHash, lookupResult model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata]) (TReference, error) {
 	createdLookupResult, err := model_core.MarshalAndEncodeKeyed(
 		lookupResult,
 		rc.referenceFormat,
@@ -898,8 +945,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeLookupResult(ctx contex
 		var badReference TReference
 		return badReference, err
 	}
-	lookupResultReference := rc.objectManager.ReferenceObject(lookupResultMetadataEntry)
-	return lookupResultReference, rc.tagStore.UpdateTag(ctx, tagKeyHash.Value, lookupResultReference)
+	return rc.objectManager.ReferenceObject(lookupResultMetadataEntry), nil
 }
 
 // readLookupResult resolves a tag and reads the LookupResult message
@@ -2084,6 +2130,9 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			if err != nil {
 				return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
 			}
+			if ks.impure {
+				rc.recordImpureResult(tagKeyHash, lookupResultReference.Value)
+			}
 
 			if !rc.storesGraphlets(ks) {
 				// All dependencies are hoisted, meaning
@@ -2537,6 +2586,17 @@ func filterKeyStatesByReference[TReference object.BasicReference, TMetadata mode
 // where needed. At the end of the chain, a lookup result containing
 // the hit is stored.
 //
+// For keys of functions that are not pure, storage keeps the hit that
+// was written first (see storeHitLookupResult()). All other lookup
+// results replace existing ones, regardless of their kind. This means
+// that lookup results returning missing dependencies replace hits, but
+// not the other way around. This only happens if evaluations of a key
+// have different sets of dependencies, even though the values of the
+// dependencies they have in common are identical.
+//
+// TODO: Let storage distinguish both kinds, so that the hit remains
+// available to evaluations that don't have the missing dependencies.
+//
 // Both initialDependencies and allDependencies must be sorted by key
 // reference, and initialDependencies must be a subset of
 // allDependencies. The reference of the lookup result containing the
@@ -2576,12 +2636,13 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadLookupResultChain(
 
 		if len(gatheredDependencies) == len(allDependencies) {
 			// All dependencies have been gathered. Store
-			// the hit, overwriting any existing entry.
+			// the hit, overwriting any existing entry unless
+			// the key belongs to a function that is not pure.
 			lookupResult, err := buildHit()
 			if err != nil {
 				return badReference, false, err
 			}
-			lookupResultReference, err := rc.storeLookupResult(ctx, tagKeyHash, lookupResult)
+			lookupResultReference, err := rc.storeHitLookupResult(ctx, ks, tagKeyHash, lookupResult)
 			if err != nil {
 				return badReference, false, err
 			}
