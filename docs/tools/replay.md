@@ -18,6 +18,9 @@ and three policies takes 130 s and 0.8 GB (measured).
   build changing (`perturb`), and how a policy scales to graphs larger
   than the recorded ones (`synth`).
 - Exporting build graphs for analysis in Python (`export`).
+- Simulating builders that hand out keys of a cold build to each other
+  (fan-out, design C), to decide whether fan-out pays off (`fanout`). See
+  [Fan-out](#fan-out).
 
 It is not for training. `bonanza_bazel train-hoisted-keys` deliberately
 uses the abstract model of `graphanalysis.BuildReplayer`, in which every
@@ -26,15 +29,14 @@ depend on how a cluster configures its builders. `bonanza_replay` only
 consumes trained sets.
 
 Rounds are the dependency chain of lookups of a single builder, which no
-fan-out over builders (C) shortens; the tool has no model of fan-out
-itself.
+fan-out over builders (C) shortens.
 
 ## Layout
 
 | Path | Contents |
 |---|---|
-| `cmd/bonanza_replay` | The command: `replay`, `perturb`, `synth`, `export`. |
-| `pkg/model/evaluation/graphanalysis/buildersim` | The model: `Build` (graphlet layouts, top level, lookups of one build under one set), `CachePolicy`, `Cache` (what the cache holds after a series of builds) and `Replayer`. |
+| `cmd/bonanza_replay` | The command: `replay`, `perturb`, `synth`, `export`, `fanout`. |
+| `pkg/model/evaluation/graphanalysis/buildersim` | The model: `Build` (graphlet layouts, top level, lookups of one build under one set), `CachePolicy`, `Cache` (what the cache holds after a series of builds) and `Replayer`; `FanOutGraph` and `FanOutParameters` for `fanout`. |
 | `pkg/model/analysis/keytypes` | Names, KEY\_TYPE messages and `isLookup` of all analysis functions, generated from `pkg/model/analysis/computer.json`. |
 | `pkg/bazelclient/commands/build/recording_tools.go` | Opening archives and reading hoisted keys files outside of bonanza\_bazel. |
 
@@ -216,6 +218,139 @@ bb-storage, trained set, medians `lookups · rounds · writes` (simulated):
 | `h6` (#134 without feedback) | 60,508 | 486 · 33 · 0 | 731 · 66 · 70 | 1,558 · 151 · 64 | 5,678 · 253 · 358 | 1,553 · 144 · 59 | 2,808 · 197 · 250 |
 | `main` | 60,508 | 486 · 33 · 0 | 612 · 67 · 88 | 1,164 · 120 · 76 | 4,735 · 276 · 377 | 1,159 · 114 · 63 | 2,362 · 201 · 341 |
 
+## Fan-out
+
+`fanout` simulates a pool of builders evaluating one cold build, where a
+saturated builder hands out `ConfiguredTarget` keys to idle builders as
+tasks, as in `consolidation/drafts/c-design.md`. It is the go/no-go
+check for that design: fan-out is worth building only if it shortens
+large builds by enough for the extra evaluation it causes. It is not a
+model of incremental builds: every run is a cold build against an empty
+cache.
+
+### Model
+
+Time is simulated in seconds, as one queue of events.
+
+- **Builders.** Builder 0 receives the build; the others start tasks.
+  A builder runs one build or task at a time, and is busy until it
+  returns. Each has `-slots` evaluation goroutines and
+  `-lookup_concurrency` goroutines for cache lookups and for evaluating
+  `RawActionResult` and `HTTPFileContents`.
+- **Evaluation of a key**, per builder, as `Replayer` does it for one
+  build: the initial lookup reads the graphlet and, on a miss, the value
+  (not for lookups); a hit requests the hoisted, respectively direct,
+  dependencies, followed by the subsequent read. A miss queues the key
+  for evaluation. The first attempt costs the weight of `*` and
+  requests the missing dependencies; once they are known the key is
+  queued again and computed, which costs the rest of its type's weight.
+  A key holds a slot while it is computed; a read holds a lookup
+  goroutine for `-rt`.
+- **Storage** is shared. Writes follow the policy (values of keys that
+  are not lookups, graphlets of top-level keys and of keys at least the
+  minimum height) and are visible to every builder `-rt` after the key
+  is evaluated. Requested keys of the build and of tasks, and the keys
+  hoisted from them, always get a graphlet. Within one build every
+  graphlet found is reusable, so feedback never applies.
+- **Fan-out**, per builder (§2–4 of the design): `ConfiguredTarget`
+  keys whose lookups miss go to `cutPoints`. Goroutines take them in
+  queue order while `mayTakeCutPoints`. If the surplus of cut points is
+  positive, no task is queued, fewer than `-tasks` execute and the retry
+  time has passed, the last `min(surplus, -task_size)` become a task.
+  The scheduler offers it to idle builders after `-lat`, in FIFO order,
+  to the builder idle the longest. If none starts it within `-probe`, it
+  is abandoned and no task is submitted for 5 s, doubling to 60 s. The
+  receiving builder marks the keys `localOnly`, evaluates them like a
+  build (handing out in turn), and returns `-rt` after its last key and
+  its own tasks; the result arrives `-lat` later. Stored keys are looked
+  up again; others become `localOnly` (`failed`, `tainted`), or return
+  to `cutPoints` (`not_evaluated`, at most twice). When the build
+  completes, its running tasks are stopped after `-cancel`.
+- **Sessions** (`-sessions`): a builder keeps its key states between
+  tasks, and drops them after a minute idle, or when a task leaves it
+  over `-budget` key states. Over budget, a builder hands out all its
+  cut points and only evaluates them itself while no task executes and
+  the last one was abandoned.
+
+### Inputs
+
+One graph: `-recordings` (the first build of the archive is used),
+`-dir` (a synthetic graph, with `-set trained=trained` trained on its
+`train` edits as in `synth`), or `-text_graph` (`KEY TYPE LOOKUP OVERRIDE
+VALUE DEPS` lines, such as `cdata/graphs/envoy.full.txt.gz`; back edges
+of a depth-first search from the root are removed). Exactly one `-set`,
+and `-policy` (default `main`). `-weights`: CPU seconds per key type as
+`TYPE<tab>SECONDS` lines, `*` for other types (`cdata/prof/w_*.tsv`).
+`-builders`, `-rt`, `-lat` and `-budget` take comma separated lists;
+every combination is simulated, and compared with a single builder
+without fan-out at the same `-rt`. `-j` runs simulations in parallel.
+`-by_type` writes computed and duplicated CPU per key type.
+
+### How we use it
+
+```sh
+P=/home/user/bench92/cdata/prof
+$R fanout -remote_encryption_seed=$SEED -recordings=$M/bb-storage/recordings.bar \
+  -set trained=$M/bb-storage/hoisted_keys -weights $P/w_bb-storage.tsv -name bb-storage \
+  -builders 1,4,16,64 -rt 0s,2ms -lat 0s,20ms,1s -j 3 > bb-storage.tsv
+$R fanout -dir $M/synth/1e6 -set trained=trained -weights $P/w_bb-storage.tsv -name synth-1M \
+  -builders 1,4,16,64 -rt 0s,2ms -lat 0s,20ms,1s -budget 0,250000 > synth-1M.tsv
+# Envoy has no series of builds to train on: hoist the types that the
+# trained sets of the recorded corpora hoist (module and singleton keys).
+$R fanout -text_graph /home/user/bench92/cdata/graphs/envoy.full.txt.gz \
+  -set types=types:ModuleExtensionRepoOverrides,FinalBuildListModuleDefinition,... \
+  -weights $P/w_bb-storage.tsv -name envoy > envoy.tsv
+```
+
+Read `speedup` (one builder without fan-out ÷ makespan) against
+`cpu_ratio` (evaluation CPU ÷ that of one builder) at 16 builders on
+graphs of 1 M keys or more, with `-rt` and `-lat` set: the design's bar
+is at least 2× for at most 2×. A simulation of the 1 M- or 2 M-key
+graph takes 5 to 15 s and under 3 GB; the 4 M-key graph took 11 minutes
+and 6.2 GB for training and 18 simulations (measured).
+
+### Output
+
+One line per run: `graph`, `keys`, `builders`, `fan_out` (`off` for
+the baseline), `slots`, `rt_ms`, `lat_ms`, `budget`, `sessions`, then:
+
+| Column | Meaning |
+|---|---|
+| `makespan_s`, `speedup` | Time until builder 0 has evaluated the build, and the baseline's makespan divided by it. |
+| `cpu_s`, `cpu_ratio`, `dup_cpu_s`, `cpu_after_s` | Evaluation CPU of all builders, its ratio to the baseline, the part in excess of computing every key once, and the part of evaluations started after the build completed. |
+| `computed`, `distinct` | Keys computed, counting every builder, and distinct keys computed. |
+| `reads`, `rounds`, `hops` | Cache reads; sequential reads on the critical path, including those of the builders it passes through; hand-offs on it. |
+| `value_writes`, `graphlet_writes` | Entries written by all builders. |
+| `tasks_*` | Tasks submitted, started, abandoned (never started), completed, and stopped after `-cancel`. |
+| `keys_handed_out`, `keys_taken_back`, `keys_not_found`, `keys_evaluated_twice` | Keys in started tasks; returned `not_evaluated`; stored, but missed on lookup; started by the submitter before the task started. |
+| `max_hand_outs` | Most started tasks of one builder containing the same key (at most 2). |
+| `depth` | Deepest task (tasks of builder 0 have depth 1). |
+| `peak_key_states`, `root_peak_key_states` | Largest number of key states on any builder, and on builder 0. |
+| `stuck`, `failed`, `end_s` | Keys of builder 0 never known (cycles), whether the build failed, and when the last builder returned. |
+
+### Approximations
+
+- Weights are CPU per key type of one profiled build; every key of a
+  type costs the same. Synthetic graphs and Envoy use bb-storage's.
+  Actions take only their evaluation CPU, not their execution time.
+- A key discovers all its dependencies in its first attempt.
+- Reads never fail or miss after a hit: values are consistent within one
+  build. Writes take no slot, and uploads are not limited.
+- No failures, `keep_going`, restarts on superseded values (step 8) or
+  refused certificates in the runs; failures and `keep_going` exist for
+  the tests only. Cycle detection is not modelled.
+- A builder runs one task at a time, and tasks have no priority among
+  each other.
+- Dropping a session discards its work in progress; work an idle
+  session has queued continues on its builder.
+
+### Validation
+
+With one builder and fan-out off, `fanout` reproduces the cold build of
+`replay` exactly: bb-storage, trained set, `main`: 243,049 reads, 44
+rounds, 206,059 keys computed, 36,990 values and 23,518 graphlets
+written. `TestFanOutBaseline` checks the same on random graphs.
+
 ## Keeping it in sync with main
 
 - Key types and `isLookup` are generated from `computer.json`. A new
@@ -232,7 +367,8 @@ bb-storage, trained set, medians `lookups · rounds · writes` (simulated):
   `TestReplayer` with them. The `main` preset follows
   `deployments/demo/bonanza_builder.jsonnet`.
 - `TestReplayerAbstractPolicy` keeps `abstract` equal to
-  `BuildReplayer`.
+  `BuildReplayer`, and `TestFanOutBaseline` keeps `fanout` without
+  fan-out equal to `Replayer`.
 - The branch adds files and touches only `generate_computer`,
   `pkg/model/analysis/BUILD.bazel` and the build command's `BUILD.bazel`,
   so it rebases onto main without conflicts in the replay logic. After

@@ -23,6 +23,7 @@ var commands = []command{
 	{"perturb", "Replay the recordings of an archive with impure values perturbed", doPerturb},
 	{"synth", "Replay edits of a synthetic build graph", doSynth},
 	{"export", "Write the build graph of a recording as text", doExport},
+	{"fanout", "Simulate builders handing out keys of a cold build to each other", doFanOut},
 }
 
 func main() {

@@ -4,6 +4,7 @@ go_library(
     name = "bonanza_replay_lib",
     srcs = [
         "export.go",
+        "fan_out.go",
         "flags.go",
         "key_types.go",
         "main.go",
@@ -11,6 +12,7 @@ go_library(
         "replay.go",
         "sequence_replayer.go",
         "synth.go",
+        "text_graph.go",
     ],
     importpath = "bonanza.build/cmd/bonanza_replay",
     visibility = ["//visibility:private"],
@@ -40,6 +42,7 @@ go_test(
         "flags_test.go",
         "key_types_test.go",
         "perturb_test.go",
+        "text_graph_test.go",
     ],
     embed = [":bonanza_replay_lib"],
     deps = [
