@@ -16,6 +16,7 @@ go_library(
         "local_path_extracting_module_dot_bazel_handler.go",
         "outcomes_loader.go",
         "perform_evaluation.go",
+        "recording_tools.go",
         "render.go",
         "repo_environment.go",
         "workspace_status.go",
