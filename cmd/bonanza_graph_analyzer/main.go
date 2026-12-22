@@ -143,6 +143,7 @@ func main() {
 						cacheLookupResultIndirectionMaximumAge.AsDuration(),
 						model_graphanalysis.ImpureKeyTypes,
 						model_graphanalysis.OutcomeKeyTypes,
+						/* maximumSupersededEvaluationRestarts = */ 0,
 						binaryEncoderFactory,
 						clock.SystemClock,
 						keyRegistry,

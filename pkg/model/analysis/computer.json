@@ -348,6 +348,7 @@
             "FileCreationParameters",
             "RegisteredFetchPlatform"
          ],
+         "comparesOutcomes": true,
          "hasProgress": true,
          "impure": "fetches files"
       },
@@ -576,6 +577,7 @@
          "dependsOn": [
             "ActionEncoders"
          ],
+         "comparesOutcomes": true,
          "hasProgress": true,
          "impure": "executes commands",
          "keyContainsReferences": true
