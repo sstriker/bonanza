@@ -92,11 +92,23 @@ func newSupersededEvaluationState[TReference object.BasicReference]() *supersede
 // recordImpureResult records the reference of the LookupResult
 // containing the value of a key of a function that is not pure, right
 // after obtaining it from the cache or before writing it. If one was
-// recorded for the same tag previously, it is retained.
+// recorded for the same tag previously, it was used by another builder
+// that evaluated cut points. As this evaluation uses the provided one,
+// it takes precedence.
 func (rc *RecursiveComputer[TReference, TMetadata]) recordImpureResult(ks *KeyState[TReference, TMetadata], tagKeyHash model_tag.DecodableKeyHash, reference TReference) {
 	rc.lock.Lock()
 	defer rc.lock.Unlock()
-	if _, ok := rc.impureResults[tagKeyHash.Value]; !ok {
+	if recorded, ok := rc.impureResults[tagKeyHash.Value]; ok {
+		if rc.fanOutCoordinator != nil && !bytes.Equal(recorded.GetRawReference(), reference.GetRawReference()) {
+			rc.impureResults[tagKeyHash.Value] = reference
+			rc.fanOutCoordinator.addConflictLocked(impureResultConflict[TReference, TMetadata]{
+				keyState:   ks,
+				tagKeyHash: tagKeyHash,
+				own:        reference,
+				other:      recorded,
+			})
+		}
+	} else {
 		rc.impureResults[tagKeyHash.Value] = reference
 		rc.impureResultsOfRun = append(rc.impureResultsOfRun, impureResult[TReference, TMetadata]{
 			keyState:   ks,
@@ -156,7 +168,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) receiveImpureResult(ks *KeyS
 	rc.outcomeComparisons.Go(func() {
 		comparison, err := rc.compareOutcomes(
 			rc.outcomeComparisonsContext,
-			ks,
+			rc.newEnvironment(rc.outcomeComparisonsContext, ks),
 			model_core.CopyDecodable(tagKeyHash, own),
 			model_core.CopyDecodable(tagKeyHash, kept),
 		)
@@ -174,27 +186,38 @@ func (rc *RecursiveComputer[TReference, TMetadata]) receiveImpureResult(ks *KeyS
 			rc.lock.Unlock()
 			impureResultsKeptFailure.Inc()
 		default:
-			result := supersedingResult{
+			rc.supersedeByResult(supersedingResult{
 				tagKeyHash: tagKeyHash.Value,
 				reference:  kept.GetLocalReference(),
-			}
-			rc.lock.Lock()
-			if rc.supersedingResults != nil {
-				if _, ok := rc.supersedingResults[result]; !ok {
-					rc.supersedingResults[result] = struct{}{}
-					rc.supersedeLocked()
-				}
-			}
-			rc.lock.Unlock()
+			})
 			impureResultsDifferentOutcome.Inc()
 		}
 	})
 }
 
+// supersedeByResult supersedes the evaluation, because a key of a function
+// that is not pure has another value that describes a different outcome.
+// This is not done if the same value already superseded a previous
+// evaluation, as restarting evaluation did not cause it to be used.
+//
+// TODO: Storage could keep a log of values that were not kept, together
+// with the ones that were. Obtaining conflicts from there would allow
+// them to be detected while other builders are still using such values.
+func (rc *RecursiveComputer[TReference, TMetadata]) supersedeByResult(result supersedingResult) {
+	rc.lock.Lock()
+	defer rc.lock.Unlock()
+	if rc.supersedingResults != nil {
+		if _, ok := rc.supersedingResults[result]; !ok {
+			rc.supersedingResults[result] = struct{}{}
+			rc.supersedeLocked()
+		}
+	}
+}
+
 // compareOutcomes compares the values contained in two LookupResults of
-// the same key.
-func (rc *RecursiveComputer[TReference, TMetadata]) compareOutcomes(ctx context.Context, ks *KeyState[TReference, TMetadata], own, kept model_core.Decodable[TReference]) (OutcomeComparison, error) {
-	key, err := rc.GetKeyStateKeyMessage(ctx, ks)
+// the same key, using an environment that was created for that key.
+func (rc *RecursiveComputer[TReference, TMetadata]) compareOutcomes(ctx context.Context, e *recursivelyComputingEnvironment[TReference, TMetadata], own, kept model_core.Decodable[TReference]) (OutcomeComparison, error) {
+	key, err := rc.GetKeyStateKeyMessage(ctx, e.keyState)
 	if err != nil {
 		return OutcomeDifferent, util.StatusWrap(err, "Failed to obtain key")
 	}
@@ -209,16 +232,24 @@ func (rc *RecursiveComputer[TReference, TMetadata]) compareOutcomes(ctx context.
 			return OutcomeDifferent, util.StatusWrapf(err, "Invalid value in lookup result with reference %s", reference.Value.GetLocalReference())
 		}
 	}
-	return rc.base.CompareOutcomes(ctx, key, values[0], values[1], rc.newEnvironment(ctx, ks))
+	return rc.base.CompareOutcomes(ctx, key, values[0], values[1], e)
 }
 
 // readRetainedLookupResult reads the LookupResult message of a key of a
 // function that is not pure. It is identical to readLookupResult(),
 // except that it returns the result that was obtained by an evaluation
 // that was restarted, if storage kept a failure in its place.
+//
+// If other builders evaluate cut points, it also returns the value that
+// they were the first to report. Cut points were evaluated using that
+// value, while storage may have kept another one (e.g., a failure
+// written by another build). Cut points would then not be found.
 func (rc *RecursiveComputer[TReference, TMetadata]) readRetainedLookupResult(ctx context.Context, tagKeyHash model_tag.DecodableKeyHash) (model_core.Message[model_evaluation_cache_pb.LookupResultView, TReference], model_core.Decodable[TReference], bool, error) {
 	rc.lock.RLock()
 	retained, ok := rc.retainedResults[tagKeyHash.Value]
+	if !ok && rc.fanOutCoordinator != nil {
+		retained, ok = rc.impureResults[tagKeyHash.Value]
+	}
 	rc.lock.RUnlock()
 	if !ok {
 		return rc.readLookupResult(ctx, tagKeyHash)
@@ -229,9 +260,10 @@ func (rc *RecursiveComputer[TReference, TMetadata]) readRetainedLookupResult(ctx
 // supersedeLocked is called if storage kept a value of a key of a
 // function that is not pure that was written by another build,
 // describing a different outcome than the one used by this evaluation.
-// Continuing would yield results that other builds don't use, while
-// they already have or are computing results for the value that was
-// kept. The evaluation should therefore be restarted (see
+// It is also called if another builder that evaluated cut points used
+// such a value. Continuing would yield results that other builds don't
+// use, while they already have or are computing results for the value
+// that was kept. The evaluation should therefore be restarted (see
 // evaluateRestartingIfSuperseded()).
 //
 // No more keys are evaluated from this point on. Keys that are
@@ -247,6 +279,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) supersedeLocked() {
 			close(rc.drained)
 		}
 	}
+}
+
+func (rc *RecursiveComputer[TReference, TMetadata]) isSuperseded() bool {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	return rc.superseded
 }
 
 // errSuperseded is returned when an evaluation did not complete, because
@@ -291,6 +329,12 @@ var errSuperseded = errors.New("evaluation was superseded by values written by o
 // ones, let storage prefer successes over failures (e.g., by using
 // different epochs).
 //
+// Tasks that evaluate cut points on behalf of another builder are the
+// exception to both of these. They complete long before the build does,
+// meaning that storage may not have reported which values it kept. As
+// the build uses the values that tasks report, wait for storage to do
+// so.
+//
 // The RecursiveComputer that was used last is returned, so that the
 // outcomes of the evaluation can be obtained. The provided state should
 // be reused if that RecursiveComputer is used to evaluate more keys.
@@ -312,8 +356,9 @@ func evaluateRestartingIfSuperseded[TReference object.BasicReference, TMetadata 
 		if maximumRestarts == 0 || restarts < maximumRestarts {
 			rc.supersedingResults = state.supersedingResults
 		}
-		if err := run(ctx, rc); err != errSuperseded {
-			return rc, err
+		errRun := run(ctx, rc)
+		if errRun != errSuperseded && rc.fanOutRole != fanOutRoleTask {
+			return rc, errRun
 		}
 
 		// Ensure that the restarted evaluation is able to obtain
@@ -324,6 +369,9 @@ func evaluateRestartingIfSuperseded[TReference object.BasicReference, TMetadata 
 			return rc, util.StatusWrap(err, "Failed to write cached evaluation results")
 		}
 		rc.outcomeComparisons.Wait()
+		if errRun != errSuperseded && !rc.isSuperseded() {
+			return rc, errRun
+		}
 		supersededEvaluationRestartsTotal.Inc()
 	}
 }

@@ -1,13 +1,16 @@
 package evaluation
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"log"
 	"slices"
 	"sync"
 	"time"
 
 	model_core "bonanza.build/pkg/model/core"
+	model_tag "bonanza.build/pkg/model/tag"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	"bonanza.build/pkg/storage/object"
 	bonanza_sync "bonanza.build/pkg/sync"
@@ -72,6 +75,22 @@ var (
 	fanOutCutPointsEvaluated = fanOutCutPointsTotal.WithLabelValues("evaluated")
 	fanOutCutPointsWaiting   = fanOutCutPointsTotal.WithLabelValues("waiting")
 
+	fanOutImpureResultsTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "evaluation",
+			Name:      "fan_out_impure_results_total",
+			Help:      "Number of values of keys of functions that are not pure that were used by other builders while evaluating cut points, partitioned by whether the build had not used a value yet, used one having the same reference, one describing the same outcome, a different one, a failure while its own describes a success, or one that could not be compared.",
+		},
+		[]string{"outcome"},
+	)
+	fanOutImpureResultsNew              = fanOutImpureResultsTotal.WithLabelValues("new")
+	fanOutImpureResultsSameReference    = fanOutImpureResultsTotal.WithLabelValues("same_reference")
+	fanOutImpureResultsSameOutcome      = fanOutImpureResultsTotal.WithLabelValues("same_outcome")
+	fanOutImpureResultsDifferentOutcome = fanOutImpureResultsTotal.WithLabelValues("different_outcome")
+	fanOutImpureResultsKeptFailure      = fanOutImpureResultsTotal.WithLabelValues("kept_failure")
+	fanOutImpureResultsComparisonFailed = fanOutImpureResultsTotal.WithLabelValues("comparison_failed")
+
 	fanOutDuplicateCutPointsTotal = prometheus.NewCounter(
 		prometheus.CounterOpts{
 			Namespace: "bonanza",
@@ -102,6 +121,7 @@ func registerFanOutMetrics() {
 	fanOutPrometheusMetrics.Do(func() {
 		prometheus.MustRegister(fanOutTasksTotal)
 		prometheus.MustRegister(fanOutCutPointsTotal)
+		prometheus.MustRegister(fanOutImpureResultsTotal)
 		prometheus.MustRegister(fanOutDuplicateCutPointsTotal)
 		prometheus.MustRegister(fanOutCutPointsNotFoundTotal)
 		prometheus.MustRegister(fanOutOverBudgetCutPointsTotal)
@@ -170,6 +190,13 @@ type fanOutCoordinator[TReference object.BasicReference, TMetadata model_core.Re
 	noBuildersAvailable bool
 	// Set if other builders refuse to evaluate cut points.
 	refused bool
+
+	// Values used by different builders that still need to be
+	// compared, and a condition variable that is woken up if there are
+	// any.
+	conflicts     []impureResultConflict[TReference, TMetadata]
+	conflictsWait bonanza_sync.ConditionVariable
+
 	// Set once the heap exceeded its budget. As memory is only
 	// released when evaluation completes, this is never undone.
 	isOverHeapBudget bool
@@ -334,6 +361,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) dispatchTasks(ctx context.Co
 			return nil
 		})
 	}
+	siblingsGroup.Go(rc.compareFanOutImpureResults)
 	for {
 		task := rc.createNextTask(ctx)
 		if task == nil {
@@ -486,7 +514,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) runTask(ctx context.Context,
 			log.Printf("Failed to let another builder evaluate cut points: %s", err)
 		}
 	}
-	if rc.completeTask(task, result, err) {
+	if isAbandoned := rc.completeTask(task, result, err); isAbandoned {
 		// The task was not started in time. Only attempt to use
 		// more builders after some time has passed.
 		rc.lock.Lock()
@@ -588,8 +616,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) setTaskAbandoned(task *fanOu
 	return true
 }
 
-// completeTask processes the result of a task. It returns true if the
-// task was abandoned.
+// completeTask processes the result of a task. It returns whether the task
+// was abandoned.
 func (rc *RecursiveComputer[TReference, TMetadata]) completeTask(task *fanOutTask[TReference, TMetadata], result *fanOutTaskResult[TReference], err error) bool {
 	// Compute these without holding the lock.
 	var neededKeyReferences []object.LocalReference
@@ -622,6 +650,10 @@ func (rc *RecursiveComputer[TReference, TMetadata]) completeTask(task *fanOutTas
 		return false
 	}
 
+	if err == nil {
+		rc.checkFanOutImpureResultsLocked(result.impureResults)
+	}
+
 	// Obtain the cut points that this builder did not start to
 	// evaluate before the task was started.
 	var keyStates []*KeyState[TReference, TMetadata]
@@ -651,6 +683,168 @@ func (rc *RecursiveComputer[TReference, TMetadata]) completeTask(task *fanOutTas
 	}
 	rc.resolveLackOfProgressLocked()
 	return false
+}
+
+// impureResultConflict describes that two builders used different values
+// for a key of a function that is not pure.
+type impureResultConflict[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	keyState *KeyState[TReference, TMetadata]
+	// The hash of the key of the tag under which the values are
+	// stored, and the references of the LookupResults containing the
+	// values.
+	tagKeyHash model_tag.DecodableKeyHash
+	own, other TReference
+}
+
+// checkFanOutImpureResultsLocked checks whether values of keys of
+// functions that are not pure that were used by a task are identical to
+// the ones used by this build. Ones that this build has not used yet are
+// recorded, so that all tasks can be compared against each other. If this
+// build needs these afterwards, it uses the values that were recorded.
+//
+// Results that are derived from different values are stored separately in
+// the cache. It is therefore always safe to continue. However, this build
+// may not be able to obtain the results of cut points that were
+// evaluated using other values.
+//
+// TODO: If the result of a task is not received (e.g., because the task
+// was started after being abandoned), other tasks that are executed by the
+// same builder don't report the values once more. Cut points depending
+// on them may then not be found, without restarting evaluation.
+//
+// TODO: Tasks could be provided with the values that were recorded, so that
+// they don't use other ones. Conflicts could also be sent to tasks that are
+// executing, together with the reference of the value that should be used.
+// Whether that is worth it depends on how often evaluation is restarted.
+func (rc *RecursiveComputer[TReference, TMetadata]) checkFanOutImpureResultsLocked(results []fanOutImpureResult[TReference]) {
+	for _, result := range results {
+		own, ok := rc.impureResults[result.tagKeyHash.Value]
+		if !ok {
+			rc.impureResults[result.tagKeyHash.Value] = result.reference
+			fanOutImpureResultsNew.Inc()
+		} else if bytes.Equal(own.GetRawReference(), result.reference.GetRawReference()) {
+			fanOutImpureResultsSameReference.Inc()
+		} else {
+			rc.fanOutCoordinator.addConflictLocked(impureResultConflict[TReference, TMetadata]{
+				// This build may not need the key, meaning
+				// that it should not be evaluated.
+				keyState: &KeyState[TReference, TMetadata]{
+					keyMessageFetcher: &staticMessageFetcher[TReference, TMetadata]{
+						message: result.key,
+					},
+				},
+				tagKeyHash: result.tagKeyHash,
+				own:        own,
+				other:      result.reference,
+			})
+		}
+	}
+}
+
+// addConflictLocked schedules the comparison of two values that builders
+// used for the same key.
+func (c *fanOutCoordinator[TReference, TMetadata]) addConflictLocked(conflict impureResultConflict[TReference, TMetadata]) {
+	c.conflicts = append(c.conflicts, conflict)
+	c.conflictsWait.Broadcast()
+}
+
+// compareFanOutImpureResults compares values that builders used for the
+// same key, until the context is cancelled. As comparing values may
+// require other keys to be evaluated, comparisons don't wait for each
+// other.
+func (rc *RecursiveComputer[TReference, TMetadata]) compareFanOutImpureResults(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+	c := rc.fanOutCoordinator
+	for {
+		rc.lock.Lock()
+		for len(c.conflicts) == 0 {
+			if err := c.conflictsWait.Wait(ctx, &rc.lock); err != nil {
+				return nil
+			}
+		}
+		conflicts := c.conflicts
+		c.conflicts = nil
+		rc.lock.Unlock()
+
+		for _, conflict := range conflicts {
+			siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+				rc.compareFanOutImpureResult(ctx, conflict)
+				return nil
+			})
+		}
+	}
+}
+
+// compareFanOutImpureResult determines whether two values that builders
+// used for the same key describe the same outcome. If not, evaluation is
+// restarted, so that all builders obtain the value that storage kept.
+//
+// Similar to receiveImpureResult(), evaluation continues if the value used
+// by this build describes a success, while the other one is a failure, or
+// if the values can't be compared.
+//
+// Comparing values may depend on keys that this build has not evaluated,
+// even if it obtained the value of the key itself from the cache. This
+// function waits for these to be evaluated. The context must be cancelled
+// when evaluation completes.
+//
+// TODO: Only discard results that depend on the value, instead of
+// restarting evaluation.
+//
+// TODO: Cancel tasks of the evaluation that is superseded right away. Even
+// though the restarted evaluation does not wait for them, they continue to
+// occupy builders until the scheduler notices that nobody waits for them.
+func (rc *RecursiveComputer[TReference, TMetadata]) compareFanOutImpureResult(ctx context.Context, conflict impureResultConflict[TReference, TMetadata]) {
+	var comparison OutcomeComparison
+	for {
+		e := rc.newEnvironment(ctx, conflict.keyState)
+		var err error
+		comparison, err = rc.compareOutcomes(
+			ctx,
+			e,
+			model_core.CopyDecodable(conflict.tagKeyHash, conflict.own),
+			model_core.CopyDecodable(conflict.tagKeyHash, conflict.other),
+		)
+		if err == nil {
+			break
+		}
+		if errors.Is(err, ErrMissingDependency) {
+			var missingDependencies []*KeyState[TReference, TMetadata]
+			missingDependencies, err = e.getMissingDependenciesOrError()
+			for _, ks := range missingDependencies {
+				if err = rc.WaitForEvaluation(ctx, ks); err != nil {
+					break
+				}
+			}
+			if err == nil && len(missingDependencies) > 0 {
+				continue
+			}
+		}
+		if ctx.Err() == nil && err != errSuperseded {
+			log.Printf("Failed to compare outcomes of values used by different builders, continuing to use own value: %v", err)
+			fanOutImpureResultsComparisonFailed.Inc()
+		}
+		return
+	}
+
+	switch comparison {
+	case OutcomeSame:
+		fanOutImpureResultsSameOutcome.Inc()
+	case OutcomeKeptFailure:
+		rc.lock.Lock()
+		rc.retainedResults[conflict.tagKeyHash.Value] = conflict.own
+		rc.lock.Unlock()
+		fanOutImpureResultsKeptFailure.Inc()
+	default:
+		// TODO: If this build uses a failure that it obtained
+		// from storage, while the other value describes a
+		// success, restarting merely causes the failure to be
+		// obtained once more. Retain the success in that case.
+		rc.supersedeByResult(supersedingResult{
+			tagKeyHash: conflict.tagKeyHash.Value,
+			reference:  conflict.other.GetLocalReference(),
+		})
+		fanOutImpureResultsDifferentOutcome.Inc()
+	}
 }
 
 // retryLostCutPointsLocked is called for cut points that are part of a
