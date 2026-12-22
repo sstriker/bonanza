@@ -26,6 +26,8 @@ import (
 // builder, so that it can be stored in the record layout.
 func toTestBuilder(m proto.Message) protorecord.PayloadBuilder {
 	switch v := m.(type) {
+	case *wrapperspb.Int32Value:
+		return wellknown.NewInt32ValueBuilderFromProto(v)
 	case *wrapperspb.StringValue:
 		return wellknown.NewStringValueBuilderFromProto(v)
 	case *wrapperspb.UInt32Value:
@@ -48,6 +50,12 @@ func marshalTestMessage(m proto.Message) []byte {
 func unmarshalTestMessage(b []byte, m proto.Message) error {
 	var converted proto.Message
 	switch m.(type) {
+	case *wrapperspb.Int32Value:
+		v, err := protorecord.Parse[wellknown.Int32ValueView](b, protorecord.UnknownLinkTableSize)
+		if err != nil {
+			return err
+		}
+		converted = v.ToProto()
 	case *wrapperspb.StringValue:
 		v, err := protorecord.Parse[wellknown.StringValueView](b, protorecord.UnknownLinkTableSize)
 		if err != nil {

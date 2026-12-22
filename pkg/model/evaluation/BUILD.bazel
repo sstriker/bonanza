@@ -9,6 +9,7 @@ go_library(
         "erased_key_reference.go",
         "executor.go",
         "executor_session.go",
+        "fan_out.go",
         "graphlet.go",
         "graphlet_layout.go",
         "hoisted_keys.go",
@@ -72,6 +73,7 @@ go_test(
     srcs = [
         "erased_key_reference_test.go",
         "export_test.go",
+        "fan_out_test.go",
         "graphlet_layout_test.go",
         "graphlet_test.go",
         "hoisted_keys_test.go",
