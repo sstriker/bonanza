@@ -131,6 +131,14 @@ func (s *cacheTestStorage) evictResultTags() {
 	clear(s.resultTags)
 }
 
+// setReportResult sets the function that UpdateResultTag() calls to
+// report which value was kept.
+func (s *cacheTestStorage) setReportResult(reportResult func(report func())) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.reportResult = reportResult
+}
+
 // getUpdatedTagsCount returns the number of tags that have been written.
 func (s *cacheTestStorage) getUpdatedTagsCount() int {
 	s.lock.Lock()
@@ -195,9 +203,10 @@ func (c *cacheTestClock) Now() time.Time {
 // evaluated. This allows tests to observe the value of the requested
 // key, regardless of whether it was obtained from the cache.
 type cacheTestComputer struct {
-	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool)
-	root      uint32
-	isLookup  func(key uint32) bool
+	functions       map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool)
+	root            uint32
+	isLookup        func(key uint32) bool
+	compareOutcomes func(get func(uint32) (uint32, bool), own, kept uint32) (model_evaluation.OutcomeComparison, error)
 
 	lock        sync.Mutex
 	evaluations map[uint32]int
@@ -248,6 +257,21 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 	return protoValue(
 		&wrapperspb.UInt32Value{Value: v},
 	), nil
+}
+
+func (c *cacheTestComputer) CompareOutcomes(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], own, kept model_core.TopLevelMessage[[]byte, object.LocalReference], e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_evaluation.OutcomeComparison, error) {
+	if c.compareOutcomes == nil {
+		return model_evaluation.OutcomeDifferent, nil
+	}
+	var values [2]uint32
+	for i, value := range [][]byte{own.Message, kept.Message} {
+		view, err := uint32ValueUnmarshaler.Unmarshal(value /* degree = */, 0)
+		if err != nil {
+			return model_evaluation.OutcomeDifferent, err
+		}
+		values[i] = view.(wellknown.UInt32ValueView).GetValue()
+	}
+	return c.compareOutcomes(func(key uint32) (uint32, bool) { return c.getValue(e, key) }, values[0], values[1])
 }
 
 func (*cacheTestComputer) ComputeObject(keyTypeName string, value model_core.TopLevelMessage[[]byte, object.LocalReference]) (any, error) {
@@ -307,6 +331,11 @@ type cacheTestHarness struct {
 	// If set, called by build() after evaluation completes and
 	// before results are uploaded.
 	inspect func(recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata])
+
+	// If set, called to determine whether two values of a key of a
+	// function that is not pure describe the same outcome. If not
+	// set, they are considered to describe different outcomes.
+	compareOutcomes func(get func(uint32) (uint32, bool), own, kept uint32) (model_evaluation.OutcomeComparison, error)
 }
 
 const (
@@ -476,10 +505,11 @@ func (h *cacheTestHarness) tryBuild(
 	root uint32,
 ) (uint32, map[uint32]int, error) {
 	computer := &cacheTestComputer{
-		functions:   functions,
-		root:        root,
-		isLookup:    h.isLookup,
-		evaluations: map[uint32]int{},
+		functions:       functions,
+		root:            root,
+		isLookup:        h.isLookup,
+		compareOutcomes: h.compareOutcomes,
+		evaluations:     map[uint32]int{},
 	}
 	queues := h.queues
 	if queues == nil {
@@ -557,6 +587,7 @@ func (h *cacheTestHarness) tryBuild(
 			break
 		}
 	}
+	model_evaluation.WaitForOutcomeComparisonsForTesting(recursiveComputer)
 	evaluations, err := recursiveComputer.GetEvaluations(ctx, requestedKeyStates)
 	if err != nil {
 		return 0, nil, err

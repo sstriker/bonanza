@@ -29,6 +29,24 @@ type functionDefinition struct {
 	// describes why. Different evaluations of the same key may
 	// therefore yield different values.
 	Impure string `json:"impure"`
+	// Whether the computer provides a Compare${functionName}Outcomes()
+	// method for comparing values. This is needed if values also
+	// record how an outcome was obtained, or if they can describe
+	// failures. May only be set for functions that are not pure.
+	ComparesOutcomes bool `json:"comparesOutcomes"`
+	// If set, the function reduces values of a function that is not
+	// pure to their outcome (e.g., the exit code and outputs of an
+	// action), leaving out how they were obtained (e.g., which worker
+	// executed the action, and how long it took). The value names
+	// that function, which must be one of its dependencies and
+	// compare outcomes.
+	//
+	// If values of the function that is not pure describe the same
+	// outcome, evaluations may adopt the value that another
+	// evaluation wrote first. This is only sound if all functions
+	// depending on it reduce it to the same value. No other functions
+	// may thus depend on it.
+	OutcomeOf string `json:"outcomeOf"`
 	// Whether the function does little more than extracting data
 	// from the values of its dependencies, meaning that there is no
 	// point in caching the values it computes.
@@ -155,6 +173,35 @@ func main() {
 		log.Fatal("Failed to unmarshal computer definition: ", err)
 	}
 
+	describedOutcomes := map[string]struct{}{}
+	for _, functionDefinition := range computerDefinition.Functions {
+		if outcomeOf := functionDefinition.OutcomeOf; outcomeOf != "" {
+			describedOutcomes[outcomeOf] = struct{}{}
+		}
+	}
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		functionDefinition := computerDefinition.Functions[functionName]
+		if functionDefinition.ComparesOutcomes && functionDefinition.Impure == "" {
+			log.Fatalf("Function %s is pure, meaning there is no need to compare outcomes", functionName)
+		}
+		if outcomeOf := functionDefinition.OutcomeOf; outcomeOf != "" {
+			if functionDefinition.Impure != "" {
+				log.Fatalf("Function %s is not pure, meaning it cannot describe outcomes of function %s", functionName, outcomeOf)
+			}
+			if !computerDefinition.Functions[outcomeOf].ComparesOutcomes {
+				log.Fatalf("Function %s describes outcomes of function %s, which does not compare outcomes or does not exist", functionName, outcomeOf)
+			}
+			if !slices.Contains(functionDefinition.DependsOn, outcomeOf) {
+				log.Fatalf("Function %s describes outcomes of function %s, but does not depend on it", functionName, outcomeOf)
+			}
+		}
+		for _, dependencyName := range functionDefinition.DependsOn {
+			if _, ok := describedOutcomes[dependencyName]; ok && functionDefinition.OutcomeOf != dependencyName {
+				log.Fatalf("Function %s depends on function %s, whose outcomes are described by another function", functionName, dependencyName)
+			}
+		}
+	}
+
 	fmt.Printf("package %s\n", computerDefinition.GoPackage)
 
 	imports := map[string]string{}
@@ -212,6 +259,16 @@ func main() {
 				functionName,
 				getMessageName(functionName),
 				objectType.Type,
+			)
+		}
+		if functionDefinition.ComparesOutcomes {
+			fmt.Printf(
+				"\tCompare%sOutcomes(context.Context, %s, model_core.Message[pb.%s_ValueView, TReference], model_core.Message[pb.%s_ValueView, TReference], %sEnvironment[TReference, TMetadata]) (evaluation.OutcomeComparison, error)\n",
+				functionName,
+				functionDefinition.getKeyType(functionName, false),
+				getMessageName(functionName),
+				getMessageName(functionName),
+				functionName,
 			)
 		}
 		if functionDefinition.IsLookup == nil {
@@ -367,6 +424,42 @@ func main() {
 	}
 	fmt.Printf("\tdefault:\n")
 	fmt.Printf("\t\treturn model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata]{}, fmt.Errorf(\"unrecognized key type %%q\", keyTypeName)\n")
+	fmt.Printf("\t}\n")
+	fmt.Printf("}\n")
+
+	fmt.Printf("func (c *typedComputer[TReference, TMetadata]) CompareOutcomes(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], own, kept model_core.TopLevelMessage[[]byte, TReference], e evaluation.Environment[TReference, TMetadata]) (evaluation.OutcomeComparison, error) {\n")
+	fmt.Printf("\tkeyTypeName := key.Message.GetType().String()\n")
+	fmt.Printf("\tswitch keyTypeName {\n")
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		functionDefinition := computerDefinition.Functions[functionName]
+		if functionDefinition.ComparesOutcomes {
+			fmt.Printf("\tcase keyMessageName%s:\n", functionName)
+			fmt.Printf("\t\ttypedKey, err := model_core.NewViewUnmarshaler[pb.%s_KeyView]().Unmarshal(key.Message.GetValue(), key.OutgoingReferences.GetDegree())\n", getMessageName(functionName))
+			fmt.Printf("\t\tif err != nil {\n")
+			fmt.Printf("\t\t\treturn evaluation.OutcomeDifferent, fmt.Errorf(\"failed to decode key %%s: %%w\", keyTypeName, err)\n")
+			fmt.Printf("\t\t}\n")
+			fmt.Printf("\t\ttypedOwn, err := model_core.NewViewUnmarshaler[pb.%s_ValueView]().Unmarshal(own.Message, own.OutgoingReferences.GetDegree())\n", getMessageName(functionName))
+			fmt.Printf("\t\tif err != nil {\n")
+			fmt.Printf("\t\t\treturn evaluation.OutcomeDifferent, err\n")
+			fmt.Printf("\t\t}\n")
+			fmt.Printf("\t\ttypedKept, err := model_core.NewViewUnmarshaler[pb.%s_ValueView]().Unmarshal(kept.Message, kept.OutgoingReferences.GetDegree())\n", getMessageName(functionName))
+			fmt.Printf("\t\tif err != nil {\n")
+			fmt.Printf("\t\t\treturn evaluation.OutcomeDifferent, err\n")
+			fmt.Printf("\t\t}\n")
+			fmt.Printf(
+				"\t\treturn c.base.Compare%sOutcomes(ctx, %s, model_core.Message[pb.%s_ValueView, TReference]{Message: typedOwn, OutgoingReferences: own.OutgoingReferences}, model_core.Message[pb.%s_ValueView, TReference]{Message: typedKept, OutgoingReferences: kept.OutgoingReferences}, &typedEnvironment[TReference, TMetadata]{Environment: e})\n",
+				functionName,
+				functionDefinition.typedKeyToArgument(functionName),
+				getMessageName(functionName),
+				getMessageName(functionName),
+			)
+		}
+	}
+	fmt.Printf("\tdefault:\n")
+	fmt.Printf("\t\t// Values of other functions only describe\n")
+	fmt.Printf("\t\t// outcomes. Different values thus describe\n")
+	fmt.Printf("\t\t// different outcomes.\n")
+	fmt.Printf("\t\treturn evaluation.OutcomeDifferent, nil\n")
 	fmt.Printf("\t}\n")
 	fmt.Printf("}\n")
 

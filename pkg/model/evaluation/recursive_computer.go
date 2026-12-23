@@ -141,6 +141,12 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	evaluatedKeysWait   bonanza_sync.ConditionVariable
 	uploadingKeys       keyStateList[TReference, TMetadata]
 	completedKeys       keyStateList[TReference, TMetadata]
+	// Comparisons of outcomes of values of keys of functions that are
+	// not pure that are performed in the background, and the context
+	// that they use.
+	outcomeComparisons        sync.WaitGroup
+	outcomeComparisonsContext context.Context
+
 	// The number of keys in uploadingKeys whose uploads are held,
 	// because the values of keys of functions that are not pure on
 	// which they depend are pending (see impureKeyState).
@@ -209,6 +215,8 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		},
 
 		keys: map[object.LocalReference]*KeyState[TReference, TMetadata]{},
+
+		outcomeComparisonsContext: context.Background(),
 	}
 	if len(impureKeyTypes) > 0 {
 		registerImpureResultsMetrics()
@@ -1011,7 +1019,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) storeHitLookupResult(ctx con
 		tagKeyHash.Value,
 		lookupResultReference,
 		func(kept TReference, keptIsResult bool, err error) {
-			rc.receiveImpureResult(ks, kept, keptIsResult, err)
+			rc.receiveImpureResult(ks, tagKeyHash, kept, keptIsResult, err)
 		},
 	)
 }

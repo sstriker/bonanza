@@ -175,6 +175,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 	}
 
 	objectManager := buffered.NewObjectManager(objectPool)
+	var recursiveComputer *RecursiveComputer[buffered.Reference, buffered.ReferenceMetadata]
 	objectExporter := buffered.ObjectExporter
 	resultMessage := model_core.MustBuildPatchedMessage(func(resultPatcher *model_core.ReferencePatcher[buffered.ReferenceMetadata]) *model_evaluation_pb.ResultBuilder {
 		result := &model_evaluation_pb.ResultBuilder{}
@@ -468,11 +469,12 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			return recursiveComputer, nil
 		}
 
-		recursiveComputer, err := newRecursiveComputer()
+		recursiveComputer, err = newRecursiveComputer()
 		if err != nil {
 			setFailure(status.Convert(err))
 			return result
 		}
+		recursiveComputer.outcomeComparisonsContext = ctx
 
 		// Perform the build, reporting progress periodically.
 		errComputeAndUpload := evaluateAndUpload(
@@ -620,6 +622,9 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 	// evaluation results.
 	if err := objectPool.FlushTags(ctx); err != nil {
 		return nil, 0, util.StatusWrap(err, "Failed to write cached evaluation results")
+	}
+	if recursiveComputer != nil {
+		recursiveComputer.outcomeComparisons.Wait()
 	}
 
 	resultCode := remoteworker_pb.CurrentState_Completed_SUCCEEDED

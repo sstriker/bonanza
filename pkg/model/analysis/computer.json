@@ -15,7 +15,8 @@
             "RawActionResult"
          ],
          "isLookup": true,
-         "keyContainsReferences": true
+         "keyContainsReferences": true,
+         "outcomeOf": "RawActionResult"
       },
       "AnalysisEncoders": {
          "dependsOn": [
@@ -631,6 +632,7 @@
          "keyContainsReferences": true
       },
       "RawActionResult": {
+         "comparesOutcomes": true,
          "dependsOn": [
             "ActionEncoders"
          ],

@@ -2,15 +2,21 @@ package evaluation_test
 
 import (
 	"context"
+	"maps"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	model_evaluation "bonanza.build/pkg/model/evaluation"
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestRecursiveComputerImpureKeysHoisted(t *testing.T) {
@@ -263,11 +269,11 @@ func TestRecursiveComputerImpureKeysFirstValueKept(t *testing.T) {
 		}
 
 		sameBefore := getImpureResultsCount(t, "same_reference")
-		differentBefore := getImpureResultsCount(t, "different_reference")
+		differentBefore := getImpureResultsCount(t, "different_outcome")
 		value, _ := h.build(ctx, t, functions, impureTestOverrides, impureTestKeyRoot)
 		require.Equal(t, impureTestRootValue(1), value)
 		require.Equal(t, sameBefore+1, getImpureResultsCount(t, "same_reference"))
-		require.Equal(t, differentBefore+1, getImpureResultsCount(t, "different_reference"))
+		require.Equal(t, differentBefore+1, getImpureResultsCount(t, "different_outcome"))
 
 		value, evaluations := h.build(ctx, t, newImpureTestFunctions(3), impureTestOverrides, impureTestKeyRoot)
 		require.Equal(t, impureTestRootValue(2), value)
@@ -417,5 +423,388 @@ func TestRecursiveComputerImpureKeysUploadGate(t *testing.T) {
 		require.Equal(t, uint32(101), value)
 		require.NotContains(t, h.storage.tags, h.getInitialTagKeyHash(cacheTestValueGranularityTagKeyReference, keyK2))
 		require.NotContains(t, h.storage.tags, h.getInitialTagKeyHash(cacheTestValueGranularityTagKeyReference, impureTestKeyRoot))
+	})
+}
+
+func TestRecursiveComputerImpureKeysAdoption(t *testing.T) {
+	ctx := context.Background()
+
+	// Values of K are 10 times the value of an overridden key, plus
+	// a number identifying the build that evaluated them. O describes
+	// the outcome of K, leaving out the latter. P depends on O, and
+	// is the root key.
+	const keyI, keyO, keyP = 1, 1000, 1001
+	overrides := map[uint32]uint32{keyI: 4}
+	newFunctions := func(build uint32, duringK func()) map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool) {
+		return map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+			impureTestKeyK: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				v, ok := get(keyI)
+				if ok && duringK != nil {
+					duringK()
+				}
+				return 10*v + build, ok
+			},
+			keyO: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				k, ok := get(impureTestKeyK)
+				return k / 10, ok
+			},
+			keyP: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				o, ok := get(keyO)
+				return o + 100, ok
+			},
+		}
+	}
+	compareOutcomes := func(get func(uint32) (uint32, bool), own, kept uint32) (model_evaluation.OutcomeComparison, error) {
+		if own/10 == kept/10 {
+			return model_evaluation.OutcomeSame, nil
+		}
+		return model_evaluation.OutcomeDifferent, nil
+	}
+
+	// buildCounting performs a build, returning the number of tags
+	// that were resolved, and the number of tags that were written.
+	buildCounting := func(t *testing.T, h *cacheTestHarness, build uint32) (int, int) {
+		resolvedBefore := h.storage.resolvedTagsCount
+		tagsBefore := maps.Clone(h.storage.tags)
+		value, evaluations := h.build(ctx, t, newFunctions(build, nil), overrides, keyP)
+		require.Equal(t, uint32(104), value)
+		require.Empty(t, evaluations)
+		written := 0
+		for keyHash, reference := range h.storage.tags {
+			if referenceBefore, ok := tagsBefore[keyHash]; !ok || referenceBefore != reference {
+				written++
+			}
+		}
+		return h.storage.resolvedTagsCount - resolvedBefore, written
+	}
+
+	// raceAndCheck lets a build evaluate K, while another build that
+	// only requests K writes a value of K first. As both describe the
+	// same outcome, the first build should adopt the value that was
+	// kept. Only the first build writes results of O and P, which
+	// should be keyed by the value that was kept. The next build
+	// should thus perform the same cache lookups and writes as the
+	// build after it, which has nothing left to do.
+	//
+	// Once the other build completes, reportResult is used to report
+	// which value storage kept.
+	raceAndCheck := func(t *testing.T, reportResult func(report func())) {
+		h := newCacheTestHarness(t)
+		h.compareOutcomes = compareOutcomes
+		sameOutcomeBefore := getImpureResultsCount(t, "same_outcome")
+		value, _ := h.build(ctx, t, newFunctions(1, func() {
+			if _, _, err := newCacheTestHarnessWithStorage(h.storage).tryBuild(ctx, newFunctions(2, nil), overrides, impureTestKeyK); err != nil {
+				t.Errorf("Other build failed: %s", err)
+			}
+			h.storage.setReportResult(reportResult)
+		}), overrides, keyP)
+		require.Equal(t, uint32(104), value)
+		require.Equal(t, sameOutcomeBefore+1, getImpureResultsCount(t, "same_outcome"))
+
+		h.storage.setReportResult(nil)
+		resolvedAfterRace, writtenAfterRace := buildCounting(t, h, 3)
+		resolvedNoop, writtenNoop := buildCounting(t, h, 4)
+		require.Equal(t, resolvedNoop, resolvedAfterRace)
+		require.Equal(t, writtenNoop, writtenAfterRace)
+	}
+
+	t.Run("AnswerBeforeUploadCompletes", func(t *testing.T) {
+		// Storage reports the value that it kept while K is still
+		// being uploaded, and the outcomes are compared before the
+		// upload of K completes. Completing the upload should not
+		// cause the evaluation to revert to its own value.
+		raceAndCheck(t, func(report func()) {
+			comparedBefore := getImpureResultsCount(t, "same_outcome")
+			report()
+			for deadline := time.Now().Add(10 * time.Second); getImpureResultsCount(t, "same_outcome") == comparedBefore; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Error("Outcomes were not compared")
+					return
+				}
+			}
+			time.Sleep(50 * time.Millisecond)
+		})
+	})
+
+	t.Run("AnswerAfterUploadCompletes", func(t *testing.T) {
+		// Storage reports the value that it kept some time after
+		// the upload of K completed. Uploads of O and P should be
+		// held until then.
+		raceAndCheck(t, func(report func()) {
+			go func() {
+				time.Sleep(100 * time.Millisecond)
+				report()
+			}()
+		})
+	})
+
+	t.Run("DifferentOutcome", func(t *testing.T) {
+		// If the values describe different outcomes, the build
+		// should continue to use its own value, and not write
+		// results keyed by it.
+		h := newCacheTestHarness(t)
+		h.compareOutcomes = func(get func(uint32) (uint32, bool), own, kept uint32) (model_evaluation.OutcomeComparison, error) {
+			return model_evaluation.OutcomeDifferent, nil
+		}
+		differentOutcomeBefore := getImpureResultsCount(t, "different_outcome")
+		value, _ := h.build(ctx, t, newFunctions(1, func() {
+			if _, _, err := newCacheTestHarnessWithStorage(h.storage).tryBuild(ctx, newFunctions(2, nil), overrides, impureTestKeyK); err != nil {
+				t.Errorf("Other build failed: %s", err)
+			}
+		}), overrides, keyP)
+		require.Equal(t, uint32(104), value)
+		require.Equal(t, differentOutcomeBefore+1, getImpureResultsCount(t, "different_outcome"))
+
+		// The next build obtains the value that was kept, but no
+		// results of O, as these are keyed by the value of K. The
+		// result of P is keyed by the value of O, which is the
+		// same.
+		value, evaluations := h.build(ctx, t, newFunctions(3, nil), overrides, keyP)
+		require.Equal(t, uint32(104), value)
+		require.Zero(t, evaluations[impureTestKeyK])
+		require.NotZero(t, evaluations[keyO])
+		require.Zero(t, evaluations[keyP])
+	})
+
+	t.Run("ComparisonFailure", func(t *testing.T) {
+		// If the values can't be compared, the build should
+		// continue to use its own value.
+		h := newCacheTestHarness(t)
+		h.compareOutcomes = func(get func(uint32) (uint32, bool), own, kept uint32) (model_evaluation.OutcomeComparison, error) {
+			return model_evaluation.OutcomeSame, status.Error(codes.Internal, "Failed to read results")
+		}
+		comparisonFailedBefore := getImpureResultsCount(t, "comparison_failed")
+		value, _ := h.build(ctx, t, newFunctions(1, func() {
+			if _, _, err := newCacheTestHarnessWithStorage(h.storage).tryBuild(ctx, newFunctions(2, nil), overrides, impureTestKeyK); err != nil {
+				t.Errorf("Other build failed: %s", err)
+			}
+		}), overrides, keyP)
+		require.Equal(t, uint32(104), value)
+		require.Equal(t, comparisonFailedBefore+1, getImpureResultsCount(t, "comparison_failed"))
+		value, evaluations := h.build(ctx, t, newFunctions(3, nil), overrides, keyP)
+		require.Equal(t, uint32(104), value)
+		require.NotZero(t, evaluations[keyO])
+	})
+
+	t.Run("SameValue", func(t *testing.T) {
+		// Both builds obtain the same value, as is the case for
+		// HTTPFileContents if both builds download the same file.
+		// Storage keeps a value having the same reference, so the
+		// results of both builds are keyed by it.
+		h := newCacheTestHarness(t)
+		sameReferenceBefore := getImpureResultsCount(t, "same_reference")
+		value, _ := h.build(ctx, t, newFunctions(1, func() {
+			if _, _, err := newCacheTestHarnessWithStorage(h.storage).tryBuild(ctx, newFunctions(1, nil), overrides, impureTestKeyK); err != nil {
+				t.Errorf("Other build failed: %s", err)
+			}
+		}), overrides, keyP)
+		require.Equal(t, uint32(104), value)
+		require.Equal(t, sameReferenceBefore+2, getImpureResultsCount(t, "same_reference"))
+		resolvedAfterRace, writtenAfterRace := buildCounting(t, h, 3)
+		resolvedNoop, writtenNoop := buildCounting(t, h, 4)
+		require.Equal(t, resolvedNoop, resolvedAfterRace)
+		require.Equal(t, writtenNoop, writtenAfterRace)
+	})
+
+	t.Run("DependentsInFlight", func(t *testing.T) {
+		// K is uploaded while O is being evaluated, and O only
+		// completes once the outcomes have been compared. O thus
+		// uses the value of K that this build computed. Q also
+		// depends on K, but is only requested by P once O
+		// completes, so it uses the value that was adopted.
+		// Results of O, Q and P should be keyed by the value that
+		// was kept.
+		const keyQ = 1002
+		newFunctionsWithQ := func(build uint32, duringK, duringO func()) map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			functions := newFunctions(build, duringK)
+			computeO := functions[keyO]
+			functions[keyO] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				o, ok := computeO(get)
+				if ok && duringO != nil {
+					duringO()
+				}
+				return o, ok
+			}
+			functions[keyQ] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				k, ok := get(impureTestKeyK)
+				return k / 10, ok
+			}
+			functions[keyP] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				o, ok := get(keyO)
+				if !ok {
+					return 0, false
+				}
+				q, ok := get(keyQ)
+				return o + q + 100, ok
+			}
+			return functions
+		}
+
+		h := newCacheTestHarness(t)
+		h.compareOutcomes = compareOutcomes
+		sameOutcomeBefore := getImpureResultsCount(t, "same_outcome")
+		reported := make(chan struct{})
+		uploadCompleted := make(chan error, 1)
+		value, _ := h.build(ctx, t, newFunctionsWithQ(
+			1,
+			func() {
+				if _, _, err := newCacheTestHarnessWithStorage(h.storage).tryBuild(ctx, newFunctions(2, nil), overrides, impureTestKeyK); err != nil {
+					t.Errorf("Other build failed: %s", err)
+				}
+				h.storage.setReportResult(func(report func()) {
+					report()
+					close(reported)
+				})
+			},
+			func() {
+				// Upload the keys that have been evaluated
+				// so far, up to and including K.
+				go func() {
+					for {
+						if _, err := h.recursiveComputer.ProcessNextUploadableKey(ctx); err != nil {
+							uploadCompleted <- err
+							return
+						}
+						select {
+						case <-reported:
+							uploadCompleted <- nil
+							return
+						default:
+						}
+					}
+				}()
+				for deadline := time.Now().Add(10 * time.Second); getImpureResultsCount(t, "same_outcome") == sameOutcomeBefore; time.Sleep(time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Error("Outcomes were not compared")
+						return
+					}
+				}
+			},
+		), overrides, keyP)
+		require.NoError(t, <-uploadCompleted)
+		require.Equal(t, uint32(108), value)
+		require.Equal(t, sameOutcomeBefore+1, getImpureResultsCount(t, "same_outcome"))
+
+		h.storage.setReportResult(nil)
+		buildCountingWithQ := func(build uint32) (int, int) {
+			resolvedBefore := h.storage.resolvedTagsCount
+			tagsBefore := maps.Clone(h.storage.tags)
+			value, evaluations := h.build(ctx, t, newFunctionsWithQ(build, nil, nil), overrides, keyP)
+			require.Equal(t, uint32(108), value)
+			require.Empty(t, evaluations)
+			written := 0
+			for keyHash, reference := range h.storage.tags {
+				if referenceBefore, ok := tagsBefore[keyHash]; !ok || referenceBefore != reference {
+					written++
+				}
+			}
+			return h.storage.resolvedTagsCount - resolvedBefore, written
+		}
+		resolvedAfterRace, writtenAfterRace := buildCountingWithQ(3)
+		resolvedNoop, writtenNoop := buildCountingWithQ(4)
+		require.Equal(t, resolvedNoop, resolvedAfterRace)
+		require.Equal(t, writtenNoop, writtenAfterRace)
+	})
+
+	t.Run("ThreeBuilds", func(t *testing.T) {
+		// K1 and K2 belong to a function that is not pure, and O1
+		// and O2 describe their outcomes. P depends on O1 and O2.
+		//
+		// Three builds evaluate K1 and K2 at the same time,
+		// obtaining the same outcomes. Build C writes K1 first,
+		// and build B writes K2 first. No build thus obtained
+		// both values that storage kept. As builds adopt values
+		// that storage kept, B and A should still write results
+		// of P that are keyed by them. The next build should thus
+		// perform the same cache lookups and writes as the build
+		// after it, which has nothing left to do.
+		const keyJ, keyO1, keyO2, keyP, keyRoot = 2, 2000, 2001, 2002, 2003
+		const keyK1, keyK2 = cacheTestImpureKeyBase, cacheTestImpureKeyBase + 1
+		overrides := map[uint32]uint32{keyI: 1, keyJ: 2}
+		newFunctions := func(build uint32, duringK1, duringK2 func()) map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			newK := func(keyOverride uint32, during func()) func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				return func(get func(uint32) (uint32, bool)) (uint32, bool) {
+					v, ok := get(keyOverride)
+					if ok && during != nil {
+						during()
+					}
+					return 10*v + build, ok
+				}
+			}
+			newO := func(keyK uint32) func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				return func(get func(uint32) (uint32, bool)) (uint32, bool) {
+					k, ok := get(keyK)
+					return k / 10, ok
+				}
+			}
+			return map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+				keyK1: newK(keyI, duringK1),
+				keyK2: newK(keyJ, duringK2),
+				keyO1: newO(keyK1),
+				keyO2: newO(keyK2),
+				keyP: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+					o1, ok1 := get(keyO1)
+					o2, ok2 := get(keyO2)
+					return 10*o1 + o2, ok1 && ok2
+				},
+				keyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+					return get(keyP)
+				},
+			}
+		}
+
+		h := newCacheTestHarness(t)
+		h.compareOutcomes = compareOutcomes
+		runBuild := func(functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool), root uint32) {
+			hNested := newCacheTestHarnessWithStorage(h.storage)
+			hNested.compareOutcomes = compareOutcomes
+			if _, _, err := hNested.tryBuild(ctx, functions, overrides, root); err != nil {
+				t.Errorf("Nested build failed: %s", err)
+			}
+		}
+
+		// Build A evaluates K1, and runs build B while evaluating
+		// K2. Build B runs build C while evaluating K1. Build C
+		// only requests O1. Builds only write their results once
+		// they complete, meaning that C writes first, followed by
+		// B and A.
+		var onceK1A sync.Once
+		evaluatedK1A := make(chan struct{})
+		functionsA := newFunctions(
+			1,
+			func() { onceK1A.Do(func() { close(evaluatedK1A) }) },
+			func() {
+				<-evaluatedK1A
+				runBuild(newFunctions(
+					2,
+					func() { runBuild(newFunctions(3, nil, nil), keyO1) },
+					nil,
+				), keyRoot)
+			},
+		)
+		sameOutcomeBefore := getImpureResultsCount(t, "same_outcome")
+		value, _ := h.build(ctx, t, functionsA, overrides, keyRoot)
+		require.Equal(t, uint32(12), value)
+		// B lost K1, and A lost K1 and K2.
+		require.Equal(t, sameOutcomeBefore+3, getImpureResultsCount(t, "same_outcome"))
+
+		buildCounting := func(build uint32) (int, int) {
+			resolvedBefore := h.storage.resolvedTagsCount
+			tagsBefore := maps.Clone(h.storage.tags)
+			value, evaluations := h.build(ctx, t, newFunctions(build, nil, nil), overrides, keyRoot)
+			require.Equal(t, uint32(12), value)
+			require.Empty(t, evaluations)
+			written := 0
+			for keyHash, reference := range h.storage.tags {
+				if referenceBefore, ok := tagsBefore[keyHash]; !ok || referenceBefore != reference {
+					written++
+				}
+			}
+			return h.storage.resolvedTagsCount - resolvedBefore, written
+		}
+		resolvedAfterRace, writtenAfterRace := buildCounting(4)
+		resolvedNoop, writtenNoop := buildCounting(5)
+		require.Equal(t, resolvedNoop, resolvedAfterRace)
+		require.Equal(t, writtenNoop, writtenAfterRace)
 	})
 }

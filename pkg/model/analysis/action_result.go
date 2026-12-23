@@ -12,6 +12,9 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// ComputeActionResultValue reduces the result of executing an action to
+// its outcome. Results for which CompareRawActionResultOutcomes() reports
+// the same outcome must yield the same value.
 func (baseComputer[TReference, TMetadata]) ComputeActionResultValue(ctx context.Context, key model_core.Message[model_analysis_pb.ActionResult_KeyView, TReference], e ActionResultEnvironment[TReference, TMetadata]) (PatchedActionResultValue[TMetadata], error) {
 	actionEncoders, gotActionEncoders := e.GetActionEncodersObject(&model_analysis_pb.ActionEncoders_KeyBuilder{})
 	rawActionResultValue := e.GetRawActionResultValue(
