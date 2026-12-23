@@ -123,7 +123,8 @@ func doFanOut(args []string) error {
 	probe := fs.Duration("probe", 5*time.Second, "Time within which a builder must start a task")
 	cancel := fs.Duration("cancel", time.Minute, "Time after which the scheduler stops a task whose result is not awaited")
 	taskSize := fs.Int("task_size", 64, "Maximum number of keys per task")
-	tasks := fs.Int("tasks", 32, "Maximum number of executing tasks per builder")
+	tasks := fs.Int("tasks", 32, "Maximum number of tasks per builder that have not returned")
+	queuedTasks := fs.Int("queued_tasks", 32, "Maximum number of tasks per builder that no builder has started")
 	byTypePath := fs.String("by_type", "", "If set, write the CPU time computed and duplicated per key type of every run to this file")
 	parallelism := fs.Int("j", 1, "Number of simulations performed in parallel")
 	if err := parseFlags(fs, args); err != nil {
@@ -152,8 +153,8 @@ func doFanOut(args []string) error {
 	if *weightsPath == "" {
 		return fmt.Errorf("-weights is required")
 	}
-	if *slots < 1 || *lookupConcurrency < 1 || *taskSize < 1 || *tasks < 1 || *parallelism < 1 || slices.Min(builderCounts) < 1 {
-		return fmt.Errorf("-builders, -slots, -lookup_concurrency, -task_size, -tasks and -j must be at least 1")
+	if *slots < 1 || *lookupConcurrency < 1 || *taskSize < 1 || *tasks < 1 || *queuedTasks < 1 || *parallelism < 1 || slices.Min(builderCounts) < 1 {
+		return fmt.Errorf("-builders, -slots, -lookup_concurrency, -task_size, -tasks, -queued_tasks and -j must be at least 1")
 	}
 	policy, err := parsePolicy(*policySpec)
 	if err != nil {
@@ -247,6 +248,7 @@ func doFanOut(args []string) error {
 		p.Sessions = *sessions
 		p.MaximumTaskSize = *taskSize
 		p.MaximumConcurrentTasks = *tasks
+		p.MaximumQueuedTasks = *queuedTasks
 		p.KeyStateBudget = budget
 		return p
 	}

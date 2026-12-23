@@ -254,15 +254,23 @@ Time is simulated in seconds, as one queue of events.
   graphlet found is reusable, so feedback never applies.
 - **Fan-out**, per builder (§2–4 of the design): `ConfiguredTarget`
   keys whose lookups miss go to `cutPoints`. Goroutines take them in
-  queue order while `mayTakeCutPoints`. If the surplus of cut points is
-  positive, no task is queued, fewer than `-tasks` execute and the retry
-  time has passed, the last `min(surplus, -task_size)` become a task.
-  The scheduler offers it to idle builders after `-lat`, in FIFO order,
-  to the builder idle the longest. If none starts it within `-probe`, it
-  is abandoned and no task is submitted for 5 s, doubling to 60 s. The
-  receiving builder marks the keys `localOnly`, evaluates them like a
-  build (handing out in turn), and returns `-rt` after its last key and
-  its own tasks; the result arrives `-lat` later. Stored keys are looked
+  queue order while `mayTakeCutPoints`. While the surplus of cut points
+  is positive, fewer tasks are waiting to be started than the window
+  permits, fewer than `-tasks` have not returned and the retry time has
+  passed, the last `min(surplus, -task_size)` leave `cutPoints` and
+  become a task; a task of fewer than `-task_size` keys is only
+  submitted while no task is waiting. The window is 1 initially, and
+  grows by one for every task that starts, up to `-queued_tasks`. A
+  goroutine without other work takes a key of the task submitted last
+  that has not started; if the task still starts, that key is evaluated
+  twice. The scheduler offers a task to idle builders after `-lat`, in
+  FIFO order, to the builder idle the longest. If none starts it within
+  `-probe`, all waiting tasks of its submitter are abandoned, their keys
+  return to `cutPoints`, the window is 1 and no task is submitted for
+  5 s, doubling to 60 s. The receiving builder marks the keys
+  `localOnly`, evaluates them like a build (handing out in turn), and
+  returns `-rt` after its last key and its own tasks; the result arrives
+  `-lat` later. Stored keys are looked
   up again; others become `localOnly` (`failed`, `tainted`), or return
   to `cutPoints` (`not_evaluated`, at most twice). When the build
   completes, its running tasks are stopped after `-cancel`.
@@ -322,7 +330,7 @@ the baseline), `slots`, `rt_ms`, `lat_ms`, `budget`, `sessions`, then:
 | `reads`, `rounds`, `hops` | Cache reads; sequential reads on the critical path, including those of the builders it passes through; hand-offs on it. |
 | `value_writes`, `graphlet_writes` | Entries written by all builders. |
 | `tasks_*` | Tasks submitted, started, abandoned (never started), completed, and stopped after `-cancel`. |
-| `keys_handed_out`, `keys_taken_back`, `keys_not_found`, `keys_evaluated_twice` | Keys in started tasks; returned `not_evaluated`; stored, but missed on lookup; started by the submitter before the task started. |
+| `keys_handed_out`, `keys_taken_back`, `keys_not_found`, `keys_evaluated_twice` | Keys in started tasks; returned `not_evaluated`; stored, but missed on lookup; taken by a goroutine of the submitter before the task started. |
 | `max_hand_outs` | Most started tasks of one builder containing the same key (at most 2). |
 | `depth` | Deepest task (tasks of builder 0 have depth 1). |
 | `peak_key_states`, `root_peak_key_states` | Largest number of key states on any builder, and on builder 0. |
