@@ -69,6 +69,7 @@ go_library(
         "bazel_tools/tools/genrule/genrule-setup.sh",
         "bazel_tools/tools/java/BUILD.tools",
         "bazel_tools/tools/jdk/BUILD.tools",
+        "bazel_tools/tools/jdk/java_plugins_flag_alias.bzl",
         "bazel_tools/tools/jdk/launcher_flag_alias.bzl",
         "bazel_tools/tools/launcher/BUILD.tools",
         "bazel_tools/tools/launcher/empty.sh",
