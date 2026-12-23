@@ -1566,6 +1566,15 @@ def builtins_internal_py_builtins_are_action_listeners_enabled(ctx):
 def builtins_internal_py_builtins_create_repo_mapping_manifest(ctx, runfiles, output):
     ctx.actions.write(output, "TODO")
 
+def builtins_internal_py_builtins_declare_constant_metadata_file(ctx, name, root):
+    # Bazel ignores changes to the contents of constant metadata files
+    # when determining whether actions need to be rerun. Bonanza has no
+    # such facility, so treat it as a regular output file. This merely
+    # causes stamped binaries to be rebuilt more often.
+    if root != ctx.bin_dir:
+        fail("constant metadata files can only be declared in ctx.bin_dir")
+    return ctx.actions.declare_file(name)
+
 def builtins_internal_py_builtins_get_current_os_name():
     return "unknown"
 
@@ -1701,6 +1710,7 @@ exported_toplevels["_builtins"] = struct(
         py_builtins = struct(
             are_action_listeners_enabled = builtins_internal_py_builtins_are_action_listeners_enabled,
             create_repo_mapping_manifest = builtins_internal_py_builtins_create_repo_mapping_manifest,
+            declare_constant_metadata_file = builtins_internal_py_builtins_declare_constant_metadata_file,
             get_current_os_name = builtins_internal_py_builtins_get_current_os_name,
             get_label_repo_runfiles_path = builtins_internal_py_builtins_get_label_repo_runfiles_path,
             get_legacy_external_runfiles = builtins_internal_py_builtins_get_legacy_external_runfiles,
