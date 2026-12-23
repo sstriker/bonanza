@@ -79,6 +79,8 @@ func main() {
 		// not stored locally. There is no output base to remove.
 		logger := logging.NewLoggerFromFlags(&typedCmd.CommonFlags)
 		logger.Info(formatted.Text("Nothing to clean, as Bonanza does not store any build outputs locally"))
+	case *arguments.DownloadOutputsCommand:
+		commands_build.DoDownloadOutputs(typedCmd)
 	case *arguments.ExportArchiveCommand:
 		commands_archive.DoExportArchive(typedCmd)
 	case *arguments.HelpCommand:

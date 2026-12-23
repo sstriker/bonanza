@@ -297,6 +297,12 @@ var commands = map[string]command{
 	"clean": {
 		ancestor: "build",
 	},
+	"download-outputs": {
+		// Inherit from "build" for the same reason as
+		// "export-archive".
+		ancestor:       "build",
+		takesArguments: true,
+	},
 	"export-archive": {
 		// Inherit from "build", so that flags for accessing
 		// storage that are specified for builds in .bazelrc
