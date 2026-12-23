@@ -37,8 +37,9 @@ type FanOutParameters struct {
 	// of the key, not added to it.
 	DiscoveryCost time.Duration
 
-	// Tasks that no builder starts within ProbeTime are abandoned.
-	// No tasks are submitted for a while afterwards, starting at
+	// If no builder starts a task within ProbeTime, all tasks of its
+	// submitter that have not started are abandoned. No tasks are
+	// submitted for a while afterwards, starting at
 	// MinimumRetryInterval and doubling up to MaximumRetryInterval.
 	ProbeTime            time.Duration
 	MinimumRetryInterval time.Duration
@@ -52,15 +53,20 @@ type FanOutParameters struct {
 	Sessions        bool
 	SessionIdleTime time.Duration
 
-	// The maximum number of keys per task, the maximum number of
-	// tasks per builder executing at once, and the number of tasks
-	// that may lose a key before the builder evaluates it itself.
+	// The maximum number of keys per task, and the maximum number
+	// of tasks of a builder that have not started, respectively
+	// have not returned. The number of tasks that may be waiting to
+	// be started is one initially and after a task was abandoned,
+	// and grows by one for every task that a builder starts.
+	// MaximumLostTasks is the number of tasks that may lose a key
+	// before the builder evaluates it itself.
 	MaximumTaskSize        int
+	MaximumQueuedTasks     int
 	MaximumConcurrentTasks int
 	MaximumLostTasks       int
 	// The number of key states above which a builder hands out all
-	// cut points and stops evaluating them itself. Zero means no
-	// budget.
+	// cut points, and only evaluates them itself while no builder
+	// starts its tasks. Zero means no budget.
 	KeyStateBudget int
 
 	// Keys whose evaluation fails, and whether evaluation continues
@@ -87,6 +93,7 @@ func NewFanOutParameters(policy CachePolicy, builders, slots int) FanOutParamete
 		Sessions:               true,
 		SessionIdleTime:        time.Minute,
 		MaximumTaskSize:        64,
+		MaximumQueuedTasks:     32,
 		MaximumConcurrentTasks: 32,
 		MaximumLostTasks:       2,
 	}
@@ -261,10 +268,13 @@ type taskKeyOutcome struct {
 type fanOutTask struct {
 	submitter *fanOutSession
 	keys      []int32
-	state     taskState
-	depth     int
-	runner    *fanOutSession
-	outcomes  []taskKeyOutcome
+	// The number of keys that goroutines of the submitter have
+	// considered taking before the task started.
+	nextKey  int
+	state    taskState
+	depth    int
+	runner   *fanOutSession
+	outcomes []taskKeyOutcome
 }
 
 type fanOutBuilder struct {
@@ -400,9 +410,9 @@ func (sim *fanOutSimulation) process(e fanOutEvent) {
 		}
 	case eventTaskDeadline:
 		if t := e.task; t.state == taskQueued {
-			sim.abandon(t)
 			s := t.submitter
-			s.queued = nil
+			s.abandonQueuedTasks()
+			s.window = 1
 			s.noBuilders = true
 			s.retryAfter = sim.now + s.retryInterval
 			s.retryInterval = min(2*s.retryInterval, sim.maximumRetry)

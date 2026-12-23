@@ -150,18 +150,20 @@ func TestFanOutWide(t *testing.T) {
 
 	t.Run("FourBuilders", func(t *testing.T) {
 		// The first builder evaluates cut point 11, and hands out
-		// the others. As discovering dependencies takes no time,
-		// it also starts evaluating cut points that are part of
-		// tasks that have not started yet, which are evaluated
-		// twice. Other builders write the graphlets of the cut
-		// points, which the first builder looks up.
+		// cut point 12. As discovering dependencies takes no
+		// time, it takes cut point 13 as well, and hands out the
+		// others in a second task. Other builders write the
+		// graphlets of the cut points, which the first builder
+		// looks up.
 		parameters := buildersim.NewFanOutParameters(buildersim.CachePolicy{}, 4, 1)
 		result := g.Simulate(&parameters)
 		require.False(t, result.Failed)
 		require.Less(t, result.Makespan, 12.0)
 		require.Equal(t, 12, result.DistinctComputed)
-		require.Equal(t, result.DistinctComputed+result.KeysEvaluatedTwice, result.Computed)
-		require.Equal(t, 9, result.KeysHandedOut)
+		require.Equal(t, result.DistinctComputed, result.Computed)
+		require.Zero(t, result.KeysEvaluatedTwice)
+		require.Equal(t, 2, result.TasksStarted)
+		require.Equal(t, 8, result.KeysHandedOut)
 		require.Equal(t, 1, result.Depth)
 		require.Equal(t, 1, result.Hops)
 		require.Zero(t, result.KeysNotFound)
@@ -183,6 +185,45 @@ func TestFanOutWide(t *testing.T) {
 		require.Positive(t, result.TasksAbandoned)
 		// The builder waits for the first task to be abandoned.
 		require.Equal(t, 5.0+12.0, result.Makespan)
+	})
+
+	t.Run("IdleTakesQueuedKey", func(t *testing.T) {
+		// The first builder hands out cut point 12 once cut
+		// point 11 occupies its goroutine. The other cut points
+		// do not fill a task, so they are not handed out while
+		// that task has not started. After 10 s the first
+		// builder has evaluated all of them, and takes cut point
+		// 12 as well. The task still starts, so cut point 12 is
+		// evaluated twice.
+		parameters := buildersim.NewFanOutParameters(buildersim.CachePolicy{}, 2, 1)
+		parameters.TaskLatency = 10500 * time.Millisecond
+		parameters.ProbeTime = time.Minute
+		result := g.Simulate(&parameters)
+		require.False(t, result.Failed)
+		require.Equal(t, 12.0, result.Makespan)
+		require.Equal(t, 1, result.TasksSubmitted)
+		require.Equal(t, 1, result.KeysHandedOut)
+		require.Equal(t, 1, result.KeysEvaluatedTwice)
+		require.Equal(t, 13, result.Computed)
+	})
+
+	t.Run("QueuedTasks", func(t *testing.T) {
+		// Over budget with tasks of a single key that take a
+		// second to start, the first builder may have one more
+		// task waiting to be started for every task that
+		// started: tasks start after 1 s (cut point 11), 2 s (two
+		// tasks), 3 s (four tasks) and 4 s (three tasks). The
+		// results of the last tasks arrive at 6 s.
+		parameters := buildersim.NewFanOutParameters(buildersim.CachePolicy{}, 16, 1)
+		parameters.KeyStateBudget = 1
+		parameters.MaximumTaskSize = 1
+		parameters.TaskLatency = time.Second
+		result := g.Simulate(&parameters)
+		require.False(t, result.Failed)
+		require.Equal(t, 10, result.TasksStarted)
+		require.Zero(t, result.TasksAbandoned)
+		require.Equal(t, 12, result.Computed)
+		require.Equal(t, 7.0, result.Makespan)
 	})
 
 	t.Run("OverBudget", func(t *testing.T) {

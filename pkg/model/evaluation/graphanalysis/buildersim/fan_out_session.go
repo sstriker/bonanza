@@ -22,6 +22,9 @@ const (
 	// The lookups missed, and the key is a cut point that has not
 	// been started (cutPoints).
 	stageCutPoint
+	// Part of a task that no builder has started yet. An idle
+	// goroutine may still take it.
+	stageTaskQueued
 	// Part of a started task, and not evaluated by this builder.
 	stageDelegated
 	// Waiting for, or being evaluated by, an evaluation goroutine.
@@ -173,12 +176,16 @@ type fanOutSession struct {
 	// been queued, and the tasks of this builder.
 	cutHead, cutTail int32
 	cutCount         int
-	queued           *fanOutTask
+	queued           []*fanOutTask
 	executing        []*fanOutTask
-	retryAfter       float64
-	retryInterval    float64
-	retryPending     bool
-	noBuilders       bool
+	// The number of tasks that may be queued: one initially and
+	// after a task was abandoned, and one more for every task that
+	// a builder starts.
+	window        int
+	retryAfter    float64
+	retryInterval float64
+	retryPending  bool
+	noBuilders    bool
 
 	// The task the builder is running (nil for the builder that
 	// received the build), and the states of its requested keys.
@@ -195,6 +202,7 @@ func (sim *fanOutSimulation) newSession(b *fanOutBuilder, depth int) *fanOutSess
 		index:         map[int32]int32{},
 		cutHead:       -1,
 		cutTail:       -1,
+		window:        1,
 		retryInterval: sim.minimumRetry,
 	}
 	b.session = s
@@ -293,10 +301,7 @@ func (s *fanOutSession) requestKeys(keys []int32) {
 		st.flags |= flagRequested
 		if s.task != nil {
 			st.flags |= flagLocalOnly
-			if st.stage == stageCutPoint {
-				s.removeCutPoint(idx)
-				s.pushEvaluation(idx)
-			}
+			s.evaluateLocally(idx)
 		}
 		s.requireGraphletUpload(idx)
 		s.requested = append(s.requested, idx)
@@ -378,7 +383,7 @@ func (s *fanOutSession) dispatchLocal() {
 			s.removeCutPoint(idx)
 		} else if idx >= 0 {
 			s.localQueue.pop()
-		} else {
+		} else if idx = s.takeQueuedTaskKey(); idx < 0 {
 			break
 		}
 		s.localBusy++
@@ -509,6 +514,39 @@ func (s *fanOutSession) removeCutPoint(idx int32) {
 	}
 	st.prev, st.next = -1, -1
 	s.cutCount--
+}
+
+// evaluateLocally queues a cut point that must not be handed out
+// (again) for evaluation, if no goroutine has taken it yet.
+func (s *fanOutSession) evaluateLocally(idx int32) {
+	switch s.state(idx).stage {
+	case stageCutPoint:
+		s.removeCutPoint(idx)
+		s.pushEvaluation(idx)
+	case stageTaskQueued:
+		s.pushEvaluation(idx)
+	}
+}
+
+// takeQueuedTaskKey returns a key of the task that was submitted last
+// and that no builder has started yet, for a goroutine that has no
+// other work. If the task is started later on, the key is evaluated
+// twice.
+func (s *fanOutSession) takeQueuedTaskKey() int32 {
+	if !s.mayTakeCutPoints() {
+		return -1
+	}
+	for i := len(s.queued) - 1; i >= 0; i-- {
+		t := s.queued[i]
+		for t.nextKey < len(t.keys) {
+			idx := s.index[t.keys[t.nextKey]]
+			t.nextKey++
+			if s.state(idx).stage == stageTaskQueued {
+				return idx
+			}
+		}
+	}
+	return -1
 }
 
 // startEvaluation lets a goroutine evaluate a key. If dependencies
@@ -724,9 +762,8 @@ func (s *fanOutSession) finishTask(stopped bool) {
 	if stopped {
 		s.stopped = true
 		s.cancelOwnTasks()
-	} else if s.queued != nil {
-		s.sim.abandon(s.queued)
-		s.queued = nil
+	} else {
+		s.abandonQueuedTasks()
 	}
 	s.task = nil
 	s.requested = nil
@@ -737,64 +774,88 @@ func (s *fanOutSession) finishTask(stopped bool) {
 // cancelOwnTasks is called when the builder no longer awaits the
 // results of its tasks. The scheduler stops them after a delay.
 func (s *fanOutSession) cancelOwnTasks() {
-	if s.queued != nil {
-		s.sim.abandon(s.queued)
-		s.queued = nil
-	}
+	s.abandonQueuedTasks()
 	for _, t := range s.executing {
 		s.sim.schedule(s.sim.cancelDelay, fanOutEvent{kind: eventTaskCancelled, task: t})
 	}
 	s.executing = nil
 }
 
-// trigger submits a task if there is a surplus of cut points.
+// abandonQueuedTask abandons a task of this builder that no builder
+// has started. Its keys return to cutPoints, unless a goroutine has
+// taken them.
+func (s *fanOutSession) abandonQueuedTask(t *fanOutTask) {
+	s.sim.abandon(t)
+	s.queued = slices.DeleteFunc(s.queued, func(other *fanOutTask) bool { return other == t })
+	if s.dropped {
+		return
+	}
+	for _, key := range t.keys {
+		if idx := s.index[key]; s.state(idx).stage == stageTaskQueued {
+			s.appendCutPoint(idx)
+		}
+	}
+}
+
+func (s *fanOutSession) abandonQueuedTasks() {
+	for len(s.queued) > 0 {
+		s.abandonQueuedTask(s.queued[len(s.queued)-1])
+	}
+}
+
+// trigger submits tasks while there is a surplus of cut points.
 func (s *fanOutSession) trigger() {
 	sim := s.sim
 	p := sim.parameters
-	if !p.FanOut || !s.isActive() || s.queued != nil || len(s.executing) >= p.MaximumConcurrentTasks || s.cutCount == 0 {
+	if !p.FanOut || !s.isActive() {
 		return
 	}
-	surplus := s.cutCount
-	if !s.overBudget() {
-		surplus -= p.Slots - s.localBusy
-	}
-	if surplus <= 0 {
-		return
-	}
-	if sim.now < s.retryAfter {
-		if !s.retryPending {
-			s.retryPending = true
-			sim.schedule(s.retryAfter-sim.now, fanOutEvent{kind: eventRetry, session: s})
+	for len(s.queued) < s.window && len(s.queued)+len(s.executing) < p.MaximumConcurrentTasks {
+		surplus := s.cutCount
+		if !s.overBudget() {
+			surplus -= p.Slots - s.localBusy
 		}
-		return
-	}
+		if surplus <= 0 || (surplus < p.MaximumTaskSize && len(s.queued) > 0) {
+			// Tasks that are not full are only submitted
+			// while no other task is waiting to be started.
+			return
+		}
+		if sim.now < s.retryAfter {
+			if !s.retryPending {
+				s.retryPending = true
+				sim.schedule(s.retryAfter-sim.now, fanOutEvent{kind: eventRetry, session: s})
+			}
+			return
+		}
 
-	// Hand out the cut points that would be evaluated last. They
-	// stay in cutPoints until a builder starts the task.
-	keys := make([]int32, min(surplus, p.MaximumTaskSize))
-	idx := s.cutTail
-	for i := len(keys) - 1; i >= 0; i-- {
-		st := s.state(idx)
-		keys[i] = st.key
-		idx = st.prev
+		// Hand out the cut points that would be evaluated last.
+		keys := make([]int32, min(surplus, p.MaximumTaskSize))
+		for i := len(keys) - 1; i >= 0; i-- {
+			idx := s.cutTail
+			st := s.state(idx)
+			keys[i] = st.key
+			s.removeCutPoint(idx)
+			st.stage = stageTaskQueued
+		}
+		t := &fanOutTask{
+			submitter: s,
+			keys:      keys,
+			state:     taskQueued,
+			depth:     s.depth + 1,
+		}
+		s.queued = append(s.queued, t)
+		sim.result.TasksSubmitted++
+		sim.schedule(sim.taskLatency, fanOutEvent{kind: eventTaskAvailable, task: t})
+		sim.schedule(sim.probeTime, fanOutEvent{kind: eventTaskDeadline, task: t})
 	}
-	t := &fanOutTask{
-		submitter: s,
-		keys:      keys,
-		state:     taskQueued,
-		depth:     s.depth + 1,
-	}
-	s.queued = t
-	sim.result.TasksSubmitted++
-	sim.schedule(sim.taskLatency, fanOutEvent{kind: eventTaskAvailable, task: t})
-	sim.schedule(sim.probeTime, fanOutEvent{kind: eventTaskDeadline, task: t})
 }
 
 // taskStarted is called when a builder starts a task of this builder.
-// Its keys move from cutPoints to delegated.
+// Its keys that no goroutine has taken become delegated.
 func (s *fanOutSession) taskStarted(t *fanOutTask) {
-	s.queued = nil
+	s.queued = slices.DeleteFunc(s.queued, func(other *fanOutTask) bool { return other == t })
 	s.executing = append(s.executing, t)
+	s.window = min(s.window+1, s.sim.parameters.MaximumQueuedTasks)
 	s.noBuilders = false
 	s.retryInterval = s.sim.minimumRetry
 	for _, key := range t.keys {
@@ -803,8 +864,7 @@ func (s *fanOutSession) taskStarted(t *fanOutTask) {
 		st.flags |= flagDelegated
 		st.handOuts++
 		s.sim.result.MaximumHandOuts = max(s.sim.result.MaximumHandOuts, int(st.handOuts))
-		if st.stage == stageCutPoint {
-			s.removeCutPoint(idx)
+		if st.stage == stageTaskQueued {
 			st.stage = stageDelegated
 		} else {
 			s.sim.result.KeysEvaluatedTwice++
@@ -842,12 +902,8 @@ func (s *fanOutSession) receiveResult(t *fanOutTask) {
 			}
 			for _, stackKey := range o.stack {
 				if stackIdx, ok := s.index[stackKey]; ok && s.sim.graph.properties[stackKey].IsCutPoint {
-					stStack := s.state(stackIdx)
-					stStack.flags |= flagLocalOnly
-					if stStack.stage == stageCutPoint {
-						s.removeCutPoint(stackIdx)
-						s.pushEvaluation(stackIdx)
-					}
+					s.state(stackIdx).flags |= flagLocalOnly
+					s.evaluateLocally(stackIdx)
 				}
 			}
 		case keyOutcomeNotEvaluated:
