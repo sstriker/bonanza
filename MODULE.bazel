@@ -58,7 +58,7 @@ git_override(
 
 git_override(
     module_name = "com_github_buildbarn_go_xdr",
-    commit = "a2095890273efee7f8bb2b0007914f8b66398c57",
+    commit = "71b2a3ac01f06f90b7a1824f323bb5f6ef49df81",
     remote = "https://github.com/buildbarn/go-xdr.git",
 )
 
@@ -95,6 +95,7 @@ git_override(
         "//:patches/rules_antlr/antlr-4.10.diff",
         "//:patches/rules_antlr/bzlmod.diff",
         "//:patches/rules_antlr/load.diff",
+        "//:patches/rules_antlr/cfg-exec.diff",
     ],
     remote = "https://github.com/marcohu/rules_antlr.git",
 )
@@ -208,3 +209,6 @@ npm.npm_translate_lock(
     pnpm_lock = "//:pnpm-lock.yaml",
 )
 use_repo(npm, "build_bonanza_npm")
+
+# Local self-host setup only.
+register_execution_platforms("//tools/selfhost:aws_worker")
