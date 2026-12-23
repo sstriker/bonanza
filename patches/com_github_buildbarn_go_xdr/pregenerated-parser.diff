@@ -1,0 +1,23 @@
+--- pkg/compiler/parser/BUILD.bazel
++++ pkg/compiler/parser/BUILD.bazel
+@@ -1,16 +1,12 @@
+-load("@rules_antlr//antlr:antlr4.bzl", "antlr")
+ load("@rules_go//go:def.bzl", "go_library")
+ 
+-antlr(
+-    name = "xdr",
+-    srcs = ["XDR.g4"],
+-    language = "Go",
+-)
+-
+ go_library(
+     name = "parser",
+     srcs = [
+-        ":xdr",  # keep
++        "xdr_base_listener.go",
++        "xdr_lexer.go",
++        "xdr_listener.go",
++        "xdr_parser.go",
+     ],
+     importpath = "github.com/buildbarn/go-xdr/pkg/compiler/parser",  # keep
+     visibility = ["//visibility:public"],
