@@ -12,14 +12,36 @@ import (
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/lossymap"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
+var (
+	storePrometheusMetrics sync.Once
+
+	storeClaimsTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "tag_local_store",
+			Name:      "claims_total",
+			Help:      "Number of requests to write claims, partitioned by whether the provided claim was stored, and why",
+		},
+		[]string{"outcome"},
+	)
+)
+
 type store struct {
 	clock                 clock.Clock
+	getWatermark          func() time.Time
 	getLeaseRenewalCutoff func() time.Time
+	claimsInserted        prometheus.Counter
+	claimsReplacedExpired prometheus.Counter
+	claimsReplacedEarlier prometheus.Counter
+	claimsRenewed         prometheus.Counter
+	claimsKeptSame        prometheus.Counter
+	claimsKeptOther       prometheus.Counter
 
 	lock    sync.RWMutex
 	tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}]
@@ -72,13 +94,28 @@ func CompareValuesWithLease(a, b *ValueWithLease) int {
 // Tags are reported as being complete if the lease of the object they
 // reference is at or above the cutoff returned by
 // getLeaseRenewalCutoff. This cutoff must not be below the watermark
-// of the cluster. Tags with leases below it are reported as being
-// incomplete, so that the caller renews them before they expire.
-func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clock.Clock, getLeaseRenewalCutoff func() time.Time) tag.Store[object.Namespace, object_flatbacked.Lease] {
+// of the cluster, returned by getWatermark. Tags with leases below it
+// are reported as being incomplete, so that the caller renews them
+// before they expire. Claims whose lease is below the watermark may
+// reference objects that are gone, and are replaced by any claim that
+// is written.
+func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clock.Clock, getWatermark, getLeaseRenewalCutoff func() time.Time) tag.Store[object.Namespace, object_flatbacked.Lease] {
+	storePrometheusMetrics.Do(func() {
+		prometheus.MustRegister(storeClaimsTotal)
+	})
+
 	return &store{
 		clock:                 clock,
+		getWatermark:          getWatermark,
 		getLeaseRenewalCutoff: getLeaseRenewalCutoff,
-		tagsMap:               tagsMap,
+		claimsInserted:        storeClaimsTotal.WithLabelValues("inserted"),
+		claimsReplacedExpired: storeClaimsTotal.WithLabelValues("replaced_expired"),
+		claimsReplacedEarlier: storeClaimsTotal.WithLabelValues("replaced_earlier"),
+		claimsRenewed:         storeClaimsTotal.WithLabelValues("renewed"),
+		claimsKeptSame:        storeClaimsTotal.WithLabelValues("kept_same"),
+		claimsKeptOther:       storeClaimsTotal.WithLabelValues("kept_other"),
+
+		tagsMap: tagsMap,
 	}
 }
 
@@ -108,7 +145,7 @@ func capLease(lease object_flatbacked.Lease, now time.Time) object_flatbacked.Le
 
 func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease object_flatbacked.Lease) error {
 	if value.Value.KeepFirst {
-		return status.Error(codes.InvalidArgument, "Values that are claims cannot be written through UpdateTag()")
+		return status.Error(codes.InvalidArgument, "Values that are claims must be written through ClaimTag()")
 	}
 	lease = capLease(lease, s.clock.Now())
 
@@ -123,4 +160,88 @@ func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key t
 		},
 		struct{}{},
 	)
+}
+
+// laterThan returns a time that lies at least 1 ns after a given time,
+// and that is not before now. It is used to give a record an age that
+// makes it compare as younger than the record it replaces.
+func laterThan(t, now time.Time) time.Time {
+	if t = t.Add(time.Nanosecond); t.After(now) {
+		return t
+	}
+	return now
+}
+
+func (s *store) ClaimTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease object_flatbacked.Lease) (tag.SignedValue, error) {
+	if !value.Value.KeepFirst {
+		var badSignedValue tag.SignedValue
+		return badSignedValue, status.Error(codes.InvalidArgument, "Values that are not claims must be written through UpdateTag()")
+	}
+	now := s.clock.Now()
+	b := ValueWithLease{
+		SignedValue: value,
+		Lease:       capLease(lease, now),
+	}
+
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	// Decide whether the claim replaces the record that is stored,
+	// and give the record that is written an age that makes the
+	// map's own comparison of records of the same key agree. A
+	// claim that replaces a live claim is given an age within 1 ns
+	// of the claim it replaces, so that it is written into the
+	// same slot of the map.
+	//
+	// Among live claims, the one that tag.CompareClaims() prefers
+	// is kept, as the mirrored layer does when replicas differ.
+	a, err := s.tagsMap.Get(key, struct{}{})
+	watermarkLease := object_flatbacked.NewLeaseFromTime(s.getWatermark())
+	switch {
+	case status.Code(err) == codes.NotFound:
+		b.StoredAt = now
+		s.claimsInserted.Inc()
+	case err != nil:
+		var badSignedValue tag.SignedValue
+		return badSignedValue, err
+	case !a.SignedValue.Value.KeepFirst:
+		// A tag key either holds claims or other values. This
+		// only makes the order of records total.
+		b.StoredAt = laterThan(a.getAge(), now)
+		s.claimsInserted.Inc()
+	case a.Lease < watermarkLease:
+		// The objects referenced by the stored claim may be
+		// gone. As it can no longer be used, any claim may
+		// replace it.
+		b.StoredAt = laterThan(a.StoredAt, now)
+		s.claimsReplacedExpired.Inc()
+	case b.Lease < watermarkLease:
+		// The objects referenced by the provided claim may be
+		// gone, while the stored claim can still be used.
+		s.claimsKeptOther.Inc()
+		return a.SignedValue, nil
+	case tag.CompareClaims(&b.SignedValue, &a.SignedValue) < 0:
+		// The claim was signed before the stored one, or at
+		// the same time and has a lower reference.
+		b.StoredAt = a.StoredAt.Add(time.Nanosecond)
+		s.claimsReplacedEarlier.Inc()
+	case !b.SignedValue.Equal(a.SignedValue):
+		// The claim was signed after the stored one, or at
+		// the same time and has a higher reference.
+		s.claimsKeptOther.Inc()
+		return a.SignedValue, nil
+	case b.Lease > a.Lease:
+		// The same claim with a later lease, so that a renewal
+		// is stored.
+		b.StoredAt = a.StoredAt
+		s.claimsRenewed.Inc()
+	default:
+		s.claimsKeptSame.Inc()
+		return a.SignedValue, nil
+	}
+	if err := s.tagsMap.Put(key, b, struct{}{}); err != nil {
+		var badSignedValue tag.SignedValue
+		return badSignedValue, err
+	}
+	return b.SignedValue, nil
 }

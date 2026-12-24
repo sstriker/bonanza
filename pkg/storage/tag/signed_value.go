@@ -1,6 +1,7 @@
 package tag
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"time"
@@ -134,4 +135,24 @@ func (sv *SignedValue) ToProto() *tag_pb.SignedValue {
 		Value:     sv.Value.ToProto(),
 		Signature: sv.Signature[:],
 	}.Build()
+}
+
+// CompareClaims compares two claims of the same tag, whose leases are
+// both valid. It returns a negative value if a is preferred over b, a
+// positive value if b is preferred over a, and zero if they are equal.
+//
+// The claim that was signed first is preferred. Claims that were
+// signed at the same time are ordered by reference, so that the order
+// is total and only depends on the values. Storage shards keep the
+// preferred claim, and the mirrored layer uses it to choose between
+// claims that replicas hold, so that the same one is chosen regardless
+// of the order in which claims arrive.
+func CompareClaims(a, b *SignedValue) int {
+	if c := a.Value.Timestamp.Compare(b.Value.Timestamp); c != 0 {
+		return c
+	}
+	if c := bytes.Compare(a.Value.Reference.GetRawReference(), b.Value.Reference.GetRawReference()); c != 0 {
+		return c
+	}
+	return bytes.Compare(a.Signature[:], b.Signature[:])
 }

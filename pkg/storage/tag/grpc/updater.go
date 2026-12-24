@@ -10,6 +10,8 @@ import (
 
 	"github.com/buildbarn/bb-storage/pkg/util"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
@@ -59,4 +61,36 @@ func (d *updater) UpdateTag(ctx context.Context, namespace object.Namespace, key
 		},
 	)
 	return err
+}
+
+func (d *updater) ClaimTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease []byte) (tag.SignedValue, error) {
+	var badSignedValue tag.SignedValue
+	request, err := newUpdateTagRequest(namespace, key, value, lease)
+	if err != nil {
+		return badSignedValue, err
+	}
+	response, err := object.CallWithLeaseValidationContext(
+		ctx,
+		d.leaseValidationContextSource,
+		func(leaseValidationContext *object_pb.LeaseValidationContext) (*tag_pb.ClaimTagResponse, error) {
+			request.SetLeaseValidationContext(leaseValidationContext)
+			return d.client.ClaimTag(ctx, request)
+		},
+	)
+	if err != nil {
+		return badSignedValue, err
+	}
+
+	// Storage shards tend to keep the claim that was provided. As
+	// its signature is already known to be valid, only verify the
+	// signatures of other claims.
+	keptMessage := response.GetSignedValue()
+	if proto.Equal(keptMessage, request.GetSignedValue()) {
+		return value, nil
+	}
+	kept, err := tag.NewSignedValueFromProto(keptMessage, namespace.ReferenceFormat, key)
+	if err != nil {
+		return badSignedValue, util.StatusWrapWithCode(err, codes.Internal, "Received invalid signed value from server")
+	}
+	return kept, nil
 }

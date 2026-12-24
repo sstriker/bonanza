@@ -996,3 +996,87 @@ func NewUpdateTagRequestBuilderFromProto(m *UpdateTagRequest) *UpdateTagRequestB
 	}
 	return b
 }
+
+// ClaimTagResponseBuilder constructs message bonanza.storage.tag.ClaimTagResponse.
+type ClaimTagResponseBuilder struct {
+	f1    protorecord.Built[SignedValueView]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*ClaimTagResponseBuilder)(nil)
+
+// SetSignedValue sets field signed_value. Providing an unset value clears the field.
+func (b *ClaimTagResponseBuilder) SetSignedValue(value protorecord.Built[SignedValueView]) *ClaimTagResponseBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// HasSignedValue returns whether field signed_value is set.
+func (b *ClaimTagResponseBuilder) HasSignedValue() bool {
+	return b.f1.IsSet()
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *ClaimTagResponseBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *ClaimTagResponseBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *ClaimTagResponseBuilder) Build() protorecord.Built[ClaimTagResponseView] {
+	if b == nil {
+		return protorecord.Built[ClaimTagResponseView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[ClaimTagResponseView](b)
+}
+
+// NewClaimTagResponseBuilderFromProto converts a regular message to a builder. If
+// the message is nil, nil is returned.
+func NewClaimTagResponseBuilderFromProto(m *ClaimTagResponse) *ClaimTagResponseBuilder {
+	if m == nil {
+		return nil
+	}
+	b := &ClaimTagResponseBuilder{}
+	if value := m.GetSignedValue(); value != nil {
+		b.SetSignedValue(NewSignedValueBuilderFromProto(value).Build())
+	}
+	return b
+}

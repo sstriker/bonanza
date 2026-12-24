@@ -32,7 +32,7 @@ func TestStoreLeaseClockSkew(t *testing.T) {
 		"test",
 	)
 	var watermark time.Time
-	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return watermark })
+	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return watermark }, func() time.Time { return watermark })
 
 	ctx := context.Background()
 	var namespace object.Namespace
@@ -76,7 +76,7 @@ func TestStoreLeaseRenewal(t *testing.T) {
 	)
 	now := time.Now()
 	cutoff := now.Add(-time.Hour)
-	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return cutoff })
+	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return cutoff }, func() time.Time { return cutoff })
 	oldLease := object_flatbacked.NewLeaseFromTime(now.Add(-90 * time.Minute))
 	newLease := object_flatbacked.NewLeaseFromTime(now.Add(-time.Minute))
 
@@ -151,7 +151,7 @@ func TestStoreUpdateTagRefusesClaims(t *testing.T) {
 		4,
 		"test",
 	)
-	store := tag_local.NewStore(tagsMap, clock.SystemClock, time.Now)
+	store := tag_local.NewStore(tagsMap, clock.SystemClock, time.Now, time.Now)
 	require.Error(t, store.UpdateTag(
 		context.Background(),
 		object.Namespace{},

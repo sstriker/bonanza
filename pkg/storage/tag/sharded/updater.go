@@ -36,3 +36,18 @@ func (u *updater[TNamespace, TLease]) UpdateTag(ctx context.Context, namespace T
 	}
 	return nil
 }
+
+func (u *updater[TNamespace, TLease]) ClaimTag(ctx context.Context, namespace TNamespace, key tag.Key, value tag.SignedValue, lease TLease) (tag.SignedValue, error) {
+	shardIndex, err := getShardIndex(key, u.picker)
+	if err != nil {
+		var badSignedValue tag.SignedValue
+		return badSignedValue, err
+	}
+
+	kept, err := u.shards[shardIndex].ClaimTag(ctx, namespace, key, value, lease)
+	if err != nil {
+		var badSignedValue tag.SignedValue
+		return badSignedValue, util.StatusWrapf(err, "Shard %#v", u.shardNames[shardIndex])
+	}
+	return kept, nil
+}

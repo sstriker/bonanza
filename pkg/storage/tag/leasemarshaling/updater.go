@@ -44,3 +44,12 @@ func (u *updater[TNamespace, TLease]) UpdateTag(ctx context.Context, namespace T
 	}
 	return u.base.UpdateTag(ctx, namespace, key, value, unmarshaledLease)
 }
+
+func (u *updater[TNamespace, TLease]) ClaimTag(ctx context.Context, namespace TNamespace, key tag.Key, value tag.SignedValue, lease []byte) (tag.SignedValue, error) {
+	unmarshaledLease, err := u.unmarshalLease(lease)
+	if err != nil {
+		var badSignedValue tag.SignedValue
+		return badSignedValue, err
+	}
+	return u.base.ClaimTag(ctx, namespace, key, value, unmarshaledLease)
+}

@@ -1304,6 +1304,7 @@ type UploadDagsResponse_FinalizeTag struct {
 	state                         protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_RootReferenceIndex uint64                 `protobuf:"varint,1,opt,name=root_reference_index,json=rootReferenceIndex"`
 	xxx_hidden_Status             *status.Status         `protobuf:"bytes,2,opt,name=status"`
+	xxx_hidden_SignedValue        *tag.SignedValue       `protobuf:"bytes,3,opt,name=signed_value,json=signedValue"`
 	unknownFields                 protoimpl.UnknownFields
 	sizeCache                     protoimpl.SizeCache
 }
@@ -1347,12 +1348,23 @@ func (x *UploadDagsResponse_FinalizeTag) GetStatus() *status.Status {
 	return nil
 }
 
+func (x *UploadDagsResponse_FinalizeTag) GetSignedValue() *tag.SignedValue {
+	if x != nil {
+		return x.xxx_hidden_SignedValue
+	}
+	return nil
+}
+
 func (x *UploadDagsResponse_FinalizeTag) SetRootReferenceIndex(v uint64) {
 	x.xxx_hidden_RootReferenceIndex = v
 }
 
 func (x *UploadDagsResponse_FinalizeTag) SetStatus(v *status.Status) {
 	x.xxx_hidden_Status = v
+}
+
+func (x *UploadDagsResponse_FinalizeTag) SetSignedValue(v *tag.SignedValue) {
+	x.xxx_hidden_SignedValue = v
 }
 
 func (x *UploadDagsResponse_FinalizeTag) HasStatus() bool {
@@ -1362,8 +1374,19 @@ func (x *UploadDagsResponse_FinalizeTag) HasStatus() bool {
 	return x.xxx_hidden_Status != nil
 }
 
+func (x *UploadDagsResponse_FinalizeTag) HasSignedValue() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_SignedValue != nil
+}
+
 func (x *UploadDagsResponse_FinalizeTag) ClearStatus() {
 	x.xxx_hidden_Status = nil
+}
+
+func (x *UploadDagsResponse_FinalizeTag) ClearSignedValue() {
+	x.xxx_hidden_SignedValue = nil
 }
 
 type UploadDagsResponse_FinalizeTag_builder struct {
@@ -1371,6 +1394,7 @@ type UploadDagsResponse_FinalizeTag_builder struct {
 
 	RootReferenceIndex uint64
 	Status             *status.Status
+	SignedValue        *tag.SignedValue
 }
 
 func (b0 UploadDagsResponse_FinalizeTag_builder) Build() *UploadDagsResponse_FinalizeTag {
@@ -1379,6 +1403,7 @@ func (b0 UploadDagsResponse_FinalizeTag_builder) Build() *UploadDagsResponse_Fin
 	_, _ = b, x
 	x.xxx_hidden_RootReferenceIndex = b.RootReferenceIndex
 	x.xxx_hidden_Status = b.Status
+	x.xxx_hidden_SignedValue = b.SignedValue
 	return m0
 }
 
@@ -1410,7 +1435,7 @@ const file_bonanza_build_pkg_proto_storage_dag_dag_proto_rawDesc = "" +
 	"\x15ProvideObjectChildren\x124\n" +
 	"\x16lowest_reference_index\x18\x01 \x01(\x04R\x14lowestReferenceIndex\x12\x16\n" +
 	"\x06cancel\x18\x02 \x01(\bR\x06cancelB\x06\n" +
-	"\x04type\"\xb2\b\n" +
+	"\x04type\"\xf8\b\n" +
 	"\x12UploadDagsResponse\x12Q\n" +
 	"\thandshake\x18\x01 \x01(\v21.bonanza.storage.dag.UploadDagsResponse.HandshakeH\x00R\thandshake\x12w\n" +
 	"\x17request_object_contents\x18\x02 \x01(\v2=.bonanza.storage.dag.UploadDagsResponse.RequestObjectContentsH\x00R\x15requestObjectContents\x12a\n" +
@@ -1426,10 +1451,11 @@ const file_bonanza_build_pkg_proto_storage_dag_dag_proto_rawDesc = "" +
 	"\x0eFinalizeObject\x124\n" +
 	"\x16lowest_reference_index\x18\x01 \x01(\x04R\x14lowestReferenceIndex\x12@\n" +
 	"\x1cadditional_reference_indices\x18\x02 \x01(\rR\x1aadditionalReferenceIndices\x12*\n" +
-	"\x06status\x18\x03 \x01(\v2\x12.google.rpc.StatusR\x06status\x1ak\n" +
+	"\x06status\x18\x03 \x01(\v2\x12.google.rpc.StatusR\x06status\x1a\xb0\x01\n" +
 	"\vFinalizeTag\x120\n" +
 	"\x14root_reference_index\x18\x01 \x01(\x04R\x12rootReferenceIndex\x12*\n" +
-	"\x06status\x18\x02 \x01(\v2\x12.google.rpc.StatusR\x06statusB\x06\n" +
+	"\x06status\x18\x02 \x01(\v2\x12.google.rpc.StatusR\x06status\x12C\n" +
+	"\fsigned_value\x18\x03 \x01(\v2 .bonanza.storage.tag.SignedValueR\vsignedValueB\x06\n" +
 	"\x04type2m\n" +
 	"\bUploader\x12a\n" +
 	"\n" +
@@ -1454,6 +1480,7 @@ var file_bonanza_build_pkg_proto_storage_dag_dag_proto_goTypes = []any{
 	(*tag.Key)(nil),                                  // 14: bonanza.storage.tag.Key
 	(*timestamppb.Timestamp)(nil),                    // 15: google.protobuf.Timestamp
 	(*status.Status)(nil),                            // 16: google.rpc.Status
+	(*tag.SignedValue)(nil),                          // 17: bonanza.storage.tag.SignedValue
 }
 var file_bonanza_build_pkg_proto_storage_dag_dag_proto_depIdxs = []int32{
 	2,  // 0: bonanza.storage.dag.UploadDagsRequest.handshake:type_name -> bonanza.storage.dag.UploadDagsRequest.Handshake
@@ -1472,13 +1499,14 @@ var file_bonanza_build_pkg_proto_storage_dag_dag_proto_depIdxs = []int32{
 	15, // 13: bonanza.storage.dag.UploadDagsRequest.InitiateDag.Tag.timestamp:type_name -> google.protobuf.Timestamp
 	16, // 14: bonanza.storage.dag.UploadDagsResponse.FinalizeObject.status:type_name -> google.rpc.Status
 	16, // 15: bonanza.storage.dag.UploadDagsResponse.FinalizeTag.status:type_name -> google.rpc.Status
-	0,  // 16: bonanza.storage.dag.Uploader.UploadDags:input_type -> bonanza.storage.dag.UploadDagsRequest
-	1,  // 17: bonanza.storage.dag.Uploader.UploadDags:output_type -> bonanza.storage.dag.UploadDagsResponse
-	17, // [17:18] is the sub-list for method output_type
-	16, // [16:17] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	17, // 16: bonanza.storage.dag.UploadDagsResponse.FinalizeTag.signed_value:type_name -> bonanza.storage.tag.SignedValue
+	0,  // 17: bonanza.storage.dag.Uploader.UploadDags:input_type -> bonanza.storage.dag.UploadDagsRequest
+	1,  // 18: bonanza.storage.dag.Uploader.UploadDags:output_type -> bonanza.storage.dag.UploadDagsResponse
+	18, // [18:19] is the sub-list for method output_type
+	17, // [17:18] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_bonanza_build_pkg_proto_storage_dag_dag_proto_init() }

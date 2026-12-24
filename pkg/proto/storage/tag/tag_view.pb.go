@@ -946,3 +946,108 @@ func (v UpdateTagRequestView) ToProto() *UpdateTagRequest {
 	}
 	return m
 }
+
+// ClaimTagResponseView is a read-only view of message bonanza.storage.tag.ClaimTagResponse.
+type ClaimTagResponseView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (ClaimTagResponseView) FromValidatedRegion(r protorecord.Region) ClaimTagResponseView {
+	return ClaimTagResponseView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.storage.tag.ClaimTagResponse. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (ClaimTagResponseView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.storage.tag").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("ClaimTagResponse").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.storage.tag.ClaimTagResponse
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v ClaimTagResponseView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (ClaimTagResponseView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return ClaimTagResponseView{}, err
+	}
+	return ClaimTagResponseView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.storage.tag.ClaimTagResponse.
+func (ClaimTagResponseView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[SignedValueView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.storage.tag.ClaimTagResponse", "signed_value", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetSignedValue returns the value of field signed_value.
+func (v ClaimTagResponseView) GetSignedValue() SignedValueView {
+	return SignedValueView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v ClaimTagResponseView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v ClaimTagResponseView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v ClaimTagResponseView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return SignedValueView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// ToProto converts the view to a regular message, copying all data
+// out of the view. If the view is not set, nil is returned.
+func (v ClaimTagResponseView) ToProto() *ClaimTagResponse {
+	if !v.IsSet() {
+		return nil
+	}
+	m := &ClaimTagResponse{}
+	if value := v.GetSignedValue().ToProto(); value != nil {
+		m.SetSignedValue(value)
+	}
+	return m
+}

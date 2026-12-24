@@ -147,6 +147,52 @@ func TestResolver(t *testing.T) {
 			require.Equal(t, signedValue1, actualSignedValue)
 		})
 
+		t.Run("RenewedClaim", func(t *testing.T) {
+			// A claim whose lease is renewed is written
+			// through ClaimTag(). If storage still keeps
+			// it, it is complete.
+			claim1 := signedValue1
+			claim1.Value.KeepFirst = true
+			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(claim1, false, nil)
+			gomock.InOrder(
+				expectRootIncomplete(root1Contents),
+				expectMiddleIncomplete(),
+				expectLeaf2(object.UploadObjectComplete[any]{Lease: "Leaf 2 lease"}),
+				expectUpdateLeases(middleContents, []any{nil, "Leaf 2 lease"}, "Middle lease"),
+				expectUpdateLeases(root1Contents, []any{"Middle lease"}, "Root 1 lease"),
+				tagStore.EXPECT().ClaimTag(gomock.Any(), namespace, key1, claim1, "Root 1 lease").Return(claim1, nil),
+			)
+
+			actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key1, nil)
+			require.NoError(t, err)
+			require.True(t, complete)
+			require.Equal(t, claim1, actualSignedValue)
+		})
+
+		t.Run("RenewedClaimSuperseded", func(t *testing.T) {
+			// If a claim that was signed earlier was stored
+			// in the meantime, that claim is returned. As
+			// its lease was not renewed, it is incomplete.
+			claim1 := signedValue1
+			claim1.Value.KeepFirst = true
+			claim2 := signedValue2
+			claim2.Value.KeepFirst = true
+			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(claim1, false, nil)
+			gomock.InOrder(
+				expectRootIncomplete(root1Contents),
+				expectMiddleIncomplete(),
+				expectLeaf2(object.UploadObjectComplete[any]{Lease: "Leaf 2 lease"}),
+				expectUpdateLeases(middleContents, []any{nil, "Leaf 2 lease"}, "Middle lease"),
+				expectUpdateLeases(root1Contents, []any{"Middle lease"}, "Root 1 lease"),
+				tagStore.EXPECT().ClaimTag(gomock.Any(), namespace, key1, claim1, "Root 1 lease").Return(claim2, nil),
+			)
+
+			actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key1, nil)
+			require.NoError(t, err)
+			require.False(t, complete)
+			require.Equal(t, claim2, actualSignedValue)
+		})
+
 		t.Run("ObjectMissing", func(t *testing.T) {
 			// If an object underneath the root is absent,
 			// the tag should be reported as being

@@ -34,6 +34,7 @@ go_test(
         "mocks_dag_pb_test.go",
         "mocks_object_test.go",
         "mocks_tag_test.go",
+        "uploader_server_claim_test.go",
         "uploader_server_test.go",
     ],
     embed = [":dag"],
@@ -79,9 +80,15 @@ gomock(
 gomock(
     name = "mocks_tag",
     out = "mocks_tag_test.go",
-    interfaces = ["UpdaterForTesting"],
+    interfaces = [
+        "ResolverForTesting",
+        "UpdaterForTesting",
+    ],
     library = "//pkg/storage/tag",
-    mock_names = {"UpdaterForTesting": "MockTagUpdater"},
+    mock_names = {
+        "ResolverForTesting": "MockTagResolver",
+        "UpdaterForTesting": "MockTagUpdater",
+    },
     mockgen_model_library = "@org_uber_go_mock//mockgen/model",
     mockgen_tool = "@org_uber_go_mock//mockgen",
     package = "dag_test",
