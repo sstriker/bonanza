@@ -200,6 +200,18 @@ func (c *cacheTestComputer) IsLookup(key model_core.TopLevelMessage[model_core_p
 	return ok && c.isLookup != nil && c.isLookup(n.Value)
 }
 
+func (*cacheTestComputer) IsImpure(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
+	return false
+}
+
+func (*cacheTestComputer) IdentifiesImpure(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
+	return false
+}
+
+func (*cacheTestComputer) GetIdentity(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], value model_core.TopLevelMessage[[]byte, object.LocalReference], e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_evaluation.IdentityKind, model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {
+	panic("keys are not impure")
+}
+
 // cacheTestHarness can be used to perform successive builds that
 // share the same cache.
 type cacheTestHarness struct {

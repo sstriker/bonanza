@@ -8,6 +8,7 @@ import (
 	"bonanza.build/pkg/model/evaluation"
 	model_parser "bonanza.build/pkg/model/parser"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
+	"bonanza.build/pkg/storage/object"
 
 	"google.golang.org/grpc/status"
 )
@@ -24,22 +25,43 @@ func (baseComputer[TReference, TMetadata]) ComputeActionResultValue(ctx context.
 		return PatchedActionResultValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
+	actionResultValue, failure, err := getActionResultValue(ctx, actionEncoders, rawActionResultValue, e)
+	if err != nil {
+		return PatchedActionResultValue[TMetadata]{}, err
+	}
+	if failure != nil {
+		return PatchedActionResultValue[TMetadata]{}, failure.Err()
+	}
+	return actionResultValue, nil
+}
+
+// getActionResultValue computes the value of ActionResult from a value
+// of RawActionResult: the exit code and the outputs of the action. As
+// ActionResult is the only function that depends on RawActionResult,
+// this is the identity of the value of RawActionResult. If the action
+// did not complete successfully, its status is returned instead.
+func getActionResultValue[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	actionEncoders *ActionEncoders[TReference, TMetadata],
+	rawActionResultValue model_core.Message[model_analysis_pb.RawActionResult_ValueView, TReference],
+	capturer model_core.ExistingObjectCapturer[TReference, TMetadata],
+) (PatchedActionResultValue[TMetadata], *status.Status, error) {
 	result, err := model_parser.Dereference(
 		ctx,
 		actionEncoders.Readers.CommandResult,
 		model_core.Nested(rawActionResultValue, rawActionResultValue.Message.GetResultReference()),
 	)
 	if err != nil {
-		return PatchedActionResultValue[TMetadata]{}, fmt.Errorf("failed to read completion event: %w", err)
+		return PatchedActionResultValue[TMetadata]{}, nil, fmt.Errorf("failed to read completion event: %w", err)
 	}
-	if err := status.ErrorProto(result.Message.GetStatus().ToProto()); err != nil {
-		return PatchedActionResultValue[TMetadata]{}, err
+	if failure := status.FromProto(result.Message.GetStatus().ToProto()); failure.Err() != nil {
+		return PatchedActionResultValue[TMetadata]{}, failure, nil
 	}
-	outputsReference := model_core.Patch(e, model_core.Nested(result, result.Message.GetOutputsReference()))
+	outputsReference := model_core.Patch(capturer, model_core.Nested(result, result.Message.GetOutputsReference()))
 	return model_core.NewPatchedMessage(
 		(&model_analysis_pb.ActionResult_ValueBuilder{}).
 			SetExitCode(result.Message.GetExitCode()).
 			SetOutputsReference(outputsReference.Message),
 		outputsReference.Patcher,
-	), nil
+	), nil, nil
 }
