@@ -162,8 +162,12 @@ type cacheTestComputer struct {
 	root      uint32
 	isLookup  func(key uint32) bool
 	isImpure  func(key uint32) bool
+	identity  func(key, value uint32) uint32
 	// Keys that are the identifying keys of impure keys.
 	identifiesImpure func(key uint32) bool
+	// Keys whose evaluation fails once their dependencies are
+	// available.
+	fails func(key uint32) bool
 
 	lock        sync.Mutex
 	evaluations map[uint32]int
@@ -208,6 +212,9 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 	if !ok {
 		return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, model_evaluation.ErrMissingDependency
 	}
+	if c.fails != nil && c.fails(n) {
+		return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, status.Errorf(codes.Internal, "Evaluation of key %d failed", n)
+	}
 	return protoValue(
 		&wrapperspb.UInt32Value{Value: v},
 	), nil
@@ -232,10 +239,19 @@ func (c *cacheTestComputer) IdentifiesImpure(key model_core.TopLevelMessage[mode
 	return ok && c.identifiesImpure != nil && c.identifiesImpure(n.Value)
 }
 
-// GetIdentity returns that values of impure keys identify themselves.
-// Readers of impure keys may thus observe the whole value.
-func (*cacheTestComputer) GetIdentity(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], value model_core.TopLevelMessage[[]byte, object.LocalReference], e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_evaluation.IdentityKind, model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {
-	return model_evaluation.IdentityIsValue, model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, nil
+// GetIdentity returns that values of impure keys identify themselves,
+// unless a function is provided that computes their identity.
+func (c *cacheTestComputer) GetIdentity(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], value model_core.TopLevelMessage[[]byte, object.LocalReference], e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_evaluation.IdentityKind, model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {
+	if c.identity == nil {
+		return model_evaluation.IdentityIsValue, model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, nil
+	}
+	var v wrapperspb.UInt32Value
+	if err := unmarshalTestMessage(value.Message, &v); err != nil {
+		return model_evaluation.IdentityIsUnknown, model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, err
+	}
+	return model_evaluation.IdentityIsIdentifyingValue, protoValue(&wrapperspb.UInt32Value{
+		Value: c.identity(decodeTestKey(key).(*wrapperspb.UInt32Value).Value, v.Value),
+	}), nil
 }
 
 // cacheTestHarness can be used to perform successive builds that
@@ -248,6 +264,7 @@ type cacheTestHarness struct {
 	lookupResultInitialReader model_parser.MessageObjectReader[object.LocalReference, model_evaluation_cache_pb.LookupResult_InitialView]
 	keysReader                model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_pb.KeysView]]
 	impureEvaluationsReader   model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]]
+	evaluationReader          model_parser.MessageObjectReader[object.LocalReference, model_evaluation_pb.EvaluationView]
 	cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder
 	cacheKeyedEncoder         model_encoding.KeyedBinaryEncoder
 	builds                    int
@@ -275,9 +292,17 @@ type cacheTestHarness struct {
 	// If set, called to determine whether a key is impure.
 	isImpure func(key uint32) bool
 
+	// If set, called to compute the identity of a value of an
+	// impure key. Otherwise, values identify themselves.
+	identity func(key, value uint32) uint32
+
 	// If set, called to determine whether a key is the identifying
 	// key of an impure key.
 	identifiesImpure func(key uint32) bool
+
+	// If set, called to determine whether the evaluation of a key
+	// fails once its dependencies are available.
+	fails func(key uint32) bool
 
 	// Keys to request during the next build, in addition to the one
 	// that is used to obtain the value of the root key.
@@ -345,6 +370,13 @@ func newCacheTestHarnessWithStorage(storage *cacheTestStorage) *cacheTestHarness
 			model_parser.NewChainedObjectParser(
 				model_parser.NewEncodedObjectParser[object.LocalReference](cacheDeterministicEncoder),
 				model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_evaluation_pb.KeysView]](),
+			),
+		),
+		evaluationReader: model_parser.NewParsedObjectReader(
+			storage,
+			model_parser.NewChainedObjectParser(
+				model_parser.NewEncodedObjectParser[object.LocalReference](cacheDeterministicEncoder),
+				model_parser.NewProtoObjectParser[object.LocalReference, model_evaluation_pb.EvaluationView](),
 			),
 		),
 		impureEvaluationsReader: model_parser.NewParsedObjectReader(
@@ -423,12 +455,29 @@ func (h *cacheTestHarness) build(
 	overrides map[uint32]uint32,
 	root uint32,
 ) (uint32, map[uint32]int) {
+	value, evaluations, err := h.tryBuild(ctx, t, functions, overrides, root)
+	require.NoError(t, err)
+	return value, evaluations
+}
+
+// tryBuild performs a build in the same way as build(). If evaluation
+// of the root key fails, the error is returned, and no results are
+// uploaded.
+func (h *cacheTestHarness) tryBuild(
+	ctx context.Context,
+	t *testing.T,
+	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
+	overrides map[uint32]uint32,
+	root uint32,
+) (uint32, map[uint32]int, error) {
 	computer := &cacheTestComputer{
 		functions:        functions,
 		root:             root,
 		isLookup:         h.isLookup,
 		isImpure:         h.isImpure,
+		identity:         h.identity,
 		identifiesImpure: h.identifiesImpure,
+		fails:            h.fails,
 		evaluations:      map[uint32]int{},
 	}
 	queues := h.queues
@@ -474,6 +523,7 @@ func (h *cacheTestHarness) build(
 		h.lookupResultInitialReader,
 		h.keysReader,
 		h.impureEvaluationsReader,
+		h.evaluationReader,
 		h.cacheDeterministicEncoder,
 		h.cacheKeyedEncoder,
 		h.clock,
@@ -504,10 +554,12 @@ func (h *cacheTestHarness) build(
 	)
 	require.NoError(t, err)
 
-	require.NoError(t, program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+	if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 		queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
 		return recursiveComputer.WaitForEvaluation(ctx, probeKeyState)
-	}))
+	}); err != nil {
+		return 0, computer.evaluations, err
+	}
 
 	if h.inspect != nil {
 		h.inspect(recursiveComputer)
@@ -534,7 +586,7 @@ func (h *cacheTestHarness) build(
 			evaluations.Patcher,
 		),
 	)
-	return computer.rootValue, computer.evaluations
+	return computer.rootValue, computer.evaluations, nil
 }
 
 func TestRecursiveComputerCache(t *testing.T) {
@@ -1243,6 +1295,7 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		h.lookupResultInitialReader,
 		h.keysReader,
 		h.impureEvaluationsReader,
+		h.evaluationReader,
 		h.cacheDeterministicEncoder,
 		h.cacheKeyedEncoder,
 		h.clock,

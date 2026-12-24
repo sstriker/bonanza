@@ -112,6 +112,7 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	lookupResultInitialReader          model_parser.MessageObjectReader[TReference, model_evaluation_cache_pb.LookupResult_InitialView]
 	keysReader                         model_parser.MessageObjectReader[TReference, list_pb.ListView[model_evaluation_pb.KeysView]]
 	impureEvaluationsReader            model_parser.MessageObjectReader[TReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]]
+	evaluationReader                   model_parser.MessageObjectReader[TReference, model_evaluation_pb.EvaluationView]
 	lookupResultCreator                model_core.KeyedMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResultView]
 	clock                              clock.Clock
 	hoistedKeys                        *HoistedKeys
@@ -179,10 +180,16 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// to another claim. Lists of claims that were written before
 	// may name claims to which keys are no longer bound.
 	claimRebinds uint64
-	// Lists of claims of graphlets that were hit, by reference of
-	// the object holding the list, with their impure keys. They are
-	// not read again.
+	// Lists of claims of graphlets that were hit and accepted, by
+	// reference of the object holding the list, with their impure
+	// keys. They are not read or checked again.
 	acceptedImpureEvaluations map[object.LocalReference]*impureKeySet[TReference]
+	// The identities of claims that were read, by reference of the
+	// claim object.
+	claimIdentities map[object.LocalReference]claimIdentity[TReference]
+	// Set if storage keeps a claim of an impure key that has another
+	// identity than a listed claim that the evaluation used.
+	superseded bool
 
 	// Sets of impure keys that are the union of other sets, by
 	// hash, so that equal sets are represented by one
@@ -190,6 +197,12 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	impureKeySetsLock sync.Mutex
 	impureKeySets     map[uint64][]*impureKeySet[TReference]
 }
+
+// errSuperseded is the error of keys whose evaluation finds that
+// storage keeps a claim of an impure key that has another identity
+// than the listed claim to which the evaluation is bound. Values that
+// were derived from the listed claim may already be in use.
+var errSuperseded = status.Error(codes.Aborted, "Storage keeps a claim of an impure key that has another identity than the claim that this evaluation used")
 
 // impureClaim is the claim of an impure key to which an evaluation is
 // bound. Graphlets written by the evaluation list it for the impure
@@ -204,6 +217,9 @@ type impureClaim[TReference any] struct {
 	// claim is listed: only a list of a graphlet that was hit named
 	// it.
 	confirmed bool
+	// If set, the key failed before it was bound to a claim. The
+	// fields above are unset.
+	failed bool
 }
 
 // impureKeySet is a set of impure keys, sorted by key reference. Sets
@@ -351,6 +367,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	lookupResultInitialReader model_parser.MessageObjectReader[TReference, model_evaluation_cache_pb.LookupResult_InitialView],
 	keysReader model_parser.MessageObjectReader[TReference, list_pb.ListView[model_evaluation_pb.KeysView]],
 	impureEvaluationsReader model_parser.MessageObjectReader[TReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]],
+	evaluationReader model_parser.MessageObjectReader[TReference, model_evaluation_pb.EvaluationView],
 	cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder,
 	cacheKeyedEncoder model_encoding.KeyedBinaryEncoder,
 	clock clock.Clock,
@@ -375,6 +392,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		lookupResultInitialReader:          lookupResultInitialReader,
 		keysReader:                         keysReader,
 		impureEvaluationsReader:            impureEvaluationsReader,
+		evaluationReader:                   evaluationReader,
 		lookupResultCreator:                model_core.NewKeyedMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResultView](referenceFormat, cacheKeyedEncoder),
 		clock:                              clock,
 		hoistedKeys:                        hoistedKeys,
@@ -408,6 +426,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		keys:                      map[object.LocalReference]*KeyState[TReference, TMetadata]{},
 		impureClaims:              map[object.LocalReference]*impureClaim[TReference]{},
 		acceptedImpureEvaluations: map[object.LocalReference]*impureKeySet[TReference]{},
+		claimIdentities:           map[object.LocalReference]claimIdentity[TReference]{},
 		impureKeySetsSeed:         maphash.MakeSeed(),
 		impureKeySets:             map[uint64][]*impureKeySet[TReference]{},
 	}
@@ -572,6 +591,20 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 	rc.evaluatingKeys.remove(ks)
 	ks.progress = nil
 	if oldValueState := ks.valueState; !oldValueState.isEvaluated() {
+		if ks.isImpure && newValueState.isEvaluated() && newValueState.getError() != nil {
+			// An impure key that fails while it is not bound
+			// to a claim is marked as such, so that graphlets
+			// listing a claim for it are not used. If it was
+			// bound while it failed, it takes the claim.
+			if claim, ok := rc.impureClaims[ks.keyReference]; !ok {
+				rc.impureClaims[ks.keyReference] = &impureClaim[TReference]{
+					keyReference: ks.keyReference,
+					failed:       true,
+				}
+			} else if _, wasAdopting := valueState.(*adoptingValueState[TReference, TMetadata]); !claim.failed && !wasAdopting && !errors.Is(newValueState.getError(), errSuperseded) {
+				newValueState = &adoptingValueState[TReference, TMetadata]{}
+			}
+		}
 		ks.valueState = newValueState
 		if len(missingDependencies) == 0 && !newValueState.isEvaluated() {
 			// A cache lookup yielded a miss. Move the key
@@ -2227,6 +2260,9 @@ type initialValueState[TReference object.BasicReference, TMetadata model_core.Re
 }
 
 func (initialValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
+	if rc.isBoundToClaim(ks, false) {
+		return (&adoptingValueState[TReference, TMetadata]{}).evaluate(ctx, rc, ks)
+	}
 	if rc.hoistedKeys == nil || ks.isImpure {
 		// All dependencies are hoisted, meaning that graphlets
 		// only consist of a single evaluation. There is no
@@ -2370,6 +2406,9 @@ type lookingUpValueState[TReference object.BasicReference, TMetadata model_core.
 }
 
 func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
+	if rc.isBoundToClaim(ks, false) {
+		return (&adoptingValueState[TReference, TMetadata]{}).evaluate(ctx, rc, ks)
+	}
 	dependencies := vs.dependencies
 	for {
 		// Wait for all dependencies gathered up to this point
@@ -2435,7 +2474,34 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			if err != nil {
 				return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
 			}
-			impureKeys, ok, err := rc.bindListedClaims(ctx, model_core.Nested(hitGraphlet, hitGraphlet.Message.GetImpureEvaluations()))
+			// If the root of the graphlet is the identifying
+			// key of an impure key, its value must be the
+			// identity of the claim that is listed for it.
+			var identifiedKeys map[object.LocalReference]struct{}
+			if ks.identifiesImpure {
+				dependencyKeys, err := spill.GetList(ctx, rc.evaluationReader, evaluation, model_evaluation_pb.EvaluationView.GetDirectVariableDependencyKeys)
+				if err != nil {
+					return &earlyFailedValueState[TReference, TMetadata]{
+						err: err,
+					}, nil
+				}
+				keyReferences, ok, err := rc.getCachedKeyReferences(ctx, dependencyKeys)
+				if err != nil {
+					return &earlyFailedValueState[TReference, TMetadata]{
+						err: err,
+					}, nil
+				}
+				if !ok {
+					return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
+				}
+				identifiedKeys = keyReferences
+			}
+			impureKeys, ok, err := rc.bindListedClaims(
+				ctx,
+				model_core.Nested(hitGraphlet, hitGraphlet.Message.GetImpureEvaluations()),
+				identifiedKeys,
+				claimIdentity[TReference]{kind: IdentityIsIdentifyingValue, value: value},
+			)
 			if err != nil {
 				return &earlyFailedValueState[TReference, TMetadata]{
 					err: err,
@@ -2459,17 +2525,47 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			}
 			// The claim that storage keeps.
 			hitImpureValue := model_core.Nested(lookupResult, lookupResult.Message.GetHitImpureValue())
-			if _, ok := getClaimIdentity(hitImpureValue); !ok {
+			identity, ok := getClaimIdentity(hitImpureValue)
+			if !ok {
 				// Malformed claim.
 				return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
 			}
+			rc.lock.Lock()
+			rc.claimIdentities[lookupResultReference.Value.GetLocalReference()] = identity
+			rc.lock.Unlock()
 			value, err := model_core.FlattenOpaque(model_core.Nested(hitImpureValue, hitImpureValue.Message.GetEvaluation().GetValue()))
 			if err != nil {
 				return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
 			}
-			rc.lock.Lock()
-			rc.bindConfirmedClaimLocked(ks, tagKeyHash, lookupResultReference.Value)
-			rc.lock.Unlock()
+			boundClaimReference, err := rc.settleClaim(ctx, ks.keyReference, tagKeyHash.Value, lookupResultReference)
+			if err != nil {
+				return &earlyFailedValueState[TReference, TMetadata]{
+					err: err,
+				}, nil
+			}
+			if boundClaimReference.Value.GetLocalReference() != lookupResultReference.Value.GetLocalReference() {
+				// Storage named another claim to this
+				// evaluation while the tag was resolved
+				// (e.g., when two lists disagreed). That
+				// binding stays. Use its value.
+				boundHitImpureValue, _, ok, err := rc.readClaim(ctx, boundClaimReference)
+				if err != nil {
+					return &earlyFailedValueState[TReference, TMetadata]{
+						err: util.StatusWrap(err, "Failed to read claim to which the key is bound"),
+					}, nil
+				}
+				if !ok {
+					return &earlyFailedValueState[TReference, TMetadata]{
+						err: status.Error(codes.Internal, "Claim to which the key is bound is malformed"),
+					}, nil
+				}
+				value, err = model_core.FlattenOpaque(model_core.Nested(boundHitImpureValue, boundHitImpureValue.Message.GetEvaluation().GetValue()))
+				if err != nil {
+					return &earlyFailedValueState[TReference, TMetadata]{
+						err: util.StatusWrap(err, "Invalid value in claim to which the key is bound"),
+					}, nil
+				}
+			}
 			newValueState := rc.newVariableDependenciesComputedValueState(ks, dependencies, value)
 			newValueState.valueIsCached = true
 			return newValueState, nil
@@ -2555,6 +2651,11 @@ func (lookingUpValueState[TReference, TMetadata]) getHoistedDependencies() []*Ke
 }
 
 func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
+	if rc.isBoundToClaim(ks, true) {
+		// The key was bound to a claim while it waited to be
+		// computed. Use the claim instead of computing it.
+		return (&adoptingValueState[TReference, TMetadata]{}).evaluate(ctx, rc, ks)
+	}
 	key, err := ks.keyMessageFetcher.getAny(ctx, rc)
 	if err != nil {
 		return &earlyFailedValueState[TReference, TMetadata]{
@@ -2609,7 +2710,186 @@ func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 	if ks.isImpure {
 		return rc.claimComputedValue(ctx, ks, key, e, marshaledValue), nil
 	}
+	if ks.identifiesImpure {
+		if err := rc.checkIdentity(ctx, e, marshaledValue); err != nil {
+			return &evaluationFailedValueState[TReference, TMetadata]{
+				err:                        err,
+				directVariableDependencies: sortedKeyStates(e.directVariableDependencies),
+			}, nil
+		}
+	}
 	return e.getVariableDependenciesComputedValueState(ks, marshaledValue), nil
+}
+
+// checkIdentity checks that the value that was computed for the
+// identifying key of an impure key is equal to the identity that the
+// claim of the impure key holds. If not, the claim object is corrupt.
+//
+// TODO: Replace such claims, so that subsequent builds don't fail.
+func (rc *RecursiveComputer[TReference, TMetadata]) checkIdentity(ctx context.Context, e *recursivelyComputingEnvironment[TReference, TMetadata], value model_core.TopLevelMessage[[]byte, TReference]) error {
+	rc.lock.RLock()
+	var claims []impureClaim[TReference]
+	for ksDep := range e.directVariableDependencies {
+		if ksDep.isImpure && !ksDep.valueState.isOverridden() {
+			claims = append(claims, *rc.impureClaims[ksDep.keyReference])
+		}
+	}
+	rc.lock.RUnlock()
+	for _, claim := range claims {
+		if err := rc.readClaimIdentities(ctx, []model_core.Decodable[TReference]{claim.claimReference}); err != nil {
+			return err
+		}
+		rc.lock.RLock()
+		identity := rc.claimIdentities[claim.claimReference.Value.GetLocalReference()]
+		rc.lock.RUnlock()
+		if identity.kind == IdentityIsIdentifyingValue && !identity.equal(claimIdentity[TReference]{kind: IdentityIsIdentifyingValue, value: value}) {
+			return status.Errorf(codes.Internal, "Claim %s of impure key with reference %s holds another identity than the value of its identifying key", claim.claimReference.Value.GetLocalReference(), claim.keyReference)
+		}
+	}
+	return nil
+}
+
+// isBoundToClaim returns whether an impure key is bound to a claim
+// whose value it should obtain, instead of looking it up or computing
+// it. This is the case if storage named the claim to this evaluation,
+// or if the key is about to be computed and a list named it.
+func (rc *RecursiveComputer[TReference, TMetadata]) isBoundToClaim(ks *KeyState[TReference, TMetadata], isComputing bool) bool {
+	if !ks.isImpure {
+		return false
+	}
+	claim, ok := rc.getImpureClaim(ks)
+	return ok && !claim.failed && (claim.confirmed || isComputing)
+}
+
+// adoptingValueState is the value state of an impure key that is bound
+// to a claim before it is computed. The value of the key is the value
+// of the claim, which is used once the dependencies listed in the
+// claim have been evaluated. If the claim is listed, it is written to
+// storage first, together with the lookup results that lead to it, as
+// storage may no longer hold it.
+type adoptingValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	unevaluatedValueState[TReference, TMetadata]
+
+	// The direct variable dependencies listed in the claim, once
+	// they have been read.
+	directVariableDependencies []*KeyState[TReference, TMetadata]
+}
+
+func (vs *adoptingValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
+	fail := func(err error) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
+		return &evaluationFailedValueState[TReference, TMetadata]{
+			err:                        err,
+			directVariableDependencies: vs.directVariableDependencies,
+		}, nil
+	}
+	claim, ok := rc.getImpureClaim(ks)
+	if !ok || claim.failed {
+		panic("key is not bound to a claim")
+	}
+	hitImpureValue, _, ok, err := rc.readClaim(ctx, claim.claimReference)
+	if err != nil {
+		return fail(util.StatusWrap(err, "Failed to read claim to which the key is bound"))
+	}
+	if !ok {
+		return fail(status.Error(codes.Internal, "Claim to which the key is bound is malformed"))
+	}
+
+	dependencies := vs.directVariableDependencies
+	if dependencies == nil {
+		dependencyKeys, err := spill.GetList(ctx, rc.evaluationReader, model_core.Nested(hitImpureValue, hitImpureValue.Message.GetEvaluation()), model_evaluation_pb.EvaluationView.GetDirectVariableDependencyKeys)
+		if err != nil {
+			return fail(util.StatusWrap(err, "Failed to read dependencies of claim"))
+		}
+		dependencies, ok, err = rc.resolveCachedKeys(ctx, dependencyKeys)
+		if err != nil {
+			return fail(util.StatusWrap(err, "Failed to read dependencies of claim"))
+		}
+		if !ok {
+			return fail(status.Error(codes.Internal, "Claim to which the key is bound has malformed dependencies"))
+		}
+	}
+	var unevaluatedDependencies []*KeyState[TReference, TMetadata]
+	rc.lock.RLock()
+	for _, ksDep := range dependencies {
+		if vsDep := ksDep.valueState; !vsDep.isEvaluated() {
+			unevaluatedDependencies = append(unevaluatedDependencies, ksDep)
+		} else if err := vsDep.getError(); err != nil {
+			rc.lock.RUnlock()
+			return fail(NestedError[TReference, TMetadata]{
+				KeyState: ksDep,
+				Err:      err,
+			})
+		} else if !vsDep.isVariableDependency() {
+			rc.lock.RUnlock()
+			return fail(status.Error(codes.Internal, "Claim to which the key is bound has dependencies that are not variable"))
+		}
+	}
+	rc.lock.RUnlock()
+	if len(unevaluatedDependencies) > 0 {
+		return &adoptingValueState[TReference, TMetadata]{
+			directVariableDependencies: dependencies,
+		}, unevaluatedDependencies
+	}
+
+	if !claim.confirmed {
+		// Storage did not name the claim to this evaluation.
+		// Write it, so that subsequent lookups find it. The
+		// lookup results leading to it are written when the key
+		// is uploaded.
+		tagKeyHash, err := rc.computeClaimTagKeyHash(ks, dependencies)
+		if err != nil {
+			return fail(err)
+		}
+		keptClaimReference, err := rc.writeListedClaim(ctx, &claim, tagKeyHash)
+		if err != nil {
+			return fail(err)
+		}
+		boundClaimReference, err := rc.settleClaim(ctx, ks.keyReference, claim.tagKeyHash, keptClaimReference)
+		if err != nil {
+			return fail(err)
+		}
+		if boundClaimReference.Value.GetLocalReference() != claim.claimReference.Value.GetLocalReference() {
+			hitImpureValue, _, ok, err = rc.readClaim(ctx, boundClaimReference)
+			if err != nil {
+				return fail(util.StatusWrap(err, "Failed to read claim to which the key is bound"))
+			}
+			if !ok {
+				return fail(status.Error(codes.Internal, "Claim to which the key is bound is malformed"))
+			}
+		}
+	}
+
+	value, err := model_core.FlattenOpaque(model_core.Nested(hitImpureValue, hitImpureValue.Message.GetEvaluation().GetValue()))
+	if err != nil {
+		return fail(util.StatusWrap(err, "Invalid value in claim to which the key is bound"))
+	}
+	newValueState := rc.newVariableDependenciesComputedValueState(ks, dependencies, value)
+	newValueState.valueIsCached = claim.confirmed
+	return newValueState, nil
+}
+
+func (adoptingValueState[TReference, TMetadata]) isCacheLookup() bool {
+	return true
+}
+
+func (adoptingValueState[TReference, TMetadata]) disableCacheLookup() valueState[TReference, TMetadata] {
+	// The claim is to be used, even if the key is part of a cycle.
+	return nil
+}
+
+func (vs *adoptingValueState[TReference, TMetadata]) gotFailedDependency(err NestedError[TReference, TMetadata]) valueState[TReference, TMetadata] {
+	return &evaluationFailedValueState[TReference, TMetadata]{
+		err:                        err,
+		directVariableDependencies: vs.directVariableDependencies,
+	}
+}
+
+func (vs *adoptingValueState[TReference, TMetadata]) getGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
+	return vs, newEmptyEvaluationGraphlet[TReference](), nil
+}
+
+func (adoptingValueState[TReference, TMetadata]) getHoistedDependencies() []*KeyState[TReference, TMetadata] {
+	return nil
 }
 
 // computeClaimTagKeyHash computes the hash of the key of the tag
@@ -2627,12 +2907,18 @@ func (rc *RecursiveComputer[TReference, TMetadata]) computeClaimTagKeyHash(ks *K
 
 // claimComputedValue claims a value that was computed for an impure
 // key in storage. It waits for storage to answer which claim it keeps,
-// and returns a value state containing that claim's value. The value
-// thus only becomes visible once storage has answered, and the value
-// that is used is the one that storage keeps. If another claim is
-// kept, the computed value is a run that lost. As nothing has read it,
-// it is discarded. Only the claim is awaited. The lookup results
-// leading to it are written when the key is uploaded.
+// and returns a value state containing the value of the claim to which
+// the key is bound afterwards (see settleClaim()). The value thus only
+// becomes visible once storage has answered, and the value that is
+// used is the one that storage keeps. Only the claim is awaited. The
+// lookup results leading to it are written when the key is uploaded.
+//
+// If the key was bound to a listed claim while its value was computed,
+// that claim is written instead, as values derived from it may be in
+// use already.
+//
+// If storage keeps another claim than the computed value, the computed
+// value is a run that lost. As nothing has read it, it is discarded.
 func (rc *RecursiveComputer[TReference, TMetadata]) claimComputedValue(ctx context.Context, ks *KeyState[TReference, TMetadata], key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], e *recursivelyComputingEnvironment[TReference, TMetadata], value model_core.TopLevelMessage[[]byte, TReference]) valueState[TReference, TMetadata] {
 	directVariableDependencies := sortedKeyStates(e.directVariableDependencies)
 	fail := func(err error) valueState[TReference, TMetadata] {
@@ -2654,48 +2940,60 @@ func (rc *RecursiveComputer[TReference, TMetadata]) claimComputedValue(ctx conte
 	default:
 		panic("unknown identity kind")
 	}
+	listed, isBound := rc.getImpureClaim(ks)
+	writeListedClaim := isBound && !listed.confirmed && !listed.failed
 
 	claimTagKeyHash, err := rc.computeClaimTagKeyHash(ks, directVariableDependencies)
 	if err != nil {
 		return fail(err)
 	}
-	claim, err := rc.buildClaim(ctx, value, directVariableDependencies, ownIdentity)
-	if err != nil {
-		return fail(util.StatusWrap(err, "Failed to write claim"))
-	}
-	claimMetadataEntry, err := rc.lookupResultCreator.WriteObject(
-		ctx,
-		rc.objectManager,
-		model_core.BuildPatched(claim),
-		claimTagKeyHash.GetDecodingParameters(),
-	)
-	if err != nil {
-		return fail(util.StatusWrap(err, "Failed to write claim"))
-	}
-	ownClaimReference := rc.objectManager.ReferenceObject(claimMetadataEntry)
-	keptReference, err := rc.tagStore.ClaimTag(ctx, claimTagKeyHash.Value, ownClaimReference)
-	if err != nil {
-		return fail(util.StatusWrap(err, "Failed to claim value"))
+	var ownClaimReference, keptClaimReference model_core.Decodable[TReference]
+	if writeListedClaim {
+		keptClaimReference, err = rc.writeListedClaim(ctx, &listed, claimTagKeyHash)
+		if err != nil {
+			return fail(err)
+		}
+	} else {
+		claim, err := rc.buildClaim(ctx, value, directVariableDependencies, ownIdentity)
+		if err != nil {
+			return fail(util.StatusWrap(err, "Failed to write claim"))
+		}
+		claimMetadataEntry, err := rc.lookupResultCreator.WriteObject(
+			ctx,
+			rc.objectManager,
+			model_core.BuildPatched(claim),
+			claimTagKeyHash.GetDecodingParameters(),
+		)
+		if err != nil {
+			return fail(util.StatusWrap(err, "Failed to write claim"))
+		}
+		ownClaimReference = model_core.CopyDecodable(claimTagKeyHash, rc.objectManager.ReferenceObject(claimMetadataEntry))
+		keptReference, err := rc.tagStore.ClaimTag(ctx, claimTagKeyHash.Value, ownClaimReference.Value)
+		if err != nil {
+			return fail(util.StatusWrap(err, "Failed to claim value"))
+		}
+		keptClaimReference = model_core.CopyDecodable(claimTagKeyHash, keptReference)
 	}
 
-	keptClaimReference := model_core.CopyDecodable(claimTagKeyHash, keptReference)
-	if keptReference.GetLocalReference() == ownClaimReference.GetLocalReference() {
+	ownClaimIsKept := !writeListedClaim && keptClaimReference.Value.GetLocalReference() == ownClaimReference.Value.GetLocalReference()
+	var keptHitImpureValue model_core.Message[model_evaluation_cache_pb.LookupResult_HitImpureValueView, TReference]
+	if ownClaimIsKept {
 		rc.claimsOwn.Inc()
+		rc.lock.Lock()
+		rc.claimIdentities[ownClaimReference.Value.GetLocalReference()] = ownIdentity
+		rc.lock.Unlock()
 	} else {
-		// Storage keeps another claim. Use its value.
-		keptClaim, err := rc.lookupResultReader.ReadObject(ctx, keptClaimReference)
+		// Storage keeps another claim. The computed value is a
+		// run that lost.
+		var keptIdentity claimIdentity[TReference]
+		var ok bool
+		keptHitImpureValue, keptIdentity, ok, err = rc.readClaim(ctx, keptClaimReference)
 		if err != nil {
 			return fail(util.StatusWrap(err, "Failed to read claim that storage keeps"))
 		}
-		keptHitImpureValue := model_core.Nested(keptClaim, keptClaim.Message.GetHitImpureValue())
-		keptIdentity, ok := getClaimIdentity(keptHitImpureValue)
 		if !ok {
 			// TODO: Replace malformed claims.
 			return fail(status.Error(codes.Internal, "Storage keeps a malformed claim"))
-		}
-		value, err = model_core.FlattenOpaque(model_core.Nested(keptHitImpureValue, keptHitImpureValue.Message.GetEvaluation().GetValue()))
-		if err != nil {
-			return fail(util.StatusWrap(err, "Invalid value in claim that storage keeps"))
 		}
 		if keptIdentity.equal(ownIdentity) {
 			rc.claimsAdoptedSameIdentity.Inc()
@@ -2703,13 +3001,36 @@ func (rc *RecursiveComputer[TReference, TMetadata]) claimComputedValue(ctx conte
 			// TODO: Keep the provenance of the run that
 			// lost, as its result differs.
 			rc.claimsAdoptedOtherIdentity.Inc()
-			log.Printf("Key with reference %s: storage keeps claim %s, while this build computed claim %s with another identity", ks.keyReference, keptClaimReference.Value.GetLocalReference(), ownClaimReference.GetLocalReference())
+			log.Printf("Key with reference %s: claim %s is used, while this build computed a value with another identity", ks.keyReference, keptClaimReference.Value.GetLocalReference())
 		}
 	}
 
-	rc.lock.Lock()
-	rc.bindConfirmedClaimLocked(ks, claimTagKeyHash, keptClaimReference.Value)
-	rc.lock.Unlock()
+	boundClaimReference, err := rc.settleClaim(ctx, ks.keyReference, claimTagKeyHash.Value, keptClaimReference)
+	if err != nil {
+		return fail(err)
+	}
+	if boundClaimReference.Value.GetLocalReference() != keptClaimReference.Value.GetLocalReference() {
+		// Storage named another claim to this evaluation before.
+		// Use its value.
+		//
+		// TODO: Keep the provenance of the computed value if
+		// it has another identity than that claim.
+		var ok bool
+		keptHitImpureValue, _, ok, err = rc.readClaim(ctx, boundClaimReference)
+		if err != nil {
+			return fail(util.StatusWrap(err, "Failed to read claim to which the key is bound"))
+		}
+		if !ok {
+			return fail(status.Error(codes.Internal, "Claim to which the key is bound is malformed"))
+		}
+		ownClaimIsKept = false
+	}
+	if !ownClaimIsKept {
+		value, err = model_core.FlattenOpaque(model_core.Nested(keptHitImpureValue, keptHitImpureValue.Message.GetEvaluation().GetValue()))
+		if err != nil {
+			return fail(util.StatusWrap(err, "Invalid value in claim to which the key is bound"))
+		}
+	}
 
 	// The lookup results leading to the claim are written when the
 	// key is uploaded.
@@ -2719,18 +3040,153 @@ func (rc *RecursiveComputer[TReference, TMetadata]) claimComputedValue(ctx conte
 // bindConfirmedClaimLocked binds an impure key to the claim that storage
 // named to this evaluation. This function must be called with the
 // RecursiveComputer's lock held.
-func (rc *RecursiveComputer[TReference, TMetadata]) bindConfirmedClaimLocked(ks *KeyState[TReference, TMetadata], tagKeyHash model_tag.DecodableKeyHash, claimReference TReference) {
-	claim, ok := rc.impureClaims[ks.keyReference]
+func (rc *RecursiveComputer[TReference, TMetadata]) bindConfirmedClaimLocked(keyReference object.LocalReference, tagKeyHash [sha256.Size]byte, claimReference model_core.Decodable[TReference]) {
+	claim, ok := rc.impureClaims[keyReference]
 	if !ok {
-		claim = &impureClaim[TReference]{keyReference: ks.keyReference}
-		rc.impureClaims[ks.keyReference] = claim
+		claim = &impureClaim[TReference]{keyReference: keyReference}
+		rc.impureClaims[keyReference] = claim
 	}
-	if ok && (claim.tagKeyHash != tagKeyHash.Value || claim.claimReference.Value.GetLocalReference() != claimReference.GetLocalReference()) {
+	if ok && !claim.failed && (claim.tagKeyHash != tagKeyHash || claim.claimReference.Value.GetLocalReference() != claimReference.Value.GetLocalReference()) {
 		rc.claimRebinds++
 	}
-	claim.tagKeyHash = tagKeyHash.Value
-	claim.claimReference = model_core.CopyDecodable(tagKeyHash, claimReference)
+	claim.tagKeyHash = tagKeyHash
+	claim.claimReference = claimReference
 	claim.confirmed = true
+	claim.failed = false
+}
+
+// getImpureClaim returns a copy of the claim to which an impure key is
+// bound, if any.
+func (rc *RecursiveComputer[TReference, TMetadata]) getImpureClaim(ks *KeyState[TReference, TMetadata]) (impureClaim[TReference], bool) {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	claim, ok := rc.impureClaims[ks.keyReference]
+	if !ok {
+		return impureClaim[TReference]{}, false
+	}
+	return *claim, true
+}
+
+// getClaimTagKeyHash returns the hash of the key of the tag holding the
+// claims of an impure key, including the decoding parameters of
+// objects that it references.
+func (c *impureClaim[TReference]) getClaimTagKeyHash() model_tag.DecodableKeyHash {
+	return model_core.CopyDecodable(c.claimReference, c.tagKeyHash)
+}
+
+// readClaim reads a claim object. If it is malformed, false is
+// returned.
+func (rc *RecursiveComputer[TReference, TMetadata]) readClaim(ctx context.Context, claimReference model_core.Decodable[TReference]) (model_core.Message[model_evaluation_cache_pb.LookupResult_HitImpureValueView, TReference], claimIdentity[TReference], bool, error) {
+	lookupResult, err := rc.lookupResultReader.ReadObject(ctx, claimReference)
+	if err != nil {
+		return model_core.Message[model_evaluation_cache_pb.LookupResult_HitImpureValueView, TReference]{}, claimIdentity[TReference]{}, false, err
+	}
+	hitImpureValue := model_core.Nested(lookupResult, lookupResult.Message.GetHitImpureValue())
+	identity, ok := getClaimIdentity(hitImpureValue)
+	if ok {
+		rc.lock.Lock()
+		rc.claimIdentities[claimReference.Value.GetLocalReference()] = identity
+		rc.lock.Unlock()
+	}
+	return hitImpureValue, identity, ok, nil
+}
+
+// readClaimIdentities reads the identities of claim objects that have
+// not been read before. Claim objects that are malformed or absent get
+// an identity that is equal to no identity.
+func (rc *RecursiveComputer[TReference, TMetadata]) readClaimIdentities(ctx context.Context, claimReferences []model_core.Decodable[TReference]) error {
+	for _, claimReference := range claimReferences {
+		rc.lock.RLock()
+		_, ok := rc.claimIdentities[claimReference.Value.GetLocalReference()]
+		rc.lock.RUnlock()
+		if ok {
+			continue
+		}
+		if _, _, ok, err := rc.readClaim(ctx, claimReference); err != nil && status.Code(err) != codes.NotFound {
+			return err
+		} else if !ok {
+			rc.lock.Lock()
+			rc.claimIdentities[claimReference.Value.GetLocalReference()] = claimIdentity[TReference]{malformed: true}
+			rc.lock.Unlock()
+		}
+	}
+	return nil
+}
+
+// settleClaim binds an impure key to the claim that storage named to
+// this evaluation, s, and returns the claim to which the key is bound
+// afterwards:
+//
+//   - If the key is not bound, it is bound to s.
+//   - If the key is bound to a listed claim that has the identity of s,
+//     the binding moves to s, as values derived from the listed claim
+//     are the same. If the identity differs, the evaluation is
+//     superseded.
+//   - If storage named another claim to the evaluation before, that
+//     binding stays.
+func (rc *RecursiveComputer[TReference, TMetadata]) settleClaim(ctx context.Context, keyReference object.LocalReference, tagKeyHash [sha256.Size]byte, s model_core.Decodable[TReference]) (model_core.Decodable[TReference], error) {
+	for {
+		rc.lock.Lock()
+		claim, ok := rc.impureClaims[keyReference]
+		if !ok || claim.failed || (!claim.confirmed && claim.claimReference.Value.GetLocalReference() == s.Value.GetLocalReference()) {
+			rc.bindConfirmedClaimLocked(keyReference, tagKeyHash, s)
+			rc.lock.Unlock()
+			return s, nil
+		}
+		if claim.confirmed {
+			claimReference := claim.claimReference
+			rc.lock.Unlock()
+			return claimReference, nil
+		}
+		listedReference := claim.claimReference
+		listedIdentity, okListed := rc.claimIdentities[listedReference.Value.GetLocalReference()]
+		keptIdentity, okKept := rc.claimIdentities[s.Value.GetLocalReference()]
+		if okListed && okKept {
+			if listedIdentity.equal(keptIdentity) {
+				rc.bindConfirmedClaimLocked(keyReference, tagKeyHash, s)
+				rc.lock.Unlock()
+				return s, nil
+			}
+			rc.superseded = true
+			rc.lock.Unlock()
+			return model_core.Decodable[TReference]{}, errSuperseded
+		}
+		rc.lock.Unlock()
+		if err := rc.readClaimIdentities(ctx, []model_core.Decodable[TReference]{listedReference, s}); err != nil {
+			return model_core.Decodable[TReference]{}, err
+		}
+	}
+}
+
+// writeListedClaim writes a claim to which an impure key is bound, but
+// that storage did not name to this evaluation, so that subsequent
+// lookups find it. It is written under the tag computed from the
+// dependencies of the key's value, to which the claim must belong.
+// Otherwise a claim whose dependencies belong to another tag would be
+// stored under it. The claim that storage keeps afterwards is returned.
+func (rc *RecursiveComputer[TReference, TMetadata]) writeListedClaim(ctx context.Context, listed *impureClaim[TReference], tagKeyHash model_tag.DecodableKeyHash) (model_core.Decodable[TReference], error) {
+	if tagKeyHash.Value != listed.tagKeyHash {
+		return model_core.Decodable[TReference]{}, status.Error(codes.Internal, "Claim to which the key is bound belongs to another tag")
+	}
+	keptReference, err := rc.tagStore.ClaimTag(ctx, tagKeyHash.Value, listed.claimReference.Value)
+	if err != nil {
+		return model_core.Decodable[TReference]{}, util.StatusWrap(err, "Failed to claim value")
+	}
+	return model_core.CopyDecodable(tagKeyHash, keptReference), nil
+}
+
+// resolveClaim returns the claim that storage keeps for an impure key.
+// If storage keeps no claim whose objects are present, the provided
+// claim is written, and the claim that storage keeps afterwards is
+// returned.
+func (rc *RecursiveComputer[TReference, TMetadata]) resolveClaim(ctx context.Context, tagKeyHash model_tag.DecodableKeyHash, claimReference model_core.Decodable[TReference]) (model_core.Decodable[TReference], error) {
+	keptReference, err := model_tag.ResolveDecodableTag(ctx, rc.tagStore, tagKeyHash)
+	if status.Code(err) == codes.NotFound {
+		var reference TReference
+		reference, err = rc.tagStore.ClaimTag(ctx, tagKeyHash.Value, claimReference.Value)
+		keptReference = model_core.CopyDecodable(tagKeyHash, reference)
+	}
+	return keptReference, err
 }
 
 // getImpureKeysLocked returns the impure keys of a graphlet: the impure
@@ -2771,17 +3227,25 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getImpureKeysLocked(ks *KeyS
 }
 
 // bindListedClaims reads the list of claims of a graphlet that was hit,
-// and binds impure keys that are not bound yet to the claims that it
-// lists. It returns the impure keys of the graphlet. If the list is
-// malformed, false is returned.
-func (rc *RecursiveComputer[TReference, TMetadata]) bindListedClaims(ctx context.Context, impureEvaluations model_core.Message[list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView], TReference]) (*impureKeySet[TReference], bool, error) {
+// and checks them against the claims to which the evaluation is bound.
+// If all of them have the same identities, impure keys that are not
+// bound yet are bound to the claims that the list names, and the impure
+// keys of the graphlet are returned. Otherwise, or if the list is
+// malformed, false is returned, meaning that the graphlet can't be
+// used.
+//
+// The claims listed for identifiedKeys, the impure keys of which the
+// root of the graphlet is the identifying key, must have the identity
+// rootIdentity. Otherwise the graphlet can't be used either.
+func (rc *RecursiveComputer[TReference, TMetadata]) bindListedClaims(ctx context.Context, impureEvaluations model_core.Message[list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView], TReference], identifiedKeys map[object.LocalReference]struct{}, rootIdentity claimIdentity[TReference]) (*impureKeySet[TReference], bool, error) {
 	if !impureEvaluations.Message.IsSet() {
 		return nil, true, nil
 	}
 
 	// Lists of more than one claim are stored in an object, which
 	// graphlets having the same impure keys share. If the list was
-	// read before, its keys are bound already.
+	// accepted before, its keys are bound to claims with the
+	// identities it lists.
 	elements := model_core.Nested(impureEvaluations, impureEvaluations.Message.GetElements())
 	var listReference model_core.Decodable[TReference]
 	isObject := false
@@ -2798,6 +3262,10 @@ func (rc *RecursiveComputer[TReference, TMetadata]) bindListedClaims(ctx context
 			impureKeys, ok := rc.acceptedImpureEvaluations[listReference.Value.GetLocalReference()]
 			rc.lock.RUnlock()
 			if ok {
+				ok, err := rc.checkIdentifiedKeys(ctx, impureKeys, identifiedKeys, rootIdentity)
+				if err != nil || !ok {
+					return nil, false, err
+				}
 				return impureKeys, true, nil
 			}
 		}
@@ -2837,47 +3305,147 @@ func (rc *RecursiveComputer[TReference, TMetadata]) bindListedClaims(ctx context
 		return nil, true, nil
 	}
 
-	claims := make([]*impureClaim[TReference], 0, len(listedClaims))
-	listsBoundClaims := true
-	rc.lock.Lock()
-	for _, listedClaim := range listedClaims {
-		if ks, ok := rc.keys[listedClaim.keyReference]; ok && ks.valueState.isOverridden() {
-			// The value of an overridden key is part of the
-			// tag keys of graphlets.
-			listsBoundClaims = false
+	for {
+		// Compare the listed claims against the ones to which
+		// the evaluation is bound.
+		var unknownIdentities []model_core.Decodable[TReference]
+		var conflictingListedClaims []impureClaim[TReference]
+		conflict := false
+		rc.lock.Lock()
+		for i := range listedClaims {
+			listedClaim := &listedClaims[i]
+			if ks, ok := rc.keys[listedClaim.keyReference]; ok && ks.valueState.isOverridden() {
+				// The graphlet was derived from a claim,
+				// while this evaluation has another value.
+				conflict = true
+				continue
+			}
+			if _, ok := identifiedKeys[listedClaim.keyReference]; ok {
+				if listedIdentity, ok := rc.claimIdentities[listedClaim.claimReference.Value.GetLocalReference()]; !ok {
+					unknownIdentities = append(unknownIdentities, listedClaim.claimReference)
+				} else if !listedIdentity.equal(rootIdentity) {
+					// The graphlet's root was not
+					// derived from the claim.
+					conflict = true
+					continue
+				}
+			}
+			claim, ok := rc.impureClaims[listedClaim.keyReference]
+			if !ok || claim.claimReference.Value.GetLocalReference() == listedClaim.claimReference.Value.GetLocalReference() {
+				continue
+			}
+			if claim.failed {
+				// The key has no value in this evaluation.
+				conflict = true
+				continue
+			}
+			listedIdentity, okListed := rc.claimIdentities[listedClaim.claimReference.Value.GetLocalReference()]
+			boundIdentity, okBound := rc.claimIdentities[claim.claimReference.Value.GetLocalReference()]
+			if !okListed {
+				unknownIdentities = append(unknownIdentities, listedClaim.claimReference)
+			}
+			if !okBound {
+				unknownIdentities = append(unknownIdentities, claim.claimReference)
+			}
+			if okListed && okBound && !listedIdentity.equal(boundIdentity) {
+				conflict = true
+				if !claim.confirmed {
+					conflictingListedClaims = append(conflictingListedClaims, *claim)
+				}
+			}
+		}
+		if len(unknownIdentities) == 0 && !conflict {
+			// The graphlet can be used. Bind the impure keys
+			// that are not bound yet to the claims it lists.
+			claims := make([]*impureClaim[TReference], 0, len(listedClaims))
+			listsBoundClaims := true
+			for _, listedClaim := range listedClaims {
+				claim, ok := rc.impureClaims[listedClaim.keyReference]
+				if !ok {
+					claim = &listedClaim
+					rc.impureClaims[listedClaim.keyReference] = claim
+				} else if claim.tagKeyHash != listedClaim.tagKeyHash || claim.claimReference.Value.GetLocalReference() != listedClaim.claimReference.Value.GetLocalReference() {
+					listsBoundClaims = false
+				}
+				claims = append(claims, claim)
+			}
+			claimRebinds := rc.claimRebinds
+			rc.lock.Unlock()
+
+			impureKeys := rc.internImpureKeySet(claims)
+			if isObject {
+				// Graphlets that are written with the
+				// same impure keys can refer to the list
+				// if it names the claims to which the
+				// keys are bound.
+				if listsBoundClaims && impureKeys.list.Load() == nil {
+					impureKeys.list.Store(&impureEvaluationsObject[TReference]{
+						reference:    listReference,
+						claimRebinds: claimRebinds,
+					})
+				}
+				rc.lock.Lock()
+				rc.acceptedImpureEvaluations[listReference.Value.GetLocalReference()] = impureKeys
+				rc.lock.Unlock()
+			}
+			return impureKeys, true, nil
+		}
+		rc.lock.Unlock()
+		if len(unknownIdentities) == 0 {
+			// The graphlet was derived from claims that
+			// have other identities than the ones to which
+			// the evaluation is bound. If a conflicting key
+			// is only bound by a list, storage decides which
+			// one is used: the key is bound to the claim that
+			// storage keeps if it has the identity of the
+			// listed claim, and the evaluation is superseded
+			// otherwise.
+			for _, claim := range conflictingListedClaims {
+				keptReference, err := rc.resolveClaim(ctx, claim.getClaimTagKeyHash(), claim.claimReference)
+				if err != nil {
+					return nil, false, err
+				}
+				if _, err := rc.settleClaim(ctx, claim.keyReference, claim.tagKeyHash, keptReference); err != nil {
+					return nil, false, err
+				}
+			}
+			return nil, false, nil
+		}
+		if err := rc.readClaimIdentities(ctx, unknownIdentities); err != nil {
+			return nil, false, err
+		}
+	}
+}
+
+// checkIdentifiedKeys checks that the impure keys of a graphlet that
+// was hit whose identifying key is the root of the graphlet are bound
+// to claims with the identity of the root's value.
+func (rc *RecursiveComputer[TReference, TMetadata]) checkIdentifiedKeys(ctx context.Context, impureKeys *impureKeySet[TReference], identifiedKeys map[object.LocalReference]struct{}, rootIdentity claimIdentity[TReference]) (bool, error) {
+	for keyReference := range identifiedKeys {
+		rc.lock.RLock()
+		var claimReference model_core.Decodable[TReference]
+		found := false
+		if i, ok := slices.BinarySearchFunc(impureKeys.claims, keyReference, func(claim *impureClaim[TReference], keyReference object.LocalReference) int {
+			return bytes.Compare(claim.keyReference.GetRawReference(), keyReference.GetRawReference())
+		}); ok {
+			claimReference = impureKeys.claims[i].claimReference
+			found = true
+		}
+		rc.lock.RUnlock()
+		if !found {
 			continue
 		}
-		claim, ok := rc.impureClaims[listedClaim.keyReference]
-		if !ok {
-			claim = &listedClaim
-			rc.impureClaims[listedClaim.keyReference] = claim
-		} else if claim.tagKeyHash != listedClaim.tagKeyHash || claim.claimReference.Value.GetLocalReference() != listedClaim.claimReference.Value.GetLocalReference() {
-			listsBoundClaims = false
+		if err := rc.readClaimIdentities(ctx, []model_core.Decodable[TReference]{claimReference}); err != nil {
+			return false, err
 		}
-		claims = append(claims, claim)
-	}
-	claimRebinds := rc.claimRebinds
-	rc.lock.Unlock()
-	if len(claims) == 0 {
-		return nil, true, nil
-	}
-
-	impureKeys := rc.internImpureKeySet(claims)
-	if isObject {
-		// Graphlets that are written with the same impure keys
-		// can refer to the list if it names the claims to which
-		// the keys are bound.
-		if listsBoundClaims && impureKeys.list.Load() == nil {
-			impureKeys.list.Store(&impureEvaluationsObject[TReference]{
-				reference:    listReference,
-				claimRebinds: claimRebinds,
-			})
+		rc.lock.RLock()
+		identity := rc.claimIdentities[claimReference.Value.GetLocalReference()]
+		rc.lock.RUnlock()
+		if !identity.equal(rootIdentity) {
+			return false, nil
 		}
-		rc.lock.Lock()
-		rc.acceptedImpureEvaluations[listReference.Value.GetLocalReference()] = impureKeys
-		rc.lock.Unlock()
 	}
-	return impureKeys, true, nil
+	return true, nil
 }
 
 // impureEvaluationsNode is a node of a B-tree of type
@@ -3060,7 +3628,10 @@ func (rc *RecursiveComputer[TReference, TMetadata]) buildClaim(ctx context.Conte
 // claimIdentity is the identity of a claim of an impure key. Claims of
 // the same key are interchangeable if their identities are equal.
 type claimIdentity[TReference object.BasicReference] struct {
-	kind IdentityKind
+	// Set for claim objects that are malformed or absent. Such an
+	// identity is equal to no identity.
+	malformed bool
+	kind      IdentityKind
 	// For IdentityIsValue and IdentityIsUnknown, the value of the
 	// key. For IdentityIsIdentifyingValue, the value of the
 	// identifying key.
@@ -3098,7 +3669,7 @@ func getClaimIdentity[TReference object.BasicReference](hitImpureValue model_cor
 // only equal to another unknown identity of the same value, as readers
 // can't tell equal values apart.
 func (a claimIdentity[TReference]) equal(b claimIdentity[TReference]) bool {
-	if a.kind != b.kind || !bytes.Equal(a.value.Message, b.value.Message) {
+	if a.malformed || b.malformed || a.kind != b.kind || !bytes.Equal(a.value.Message, b.value.Message) {
 		return false
 	}
 	degree := a.value.OutgoingReferences.GetDegree()
@@ -3935,6 +4506,9 @@ type (
 	// KeysReaderForTesting is used to generate mocks that
 	// are used by RecursiveComputer's unit tests.
 	KeysReaderForTesting = model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_pb.KeysView]]
+	// SpilledEvaluationReaderForTesting is used to generate mocks
+	// that are used by RecursiveComputer's unit tests.
+	SpilledEvaluationReaderForTesting = model_parser.MessageObjectReader[object.LocalReference, model_evaluation_pb.EvaluationView]
 	// ImpureEvaluationsReaderForTesting is used to generate mocks
 	// that are used by RecursiveComputer's unit tests.
 	ImpureEvaluationsReaderForTesting = model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]]
