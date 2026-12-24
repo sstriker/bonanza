@@ -4,7 +4,7 @@ This directory sets up the Phase 0 cluster from `bonanza-hosting-plan.md`
 on AWS. Phase 0 works with today's Bonanza code:
 
 - One **core host** runs the storage frontend, two storage shards (`a0`,
-  `b0`), the scheduler, the builder, the fetcher, the browser, Prometheus
+  `b0`), the scheduler, three builders, the fetcher, the browser, Prometheus
   and bb_autoscaler. The shards keep their data on an **EBS data volume**,
   so the cache survives when the host stops. The host **stops itself when
   idle** and starts again when CI or a developer runs `bonanza-up`.

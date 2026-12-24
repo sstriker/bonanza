@@ -1,11 +1,16 @@
 // Builder: analysis and orchestration. Registers with the scheduler as
 // a special kind of worker, identified by the builder platform key.
+//
+// A builder runs one build at a time. The core host runs several
+// (bonanza-builder@<index>.service, see host/setup-core.sh), which take
+// builds from the scheduler's queue.
 local common = import 'common.libsonnet';
 
 local ncpu = common.int('NCPU');
+local index = std.extVar('BUILDER_INDEX');
 
 {
-  global: common.diagnostics(9980),
+  global: common.diagnostics(9970 + std.parseInt(index)),
 
   storageGrpcClient: { address: common.frontendAddress },
 
@@ -22,7 +27,7 @@ local ncpu = common.int('NCPU');
   // Scratch space: instance-store NVMe when present (wiped at every
   // stop), else a directory on the root volume.
   filePool: { blockDevice: { file: {
-    path: std.extVar('SCRATCH_DIR') + '/builder_filepool',
+    path: std.extVar('SCRATCH_DIR') + '/builder_filepool_' + index,
     sizeBytes: common.int('BUILDER_FILEPOOL_BYTES'),
   } } },
 
@@ -43,7 +48,7 @@ local ncpu = common.int('NCPU');
     validationJmespathExpression: { expression: '`true`' },
     metadataExtractionJmespathExpression: { expression: '`{}`' },
   },
-  workerId: { host: std.extVar('HOSTNAME') },
+  workerId: { host: std.extVar('HOSTNAME'), builder: index },
   localEvaluationConcurrency: ncpu,
   remoteEvaluationConcurrency: 100,
   uploadConcurrency: ncpu,

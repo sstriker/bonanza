@@ -46,7 +46,7 @@ echo "== core host"
 (
   export HOSTNAME=core NCPU=8 AWS_REGION=eu-west-1 WORKER_ASG_NAME=bonanza-workers
   export WORKERS_PER_INSTANCE=16 WORKER_PLATFORM_PUBLIC_KEY=$worker_pub
-  export SHARDS_PER_REPLICA=1 SHARD_BLOB_BYTES=58000000000
+  export SHARDS_PER_REPLICA=1 SHARD_BLOB_BYTES=58000000000 BUILDER_INDEX=2
   export SCRATCH_DIR=/mnt/nvme/bonanza BUILDER_FILEPOOL_BYTES=50000000000 FETCHER_FILEPOOL_BYTES=50000000000
   for shard in a0 b0 a3 b3; do
     SHARD_NAME=$shard "$work/configcheck" "$conf/bonanza_storage_shard.jsonnet"

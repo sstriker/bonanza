@@ -1,10 +1,11 @@
 # Installed by host/setup-core.sh from the release. Started by bonanza.target.
 [Unit]
-Description=Bonanza builder
+Description=Bonanza builder %i
 PartOf=bonanza.target
 After=bonanza-scheduler.service bonanza-frontend.service
 
 [Service]
+Environment=BUILDER_INDEX=%i
 User=bonanza
 Group=bonanza
 EnvironmentFile=/etc/bonanza/bonanza.env
