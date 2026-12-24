@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +28,16 @@ import (
 
 	"go.uber.org/mock/gomock"
 )
+
+// testClock is a clock whose current time is set by tests.
+type testClock struct {
+	clock.Clock
+	now atomic.Int64
+}
+
+func (c *testClock) Now() time.Time {
+	return time.Unix(c.now.Load(), 0)
+}
 
 var testNamespace = object.Namespace{
 	InstanceName:    util.Must(object.NewInstanceName("hello")),
@@ -616,6 +627,31 @@ func TestObjectPool(t *testing.T) {
 			}.Build(),
 		}.Build())
 		require.NoError(t, <-errChan)
+		h.close()
+	})
+
+	t.Run("TagSignedWhenSent", func(t *testing.T) {
+		// Values of tags should be signed when they are sent,
+		// as opposed to when they are requested, so that time
+		// spent waiting for permission to initiate another DAG
+		// does not make them appear older than they are.
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 1, nil)
+		privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		clock := &testClock{}
+		clock.now.Store(1000)
+		tagUpdater := buffered.NewTagBoundUpdater(h.pool, privateKey, clock)
+
+		h.capture(leaf2)
+		h.expectInitiateDAG(leaf2.LocalReference)
+		require.NoError(t, tagUpdater.UpdateTag(context.Background(), [32]byte{}, buffered.Reference{
+			LocalReference: leaf1.LocalReference,
+		}))
+		h.expectNoRequest()
+
+		clock.now.Store(2000)
+		h.finalizeObject(0, 0, nil)
+		rootTag := h.expectRequest().GetInitiateDag().GetRootTag()
+		require.Equal(t, int64(2000), rootTag.GetTimestamp().GetSeconds())
 		h.close()
 	})
 
