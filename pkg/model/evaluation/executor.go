@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
+	"sync"
 	"time"
 
 	"bonanza.build/pkg/crypto"
@@ -38,9 +39,23 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/program"
 	eviction_pb "github.com/buildbarn/bb-storage/pkg/proto/configuration/eviction"
 	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+)
+
+var (
+	executorPrometheusMetrics sync.Once
+
+	evaluationRestartsTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "evaluation",
+			Name:      "executor_restarts_total",
+			Help:      "Number of builds that were performed once more, as they were superseded",
+		},
+	)
 )
 
 // ComputerFactory is called into by the executor to obtain an instance
@@ -93,6 +108,10 @@ func NewExecutor(
 	registry *reflection.Registry,
 	captureMetadataStackTraces bool,
 ) remoteworker.Executor[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]] {
+	executorPrometheusMetrics.Do(func() {
+		prometheus.MustRegister(evaluationRestartsTotal)
+	})
+
 	return &executor{
 		objectDownloader:                       objectDownloader,
 		computerFactory:                        computerFactory,
@@ -405,10 +424,11 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			return result
 		}
 
-		// Create a RecursiveComputer. Register the keys for which
-		// overrides are present and the ones that are requested,
-		// so that the values of the latter will be computed.
-		newEvaluationAttempt := func() (evaluationAttempt[buffered.Reference, buffered.ReferenceMetadata], error) {
+		// Create a RecursiveComputer for every attempt to perform
+		// the build. Register the keys for which overrides are
+		// present and the ones that are requested, so that the
+		// values of the latter will be computed.
+		newEvaluationAttempt := func(verifyListedClaims bool) (evaluationAttempt[buffered.Reference, buffered.ReferenceMetadata], error) {
 			queues := e.evaluationQueuesFactory.NewQueues()
 			recursiveComputer := NewRecursiveComputer(
 				NewLeakCheckingComputer(
@@ -484,6 +504,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				e.cacheLookupResultIndirectionMaximumAge,
 				e.minimumCachedGraphletHeight,
 				hoistedKeys,
+				verifyListedClaims,
 			)
 			for _, override := range overrideValues {
 				if err := recursiveComputer.OverrideKeyState(override.keyReference, override.value); err != nil {
@@ -505,63 +526,73 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			}, nil
 		}
 
-		attempt, err := newEvaluationAttempt()
+		// Perform the build, reporting progress periodically. If
+		// the build is superseded, perform it once more.
+		attempt, errComputeAndUpload, err := evaluateRestartingIfSuperseded(
+			ctx,
+			newEvaluationAttempt,
+			func(ctx context.Context, attempt evaluationAttempt[buffered.Reference, buffered.ReferenceMetadata]) error {
+				return evaluateAndUpload(
+					ctx,
+					attempt,
+					e.uploadConcurrency,
+					func(ctx context.Context) error {
+						for {
+							t, tChan := e.clock.NewTimer(2 * time.Second)
+							select {
+							case <-ctx.Done():
+								t.Stop()
+								return nil
+							case <-tChan:
+							}
+
+							progress, err := attempt.recursiveComputer.GetProgress(ctx)
+							if err != nil {
+								return err
+							}
+
+							// Store the progress
+							// in an object. As
+							// objects cannot be
+							// empty, don't provide
+							// a reference if the
+							// progress message is
+							// empty (e.g., if all
+							// counters are zero).
+							var progressReference *model_core.Decodable[object.LocalReference]
+							if builtProgress := model_core.BuildPatched(progress); builtProgress.Message.SizeBytes() > 0 {
+								capturedProgress, err := progressCreator.WriteObject(ctx, objectManager, builtProgress)
+								if err != nil {
+									if ctx.Err() != nil {
+										return nil
+									}
+									return err
+								}
+								exportedProgressReference, err := objectExporter.ExportReference(ctx, objectManager.ReferenceObject(capturedProgress.Value))
+								if err != nil {
+									if ctx.Err() != nil {
+										return nil
+									}
+									return err
+								}
+								decodableProgressReference := model_core.CopyDecodable(capturedProgress, exportedProgressReference)
+								progressReference = &decodableProgressReference
+							}
+
+							select {
+							case <-ctx.Done():
+							case executionEvents <- progressReference:
+							}
+						}
+					},
+				)
+			},
+			objectPool.FlushTags,
+		)
 		if err != nil {
 			setFailure(status.Convert(err))
 			return result
 		}
-
-		// Perform the build, reporting progress periodically.
-		errComputeAndUpload := evaluateAndUpload(
-			ctx,
-			attempt,
-			e.uploadConcurrency,
-			func(ctx context.Context) error {
-				for {
-					t, tChan := e.clock.NewTimer(2 * time.Second)
-					select {
-					case <-ctx.Done():
-						t.Stop()
-						return nil
-					case <-tChan:
-					}
-
-					progress, err := attempt.recursiveComputer.GetProgress(ctx)
-					if err != nil {
-						return err
-					}
-
-					// Store the progress in an object. As
-					// objects cannot be empty, don't provide
-					// a reference if the progress message is
-					// empty (e.g., if all counters are zero).
-					var progressReference *model_core.Decodable[object.LocalReference]
-					if builtProgress := model_core.BuildPatched(progress); builtProgress.Message.SizeBytes() > 0 {
-						capturedProgress, err := progressCreator.WriteObject(ctx, objectManager, builtProgress)
-						if err != nil {
-							if ctx.Err() != nil {
-								return nil
-							}
-							return err
-						}
-						exportedProgressReference, err := objectExporter.ExportReference(ctx, objectManager.ReferenceObject(capturedProgress.Value))
-						if err != nil {
-							if ctx.Err() != nil {
-								return nil
-							}
-							return err
-						}
-						decodableProgressReference := model_core.CopyDecodable(capturedProgress, exportedProgressReference)
-						progressReference = &decodableProgressReference
-					}
-
-					select {
-					case <-ctx.Done():
-					case executionEvents <- progressReference:
-					}
-				}
-			},
-		)
 
 		recursiveComputer := attempt.recursiveComputer
 		outcomes, err := recursiveComputer.GetEvaluations(ctx, attempt.requestedKeyStates)
@@ -669,7 +700,8 @@ func evaluateAndUpload[TReference object.BasicReference, TMetadata model_core.Re
 	uploadConcurrency uint32,
 	reportProgress func(ctx context.Context) error,
 ) error {
-	return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+	superseded := false
+	if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 		dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 			return reportProgress(ctx)
 		})
@@ -688,14 +720,16 @@ func evaluateAndUpload[TReference object.BasicReference, TMetadata model_core.Re
 			})
 		}
 
-		return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+		if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 			// Launch goroutines for performing evaluation.
 			attempt.queues.ProcessAllEvaluatableKeys(dependenciesGroup, attempt.recursiveComputer)
 
 			// Launch goroutines for waiting for build completion.
 			for i, requestedKeyState := range attempt.requestedKeyStates {
 				siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-					if err := attempt.recursiveComputer.WaitForEvaluation(ctx, requestedKeyState); err != nil {
+					if err := attempt.recursiveComputer.WaitForEvaluation(ctx, requestedKeyState); errors.Is(err, errSuperseded) {
+						return err
+					} else if err != nil {
 						return NestedError[TReference, TMetadata]{
 							KeyState: attempt.requestedKeyStates[i],
 							Err:      err,
@@ -721,6 +755,59 @@ func evaluateAndUpload[TReference object.BasicReference, TMetadata model_core.Re
 				return nil
 			})
 			return nil
-		})
-	})
+		}); !errors.Is(err, errSuperseded) {
+			return err
+		}
+		// Don't let this function fail, as that would interrupt
+		// the uploading of keys that have been evaluated.
+		superseded = true
+		return nil
+	}); err != nil {
+		return err
+	}
+	if superseded {
+		return errSuperseded
+	}
+	return nil
+}
+
+// evaluateRestartingIfSuperseded performs a build in a new attempt, by
+// calling run. If the build is superseded, because storage keeps a
+// claim of an impure key with another identity than a listed claim
+// that the build used, it is performed once more in another attempt,
+// after the tags it wrote have been flushed. Everything that does not
+// depend on the claim that superseded it is then a cache hit.
+//
+// The second attempt binds impure keys to the claims that storage
+// keeps, instead of the ones named by lists of graphlets that are hit.
+// As only listed claims can supersede a build, it can't be superseded.
+//
+// The attempt that was performed last is returned, so that the
+// outcomes of the build can be obtained, together with the error with
+// which it failed, if any. If no attempt can provide outcomes, because
+// creating one failed or because the tags of a superseded attempt
+// could not be flushed, only err is set.
+func evaluateRestartingIfSuperseded[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	newAttempt func(verifyListedClaims bool) (evaluationAttempt[TReference, TMetadata], error),
+	run func(ctx context.Context, attempt evaluationAttempt[TReference, TMetadata]) error,
+	flushTags func(ctx context.Context) error,
+) (attempt evaluationAttempt[TReference, TMetadata], errAttempt, err error) {
+	attempt, err = newAttempt(false)
+	if err != nil {
+		return attempt, nil, err
+	}
+	if errAttempt = run(ctx, attempt); !errors.Is(errAttempt, errSuperseded) {
+		return attempt, errAttempt, nil
+	}
+	if err := flushTags(ctx); err != nil {
+		return evaluationAttempt[TReference, TMetadata]{}, nil, util.StatusWrap(err, "Failed to write cached evaluation results")
+	}
+	evaluationRestartsTotal.Inc()
+
+	attempt, err = newAttempt(true)
+	if err != nil {
+		return attempt, nil, err
+	}
+	return attempt, run(ctx, attempt), nil
 }

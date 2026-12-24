@@ -44,6 +44,14 @@ import (
 var (
 	recursiveComputerPrometheusMetrics sync.Once
 
+	recursiveComputerSupersededTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "evaluation",
+			Name:      "recursive_computer_superseded_total",
+			Help:      "Number of evaluations that were superseded, as storage keeps a claim of an impure key with another identity than one that was used",
+		},
+	)
 	recursiveComputerClaimsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: "bonanza",
@@ -148,6 +156,12 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// builds to look up more keys individually.
 	minimumCachedGraphletHeight uint32
 
+	// If set, impure keys are only bound to claims that storage
+	// names, instead of the ones named by lists of graphlets that
+	// are hit. This is done by the second attempt of a build whose
+	// first attempt was superseded.
+	verifyListedClaims bool
+
 	// Seed of the hashes by which equal sets of impure keys are
 	// found (see impureKeySets).
 	impureKeySetsSeed maphash.Seed
@@ -187,6 +201,16 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// The identities of claims that were read, by reference of the
 	// claim object.
 	claimIdentities map[object.LocalReference]claimIdentity[TReference]
+	// Set if storage keeps a claim of an impure key that has another
+	// identity than a listed claim that the evaluation used. No new
+	// keys are evaluated, and graphlets of which these impure keys
+	// are impure keys are not written.
+	superseded      bool
+	supersedingKeys map[object.LocalReference]struct{}
+	// Closed once the evaluation is superseded, and no keys are being
+	// evaluated anymore.
+	drained       chan struct{}
+	drainedClosed bool
 
 	// Sets of impure keys that are the union of other sets, by
 	// hash, so that equal sets are represented by one
@@ -371,9 +395,11 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	cacheLookupResultIndirectionMaximumAge time.Duration,
 	minimumCachedGraphletHeight uint32,
 	hoistedKeys *HoistedKeys,
+	verifyListedClaims bool,
 ) *RecursiveComputer[TReference, TMetadata] {
 	recursiveComputerPrometheusMetrics.Do(func() {
 		prometheus.MustRegister(recursiveComputerClaimsTotal)
+		prometheus.MustRegister(recursiveComputerSupersededTotal)
 	})
 
 	rc := &RecursiveComputer[TReference, TMetadata]{
@@ -400,6 +426,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
 		minimumCachedGraphletHeight:            minimumCachedGraphletHeight,
+		verifyListedClaims:                     verifyListedClaims,
 
 		btreeOptions: btree.Options[TMetadata]{
 			Capturer:           objectManager,
@@ -424,6 +451,8 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		impureClaims:              map[object.LocalReference]*impureClaim[TReference]{},
 		acceptedImpureEvaluations: map[object.LocalReference]*impureKeySet[TReference]{},
 		claimIdentities:           map[object.LocalReference]claimIdentity[TReference]{},
+		supersedingKeys:           map[object.LocalReference]struct{}{},
+		drained:                   make(chan struct{}),
 		impureKeySetsSeed:         maphash.MakeSeed(),
 		impureKeySets:             map[uint64][]*impureKeySet[TReference]{},
 	}
@@ -440,6 +469,14 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ctx context.Context, rceq *RecursiveComputerEvaluationQueue[TReference, TMetadata]) bool {
 	rc.lock.Lock()
 	for {
+		if rc.superseded {
+			// The evaluation is going to be restarted.
+			// Goroutines waiting for keys to be queued are
+			// not woken up, as their context is cancelled
+			// once WaitForEvaluation() returns.
+			rc.lock.Unlock()
+			return false
+		}
 		if !rceq.queuedKeys.empty() {
 			// One or more keys are available for evaluation.
 			break
@@ -641,6 +678,10 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 				rc.enqueueForEvaluation(ks)
 			}
 		}
+	}
+	if rc.superseded && rc.evaluatingKeys.empty() && !rc.drainedClosed {
+		close(rc.drained)
+		rc.drainedClosed = true
 	}
 	rc.lock.Unlock()
 	return true
@@ -921,9 +962,13 @@ func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReferenc
 
 // WaitForEvaluation blocks until a given key has evaluated. Once
 // evaluated, any errors evaluating the key are returned.
+//
+// If the evaluation is superseded, errSuperseded is returned once no
+// keys are being evaluated anymore, as its results may have been
+// derived from claims that storage does not keep.
 func (rc *RecursiveComputer[TReference, TMetadata]) WaitForEvaluation(ctx context.Context, ks *KeyState[TReference, TMetadata]) error {
 	rc.lock.Lock()
-	if !ks.valueState.isEvaluated() {
+	if !ks.valueState.isEvaluated() && !rc.superseded {
 		// Key has not finished evaluating. Wait for it to
 		// finish. As we only tend to wait on a very small
 		// number of keys, a channel is not created by default.
@@ -934,10 +979,20 @@ func (rc *RecursiveComputer[TReference, TMetadata]) WaitForEvaluation(ctx contex
 		rc.lock.Unlock()
 		select {
 		case <-evaluatedWait:
+		case <-rc.drained:
 		case <-ctx.Done():
 			return util.StatusFromContext(ctx)
 		}
 		rc.lock.Lock()
+	}
+	if rc.superseded {
+		rc.lock.Unlock()
+		select {
+		case <-rc.drained:
+		case <-ctx.Done():
+			return util.StatusFromContext(ctx)
+		}
+		return errSuperseded
 	}
 	valueState := ks.valueState
 	rc.lock.Unlock()
@@ -3124,6 +3179,14 @@ func (rc *RecursiveComputer[TReference, TMetadata]) settleClaim(ctx context.Cont
 				rc.lock.Unlock()
 				return s, nil
 			}
+			// Storage keeps a claim that has another
+			// identity than the listed claim that the
+			// evaluation used.
+			if !rc.superseded {
+				recursiveComputerSupersededTotal.Inc()
+			}
+			rc.superseded = true
+			rc.supersedingKeys[keyReference] = struct{}{}
 			rc.lock.Unlock()
 			return model_core.Decodable[TReference]{}, errSuperseded
 		}
@@ -3300,6 +3363,45 @@ func (rc *RecursiveComputer[TReference, TMetadata]) bindListedClaims(ctx context
 	}
 	if len(listedClaims) == 0 {
 		return nil, true, nil
+	}
+
+	if rc.verifyListedClaims {
+		// This is the second attempt of a build. Bind impure
+		// keys listed by the graphlet that are not bound yet to
+		// the claims that storage keeps, so that it uses no
+		// listed claims.
+		rc.lock.RLock()
+		var unboundClaims []impureClaim[TReference]
+		for _, listedClaim := range listedClaims {
+			if ks, ok := rc.keys[listedClaim.keyReference]; ok && ks.valueState.isOverridden() {
+				continue
+			}
+			if _, ok := rc.impureClaims[listedClaim.keyReference]; !ok {
+				unboundClaims = append(unboundClaims, listedClaim)
+			}
+		}
+		rc.lock.RUnlock()
+
+		keptReferences := make([]model_core.Decodable[TReference], len(unboundClaims))
+		group, groupCtx := errgroup.WithContext(ctx)
+		for i, unboundClaim := range unboundClaims {
+			group.Go(func() error {
+				var err error
+				keptReferences[i], err = rc.resolveClaim(groupCtx, unboundClaim.getClaimTagKeyHash(), unboundClaim.claimReference)
+				return err
+			})
+		}
+		if err := group.Wait(); err != nil {
+			return nil, false, err
+		}
+
+		rc.lock.Lock()
+		for i, unboundClaim := range unboundClaims {
+			if _, ok := rc.impureClaims[unboundClaim.keyReference]; !ok {
+				rc.bindConfirmedClaimLocked(unboundClaim.keyReference, unboundClaim.tagKeyHash, keptReferences[i])
+			}
+		}
+		rc.lock.Unlock()
 	}
 
 	for {
@@ -3847,6 +3949,27 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload
 		newValueState := *vs
 		newValueState.valueIsCached = true
 		return &newValueState, nil
+	}
+
+	// Graphlets derived from a listed claim that superseded the
+	// evaluation are not written, as storage keeps another claim.
+	rc.lock.RLock()
+	superseded := false
+	if rc.superseded {
+		for _, claim := range vs.impureKeys.getClaims() {
+			if _, ok := rc.supersedingKeys[claim.keyReference]; ok {
+				superseded = true
+			}
+		}
+	}
+	rc.lock.RUnlock()
+	if superseded {
+		if shouldUploadValue {
+			if _, err := rc.uploadLookupResults(ctx, ks, cacheLookupGranularityValue, vs.directVariableDependencies, storeHitValue); err != nil {
+				return vs, err
+			}
+		}
+		return vs, nil
 	}
 
 	group, groupCtx := errgroup.WithContext(ctx)
