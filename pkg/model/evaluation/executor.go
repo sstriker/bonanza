@@ -333,7 +333,6 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			}
 		}
 
-		queues := e.evaluationQueuesFactory.NewQueues()
 		keysReader := model_parser.LookupParsedObjectReader(
 			parsedObjectPoolIngester,
 			model_parser.NewChainedObjectParser(
@@ -348,69 +347,12 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_pb.GraphletView](),
 			),
 		)
-		recursiveComputer := NewRecursiveComputer(
-			NewLeakCheckingComputer(
-				e.computerFactory.NewComputer(
-					action.Namespace,
-					parsedObjectPoolIngester,
-					objectExporter,
-					chunkingParameters,
-				),
-				e.registry,
-				referenceFormat,
-				e.captureMetadataStackTraces,
-			),
-			queues,
-			referenceFormat,
-			chunkingParameters,
-			objectManager,
-			model_tag.NewBoundStore(
-				model_tag.NewObjectImportingBoundResolver(
-					model_tag.NewStorageBackedBoundResolver(
-						tag_namespacemapping.NewNamespaceAddingResolver(
-							e.tagResolver,
-							object.Namespace{
-								InstanceName:    instanceName,
-								ReferenceFormat: referenceFormat,
-							},
-						),
-						*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
-					),
-					objectExporter,
-				),
-				buffered.NewTagBoundUpdater(
-					objectPool,
-					e.cacheTagSignaturePrivateKey,
-					e.clock,
-				),
-			),
-			valueGranularityTagKeyReference,
-			graphletGranularityTagKeyReference,
-			graphletReader,
-			model_parser.LookupParsedObjectReader(
-				parsedObjectPoolIngester,
-				model_parser.NewChainedObjectParser(
-					model_parser.NewEncodedObjectParser[buffered.Reference](keyedActionEncoder),
-					model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResultView](),
-				),
-			),
-			model_parser.LookupParsedObjectReader(
-				parsedObjectPoolIngester,
-				model_parser.NewChainedObjectParser(
-					model_parser.NewEncodedObjectParser[buffered.Reference](deterministicActionEncoder),
-					model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResult_InitialView](),
-				),
-			),
-			keysReader,
-			deterministicActionEncoder,
-			keyedActionEncoder,
-			e.clock,
-			e.cacheLookupResultIndirectionMaximumAge,
-			e.minimumCachedGraphletHeight,
-			hoistedKeys,
-		)
-
-		// Create KeyState for keys for which overrides are present.
+		// Obtain the values of keys for which overrides are present.
+		type overrideValue struct {
+			keyReference object.LocalReference
+			value        model_core.TopLevelMessage[[]byte, buffered.Reference]
+		}
+		var overrideValues []overrideValue
 		var errIterRegisterOverrides error
 		for override := range btree.AllLeaves(ctx, evaluationsReader, overrides, &errIterRegisterOverrides) {
 			keyReference, err := referenceFormat.NewLocalReference(override.Message.GetKeyReference())
@@ -428,18 +370,17 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				setFailure(status.Convert(err))
 				return result
 			}
-			if err := recursiveComputer.OverrideKeyState(keyReference, value); err != nil {
-				setFailure(status.Convert(err))
-				return result
-			}
+			overrideValues = append(overrideValues, overrideValue{
+				keyReference: keyReference,
+				value:        value,
+			})
 		}
 		if errIterRegisterOverrides != nil {
 			setFailure(status.Convert(errIterRegisterOverrides))
 			return result
 		}
 
-		// Determine which keys are requested. For each of them
-		// create a KeyState so that its value will be computed.
+		// Determine which keys are requested.
 		var errIterRequestedKeys error
 		var requestedKeys []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, buffered.Reference]
 		var requestedKeyReferences []object.LocalReference
@@ -464,20 +405,104 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			return result
 		}
 
-		var requestedKeyStates []*KeyState[buffered.Reference, buffered.ReferenceMetadata]
-		for _, requestedKey := range requestedKeys {
-			keyState, err := recursiveComputer.GetOrCreateKeyState(requestedKey)
-			if err != nil {
-				setFailure(status.Convert(err))
-				return result
+		// Create a RecursiveComputer. Register the keys for which
+		// overrides are present and the ones that are requested,
+		// so that the values of the latter will be computed.
+		newEvaluationAttempt := func() (evaluationAttempt[buffered.Reference, buffered.ReferenceMetadata], error) {
+			queues := e.evaluationQueuesFactory.NewQueues()
+			recursiveComputer := NewRecursiveComputer(
+				NewLeakCheckingComputer(
+					e.computerFactory.NewComputer(
+						action.Namespace,
+						parsedObjectPoolIngester,
+						objectExporter,
+						chunkingParameters,
+					),
+					e.registry,
+					referenceFormat,
+					e.captureMetadataStackTraces,
+				),
+				queues,
+				referenceFormat,
+				chunkingParameters,
+				objectManager,
+				model_tag.NewBoundStore(
+					model_tag.NewObjectImportingBoundResolver(
+						model_tag.NewStorageBackedBoundResolver(
+							tag_namespacemapping.NewNamespaceAddingResolver(
+								e.tagResolver,
+								object.Namespace{
+									InstanceName:    instanceName,
+									ReferenceFormat: referenceFormat,
+								},
+							),
+							*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
+						),
+						objectExporter,
+					),
+					buffered.NewTagBoundUpdater(
+						objectPool,
+						e.cacheTagSignaturePrivateKey,
+						e.clock,
+					),
+				),
+				valueGranularityTagKeyReference,
+				graphletGranularityTagKeyReference,
+				graphletReader,
+				model_parser.LookupParsedObjectReader(
+					parsedObjectPoolIngester,
+					model_parser.NewChainedObjectParser(
+						model_parser.NewEncodedObjectParser[buffered.Reference](keyedActionEncoder),
+						model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResultView](),
+					),
+				),
+				model_parser.LookupParsedObjectReader(
+					parsedObjectPoolIngester,
+					model_parser.NewChainedObjectParser(
+						model_parser.NewEncodedObjectParser[buffered.Reference](deterministicActionEncoder),
+						model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResult_InitialView](),
+					),
+				),
+				keysReader,
+				deterministicActionEncoder,
+				keyedActionEncoder,
+				e.clock,
+				e.cacheLookupResultIndirectionMaximumAge,
+				e.minimumCachedGraphletHeight,
+				hoistedKeys,
+			)
+			for _, override := range overrideValues {
+				if err := recursiveComputer.OverrideKeyState(override.keyReference, override.value); err != nil {
+					return evaluationAttempt[buffered.Reference, buffered.ReferenceMetadata]{}, err
+				}
 			}
-			requestedKeyStates = append(requestedKeyStates, keyState)
+			requestedKeyStates := make([]*KeyState[buffered.Reference, buffered.ReferenceMetadata], 0, len(requestedKeys))
+			for _, requestedKey := range requestedKeys {
+				keyState, err := recursiveComputer.GetOrCreateKeyState(requestedKey)
+				if err != nil {
+					return evaluationAttempt[buffered.Reference, buffered.ReferenceMetadata]{}, err
+				}
+				requestedKeyStates = append(requestedKeyStates, keyState)
+			}
+			return evaluationAttempt[buffered.Reference, buffered.ReferenceMetadata]{
+				recursiveComputer:  recursiveComputer,
+				queues:             queues,
+				requestedKeyStates: requestedKeyStates,
+			}, nil
 		}
 
-		// Perform the build.
-		errComputeAndUpload := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-			// Launch a goroutine for reporting progress.
-			dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+		attempt, err := newEvaluationAttempt()
+		if err != nil {
+			setFailure(status.Convert(err))
+			return result
+		}
+
+		// Perform the build, reporting progress periodically.
+		errComputeAndUpload := evaluateAndUpload(
+			ctx,
+			attempt,
+			e.uploadConcurrency,
+			func(ctx context.Context) error {
 				for {
 					t, tChan := e.clock.NewTimer(2 * time.Second)
 					select {
@@ -487,7 +512,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 					case <-tChan:
 					}
 
-					progress, err := recursiveComputer.GetProgress(ctx)
+					progress, err := attempt.recursiveComputer.GetProgress(ctx)
 					if err != nil {
 						return err
 					}
@@ -521,60 +546,11 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 					case executionEvents <- progressReference:
 					}
 				}
-			})
+			},
+		)
 
-			// Launch goroutines for uploading evaluation
-			// results, so that subsequent builds can skip
-			// evaluation.
-			for i := uint32(0); i < e.uploadConcurrency; i++ {
-				siblingsGroup.Go(func(ctx context.Context, siblingsGroup, group program.Group) error {
-					for {
-						if shouldContinue, err := recursiveComputer.ProcessNextUploadableKey(ctx); err != nil {
-							return util.StatusWrap(err, "Failed to upload evaluation results")
-						} else if !shouldContinue {
-							return nil
-						}
-					}
-				})
-			}
-
-			return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-				// Launch goroutines for performing evaluation.
-				queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
-
-				// Launch goroutines for waiting for build completion.
-				for i, requestedKeyState := range requestedKeyStates {
-					siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-						if err := recursiveComputer.WaitForEvaluation(ctx, requestedKeyState); err != nil {
-							return NestedError[buffered.Reference, buffered.ReferenceMetadata]{
-								KeyState: requestedKeyStates[i],
-								Err:      err,
-							}
-						}
-						return nil
-					})
-				}
-
-				// Once we've gathered all of the values we
-				// are waiting for, we may also stop
-				// uploading evaluation results. This
-				// causes graphlets of all keys that are
-				// part of the outcomes to be uploaded.
-				//
-				// TODO: This nesting of program.RunLocal()
-				// feels and calling this method against
-				// recursiveComputer feels a bit convoluted.
-				// Is there a way to simplify?
-				dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-					<-ctx.Done()
-					recursiveComputer.GracefullyStopUploading(requestedKeyStates)
-					return nil
-				})
-				return nil
-			})
-		})
-
-		outcomes, err := recursiveComputer.GetEvaluations(ctx, requestedKeyStates)
+		recursiveComputer := attempt.recursiveComputer
+		outcomes, err := recursiveComputer.GetEvaluations(ctx, attempt.requestedKeyStates)
 		if err != nil {
 			setFailure(status.Convert(err))
 			return result
@@ -653,4 +629,84 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 		resultCode = remoteworker_pb.CurrentState_Completed_FAILED
 	}
 	return resultReference, resultCode, nil
+}
+
+// evaluationAttempt is a RecursiveComputer that performs a build,
+// together with the queues that evaluate its keys and the states of
+// the keys that are requested.
+type evaluationAttempt[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	recursiveComputer  *RecursiveComputer[TReference, TMetadata]
+	queues             RecursiveComputerEvaluationQueues[TReference, TMetadata]
+	requestedKeyStates []*KeyState[TReference, TMetadata]
+}
+
+// evaluateAndUpload evaluates a set of requested keys using a
+// RecursiveComputer. While evaluation is in progress, the results of
+// keys that have been evaluated are uploaded by uploadConcurrency
+// goroutines, so that subsequent builds can skip evaluation. Once all
+// requested keys have been evaluated, the remaining keys are uploaded
+// before returning.
+//
+// reportProgress is run in the background while evaluation is in
+// progress. Its context is cancelled when evaluation completes.
+func evaluateAndUpload[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	attempt evaluationAttempt[TReference, TMetadata],
+	uploadConcurrency uint32,
+	reportProgress func(ctx context.Context) error,
+) error {
+	return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+		dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			return reportProgress(ctx)
+		})
+
+		// Launch goroutines for uploading evaluation results,
+		// so that subsequent builds can skip evaluation.
+		for i := uint32(0); i < uploadConcurrency; i++ {
+			siblingsGroup.Go(func(ctx context.Context, siblingsGroup, group program.Group) error {
+				for {
+					if shouldContinue, err := attempt.recursiveComputer.ProcessNextUploadableKey(ctx); err != nil {
+						return util.StatusWrap(err, "Failed to upload evaluation results")
+					} else if !shouldContinue {
+						return nil
+					}
+				}
+			})
+		}
+
+		return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			// Launch goroutines for performing evaluation.
+			attempt.queues.ProcessAllEvaluatableKeys(dependenciesGroup, attempt.recursiveComputer)
+
+			// Launch goroutines for waiting for build completion.
+			for i, requestedKeyState := range attempt.requestedKeyStates {
+				siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+					if err := attempt.recursiveComputer.WaitForEvaluation(ctx, requestedKeyState); err != nil {
+						return NestedError[TReference, TMetadata]{
+							KeyState: attempt.requestedKeyStates[i],
+							Err:      err,
+						}
+					}
+					return nil
+				})
+			}
+
+			// Once we've gathered all of the values we are
+			// waiting for, we may also stop uploading
+			// evaluation results. This causes graphlets of
+			// all keys that are part of the outcomes to be
+			// uploaded.
+			//
+			// TODO: This nesting of program.RunLocal() feels
+			// and calling this method against
+			// recursiveComputer feels a bit convoluted. Is
+			// there a way to simplify?
+			dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+				<-ctx.Done()
+				attempt.recursiveComputer.GracefullyStopUploading(attempt.requestedKeyStates)
+				return nil
+			})
+			return nil
+		})
+	})
 }
