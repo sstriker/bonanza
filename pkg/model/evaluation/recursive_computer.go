@@ -562,7 +562,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 		ks = &KeyState[TReference, TMetadata]{
 			keyReference:       keyReference,
 			hoisted:            hoisted,
-			isLookup:           rc.base.IsLookup(key),
+			isLookup:           rc.base.GetKeyProperties(key).IsLookup,
 			mustUploadGraphlet: hoisted,
 			keyMessageFetcher:  keyMessageFetcher,
 			valueState:         initialValueState[TReference, TMetadata]{},

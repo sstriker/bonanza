@@ -388,6 +388,7 @@
             "RegisteredFetchPlatform"
          ],
          "hasProgress": true,
+         "isImpure": true,
          "isLookup": false
       },
       "LabelAttrAspects": {
@@ -656,6 +657,8 @@
             "ActionEncoders"
          ],
          "hasProgress": true,
+         "identifiedBy": "ActionResult",
+         "isImpure": true,
          "isLookup": false,
          "keyContainsReferences": true
       },

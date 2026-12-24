@@ -195,9 +195,15 @@ func (*cacheTestComputer) ComputeObject(keyTypeName string, value model_core.Top
 	panic("values do not have objects")
 }
 
-func (c *cacheTestComputer) IsLookup(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
+func (c *cacheTestComputer) GetKeyProperties(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) model_evaluation.KeyProperties {
 	n, ok := decodeTestKey(key).(*wrapperspb.UInt32Value)
-	return ok && c.isLookup != nil && c.isLookup(n.Value)
+	return model_evaluation.KeyProperties{
+		IsLookup: ok && c.isLookup != nil && c.isLookup(n.Value),
+	}
+}
+
+func (*cacheTestComputer) GetIdentity(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], value model_core.TopLevelMessage[[]byte, object.LocalReference], e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_evaluation.IdentityKind, model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {
+	panic("keys are not impure")
 }
 
 // cacheTestHarness can be used to perform successive builds that

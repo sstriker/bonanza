@@ -109,6 +109,23 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 	}), nil
 }
 
+// GetRawActionResultIdentity computes the value of ActionResult from a
+// value of RawActionResult. Values that differ in how the action was
+// executed (e.g., the worker on which it ran and how long it took) but
+// not in its exit code and outputs have the same identity. If the
+// action did not complete successfully, the identity is unknown.
+func (*baseComputer[TReference, TMetadata]) GetRawActionResultIdentity(ctx context.Context, key model_core.Message[model_analysis_pb.RawActionResult_KeyView, TReference], value model_core.Message[model_analysis_pb.RawActionResult_ValueView, TReference], e RawActionResultEnvironment[TReference, TMetadata]) (PatchedActionResultValue[TMetadata], bool, error) {
+	actionEncoders, gotActionEncoders := e.GetActionEncodersObject(&model_analysis_pb.ActionEncoders_KeyBuilder{})
+	if !gotActionEncoders {
+		return PatchedActionResultValue[TMetadata]{}, false, evaluation.ErrMissingDependency
+	}
+	actionResultValue, failure, err := getActionResultValue(ctx, actionEncoders, value, e)
+	if err != nil || failure != nil {
+		return PatchedActionResultValue[TMetadata]{}, false, err
+	}
+	return actionResultValue, true, nil
+}
+
 func convertDictToEnvironmentVariableList[TMetadata model_core.ReferenceMetadata](
 	ctx context.Context,
 	environment map[string]string,
