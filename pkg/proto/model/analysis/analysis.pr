@@ -821,6 +821,11 @@ message TargetActionDefinition {
   // operating system dependent variables as well as variables set via
   // --action_env.
   bool use_default_shell_env = 8;
+
+  // The timeout that the worker needs to enforce when executing the
+  // action, as set through the "timeout" key of execution_requirements.
+  // If not set, a default of one hour is used.
+  google.protobuf.Duration execution_timeout = 9;
 }
 
 message TargetOutputDefinition {
