@@ -4813,6 +4813,7 @@ type TargetActionDefinitionBuilder struct {
 	f5    protorecord.Built[spill.SpillableView[TargetActionDefinitionView, command.PathPatternView]]
 	f6    protorecord.Built[spill.SpillableView[TargetActionDefinitionView, list.ListView[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]]]]
 	f7    protorecord.Built[spill.SpillableView[TargetActionDefinitionView, list.ListView[btree.NodeView[command.EnvironmentVariableView, command.EnvironmentVariableListSummaryView]]]]
+	f9    protorecord.Built[wellknown.DurationView]
 	state uint16
 }
 
@@ -4878,6 +4879,13 @@ func (b *TargetActionDefinitionBuilder) SetUseDefaultShellEnv(value bool) *Targe
 	return b
 }
 
+// SetExecutionTimeout sets field execution_timeout. Providing an unset value clears the field.
+func (b *TargetActionDefinitionBuilder) SetExecutionTimeout(value protorecord.Built[wellknown.DurationView]) *TargetActionDefinitionBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f9 = value
+	return b
+}
+
 // HasInputs returns whether field inputs is set.
 func (b *TargetActionDefinitionBuilder) HasInputs() bool {
 	return b.f1.IsSet()
@@ -4916,6 +4924,11 @@ func (b *TargetActionDefinitionBuilder) HasEnv() bool {
 // GetUseDefaultShellEnv returns the value of field use_default_shell_env.
 func (b *TargetActionDefinitionBuilder) GetUseDefaultShellEnv() bool {
 	return (b.state&0x200 != 0)
+}
+
+// HasExecutionTimeout returns whether field execution_timeout is set.
+func (b *TargetActionDefinitionBuilder) HasExecutionTimeout() bool {
+	return b.f9.IsSet()
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -4962,14 +4975,19 @@ func (b *TargetActionDefinitionBuilder) ComputeSize() (uint32, protorecord.Paylo
 		mask |= 0x200
 		payloadsSize += uint64(protorecord.SizeBool((b.state&0x200 != 0)))
 	}
+	if b.f9.IsSet() {
+		mask |= 0x400
+		payloadsSize += uint64(b.f9.SizeBytes())
+		flags |= b.f9.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *TargetActionDefinitionBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [8]int
-	var layouts [8]protorecord.FieldLayout
+	var sizes [9]int
+	var layouts [9]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -5029,6 +5047,14 @@ func (b *TargetActionDefinitionBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = protorecord.SizeBool((b.state&0x200 != 0))
 		n++
 	}
+	if b.f9.IsSet() {
+		mask |= 0x400
+		sizes[n] = int(b.f9.SizeBytes())
+		if b.f9.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -5056,6 +5082,9 @@ func (b *TargetActionDefinitionBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x200 != 0 {
 		dst = protorecord.AppendBool(dst, (b.state&0x200 != 0))
+	}
+	if mask&0x400 != 0 {
+		dst = b.f9.AppendTo(dst)
 	}
 	return dst
 }

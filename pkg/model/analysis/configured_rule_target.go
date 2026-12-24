@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -2202,6 +2203,21 @@ func (rc *targetContext[TReference, TMetadata]) newFilesToRunProviderFromStruct(
 	return patchedFilesToRunProvider, fields.executable, err
 }
 
+// getExecutionTimeout returns the number of seconds that an action may
+// run, as specified in its execution requirements. Zero is returned if
+// the action should use the default.
+func getExecutionTimeout(executionRequirements map[string]string) (int64, error) {
+	timeout, ok := executionRequirements["timeout"]
+	if !ok {
+		return 0, nil
+	}
+	seconds, err := strconv.ParseInt(timeout, 10, 32)
+	if err != nil || seconds <= 0 {
+		return 0, fmt.Errorf("execution requirement \"timeout\" has value %#v, which is not a positive number of seconds", timeout)
+	}
+	return seconds, nil
+}
+
 func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Thread, b *eval.Builtin, fnArgs eval.Args) (eval.Value, error) {
 	if len(fnArgs.Positional) != 0 {
 		return nil, fmt.Errorf("%s: got %d positional arguments, want 0", b.Name(), len(fnArgs.Positional))
@@ -2261,6 +2277,11 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 		})),
 		"use_default_shell_env?", unpack.Bind(&useDefaultShellEnv, unpack.Bool),
 	); err != nil {
+		return nil, err
+	}
+
+	executionTimeout, err := getExecutionTimeout(executionRequirements)
+	if err != nil {
 		return nil, err
 	}
 
@@ -2543,6 +2564,13 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 	}
 	defer toolsList.Discard()
 
+	actionDefinitionBuilder := (&model_analysis_pb.TargetActionDefinitionBuilder{}).
+		SetPlatformPkixPublicKey(rc.execGroups[execGroupIndex].platformPkixPublicKey).
+		SetUseDefaultShellEnv(useDefaultShellEnv)
+	if executionTimeout > 0 {
+		actionDefinitionBuilder.SetExecutionTimeout((&wellknown.DurationBuilder{}).
+			SetSeconds(executionTimeout).Build())
+	}
 	actionDefinition, err := spill.Build(
 		rc.context,
 		spill.Options[TMetadata]{
@@ -2550,11 +2578,7 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 			MinimumSizeBytes: rc.computer.chunkingParameters.GetMinimumSizeBytes(),
 		},
 		rc.analysisEncoders.Creators.TargetActionDefinition,
-		model_core.NewSimplePatchedMessage[TMetadata](
-			(&model_analysis_pb.TargetActionDefinitionBuilder{}).
-				SetPlatformPkixPublicKey(rc.execGroups[execGroupIndex].platformPkixPublicKey).
-				SetUseDefaultShellEnv(useDefaultShellEnv),
-		),
+		model_core.NewSimplePatchedMessage[TMetadata](actionDefinitionBuilder),
 		spill.NewListField(
 			(*model_analysis_pb.TargetActionDefinitionBuilder).SetInputs,
 			buildAllPatched(encodedInputs.Move()),
