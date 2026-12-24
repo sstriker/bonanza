@@ -152,6 +152,7 @@ gomock(
         "LookupResultInitialReaderForTesting",
         "LookupResultReaderForTesting",
         "ObjectManagerForTesting",
+        "SpilledEvaluationReaderForTesting",
     ],
     library = "//pkg/model/evaluation",
     mockgen_model_library = "@org_uber_go_mock//mockgen/model",
