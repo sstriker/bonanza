@@ -44,6 +44,10 @@ type cacheTestStorage struct {
 	lock    sync.Mutex
 	objects map[object.LocalReference]*object.Contents
 	tags    map[[sha256.Size]byte]object.LocalReference
+	// Timestamps of the claims in tags, and the timestamp with
+	// which the last claim was signed.
+	claimTimestamps    map[[sha256.Size]byte]time.Time
+	nextClaimTimestamp time.Time
 
 	// The number of times ResolveTag() was called.
 	resolvedTagsCount int
@@ -58,6 +62,11 @@ type cacheTestStorage struct {
 
 	// If set, called by ClaimTag() before the claim is written.
 	onClaimTag func(keyHash [sha256.Size]byte, reference object.LocalReference)
+	// If set, claims are signed before onClaimTag is called, as
+	// opposed to when they arrive.
+	signBeforeOnClaimTag bool
+	// If set, called by ResolveTag() before the tag is resolved.
+	onResolveTag func(keyHash [sha256.Size]byte) error
 }
 
 func newCacheTestStorage() *cacheTestStorage {
@@ -66,6 +75,8 @@ func newCacheTestStorage() *cacheTestStorage {
 		readObjectsCounts:     map[object.LocalReference]int{},
 		capturedObjectsCounts: map[object.LocalReference]int{},
 		tags:                  map[[sha256.Size]byte]object.LocalReference{},
+		claimTimestamps:       map[[sha256.Size]byte]time.Time{},
+		nextClaimTimestamp:    time.Unix(1000, 0),
 	}
 }
 
@@ -101,6 +112,11 @@ func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.Loca
 }
 
 func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]byte) (object.LocalReference, error) {
+	if s.onResolveTag != nil {
+		if err := s.onResolveTag(keyHash); err != nil {
+			return object.LocalReference{}, err
+		}
+	}
 	s.lock.Lock()
 	defer s.lock.Unlock()
 	s.resolvedTagsCount++
@@ -121,19 +137,33 @@ func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]b
 	return nil
 }
 
-// ClaimTag keeps the claim that is written first, which is the one
-// that was signed first if claims arrive in the order in which they
-// were signed.
+// ClaimTag keeps the claim that was signed first. Claims are signed in
+// the order in which they arrive. If claims were signed at the same
+// time, the stored claim stays.
 func (s *cacheTestStorage) ClaimTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) (object.LocalReference, error) {
+	var timestamp time.Time
+	sign := func() {
+		if timestamp.IsZero() {
+			s.nextClaimTimestamp = s.nextClaimTimestamp.Add(time.Second)
+			timestamp = s.nextClaimTimestamp
+		}
+	}
+	s.lock.Lock()
+	if s.signBeforeOnClaimTag {
+		sign()
+	}
+	s.lock.Unlock()
 	if s.onClaimTag != nil {
 		s.onClaimTag(keyHash, reference)
 	}
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	if kept, ok := s.tags[keyHash]; ok {
+	sign()
+	if kept, ok := s.tags[keyHash]; ok && !timestamp.Before(s.claimTimestamps[keyHash]) {
 		return kept, nil
 	}
 	s.tags[keyHash] = reference
+	s.claimTimestamps[keyHash] = timestamp
 	return reference, nil
 }
 
@@ -304,6 +334,10 @@ type cacheTestHarness struct {
 	// fails once its dependencies are available.
 	fails func(key uint32) bool
 
+	// If set, builds performed by build() bind impure keys to the
+	// claims that storage keeps.
+	verifyListedClaims bool
+
 	// Keys to request during the next build, in addition to the one
 	// that is used to obtain the value of the root key.
 	requestedKeys []uint32
@@ -448,38 +482,11 @@ func cacheTestKeyReference(n uint32) object.LocalReference {
 // build performs a single build, using the provided values for keys
 // for which overrides are present. It returns the value of the root
 // key, and the number of times each key was evaluated.
-func (h *cacheTestHarness) build(
-	ctx context.Context,
-	t *testing.T,
-	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
-	overrides map[uint32]uint32,
-	root uint32,
-) (uint32, map[uint32]int) {
-	value, evaluations, err := h.tryBuild(ctx, t, functions, overrides, root)
-	require.NoError(t, err)
-	return value, evaluations
-}
-
-// tryBuild performs a build in the same way as build(). If evaluation
-// of the root key fails, the error is returned, and no results are
-// uploaded.
-func (h *cacheTestHarness) tryBuild(
-	ctx context.Context,
-	t *testing.T,
-	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
-	overrides map[uint32]uint32,
-	root uint32,
-) (uint32, map[uint32]int, error) {
-	computer := &cacheTestComputer{
-		functions:        functions,
-		root:             root,
-		isLookup:         h.isLookup,
-		isImpure:         h.isImpure,
-		identity:         h.identity,
-		identifiesImpure: h.identifiesImpure,
-		fails:            h.fails,
-		evaluations:      map[uint32]int{},
-	}
+// newRecursiveComputer creates a RecursiveComputer for a build, and
+// registers the keys of the build. It returns the queues of the
+// RecursiveComputer, and the key state of the key that is used to
+// obtain the value of the root key.
+func (h *cacheTestHarness) newRecursiveComputer(t *testing.T, computer *cacheTestComputer, overrides map[uint32]uint32, verifyListedClaims bool) (*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata], *model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]) {
 	queues := h.queues
 	if queues == nil {
 		queues = model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](4).NewQueues()
@@ -530,8 +537,8 @@ func (h *cacheTestHarness) tryBuild(
 		cacheTestIndirectionMaximumAge,
 		cacheTestMinimumCachedGraphletHeight,
 		hoistedKeys,
+		verifyListedClaims,
 	)
-	h.recursiveComputer = recursiveComputer
 
 	for key, value := range overrides {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))
@@ -542,7 +549,6 @@ func (h *cacheTestHarness) tryBuild(
 		require.NoError(t, err)
 	}
 
-	h.builds++
 	probeKeyState, err := recursiveComputer.GetOrCreateKeyState(
 		util.Must(
 			marshalTestTopLevelAny(
@@ -553,6 +559,45 @@ func (h *cacheTestHarness) tryBuild(
 		),
 	)
 	require.NoError(t, err)
+
+	return recursiveComputer, queues, probeKeyState
+}
+
+func (h *cacheTestHarness) build(
+	ctx context.Context,
+	t *testing.T,
+	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
+	overrides map[uint32]uint32,
+	root uint32,
+) (uint32, map[uint32]int) {
+	value, evaluations, err := h.tryBuild(ctx, t, functions, overrides, root)
+	require.NoError(t, err)
+	return value, evaluations
+}
+
+// tryBuild performs a build in the same way as build(). If evaluation
+// of the root key fails, the error is returned, and no results are
+// uploaded.
+func (h *cacheTestHarness) tryBuild(
+	ctx context.Context,
+	t *testing.T,
+	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
+	overrides map[uint32]uint32,
+	root uint32,
+) (uint32, map[uint32]int, error) {
+	computer := &cacheTestComputer{
+		functions:        functions,
+		root:             root,
+		isLookup:         h.isLookup,
+		isImpure:         h.isImpure,
+		identity:         h.identity,
+		identifiesImpure: h.identifiesImpure,
+		fails:            h.fails,
+		evaluations:      map[uint32]int{},
+	}
+	h.builds++
+	recursiveComputer, queues, probeKeyState := h.newRecursiveComputer(t, computer, overrides, h.verifyListedClaims)
+	h.recursiveComputer = recursiveComputer
 
 	if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 		queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
@@ -587,6 +632,40 @@ func (h *cacheTestHarness) tryBuild(
 		),
 	)
 	return computer.rootValue, computer.evaluations, nil
+}
+
+// buildRestarting performs a build in the same way as the executor
+// does: evaluation and uploading happen concurrently, and the build is
+// performed once more if it is superseded. It returns the value of the
+// root key, the number of times each key was evaluated, and the number
+// of attempts.
+func (h *cacheTestHarness) buildRestarting(
+	ctx context.Context,
+	t *testing.T,
+	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
+	overrides map[uint32]uint32,
+	root uint32,
+) (uint32, map[uint32]int, int, error) {
+	computer := &cacheTestComputer{
+		functions:        functions,
+		root:             root,
+		isLookup:         h.isLookup,
+		isImpure:         h.isImpure,
+		identity:         h.identity,
+		identifiesImpure: h.identifiesImpure,
+		fails:            h.fails,
+		evaluations:      map[uint32]int{},
+	}
+	h.builds++
+	attempts, err := model_evaluation.EvaluateRestartingIfSupersededForTesting(
+		ctx,
+		func(verifyListedClaims bool) (*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata], []*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]) {
+			recursiveComputer, queues, probeKeyState := h.newRecursiveComputer(t, computer, overrides, verifyListedClaims)
+			h.recursiveComputer = recursiveComputer
+			return recursiveComputer, queues, []*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{probeKeyState}
+		},
+	)
+	return computer.rootValue, computer.evaluations, attempts, err
 }
 
 func TestRecursiveComputerCache(t *testing.T) {
@@ -1302,6 +1381,7 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		cacheTestIndirectionMaximumAge,
 		cacheTestMinimumCachedGraphletHeight,
 		/* hoistedKeys = */ nil,
+		h.verifyListedClaims,
 	)
 	for key := uint32(1); key <= overriddenKeys; key++ {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(key)))

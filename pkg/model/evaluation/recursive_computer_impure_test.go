@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	model_core "bonanza.build/pkg/model/core"
 	model_evaluation "bonanza.build/pkg/model/evaluation"
@@ -15,6 +17,9 @@ import (
 
 	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // impureTestFunctions returns the functions of a graph containing an
@@ -313,6 +318,7 @@ func TestRecursiveComputerImpure(t *testing.T) {
 		require.Equal(t, uint32(2002), value)
 		firstClaim := getFirstClaim()
 		delete(storage.tags, firstClaim.keyHash)
+		delete(storage.claimTimestamps, firstClaim.keyHash)
 
 		value, evaluations := h.build(ctx, t, listTestFunctions(&runs), listTestOverrides, keyZ)
 		require.Equal(t, uint32(2002+2001), value)
@@ -329,6 +335,7 @@ func TestRecursiveComputerImpure(t *testing.T) {
 		require.Equal(t, uint32(2002), value)
 		firstClaim := getFirstClaim()
 		delete(h.storage.tags, firstClaim.keyHash)
+		delete(h.storage.claimTimestamps, firstClaim.keyHash)
 		runs.Store(500)
 		value, evaluations := h.build(ctx, t, listTestFunctions(runs), listTestOverrides, keyY)
 		require.Equal(t, uint32(2501+2), value)
@@ -347,12 +354,16 @@ func TestRecursiveComputerImpure(t *testing.T) {
 		var runs atomic.Uint32
 		firstClaim := writeTwoClaims(t, h, getFirstClaim, &runs)
 		storage.tags[firstClaim.keyHash] = firstClaim.reference
+		storage.claimTimestamps[firstClaim.keyHash] = time.Unix(1, 0)
 
 		value, evaluations := h.build(ctx, t, listTestFunctions(&runs), listTestOverrides, keyR)
 		require.Equal(t, uint32(2002+2003), value)
 		require.Zero(t, evaluations[keyI])
 		require.Zero(t, evaluations[keyX])
 		require.NotZero(t, evaluations[keyY])
+
+		// Y's claim is a run that lost. Storage still keeps X's.
+		require.Equal(t, firstClaim.reference, storage.tags[firstClaim.keyHash])
 
 		// The graphlets that were rewritten list the claim that
 		// storage keeps. The next build obtains a hit on all of
@@ -642,6 +653,140 @@ func TestRecursiveComputerImpure(t *testing.T) {
 		h.recursiveComputer.WaitForEvaluation(ctx, ks)
 	}
 
+	t.Run("ListsAfterRebind", func(t *testing.T) {
+		// X and Y nest impure keys I and J. R depends on X, Y, I
+		// and overridden key C, which differs between builds.
+		// Storage keeps claim c2 of I, while the graphlets of X
+		// and Y list claim c1, which has the same identity.
+		// Builds that obtain hits on these graphlets use them,
+		// and bind I to c2. R's graphlet, which they write,
+		// lists c2.
+		const keyC = 3
+		// If iFirst is set, R only requests the other keys once
+		// I has been evaluated.
+		functions := func(runs *atomic.Uint32, iFirst bool) map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			return map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+				keyI: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+					b, ok := get(impureTestKeyB)
+					return b*1000 + runs.Add(1), ok
+				},
+				keyJ: func(get func(uint32) (uint32, bool)) (uint32, bool) { return get(impureTestKeyA) },
+				keyX: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+					i, okI := get(keyI)
+					j, okJ := get(keyJ)
+					return i + j, okI && okJ
+				},
+				keyY: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+					i, okI := get(keyI)
+					j, okJ := get(keyJ)
+					return i + 2*j, okI && okJ
+				},
+				keyR: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+					if _, ok := get(keyI); iFirst && !ok {
+						return 0, false
+					}
+					x, okX := get(keyX)
+					y, okY := get(keyY)
+					i, okI := get(keyI)
+					c, okC := get(keyC)
+					return x*100000 + y*10 + i + c, okX && okY && okI && okC
+				},
+			}
+		}
+		overrides := func(c uint32) map[uint32]uint32 {
+			return map[uint32]uint32{impureTestKeyA: 1, impureTestKeyB: 2, keyC: c}
+		}
+		storage := newCacheTestStorage()
+		h := newCacheTestHarnessWithStorage(storage)
+		h.isImpure = func(key uint32) bool { return key == keyI || key == keyJ }
+		h.identity = func(key, value uint32) uint32 { return value / 1000 }
+		var claims []impureTestClaim
+		storage.onClaimTag = func(keyHash [sha256.Size]byte, reference object.LocalReference) {
+			claims = append(claims, impureTestClaim{keyHash: keyHash, reference: reference})
+		}
+		var runs atomic.Uint32
+		value, _ := h.build(ctx, t, functions(&runs, false), overrides(1), keyI)
+		require.Equal(t, uint32(2001), value)
+		value, _ = h.build(ctx, t, functions(&runs, false), overrides(1), keyR)
+		require.Equal(t, uint32(2002*100000+2003*10+2001+1), value)
+		require.Len(t, claims, 2)
+		c1, cJ := claims[0], claims[1]
+		// R's graphlet misses, so that the graphlets of X and Y
+		// are written.
+		value, _ = h.build(ctx, t, functions(&runs, false), overrides(2), keyR)
+		require.Equal(t, uint32(2002*100000+2003*10+2001+2), value)
+		// listsNaming returns the objects of lists of claims of
+		// I and J that name a claim of I.
+		listsNaming := func(claim object.LocalReference) []object.LocalReference {
+			var lists []object.LocalReference
+			for reference := range storage.objects {
+				if objectReferences(storage, reference, claim) && objectReferences(storage, reference, cJ.reference) {
+					lists = append(lists, reference)
+				}
+			}
+			return lists
+		}
+		require.NotEmpty(t, listsNaming(c1.reference))
+
+		// Let storage keep c2.
+		delete(storage.tags, c1.keyHash)
+		delete(storage.claimTimestamps, c1.keyHash)
+		runs.Store(500)
+		value, _ = h.build(ctx, t, functions(&runs, false), overrides(1), keyI)
+		require.Equal(t, uint32(2501), value)
+		require.Len(t, claims, 3)
+		require.Equal(t, c1.keyHash, claims[2].keyHash)
+		c2Reference := claims[2].reference
+		require.Equal(t, c2Reference, storage.tags[c1.keyHash])
+
+		// buildListing performs a build in which X's and Y's
+		// graphlets are hit and R's is written, and checks that
+		// the objects written by the build refer to a list naming
+		// c2, and to none naming c1.
+		buildListing := func(functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool), c uint32) {
+			objectsBefore := maps.Clone(storage.objects)
+			value, evaluations := h.build(ctx, t, functions, overrides(c), keyR)
+			require.Equal(t, 2002*100000+2003*10+2501+c, value)
+			require.Equal(t, 1, evaluations[keyR])
+			for _, key := range []uint32{keyI, keyJ, keyX, keyY} {
+				require.Zero(t, evaluations[key])
+			}
+			listsNamingC1, listsNamingC2 := listsNaming(c1.reference), listsNaming(c2Reference)
+			require.NotEmpty(t, listsNamingC2)
+			referencesListNamingC2 := false
+			for reference := range storage.objects {
+				if _, ok := objectsBefore[reference]; ok {
+					continue
+				}
+				for _, list := range listsNamingC1 {
+					require.False(t, objectReferences(storage, reference, list), "Object written by the build lists c1")
+				}
+				for _, list := range listsNamingC2 {
+					referencesListNamingC2 = referencesListNamingC2 || objectReferences(storage, reference, list)
+				}
+			}
+			require.True(t, referencesListNamingC2)
+		}
+
+		// If I's value is looked up before X's graphlet is hit,
+		// I is bound to c2 first. The list that the hit names is
+		// not used for R's graphlet.
+		buildListing(functions(&runs, true), 3)
+
+		// If X's graphlet is hit before I's value is looked up, I
+		// is bound to c1 first. The list that the hit names is
+		// no longer used once I is bound to c2.
+		var resolves atomic.Int32
+		storage.onResolveTag = func(keyHash [sha256.Size]byte) error {
+			if keyHash == c1.keyHash && resolves.Add(1) == 1 {
+				waitForEvaluation(h, keyX)
+			}
+			return nil
+		}
+		h.requestedKeys = []uint32{keyX}
+		buildListing(functions(&runs, false), 4)
+	})
+
 	t.Run("FailedKeyRejectsList", func(t *testing.T) {
 		// If I fails while it is not bound to a claim, X's
 		// graphlet, which lists a claim of I, is not used. X is
@@ -833,6 +978,184 @@ func TestRecursiveComputerImpure(t *testing.T) {
 		require.Zero(t, evaluations[keyQ])
 		require.NotZero(t, evaluations[keyP])
 		require.Equal(t, 1, storage.readObjectsCounts[lists[0]])
+	})
+
+	t.Run("ValueLookupAfterConfirm", func(t *testing.T) {
+		// X's graphlet lists claim c1 of I. A build that binds
+		// I to the claims that storage keeps obtains a hit on
+		// X's graphlet while I's own value lookup is in
+		// progress. Storage keeps c1 when the hit is checked,
+		// and c2 when I's own lookup reads the tag. I stays bound
+		// to c1, and its value is c1's.
+		storage := newCacheTestStorage()
+		h, getFirstClaim := newHoistingTestHarness(storage)
+		var runs atomic.Uint32
+		value, _ := h.build(ctx, t, hoistingTestFunctions(&runs, nil), hoistingTestOverrides(1), keyX)
+		require.Equal(t, uint32(2003), value)
+		c1 := getFirstClaim()
+		delete(storage.tags, c1.keyHash)
+		runs.Store(500)
+		value, _ = h.build(ctx, t, hoistingTestFunctions(&runs, nil), hoistingTestOverrides(2), keyI)
+		require.Equal(t, uint32(2501), value)
+		c2Reference := storage.tags[c1.keyHash]
+		storage.tags[c1.keyHash] = c1.reference
+		storage.claimTimestamps[c1.keyHash] = time.Unix(10, 0)
+
+		lookupReached := make(chan struct{})
+		var resolves atomic.Int32
+		storage.onResolveTag = func(keyHash [sha256.Size]byte) error {
+			if keyHash == c1.keyHash && resolves.Add(1) == 1 {
+				close(lookupReached)
+				waitForEvaluation(h, keyX)
+				storage.lock.Lock()
+				storage.tags[keyHash] = c2Reference
+				storage.claimTimestamps[keyHash] = time.Unix(5, 0)
+				storage.lock.Unlock()
+			}
+			return nil
+		}
+		h.requestedKeys = []uint32{keyI}
+		h.verifyListedClaims = true
+		value, evaluations := h.build(ctx, t, hoistingTestFunctions(&runs, func() { <-lookupReached }), hoistingTestOverrides(3), keyR)
+		require.Equal(t, uint32(2003*10000+2001), value)
+		require.Zero(t, evaluations[keyI])
+		require.Zero(t, evaluations[keyX])
+	})
+
+	t.Run("Superseded", func(t *testing.T) {
+		// X's and Y's graphlets list claims of I with different
+		// identities, and storage keeps the one that Y's graphlet
+		// lists. A build that first obtains a hit on X's
+		// graphlet uses its claim, until it finds out which
+		// claim storage keeps. It is then performed once more,
+		// binding I to the claim that storage keeps.
+		storage := newCacheTestStorage()
+		h, getFirstClaim := newListTestHarness(storage)
+		var runs atomic.Uint32
+		firstClaim := writeTwoClaims(t, h, getFirstClaim, &runs)
+		secondClaimReference := storage.tags[firstClaim.keyHash]
+
+		value, evaluations, attempts, err := h.buildRestarting(ctx, t, listTestFunctions(&runs), listTestOverrides, keyR)
+		require.NoError(t, err)
+		require.Equal(t, 2, attempts)
+		require.Equal(t, uint32(2502+2503), value)
+		require.Zero(t, evaluations[keyI])
+
+		// Storage still keeps the claim that Y's graphlet lists.
+		require.Equal(t, secondClaimReference, storage.tags[firstClaim.keyHash])
+
+		// The next build uses the claim that storage keeps
+		// without being performed once more.
+		value, evaluations, attempts, err = h.buildRestarting(ctx, t, listTestFunctions(&runs), listTestOverrides, keyR)
+		require.NoError(t, err)
+		require.Equal(t, 1, attempts)
+		require.Equal(t, uint32(2502+2503), value)
+		require.Empty(t, evaluations)
+	})
+
+	t.Run("SupersededStorageChanges", func(t *testing.T) {
+		// While a build is performed once more, storage keeps
+		// switching between both claims. As the second attempt
+		// only uses claims that storage names, it is not
+		// superseded, and the build completes.
+		storage := newCacheTestStorage()
+		h, getFirstClaim := newListTestHarness(storage)
+		var runs atomic.Uint32
+		firstClaim := writeTwoClaims(t, h, getFirstClaim, &runs)
+		secondClaimReference := storage.tags[firstClaim.keyHash]
+		claims := []object.LocalReference{firstClaim.reference, secondClaimReference}
+		var resolves int
+		storage.onResolveTag = func(keyHash [sha256.Size]byte) error {
+			if keyHash == firstClaim.keyHash {
+				storage.lock.Lock()
+				resolves++
+				storage.tags[keyHash] = claims[resolves%2]
+				storage.claimTimestamps[keyHash] = time.Unix(1, 0)
+				storage.lock.Unlock()
+			}
+			return nil
+		}
+
+		value, _, attempts, err := h.buildRestarting(ctx, t, listTestFunctions(&runs), listTestOverrides, keyR)
+		require.NoError(t, err)
+		require.Equal(t, 2, attempts)
+		require.Contains(t, []uint32{2002 + 2003, 2502 + 2503}, value)
+	})
+
+	t.Run("SupersededResolveFailure", func(t *testing.T) {
+		// If the second attempt fails to obtain the claim that
+		// storage keeps, the build fails.
+		storage := newCacheTestStorage()
+		h, getFirstClaim := newListTestHarness(storage)
+		var runs atomic.Uint32
+		firstClaim := writeTwoClaims(t, h, getFirstClaim, &runs)
+		var resolves atomic.Int32
+		storage.onResolveTag = func(keyHash [sha256.Size]byte) error {
+			if keyHash == firstClaim.keyHash && resolves.Add(1) > 1 {
+				return status.Error(codes.Unavailable, "Storage unavailable")
+			}
+			return nil
+		}
+
+		_, _, attempts, err := h.buildRestarting(ctx, t, listTestFunctions(&runs), listTestOverrides, keyR)
+		require.Equal(t, 2, attempts)
+		require.ErrorContains(t, err, "Storage unavailable")
+	})
+
+	t.Run("LateClaim", func(t *testing.T) {
+		// Builders 1 and 2 compute I at the same time. Builder
+		// 1 signs its claim first, but it arrives after builder
+		// 2's claim was answered. Builder 2 writes Y's graphlet,
+		// listing its own claim. Builder 1's claim replaces it,
+		// and builder 1 writes X's graphlet, listing its claim.
+		storage := newCacheTestStorage()
+		storage.signBeforeOnClaimTag = true
+		var runs1, runs2 atomic.Uint32
+		runs2.Store(500)
+		var claims atomic.Int32
+		storage.onClaimTag = func(keyHash [sha256.Size]byte, reference object.LocalReference) {
+			if claims.Add(1) == 1 {
+				h2 := newCacheTestHarnessWithStorage(storage)
+				h2.isImpure = func(key uint32) bool { return key == keyI }
+				h2.builds = 100
+				value, _ := h2.build(ctx, t, listTestFunctions(&runs2), listTestOverrides, keyY)
+				require.Equal(t, uint32(2501+2), value)
+			}
+		}
+		h1 := newCacheTestHarnessWithStorage(storage)
+		h1.isImpure = func(key uint32) bool { return key == keyI }
+		value, _ := h1.build(ctx, t, listTestFunctions(&runs1), listTestOverrides, keyX)
+		require.Equal(t, uint32(2001+1), value)
+
+		// A third build first obtains a hit on Y's graphlet, and
+		// then on X's. It is performed once more, using the
+		// claim that storage keeps, which is builder 1's.
+		storage.onClaimTag = nil
+		functions := listTestFunctions(&runs1)
+		const keyYX = 31
+		functions[keyYX] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			y, ok := get(keyY)
+			if !ok {
+				return 0, false
+			}
+			x, ok := get(keyX)
+			return x + y, ok
+		}
+		h3 := newCacheTestHarnessWithStorage(storage)
+		h3.isImpure = func(key uint32) bool { return key == keyI }
+		h3.builds = 200
+		value, evaluations, attempts, err := h3.buildRestarting(ctx, t, functions, listTestOverrides, keyYX)
+		require.NoError(t, err)
+		require.Equal(t, 2, attempts)
+		require.Equal(t, uint32(2002+2003), value)
+		require.Zero(t, evaluations[keyI])
+
+		// The build after it is performed once.
+		value, evaluations, attempts, err = h3.buildRestarting(ctx, t, functions, listTestOverrides, keyYX)
+		require.NoError(t, err)
+		require.Equal(t, 1, attempts)
+		require.Equal(t, uint32(2002+2003), value)
+		require.Empty(t, evaluations)
 	})
 
 	t.Run("SameLookupsAsPureKeys", func(t *testing.T) {

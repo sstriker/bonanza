@@ -138,6 +138,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
 			/* hoistedKeys = */ nil,
+			/* verifyListedClaims = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -265,6 +266,7 @@ func TestRecursiveComputer(t *testing.T) {
 					/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 					/* minimumCachedGraphletHeight = */ 6,
 					/* hoistedKeys = */ nil,
+					/* verifyListedClaims = */ false,
 				)
 
 				keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -366,6 +368,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
 			/* hoistedKeys = */ nil,
+			/* verifyListedClaims = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -443,6 +446,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
 			/* hoistedKeys = */ nil,
+			/* verifyListedClaims = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -526,6 +530,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
 			/* hoistedKeys = */ nil,
+			/* verifyListedClaims = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -610,6 +615,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
 			/* hoistedKeys = */ nil,
+			/* verifyListedClaims = */ false,
 		)
 
 		keyState2, err := recursiveComputer.GetOrCreateKeyState(
@@ -743,6 +749,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
 			/* hoistedKeys = */ nil,
+			/* verifyListedClaims = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -833,6 +840,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
 			/* hoistedKeys = */ nil,
+			/* verifyListedClaims = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -920,6 +928,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
 			/* hoistedKeys = */ nil,
+			/* verifyListedClaims = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -1020,6 +1029,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
 			/* hoistedKeys = */ nil,
+			/* verifyListedClaims = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -1122,6 +1132,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
 			/* hoistedKeys = */ nil,
+			/* verifyListedClaims = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(
@@ -1220,6 +1231,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
 			/* hoistedKeys = */ nil,
+			/* verifyListedClaims = */ false,
 		)
 
 		keyState, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(18))
@@ -1320,6 +1332,7 @@ func TestRecursiveComputerObject(t *testing.T) {
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
 			/* hoistedKeys = */ nil,
+			/* verifyListedClaims = */ false,
 		), queues
 	}
 	computeValue := func(onObject func(any)) func(context.Context, model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {
