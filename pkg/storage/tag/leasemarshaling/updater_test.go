@@ -63,25 +63,26 @@ func TestUpdater(t *testing.T) {
 	}
 
 	t.Run("EmptyLease", func(t *testing.T) {
-		baseUpdater.EXPECT().UpdateTag(ctx, namespace, key, signedValue, nil)
+		baseUpdater.EXPECT().UpdateTag(ctx, namespace, key, signedValue, nil).Return(signedValue, nil)
 
-		require.NoError(t, updater.UpdateTag(ctx, namespace, key, signedValue, nil))
+		kept, err := updater.UpdateTag(ctx, namespace, key, signedValue, nil)
+		require.NoError(t, err)
+		require.Equal(t, signedValue, kept)
 	})
 
 	t.Run("InvalidLease", func(t *testing.T) {
 		marshaler.EXPECT().UnmarshalLease([]byte{1, 2, 3}).Return(nil, status.Error(codes.InvalidArgument, "Incorrect length"))
 
-		testutil.RequireEqualStatus(
-			t,
-			status.Error(codes.InvalidArgument, "Invalid lease: Incorrect length"),
-			updater.UpdateTag(ctx, namespace, key, signedValue, []byte{1, 2, 3}),
-		)
+		_, err := updater.UpdateTag(ctx, namespace, key, signedValue, []byte{1, 2, 3})
+		testutil.RequireEqualStatus(t, status.Error(codes.InvalidArgument, "Invalid lease: Incorrect length"), err)
 	})
 
 	t.Run("ValidLease", func(t *testing.T) {
 		marshaler.EXPECT().UnmarshalLease([]byte{4, 5, 6}).Return(42, nil)
-		baseUpdater.EXPECT().UpdateTag(ctx, namespace, key, signedValue, 42)
+		baseUpdater.EXPECT().UpdateTag(ctx, namespace, key, signedValue, 42).Return(signedValue, nil)
 
-		require.NoError(t, updater.UpdateTag(ctx, namespace, key, signedValue, []byte{4, 5, 6}))
+		kept, err := updater.UpdateTag(ctx, namespace, key, signedValue, []byte{4, 5, 6})
+		require.NoError(t, err)
+		require.Equal(t, signedValue, kept)
 	})
 }

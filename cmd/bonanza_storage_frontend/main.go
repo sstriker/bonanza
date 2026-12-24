@@ -155,6 +155,7 @@ func serve[TLease any](
 				dag.NewUploaderServer(
 					objectUploader,
 					objectStoreSemaphore,
+					tagResolver,
 					tagUpdater,
 					configuration.GetMaximumUnfinalizedDagsCount(),
 					maximumUnfinalizedParentsLimit,

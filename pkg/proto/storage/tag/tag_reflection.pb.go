@@ -10,13 +10,14 @@ import (
 )
 
 const rawTagFileDescriptor = "" +
-	"\x16\xa4\t\f\x00v\x00\xec\x00h\x01\x1c\x02\x18\x03\xae\x03" +
+	"\x16\xd4\n\x0e\x00v\x00\f\x01\x88\x01<\x028\x03\xce\x03\xd6\x04" +
 	"\f^bonanza.storage.tag.Key\x02." +
 	"\x1cHLsignaturePublicKey\x01\v" +
 	"\x1c\x10\x14hash\x02\v" +
-	"\ffbonanza.storage.tag.Value\x02\x1c" +
+	"\ff\x00bonanza.storage.tag.Value\x04\x1c<" +
 	"\x1c$(reference\x01\v" +
-	"\\$(,timestamp\x02\r\x03" +
+	"\\$(,timestamp\x02\r\x02" +
+	"\x1c$(keepFirst\x03\x01" +
 	"\f~bonanza.storage.tag.SignedValue\x02\x1a" +
 	"\x9c\x01\x14\x18\x1cvalue\x01\r\x01" +
 	"\x1c$(signature\x02\v" +
@@ -27,7 +28,7 @@ const rawTagFileDescriptor = "" +
 	"\f\x96\x00bonanza.storage.tag.ResolveTagRequest\x06&6d" +
 	"\xdc\x01$(,0namespace\x01\r\x01\x01" +
 	"\x1c\f\x10key\x02\r" +
-	"\\@DHminimumTimestamp\x03\r\x03" +
+	"\\@DHminimumTimestamp\x03\r\x02" +
 	"\xdc\x01X\\`dleaseValidationContext\x04\r\x01\x0e" +
 	"\f\x9a\x00bonanza.storage.tag.ResolveTagResponse\x02&" +
 	"\x9c\x01,04signedValue\x01\r\x02" +
@@ -37,7 +38,9 @@ const rawTagFileDescriptor = "" +
 	"\x1c\f\x10key\x02\r" +
 	"\x9c\x01,04signedValue\x03\r\x02" +
 	"\x1c\x14\x18lease\x04\v" +
-	"\xdc\x01X\\`dleaseValidationContext\x05\r\x01\x0ebonanza.storage.tag"
+	"\xdc\x01X\\`dleaseValidationContext\x05\r\x01\x0e" +
+	"\f\x94bonanza.storage.tag.UpdateTagResponse" +
+	"\x9c\x01,04signedValue\x01\r\x02bonanza.storage.tag"
 
 // TagFileDescriptor contains the schema of bonanza.build/pkg/proto/storage/tag/tag.proto.
-var TagFileDescriptor = reflection.NewFileDescriptor(rawTagFileDescriptor, object.ObjectFileDescriptor, wellknown.EmptyFileDescriptor, wellknown.TimestampFileDescriptor)
+var TagFileDescriptor = reflection.NewFileDescriptor(rawTagFileDescriptor, object.ObjectFileDescriptor, wellknown.TimestampFileDescriptor)

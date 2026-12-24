@@ -22,6 +22,7 @@ go_library(
 go_test(
     name = "mirrored_test",
     srcs = [
+        "convergence_test.go",
         "mocks_tag_test.go",
         "resolver_test.go",
         "updater_test.go",
@@ -30,8 +31,12 @@ go_test(
     deps = [
         "//pkg/proto/storage/object",
         "//pkg/storage/object",
+        "//pkg/storage/object/flatbacked",
         "//pkg/storage/object/mirrored",
         "//pkg/storage/tag",
+        "//pkg/storage/tag/local",
+        "@com_github_buildbarn_bb_storage//pkg/clock",
+        "@com_github_buildbarn_bb_storage//pkg/lossymap",
         "@com_github_buildbarn_bb_storage//pkg/testutil",
         "@com_github_buildbarn_bb_storage//pkg/util",
         "@com_github_stretchr_testify//require",

@@ -143,6 +143,17 @@ func (b *Manifest_TagBuilder) SetSignature(value []byte) *Manifest_TagBuilder {
 	return b
 }
 
+// SetKeepFirst sets field keep_first.
+func (b *Manifest_TagBuilder) SetKeepFirst(value bool) *Manifest_TagBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x40
+	} else {
+		b.state &^= 0x40
+	}
+	return b
+}
+
 // HasKey returns whether field key is set.
 func (b *Manifest_TagBuilder) HasKey() bool {
 	return b.f1.IsSet()
@@ -161,6 +172,11 @@ func (b *Manifest_TagBuilder) HasTimestamp() bool {
 // GetSignature returns the value of field signature.
 func (b *Manifest_TagBuilder) GetSignature() []byte {
 	return b.f4
+}
+
+// GetKeepFirst returns the value of field keep_first.
+func (b *Manifest_TagBuilder) GetKeepFirst() bool {
+	return (b.state&0x40 != 0)
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -188,14 +204,18 @@ func (b *Manifest_TagBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		mask |= 0x20
 		payloadsSize += uint64(len(b.f4))
 	}
+	if b.state&0x40 != 0 {
+		mask |= 0x40
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x40 != 0)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *Manifest_TagBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [4]int
-	var layouts [4]protorecord.FieldLayout
+	var sizes [5]int
+	var layouts [5]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -223,6 +243,11 @@ func (b *Manifest_TagBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = len(b.f4)
 		n++
 	}
+	if b.state&0x40 != 0 {
+		mask |= 0x40
+		sizes[n] = protorecord.SizeBool((b.state&0x40 != 0))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -238,6 +263,9 @@ func (b *Manifest_TagBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x20 != 0 {
 		dst = append(dst, b.f4...)
+	}
+	if mask&0x40 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x40 != 0))
 	}
 	return dst
 }

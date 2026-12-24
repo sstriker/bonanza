@@ -212,6 +212,7 @@ func main() {
 		tagStore := tag_local.NewStore(
 			tagsMap,
 			clock.SystemClock,
+			getWatermark,
 			getLeaseRenewalCutoff,
 		)
 

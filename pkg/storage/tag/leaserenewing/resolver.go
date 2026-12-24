@@ -106,12 +106,16 @@ func (r *Resolver[TNamespace, TReference, TLease]) ResolveTag(ctx context.Contex
 	}
 
 	// Update the tag to use the new lease. This permits lookups for
-	// the same tag in the nearby future to go faster.
-	if err := r.tagStore.UpdateTag(ctx, namespace, key, signedValue, lease); err != nil {
+	// the same tag in the nearby future to go faster. If the tag is a
+	// claim, a claim that was signed earlier may have been stored in
+	// the meantime. As the lease of its objects was not renewed,
+	// report it as incomplete.
+	kept, err := r.tagStore.UpdateTag(ctx, namespace, key, signedValue, lease)
+	if err != nil {
 		var badSignedValue tag.SignedValue
 		return badSignedValue, false, util.StatusWrapf(err, "Failed to update tag with lease for object with reference %s", localReference)
 	}
-	return signedValue, true, nil
+	return kept, kept.Equal(signedValue), nil
 }
 
 // renewLease obtains a lease for an object, renewing the leases of

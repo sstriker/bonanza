@@ -98,6 +98,7 @@ func newTagFromView(m model_core.Message[model_archive_pb.Manifest_TagView, obje
 		tag.Value{
 			Reference: m.OutgoingReferences.GetOutgoingReference(rootIndex),
 			Timestamp: timestamp,
+			KeepFirst: m.Message.GetKeepFirst(),
 		},
 		(*[ed25519.SignatureSize]byte)(signature),
 	)
@@ -149,6 +150,7 @@ func (m *Manifest) ToContents(referenceFormat object.ReferenceFormat) (*object.C
 					SetRoot(addRoot(t.SignedValue.Value.Reference)).
 					SetTimestamp(wellknown.NewTimestampBuilderFromTime(t.SignedValue.Value.Timestamp).Build()).
 					SetSignature(t.SignedValue.Signature[:]).
+					SetKeepFirst(t.SignedValue.Value.KeepFirst).
 					Build())
 			}
 			untaggedRootReferences := make([]*model_core_pb.Reference, 0, len(untaggedRoots))
