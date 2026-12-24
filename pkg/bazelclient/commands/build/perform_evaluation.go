@@ -43,6 +43,7 @@ import (
 	"golang.org/x/sync/semaphore"
 	"golang.org/x/term"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
@@ -331,6 +332,12 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 		if progressReference != nil {
 			var err error
 			progress, err = progressReader.ReadObject(context.Background(), *progressReference)
+			if status.Code(err) == codes.Unavailable {
+				// Connection with storage was lost.
+				// This should not cause the build to
+				// fail, as there will be more updates.
+				continue
+			}
 			if err != nil {
 				logger.Fatal(formatted.Textf("Failed to read progress message: %s", err))
 			}

@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"time"
 
 	"bonanza.build/pkg/bazelclient/arguments"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/security/advancedtls"
@@ -41,5 +43,18 @@ func NewGRPCClient(endpoint string, commonFlags *arguments.CommonFlags) (*grpc.C
 		return nil, errors.New("scheme is not supported")
 	}
 
-	return grpc.NewClient(target, grpc.WithTransportCredentials(clientCredentials))
+	// By default, gRPC may wait up to two minutes before attempting to
+	// reconnect. Reconnect more frequently than that, as schedulers
+	// only permit clients to reattach to actions for a short amount of
+	// time.
+	backoffConfig := backoff.DefaultConfig
+	backoffConfig.MaxDelay = 5 * time.Second
+	return grpc.NewClient(
+		target,
+		grpc.WithTransportCredentials(clientCredentials),
+		grpc.WithConnectParams(grpc.ConnectParams{
+			Backoff:           backoffConfig,
+			MinConnectTimeout: 20 * time.Second,
+		}),
+	)
 }
