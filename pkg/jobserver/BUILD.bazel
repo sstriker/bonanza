@@ -1,0 +1,105 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "jobserver",
+    srcs = [
+        "allocate.go",
+        "fifo_other.go",
+        "fifo_unix.go",
+        "ioctl_bsd.go",
+        "ioctl_linux.go",
+        "pool.go",
+    ],
+    importpath = "bonanza.build/pkg/jobserver",
+    visibility = ["//visibility:public"],
+    deps = select({
+        "@rules_go//go/platform:aix": [
+            "@org_golang_google_grpc//codes",
+            "@org_golang_google_grpc//status",
+        ],
+        "@rules_go//go/platform:android": [
+            "@com_github_buildbarn_bb_storage//pkg/util",
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:darwin": [
+            "@com_github_buildbarn_bb_storage//pkg/util",
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:dragonfly": [
+            "@org_golang_google_grpc//codes",
+            "@org_golang_google_grpc//status",
+        ],
+        "@rules_go//go/platform:freebsd": [
+            "@com_github_buildbarn_bb_storage//pkg/util",
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:illumos": [
+            "@org_golang_google_grpc//codes",
+            "@org_golang_google_grpc//status",
+        ],
+        "@rules_go//go/platform:ios": [
+            "@com_github_buildbarn_bb_storage//pkg/util",
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:js": [
+            "@org_golang_google_grpc//codes",
+            "@org_golang_google_grpc//status",
+        ],
+        "@rules_go//go/platform:linux": [
+            "@com_github_buildbarn_bb_storage//pkg/util",
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:netbsd": [
+            "@org_golang_google_grpc//codes",
+            "@org_golang_google_grpc//status",
+        ],
+        "@rules_go//go/platform:openbsd": [
+            "@org_golang_google_grpc//codes",
+            "@org_golang_google_grpc//status",
+        ],
+        "@rules_go//go/platform:osx": [
+            "@org_golang_google_grpc//codes",
+            "@org_golang_google_grpc//status",
+        ],
+        "@rules_go//go/platform:plan9": [
+            "@org_golang_google_grpc//codes",
+            "@org_golang_google_grpc//status",
+        ],
+        "@rules_go//go/platform:qnx": [
+            "@org_golang_google_grpc//codes",
+            "@org_golang_google_grpc//status",
+        ],
+        "@rules_go//go/platform:solaris": [
+            "@org_golang_google_grpc//codes",
+            "@org_golang_google_grpc//status",
+        ],
+        "@rules_go//go/platform:windows": [
+            "@org_golang_google_grpc//codes",
+            "@org_golang_google_grpc//status",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+go_test(
+    name = "jobserver_test",
+    srcs = [
+        "allocate_test.go",
+        "fifo_unix_test.go",
+    ],
+    embed = [":jobserver"],
+    deps = [
+        "@com_github_stretchr_testify//require",
+    ] + select({
+        "@rules_go//go/platform:android": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:freebsd": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:linux": [
+            "@org_golang_x_sys//unix",
+        ],
+        "//conditions:default": [],
+    }),
+)

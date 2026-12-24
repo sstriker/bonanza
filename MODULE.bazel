@@ -158,6 +158,7 @@ use_repo(
     "org_golang_x_exp",
     "org_golang_x_lint",
     "org_golang_x_sync",
+    "org_golang_x_sys",
     "org_golang_x_term",
     "org_uber_go_mock",
 )
