@@ -5,6 +5,7 @@ go_library(
     name = "btree",
     srcs = [
         "all_leaves.go",
+        "all_leaves_by_level.go",
         "builder.go",
         "chunker_factory.go",
         "find.go",
@@ -34,12 +35,14 @@ go_library(
         "//pkg/proto/model/filesystem",
         "//pkg/storage/object",
         "@com_github_buildbarn_bb_storage//pkg/util",
+        "@org_golang_x_sync//errgroup",
     ],
 )
 
 go_test(
     name = "btree_test",
     srcs = [
+        "all_leaves_by_level_test.go",
         "all_leaves_test.go",
         "find_test.go",
         "height_aware_builder_root_test.go",
@@ -59,6 +62,7 @@ go_test(
         "//pkg/model/chunking",
         "//pkg/model/core",
         "//pkg/model/encoding",
+        "//pkg/model/parser",
         "//pkg/proto/encoding/protorecord/list",
         "//pkg/proto/model/core",
         "//pkg/proto/model/core/btree",
@@ -67,6 +71,8 @@ go_test(
         "//pkg/storage/object",
         "@com_github_buildbarn_bb_storage//pkg/util",
         "@com_github_stretchr_testify//require",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
         "@org_uber_go_mock//gomock",
     ],
 )
