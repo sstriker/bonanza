@@ -108,6 +108,16 @@ func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]b
 	return nil
 }
 
+func (s *cacheTestStorage) ClaimTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) (object.LocalReference, error) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if kept, ok := s.tags[keyHash]; ok {
+		return kept, nil
+	}
+	s.tags[keyHash] = reference
+	return reference, nil
+}
+
 // cacheTestClock is a clock whose time can be adjusted by tests.
 type cacheTestClock struct {
 	clock.Clock

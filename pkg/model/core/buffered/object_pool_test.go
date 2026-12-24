@@ -13,7 +13,9 @@ import (
 	"bonanza.build/pkg/model/core/buffered"
 	dag_pb "bonanza.build/pkg/proto/storage/dag"
 	object_pb "bonanza.build/pkg/proto/storage/object"
+	tag_pb "bonanza.build/pkg/proto/storage/tag"
 	"bonanza.build/pkg/storage/object"
+	"bonanza.build/pkg/storage/tag"
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/eviction"
@@ -376,7 +378,9 @@ func TestObjectPool(t *testing.T) {
 	t.Run("CollapsedReferenceIndices", func(t *testing.T) {
 		// Two parents share the same child. The server may
 		// acknowledge both reference indices of the child
-		// using a single FinalizeObject message.
+		// using a single FinalizeObject message. One of the
+		// three DAGs that may be unfinalized is reserved for
+		// claims.
 		parent1 := mustNewContents([]object.LocalReference{leaf1.LocalReference}, "Parent 1")
 		parent2 := mustNewContents([]object.LocalReference{leaf1.LocalReference}, "Parent 2")
 		first, second := parent1, parent2
@@ -385,7 +389,7 @@ func TestObjectPool(t *testing.T) {
 		}
 
 		var leaf1Reference, firstReference, secondReference buffered.Reference
-		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 2, func(h *objectPoolHarness) {
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 3, func(h *objectPoolHarness) {
 			leaf1Reference = h.capture(leaf1)
 			firstReference = h.capture(first)
 			secondReference = h.capture(second)
@@ -418,7 +422,7 @@ func TestObjectPool(t *testing.T) {
 			first, second = second, first
 		}
 
-		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 2, func(h *objectPoolHarness) {
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 3, func(h *objectPoolHarness) {
 			h.capture(leaf1)
 			h.capture(first)
 			h.capture(second)
@@ -683,5 +687,122 @@ func TestObjectPool(t *testing.T) {
 		require.Equal(t, codes.PermissionDenied, grpc_status.Code(tagUpdater.UpdateTag(context.Background(), [32]byte{}, buffered.Reference{
 			LocalReference: leaf1.LocalReference,
 		})))
+	})
+	t.Run("ClaimTag", func(t *testing.T) {
+		// Claims are written with keep_first set, and the
+		// caller waits for storage to report which value the
+		// tag holds.
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 10, nil)
+		privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		tagUpdater := buffered.NewTagBoundUpdater(h.pool, privateKey, clock.SystemClock)
+		var keyHash [32]byte
+		keyHash[0] = 42
+
+		// A claim that is kept.
+		reference := h.capture(leaf1)
+		h.expectInitiateDAG(leaf1.LocalReference)
+		type result struct {
+			reference buffered.Reference
+			err       error
+		}
+		results := make(chan result, 1)
+		go func() {
+			kept, err := tagUpdater.ClaimTag(context.Background(), keyHash, reference)
+			results <- result{reference: kept, err: err}
+		}()
+		rootTag := h.expectRequest().GetInitiateDag().GetRootTag()
+		require.True(t, rootTag.GetKeepFirst())
+		h.requestAndExpectContents(0, leaf1)
+		h.finalizeObject(0, 1, nil)
+		h.respond(dag_pb.UploadDagsResponse_builder{
+			FinalizeTag: dag_pb.UploadDagsResponse_FinalizeTag_builder{
+				RootReferenceIndex: 1,
+				SignedValue: tag_pb.SignedValue_builder{
+					Value: tag_pb.Value_builder{
+						Reference: leaf1.LocalReference.GetRawReference(),
+						Timestamp: rootTag.GetTimestamp(),
+						KeepFirst: true,
+					}.Build(),
+					Signature: rootTag.GetSignature(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		r := <-results
+		require.NoError(t, r.err)
+		require.Equal(t, reference, r.reference)
+
+		// A claim that loses to one that was stored before.
+		// The reference of the stored claim is returned.
+		otherValue := tag.Value{
+			Reference: leaf2.LocalReference,
+			Timestamp: time.Unix(1000, 0),
+			KeepFirst: true,
+		}
+		otherSignedValue, err := otherValue.Sign(privateKey, keyHash)
+		require.NoError(t, err)
+		go func() {
+			kept, err := tagUpdater.ClaimTag(context.Background(), keyHash, reference)
+			results <- result{reference: kept, err: err}
+		}()
+		require.True(t, h.expectRequest().GetInitiateDag().GetRootTag().GetKeepFirst())
+		h.finalizeObject(2, 0, nil)
+		h.respond(dag_pb.UploadDagsResponse_builder{
+			FinalizeTag: dag_pb.UploadDagsResponse_FinalizeTag_builder{
+				RootReferenceIndex: 2,
+				SignedValue:        otherSignedValue.ToProto(),
+			}.Build(),
+		}.Build())
+		r = <-results
+		require.NoError(t, r.err)
+		require.Equal(t, leaf2.LocalReference, r.reference.LocalReference)
+		require.NoError(t, h.pool.FlushTags(context.Background()))
+		h.close()
+	})
+
+	t.Run("ClaimTagPrioritized", func(t *testing.T) {
+		// A claim is sent before tags and objects that are
+		// queued, and is not blocked by DAGs of objects
+		// occupying all other slots.
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 2, nil)
+		privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		tagUpdater := buffered.NewTagBoundUpdater(h.pool, privateKey, clock.SystemClock)
+
+		h.capture(leaf1)
+		h.expectInitiateDAG(leaf1.LocalReference)
+		h.capture(leaf2)
+		require.NoError(t, tagUpdater.UpdateTag(context.Background(), [32]byte{1}, buffered.Reference{
+			LocalReference: leaf1.LocalReference,
+		}))
+		h.expectNoRequest()
+
+		go tagUpdater.ClaimTag(context.Background(), [32]byte{2}, buffered.Reference{
+			LocalReference: leaf1.LocalReference,
+		})
+		require.True(t, h.expectRequest().GetInitiateDag().GetRootTag().GetKeepFirst())
+		h.close()
+	})
+
+	t.Run("ClaimTagStreamFailure", func(t *testing.T) {
+		// If the stream fails, callers waiting for claims are
+		// woken up with the error.
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 10, nil)
+		privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		tagUpdater := buffered.NewTagBoundUpdater(h.pool, privateKey, clock.SystemClock)
+
+		errs := make(chan error, 2)
+		for i := range 2 {
+			go func() {
+				_, err := tagUpdater.ClaimTag(context.Background(), [32]byte{byte(i)}, buffered.Reference{
+					LocalReference: leaf1.LocalReference,
+				})
+				errs <- err
+			}()
+		}
+		require.NotNil(t, h.expectRequest().GetInitiateDag())
+		h.finalizeObject(0, 0, grpc_status.New(codes.Internal, "Disk on fire").Proto())
+		for range 2 {
+			require.Equal(t, codes.Internal, grpc_status.Code(<-errs))
+		}
+		require.Equal(t, codes.Internal, grpc_status.Code(<-h.errChan))
 	})
 }
