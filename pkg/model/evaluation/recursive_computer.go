@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"hash/maphash"
 	"log"
 	"maps"
 	"slices"
@@ -24,6 +25,7 @@ import (
 	model_tag "bonanza.build/pkg/model/tag"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
+	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
 	model_core_spill_pb "bonanza.build/pkg/proto/model/core/spill"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	model_evaluation_cache_pb "bonanza.build/pkg/proto/model/evaluation/cache"
@@ -109,6 +111,7 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	lookupResultReader                 model_parser.MessageObjectReader[TReference, model_evaluation_cache_pb.LookupResultView]
 	lookupResultInitialReader          model_parser.MessageObjectReader[TReference, model_evaluation_cache_pb.LookupResult_InitialView]
 	keysReader                         model_parser.MessageObjectReader[TReference, list_pb.ListView[model_evaluation_pb.KeysView]]
+	impureEvaluationsReader            model_parser.MessageObjectReader[TReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]]
 	lookupResultCreator                model_core.KeyedMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResultView]
 	clock                              clock.Clock
 	hoistedKeys                        *HoistedKeys
@@ -121,11 +124,13 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// messages containing Spillable fields that are stored in
 	// evaluation results.
 	btreeOptions               btree.Options[TMetadata]
+	impureEvaluationsOptions   btree.Options[TMetadata]
 	spillOptions               spill.Options[TMetadata]
 	evaluationCreator          model_core.DeterministicMessageObjectCreator[TMetadata, model_evaluation_pb.EvaluationView]
 	evaluationsCreator         model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_evaluation_pb.EvaluationsView]]
 	graphletCreator            model_core.DeterministicMessageObjectCreator[TMetadata, model_evaluation_pb.GraphletView]
 	keysCreator                model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_evaluation_pb.KeysView]]
+	impureEvaluationsCreator   model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]]
 	lookupResultInitialCreator model_core.DeterministicMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResult_InitialView]
 
 	// The maximum amount of time an initial lookup result may
@@ -141,6 +146,10 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// number of graphlets that are written, but causes subsequent
 	// builds to look up more keys individually.
 	minimumCachedGraphletHeight uint32
+
+	// Seed of the hashes by which equal sets of impure keys are
+	// found (see impureKeySets).
+	impureKeySetsSeed maphash.Seed
 
 	lock sync.RWMutex
 
@@ -163,6 +172,167 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	evaluatedKeysWait   bonanza_sync.ConditionVariable
 	uploadingKeys       keyStateList[TReference, TMetadata]
 	completedKeys       keyStateList[TReference, TMetadata]
+
+	// The claims to which impure keys are bound, by key reference.
+	impureClaims map[object.LocalReference]*impureClaim[TReference]
+	// The number of times an impure key that was bound got bound
+	// to another claim. Lists of claims that were written before
+	// may name claims to which keys are no longer bound.
+	claimRebinds uint64
+	// Lists of claims of graphlets that were hit, by reference of
+	// the object holding the list, with their impure keys. They are
+	// not read again.
+	acceptedImpureEvaluations map[object.LocalReference]*impureKeySet[TReference]
+
+	// Sets of impure keys that are the union of other sets, by
+	// hash, so that equal sets are represented by one
+	// impureKeySet, sharing their list of claims.
+	impureKeySetsLock sync.Mutex
+	impureKeySets     map[uint64][]*impureKeySet[TReference]
+}
+
+// impureClaim is the claim of an impure key to which an evaluation is
+// bound. Graphlets written by the evaluation list it for the impure
+// key. Its fields are protected by the RecursiveComputer's lock.
+type impureClaim[TReference any] struct {
+	keyReference object.LocalReference
+	// The tag holding claims of the key. The decoding parameters
+	// of objects referenced by it are those of claimReference.
+	tagKeyHash     [sha256.Size]byte
+	claimReference model_core.Decodable[TReference]
+	// If set, storage named the claim to this evaluation. If not, the
+	// claim is listed: only a list of a graphlet that was hit named
+	// it.
+	confirmed bool
+}
+
+// impureKeySet is a set of impure keys, sorted by key reference. Sets
+// are immutable, and shared between value states. A nil set is empty.
+type impureKeySet[TReference any] struct {
+	claims []*impureClaim[TReference]
+
+	// The object holding the list of claims of the impure keys,
+	// once it has been written or a graphlet that was hit has been
+	// found to list exactly these claims. Graphlets having the set
+	// refer to it, so that the claims are listed by one object.
+	list atomic.Pointer[impureEvaluationsObject[TReference]]
+}
+
+// impureEvaluationsObject is an object holding a list of claims.
+type impureEvaluationsObject[TReference any] struct {
+	reference model_core.Decodable[TReference]
+	// The value of RecursiveComputer.claimRebinds when the list
+	// was built. If it changed, the list may name claims to which
+	// impure keys are no longer bound.
+	claimRebinds uint64
+}
+
+// getClaims returns the claims of the impure keys in a set.
+func (s *impureKeySet[TReference]) getClaims() []*impureClaim[TReference] {
+	if s == nil {
+		return nil
+	}
+	return s.claims
+}
+
+// compareImpureClaims orders claims of impure keys by key reference.
+func compareImpureClaims[TReference any](a, b *impureClaim[TReference]) int {
+	return bytes.Compare(a.keyReference.GetRawReference(), b.keyReference.GetRawReference())
+}
+
+// mergeImpureClaims returns the union of two sorted lists of claims. If
+// the union is equal to a, a is returned.
+func mergeImpureClaims[TReference any](a, b []*impureClaim[TReference]) []*impureClaim[TReference] {
+	// Count the claims of b that are absent in a, so that no
+	// allocation is made if there are none.
+	extra := 0
+	for i, j := 0, 0; j < len(b); {
+		if i == len(a) {
+			extra += len(b) - j
+			break
+		}
+		if c := compareImpureClaims(a[i], b[j]); c < 0 {
+			i++
+		} else if c > 0 {
+			extra++
+			j++
+		} else {
+			i++
+			j++
+		}
+	}
+	if extra == 0 {
+		return a
+	}
+
+	union := make([]*impureClaim[TReference], 0, len(a)+extra)
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		if c := compareImpureClaims(a[i], b[j]); c < 0 {
+			union = append(union, a[i])
+			i++
+		} else if c > 0 {
+			union = append(union, b[j])
+			j++
+		} else {
+			union = append(union, a[i])
+			i++
+			j++
+		}
+	}
+	union = append(union, a[i:]...)
+	return append(union, b[j:]...)
+}
+
+// unionImpureKeySets merges non-empty sets of impure keys. If the union
+// is equal to one of the sets, that set is returned. Otherwise the set
+// that represents the union in this evaluation is returned.
+func (rc *RecursiveComputer[TReference, TMetadata]) unionImpureKeySets(sets []*impureKeySet[TReference]) *impureKeySet[TReference] {
+	if len(sets) == 0 {
+		return nil
+	}
+
+	// Merge the other sets into the largest one, as it is the most
+	// likely to contain all others.
+	largest := sets[0]
+	for _, set := range sets[1:] {
+		if len(set.claims) > len(largest.claims) {
+			largest = set
+		}
+	}
+	union := largest.claims
+	for _, set := range sets {
+		if set != largest {
+			union = mergeImpureClaims(union, set.claims)
+		}
+	}
+	if len(union) == len(largest.claims) {
+		return largest
+	}
+	return rc.internImpureKeySet(union)
+}
+
+// internImpureKeySet returns the set of impure keys having the provided
+// claims, sorted by key reference. If an equal set was returned before,
+// that set is returned.
+func (rc *RecursiveComputer[TReference, TMetadata]) internImpureKeySet(claims []*impureClaim[TReference]) *impureKeySet[TReference] {
+	var hash maphash.Hash
+	hash.SetSeed(rc.impureKeySetsSeed)
+	for _, claim := range claims {
+		hash.Write(claim.keyReference.GetRawReference())
+	}
+	sum := hash.Sum64()
+
+	rc.impureKeySetsLock.Lock()
+	defer rc.impureKeySetsLock.Unlock()
+	for _, set := range rc.impureKeySets[sum] {
+		if slices.Equal(set.claims, claims) {
+			return set
+		}
+	}
+	set := &impureKeySet[TReference]{claims: claims}
+	rc.impureKeySets[sum] = append(rc.impureKeySets[sum], set)
+	return set
 }
 
 // NewRecursiveComputer creates a new RecursiveComputer that is in the
@@ -180,6 +350,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	lookupResultReader model_parser.MessageObjectReader[TReference, model_evaluation_cache_pb.LookupResultView],
 	lookupResultInitialReader model_parser.MessageObjectReader[TReference, model_evaluation_cache_pb.LookupResult_InitialView],
 	keysReader model_parser.MessageObjectReader[TReference, list_pb.ListView[model_evaluation_pb.KeysView]],
+	impureEvaluationsReader model_parser.MessageObjectReader[TReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]],
 	cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder,
 	cacheKeyedEncoder model_encoding.KeyedBinaryEncoder,
 	clock clock.Clock,
@@ -203,6 +374,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		lookupResultReader:                 lookupResultReader,
 		lookupResultInitialReader:          lookupResultInitialReader,
 		keysReader:                         keysReader,
+		impureEvaluationsReader:            impureEvaluationsReader,
 		lookupResultCreator:                model_core.NewKeyedMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResultView](referenceFormat, cacheKeyedEncoder),
 		clock:                              clock,
 		hoistedKeys:                        hoistedKeys,
@@ -218,6 +390,10 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 			Capturer:           objectManager,
 			ChunkingParameters: chunkingParameters,
 		},
+		impureEvaluationsOptions: btree.Options[TMetadata]{
+			Capturer:           objectManager,
+			ChunkingParameters: getImpureEvaluationsChunkingParameters(chunkingParameters),
+		},
 		spillOptions: spill.Options[TMetadata]{
 			Capturer:         objectManager,
 			MinimumSizeBytes: chunkingParameters.GetMinimumSizeBytes(),
@@ -226,9 +402,14 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		evaluationsCreator:         model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_evaluation_pb.EvaluationsView]](referenceFormat, cacheDeterministicEncoder),
 		graphletCreator:            model_core.NewDeterministicMessageObjectCreator[TMetadata, model_evaluation_pb.GraphletView](referenceFormat, cacheDeterministicEncoder),
 		keysCreator:                model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_evaluation_pb.KeysView]](referenceFormat, cacheDeterministicEncoder),
+		impureEvaluationsCreator:   model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]](referenceFormat, cacheDeterministicEncoder),
 		lookupResultInitialCreator: model_core.NewDeterministicMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResult_InitialView](referenceFormat, cacheDeterministicEncoder),
 
-		keys: map[object.LocalReference]*KeyState[TReference, TMetadata]{},
+		keys:                      map[object.LocalReference]*KeyState[TReference, TMetadata]{},
+		impureClaims:              map[object.LocalReference]*impureClaim[TReference]{},
+		acceptedImpureEvaluations: map[object.LocalReference]*impureKeySet[TReference]{},
+		impureKeySetsSeed:         maphash.MakeSeed(),
+		impureKeySets:             map[uint64][]*impureKeySet[TReference]{},
 	}
 	rc.blockedKeys.init()
 	rc.evaluatingKeys.init()
@@ -592,6 +773,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 			hoisted:            hoisted,
 			isLookup:           rc.base.IsLookup(key),
 			isImpure:           rc.base.IsImpure(key),
+			identifiesImpure:   rc.base.IdentifiesImpure(key),
 			mustUploadGraphlet: hoisted,
 			keyMessageFetcher:  keyMessageFetcher,
 			valueState:         initialValueState[TReference, TMetadata]{},
@@ -615,6 +797,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 func (rc *RecursiveComputer[TReference, TMetadata]) attachKeyMessageFetcherLocked(ks *KeyState[TReference, TMetadata], key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], keyMessageFetcher messageFetcher[TReference, TMetadata]) {
 	ks.keyMessageFetcher = keyMessageFetcher
 	ks.isImpure = rc.base.IsImpure(key)
+	ks.identifiesImpure = rc.base.IdentifiesImpure(key)
 }
 
 func (rc *RecursiveComputer[TReference, TMetadata]) newEnvironment(ctx context.Context, ks *KeyState[TReference, TMetadata]) *recursivelyComputingEnvironment[TReference, TMetadata] {
@@ -1358,6 +1541,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesCompu
 	}
 	rc.lock.RLock()
 	layout := rc.getGraphletLayoutLocked(ks, directVariableDependencies)
+	impureKeys := rc.getImpureKeysLocked(ks, directVariableDependencies, layout.Nested)
 	rc.lock.RUnlock()
 	hoistedVariableDependencies := sortedKeyStates(layout.Hoisted)
 	if len(hoistedVariableDependencies) == 0 {
@@ -1382,6 +1566,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesCompu
 		variableDependencyValueState: variableDependencyValueState[TReference, TMetadata]{
 			dependenciesHashRecordReference: rc.computeDependenciesHashRecordReference(ks.keyReference, value),
 			graphletHeight:                  layout.Height,
+			impureKeys:                      impureKeys,
 		},
 		computedValueState: computedValueState[TReference, TMetadata]{
 			value: value,
@@ -1482,6 +1667,10 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// in storage before it is used. For keys that are overridden,
 	// this is set together with the message fetcher.
 	isImpure bool
+	// Whether the key is the one through which all readers observe
+	// the value of an impure key. For keys that are overridden,
+	// this is set together with the message fetcher.
+	identifiesImpure bool
 
 	// Small variable fields. These are placed right after the small
 	// constant fields, so that no space is wasted on padding. The
@@ -1710,6 +1899,10 @@ type valueState[TReference object.BasicReference, TMetadata model_core.Reference
 	// when performing cache lookups for keys that depend on this
 	// one.
 	getDependenciesHashRecordReference() object.LocalReference
+	// Get the impure keys of the graphlet returned by getGraphlet().
+	// Graphlets that are written list the claims to which they are
+	// bound.
+	getImpureKeys() *impureKeySet[TReference]
 	// Get the number of levels of graphlets contained in the one
 	// returned by getGraphlet(), including the graphlet itself. This
 	// is used to prevent graphlets of keys that depend on this one
@@ -1762,6 +1955,10 @@ func (unevaluatedValueState[TReference, TMetadata]) getDependenciesHashRecordRef
 }
 
 func (unevaluatedValueState[TReference, TMetadata]) getGraphletHeight() uint32 {
+	panic("key has not finished evaluating")
+}
+
+func (unevaluatedValueState[TReference, TMetadata]) getImpureKeys() *impureKeySet[TReference] {
 	panic("key has not finished evaluating")
 }
 
@@ -1842,6 +2039,10 @@ func (earlyFailedValueState[TReference, TMetadata]) getGraphletHeight() uint32 {
 	panic("key has not evaluated successfully")
 }
 
+func (earlyFailedValueState[TReference, TMetadata]) getImpureKeys() *impureKeySet[TReference] {
+	panic("key has not evaluated successfully")
+}
+
 func (earlyFailedValueState[TReference, TMetadata]) isVariableDependency() bool {
 	panic("key has not evaluated successfully")
 }
@@ -1878,6 +2079,10 @@ func (evaluationFailedValueState[TReference, TMetadata]) getDependenciesHashReco
 }
 
 func (evaluationFailedValueState[TReference, TMetadata]) getGraphletHeight() uint32 {
+	panic("key has not evaluated successfully")
+}
+
+func (evaluationFailedValueState[TReference, TMetadata]) getImpureKeys() *impureKeySet[TReference] {
 	panic("key has not evaluated successfully")
 }
 
@@ -1926,6 +2131,10 @@ func (noDependenciesValueState[TReference, TMetadata]) getGraphletHeight() uint3
 	panic("key cannot be used as a dependency, as its value is not variable")
 }
 
+func (noDependenciesValueState[TReference, TMetadata]) getImpureKeys() *impureKeySet[TReference] {
+	panic("key cannot be used as a dependency, as its value is not variable")
+}
+
 func (noDependenciesValueState[TReference, TMetadata]) isVariableDependency() bool {
 	return false
 }
@@ -1933,6 +2142,12 @@ func (noDependenciesValueState[TReference, TMetadata]) isVariableDependency() bo
 type variableDependencyValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	dependenciesHashRecordReference object.LocalReference
 	graphletHeight                  uint32
+	// The impure keys of the graphlet (see getImpureKeysLocked()).
+	impureKeys *impureKeySet[TReference]
+}
+
+func (vs *variableDependencyValueState[TReference, TMetadata]) getImpureKeys() *impureKeySet[TReference] {
+	return vs.impureKeys
 }
 
 func (vs *variableDependencyValueState[TReference, TMetadata]) getDependenciesHashRecordReference() object.LocalReference {
@@ -2220,10 +2435,20 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			if err != nil {
 				return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
 			}
+			impureKeys, ok, err := rc.bindListedClaims(ctx, model_core.Nested(hitGraphlet, hitGraphlet.Message.GetImpureEvaluations()))
+			if err != nil {
+				return &earlyFailedValueState[TReference, TMetadata]{
+					err: err,
+				}, nil
+			}
+			if !ok {
+				return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
+			}
 			return &variableDependenciesUploadedValueState[TReference, TMetadata]{
 				variableDependencyValueState: variableDependencyValueState[TReference, TMetadata]{
 					dependenciesHashRecordReference: rc.computeDependenciesHashRecordReference(ks.keyReference, value),
 					graphletHeight:                  hitGraphlet.Message.GetHeight(),
+					impureKeys:                      impureKeys,
 				},
 				hitGraphletLookupResultReference: lookupResultReference,
 				hoistedVariableDependencies:      dependencies,
@@ -2242,6 +2467,9 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			if err != nil {
 				return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
 			}
+			rc.lock.Lock()
+			rc.bindConfirmedClaimLocked(ks, tagKeyHash, lookupResultReference.Value)
+			rc.lock.Unlock()
 			newValueState := rc.newVariableDependenciesComputedValueState(ks, dependencies, value)
 			newValueState.valueIsCached = true
 			return newValueState, nil
@@ -2450,11 +2678,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) claimComputedValue(ctx conte
 		return fail(util.StatusWrap(err, "Failed to claim value"))
 	}
 
+	keptClaimReference := model_core.CopyDecodable(claimTagKeyHash, keptReference)
 	if keptReference.GetLocalReference() == ownClaimReference.GetLocalReference() {
 		rc.claimsOwn.Inc()
 	} else {
 		// Storage keeps another claim. Use its value.
-		keptClaimReference := model_core.CopyDecodable(claimTagKeyHash, keptReference)
 		keptClaim, err := rc.lookupResultReader.ReadObject(ctx, keptClaimReference)
 		if err != nil {
 			return fail(util.StatusWrap(err, "Failed to read claim that storage keeps"))
@@ -2479,9 +2707,329 @@ func (rc *RecursiveComputer[TReference, TMetadata]) claimComputedValue(ctx conte
 		}
 	}
 
+	rc.lock.Lock()
+	rc.bindConfirmedClaimLocked(ks, claimTagKeyHash, keptClaimReference.Value)
+	rc.lock.Unlock()
+
 	// The lookup results leading to the claim are written when the
 	// key is uploaded.
 	return rc.newVariableDependenciesComputedValueState(ks, directVariableDependencies, value)
+}
+
+// bindConfirmedClaimLocked binds an impure key to the claim that storage
+// named to this evaluation. This function must be called with the
+// RecursiveComputer's lock held.
+func (rc *RecursiveComputer[TReference, TMetadata]) bindConfirmedClaimLocked(ks *KeyState[TReference, TMetadata], tagKeyHash model_tag.DecodableKeyHash, claimReference TReference) {
+	claim, ok := rc.impureClaims[ks.keyReference]
+	if !ok {
+		claim = &impureClaim[TReference]{keyReference: ks.keyReference}
+		rc.impureClaims[ks.keyReference] = claim
+	}
+	if ok && (claim.tagKeyHash != tagKeyHash.Value || claim.claimReference.Value.GetLocalReference() != claimReference.GetLocalReference()) {
+		rc.claimRebinds++
+	}
+	claim.tagKeyHash = tagKeyHash.Value
+	claim.claimReference = model_core.CopyDecodable(tagKeyHash, claimReference)
+	claim.confirmed = true
+}
+
+// getImpureKeysLocked returns the impure keys of a graphlet: the impure
+// keys that are the root of the graphlet or nested in it at any depth,
+// or whose identifying key is. These are the root itself if it is
+// impure, the impure key that the root identifies, and the impure keys
+// of the graphlets of nested dependencies. Overridden keys are not
+// included, as their values are part of the tag keys of graphlets.
+//
+// This function must be called with the RecursiveComputer's lock
+// held.
+func (rc *RecursiveComputer[TReference, TMetadata]) getImpureKeysLocked(ks *KeyState[TReference, TMetadata], directVariableDependencies []*KeyState[TReference, TMetadata], nestedDependencies map[*KeyState[TReference, TMetadata]]struct{}) *impureKeySet[TReference] {
+	// Only allocate if the graphlet has impure keys, as most
+	// graphlets don't.
+	var sets []*impureKeySet[TReference]
+	addBoundKey := func(ksImpure *KeyState[TReference, TMetadata]) {
+		claim, ok := rc.impureClaims[ksImpure.keyReference]
+		if !ok {
+			panic("impure key in graphlet is not bound")
+		}
+		sets = append(sets, &impureKeySet[TReference]{claims: []*impureClaim[TReference]{claim}})
+	}
+	if ks.isImpure {
+		addBoundKey(ks)
+	} else if ks.identifiesImpure {
+		for _, ksDep := range directVariableDependencies {
+			if ksDep.isImpure && !ksDep.valueState.isOverridden() {
+				addBoundKey(ksDep)
+			}
+		}
+	}
+	for ksDep := range nestedDependencies {
+		if set := ksDep.valueState.getImpureKeys(); set != nil {
+			sets = append(sets, set)
+		}
+	}
+	return rc.unionImpureKeySets(sets)
+}
+
+// bindListedClaims reads the list of claims of a graphlet that was hit,
+// and binds impure keys that are not bound yet to the claims that it
+// lists. It returns the impure keys of the graphlet. If the list is
+// malformed, false is returned.
+func (rc *RecursiveComputer[TReference, TMetadata]) bindListedClaims(ctx context.Context, impureEvaluations model_core.Message[list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView], TReference]) (*impureKeySet[TReference], bool, error) {
+	if !impureEvaluations.Message.IsSet() {
+		return nil, true, nil
+	}
+
+	// Lists of more than one claim are stored in an object, which
+	// graphlets having the same impure keys share. If the list was
+	// read before, its keys are bound already.
+	elements := model_core.Nested(impureEvaluations, impureEvaluations.Message.GetElements())
+	var listReference model_core.Decodable[TReference]
+	isObject := false
+	if elements.Message.Len() == 1 {
+		if node := elements.Message.At(0); node.WhichLevel() == model_core_btree_pb.Node_Parent_case {
+			parent := node.GetParent()
+			var err error
+			listReference, err = model_core.FlattenDecodableReference(model_core.Nested(elements, parent.GetReference()))
+			if err != nil {
+				return nil, false, nil
+			}
+			isObject = true
+			rc.lock.RLock()
+			impureKeys, ok := rc.acceptedImpureEvaluations[listReference.Value.GetLocalReference()]
+			rc.lock.RUnlock()
+			if ok {
+				return impureKeys, true, nil
+			}
+		}
+	}
+
+	leaves, err := btree.AllLeavesByLevel(ctx, rc.impureEvaluationsReader, elements)
+	if err != nil {
+		return nil, false, err
+	}
+	listedClaims := make([]impureClaim[TReference], 0, len(leaves))
+	var previousKeyReference []byte
+	for _, impureEvaluation := range leaves {
+		keyReference, err := rc.referenceFormat.NewLocalReference(impureEvaluation.Message.GetKeyReference())
+		if err != nil {
+			return nil, false, nil
+		}
+		rawKeyReference := keyReference.GetRawReference()
+		if bytes.Compare(previousKeyReference, rawKeyReference) >= 0 {
+			return nil, false, nil
+		}
+		previousKeyReference = rawKeyReference
+		tagKeyHash := impureEvaluation.Message.GetClaimTagKeyHash()
+		if len(tagKeyHash) != sha256.Size {
+			return nil, false, nil
+		}
+		claimReference, err := model_core.FlattenDecodableReference(model_core.Nested(impureEvaluation, impureEvaluation.Message.GetClaimReference()))
+		if err != nil {
+			return nil, false, nil
+		}
+		listedClaims = append(listedClaims, impureClaim[TReference]{
+			keyReference:   keyReference,
+			tagKeyHash:     [sha256.Size]byte(tagKeyHash),
+			claimReference: claimReference,
+		})
+	}
+	if len(listedClaims) == 0 {
+		return nil, true, nil
+	}
+
+	claims := make([]*impureClaim[TReference], 0, len(listedClaims))
+	listsBoundClaims := true
+	rc.lock.Lock()
+	for _, listedClaim := range listedClaims {
+		if ks, ok := rc.keys[listedClaim.keyReference]; ok && ks.valueState.isOverridden() {
+			// The value of an overridden key is part of the
+			// tag keys of graphlets.
+			listsBoundClaims = false
+			continue
+		}
+		claim, ok := rc.impureClaims[listedClaim.keyReference]
+		if !ok {
+			claim = &listedClaim
+			rc.impureClaims[listedClaim.keyReference] = claim
+		} else if claim.tagKeyHash != listedClaim.tagKeyHash || claim.claimReference.Value.GetLocalReference() != listedClaim.claimReference.Value.GetLocalReference() {
+			listsBoundClaims = false
+		}
+		claims = append(claims, claim)
+	}
+	claimRebinds := rc.claimRebinds
+	rc.lock.Unlock()
+	if len(claims) == 0 {
+		return nil, true, nil
+	}
+
+	impureKeys := rc.internImpureKeySet(claims)
+	if isObject {
+		// Graphlets that are written with the same impure keys
+		// can refer to the list if it names the claims to which
+		// the keys are bound.
+		if listsBoundClaims && impureKeys.list.Load() == nil {
+			impureKeys.list.Store(&impureEvaluationsObject[TReference]{
+				reference:    listReference,
+				claimRebinds: claimRebinds,
+			})
+		}
+		rc.lock.Lock()
+		rc.acceptedImpureEvaluations[listReference.Value.GetLocalReference()] = impureKeys
+		rc.lock.Unlock()
+	}
+	return impureKeys, true, nil
+}
+
+// impureEvaluationsNode is a node of a B-tree of type
+// ImpureEvaluations that is under construction.
+type impureEvaluationsNode = btree.Node[model_evaluation_cache_pb.LookupResult_ImpureEvaluationView, wellknown.EmptyView, struct{}]
+
+// impureEvaluationsMinimumSizeBytes is the minimum size of the objects
+// of lists of claims. It is lower than that of other B-trees, so that
+// the lists of sets of impure keys that differ in few keys share most
+// of their objects. Every object that references a claim makes storage
+// check that the claim is present when the object is written.
+const impureEvaluationsMinimumSizeBytes = 1024
+
+// getImpureEvaluationsChunkingParameters returns the chunking
+// parameters of lists of claims, given the ones of other B-trees. The
+// horizon is 8 times the minimum size, which is the ratio that clients
+// use for other B-trees.
+func getImpureEvaluationsChunkingParameters(chunkingParameters chunking.Parameters) chunking.Parameters {
+	if chunkingParameters.GetMinimumSizeBytes() <= impureEvaluationsMinimumSizeBytes {
+		return chunkingParameters
+	}
+	return util.Must(chunking.NewParameters(impureEvaluationsMinimumSizeBytes, 8*impureEvaluationsMinimumSizeBytes, chunkingParameters.GetReferenceFormat()))
+}
+
+// buildImpureEvaluations builds the list of claims from which a
+// graphlet was derived, containing the claims to which its impure keys
+// are bound. A single claim is listed inline. Otherwise the list
+// consists of a parent node referring to an object that holds the
+// claims, which is shared by all graphlets written by this evaluation
+// that have the same impure keys.
+func (rc *RecursiveComputer[TReference, TMetadata]) buildImpureEvaluations(ctx context.Context, impureKeys *impureKeySet[TReference]) (model_core.PatchedMessage[protorecord.Built[list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]], TMetadata], error) {
+	if claims := impureKeys.getClaims(); len(claims) <= 1 {
+		rc.lock.RLock()
+		var claim impureClaim[TReference]
+		if len(claims) > 0 {
+			claim = *claims[0]
+		}
+		rc.lock.RUnlock()
+		return model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) protorecord.Built[list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]] {
+			var elements []protorecord.Built[model_core_btree_pb.NodeView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationView, wellknown.EmptyView]]
+			if len(claims) > 0 {
+				elements = append(elements, rc.buildImpureEvaluation(patcher, &claim).Built)
+			}
+			return (&list_pb.ListBuilder[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]{}).
+				SetElements(protorecord.BuildRepeatedMessage(elements...)).
+				Build()
+		}), nil
+	}
+
+	list, err := rc.getImpureEvaluationsObject(ctx, impureKeys)
+	if err != nil {
+		return model_core.PatchedMessage[protorecord.Built[list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]], TMetadata]{}, err
+	}
+	return model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) protorecord.Built[list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]] {
+		return (&list_pb.ListBuilder[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]{}).
+			SetElements(protorecord.BuildRepeatedMessage(
+				(&model_core_btree_pb.NodeBuilder[model_evaluation_cache_pb.LookupResult_ImpureEvaluationView, wellknown.EmptyView]{}).
+					SetParent(
+						(&model_core_btree_pb.Node_ParentBuilder[model_evaluation_cache_pb.LookupResult_ImpureEvaluationView, wellknown.EmptyView]{}).
+							SetReference(patcher.AddDecodableReference(model_core.CopyDecodable(list, model_core.CaptureExistingObject(rc.objectManager, list.Value))).Build()).
+							Build(),
+					).
+					Build(),
+			)).
+			Build()
+	}), nil
+}
+
+// buildImpureEvaluation builds the entry of a list of claims for a
+// claim of an impure key.
+func (rc *RecursiveComputer[TReference, TMetadata]) buildImpureEvaluation(patcher *model_core.ReferencePatcher[TMetadata], claim *impureClaim[TReference]) impureEvaluationsNode {
+	return btree.NewLeaf[model_evaluation_cache_pb.LookupResult_ImpureEvaluationView, wellknown.EmptyView](
+		(&model_evaluation_cache_pb.LookupResult_ImpureEvaluationBuilder{}).
+			SetKeyReference(claim.keyReference.GetRawReference()).
+			SetClaimTagKeyHash(claim.tagKeyHash[:]).
+			SetClaimReference(patcher.AddDecodableReference(model_core.CopyDecodable(claim.claimReference, model_core.CaptureExistingObject(rc.objectManager, claim.claimReference.Value))).Build()).
+			Build(),
+		struct{}{},
+	)
+}
+
+// getImpureEvaluationsObject returns the object holding the list of
+// the claims to which the impure keys in a set are bound. It is written
+// the first time it is needed, and again if any impure key has been
+// bound to another claim since, as it may list the previous one. This
+// is not tracked per key, as keys are only bound to another claim if
+// storage names a claim other than a listed one, with the same
+// identity.
+func (rc *RecursiveComputer[TReference, TMetadata]) getImpureEvaluationsObject(ctx context.Context, impureKeys *impureKeySet[TReference]) (model_core.Decodable[TReference], error) {
+	rc.lock.RLock()
+	claimRebinds := rc.claimRebinds
+	if list := impureKeys.list.Load(); list != nil && list.claimRebinds == claimRebinds {
+		rc.lock.RUnlock()
+		return list.reference, nil
+	}
+	claims := make([]impureClaim[TReference], 0, len(impureKeys.claims))
+	for _, claim := range impureKeys.claims {
+		claims = append(claims, *claim)
+	}
+	rc.lock.RUnlock()
+
+	impureEvaluationsBuilder := btree.NewBuilder(
+		ctx,
+		rc.impureEvaluationsOptions,
+		rc.impureEvaluationsCreator,
+		btree.Summarizer[model_evaluation_cache_pb.LookupResult_ImpureEvaluationView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_evaluation_cache_pb.LookupResult_ImpureEvaluationView]{}),
+	)
+	defer impureEvaluationsBuilder.Discard()
+	for i := range claims {
+		impureEvaluation := model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) impureEvaluationsNode {
+			return rc.buildImpureEvaluation(patcher, &claims[i])
+		})
+		if err := impureEvaluationsBuilder.PushChild(impureEvaluation); err != nil {
+			return model_core.Decodable[TReference]{}, err
+		}
+	}
+	nodes, err := impureEvaluationsBuilder.FinalizeList()
+	if err != nil {
+		return model_core.Decodable[TReference]{}, err
+	}
+	createdObject, err := rc.impureEvaluationsCreator.CreateObject(
+		model_core.NewPatchedMessage(
+			(&list_pb.ListBuilder[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]{}).
+				SetElements(btree.BuildAll(nodes.Message)).
+				Build(),
+			nodes.Patcher,
+		),
+	)
+	if err != nil {
+		return model_core.Decodable[TReference]{}, err
+	}
+	metadataEntry, err := createdObject.Value.Capture(ctx, rc.objectManager)
+	if err != nil {
+		return model_core.Decodable[TReference]{}, err
+	}
+	reference := model_core.CopyDecodable(createdObject, rc.objectManager.ReferenceObject(metadataEntry))
+
+	// Read the list back, so that the parsed object pool of the
+	// builder holds its objects. Later builds that hit graphlets
+	// listing these claims then don't read the list from storage.
+	// The objects are usually still buffered, so this rarely reads
+	// from storage. As this only fills the pool, errors are
+	// ignored.
+	if list, err := rc.impureEvaluationsReader.ReadObject(ctx, reference); err == nil {
+		_, _ = btree.AllLeavesByLevel(ctx, rc.impureEvaluationsReader, model_core.Nested(list, list.Message.GetElements()))
+	}
+
+	impureKeys.list.Store(&impureEvaluationsObject[TReference]{
+		reference:    reference,
+		claimRebinds: claimRebinds,
+	})
+	return reference, nil
 }
 
 // buildClaim builds the LookupResult message that is the claim of a
@@ -2774,15 +3322,24 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload
 			cacheLookupGranularityGraphlet,
 			vs.hoistedVariableDependencies,
 			rc.newLookupResultStorer(func() (model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata], error) {
+				// List the claims of the impure keys of
+				// the graphlet, so that builds that are
+				// bound to other claims don't use it.
+				impureEvaluations, err := rc.buildImpureEvaluations(groupCtx, vs.impureKeys)
+				if err != nil {
+					return model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata]{}, err
+				}
 				return model_core.MustBuildPatchedMessage(
 					func(patcher *model_core.ReferencePatcher[TMetadata]) *model_evaluation_cache_pb.LookupResultBuilder {
-						return (&model_evaluation_cache_pb.LookupResultBuilder{}).
-							SetHitGraphlet(
-								(&model_evaluation_cache_pb.LookupResult_HitGraphletBuilder{}).
-									SetGraphlet(model_core.Patch(rc.objectManager, vs.graphlet).Merge(patcher)).
-									SetHeight(vs.graphletHeight).
-									Build(),
-							)
+						hitGraphlet := (&model_evaluation_cache_pb.LookupResult_HitGraphletBuilder{}).
+							SetGraphlet(model_core.Patch(rc.objectManager, vs.graphlet).Merge(patcher)).
+							SetHeight(vs.graphletHeight)
+						if vs.impureKeys != nil {
+							hitGraphlet.SetImpureEvaluations(impureEvaluations.Merge(patcher))
+						} else {
+							impureEvaluations.Discard()
+						}
+						return (&model_evaluation_cache_pb.LookupResultBuilder{}).SetHitGraphlet(hitGraphlet.Build())
 					},
 				), nil
 			}),
@@ -3378,6 +3935,9 @@ type (
 	// KeysReaderForTesting is used to generate mocks that
 	// are used by RecursiveComputer's unit tests.
 	KeysReaderForTesting = model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_pb.KeysView]]
+	// ImpureEvaluationsReaderForTesting is used to generate mocks
+	// that are used by RecursiveComputer's unit tests.
+	ImpureEvaluationsReaderForTesting = model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]]
 	// LookupResultReaderForTesting is used to generate mocks that
 	// are used by RecursiveComputer's unit tests.
 	LookupResultReaderForTesting = model_parser.MessageObjectReader[object.LocalReference, model_evaluation_cache_pb.LookupResultView]

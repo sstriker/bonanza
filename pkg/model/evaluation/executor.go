@@ -464,6 +464,13 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 					),
 				),
 				keysReader,
+				model_parser.LookupParsedObjectReader(
+					parsedObjectPoolIngester,
+					model_parser.NewChainedObjectParser(
+						model_parser.NewEncodedObjectParser[buffered.Reference](deterministicActionEncoder),
+						model_parser.NewProtoObjectParser[buffered.Reference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]](),
+					),
+				),
 				deterministicActionEncoder,
 				keyedActionEncoder,
 				e.clock,

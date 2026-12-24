@@ -16,7 +16,7 @@ import (
 )
 
 const rawCacheFileDescriptor = "" +
-	"\x16\\\x11\x10\x00\x10\x01\xea\x01\xa2\x02\xb8\x03h\x04\xb0\x05\xc0\x06r\a" +
+	"\x16L\x15\x12\x00\x10\x01\xea\x01\xa2\x02\xb8\x03h\x04\xb0\x05\xc0\x06l\bf\t" +
 	"\f\xbe\x00bonanza.model.evaluation.cache.ActionTagKeyData\x04.t" +
 	"\\@DHcommonTagKeyData\x01\r\a" +
 	"\x1cx|keyReferencesWithOverridesHash\x02\v" +
@@ -41,9 +41,9 @@ const rawCacheFileDescriptor = "" +
 	"$\x06\x03\x02\b" +
 	"\f\x04\x04\x04" +
 	"\x04\b" +
-	"\x9c\x01,04hitGraphlet\x03\r\a" +
+	"\x9c\x01,04hitGraphlet\x03\r\b" +
 	"\xdc\x01 $(,hitValue\x04\r\x04\x05" +
-	"\x9c\x018<@hitImpureValue\x05\r\b" +
+	"\x9c\x018<@hitImpureValue\x05\r\t" +
 	"\f\xce\x00bonanza.model.evaluation.cache.LookupResult.Initial\x02b" +
 	"\xdc\bX\\`fvariableDependencyKeys\x01\r\x05\x02\x04" +
 	"\b\x06" +
@@ -52,9 +52,20 @@ const rawCacheFileDescriptor = "" +
 	"\f\x04\x04\x04" +
 	"\x04\b" +
 	"\\`dhcontainsIndirectionSince\x02\r\t" +
-	"\f\xde\x00bonanza.model.evaluation.cache.LookupResult.HitGraphlet\x02$" +
+	"\f\xf2\x00bonanza.model.evaluation.cache.LookupResult.ImpureEvaluation\x04" +
+	"\x00\"\x00J\x00" +
+	"\x1c04keyReference\x01\v" +
+	"\x1c<@claimTagKeyHash\x02\v" +
+	"\xdc\x038\x00<\x00@\x00D\x00H\x00claimReference\x03\r\x04\x01" +
+	"\fx\x00bonanza.model.core.object_type\fxbonanza.model.evaluation.cach" +
+	"e\x04LookupResult" +
+	"\f\xde\x00bonanza.model.evaluation.cache.LookupResult.HitGraphlet\x04$:" +
 	"\xdc\x01 $(,graphlet\x01\r\x06\x02" +
 	"\x1c\x18\x1cheight\x02\x06" +
+	"\xdc\bDHLPimpureEvaluations\x03\r\x01" +
+	"$\x06\x03\x02\x04" +
+	"\b\a" +
+	"\x04\b" +
 	"\f\xea\x00bonanza.model.evaluation.cache.LookupResult.HitImpureValue\x06(F" +
 	"z" +
 	"\xdc\x01(,04evaluation\x01\r\x06\x01" +

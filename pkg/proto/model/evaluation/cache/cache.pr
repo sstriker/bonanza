@@ -115,6 +115,27 @@ message LookupResult {
     google.protobuf.Timestamp contains_indirection_since = 2;
   }
 
+  // A claim that a graphlet was derived from.
+  message ImpureEvaluation {
+    // Reference of the impure key.
+    bytes key_reference = 1;
+
+    // Hash of the key of the tag that holds the claims of the impure
+    // key. The decoding parameters of objects referenced by the tag are
+    // those of claim_reference.
+    bytes claim_tag_key_hash = 2;
+
+    // The claim of the impure key that the build writing the graphlet
+    // used.
+    bonanza.model.core.DecodableReference claim_reference = 3
+        [(bonanza.model.core.object_type) = LookupResult];
+  }
+
+  // Claims that a graphlet was derived from, sorted by key_reference. A
+  // key_reference occurs at most once.
+  alias ImpureEvaluations =
+      bonanza.model.core.btree.Node<ImpureEvaluation, google.protobuf.Empty>;
+
   message HitGraphlet {
     // The graphlet that was computed previously.
     bonanza.model.evaluation.Graphlet graphlet = 1;
@@ -124,6 +145,15 @@ message LookupResult {
     // zero. This is used to decide whether keys depending on the current
     // key hoist or nest it, without needing to traverse the graphlet.
     uint32 height = 2;
+
+    // The claims of impure keys whose values the graphlet depends on,
+    // without having them in its tag key: one entry per impure key
+    // that is not overridden, and that is nested in the graphlet at any
+    // depth, or whose identifying key is its root or is nested in it.
+    // The graphlet may only be used by builds that use claims with the
+    // same identities.
+    bonanza.encoding.protorecord.list.List<ImpureEvaluations>
+        impure_evaluations = 3;
   }
 
   // The value of a key of a function that is not pure. It is

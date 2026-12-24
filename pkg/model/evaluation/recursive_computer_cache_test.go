@@ -26,6 +26,7 @@ import (
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
+	"github.com/buildbarn/bb-storage/pkg/eviction"
 	"github.com/buildbarn/bb-storage/pkg/program"
 	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
@@ -46,6 +47,11 @@ type cacheTestStorage struct {
 
 	// The number of times ResolveTag() was called.
 	resolvedTagsCount int
+	// The number of times ReadObject() was called, by reference.
+	readObjectsCounts map[object.LocalReference]int
+	// The number of times CaptureCreatedObject() was called, by
+	// reference.
+	capturedObjectsCounts map[object.LocalReference]int
 
 	// If set, called by UpdateTag() before the tag is written.
 	onUpdateTag func()
@@ -56,8 +62,10 @@ type cacheTestStorage struct {
 
 func newCacheTestStorage() *cacheTestStorage {
 	return &cacheTestStorage{
-		objects: map[object.LocalReference]*object.Contents{},
-		tags:    map[[sha256.Size]byte]object.LocalReference{},
+		objects:               map[object.LocalReference]*object.Contents{},
+		readObjectsCounts:     map[object.LocalReference]int{},
+		capturedObjectsCounts: map[object.LocalReference]int{},
+		tags:                  map[[sha256.Size]byte]object.LocalReference{},
 	}
 }
 
@@ -68,6 +76,7 @@ func (cacheTestMetadata) Discard() {}
 func (s *cacheTestStorage) CaptureCreatedObject(ctx context.Context, createdObject model_core.CreatedObject[model_core.ReferenceMetadata]) (model_core.ReferenceMetadata, error) {
 	s.lock.Lock()
 	s.objects[createdObject.Contents.GetLocalReference()] = createdObject.Contents
+	s.capturedObjectsCounts[createdObject.Contents.GetLocalReference()]++
 	s.lock.Unlock()
 	return cacheTestMetadata{}, nil
 }
@@ -83,6 +92,7 @@ func (*cacheTestStorage) ReferenceObject(capturedObject model_core.MetadataEntry
 func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.LocalReference) (model_core.Message[[]byte, object.LocalReference], error) {
 	s.lock.Lock()
 	contents, ok := s.objects[reference]
+	s.readObjectsCounts[reference]++
 	s.lock.Unlock()
 	if !ok {
 		return model_core.Message[[]byte, object.LocalReference]{}, status.Error(codes.NotFound, "Object not found")
@@ -152,6 +162,8 @@ type cacheTestComputer struct {
 	root      uint32
 	isLookup  func(key uint32) bool
 	isImpure  func(key uint32) bool
+	// Keys that are the identifying keys of impure keys.
+	identifiesImpure func(key uint32) bool
 
 	lock        sync.Mutex
 	evaluations map[uint32]int
@@ -215,8 +227,9 @@ func (c *cacheTestComputer) IsImpure(key model_core.TopLevelMessage[model_core_p
 	return ok && c.isImpure != nil && c.isImpure(n.Value)
 }
 
-func (*cacheTestComputer) IdentifiesImpure(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
-	return false
+func (c *cacheTestComputer) IdentifiesImpure(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
+	n, ok := decodeTestKey(key).(*wrapperspb.UInt32Value)
+	return ok && c.identifiesImpure != nil && c.identifiesImpure(n.Value)
 }
 
 // GetIdentity returns that values of impure keys identify themselves.
@@ -234,6 +247,7 @@ type cacheTestHarness struct {
 	lookupResultReader        model_parser.MessageObjectReader[object.LocalReference, model_evaluation_cache_pb.LookupResultView]
 	lookupResultInitialReader model_parser.MessageObjectReader[object.LocalReference, model_evaluation_cache_pb.LookupResult_InitialView]
 	keysReader                model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_pb.KeysView]]
+	impureEvaluationsReader   model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]]
 	cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder
 	cacheKeyedEncoder         model_encoding.KeyedBinaryEncoder
 	builds                    int
@@ -260,6 +274,10 @@ type cacheTestHarness struct {
 
 	// If set, called to determine whether a key is impure.
 	isImpure func(key uint32) bool
+
+	// If set, called to determine whether a key is the identifying
+	// key of an impure key.
+	identifiesImpure func(key uint32) bool
 
 	// Keys to request during the next build, in addition to the one
 	// that is used to obtain the value of the root key.
@@ -329,8 +347,49 @@ func newCacheTestHarnessWithStorage(storage *cacheTestStorage) *cacheTestHarness
 				model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_evaluation_pb.KeysView]](),
 			),
 		),
+		impureEvaluationsReader: model_parser.NewParsedObjectReader(
+			storage,
+			model_parser.NewChainedObjectParser(
+				model_parser.NewEncodedObjectParser[object.LocalReference](cacheDeterministicEncoder),
+				model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]](),
+			),
+		),
 		cacheDeterministicEncoder: cacheDeterministicEncoder,
 		cacheKeyedEncoder:         cacheKeyedEncoder,
+	}
+}
+
+// poolImpureEvaluations makes the harness read lists of claims through
+// a parsed object pool, as builders do, so that it keeps the objects of
+// lists that it reads or writes across builds.
+func (h *cacheTestHarness) poolImpureEvaluations() {
+	h.impureEvaluationsReader = model_parser.LookupParsedObjectReader(
+		model_parser.NewParsedObjectPoolIngester[object.LocalReference](
+			model_parser.NewParsedObjectPool(eviction.NewLRUSet[model_parser.ParsedObjectEvictionKey](), 1000, 1<<20),
+			h.storage,
+		),
+		model_parser.NewChainedObjectParser(
+			model_parser.NewEncodedObjectParser[object.LocalReference](h.cacheDeterministicEncoder),
+			model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]](),
+		),
+	)
+}
+
+// failingImpureEvaluationsReader is a reader of lists of claims of
+// which every read fails.
+type failingImpureEvaluationsReader struct {
+	model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]]
+}
+
+func (failingImpureEvaluationsReader) ReadObject(ctx context.Context, reference model_core.Decodable[object.LocalReference]) (model_core.Message[list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView], object.LocalReference], error) {
+	return model_core.Message[list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView], object.LocalReference]{}, status.Error(codes.Unavailable, "Storage is unavailable")
+}
+
+// failImpureEvaluationsReads makes every read of a list of claims by
+// the harness fail.
+func (h *cacheTestHarness) failImpureEvaluationsReads() {
+	h.impureEvaluationsReader = failingImpureEvaluationsReader{
+		MessageObjectReader: h.impureEvaluationsReader,
 	}
 }
 
@@ -365,11 +424,12 @@ func (h *cacheTestHarness) build(
 	root uint32,
 ) (uint32, map[uint32]int) {
 	computer := &cacheTestComputer{
-		functions:   functions,
-		root:        root,
-		isLookup:    h.isLookup,
-		isImpure:    h.isImpure,
-		evaluations: map[uint32]int{},
+		functions:        functions,
+		root:             root,
+		isLookup:         h.isLookup,
+		isImpure:         h.isImpure,
+		identifiesImpure: h.identifiesImpure,
+		evaluations:      map[uint32]int{},
 	}
 	queues := h.queues
 	if queues == nil {
@@ -413,6 +473,7 @@ func (h *cacheTestHarness) build(
 		h.lookupResultReader,
 		h.lookupResultInitialReader,
 		h.keysReader,
+		h.impureEvaluationsReader,
 		h.cacheDeterministicEncoder,
 		h.cacheKeyedEncoder,
 		h.clock,
@@ -1181,6 +1242,7 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		h.lookupResultReader,
 		h.lookupResultInitialReader,
 		h.keysReader,
+		h.impureEvaluationsReader,
 		h.cacheDeterministicEncoder,
 		h.cacheKeyedEncoder,
 		h.clock,
