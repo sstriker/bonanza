@@ -367,6 +367,7 @@ type RunnerConfiguration struct {
 	xxx_hidden_EnvironmentVariables                map[string]string                            `protobuf:"bytes,14,rep,name=environment_variables,json=environmentVariables" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	xxx_hidden_BuildDirectoryOwnerUserId           uint32                                       `protobuf:"varint,15,opt,name=build_directory_owner_user_id,json=buildDirectoryOwnerUserId"`
 	xxx_hidden_BuildDirectoryOwnerGroupId          uint32                                       `protobuf:"varint,16,opt,name=build_directory_owner_group_id,json=buildDirectoryOwnerGroupId"`
+	xxx_hidden_JobserverSlots                      uint32                                       `protobuf:"varint,17,opt,name=jobserver_slots,json=jobserverSlots"`
 	unknownFields                                  protoimpl.UnknownFields
 	sizeCache                                      protoimpl.SizeCache
 }
@@ -508,6 +509,13 @@ func (x *RunnerConfiguration) GetBuildDirectoryOwnerGroupId() uint32 {
 	return 0
 }
 
+func (x *RunnerConfiguration) GetJobserverSlots() uint32 {
+	if x != nil {
+		return x.xxx_hidden_JobserverSlots
+	}
+	return 0
+}
+
 func (x *RunnerConfiguration) SetEndpoint(v *grpc.ClientConfiguration) {
 	x.xxx_hidden_Endpoint = v
 }
@@ -570,6 +578,10 @@ func (x *RunnerConfiguration) SetBuildDirectoryOwnerUserId(v uint32) {
 
 func (x *RunnerConfiguration) SetBuildDirectoryOwnerGroupId(v uint32) {
 	x.xxx_hidden_BuildDirectoryOwnerGroupId = v
+}
+
+func (x *RunnerConfiguration) SetJobserverSlots(v uint32) {
+	x.xxx_hidden_JobserverSlots = v
 }
 
 func (x *RunnerConfiguration) HasEndpoint() bool {
@@ -635,6 +647,7 @@ type RunnerConfiguration_builder struct {
 	EnvironmentVariables                map[string]string
 	BuildDirectoryOwnerUserId           uint32
 	BuildDirectoryOwnerGroupId          uint32
+	JobserverSlots                      uint32
 }
 
 func (b0 RunnerConfiguration_builder) Build() *RunnerConfiguration {
@@ -657,6 +670,7 @@ func (b0 RunnerConfiguration_builder) Build() *RunnerConfiguration {
 	x.xxx_hidden_EnvironmentVariables = b.EnvironmentVariables
 	x.xxx_hidden_BuildDirectoryOwnerUserId = b.BuildDirectoryOwnerUserId
 	x.xxx_hidden_BuildDirectoryOwnerGroupId = b.BuildDirectoryOwnerGroupId
+	x.xxx_hidden_JobserverSlots = b.JobserverSlots
 	return m0
 }
 
@@ -677,8 +691,7 @@ const file_bonanza_build_pkg_proto_configuration_bonanza_worker_bonanza_worker_p
 	"\"permit_unencrypted_binary_encoders\x18\t \x01(\bR\x1fpermitUnencryptedBinaryEncoders\"\xc8\x01\n" +
 	"\x1bBuildDirectoryConfiguration\x12S\n" +
 	"\arunners\x18\x01 \x03(\v29.bonanza.configuration.bonanza_worker.RunnerConfigurationR\arunners\x12T\n" +
-	"\x05mount\x18\x02 \x01(\v2>.buildbarn.configuration.filesystem.virtual.MountConfigurationR\x05mount\"\xdc\n" +
-	"\n" +
+	"\x05mount\x18\x02 \x01(\v2>.buildbarn.configuration.filesystem.virtual.MountConfigurationR\x05mount\"\x85\v\n" +
 	"\x13RunnerConfiguration\x12M\n" +
 	"\bendpoint\x18\x01 \x01(\v21.buildbarn.configuration.grpc.ClientConfigurationR\bendpoint\x12 \n" +
 	"\vconcurrency\x18\x02 \x01(\x04R\vconcurrency\x127\n" +
@@ -697,7 +710,8 @@ const file_bonanza_build_pkg_proto_configuration_bonanza_worker_bonanza_worker_p
 	"\tworker_id\x18\r \x03(\v2G.bonanza.configuration.bonanza_worker.RunnerConfiguration.WorkerIdEntryR\bworkerId\x12\x88\x01\n" +
 	"\x15environment_variables\x18\x0e \x03(\v2S.bonanza.configuration.bonanza_worker.RunnerConfiguration.EnvironmentVariablesEntryR\x14environmentVariables\x12@\n" +
 	"\x1dbuild_directory_owner_user_id\x18\x0f \x01(\rR\x19buildDirectoryOwnerUserId\x12B\n" +
-	"\x1ebuild_directory_owner_group_id\x18\x10 \x01(\rR\x1abuildDirectoryOwnerGroupId\x1a;\n" +
+	"\x1ebuild_directory_owner_group_id\x18\x10 \x01(\rR\x1abuildDirectoryOwnerGroupId\x12'\n" +
+	"\x0fjobserver_slots\x18\x11 \x01(\rR\x0ejobserverSlots\x1a;\n" +
 	"\rWorkerIdEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aG\n" +

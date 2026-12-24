@@ -37,6 +37,7 @@ local ncpu = std.parseInt(std.extVar('NCPU'));
         address: 'unix://%s/bb_runner.sock' % statePath,
       },
       concurrency: ncpu,
+      jobserverSlots: ncpu,
       platformPrivateKeys: [
         |||
           -----BEGIN PRIVATE KEY-----
