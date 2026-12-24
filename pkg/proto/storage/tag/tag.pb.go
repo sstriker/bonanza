@@ -104,6 +104,7 @@ type Value struct {
 	state                protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Reference []byte                 `protobuf:"bytes,1,opt,name=reference"`
 	xxx_hidden_Timestamp *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=timestamp"`
+	xxx_hidden_KeepFirst bool                   `protobuf:"varint,3,opt,name=keep_first,json=keepFirst"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -147,6 +148,13 @@ func (x *Value) GetTimestamp() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Value) GetKeepFirst() bool {
+	if x != nil {
+		return x.xxx_hidden_KeepFirst
+	}
+	return false
+}
+
 func (x *Value) SetReference(v []byte) {
 	if v == nil {
 		v = []byte{}
@@ -156,6 +164,10 @@ func (x *Value) SetReference(v []byte) {
 
 func (x *Value) SetTimestamp(v *timestamppb.Timestamp) {
 	x.xxx_hidden_Timestamp = v
+}
+
+func (x *Value) SetKeepFirst(v bool) {
+	x.xxx_hidden_KeepFirst = v
 }
 
 func (x *Value) HasTimestamp() bool {
@@ -174,6 +186,7 @@ type Value_builder struct {
 
 	Reference []byte
 	Timestamp *timestamppb.Timestamp
+	KeepFirst bool
 }
 
 func (b0 Value_builder) Build() *Value {
@@ -182,6 +195,7 @@ func (b0 Value_builder) Build() *Value {
 	_, _ = b, x
 	x.xxx_hidden_Reference = b.Reference
 	x.xxx_hidden_Timestamp = b.Timestamp
+	x.xxx_hidden_KeepFirst = b.KeepFirst
 	return m0
 }
 
@@ -761,10 +775,12 @@ const file_bonanza_build_pkg_proto_storage_tag_tag_proto_rawDesc = "" +
 	"-bonanza.build/pkg/proto/storage/tag/tag.proto\x12\x13bonanza.storage.tag\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"K\n" +
 	"\x03Key\x120\n" +
 	"\x14signature_public_key\x18\x01 \x01(\fR\x12signaturePublicKey\x12\x12\n" +
-	"\x04hash\x18\x02 \x01(\fR\x04hash\"_\n" +
+	"\x04hash\x18\x02 \x01(\fR\x04hash\"~\n" +
 	"\x05Value\x12\x1c\n" +
 	"\treference\x18\x01 \x01(\fR\treference\x128\n" +
-	"\ttimestamp\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\"]\n" +
+	"\ttimestamp\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\x12\x1d\n" +
+	"\n" +
+	"keep_first\x18\x03 \x01(\bR\tkeepFirst\"]\n" +
 	"\vSignedValue\x120\n" +
 	"\x05value\x18\x01 \x01(\v2\x1a.bonanza.storage.tag.ValueR\x05value\x12\x1c\n" +
 	"\tsignature\x18\x02 \x01(\fR\tsignature\"\xba\x01\n" +

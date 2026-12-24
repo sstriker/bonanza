@@ -12,6 +12,9 @@ import (
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/lossymap"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type store struct {
@@ -27,16 +30,38 @@ type store struct {
 type ValueWithLease struct {
 	SignedValue tag.SignedValue
 	Lease       object_flatbacked.Lease
+
+	// For a claim (a value having KeepFirst set), the age of the
+	// record, which is set by the storage shard. It only orders the
+	// displacement of records in the map. It is not signed, and
+	// not returned to clients.
+	StoredAt time.Time
+}
+
+// getAge returns the age of a record of a tag. For claims it is the
+// time at which the shard stored the record. For other values it is
+// the timestamp of the value.
+func (v *ValueWithLease) getAge() time.Time {
+	if v.SignedValue.Value.KeepFirst {
+		return v.StoredAt
+	}
+	return v.SignedValue.Value.Timestamp
 }
 
 // CompareValuesWithLease is the value comparator that should be used
-// for maps of tags. Tags pointing to newer values are preferred. For
-// tags with the same timestamp, the one with the newer lease is
-// preferred. Without the latter, renewing the lease of a tag, which
-// stores the same signed value with a newer lease, would be discarded,
-// causing every subsequent resolution of the tag to renew it again.
+// for maps of tags. Younger records are preferred: for values that
+// are not claims, newer values. For records of the same age, the one
+// with the newer lease is preferred. Without the latter, renewing the
+// lease of a tag, which stores the same signed value with a newer
+// lease, would be discarded, causing every subsequent resolution of
+// the tag to renew it again.
+//
+// For claims the age is the time at which the record was stored, as
+// opposed to the timestamp of the value. Which claim is kept is
+// decided by the store before it writes a record, and the store gives
+// the record an age that makes this comparator agree.
 func CompareValuesWithLease(a, b *ValueWithLease) int {
-	if c := a.SignedValue.Value.Timestamp.Compare(b.SignedValue.Value.Timestamp); c != 0 {
+	if c := a.getAge().Compare(b.getAge()); c != 0 {
 		return c
 	}
 	return cmp.Compare(a.Lease, b.Lease)
@@ -70,6 +95,10 @@ func (s *store) ResolveTag(ctx context.Context, namespace object.Namespace, key 
 }
 
 func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease object_flatbacked.Lease) error {
+	if value.Value.KeepFirst {
+		return status.Error(codes.InvalidArgument, "Values that are claims cannot be written through UpdateTag()")
+	}
+
 	// Leases are computed by the storage shard holding the object
 	// the tag references, based on its own clock. Prevent clock
 	// skew from causing leases to remain valid for longer than

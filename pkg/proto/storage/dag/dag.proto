@@ -139,6 +139,10 @@ message UploadDagsRequest {
 
       // Cryptographic signature of the tag.
       bytes signature = 3;
+
+      // Whether the value of the tag is a claim. See
+      // bonanza.storage.tag.Value.keep_first.
+      bool keep_first = 4;
     }
 
     // If set, assign a tag to the root of the DAG, so that it can

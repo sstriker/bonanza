@@ -11,15 +11,16 @@ import (
 )
 
 const rawArchiveFileDescriptor = "" +
-	"\x16\x9c\x02\x02\x00\x8e\x00" +
+	"\x16\xd8\x02\x02\x00\x8e\x00" +
 	"\fz\x00bonanza.model.archive.Manifest\x02\x1c" +
 	"\xbc\x01\x10\x14\x18\x1ctags\x01\r\x01\x01" +
 	"|48<@untaggedRoots\x02\r\x01\x01" +
-	"\f\x8a\x00bonanza.model.archive.Manifest.Tag\x06\x14*J" +
+	"\f\x8a\x00bonanza.model.archive.Manifest.Tag\b\x14*Jf" +
 	"\\\f\x10\x14key\x01\r\x02" +
 	"\\\x10\x14\x18root\x02\r\x01" +
 	"\\$(,timestamp\x03\r\x03" +
-	"\x1c$(signature\x04\vbonanza.model.archive"
+	"\x1c$(signature\x04\v" +
+	"\x1c$(keepFirst\x05\x01bonanza.model.archive"
 
 // ArchiveFileDescriptor contains the schema of bonanza.build/pkg/proto/model/archive/archive.pr.
 var ArchiveFileDescriptor = reflection.NewFileDescriptor(rawArchiveFileDescriptor, core.CoreFileDescriptor, tag.TagFileDescriptor, wellknown.TimestampFileDescriptor)

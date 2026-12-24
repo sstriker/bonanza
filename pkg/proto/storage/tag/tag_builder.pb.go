@@ -136,6 +136,17 @@ func (b *ValueBuilder) SetTimestamp(value protorecord.Built[wellknown.TimestampV
 	return b
 }
 
+// SetKeepFirst sets field keep_first.
+func (b *ValueBuilder) SetKeepFirst(value bool) *ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x10
+	} else {
+		b.state &^= 0x10
+	}
+	return b
+}
+
 // GetReference returns the value of field reference.
 func (b *ValueBuilder) GetReference() []byte {
 	return b.f1
@@ -144,6 +155,11 @@ func (b *ValueBuilder) GetReference() []byte {
 // HasTimestamp returns whether field timestamp is set.
 func (b *ValueBuilder) HasTimestamp() bool {
 	return b.f2.IsSet()
+}
+
+// GetKeepFirst returns the value of field keep_first.
+func (b *ValueBuilder) GetKeepFirst() bool {
+	return (b.state&0x10 != 0)
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -161,14 +177,18 @@ func (b *ValueBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		payloadsSize += uint64(b.f2.SizeBytes())
 		flags |= b.f2.Flags()
 	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x10 != 0)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [2]int
-	var layouts [2]protorecord.FieldLayout
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
@@ -183,6 +203,11 @@ func (b *ValueBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		sizes[n] = protorecord.SizeBool((b.state&0x10 != 0))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -192,6 +217,9 @@ func (b *ValueBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x8 != 0 {
 		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x10 != 0))
 	}
 	return dst
 }
@@ -220,6 +248,7 @@ func NewValueBuilderFromProto(m *Value) *ValueBuilder {
 	if value := m.GetTimestamp(); value != nil {
 		b.SetTimestamp(wellknown.NewTimestampBuilderFromProto(value).Build())
 	}
+	b.SetKeepFirst(m.GetKeepFirst())
 	return b
 }
 

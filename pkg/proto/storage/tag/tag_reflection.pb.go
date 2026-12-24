@@ -10,13 +10,14 @@ import (
 )
 
 const rawTagFileDescriptor = "" +
-	"\x16\xa4\t\f\x00v\x00\xec\x00h\x01\x1c\x02\x18\x03\xae\x03" +
+	"\x16\xe4\t\f\x00v\x00\f\x01\x88\x01<\x028\x03\xce\x03" +
 	"\f^bonanza.storage.tag.Key\x02." +
 	"\x1cHLsignaturePublicKey\x01\v" +
 	"\x1c\x10\x14hash\x02\v" +
-	"\ffbonanza.storage.tag.Value\x02\x1c" +
+	"\ff\x00bonanza.storage.tag.Value\x04\x1c<" +
 	"\x1c$(reference\x01\v" +
 	"\\$(,timestamp\x02\r\x03" +
+	"\x1c$(keepFirst\x03\x01" +
 	"\f~bonanza.storage.tag.SignedValue\x02\x1a" +
 	"\x9c\x01\x14\x18\x1cvalue\x01\r\x01" +
 	"\x1c$(signature\x02\v" +

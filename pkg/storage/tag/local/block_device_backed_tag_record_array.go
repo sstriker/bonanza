@@ -26,17 +26,21 @@ import (
 //   - Key hash                         32 bytes
 //   - Value SHA256_V1 local reference  40 bytes
 //   - Value timestamp                   8 bytes
+//   - Value keep first                  1 byte
 //   - Signed value Ed25519 signature   64 bytes
 //   - Lease                             8 bytes
+//   - Stored at                         8 bytes
 //   - Hash table probing attempt        1 byte
-//     Total: 185 bytes
+//     Total: 194 bytes
 const (
 	recordOffsetKeyHash        = ed25519.PublicKeySize
 	recordOffsetValueReference = recordOffsetKeyHash + sha256.Size
 	recordOffsetValueTimestamp = recordOffsetValueReference + object.SHA256V1ReferenceSizeBytes
-	recordOffsetSignature      = recordOffsetValueTimestamp + 8
+	recordOffsetValueKeepFirst = recordOffsetValueTimestamp + 8
+	recordOffsetSignature      = recordOffsetValueKeepFirst + 1
 	recordOffsetLease          = recordOffsetSignature + ed25519.SignatureSize
-	recordOffsetAttempt        = recordOffsetLease + 8
+	recordOffsetStoredAt       = recordOffsetLease + 8
+	recordOffsetAttempt        = recordOffsetStoredAt + 8
 
 	// blockDeviceBackedReferenceTagRecordSize is the size of a
 	// single serialized record in bytes.
@@ -77,12 +81,21 @@ func (lra *blockDeviceBackedTagRecordArray) Get(index uint64, unused struct{}) (
 		return lossymap.Record[tag.Key, ValueWithLease]{}, lossymap.ErrRecordInvalidOrExpired
 	}
 	valueTimestamp := int64(binary.LittleEndian.Uint64(record[recordOffsetValueTimestamp:]))
+	var valueKeepFirst bool
+	switch record[recordOffsetValueKeepFirst] {
+	case 0:
+	case 1:
+		valueKeepFirst = true
+	default:
+		return lossymap.Record[tag.Key, ValueWithLease]{}, lossymap.ErrRecordInvalidOrExpired
+	}
 
 	// Verify the value's signature.
 	signedValue, err := key.VerifySignature(
 		tag.Value{
 			Reference: valueReference,
 			Timestamp: time.Unix(valueTimestamp/1e9, valueTimestamp%1e9),
+			KeepFirst: valueKeepFirst,
 		},
 		(*[ed25519.SignatureSize]byte)(record[recordOffsetSignature:]),
 	)
@@ -90,15 +103,19 @@ func (lra *blockDeviceBackedTagRecordArray) Get(index uint64, unused struct{}) (
 		return lossymap.Record[tag.Key, ValueWithLease]{}, lossymap.ErrRecordInvalidOrExpired
 	}
 
+	valueWithLease := ValueWithLease{
+		SignedValue: signedValue,
+		Lease:       object_flatbacked.Lease(binary.LittleEndian.Uint64(record[recordOffsetLease:])),
+	}
+	if valueKeepFirst {
+		valueWithLease.StoredAt = time.Unix(0, int64(binary.LittleEndian.Uint64(record[recordOffsetStoredAt:])))
+	}
 	return lossymap.Record[tag.Key, ValueWithLease]{
 		RecordKey: lossymap.RecordKey[tag.Key]{
 			Key:     key,
 			Attempt: uint8(record[recordOffsetAttempt]),
 		},
-		Value: ValueWithLease{
-			SignedValue: signedValue,
-			Lease:       object_flatbacked.Lease(binary.LittleEndian.Uint64(record[recordOffsetLease:])),
-		},
+		Value: valueWithLease,
 	}, nil
 }
 
@@ -116,6 +133,10 @@ func (lra *blockDeviceBackedTagRecordArray) Put(index uint64, record lossymap.Re
 	binary.LittleEndian.PutUint64(rawRecord[recordOffsetValueTimestamp:], uint64(record.Value.SignedValue.Value.Timestamp.UnixNano()))
 	copy(rawRecord[recordOffsetSignature:], record.Value.SignedValue.Signature[:])
 	binary.LittleEndian.PutUint64(rawRecord[recordOffsetLease:], uint64(record.Value.Lease))
+	if record.Value.SignedValue.Value.KeepFirst {
+		rawRecord[recordOffsetValueKeepFirst] = 1
+		binary.LittleEndian.PutUint64(rawRecord[recordOffsetStoredAt:], uint64(record.Value.StoredAt.UnixNano()))
+	}
 	rawRecord[recordOffsetAttempt] = record.RecordKey.Attempt
 
 	if _, err := lra.device.WriteAt(rawRecord[:], int64(index)*blockDeviceBackedReferenceTagRecordSize); err != nil {

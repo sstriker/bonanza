@@ -106,3 +106,57 @@ func TestStoreLeaseRenewal(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, complete)
 }
+
+func TestCompareValuesWithLease(t *testing.T) {
+	older := tag_local.ValueWithLease{
+		SignedValue: tag.SignedValue{Value: tag.Value{Timestamp: time.Unix(1000, 0)}},
+		StoredAt:    time.Unix(3000, 0),
+	}
+	newer := tag_local.ValueWithLease{
+		SignedValue: tag.SignedValue{Value: tag.Value{Timestamp: time.Unix(2000, 0)}},
+		StoredAt:    time.Unix(500, 0),
+	}
+
+	t.Run("Values", func(t *testing.T) {
+		// Values that are not claims are ordered by their
+		// timestamp. The time at which they were stored is
+		// ignored.
+		require.Negative(t, tag_local.CompareValuesWithLease(&older, &newer))
+		require.Positive(t, tag_local.CompareValuesWithLease(&newer, &older))
+
+		renewed := older
+		renewed.Lease = 1
+		require.Negative(t, tag_local.CompareValuesWithLease(&older, &renewed))
+	})
+
+	t.Run("Claims", func(t *testing.T) {
+		// Claims are ordered by the time at which the shard
+		// stored them, as their timestamp determines which
+		// claim is kept, not how long the record is kept.
+		olderClaim, newerClaim := older, newer
+		olderClaim.SignedValue.Value.KeepFirst = true
+		newerClaim.SignedValue.Value.KeepFirst = true
+		require.Positive(t, tag_local.CompareValuesWithLease(&olderClaim, &newerClaim))
+		require.Negative(t, tag_local.CompareValuesWithLease(&newerClaim, &olderClaim))
+	})
+}
+
+func TestStoreUpdateTagRefusesClaims(t *testing.T) {
+	tagsMap := lossymap.NewHashMap(
+		tag_local.TagRecordArrayFactory.NewInMemoryRecordArray(16),
+		func(k *lossymap.RecordKey[tag.Key]) uint64 { return uint64(k.Key.Hash[0]) + uint64(k.Attempt) },
+		16,
+		tag_local.CompareValuesWithLease,
+		4,
+		4,
+		"test",
+	)
+	store := tag_local.NewStore(tagsMap, clock.SystemClock, time.Now)
+	require.Error(t, store.UpdateTag(
+		context.Background(),
+		object.Namespace{},
+		tag.Key{Hash: [...]byte{1, 31: 0}},
+		tag.SignedValue{Value: tag.Value{Timestamp: time.Unix(1000, 0), KeepFirst: true}},
+		1,
+	))
+}

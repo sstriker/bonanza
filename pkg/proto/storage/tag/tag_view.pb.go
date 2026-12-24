@@ -189,6 +189,11 @@ func (ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize int)
 			if err := protorecord.ValidateMessageField[wellknown.TimestampView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.storage.tag.Value", "timestamp", err)
 			}
+		case 3:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
+				return protorecord.FieldError("bonanza.storage.tag.Value", "keep_first", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -211,6 +216,12 @@ func (v ValueView) GetTimestamp() wellknown.TimestampView {
 	return wellknown.TimestampView{Message: protorecord.GetRecordMessage(v.Message, 2)}
 }
 
+// GetKeepFirst returns the value of field keep_first.
+func (v ValueView) GetKeepFirst() bool {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 3)
+	return protorecord.DecodeLastBool(payload)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -227,7 +238,7 @@ func (v ValueView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ValueView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
 			return wellknown.TimestampView{Message: element}.HasUnknownFields()
@@ -247,6 +258,7 @@ func (v ValueView) ToProto() *Value {
 	if value := v.GetTimestamp().ToProto(); value != nil {
 		m.SetTimestamp(value)
 	}
+	m.SetKeepFirst(v.GetKeepFirst())
 	return m
 }
 
