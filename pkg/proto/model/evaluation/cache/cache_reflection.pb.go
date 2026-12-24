@@ -16,7 +16,7 @@ import (
 )
 
 const rawCacheFileDescriptor = "" +
-	"\x16\xc8\x0e\x0e\x00\x10\x01\xea\x01\xa2\x02\xb8\x03h\x04\x82\x05\x92\x06" +
+	"\x16\\\x11\x10\x00\x10\x01\xea\x01\xa2\x02\xb8\x03h\x04\xb0\x05\xc0\x06r\a" +
 	"\f\xbe\x00bonanza.model.evaluation.cache.ActionTagKeyData\x04.t" +
 	"\\@DHcommonTagKeyData\x01\r\a" +
 	"\x1cx|keyReferencesWithOverridesHash\x02\v" +
@@ -35,7 +35,7 @@ const rawCacheFileDescriptor = "" +
 	"\f\x00\x01bonanza.model.evaluation.cache.LookupTagKeyData.SubsequentLoo" +
 	"kup" +
 	"\x1c@DdependenciesHash\x01\v" +
-	"\f\xae\x00bonanza.model.evaluation.cache.LookupResult\x06\x1el\x92" +
+	"\f\xae\x00bonanza.model.evaluation.cache.LookupResult\b\x1el\x92\xb6" +
 	"\x9c\x01\x1c $initial\x01\r\x06" +
 	"\xdc\bLPTXmissingDependencies\x02\r\x01" +
 	"$\x06\x03\x02\b" +
@@ -43,6 +43,7 @@ const rawCacheFileDescriptor = "" +
 	"\x04\b" +
 	"\x9c\x01,04hitGraphlet\x03\r\a" +
 	"\xdc\x01 $(,hitValue\x04\r\x04\x05" +
+	"\x9c\x018<@hitImpureValue\x05\r\b" +
 	"\f\xce\x00bonanza.model.evaluation.cache.LookupResult.Initial\x02b" +
 	"\xdc\bX\\`fvariableDependencyKeys\x01\r\x05\x02\x04" +
 	"\b\x06" +
@@ -53,7 +54,13 @@ const rawCacheFileDescriptor = "" +
 	"\\`dhcontainsIndirectionSince\x02\r\t" +
 	"\f\xde\x00bonanza.model.evaluation.cache.LookupResult.HitGraphlet\x02$" +
 	"\xdc\x01 $(,graphlet\x01\r\x06\x02" +
-	"\x1c\x18\x1cheight\x02\x06bonanza.model.evaluation.cache"
+	"\x1c\x18\x1cheight\x02\x06" +
+	"\f\xea\x00bonanza.model.evaluation.cache.LookupResult.HitImpureValue\x06(F" +
+	"z" +
+	"\xdc\x01(,04evaluation\x01\r\x06\x01" +
+	"\\ $(ownValue\x02\r\b" +
+	"\xdc\x01@DHLidentifyingValue\x03\r\x04\x05" +
+	"\\\x1c $unknown\x04\r\bbonanza.model.evaluation.cache"
 
 // CacheFileDescriptor contains the schema of bonanza.build/pkg/proto/model/evaluation/cache/cache.pr.
 var CacheFileDescriptor = reflection.NewFileDescriptor(rawCacheFileDescriptor, list.ListFileDescriptor, chunking.ChunkingFileDescriptor, btree.BtreeFileDescriptor, core.CoreFileDescriptor, spill.SpillFileDescriptor, evaluation.EvaluationFileDescriptor, tag.TagFileDescriptor, wellknown.EmptyFileDescriptor, wellknown.TimestampFileDescriptor)

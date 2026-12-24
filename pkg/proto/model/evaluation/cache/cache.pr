@@ -126,6 +126,38 @@ message LookupResult {
     uint32 height = 2;
   }
 
+  // The value of a key of a function that is not pure. It is
+  // returned where hit_value is returned for keys of other functions.
+  //
+  // The tag that refers to this message is the key's claim: storage
+  // keeps the claim that was signed first, and all builds use its
+  // value. The builder that computed the value waits for storage to
+  // answer which claim it keeps before the value is used.
+  message HitImpureValue {
+    // The value that one evaluation of the key yielded, and the keys
+    // of its direct variable dependencies.
+    bonanza.model.evaluation.Evaluation evaluation = 1;
+
+    // What claims of the same key are compared on. Values whose
+    // identity is equal are interchangeable, as the readers of the key
+    // cannot tell them apart. A claim without an identity is malformed.
+    oneof identity {
+      // The key identifies itself: claims are compared on
+      // evaluation.value.
+      google.protobuf.Empty own_value = 2;
+
+      // The value of the key through which all readers observe the
+      // value of the key (e.g., ActionResult for RawActionResult).
+      bonanza.model.core.Opaque identifying_value = 3;
+
+      // The value of the identifying key could not be computed from the
+      // value (e.g., because the action failed). Such an identity is
+      // only equal to another unknown identity if evaluation.value is
+      // equal as well, as readers can't tell equal values apart.
+      google.protobuf.Empty unknown = 4;
+    }
+  }
+
   oneof result {
     // The entry that is returned when an initial lookup is performed,
     // and the key has a non-empty set of dependencies. It stores the
@@ -158,5 +190,10 @@ message LookupResult {
     // This may also be returned as part of the initial lookup if the
     // requested key does not have any dependencies.
     bonanza.model.core.Opaque hit_value = 4;
+
+    // All provided dependencies of the current key, which belongs to a
+    // function that is not pure, match previously observed values.
+    // This is the claim of the key's value.
+    HitImpureValue hit_impure_value = 5;
   }
 }

@@ -49,6 +49,9 @@ type cacheTestStorage struct {
 
 	// If set, called by UpdateTag() before the tag is written.
 	onUpdateTag func()
+
+	// If set, called by ClaimTag() before the claim is written.
+	onClaimTag func(keyHash [sha256.Size]byte, reference object.LocalReference)
 }
 
 func newCacheTestStorage() *cacheTestStorage {
@@ -108,7 +111,13 @@ func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]b
 	return nil
 }
 
+// ClaimTag keeps the claim that is written first, which is the one
+// that was signed first if claims arrive in the order in which they
+// were signed.
 func (s *cacheTestStorage) ClaimTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) (object.LocalReference, error) {
+	if s.onClaimTag != nil {
+		s.onClaimTag(keyHash, reference)
+	}
 	s.lock.Lock()
 	defer s.lock.Unlock()
 	if kept, ok := s.tags[keyHash]; ok {
@@ -142,6 +151,7 @@ type cacheTestComputer struct {
 	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool)
 	root      uint32
 	isLookup  func(key uint32) bool
+	isImpure  func(key uint32) bool
 
 	lock        sync.Mutex
 	evaluations map[uint32]int
@@ -200,16 +210,19 @@ func (c *cacheTestComputer) IsLookup(key model_core.TopLevelMessage[model_core_p
 	return ok && c.isLookup != nil && c.isLookup(n.Value)
 }
 
-func (*cacheTestComputer) IsImpure(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
-	return false
+func (c *cacheTestComputer) IsImpure(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
+	n, ok := decodeTestKey(key).(*wrapperspb.UInt32Value)
+	return ok && c.isImpure != nil && c.isImpure(n.Value)
 }
 
 func (*cacheTestComputer) IdentifiesImpure(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
 	return false
 }
 
+// GetIdentity returns that values of impure keys identify themselves.
+// Readers of impure keys may thus observe the whole value.
 func (*cacheTestComputer) GetIdentity(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], value model_core.TopLevelMessage[[]byte, object.LocalReference], e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_evaluation.IdentityKind, model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {
-	panic("keys are not impure")
+	return model_evaluation.IdentityIsValue, model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, nil
 }
 
 // cacheTestHarness can be used to perform successive builds that
@@ -245,6 +258,9 @@ type cacheTestHarness struct {
 	// to obtain the value of the root key.
 	isLookup func(key uint32) bool
 
+	// If set, called to determine whether a key is impure.
+	isImpure func(key uint32) bool
+
 	// Keys to request during the next build, in addition to the one
 	// that is used to obtain the value of the root key.
 	requestedKeys []uint32
@@ -264,7 +280,13 @@ const (
 )
 
 func newCacheTestHarness(t *testing.T) *cacheTestHarness {
-	storage := newCacheTestStorage()
+	return newCacheTestHarnessWithStorage(newCacheTestStorage())
+}
+
+// newCacheTestHarnessWithStorage creates a harness for performing
+// builds against existing storage. Harnesses sharing storage behave
+// like builders sharing a cluster.
+func newCacheTestHarnessWithStorage(storage *cacheTestStorage) *cacheTestHarness {
 	cacheDeterministicEncoder := util.Must(model_encoding.NewEncryptingDeterministicBinaryEncoder(
 		bytes.Repeat([]byte{0x42}, 32),
 		nil,
@@ -346,6 +368,7 @@ func (h *cacheTestHarness) build(
 		functions:   functions,
 		root:        root,
 		isLookup:    h.isLookup,
+		isImpure:    h.isImpure,
 		evaluations: map[uint32]int{},
 	}
 	queues := h.queues
