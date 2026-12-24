@@ -2378,14 +2378,14 @@ func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) upload(
 			ks,
 			cacheLookupGranularityValue,
 			vs.directVariableDependencies,
-			func() (model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata], error) {
+			rc.newLookupResultStorer(func() (model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata], error) {
 				return model_core.MustBuildPatchedMessage(
 					func(patcher *model_core.ReferencePatcher[TMetadata]) *model_evaluation_cache_pb.LookupResultBuilder {
 						return (&model_evaluation_cache_pb.LookupResultBuilder{}).
 							SetHitValue(model_core.EmbedTopLevelOpaque(patcher, rc.objectManager, vs.value).Build())
 					},
 				), nil
-			},
+			}),
 		)
 		if err != nil {
 			return vs, err
@@ -2425,7 +2425,7 @@ func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) getDepe
 }
 
 func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) (valueState[TReference, TMetadata], error) {
-	buildHitValue := func() (model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata], error) {
+	storeHitValue := rc.newLookupResultStorer(func() (model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata], error) {
 		evaluation, err := GraphletGetEvaluation(ctx, rc.graphletReader, vs.graphlet)
 		if err != nil {
 			return model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata]{}, err
@@ -2436,14 +2436,14 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload
 					SetHitValue(model_core.Patch(rc.objectManager, model_core.Nested(evaluation, evaluation.Message.GetValue())).Merge(patcher))
 			},
 		), nil
-	}
+	})
 	if rc.hoistedKeys == nil {
 		// All dependencies are hoisted, meaning that only the
 		// value needs to be uploaded.
 		if ks.isLookup {
 			return vs, nil
 		}
-		hitValueLookupResultReference, err := rc.uploadLookupResults(ctx, ks, cacheLookupGranularityValue, vs.directVariableDependencies, buildHitValue)
+		hitValueLookupResultReference, err := rc.uploadLookupResults(ctx, ks, cacheLookupGranularityValue, vs.directVariableDependencies, storeHitValue)
 		if err != nil {
 			return vs, err
 		}
@@ -2470,7 +2470,7 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload
 		if !shouldUploadValue {
 			return vs, nil
 		}
-		if _, err := rc.uploadLookupResults(ctx, ks, cacheLookupGranularityValue, vs.directVariableDependencies, buildHitValue); err != nil {
+		if _, err := rc.uploadLookupResults(ctx, ks, cacheLookupGranularityValue, vs.directVariableDependencies, storeHitValue); err != nil {
 			return vs, err
 		}
 		newValueState := *vs
@@ -2487,7 +2487,7 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload
 			ks,
 			cacheLookupGranularityGraphlet,
 			vs.hoistedVariableDependencies,
-			func() (model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata], error) {
+			rc.newLookupResultStorer(func() (model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata], error) {
 				return model_core.MustBuildPatchedMessage(
 					func(patcher *model_core.ReferencePatcher[TMetadata]) *model_evaluation_cache_pb.LookupResultBuilder {
 						return (&model_evaluation_cache_pb.LookupResultBuilder{}).
@@ -2499,13 +2499,13 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload
 							)
 					},
 				), nil
-			},
+			}),
 		)
 		return err
 	})
 	if shouldUploadValue {
 		group.Go(func() error {
-			_, err := rc.uploadLookupResults(groupCtx, ks, cacheLookupGranularityValue, vs.directVariableDependencies, buildHitValue)
+			_, err := rc.uploadLookupResults(groupCtx, ks, cacheLookupGranularityValue, vs.directVariableDependencies, storeHitValue)
 			return err
 		})
 	}
@@ -2527,6 +2527,24 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload
 // containing the graphlet or value of a key.
 type lookupResultBuilder[TMetadata model_core.ReferenceMetadata] func() (model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata], error)
 
+// lookupResultStorer is invoked to store the LookupResult message at
+// the end of a chain of lookup results under a given tag. It returns
+// the reference of the LookupResult that the tag refers to afterwards.
+type lookupResultStorer[TReference any] func(ctx context.Context, tagKeyHash model_tag.DecodableKeyHash) (TReference, error)
+
+// newLookupResultStorer returns a lookupResultStorer that constructs a
+// LookupResult message and associates the tag with it.
+func (rc *RecursiveComputer[TReference, TMetadata]) newLookupResultStorer(buildHit lookupResultBuilder[TMetadata]) lookupResultStorer[TReference] {
+	return func(ctx context.Context, tagKeyHash model_tag.DecodableKeyHash) (TReference, error) {
+		lookupResult, err := buildHit()
+		if err != nil {
+			var badReference TReference
+			return badReference, err
+		}
+		return rc.storeLookupResult(ctx, tagKeyHash, lookupResult)
+	}
+}
+
 // uploadLookupResults stores lookup results for a key having a
 // non-empty set of variable dependencies, so that subsequent builds
 // may obtain cache hits on the key's graphlet or value.
@@ -2536,14 +2554,14 @@ type lookupResultBuilder[TMetadata model_core.ReferenceMetadata] func() (model_c
 // stored. The initial lookup result is reduced to the dependencies
 // that are shared by all evaluations, and subsequent lookup results
 // returning missing dependencies are used to discriminate between
-// evaluations. The reference of the lookup result containing the hit
-// is returned.
+// evaluations. The hit is stored by storeHit, and the reference of the
+// lookup result containing it is returned.
 func (rc *RecursiveComputer[TReference, TMetadata]) uploadLookupResults(
 	ctx context.Context,
 	ks *KeyState[TReference, TMetadata],
 	granularity cacheLookupGranularity,
 	variableDependencies []*KeyState[TReference, TMetadata],
-	buildHit lookupResultBuilder[TMetadata],
+	storeHit lookupResultStorer[TReference],
 ) (model_core.Decodable[TReference], error) {
 	var badReference model_core.Decodable[TReference]
 	rootTagKeyHash, err := rc.getCacheLookupTagKeyHash(ks, granularity, nil)
@@ -2592,7 +2610,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadLookupResults(
 		granularity,
 		initialDependencies,
 		variableDependencies,
-		buildHit,
+		storeHit,
 	)
 	if err != nil {
 		return badReference, err
@@ -2666,7 +2684,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadLookupResultChain(
 	granularity cacheLookupGranularity,
 	initialDependencies []*KeyState[TReference, TMetadata],
 	allDependencies []*KeyState[TReference, TMetadata],
-	buildHit lookupResultBuilder[TMetadata],
+	storeHit lookupResultStorer[TReference],
 ) (model_core.Decodable[TReference], bool, error) {
 	var badReference model_core.Decodable[TReference]
 	gatheredDependencies := make(map[*KeyState[TReference, TMetadata]]struct{}, len(allDependencies))
@@ -2695,12 +2713,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadLookupResultChain(
 
 		if len(gatheredDependencies) == len(allDependencies) {
 			// All dependencies have been gathered. Store
-			// the hit, overwriting any existing entry.
-			lookupResult, err := buildHit()
-			if err != nil {
-				return badReference, false, err
-			}
-			lookupResultReference, err := rc.storeLookupResult(ctx, tagKeyHash, lookupResult)
+			// the hit.
+			lookupResultReference, err := storeHit(ctx, tagKeyHash)
 			if err != nil {
 				return badReference, false, err
 			}
