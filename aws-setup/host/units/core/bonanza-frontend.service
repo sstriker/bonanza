@@ -1,0 +1,18 @@
+# Installed by host/setup-core.sh from the release. Started by bonanza.target.
+[Unit]
+Description=Bonanza storage frontend
+PartOf=bonanza.target
+# Ordering after the shards: bonanza-frontend.service.d/10-shards.conf (generated)
+
+[Service]
+User=bonanza
+Group=bonanza
+EnvironmentFile=/etc/bonanza/bonanza.env
+ExecStart=/opt/bonanza/current/bin/bonanza_storage_frontend /etc/bonanza/config/bonanza_storage_frontend.jsonnet
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+LimitNOFILE=1048576

@@ -1,0 +1,57 @@
+# Builds the Bonanza binaries and publishes them, with the AWS configs
+# and host scripts from deployments/aws, to
+# s3://<bucket>/releases/<sha>/bonanza.tar.gz; then points
+# releases/current at it and keeps the five newest releases.
+#
+# Copy to .github/workflows/ in the repository, next to deployments/aws
+# (this aws-setup directory). Repository variables (not secrets):
+# BONANZA_AWS_REGION, BONANZA_BUCKET, BONANZA_RELEASE_ROLE_ARN (printed by
+# deploy.sh). The release role trusts only jobs in the GitHub environment
+# "bonanza-release" on main (the repository OIDC subject must include
+# repo, context and ref: README.md, step 4); also restrict that
+# environment's deployment branches to
+# main (README.md, step 4), so no other branch can publish.
+name: bonanza-release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bonanza-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # Skipped until deploy.sh has run and the variables are set.
+    if: github.ref == 'refs/heads/main' && vars.BONANZA_RELEASE_ROLE_ARN != ''
+    runs-on: ubuntu-24.04
+    environment: bonanza-release
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.24.7'
+          cache: false
+      - name: Build
+        run: deployments/aws/release/build-release.sh . "$RUNNER_TEMP/release"
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.BONANZA_RELEASE_ROLE_ARN }}
+          aws-region: ${{ vars.BONANZA_AWS_REGION }}
+          role-session-name: bonanza-release-${{ github.run_id }}
+      - name: Publish
+        env:
+          BUCKET: ${{ vars.BONANZA_BUCKET }}
+        run: deployments/aws/release/publish-release.sh "$RUNNER_TEMP/release" "$BUCKET" 5

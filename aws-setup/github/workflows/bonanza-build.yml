@@ -1,0 +1,57 @@
+# Example: build with the Bonanza cluster from CI. Pushes to main, and PRs
+# labelled "bonanza" after a reviewer approves the "bonanza" environment.
+#
+# Copy to .github/workflows/ next to deployments/aws. Repository variables:
+# BONANZA_AWS_REGION, BONANZA_STACK, BONANZA_CI_ROLE_ARN (printed by
+# deploy.sh). The CI role trusts refs/heads/main and the environment.
+name: bonanza-build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [labeled, synchronize]
+
+permissions:
+  contents: read
+
+# One job at a time on the cluster (cost brake 6).
+concurrency:
+  group: bonanza-cluster
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      vars.BONANZA_CI_ROLE_ARN != '' &&
+      (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'bonanza'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: bonanza
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      BONANZA_STACK: ${{ vars.BONANZA_STACK }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.BONANZA_CI_ROLE_ARN }}
+          aws-region: ${{ vars.BONANZA_AWS_REGION }}
+          role-session-name: bonanza-ci-${{ github.run_id }}
+      - name: Install the Session Manager plugin
+        run: |
+          curl -sSfLo "$RUNNER_TEMP/smp.deb" https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb
+          sudo dpkg -i "$RUNNER_TEMP/smp.deb"
+      - name: Connect
+        run: >-
+          deployments/aws/client/bonanza-up --stack "$BONANZA_STACK"
+          --fetch-client "$RUNNER_TEMP/bin" --rc "$RUNNER_TEMP/bonanzarc"
+      - name: Build
+        run: '"$RUNNER_TEMP/bin/bonanza_bazel" --bazelrc="$RUNNER_TEMP/bonanzarc" build //...'
+      - name: Disconnect
+        if: always()
+        run: deployments/aws/client/bonanza-up --stack "$BONANZA_STACK" --down

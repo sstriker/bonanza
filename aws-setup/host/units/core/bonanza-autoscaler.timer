@@ -1,0 +1,10 @@
+# Installed by host/setup-core.sh. Runs bb_autoscaler every 30 seconds
+# while bonanza.target is active.
+[Unit]
+Description=Run bb_autoscaler every 30 seconds
+PartOf=bonanza.target
+
+[Timer]
+OnActiveSec=60
+OnUnitActiveSec=30
+AccuracySec=1

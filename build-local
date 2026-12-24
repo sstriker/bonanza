@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Build a Bonanza release from any branch, tag or commit.
+#
+#   ./build-local REF      a branch, tag or commit of upstream or the fork:
+#                            main, claude/some-branch, fork/main, 4eee57cf4f
+#   ./build-local          ./bonanza as it is now, uncommitted changes included
+#
+# A plain branch name must mean one thing: if local, upstream and fork
+# versions of it differ, the script stops and asks for local/NAME,
+# upstream/NAME or fork/NAME. REF builds use the separate worktree
+# ./build-tree, so ./bonanza is never touched.
+#
+# The release goes to releases/NAME, where NAME is ref-commit-time. Every
+# build gets a new name because hosts skip the download when they already
+# have a release of that name; the kit's default (the commit) could
+# silently keep old binaries. Nothing is uploaded.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$here/bonanza
+die() { echo "build-local: $*" >&2; exit 1; }
+[ $# -le 1 ] || die "usage: build-local [REF]"
+case ${1:-} in -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;; -*) die "unknown option $1" ;; esac
+exec 9>"$here/.build-local.lock"; flock -n 9 || die "another build is running"
+
+commit_of() { git -C "$repo" rev-parse --verify --quiet "$1^{commit}"; }
+
+if [ $# -eq 0 ]; then
+  checkout=$repo
+  label=$(git -C "$repo" rev-parse --abbrev-ref HEAD)
+  dirty=$(git -C "$repo" status --porcelain)
+else
+  ref=$1; label=$1; dirty=; commit=
+  git -C "$repo" fetch --quiet --prune --tags upstream || die "can't fetch upstream"
+  git -C "$repo" fetch --quiet --prune fork || die "can't fetch the fork"
+  case $ref in
+    local/*) commit=$(commit_of "refs/heads/${ref#local/}") || die "no local branch ${ref#local/}" ;;
+    upstream/*|fork/*) commit=$(commit_of "refs/remotes/$ref") || die "no branch $ref" ;;
+    *)
+      found=
+      for c in "refs/heads/$ref:local" "refs/remotes/upstream/$ref:upstream" "refs/remotes/fork/$ref:fork"; do
+        h=$(commit_of "${c%:*}") || continue
+        found+="  ${c##*:}/$ref  ${h:0:10}"$'\n'
+        [ -z "$commit" ] || [ "$commit" = "$h" ] || ambiguous=1
+        commit=${commit:-$h}
+      done
+      [ -z "${ambiguous:-}" ] || die "$ref differs between repositories, pick one:"$'\n'"$found"
+      if [ -z "$commit" ]; then
+        # A tag or a commit. GitHub also serves full hashes no branch has.
+        commit=$(commit_of "$ref") || {
+          [[ $ref =~ ^[0-9a-f]{40}$ ]] || die "$ref not found (for a commit outside every branch, give all 40 digits)"
+          git -C "$repo" fetch --quiet upstream "$ref" 2>/dev/null || git -C "$repo" fetch --quiet fork "$ref" || die "commit $ref not found"
+          commit=$(commit_of "$ref")
+        }
+      fi ;;
+  esac
+  checkout=$here/build-tree
+  if [ -e "$checkout/.git" ]; then
+    [ -z "$(git -C "$checkout" status --porcelain)" ] || die "$checkout has local changes; make edits in $repo instead"
+    git -C "$checkout" checkout --quiet --detach "$commit"
+  else
+    git -C "$repo" worktree add --quiet --detach "$checkout" "$commit"
+  fi
+fi
+
+commit=$(git -C "$checkout" rev-parse HEAD)
+label=$(printf %s "$label" | tr -c '0-9A-Za-z._-' - | cut -c1-50)
+case $commit in "$label"*) label=commit ;; esac
+name=$label-${commit:0:10}${dirty:+-dirty}-$(date -u +%Y%m%dT%H%M%SZ)
+out=$here/releases/$name
+echo "building $name: $(git -C "$checkout" log -1 --format='%h %s')"
+[ -z "${BUILD_LOCAL_DRY_RUN:-}" ] || exit 0
+
+# Would the services accept the kit's configs? They are strict about unknown
+# fields, so a version can build fine and then not start on the hosts.
+if [ -z "${SKIP_CONFIG_CHECK:-}" ]; then
+  tree=$(git -C "$checkout" stash create); tree=${tree:-$commit}
+  echo "checking aws-setup/config against this version"
+  check=$("$here/aws-setup/tools/check-configs.sh" "$repo" "$tree" 2>&1) || {
+    grep -v '^go: downloading' <<<"$check" | grep -v '^OK' | sort -u >&2
+    die "aws-setup/config does not fit this version (SKIP_CONFIG_CHECK=1 builds anyway)"
+  }
+fi
+
+RELEASE_NAME=$name "$here/aws-setup/release/build-release.sh" "$checkout" "$out" 9>&- # not to Bazel's server
+if [ -n "$dirty" ]; then
+  git -C "$checkout" diff HEAD --binary >"$out/uncommitted.diff"
+  printf '%s\n' "$dirty" >"$out/git-status.txt"
+fi
+cat <<EOF
+
+Not deployed yet. From $here/aws-setup:
+  First deploy of a stack:   ./deploy.sh --stack STACK --alert-email EMAIL --release $out
+  Update an existing stack:  ./ops.sh --stack STACK publish $out
+                             ./ops.sh --stack STACK roll-core
+                             ./ops.sh --stack STACK roll-workers
+EOF

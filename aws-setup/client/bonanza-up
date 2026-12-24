@@ -1,0 +1,284 @@
+#!/usr/bin/env bash
+# Connect to the Bonanza cluster on AWS. Used by CI and by developers.
+#
+#   bonanza-up [--stack NAME] [--region REGION] [--rc FILE] [--browser]
+#              [--idle MINUTES] [--fetch-client DIR] [--down]
+#
+# 1. Starts the core host if it is stopped (refused while the budget
+#    kill switch is engaged) and waits until SSM can reach it.
+# 2. Fetches the client key, certificate, encryption seed and public
+#    keys from SSM into ~/.cache/bonanza-aws/<stack> (mode 0600).
+# 3. Forwards localhost:8980 (storage) and :8981 (scheduler), and :9982
+#    (browser) with --browser, through SSM Session Manager, in the
+#    background. Waits until the services answer through the tunnels.
+# 4. Writes a bazelrc (default ~/.cache/bonanza-aws/<stack>/bonanzarc) for
+#    bonanza_bazel --bazelrc=FILE.
+#
+# --fetch-client DIR also downloads the bonanza_bazel (linux-amd64) that
+# matches the cluster's release into DIR.
+# --down closes the tunnels. They also close themselves after --idle
+# minutes (default 30, 0 = never) in which no program was connected to
+# them. bonanza_bazel stays connected for as long as it runs, so a
+# running build is never cut off, however quiet it is. AWS ends a session
+# that carries no data for 20 minutes, so until then a small request goes
+# through each tunnel every 5 minutes.
+#
+# Needs: AWS CLI v2, the Session Manager plugin, jq, curl, and AWS
+# credentials allowed by the stack's ClientAccessPolicy (the CI role has
+# it). The core host stops itself after IdleMinutes without builds or
+# open tunnels.
+set -euo pipefail
+
+STACK=bonanza
+REGION=${AWS_REGION:-${AWS_DEFAULT_REGION:-}}
+RC=
+BROWSER=0
+FETCH=
+DOWN=0
+IDLE=30
+WATCH=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --stack) STACK=$2; shift 2 ;;
+    --region) REGION=$2; shift 2 ;;
+    --rc) RC=$2; shift 2 ;;
+    --browser) BROWSER=1; shift ;;
+    --fetch-client) FETCH=$2; shift 2 ;;
+    --down) DOWN=1; shift ;;
+    --idle) IDLE=$2; shift 2 ;;
+    --watch-idle) WATCH=$2; shift 2 ;; # internal, see idle_watch
+    -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown option $1" >&2; exit 2 ;;
+  esac
+done
+die() { echo "bonanza-up: $*" >&2; exit 1; }
+log() { echo "bonanza-up: $*" >&2; }
+case $IDLE in ''|*[!0-9]*) die "--idle needs a whole number of minutes (0 = never)" ;; esac
+[ -n "$REGION" ] || REGION=$(aws configure get region 2>/dev/null || true)
+[ -n "$REGION" ] || die "no region: pass --region or set AWS_REGION"
+export AWS_REGION=$REGION AWS_DEFAULT_REGION=$REGION
+state=${XDG_CACHE_HOME:-$HOME/.cache}/bonanza-aws/$STACK
+mkdir -p "$state"
+chmod 700 "$state"
+RC=${RC:-$state/bonanzarc}
+
+# Each tunnel runs in its own process group (the AWS CLI and the
+# session-manager-plugin it starts). Closing one ends the SSM session on
+# the AWS side, then kills the whole group, so no plugin is left behind
+# holding the session open (which would keep the core host from idling).
+stop_tunnels() {
+  local f pid log id
+  for f in "$state"/tunnel-*.pid; do
+    [ -e "$f" ] || continue
+    pid=$(cat "$f")
+    log=${f%.pid}.log
+    # "Starting session with SessionId: <id>." The ID is the role session
+    # name (often an email address, with dots) plus "-<letters and digits>".
+    id=$(sed -n 's/.*SessionId: \([^ ]*-[0-9a-z]*\)\.\{0,1\} *$/\1/p' "$log" 2>/dev/null | head -n 1)
+    if [ -n "$id" ]; then
+      aws ssm terminate-session --session-id "$id" >/dev/null 2>&1 || true
+    fi
+    kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+    rm -f "$f"
+  done
+}
+
+# Succeeds if a program is connected to one of the local tunnel ports,
+# fails with 1 if none is, and with 2 if this system can't tell.
+connected() {
+  local p hex=
+  if [ -r /proc/net/tcp ]; then
+    for p in "$@"; do hex="$hex $(printf '%04X' "$p")"; done
+    # Local address in field 2, state in field 4 (01 = ESTABLISHED).
+    cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v ports="$hex" '
+      BEGIN { n = split(ports, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 }
+      $4 == "01" { k = split($2, l, ":"); if (l[k] in want) found = 1 }
+      END { exit !found }'
+  elif command -v lsof >/dev/null 2>&1; then
+    # Both ends of a loopback connection show up; either one will do.
+    for p in "$@"; do
+      if [ -n "$(lsof -nP -t -iTCP:"$p" -sTCP:ESTABLISHED 2>/dev/null)" ]; then return 0; fi
+    done
+    return 1
+  else
+    return 2
+  fi
+}
+
+# The plugin listens locally at once; a gRPC server answering behind the
+# tunnel proves the remote side is up. Any HTTP status means it is.
+up() {
+  local code
+  code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' --http2-prior-knowledge "http://localhost:$1/" || true)
+  [ -n "$code" ] && [ "$code" != 000 ]
+}
+
+# Runs in the background, keeps the tunnels alive (AWS ends a session
+# without traffic after 20 minutes) and closes them once nothing has been
+# connected for $1 seconds (0 = never). idle-watch holds the PID of the
+# one watcher in charge: it leaves quietly when a later bonanza-up or
+# --down took over.
+idle_watch() {
+  local limit=$1 last now pinged p
+  shift
+  last=$(date +%s)
+  pinged=$last
+  while sleep "${BONANZA_UP_POLL_SECONDS:-10}"; do
+    [ "$(cat "$state/idle-watch" 2>/dev/null)" = "$$" ] || return 0
+    now=$(date +%s)
+    if connected "$@"; then
+      last=$now
+    elif [ "$limit" -gt 0 ] && [ $((now - last)) -ge "$limit" ]; then
+      log "$(date): nothing connected for $((limit / 60)) minutes; closing the tunnels"
+      rm -f "$state/idle-watch"
+      stop_tunnels
+      return 0
+    fi
+    # After the check above, and finished before the next one, so that
+    # these requests don't count as use.
+    if [ $((now - pinged)) -ge "${BONANZA_UP_KEEPALIVE_SECONDS:-300}" ]; then
+      for p in "$@"; do up "$p" || true; done
+      pinged=$now
+    fi
+  done
+}
+if [ -n "$WATCH" ]; then
+  # shellcheck disable=SC2086 # a list: seconds, then ports
+  idle_watch $WATCH
+  exit 0
+fi
+if [ "$DOWN" = 1 ]; then
+  rm -f "$state/idle-watch"
+  stop_tunnels
+  log "tunnels closed; the core host stops itself when idle"
+  exit 0
+fi
+for t in aws jq curl session-manager-plugin; do
+  command -v "$t" >/dev/null 2>&1 || die "$t is not installed"
+done
+
+config=$(aws ssm get-parameter --name "/$STACK/config/stack" --query Parameter.Value --output text) ||
+  die "cannot read /$STACK/config/stack (credentials? region? stack name?)"
+document=$(jq -r .portForwardDocument <<<"$config")
+bucket=$(jq -r .bucket <<<"$config")
+
+# 1. Core host.
+read -r iid istate killed < <(aws ec2 describe-instances \
+  --filters "Name=tag:bonanza-stack,Values=$STACK" "Name=tag:bonanza-role,Values=core" \
+            "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+  --query "Reservations[0].Instances[0].[InstanceId, State.Name, Tags[?Key=='bonanza-killed'].Value | [0]]" \
+  --output text)
+[ -n "${iid:-}" ] && [ "$iid" != None ] || die "no core host for stack $STACK"
+[ "$killed" = true ] && die "the budget kill switch is engaged; an admin must run ops.sh restore"
+case $istate in
+  stopping)
+    log "core host is stopping; waiting to start it again"
+    aws ec2 wait instance-stopped --instance-ids "$iid"
+    istate=stopped ;;
+esac
+if [ "$istate" = stopped ]; then
+  log "starting core host $iid"
+  aws ec2 start-instances --instance-ids "$iid" >/dev/null
+fi
+aws ec2 wait instance-running --instance-ids "$iid"
+for _ in $(seq 90); do
+  ping=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$iid" \
+    --query 'InstanceInformationList[0].PingStatus' --output text 2>/dev/null || true)
+  [ "$ping" = Online ] && break
+  sleep 10
+done
+[ "$ping" = Online ] || die "core host $iid is running but not reachable through SSM"
+
+# 2. Client material.
+params=$(aws ssm get-parameters-by-path --path "/$STACK/client" --with-decryption --output json)
+public=$(aws ssm get-parameters-by-path --path "/$STACK/public" --output json)
+value() { jq -r --arg n "/$STACK/$1" '.Parameters[] | select(.Name == $n) | .Value' <<<"$2"; }
+(
+  umask 077
+  value client/client.key "$params" >"$state/client.key"
+  value public/client.crt "$public" >"$state/client.crt"
+)
+seed=$(value client/encryption-seed "$params" | tr -d '[:space:]')
+builder_pub=$(value public/builder-platform.pub "$public" | tr -d '[:space:]')
+fetcher_pub=$(value public/fetcher-platform.pub "$public" | tr -d '[:space:]')
+worker_pub=$(value public/worker-platform.pub "$public" | tr -d '[:space:]')
+[ -n "$seed" ] && [ -n "$builder_pub" ] && [ -n "$fetcher_pub" ] && [ -n "$worker_pub" ] &&
+  [ -s "$state/client.key" ] || die "client parameters under /$STACK are incomplete"
+
+if [ -n "$FETCH" ]; then
+  release=$(aws s3 cp "s3://$bucket/releases/current" - | tr -d '[:space:]')
+  mkdir -p "$FETCH"
+  aws s3 cp --only-show-errors "s3://$bucket/releases/$release/bonanza_bazel-linux-amd64" "$FETCH/bonanza_bazel"
+  chmod 0755 "$FETCH/bonanza_bazel"
+  log "bonanza_bazel of release $release in $FETCH"
+fi
+
+# 3. Tunnels.
+rm -f "$state/idle-watch"
+stop_tunnels
+ports=(8980 8981)
+[ "$BROWSER" = 1 ] && ports+=(9982)
+set -m # background jobs get their own process groups (pgid = pid)
+for p in "${ports[@]}"; do
+  nohup aws ssm start-session --target "$iid" --document-name "$document" \
+    --parameters "portNumber=$p,localPortNumber=$p" </dev/null >"$state/tunnel-$p.log" 2>&1 &
+  echo $! >"$state/tunnel-$p.pid"
+done
+limit=${BONANZA_UP_IDLE_SECONDS:-$((IDLE * 60))}
+watch=1
+closing="They don't close by themselves (--idle 0)."
+if [ "$limit" -gt 0 ]; then
+  closing="They close after $((limit / 60)) minutes with nothing connected; then run bonanza-up again."
+  rc=0
+  connected "${ports[@]}" || rc=$?
+  if [ "$rc" = 2 ]; then
+    # Can't tell use from a forgotten tunnel: don't keep it alive.
+    watch=0
+    closing="AWS closes them after 20 minutes without traffic, even during a build (install lsof)."
+  fi
+fi
+if [ "$watch" = 1 ]; then
+  nohup "$0" --stack "$STACK" --region "$REGION" --watch-idle "$limit ${ports[*]}" \
+    </dev/null >"$state/idle-watch.log" 2>&1 &
+  echo $! >"$state/idle-watch"
+fi
+set +m
+log "waiting for the cluster services (the first start after a stop takes a few minutes)"
+for _ in $(seq 120); do
+  if up 8980 && up 8981; then
+    break
+  fi
+  sleep 5
+done
+if ! { up 8980 && up 8981; }; then
+  die "services did not answer within 10-30 minutes (see $state/tunnel-*.log; an admin can run ops.sh health)"
+fi
+
+# 4. bazelrc.
+{
+  echo "# Generated by bonanza-up for stack $STACK ($REGION). Do not commit."
+  echo "common --remote_cache=grpc://localhost:8980"
+  echo "common --remote_executor=grpc://localhost:8981"
+  echo "common --remote_encryption_seed=$seed"
+  echo "common --remote_executor_builder_pkix_public_key=$builder_pub"
+  echo "common --remote_executor_fetcher_pkix_public_key=$fetcher_pub"
+  echo "common --remote_executor_client_private_key=$state/client.key"
+  echo "common --remote_executor_client_certificate_chain=$state/client.crt"
+  echo "# Module extensions and repository rules run on the workers."
+  echo "common --repo_platform_exec_pkix_public_key=$worker_pub"
+  echo "common --repo_platform_os_arch=amd64"
+  echo "common --repo_platform_os_name=linux"
+  echo "common --repo_env=PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin"
+  [ "$BROWSER" = 1 ] && echo "common --browser_url=http://localhost:9982/"
+} >"$RC"
+chmod 600 "$RC"
+cat >&2 <<EOF
+bonanza-up: connected to $STACK ($iid).
+  bonanza_bazel --bazelrc=$RC build //...
+Actions run on workers whose platform key is
+  $worker_pub
+so the project's execution platform needs exec_properties
+  {"pkix_public_key": "$worker_pub"}.
+Close the tunnels with: bonanza-up --stack $STACK --down
+$closing
+EOF

@@ -1,0 +1,5 @@
+# Installed by host/setup-worker.sh. Not enabled: setup-worker.sh starts
+# it at boot, after it has fetched keys and rendered the configuration.
+[Unit]
+Description=Bonanza worker services
+Wants=bonanza-runner.service bonanza-worker.service

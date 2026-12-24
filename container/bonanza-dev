@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Run Claude Code (default) or any command in the Bonanza AWS container.
+#   bonanza-dev                 Claude Code
+#   bonanza-dev bash            a shell
+#   bonanza-dev login           renew the AWS sign-in (link + code)
+#   bonanza-dev build           rebuild the image
+#   bonanza-dev browser [--stack NAME] [--idle MINUTES] [--test]
+#                               bonanza_browser on http://localhost:9982, also
+#                               from Windows. The tunnel closes after 10
+#                               idle minutes and reopens on the next page load
+#   bonanza-dev outputs [--stack NAME] BUILD [NAME]
+#                               download the files a build made to
+#                               ~/cc-bonanza/outputs/NAME (default: the time).
+#                               BUILD is a file with the output of
+#                               bonanza_bazel build ("-" reads it from stdin),
+#                               or ACTION:RESULTS as printed there
+# Persistent state (Claude config, AWS sign-in) is in the volume bonanza-home.
+# Only ~/cc-bonanza is shared with the host.
+set -euo pipefail
+here=$(dirname "$(readlink -f "$0")")
+image=localhost/bonanza-dev
+if [ "${1:-}" = build ]; then exec podman build --pull -t "$image" "$here"; fi
+podman image exists "$image" || podman build -t "$image" "$here"
+if [ "${1:-}" = login ]; then
+  set -- aws sso login --profile bonanza-admin --use-device-code --no-browser
+fi
+tty=(); if [ -t 0 ] && [ -t 1 ]; then tty=(-t); fi
+extra=()
+if [ "${1:-}" = browser ]; then
+  shift
+  # The tunnel listens on 127.0.0.1 only. With WSL's own network that is
+  # the localhost Windows can reach.
+  extra=(--name bonanza-browser --network=host -v "$here/browser.py:/usr/local/bin/bonanza-browser-tunnel:ro")
+  set -- bonanza-browser-tunnel "$@"
+fi
+if [ "${1:-}" = outputs ]; then
+  shift
+  die() { echo "outputs: $*" >&2; exit 1; }
+  stack=bonanza
+  if [ "${1:-}" = --stack ]; then stack=${2:?--stack needs a name}; shift 2; fi
+  { [ $# -ge 1 ] && [ $# -le 2 ]; } || die "usage: bonanza-dev outputs [--stack NAME] BUILD [NAME]"
+  build=$1 name=${2:-$(date +%Y%m%d-%H%M%S)}
+  case $name in .*|*[!0-9A-Za-z._-]*|'') die "NAME may only contain letters, digits, dots, dashes and underscores" ;; esac
+  [ ! -e "$HOME/cc-bonanza/outputs/$name" ] || die "$HOME/cc-bonanza/outputs/$name already exists"
+  if [ "$build" = - ] || [ -f "$build" ]; then
+    # The last build in the log. Its results must come after its action,
+    # so that an unfinished build isn't combined with an earlier one.
+    build=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g; s/\x1b\]8;[^\x1b\x07]*\(\x07\|\x1b\\\)//g; s/\r//g' -- "$build" | awk '
+      match($0, /Performing build [0-9A-Za-z_.-]+/) { a = substr($0, RSTART + 17, RLENGTH - 17); r = "" }
+      match($0, /Got build results [0-9A-Za-z_.-]+/) { r = substr($0, RSTART + 18, RLENGTH - 18) }
+      match($0, /Got partial results [0-9A-Za-z_.-]+/) { r = substr($0, RSTART + 20, RLENGTH - 20) }
+      END { if (a != "" && r != "") print a ":" r }')
+    [ -n "$build" ] || die "no finished build in that output (it needs the lines \"Performing build ...\" and \"Got build results ...\")"
+  fi
+  [[ $build =~ ^[0-9A-Za-z_.-]+:[0-9A-Za-z_.-]+$ ]] || die "$build is neither a file nor ACTION:RESULTS"
+  extra=(-v "$here/outputs.sh:/usr/local/bin/bonanza-outputs:ro")
+  tty=()
+  set -- bonanza-outputs "$stack" "$build" "/home/striker/cc-bonanza/outputs/$name"
+fi
+exec podman run --rm -i "${tty[@]}" "${extra[@]}" --init --hostname bonanza-dev \
+  --userns=keep-id --cap-drop=all --security-opt=no-new-privileges \
+  -e TERM="${TERM:-xterm-256color}" -e COLORTERM="${COLORTERM:-}" \
+  -v bonanza-home:/home/striker \
+  -v "$HOME/cc-bonanza:/home/striker/cc-bonanza" \
+  "$image" "$@"

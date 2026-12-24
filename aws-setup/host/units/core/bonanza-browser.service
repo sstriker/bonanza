@@ -1,0 +1,18 @@
+# Installed by host/setup-core.sh from the release. Started by bonanza.target.
+[Unit]
+Description=Bonanza browser
+PartOf=bonanza.target
+After=bonanza-scheduler.service bonanza-frontend.service
+
+[Service]
+User=bonanza
+Group=bonanza
+EnvironmentFile=/etc/bonanza/bonanza.env
+ExecStart=/opt/bonanza/current/bin/bonanza_browser /etc/bonanza/config/bonanza_browser.jsonnet
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+LimitNOFILE=1048576

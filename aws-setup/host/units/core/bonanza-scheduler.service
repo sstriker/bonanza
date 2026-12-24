@@ -1,0 +1,18 @@
+# Installed by host/setup-core.sh from the release. Started by bonanza.target.
+[Unit]
+Description=Bonanza scheduler
+PartOf=bonanza.target
+After=bonanza-frontend.service
+
+[Service]
+User=bonanza
+Group=bonanza
+EnvironmentFile=/etc/bonanza/bonanza.env
+ExecStart=/opt/bonanza/current/bin/bonanza_scheduler /etc/bonanza/config/bonanza_scheduler.jsonnet
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+LimitNOFILE=1048576

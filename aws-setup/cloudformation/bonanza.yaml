@@ -1,0 +1,1278 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Bonanza on AWS, Phase 0: idle-stopping core host with shards on EBS,
+  Spot workers 0..N, SSM-only access, GitHub OIDC, cost brakes. See
+  README.md.
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Description: Budget, anomaly and alarm emails. Confirm the SNS subscription email.
+    AllowedPattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+  AvailabilityZoneA:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Description: AZ of the core host and data volume (deploy.sh picks it).
+  AvailabilityZoneB:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Description: Second AZ for workers only.
+  CoreAmiId:
+    Type: AWS::EC2::Image::Id
+    Description: Ubuntu 24.04 amd64 AMI. Changing it replaces the core host, which fails (README, Day-2).
+
+  GitHubRepository:
+    Type: String
+    Default: ''
+    Description: owner/repo for the OIDC CI roles. Empty for no CI roles.
+    AllowedPattern: '^$|^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+  GitHubEnvironment:
+    Type: String
+    Default: bonanza
+    Description: GitHub environment (with required reviewers) for PR jobs.
+  GitHubReleaseEnvironment:
+    Type: String
+    Default: bonanza-release
+    Description: GitHub environment, limited to main, that the release workflow must use.
+  GitHubOidcProviderArn:
+    Type: String
+    Default: ''
+    Description: Existing GitHub OIDC provider ARN. Empty creates one.
+
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 150
+    MinValue: 1
+    Description: Monthly account-wide gross spend (credits not subtracted) that fires the kill switch.
+  CreateAnomalyMonitor:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: Create an AWS services anomaly monitor (one per account).
+  IdleMinutes:
+    Type: Number
+    Default: 30
+    MinValue: 10
+    MaxValue: 240
+    Description: Stop the core host after this long without scheduled tasks or SSM sessions.
+  CoreMaxUptimeHours:
+    Type: Number
+    Default: 12
+    MinValue: 2
+    MaxValue: 24
+    Description: An alarm stops the core host after this many hours of uptime.
+  WorkerMaxSize:
+    Type: Number
+    Default: 6
+    MinValue: 0
+    MaxValue: 32
+    Description: Maximum number of worker instances (ASG MaxSize).
+  WorkerMaxLifetimeMinutes:
+    Type: Number
+    Default: 360
+    MinValue: 30
+    MaxValue: 1380
+    Description: Workers terminate themselves after this long.
+
+  CoreInstanceType:
+    Type: String
+    Default: r6id.2xlarge
+    Description: Core host type (instance-store NVMe is used as scratch).
+  CoreRootVolumeGiB:
+    Type: Number
+    Default: 30
+    MinValue: 16
+  DataVolumeGiB:
+    Type: Number
+    Default: 150
+    MinValue: 20
+    Description: gp3 data volume for shards and Prometheus, billed while idle.
+  ShardsPerReplica:
+    Type: Number
+    Default: 1
+    AllowedValues: [1, 2, 3, 4]
+    Description: Storage shards per replica (a, b). Changing it empties the cache.
+  CorePrivateIp:
+    Type: String
+    Default: 10.42.1.10
+    Description: Fixed private IP of the core host in subnet A.
+
+  WorkerAmiParameter:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+    Description: Worker AMI, resolved at every stack update.
+  WorkerInstanceType1:
+    Type: String
+    Default: c6id.4xlarge
+  WorkerInstanceType2:
+    Type: String
+    Default: m6id.4xlarge
+  WorkerInstanceType3:
+    Type: String
+    Default: c5d.4xlarge
+  WorkerVcpus:
+    Type: Number
+    Default: 16
+    Description: vCPUs of every worker type (all must match) = worker concurrency.
+  WorkerRootVolumeGiB:
+    Type: Number
+    Default: 20
+    MinValue: 12
+
+  VpcCidr:
+    Type: String
+    Default: 10.42.0.0/16
+  SubnetACidr:
+    Type: String
+    Default: 10.42.1.0/24
+  SubnetBCidr:
+    Type: String
+    Default: 10.42.2.0/24
+
+  CacheRetentionDays:
+    Type: Number
+    Default: 30
+    MinValue: 2
+    Description: Phase 1 hook. Expiry of objects/, tags/, markers/.
+  EnableS3Persistence:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Phase 1 hook. Core role access to objects/, tags/, markers/.
+
+Mappings:
+  # Per-boot bootstrap, base64-encoded into both user data documents.
+  Shared:
+    Scripts:
+      Bootstrap: |
+        #!/bin/bash
+        # Every boot: fetch releases/current (SHA-256 checked), unpack it,
+        # point /opt/bonanza/current at it, run its host/setup-ROLE.sh.
+        set -euo pipefail
+        # shellcheck source=/dev/null
+        . /etc/bonanza/bootstrap.env
+        export AWS_REGION AWS_DEFAULT_REGION="$AWS_REGION" PATH="$PATH:/snap/bin"
+        log() { echo "bonanza-bootstrap: $*" >&2; }
+        if ! command -v aws >/dev/null 2>&1; then
+          snap wait system seed.loaded
+          snap install aws-cli --classic
+        fi
+        install -d -m 0755 /opt/bonanza /opt/bonanza/releases
+        rm -rf /opt/bonanza/releases/.incoming.*
+        start=$(date +%s)
+        until name=$(aws s3 cp "s3://$BUCKET/releases/current" - 2>/dev/null | tr -d '[:space:]') && [ -n "$name" ]; do
+          if [ "$RELEASE_WAIT_SECONDS" -gt 0 ] && [ $(( $(date +%s) - start )) -gt "$RELEASE_WAIT_SECONDS" ]; then
+            log "no release at s3://$BUCKET/releases/current"
+            exit 1
+          fi
+          log "waiting for s3://$BUCKET/releases/current"
+          sleep 30
+        done
+        case "$name" in *[!0-9A-Za-z._-]*) log "bad release name: $name"; exit 1 ;; esac
+        dir=/opt/bonanza/releases/$name
+        if [ ! -d "$dir" ]; then
+          tmp=$(mktemp -d /opt/bonanza/releases/.incoming.XXXXXX)
+          aws s3 cp --only-show-errors "s3://$BUCKET/releases/$name/bonanza.tar.gz" "$tmp/"
+          aws s3 cp --only-show-errors "s3://$BUCKET/releases/$name/bonanza.tar.gz.sha256" "$tmp/"
+          (cd "$tmp" && sha256sum --check --strict --quiet bonanza.tar.gz.sha256)
+          mkdir "$tmp/root"
+          tar -xzf "$tmp/bonanza.tar.gz" -C "$tmp/root" --no-same-owner
+          mv "$tmp/root" "$dir"
+          rm -rf "$tmp"
+        fi
+        ln -sfn "$dir" /opt/bonanza/current.new
+        mv -T /opt/bonanza/current.new /opt/bonanza/current
+        # Keep the current release and the two newest others.
+        find /opt/bonanza/releases -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '%T@ %p\n' |
+          sort -rn | cut -d' ' -f2- | { grep -vxF "$dir" || true; } | tail -n +3 | xargs -r rm -rf
+        log "running $dir/host/setup-$ROLE.sh"
+        exec "/opt/bonanza/current/host/setup-$ROLE.sh"
+
+Conditions:
+  HasGitHub: !Not [!Equals [!Ref GitHubRepository, '']]
+  CreateOidcProvider: !And
+    - !Condition HasGitHub
+    - !Equals [!Ref GitHubOidcProviderArn, '']
+  CreateAnomaly: !Equals [!Ref CreateAnomalyMonitor, 'true']
+  S3Persistence: !Equals [!Ref EnableS3Persistence, 'true']
+
+Resources:
+  # Network: public subnets, no NAT, no inbound rules from outside the VPC.
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags:
+        - { Key: Name, Value: !Ref AWS::StackName }
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - { Key: Name, Value: !Ref AWS::StackName }
+  InternetGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref SubnetACidr
+      AvailabilityZone: !Ref AvailabilityZoneA
+      MapPublicIpOnLaunch: true
+      Tags:
+        - { Key: Name, Value: !Sub '${AWS::StackName}-a' }
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref SubnetBCidr
+      AvailabilityZone: !Ref AvailabilityZoneB
+      MapPublicIpOnLaunch: true
+      Tags:
+        - { Key: Name, Value: !Sub '${AWS::StackName}-b' }
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - { Key: Name, Value: !Ref AWS::StackName }
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      RouteTableId: !Ref RouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+  SubnetARouteTable:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref SubnetA
+      RouteTableId: !Ref RouteTable
+  SubnetBRouteTable:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref SubnetB
+      RouteTableId: !Ref RouteTable
+  S3GatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.s3'
+      VpcEndpointType: Gateway
+      RouteTableIds: [!Ref RouteTable]
+
+  CoreSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Bonanza core host. Inbound only 8980 and 8982 from workers.
+      VpcId: !Ref Vpc
+      Tags:
+        - { Key: Name, Value: !Sub '${AWS::StackName}-core' }
+  WorkerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Bonanza workers. No inbound rules.
+      VpcId: !Ref Vpc
+      Tags:
+        - { Key: Name, Value: !Sub '${AWS::StackName}-worker' }
+  CoreIngressStorage:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref CoreSecurityGroup
+      Description: Storage frontend, from workers
+      IpProtocol: tcp
+      FromPort: 8980
+      ToPort: 8980
+      SourceSecurityGroupId: !Ref WorkerSecurityGroup
+  CoreIngressScheduler:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref CoreSecurityGroup
+      Description: Scheduler worker port, from workers
+      IpProtocol: tcp
+      FromPort: 8982
+      ToPort: 8982
+      SourceSecurityGroupId: !Ref WorkerSecurityGroup
+
+  # Phase 0 uses releases/ only (trimmed by publish-release.sh). The
+  # other rules are Phase 1 hooks. Versioning stays off.
+  Bucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      LifecycleConfiguration:
+        Rules:
+          - Id: objects-retention
+            Status: Enabled
+            Prefix: objects/
+            ExpirationInDays: !Ref CacheRetentionDays
+          - Id: tags-retention
+            Status: Enabled
+            Prefix: tags/
+            ExpirationInDays: !Ref CacheRetentionDays
+          - Id: markers-retention
+            Status: Enabled
+            Prefix: markers/
+            ExpirationInDays: !Ref CacheRetentionDays
+          - Id: abort-multipart
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+      Tags:
+        - { Key: bonanza-stack, Value: !Ref AWS::StackName }
+  BucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Bucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt Bucket.Arn
+              - !Sub '${Bucket.Arn}/*'
+            Condition:
+              Bool: { 'aws:SecureTransport': 'false' }
+          - Sid: OnlyCoreWritesCachePrefixes
+            Effect: Deny
+            Principal: '*'
+            Action: ['s3:PutObject', 's3:DeleteObject']
+            Resource:
+              - !Sub '${Bucket.Arn}/objects/*'
+              - !Sub '${Bucket.Arn}/tags/*'
+              - !Sub '${Bucket.Arn}/markers/*'
+            Condition:
+              ArnNotEquals: { 'aws:PrincipalArn': !GetAtt CoreRole.Arn }
+
+  # Read by hosts at every boot and by bonanza-up. Keys are not here:
+  # deploy.sh stores them under /<stack>/{core,worker,client,public}.
+  StackConfigParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/${AWS::StackName}/config/stack'
+      Type: String
+      Description: Bonanza stack configuration (JSON), read by hosts and clients.
+      Value: !Sub
+        - >-
+          {"stack":"${AWS::StackName}","region":"${AWS::Region}",
+          "bucket":"${Bucket}","coreIp":"${CorePrivateIp}",
+          "dataVolumeId":"${DataVolume}","workerAsgName":"${AsgName}",
+          "workersPerInstance":${WorkerVcpus},"idleMinutes":${IdleMinutes},
+          "shardsPerReplica":${ShardsPerReplica},
+          "portForwardDocument":"${PortForwardDocument}"}
+        - AsgName: !Sub '${AWS::StackName}-workers'
+
+  # Client port forwarding, restricted to the client ports.
+  PortForwardDocument:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: !Sub '${AWS::StackName}-PortForward'
+      DocumentType: Session
+      UpdateMethod: NewVersion
+      Content:
+        schemaVersion: '1.0'
+        description: Port forwarding to the Bonanza core host (8980 storage, 8981 scheduler, 9982 browser).
+        sessionType: Port
+        parameters:
+          portNumber:
+            type: String
+            description: Port on the core host.
+            allowedValues: ['8980', '8981', '9982']
+          localPortNumber:
+            type: String
+            description: Port on the local machine (0 picks a free one).
+            allowedPattern: '^([0-9]|[1-9][0-9]{1,4})$'
+            default: '0'
+        properties:
+          portNumber: '{{ portNumber }}'
+          type: LocalPortForwarding
+          localPortNumber: '{{ localPortNumber }}'
+
+  CoreRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Bonanza core host
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore'
+      Policies:
+        - PolicyName: bonanza-core
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadReleases
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub '${Bucket.Arn}/releases/*'
+              - Sid: OwnParameters
+                Effect: Allow
+                Action: ['ssm:GetParameter', 'ssm:GetParameters', 'ssm:GetParametersByPath']
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/core*'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/public*'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/config/*'
+              # The SSM agent policy allows ssm:GetParameter(s) on *.
+              - Sid: OnlyOwnParameters
+                Effect: Deny
+                Action: ['ssm:GetParameter', 'ssm:GetParameters', 'ssm:GetParametersByPath', 'ssm:GetParameterHistory']
+                NotResource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/core*'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/public*'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/config/*'
+              - Sid: ScaleWorkers
+                Effect: Allow
+                Action: autoscaling:SetDesiredCapacity
+                Resource: !Sub 'arn:${AWS::Partition}:autoscaling:${AWS::Region}:${AWS::AccountId}:autoScalingGroup:*:autoScalingGroupName/${AWS::StackName}-workers'
+              - Sid: DescribeForAutoscalerAndWatchdog
+                Effect: Allow
+                Action: ['autoscaling:DescribeAutoScalingGroups', 'ssm:DescribeSessions']
+                Resource: '*'
+        - !If
+          - S3Persistence
+          - PolicyName: bonanza-core-s3-persistence
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject']
+                  Resource:
+                    - !Sub '${Bucket.Arn}/objects/*'
+                    - !Sub '${Bucket.Arn}/tags/*'
+                    - !Sub '${Bucket.Arn}/markers/*'
+                - Effect: Allow
+                  Action: ['s3:ListBucket', 's3:GetLifecycleConfiguration']
+                  Resource: !GetAtt Bucket.Arn
+          - !Ref AWS::NoValue
+  CoreInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref CoreRole]
+
+  WorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Bonanza workers (no S3 access beyond releases)
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore'
+      Policies:
+        - PolicyName: bonanza-worker
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadReleases
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub '${Bucket.Arn}/releases/*'
+              - Sid: OwnParameters
+                Effect: Allow
+                Action: ['ssm:GetParameter', 'ssm:GetParameters', 'ssm:GetParametersByPath']
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/worker*'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/public*'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/config/*'
+              # The SSM agent policy allows ssm:GetParameter(s) on *.
+              - Sid: OnlyOwnParameters
+                Effect: Deny
+                Action: ['ssm:GetParameter', 'ssm:GetParameters', 'ssm:GetParametersByPath', 'ssm:GetParameterHistory']
+                NotResource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/worker*'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/public*'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/config/*'
+  WorkerInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref WorkerRole]
+
+  # Exactly what client/bonanza-up needs. For the CI role and developers.
+  ClientAccessPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Use the Bonanza cluster through client/bonanza-up
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: StartCoreUnlessKilled
+            Effect: Allow
+            Action: ec2:StartInstances
+            Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${CoreInstance}'
+            Condition:
+              'Null': { 'aws:ResourceTag/bonanza-killed': 'true' }
+          - Sid: Describe
+            Effect: Allow
+            Action: ['ec2:DescribeInstances', 'ec2:DescribeInstanceStatus', 'ssm:DescribeInstanceInformation']
+            Resource: '*'
+          - Sid: PortForwardToCoreOnly
+            Effect: Allow
+            Action: ssm:StartSession
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${CoreInstance}'
+              - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${PortForwardDocument}'
+            Condition:
+              BoolIfExists: { 'ssm:SessionDocumentAccessCheck': 'true' }
+          # Own sessions: match the tag Session Manager puts on each.
+          - Sid: EndOwnSessions
+            Effect: Allow
+            Action: ['ssm:TerminateSession', 'ssmmessages:OpenDataChannel']
+            Resource: '*'
+            Condition:
+              StringLike: { 'ssm:resourceTag/aws:ssmmessages:session-id': '${aws:userid}' }
+          - Sid: ClientParameters
+            Effect: Allow
+            Action: ['ssm:GetParameter', 'ssm:GetParameters', 'ssm:GetParametersByPath']
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/client*'
+              - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/public*'
+              - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/config/*'
+          - Sid: DownloadClient
+            Effect: Allow
+            Action: s3:GetObject
+            Resource: !Sub '${Bucket.Arn}/releases/*'
+
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateOidcProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  # CI role: pushes to main, or jobs in the reviewed environment.
+  CiRole:
+    Type: AWS::IAM::Role
+    Condition: HasGitHub
+    Properties:
+      Description: GitHub Actions jobs that build with the Bonanza cluster
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If
+                - CreateOidcProvider
+                - !GetAtt GitHubOidcProvider.Arn
+                - !Ref GitHubOidcProviderArn
+            Action: sts:AssumeRoleWithWebIdentity
+            # Subject template [repo, context, ref] (README step 4).
+            Condition:
+              StringEquals:
+                'token.actions.githubusercontent.com:aud': sts.amazonaws.com
+              StringLike:
+                'token.actions.githubusercontent.com:sub':
+                  - !Sub 'repo:${GitHubRepository}:ref:refs/heads/main:ref:refs/heads/main'
+                  - !Sub 'repo:${GitHubRepository}:environment:${GitHubEnvironment}:ref:*'
+      ManagedPolicyArns: [!Ref ClientAccessPolicy]
+
+  # Release role: jobs in the release environment, which only main may
+  # deploy to. It can run code as root on every host, via releases/.
+  ReleaseRole:
+    Type: AWS::IAM::Role
+    Condition: HasGitHub
+    Properties:
+      Description: GitHub Actions release workflow (publishes releases/ in the bucket)
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If
+                - CreateOidcProvider
+                - !GetAtt GitHubOidcProvider.Arn
+                - !Ref GitHubOidcProviderArn
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                'token.actions.githubusercontent.com:aud': sts.amazonaws.com
+                'token.actions.githubusercontent.com:sub': !Sub 'repo:${GitHubRepository}:environment:${GitHubReleaseEnvironment}:ref:refs/heads/main'
+      Policies:
+        - PolicyName: publish-releases
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject']
+                Resource: !Sub '${Bucket.Arn}/releases/*'
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt Bucket.Arn
+                Condition:
+                  StringLike: { 's3:prefix': ['releases/', 'releases/*'] }
+
+  DataVolume:
+    Type: AWS::EC2::Volume
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Retain
+    Properties:
+      AvailabilityZone: !Ref AvailabilityZoneA
+      Size: !Ref DataVolumeGiB
+      VolumeType: gp3
+      Encrypted: true
+      Tags:
+        - { Key: Name, Value: !Sub '${AWS::StackName}-data' }
+        - { Key: bonanza-stack, Value: !Ref AWS::StackName }
+
+  CoreInstance:
+    Type: AWS::EC2::Instance
+    DependsOn: [StackConfigParameter, DefaultRoute]
+    Properties:
+      ImageId: !Ref CoreAmiId
+      InstanceType: !Ref CoreInstanceType
+      SubnetId: !Ref SubnetA
+      PrivateIpAddress: !Ref CorePrivateIp
+      SecurityGroupIds: [!Ref CoreSecurityGroup]
+      IamInstanceProfile: !Ref CoreInstanceProfile
+      InstanceInitiatedShutdownBehavior: stop
+      MetadataOptions:
+        HttpTokens: required
+        HttpEndpoint: enabled
+        HttpPutResponseHopLimit: 1
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeSize: !Ref CoreRootVolumeGiB
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: true
+      PropagateTagsToVolumeOnCreation: true
+      Tags:
+        - { Key: Name, Value: !Sub '${AWS::StackName}-core' }
+        - { Key: bonanza-stack, Value: !Ref AWS::StackName }
+        - { Key: bonanza-role, Value: core }
+      UserData:
+        Fn::Base64: !Join
+          - ''
+          - - !Sub |-
+                #cloud-config
+                # Core host. Runs once per instance; settings that change come from SSM.
+                package_update: true
+                packages: [jq, curl, mdadm, e2fsprogs]
+                write_files:
+                - path: /etc/bonanza/bootstrap.env
+                  permissions: '0644'
+                  content: |
+                    ROLE=core
+                    STACK=${AWS::StackName}
+                    AWS_REGION=${AWS::Region}
+                    BUCKET=${Bucket}
+                    WORKER_ASG_NAME=${AWS::StackName}-workers
+                    IDLE_MINUTES_DEFAULT=30
+                    RELEASE_WAIT_SECONDS=0
+                - path: /usr/local/sbin/bonanza-bootstrap
+                  permissions: '0755'
+                  encoding: b64
+                  content:
+            - ' '
+            - Fn::Base64: !FindInMap [Shared, Scripts, Bootstrap]
+            - "\n"
+            - |
+                - path: /etc/systemd/system/bonanza-bootstrap.service
+                  content: |
+                    [Unit]
+                    Description=Install the current Bonanza release and start the core services
+                    Wants=network-online.target
+                    After=network-online.target snapd.seeded.service
+                    StartLimitIntervalSec=0
+                    [Service]
+                    Type=oneshot
+                    RemainAfterExit=yes
+                    ExecStart=/usr/local/sbin/bonanza-bootstrap
+                    TimeoutStartSec=infinity
+                    Restart=on-failure
+                    RestartSec=60
+                    [Install]
+                    WantedBy=multi-user.target
+                - path: /usr/local/sbin/bonanza-idle-watchdog
+                  permissions: '0755'
+                  content: |
+                    #!/bin/bash
+                    # Brake 4: idle (no tasks, no SSM session) for IDLE_MINUTES -> workers
+                    # to 0, services stopped in order, power off. Errors count as idle.
+                    set -uo pipefail
+                    # shellcheck source=/dev/null
+                    . /etc/bonanza/bootstrap.env
+                    export AWS_REGION AWS_DEFAULT_REGION="$AWS_REGION" PATH="$PATH:/snap/bin"
+                    log() { logger -t bonanza-watchdog -- "$*"; echo "$*"; }
+                    idle=$(aws ssm get-parameter --name "/$STACK/config/stack" --query Parameter.Value --output text 2>/dev/null | jq -r '.idleMinutes // empty' 2>/dev/null)
+                    case "$idle" in ''|*[!0-9]*) idle=$IDLE_MINUTES_DEFAULT ;; esac
+                    if [ "$*" != --now ]; then
+                      up=$(cut -d. -f1 /proc/uptime)
+                      if [ "$up" -lt $(( idle * 60 )) ]; then exit 0; fi
+                      query="sum(increase(bonanza_scheduler_in_memory_build_queue_tasks_scheduled_total[$idle""m]))"
+                      tasks=$(curl -sf --max-time 20 http://127.0.0.1:9090/api/v1/query --data-urlencode "query=$query" | jq -r '.data.result[0].value[1] // "0"' 2>/dev/null)
+                      case "$tasks" in ''|null) log "Prometheus did not answer; counting as no tasks"; tasks=0 ;; esac
+                      token=$(curl -sf -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')
+                      iid=$(curl -sf -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/instance-id)
+                      if ! sessions=$(aws ssm describe-sessions --state Active --filters "key=Target,value=$iid" --query 'length(Sessions)' --output text); then
+                        log "cannot list SSM sessions; counting as none"
+                        sessions=0
+                      fi
+                      if awk -v t="$tasks" 'BEGIN { exit !(t > 0) }' || [ "$sessions" != 0 ]; then
+                        exit 0
+                      fi
+                      log "idle for $idle minutes (tasks=$tasks, sessions=$sessions): stopping"
+                    else
+                      log "stop requested"
+                    fi
+                    systemctl stop bonanza-autoscaler.timer || true
+                    aws autoscaling set-desired-capacity --auto-scaling-group-name "$WORKER_ASG_NAME" --desired-capacity 0 || log "could not set the worker group to 0"
+                    systemctl stop bonanza.target 'bonanza-shard@*.service' || true
+                    # Delayed, so that an SSM command running this returns.
+                    systemd-run --on-active=5 --unit=bonanza-poweroff /bin/systemctl poweroff
+                - path: /etc/systemd/system/bonanza-watchdog.service
+                  content: |
+                    [Unit]
+                    Description=Stop the Bonanza core host when idle
+                    [Service]
+                    Type=oneshot
+                    ExecStart=/usr/local/sbin/bonanza-idle-watchdog
+                - path: /etc/systemd/system/bonanza-watchdog.timer
+                  content: |
+                    [Unit]
+                    Description=Check every 5 minutes whether the Bonanza core host is idle
+                    [Timer]
+                    OnBootSec=5min
+                    OnUnitActiveSec=5min
+                    [Install]
+                    WantedBy=timers.target
+                runcmd:
+                - [systemctl, daemon-reload]
+                - [systemctl, enable, --now, bonanza-watchdog.timer]
+                - [systemctl, enable, bonanza-bootstrap.service]
+                - [systemctl, start, --no-block, bonanza-bootstrap.service]
+
+  DataVolumeAttachment:
+    Type: AWS::EC2::VolumeAttachment
+    Properties:
+      InstanceId: !Ref CoreInstance
+      VolumeId: !Ref DataVolume
+      Device: /dev/sdf
+
+  # Only bb_autoscaler sets the desired capacity, never this template.
+  WorkerLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref WorkerAmiParameter
+        IamInstanceProfile:
+          Arn: !GetAtt WorkerInstanceProfile.Arn
+        SecurityGroupIds: [!Ref WorkerSecurityGroup]
+        InstanceInitiatedShutdownBehavior: terminate
+        MetadataOptions:
+          HttpTokens: required
+          HttpEndpoint: enabled
+          HttpPutResponseHopLimit: 1
+        BlockDeviceMappings:
+          - DeviceName: /dev/sda1
+            Ebs:
+              VolumeSize: !Ref WorkerRootVolumeGiB
+              VolumeType: gp3
+              Encrypted: true
+              DeleteOnTermination: true
+        TagSpecifications:
+          - ResourceType: volume
+            Tags:
+              - { Key: Name, Value: !Sub '${AWS::StackName}-worker' }
+              - { Key: bonanza-stack, Value: !Ref AWS::StackName }
+        UserData:
+          Fn::Base64: !Join
+            - ''
+            - - !Sub |-
+                  #cloud-config
+                  bootcmd:
+                  # Brake 3, armed first: power off (= terminate) at the maximum lifetime.
+                  # Without DefaultDependencies=no it waits for sysinit.target, which waits for cloud-init.
+                  - [systemd-run, --timer-property=DefaultDependencies=no, --property=DefaultDependencies=no, --on-boot=${WorkerMaxLifetimeMinutes}min, --unit=bonanza-max-lifetime, /bin/systemctl, poweroff]
+                  package_update: true
+                  packages: [jq, curl, mdadm, e2fsprogs, fuse3, iptables]
+                  write_files:
+                  - path: /etc/bonanza/bootstrap.env
+                    permissions: '0644'
+                    content: |
+                      ROLE=worker
+                      STACK=${AWS::StackName}
+                      AWS_REGION=${AWS::Region}
+                      BUCKET=${Bucket}
+                      RELEASE_WAIT_SECONDS=900
+                  - path: /usr/local/sbin/bonanza-bootstrap
+                    permissions: '0755'
+                    encoding: b64
+                    content:
+              - ' '
+              - Fn::Base64: !FindInMap [Shared, Scripts, Bootstrap]
+              - "\n"
+              - |
+                  - path: /etc/systemd/system/bonanza-bootstrap.service
+                    content: |
+                      [Unit]
+                      Description=Install the current Bonanza release and start the worker
+                      Wants=network-online.target
+                      After=network-online.target snapd.seeded.service
+                      OnFailure=bonanza-bootstrap-failed.service
+                      [Service]
+                      Type=oneshot
+                      RemainAfterExit=yes
+                      ExecStart=/usr/local/sbin/bonanza-bootstrap
+                      TimeoutStartSec=30min
+                  - path: /etc/systemd/system/bonanza-bootstrap-failed.service
+                    content: |
+                      # Terminate a worker that can't start, after 15 minutes for debugging.
+                      [Unit]
+                      Description=Terminate this worker because its setup failed
+                      [Service]
+                      Type=oneshot
+                      ExecStart=/sbin/shutdown -h +15 "bonanza-bootstrap failed"
+                  runcmd:
+                  - [systemctl, daemon-reload]
+                  - [systemctl, start, --no-block, bonanza-bootstrap.service]
+  WorkerGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    Properties:
+      AutoScalingGroupName: !Sub '${AWS::StackName}-workers'
+      MinSize: '0'
+      MaxSize: !Ref WorkerMaxSize
+      VPCZoneIdentifier: [!Ref SubnetA, !Ref SubnetB]
+      CapacityRebalance: true
+      # Backstop for the workers' own lifetime timer; one day is the
+      # smallest value AWS accepts.
+      MaxInstanceLifetime: 86400
+      HealthCheckType: EC2
+      HealthCheckGracePeriod: 300
+      MetricsCollection:
+        - Granularity: 1Minute
+          Metrics: [GroupInServiceInstances, GroupDesiredCapacity, GroupMaxSize]
+      MixedInstancesPolicy:
+        LaunchTemplate:
+          LaunchTemplateSpecification:
+            LaunchTemplateId: !Ref WorkerLaunchTemplate
+            Version: !GetAtt WorkerLaunchTemplate.LatestVersionNumber
+          Overrides:
+            - InstanceType: !Ref WorkerInstanceType1
+            - InstanceType: !Ref WorkerInstanceType2
+            - InstanceType: !Ref WorkerInstanceType3
+        InstancesDistribution:
+          OnDemandBaseCapacity: 0
+          OnDemandPercentageAboveBaseCapacity: 0
+          SpotAllocationStrategy: price-capacity-optimized
+      Tags:
+        - { Key: Name, Value: !Sub '${AWS::StackName}-worker', PropagateAtLaunch: true }
+        - { Key: bonanza-stack, Value: !Ref AWS::StackName, PropagateAtLaunch: true }
+        - { Key: bonanza-role, Value: worker, PropagateAtLaunch: true }
+
+  # Cost brakes 5 (budget kill switch) and the alarms.
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: Bonanza alerts
+  AlertEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AlertTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  BudgetTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: Bonanza budget kill switch
+  BudgetTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref BudgetTopic]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowBudgets
+            Effect: Allow
+            Principal: { Service: budgets.amazonaws.com }
+            Action: SNS:Publish
+            Resource: !Ref BudgetTopic
+            Condition:
+              StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId }
+              ArnLike: { 'aws:SourceArn': !Sub 'arn:${AWS::Partition}:budgets::${AWS::AccountId}:*' }
+
+  Budget:
+    Type: AWS::Budgets::Budget
+    DependsOn: BudgetTopicPolicy
+    Properties:
+      Budget:
+        BudgetName: !Sub '${AWS::StackName}-monthly'
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref MonthlyBudgetUsd
+          Unit: USD
+        # Gross spend: credits must not hide a runaway.
+        CostTypes:
+          IncludeCredit: false
+          IncludeRefund: false
+      NotificationsWithSubscribers:
+        # Forecasts need about 5 weeks of usage data; this one doesn't.
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 50
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - { SubscriptionType: EMAIL, Address: !Ref AlertEmail }
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - { SubscriptionType: EMAIL, Address: !Ref AlertEmail }
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - { SubscriptionType: SNS, Address: !Ref BudgetTopic }
+            - { SubscriptionType: EMAIL, Address: !Ref AlertEmail }
+
+  KillSwitchLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-kill-switch'
+      RetentionInDays: 90
+  KillSwitchRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Bonanza budget kill switch
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: kill-switch
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: autoscaling:UpdateAutoScalingGroup
+                Resource: !Sub 'arn:${AWS::Partition}:autoscaling:${AWS::Region}:${AWS::AccountId}:autoScalingGroup:*:autoScalingGroupName/${AWS::StackName}-workers'
+              - Effect: Allow
+                Action: ec2:StopInstances
+                Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${CoreInstance}'
+              - Effect: Allow
+                Action: ec2:CreateTags
+                Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${CoreInstance}'
+                Condition:
+                  'ForAllValues:StringEquals': { 'aws:TagKeys': [bonanza-killed] }
+              - Effect: Allow
+                Action: ec2:DescribeInstances
+                Resource: '*'
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref AlertTopic
+              - Effect: Allow
+                Action: budgets:ViewBudget
+                Resource: !Sub 'arn:${AWS::Partition}:budgets::${AWS::AccountId}:budget/${AWS::StackName}-monthly'
+              - Effect: Allow
+                Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+                Resource: !Sub '${KillSwitchLogGroup.Arn}:*'
+  KillSwitchFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: KillSwitchLogGroup
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-kill-switch'
+      Description: Bonanza cost brakes 4b, 4c and 5 (see the code).
+      Runtime: python3.13
+      Handler: index.handler
+      Timeout: 60
+      MemorySize: 128
+      Role: !GetAtt KillSwitchRole.Arn
+      Environment:
+        Variables:
+          WORKER_ASG_NAME: !Sub '${AWS::StackName}-workers'
+          CORE_INSTANCE_ID: !Ref CoreInstance
+          ALERT_TOPIC_ARN: !Ref AlertTopic
+          BUDGET_NAME: !Sub '${AWS::StackName}-monthly'
+          CORE_MAX_UPTIME_HOURS: !Ref CoreMaxUptimeHours
+      Code:
+        ZipFile: |
+          """Bonanza cost brakes. Undo a kill with "ops.sh restore".
+
+          - Budget SNS (100% actual), brake 5: kill = workers min/max/desired 0,
+            core host tagged bonanza-killed=true (clients can't start it), stopped.
+          - {"action": "core-stopped"} from EventBridge, brake 4c: workers to 0.
+          - {"action": "check"} every 15 minutes: stop the core host when it has
+            run CORE_MAX_UPTIME_HOURS since its last start (brake 4b).
+          - {"action": "budget"} every 4 hours: kill if actual spend reached the
+            budget (Budgets itself notifies only once per threshold a month).
+          """
+          import datetime
+          import json
+          import os
+
+          import boto3
+
+          ASG = os.environ["WORKER_ASG_NAME"]
+          CORE = os.environ["CORE_INSTANCE_ID"]
+          autoscaling = boto3.client("autoscaling")
+          ec2 = boto3.client("ec2")
+
+
+          def alert(subject, message):
+              boto3.client("sns").publish(TopicArn=os.environ["ALERT_TOPIC_ARN"],
+                                          Subject=subject, Message=message)
+
+
+          def core():
+              return ec2.describe_instances(InstanceIds=[CORE])[
+                  "Reservations"][0]["Instances"][0]
+
+
+          def kill(reason):
+              autoscaling.update_auto_scaling_group(
+                  AutoScalingGroupName=ASG, MinSize=0, MaxSize=0, DesiredCapacity=0)
+              ec2.create_tags(Resources=[CORE],
+                              Tags=[{"Key": "bonanza-killed", "Value": "true"}])
+              state = core()["State"]["Name"]
+              if state in ("pending", "running"):
+                  ec2.stop_instances(InstanceIds=[CORE])  # raises if pending: retried
+              alert("Bonanza kill switch fired",
+                    f"{reason} Workers {ASG} are at max 0; core host {CORE} (was "
+                    f"{state}) is stopped and tagged bonanza-killed. Find out why, "
+                    "raise the budget if needed (deploy.sh --budget), then run "
+                    "ops.sh restore.")
+              return {"killed": True, "core_state": state}
+
+
+          def check():
+              inst = core()
+              if inst["State"]["Name"] != "running":
+                  return {}
+              up = datetime.datetime.now(datetime.timezone.utc) - inst["LaunchTime"]
+              if up <= datetime.timedelta(hours=float(os.environ["CORE_MAX_UPTIME_HOURS"])):
+                  return {}
+              ec2.stop_instances(InstanceIds=[CORE])
+              alert("Bonanza core host stopped after maximum uptime",
+                    f"Core host {CORE} ran for {up}; the idle watchdog did "
+                    "not stop it.")
+              return {"stopped_after": str(up)}
+
+
+          def budget(context):
+              if any(t["Key"] == "bonanza-killed" for t in core().get("Tags", [])):
+                  return {"already_killed": True}
+              b = boto3.client("budgets").describe_budget(
+                  AccountId=context.invoked_function_arn.split(":")[4],
+                  BudgetName=os.environ["BUDGET_NAME"])["Budget"]
+              spent = float(b.get("CalculatedSpend", {})
+                            .get("ActualSpend", {}).get("Amount", 0))
+              limit = float(b["BudgetLimit"]["Amount"])
+              out = {"spent": spent, "limit": limit}
+              if spent >= limit:
+                  out.update(kill(f"Actual spend {spent} USD reached the budget "
+                                  f"of {limit} USD."))
+              return out
+
+
+          def handler(event, context):
+              action = event.get("action")
+              if action == "core-stopped":
+                  autoscaling.update_auto_scaling_group(AutoScalingGroupName=ASG,
+                                                        DesiredCapacity=0)
+                  return {"desired": 0}
+              if action == "check":
+                  return check()
+              if action == "budget":
+                  return budget(context)
+              print("budget notification:", json.dumps(event)[:4000])
+              return kill("The monthly budget was exceeded.")
+  KillSwitchPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref KillSwitchFunction
+      Action: lambda:InvokeFunction
+      Principal: sns.amazonaws.com
+      SourceArn: !Ref BudgetTopic
+  CoreStoppedRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Workers to 0 when the core host stops, however it stopped.
+      EventPattern:
+        source: [aws.ec2]
+        detail-type: [EC2 Instance State-change Notification]
+        detail:
+          instance-id: [!Ref CoreInstance]
+          state: [stopping, stopped, shutting-down, terminated]
+      Targets:
+        - Id: workers-to-zero
+          Arn: !GetAtt KillSwitchFunction.Arn
+          Input: '{"action": "core-stopped"}'
+  CoreStoppedPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref KillSwitchFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt CoreStoppedRule.Arn
+  # Uptime backstop every 15 minutes; own budget check every 4 hours,
+  # as Budgets notifies once per threshold a month.
+  CheckSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: rate(15 minutes)
+      Targets:
+        - Id: check
+          Arn: !GetAtt KillSwitchFunction.Arn
+          Input: '{"action": "check"}'
+  CheckPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref KillSwitchFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt CheckSchedule.Arn
+  BudgetSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: cron(5 0/4 * * ? *)
+      Targets:
+        - Id: budget
+          Arn: !GetAtt KillSwitchFunction.Arn
+          Input: '{"action": "budget"}'
+  BudgetSchedulePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref KillSwitchFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt BudgetSchedule.Arn
+  KillSwitchSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref BudgetTopic
+      Protocol: lambda
+      Endpoint: !GetAtt KillSwitchFunction.Arn
+
+  AnomalyMonitor:
+    Type: AWS::CE::AnomalyMonitor
+    Condition: CreateAnomaly
+    Properties:
+      MonitorName: !Sub '${AWS::StackName}-services'
+      MonitorType: DIMENSIONAL
+      MonitorDimension: SERVICE
+  AnomalySubscription:
+    Type: AWS::CE::AnomalySubscription
+    Condition: CreateAnomaly
+    Properties:
+      SubscriptionName: !Sub '${AWS::StackName}-anomalies'
+      Frequency: DAILY
+      MonitorArnList: [!Ref AnomalyMonitor]
+      Subscribers:
+        - { Type: EMAIL, Address: !Ref AlertEmail }
+      ThresholdExpression: '{"Dimensions":{"Key":"ANOMALY_TOTAL_IMPACT_ABSOLUTE","Values":["20"],"MatchOptions":["GREATER_THAN_OR_EQUAL"]}}'
+
+  WorkersRunningAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Workers have been running for 8 hours in a row. Check the queue and bb_autoscaler.
+      Namespace: AWS/AutoScaling
+      MetricName: GroupInServiceInstances
+      Dimensions:
+        - { Name: AutoScalingGroupName, Value: !Ref WorkerGroup }
+      Statistic: Maximum
+      Period: 3600
+      EvaluationPeriods: 8
+      DatapointsToAlarm: 8
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+  BrakesNotRunningAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The brakes Lambda didn't run for an hour (schedule or permission broken).
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - { Name: FunctionName, Value: !Ref KillSwitchFunction }
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlertTopic]
+  KillSwitchErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The budget kill switch Lambda failed. Stop the workers and the core host by hand.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - { Name: FunctionName, Value: !Ref KillSwitchFunction }
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+Outputs:
+  Region:
+    Value: !Ref AWS::Region
+  BucketName:
+    Value: !Ref Bucket
+  CoreInstanceId:
+    Value: !Ref CoreInstance
+  WorkerAutoScalingGroup:
+    Value: !Ref WorkerGroup
+  DataVolumeId:
+    Value: !Ref DataVolume
+  PortForwardDocument:
+    Value: !Ref PortForwardDocument
+  ClientAccessPolicyArn:
+    Description: Attach to developers' IAM users or SSO permission sets.
+    Value: !Ref ClientAccessPolicy
+  CiRoleArn:
+    Condition: HasGitHub
+    Description: GitHub repository variable BONANZA_CI_ROLE_ARN
+    Value: !GetAtt CiRole.Arn
+  ReleaseRoleArn:
+    Condition: HasGitHub
+    Description: GitHub repository variable BONANZA_RELEASE_ROLE_ARN
+    Value: !GetAtt ReleaseRole.Arn
+  AlertTopicArn:
+    Value: !Ref AlertTopic
+  BudgetTopicArn:
+    Value: !Ref BudgetTopic
+  KillSwitchFunctionName:
+    Value: !Ref KillSwitchFunction

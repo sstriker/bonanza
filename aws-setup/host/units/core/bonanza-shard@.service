@@ -1,0 +1,23 @@
+# Installed by host/setup-core.sh from the release. Started by bonanza.target.
+[Unit]
+Description=Bonanza storage shard %i
+PartOf=bonanza.target
+RequiresMountsFor=/srv/bonanza
+
+[Service]
+User=bonanza
+Group=bonanza
+EnvironmentFile=/etc/bonanza/bonanza.env
+ExecStart=/opt/bonanza/current/bin/bonanza_storage_shard /etc/bonanza/config/bonanza_storage_shard.jsonnet
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+LimitNOFILE=1048576
+Environment=SHARD_NAME=%i
+# Phase 0 has nothing to drain, but give the shard time to finish
+# writing its persistent state. Phase 1 drains its S3 upload queue here.
+TimeoutStopSec=15min
+KillSignal=SIGTERM

@@ -1,0 +1,14 @@
+# Installed by host/setup-worker.sh. bb_runner runs build actions as the
+# unprivileged user "build".
+[Unit]
+Description=bb_runner for Bonanza build actions
+PartOf=bonanza-worker.target
+
+[Service]
+User=build
+Group=build
+ExecStart=/opt/bonanza/current/bin/bb_runner /etc/bonanza-runner/bb_runner.jsonnet
+Restart=on-failure
+RestartSec=5
+PrivateTmp=yes
+LimitNOFILE=1048576

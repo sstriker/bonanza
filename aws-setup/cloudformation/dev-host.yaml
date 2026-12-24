@@ -1,0 +1,645 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Optional Claude Code development host for large checkouts and builds,
+  next to the Bonanza cluster. SSM-only, stops itself when idle. Deploy
+  with dev.sh; see README.md, "Development host".
+
+Parameters:
+  MainStackName:
+    Type: String
+    Description: The Bonanza cluster stack (dev.sh fills the parameters below from it).
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: A public subnet of the cluster VPC whose AZ offers InstanceType.
+  CoreInstanceId:
+    Type: String
+    Description: The cluster's core host. When the budget kill switch tags it, this host is stopped too.
+  AlertTopicArn:
+    Type: String
+    Description: The cluster's alert topic.
+  ClusterBucket:
+    Type: String
+    Description: The cluster's release bucket, denied to this host.
+  AmiId:
+    Type: AWS::EC2::Image::Id
+    Description: Ubuntu 24.04 amd64 AMI, pinned by dev.sh. Changing it would replace the instance, so dev.sh refuses.
+  InstanceType:
+    Type: String
+    Default: m7i.4xlarge
+  RootVolumeGiB:
+    Type: Number
+    Default: 40
+    MinValue: 20
+  DataVolumeGiB:
+    Type: Number
+    Default: 500
+    MinValue: 50
+    Description: gp3 volume at /work (home of user dev, checkouts, caches). Billed while stopped.
+  IdleMinutes:
+    Type: Number
+    Default: 60
+    MinValue: 15
+    MaxValue: 480
+    Description: Stop after this long without SSM sessions or busy processes. Read from an instance tag, so changing it doesn't restart the host.
+  MaxUptimeHours:
+    Type: Number
+    Default: 14
+    MinValue: 1
+    MaxValue: 72
+    Description: Stop the host this long after its last start, busy or not.
+
+Resources:
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Claude Code dev host. No inbound rules (SSM only).
+      VpcId: !Ref VpcId
+      Tags:
+        - { Key: Name, Value: !Sub '${AWS::StackName}' }
+
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Claude Code dev host. SSM agent and the idle watchdog only.
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore'
+      Policies:
+        - PolicyName: dev-host
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: IdleWatchdogSeesSessions
+                Effect: Allow
+                Action: ssm:DescribeSessions
+                Resource: '*'
+              # The SSM agent policy allows ssm:GetParameter(s) on every
+              # parameter; this host needs none, least of all the cluster's
+              # keys under /<MainStackName>/.
+              - Sid: NoParameters
+                Effect: Deny
+                Action: ['ssm:GetParameter', 'ssm:GetParameters', 'ssm:GetParametersByPath', 'ssm:GetParameterHistory']
+                Resource: '*'
+              - Sid: NotTheClusterBucket
+                Effect: Deny
+                Action: 's3:*'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:s3:::${ClusterBucket}'
+                  - !Sub 'arn:${AWS::Partition}:s3:::${ClusterBucket}/*'
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref Role]
+
+  DataVolume:
+    Type: AWS::EC2::Volume
+    # Deleting the stack keeps a snapshot of /work (README: teardown).
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      AvailabilityZone: !GetAtt Instance.AvailabilityZone
+      Size: !Ref DataVolumeGiB
+      VolumeType: gp3
+      Encrypted: true
+      Tags:
+        - { Key: Name, Value: !Sub '${AWS::StackName}-work' }
+        - { Key: bonanza-stack, Value: !Ref AWS::StackName }
+
+  Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref SubnetId
+      SecurityGroupIds: [!Ref SecurityGroup]
+      IamInstanceProfile: !Ref InstanceProfile
+      InstanceInitiatedShutdownBehavior: stop
+      MetadataOptions:
+        HttpTokens: required
+        HttpEndpoint: enabled
+        HttpPutResponseHopLimit: 1
+        InstanceMetadataTags: enabled
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeSize: !Ref RootVolumeGiB
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: true
+      PropagateTagsToVolumeOnCreation: true
+      Tags:
+        - { Key: Name, Value: !Sub '${AWS::StackName}' }
+        - { Key: bonanza-stack, Value: !Ref AWS::StackName }
+        - { Key: bonanza-role, Value: dev }
+        - { Key: bonanza-cluster, Value: !Ref MainStackName }
+        # Read by the idle watchdog through instance metadata.
+        - { Key: bonanza-idle-minutes, Value: !Ref IdleMinutes }
+      UserData:
+        Fn::Base64: |
+          #cloud-config
+          # Claude Code dev host. cloud-init runs this once per instance
+          # (packages, tools). dev-host-boot.service runs at every boot:
+          # mounts /work (formatting it only if blank), creates user dev
+          # with its home on /work, installs Claude Code for dev if missing.
+          package_update: true
+          packages: [git, gh, build-essential, python3, python3-venv, jq, unzip, curl, tmux,
+                     cmake, ninja-build, clang, lld, ccache, pkg-config, zip, e2fsprogs]
+          write_files:
+          - path: /usr/local/sbin/dev-host-boot
+            permissions: '0755'
+            content: |
+              #!/bin/bash
+              # Every boot: mount the data volume at /work (format only if it
+              # has no file system), create user dev (fixed uid 1500, home
+              # /work/home/dev), install Claude Code into dev's home if absent.
+              set -euo pipefail
+              log() { echo "dev-host-boot: $*" >&2; }
+              dev=
+              for _ in $(seq 120); do
+                for d in /dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_vol*; do
+                  [ -e "$d" ] || continue
+                  case $d in *-part*|*_[0-9]) continue ;; esac
+                  real=$(readlink -f "$d")
+                  # Skip the root disk (the one holding / or /boot).
+                  mounts=$(lsblk -nro MOUNTPOINT "$real")
+                  if grep -qE '^/(boot.*)?$' <<<"$mounts"; then continue; fi
+                  dev=$real; break 2
+                done
+                sleep 5
+              done
+              [ -n "$dev" ] || { log "data volume not attached"; exit 1; }
+              if ! mountpoint -q /work; then
+                rc=0; blkid -p "$dev" >/dev/null 2>&1 || rc=$?
+                case $rc in
+                  0) ;;
+                  2) log "formatting blank data volume $dev"; mkfs.ext4 -q -L dev-work -m 0 "$dev" ;;
+                  *) log "blkid failed on $dev ($rc); not formatting"; exit 1 ;;
+                esac
+                install -d /work
+                mount -o noatime "$dev" /work
+              fi
+              resize2fs "$dev" >/dev/null 2>&1 || true
+              getent group dev >/dev/null || groupadd --gid 1500 dev
+              id dev >/dev/null 2>&1 || useradd --uid 1500 --gid dev --home-dir /work/home/dev --shell /bin/bash dev
+              # /work/home stays root's, so dev can't swap its home for a link.
+              install -d -o root -g root -m 0755 /work/home
+              [ -L /work/home/dev ] && { log "/work/home/dev is a symlink; refusing"; exit 1; }
+              install -d -o dev -g dev -m 0750 /work/home/dev
+              # Everything inside dev's home is written as dev, never as root:
+              # dev controls that tree, and could point a file at /etc/shadow.
+              asdev() { runuser -u dev -- "$@"; }
+              # missing DEST SRC: copy SRC to DEST as dev, unless DEST exists
+              # (or is a link). Never overwrites dev's own changes.
+              missing() { asdev sh -c '[ -e "$1" ] || [ -L "$1" ] || install -D -m 0644 "$2" "$1"' _ "$1" "$2"; }
+              missing /work/home/dev/.bashrc /etc/skel/.bashrc
+              missing /work/home/dev/.profile /etc/skel/.profile
+              # Bazel for repositories without .bazelversion (that file still wins).
+              missing /work/home/dev/.bazeliskrc /usr/local/share/dev-host/bazeliskrc
+              missing /work/home/dev/.config/systemd/user/claude-remote-control@.service \
+                /usr/local/share/dev-host/claude-remote-control@.service
+              loginctl enable-linger dev || true
+              if [ ! -x /work/home/dev/.npm-global/bin/claude ]; then
+                log "installing Claude Code for dev"
+                sudo -iu dev bash -c 'npm config set prefix ~/.npm-global && npm install -g @anthropic-ai/claude-code' ||
+                  log "Claude Code install failed; dev-setup retries it"
+              fi
+              log "ready"
+          - path: /etc/profile.d/dev-host.sh
+            content: |
+              # Claude Code (npm, per user) and tools for the dev host.
+              case ":$PATH:" in *":$HOME/.npm-global/bin:"*) ;; *) PATH="$HOME/.npm-global/bin:$PATH" ;; esac
+              export PATH
+          - path: /etc/tmux.conf
+            content: |
+              # Detach a client after 30 minutes without a key press. Its SSM
+              # session would keep the host up; what runs in tmux goes on.
+              set -g lock-after-time 1800
+              set -g lock-command "tmux detach-client"
+          - path: /etc/systemd/system/dev-host-boot.service
+            content: |
+              [Unit]
+              Description=Mount /work and prepare user dev
+              Wants=network-online.target
+              After=network-online.target
+              Before=dev-idle-watchdog.timer
+              StartLimitIntervalSec=0
+              [Service]
+              Type=oneshot
+              RemainAfterExit=yes
+              ExecStart=/usr/local/sbin/dev-host-boot
+              Restart=on-failure
+              RestartSec=30
+              [Install]
+              WantedBy=multi-user.target
+          - path: /etc/systemd/system/user@1500.service.d/10-work.conf
+            content: |
+              # dev's user manager (Remote Control service, lingering) needs
+              # /work, which dev-host-boot mounts.
+              [Unit]
+              Requires=dev-host-boot.service
+              After=dev-host-boot.service
+          - path: /usr/local/sbin/dev-idle-watchdog
+            permissions: '0755'
+            content: |
+              #!/usr/bin/env python3
+              """Stop this dev host when nobody uses it (run every 5 minutes).
+
+              Activity: an active SSM session to this instance (shell, SSH or
+              VS Code over SSM), or a build, git or Claude Code process that
+              used at least DEV_MIN_CPU_SECONDS of CPU since the last run (an
+              idle bazel server or an idle "claude remote-control" doesn't
+              count). Processes of a VS Code server (~/.vscode-server) don't
+              count either: they keep running and using CPU after the
+              editor disconnects; while it is connected, its SSM session
+              counts. After the idle time (instance tag bonanza-idle-minutes),
+              and at least that much uptime, power off; instance-initiated
+              shutdown is "stop". An error listing sessions counts as none.
+              Overrides for tests: DEV_PROC, DEV_STATE, DEV_SESSIONS_CMD,
+              DEV_IDLE_MINUTES, DEV_POWEROFF.
+              """
+              import json, os, shlex, subprocess, sys, time, urllib.request
+
+              PROC = os.environ.get("DEV_PROC", "/proc")
+              STATE = os.environ.get("DEV_STATE", "/var/lib/dev-host")
+              MIN_CPU = float(os.environ.get("DEV_MIN_CPU_SECONDS", "2"))
+              BUSY = {"claude", "node", "bazel", "bazelisk", "java", "git",
+                      "git-remote-http", "ssh", "cc1", "cc1plus", "cc", "c++",
+                      "gcc", "g++", "clang", "clang++", "ld", "ld.lld", "ld.gold",
+                      "lld", "ninja", "make", "cmake", "rustc", "cargo", "go",
+                      "python3", "npm"}
+
+
+              def log(msg):
+                  print("dev-idle-watchdog: " + msg, flush=True)
+
+
+              def imds(path):
+                  req = urllib.request.Request(
+                      "http://169.254.169.254/latest/api/token", method="PUT",
+                      headers={"X-aws-ec2-metadata-token-ttl-seconds": "60"})
+                  token = urllib.request.urlopen(req, timeout=5).read().decode()
+                  req = urllib.request.Request(
+                      "http://169.254.169.254/latest/meta-data/" + path,
+                      headers={"X-aws-ec2-metadata-token": token})
+                  return urllib.request.urlopen(req, timeout=5).read().decode()
+
+
+              def idle_minutes():
+                  try:
+                      return int(os.environ.get("DEV_IDLE_MINUTES")
+                                 or imds("tags/instance/bonanza-idle-minutes"))
+                  except Exception:
+                      return 60
+
+
+              def busy_processes(prev):
+                  """CPU seconds per process "pid:starttime", and busy names."""
+                  tick = os.sysconf("SC_CLK_TCK")
+                  cur, busy = {}, []
+                  for pid in os.listdir(PROC):
+                      if not pid.isdigit():
+                          continue
+                      try:
+                          with open(os.path.join(PROC, pid, "comm")) as f:
+                              comm = f.read().strip()
+                          if comm not in BUSY:
+                              continue
+                          with open(os.path.join(PROC, pid, "cmdline"), "rb") as f:
+                              if b"/.vscode-server/" in f.read():
+                                  continue
+                          with open(os.path.join(PROC, pid, "stat")) as f:
+                              fields = f.read().rsplit(")", 1)[1].split()
+                      except OSError:
+                          continue
+                      secs = (int(fields[11]) + int(fields[12])) / tick
+                      key = pid + ":" + fields[19]
+                      cur[key] = secs
+                      if secs - prev.get(key, 0) >= MIN_CPU:
+                          busy.append(comm)
+                  return cur, busy
+
+
+              def sessions():
+                  cmd = os.environ.get("DEV_SESSIONS_CMD")
+                  try:
+                      if not cmd:
+                          iid = imds("instance-id")
+                          cmd = ("aws ssm describe-sessions --region " +
+                                 imds("placement/region") +
+                                 " --state Active --filters key=Target,value=" + iid +
+                                 " --query length(Sessions) --output text")
+                      out = subprocess.run(shlex.split(cmd), capture_output=True,
+                                           text=True, timeout=60, check=True)
+                      return int(out.stdout.strip() or 0)
+                  except Exception as e:
+                      log("can't list SSM sessions (%s); counting none" % e)
+                      return 0
+
+
+              def main():
+                  os.makedirs(STATE, exist_ok=True)
+                  cpu_file = os.path.join(STATE, "cpu.json")
+                  last_file = os.path.join(STATE, "last-activity")
+                  now = time.time()
+                  with open(os.path.join(PROC, "uptime")) as f:
+                      uptime = float(f.read().split()[0])
+                  try:
+                      with open(cpu_file) as f:
+                          prev = json.load(f)
+                  except (OSError, ValueError):
+                      prev = {}
+                  cur, busy = busy_processes(prev)
+                  with open(cpu_file, "w") as f:
+                      json.dump(cur, f)
+                  n = sessions()
+                  if busy or n:
+                      with open(last_file, "w") as f:
+                          f.write("%d\n" % now)
+                      log("active: sessions=%d busy=%s" % (n, sorted(set(busy))))
+                      return 0
+                  try:
+                      with open(last_file) as f:
+                          last = float(f.read().strip())
+                  except (OSError, ValueError):
+                      last = now - uptime
+                  last = max(last, now - uptime)  # a new boot counts as activity
+                  idle = idle_minutes() * 60
+                  if uptime < idle or now - last < idle:
+                      return 0
+                  log("idle for %d minutes: powering off" % ((now - last) // 60))
+                  subprocess.run(shlex.split(os.environ.get(
+                      "DEV_POWEROFF", "systemctl poweroff")), check=False)
+                  return 0
+
+
+              if __name__ == "__main__":
+                  sys.exit(main())
+          - path: /etc/systemd/system/dev-idle-watchdog.service
+            content: |
+              [Unit]
+              Description=Stop the dev host when idle
+              [Service]
+              Type=oneshot
+              Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
+              ExecStart=/usr/local/sbin/dev-idle-watchdog
+          - path: /etc/systemd/system/dev-idle-watchdog.timer
+            content: |
+              [Unit]
+              Description=Check every 5 minutes whether the dev host is idle
+              [Timer]
+              OnBootSec=5min
+              OnUnitActiveSec=5min
+              [Install]
+              WantedBy=timers.target
+          - path: /usr/local/share/dev-host/bazeliskrc
+            content: |
+              # Bazel version for repositories without .bazelversion.
+              USE_BAZEL_FALLBACK_VERSION=silent:9.3.3
+          - path: /usr/local/share/dev-host/claude-remote-control@.service
+            content: |
+              # Optional: Claude Code Remote Control for ~/src/<name>, so that
+              # cloud Claude Code sessions can use this folder. Enable it after
+              # logging in to Claude Code once (README, Development host, step 6):
+              #   systemctl --user enable --now claude-remote-control@<name>
+              # Check "claude remote-control --help" for the options of your
+              # Claude Code version and add them to ExecStart if needed.
+              [Unit]
+              Description=Claude Code Remote Control for ~/src/%i
+              [Service]
+              WorkingDirectory=%h/src/%i
+              Environment=PATH=%h/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
+              ExecStart=%h/.npm-global/bin/claude remote-control
+              Restart=on-failure
+              RestartSec=30
+              [Install]
+              WantedBy=default.target
+          - path: /usr/local/bin/dev-setup
+            permissions: '0755'
+            content: |
+              #!/bin/bash
+              # One-time setup for user dev: Claude Code login, GitHub login,
+              # git identity, clones. Safe to run again; each step can be skipped.
+              set -uo pipefail
+              [ "$(id -un)" = dev ] || { echo "run as dev: sudo -iu dev dev-setup" >&2; exit 1; }
+              export PATH="$HOME/.npm-global/bin:$PATH"
+              ask() { local a; read -r -p "$1 [Y/n] " a; [ "$a" != n ] && [ "$a" != N ]; }
+              echo "== 1. Claude Code"
+              if ! command -v claude >/dev/null; then
+                npm config set prefix ~/.npm-global && npm install -g @anthropic-ai/claude-code
+              fi
+              claude --version
+              if ask "Start claude now to log in (type /exit when done)?"; then claude; fi
+              echo "== 2. GitHub"
+              echo "Use a fine-grained personal access token limited to the repositories"
+              echo "you need (Contents: read/write, Pull requests: read/write), and paste"
+              echo "it when gh asks. Claude Code on this host acts with it."
+              if ask "Run gh auth login now?"; then
+                gh auth login --hostname github.com --git-protocol https && gh auth setup-git
+              fi
+              echo "== 3. git identity"
+              name=$(git config --global user.name || true)
+              email=$(git config --global user.email || true)
+              read -r -p "Name [$name]: " n; read -r -p "Email [$email]: " e
+              git config --global user.name "${n:-$name}"
+              git config --global user.email "${e:-$email}"
+              echo "== 4. Repositories (owner/repo, empty line to finish); they go to ~/src"
+              mkdir -p ~/src
+              while read -r -p "repo: " r && [ -n "$r" ]; do
+                [ -d ~/src/"${r##*/}" ] && { echo "$HOME/src/${r##*/} exists"; continue; }
+                gh repo clone "$r" ~/src/"${r##*/}" || echo "clone of $r failed"
+              done
+              echo "Done. Remote Control: README, Development host, step 6."
+          runcmd:
+          - [bash, -c, 'snap wait system seed.loaded && (command -v aws || snap install aws-cli --classic)']
+          # Bazelisk, pinned and checked; "bazel" runs it.
+          - [bash, -c, 'curl -sSfL -o /usr/local/bin/bazelisk https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64 && echo "37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1  /usr/local/bin/bazelisk" | sha256sum -c && chmod 0755 /usr/local/bin/bazelisk && ln -sf bazelisk /usr/local/bin/bazel']
+          # Node.js, newest LTS, checked against nodejs.org's SHASUMS256.txt.
+          - [bash, -c, 'set -e; v=$(curl -sSf https://nodejs.org/dist/index.json | jq -r "[.[] | select(.lts != false)][0].version"); cd /tmp; f=node-$v-linux-x64.tar.xz; curl -sSfLO https://nodejs.org/dist/$v/$f; curl -sSf https://nodejs.org/dist/$v/SHASUMS256.txt | grep " $f\$" | sha256sum -c; tar -xJf $f -C /usr/local --strip-components=1 --no-same-owner; rm -f $f']
+          - [systemctl, daemon-reload]
+          - [systemctl, enable, dev-host-boot.service]
+          - [systemctl, start, dev-host-boot.service]
+          - [systemctl, enable, --now, dev-idle-watchdog.timer]
+
+  DataVolumeAttachment:
+    Type: AWS::EC2::VolumeAttachment
+    Properties:
+      InstanceId: !Ref Instance
+      VolumeId: !Ref DataVolume
+      Device: /dev/sdf
+
+  # Brakes for this host: stop it MaxUptimeHours after its last start, and
+  # whenever the cluster's budget kill switch has tagged the core host.
+  BrakesLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-brakes'
+      RetentionInDays: 90
+  BrakesRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: brakes
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ec2:DescribeInstances
+                Resource: '*'
+              - Effect: Allow
+                Action: ec2:StopInstances
+                Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Instance}'
+              - Effect: Allow
+                Action: ec2:CreateTags
+                Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Instance}'
+                Condition:
+                  'ForAllValues:StringEquals': { 'aws:TagKeys': [bonanza-killed] }
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref AlertTopicArn
+              - Effect: Allow
+                Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+                Resource: !Sub '${BrakesLogGroup.Arn}:*'
+  BrakesFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: BrakesLogGroup
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-brakes'
+      Description: Stops the dev host after MaxUptimeHours, or when the cluster kill switch fired.
+      Runtime: python3.13
+      Handler: index.handler
+      Timeout: 60
+      MemorySize: 128
+      Role: !GetAtt BrakesRole.Arn
+      Environment:
+        Variables:
+          DEV_INSTANCE_ID: !Ref Instance
+          CORE_INSTANCE_ID: !Ref CoreInstanceId
+          ALERT_TOPIC_ARN: !Ref AlertTopicArn
+          MAX_UPTIME_HOURS: !Ref MaxUptimeHours
+      Code:
+        ZipFile: |
+          """Dev host brakes, every 15 minutes.
+
+          - The cluster's budget kill switch tagged its core host
+            bonanza-killed: stop this host and tag it the same way
+            (dev.sh up refuses until the cluster is restored).
+          - Running for more than MAX_UPTIME_HOURS since its last start:
+            stop it.
+          """
+          import datetime
+          import os
+
+          import boto3
+
+          DEV = os.environ["DEV_INSTANCE_ID"]
+          CORE = os.environ["CORE_INSTANCE_ID"]
+          ec2 = boto3.client("ec2")
+
+
+          def instance(iid):
+              return ec2.describe_instances(InstanceIds=[iid])[
+                  "Reservations"][0]["Instances"][0]
+
+
+          def killed(inst):
+              return any(t["Key"] == "bonanza-killed" and t["Value"] == "true"
+                         for t in inst.get("Tags", []))
+
+
+          def stop(subject, message):
+              ec2.stop_instances(InstanceIds=[DEV])
+              boto3.client("sns").publish(TopicArn=os.environ["ALERT_TOPIC_ARN"],
+                                          Subject=subject, Message=message)
+
+
+          def handler(event, context):
+              dev = instance(DEV)
+              if dev["State"]["Name"] not in ("pending", "running"):
+                  return {"state": dev["State"]["Name"]}
+              # Uptime first: it must not depend on the cluster's core host.
+              up = datetime.datetime.now(datetime.timezone.utc) - dev["LaunchTime"]
+              hours = float(os.environ["MAX_UPTIME_HOURS"])
+              if up > datetime.timedelta(hours=hours):
+                  stop("Bonanza dev host stopped after maximum uptime",
+                       f"Dev host {DEV} ran for {up} (limit {hours} h).")
+                  return {"stopped": "uptime", "up": str(up)}
+              try:
+                  core_killed = killed(instance(CORE))
+              except Exception as e:  # core host gone or unreadable
+                  print("can't read the core host:", e)
+                  core_killed = False
+              if core_killed:
+                  ec2.create_tags(Resources=[DEV],
+                                  Tags=[{"Key": "bonanza-killed", "Value": "true"}])
+                  stop("Bonanza dev host stopped by the kill switch",
+                       f"The cluster's budget kill switch fired; dev host {DEV} "
+                       "is stopped and tagged bonanza-killed.")
+                  return {"stopped": "kill switch"}
+              return {"up": str(up)}
+  BrakesSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: rate(15 minutes)
+      Targets:
+        - Id: brakes
+          Arn: !GetAtt BrakesFunction.Arn
+  BrakesPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref BrakesFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt BrakesSchedule.Arn
+  BrakesNotRunningAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The dev host brakes Lambda didn't run for an hour, or failed.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - { Name: FunctionName, Value: !Ref BrakesFunction }
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlertTopicArn]
+  BrakesErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The dev host brakes Lambda failed.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - { Name: FunctionName, Value: !Ref BrakesFunction }
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopicArn]
+
+Outputs:
+  InstanceId:
+    Value: !Ref Instance
+  DataVolumeId:
+    Value: !Ref DataVolume
+  AvailabilityZone:
+    Value: !GetAtt Instance.AvailabilityZone

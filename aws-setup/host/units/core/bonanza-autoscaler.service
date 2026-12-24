@@ -1,0 +1,17 @@
+# Installed by host/setup-core.sh. One bb_autoscaler run; see the timer.
+[Unit]
+Description=Set the worker Auto Scaling group's desired capacity from the queue
+After=bonanza-prometheus.service
+
+[Service]
+Type=oneshot
+User=bonanza
+Group=bonanza
+EnvironmentFile=/etc/bonanza/bonanza.env
+ExecStart=/opt/bonanza/current/bin/bb_autoscaler /etc/bonanza/config/bb_autoscaler.jsonnet
+TimeoutStartSec=60
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+LimitNOFILE=1048576

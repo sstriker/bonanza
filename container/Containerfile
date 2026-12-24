@@ -1,0 +1,39 @@
+# Claude Code + AWS tooling for Bonanza. Built and run by ./bonanza-dev.
+FROM docker.io/library/ubuntu:24.04
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      bash-completion ca-certificates curl git gnupg jq less locales make \
+      openssh-client openssl procps python3 ripgrep rsync tmux unzip vim-tiny \
+ && rm -rf /var/lib/apt/lists/*
+
+# AWS CLI v2 (the installer checks the GPG signature)
+RUN curl -fsSL https://awscli.amazonaws.com/v2/install.sh -o /tmp/aws.sh \
+ && bash /tmp/aws.sh --system --quiet && rm /tmp/aws.sh
+
+# Session Manager plugin, needed by the kit's bonanza-up, deploy.sh and ops.sh
+RUN curl -fsSL https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb -o /tmp/ssm.deb \
+ && dpkg -i /tmp/ssm.deb && rm /tmp/ssm.deb
+
+# uv/uvx, needed by the AWS MCP server
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /uvx /usr/local/bin/
+
+# Build tools for Bonanza releases: Go, Bazel (via bazelisk) and what they need
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential file patch python3-yaml shellcheck xz-utils zip \
+ && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL https://go.dev/dl/go1.27.4.linux-amd64.tar.gz -o /tmp/go.tgz \
+ && echo "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840  /tmp/go.tgz" | sha256sum -c - \
+ && tar -C /usr/local -xzf /tmp/go.tgz && rm /tmp/go.tgz \
+ && ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/ \
+ && curl -fsSL https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64 -o /usr/local/bin/bazel \
+ && echo "37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1  /usr/local/bin/bazel" | sha256sum -c - \
+ && chmod 0755 /usr/local/bin/bazel
+
+# Same user name and paths as the host, so the project path matches
+RUN userdel -r ubuntu 2>/dev/null; useradd -m -u 1000 -s /bin/bash striker
+USER striker
+ENV HOME=/home/striker LANG=C.UTF-8 PATH=/home/striker/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# Claude Code lives in the home volume, so its own updates persist
+RUN curl -fsSL https://claude.ai/install.sh | bash && mkdir -p ~/cc-bonanza
+WORKDIR /home/striker/cc-bonanza
+CMD ["claude"]

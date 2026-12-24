@@ -1,0 +1,18 @@
+# Installed by host/setup-worker.sh. Runs as root: it mounts the build
+# directory with FUSE (allow_other, so that bb_runner can use it).
+[Unit]
+Description=Bonanza worker
+PartOf=bonanza-worker.target
+After=bonanza-runner.service
+
+[Service]
+EnvironmentFile=/etc/bonanza/bonanza.env
+# Clear a stale FUSE mount left by a crash.
+ExecStartPre=-/bin/umount -l /var/lib/bonanza/build
+ExecStart=/opt/bonanza/current/bin/bonanza_worker /etc/bonanza/config/bonanza_worker.jsonnet
+ExecStopPost=-/bin/umount -l /var/lib/bonanza/build
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=60
+LimitNOFILE=1048576

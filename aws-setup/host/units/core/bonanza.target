@@ -1,0 +1,9 @@
+# Installed by host/setup-core.sh. All Bonanza services on the core host.
+# Not enabled: setup-core.sh starts it at every boot, after it has
+# fetched keys and rendered the configuration.
+# bonanza.target.d/10-shards.conf (generated) adds the shard instances.
+[Unit]
+Description=Bonanza core services
+Wants=bonanza-frontend.service bonanza-scheduler.service
+Wants=bonanza-builder.service bonanza-fetcher.service bonanza-browser.service
+Wants=bonanza-prometheus.service bonanza-autoscaler.timer

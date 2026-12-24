@@ -1,0 +1,30 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  IAM user for Claude Code cloud sessions that use the Bonanza cluster.
+  Optional; deployed by "ops.sh cloud-user".
+
+# Cloud sessions run outside AWS and get no identity that AWS trusts, so
+# they need an access key. It is stored as an "AWS SigV4" network secret
+# at claude.ai/code: Anthropic's proxy signs the requests with it and the
+# sessions never see it. The key is made by hand (IAM console) so that it
+# appears in no template, stack output or log.
+
+Parameters:
+  ClusterStack:
+    Type: String
+  ClientAccessPolicyArn:
+    Type: String
+    Description: Output of the cluster stack. The user gets nothing else.
+
+Resources:
+  CloudUser:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: !Sub '${ClusterStack}-cloud'
+      ManagedPolicyArns: [!Ref ClientAccessPolicyArn]
+      Tags:
+        - { Key: bonanza-cluster, Value: !Ref ClusterStack }
+
+Outputs:
+  UserName:
+    Value: !Ref CloudUser
