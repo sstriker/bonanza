@@ -179,7 +179,7 @@ func (c *fileAndDependenciesCopier[TReference, TMetadata]) lookupNode(d fileAndD
 			file: sourceNode.file,
 		}, true, nil
 	default:
-		if err := d.target.setSymlink(nil, name, sourceNode.symlinkTarget); err != nil {
+		if err := d.target.setSymlink(c.loadOptions, name, sourceNode.symlinkTarget); err != nil {
 			return badNode, false, err
 		}
 		return symlinkFollowingResolverNode[fileAndDependenciesCopierDirectory[TReference, TMetadata], *changeTrackingFile[TReference, TMetadata]]{
