@@ -5,7 +5,9 @@ import (
 	"slices"
 	"testing"
 
+	"bonanza.build/pkg/encoding/protorecord"
 	model_core "bonanza.build/pkg/model/core"
+	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 	"github.com/stretchr/testify/require"
@@ -80,4 +82,69 @@ func TestFileAndDependenciesCopierDanglingSymlinks(t *testing.T) {
 			path.MustNewComponent("file"): file,
 		}, rootDirectory.directories[path.MustNewComponent("y")].files)
 	})
+}
+
+func TestFileAndDependenciesCopierSymlinkToSymlinkInSibling(t *testing.T) {
+	// If a directory is copied in its entirety, its subdirectories
+	// are only loaded once they are scanned. Symbolic links may
+	// point to symbolic links in siblings that have not been
+	// scanned yet. As the order in which siblings are scanned is
+	// unspecified, let both of them point to each other.
+	contents := newTestMessage(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) []*model_filesystem_pb.DirectoryEntryBuilder {
+		newSymlinkEntry := func(name, target string) protorecord.Built[model_filesystem_pb.DirectoryEntryView] {
+			return (&model_filesystem_pb.DirectoryEntryBuilder{}).
+				SetLeaf((&model_filesystem_pb.DirectoryLeafBuilder{}).
+					SetNode((&model_filesystem_pb.DirectoryLeaf_NodeBuilder{}).
+						SetName(name).
+						SetSymlink((&model_filesystem_pb.SymlinkPropertiesBuilder{}).
+							SetTarget(target).Build()).Build()).Build()).Build()
+		}
+		return []*model_filesystem_pb.DirectoryEntryBuilder{
+			testDirectoryContentsEntry(
+				newSymlinkEntry("alias", "../file"),
+				newSymlinkEntry("link", "../b/alias"),
+			),
+			testDirectoryContentsEntry(
+				newSymlinkEntry("alias", "../file"),
+				newSymlinkEntry("link", "../a/alias"),
+			),
+			testDirectoryNodeEntry("a", 0),
+			testDirectoryNodeEntry("b", 0),
+			(&model_filesystem_pb.DirectoryEntryBuilder{}).
+				SetLeaf((&model_filesystem_pb.DirectoryLeafBuilder{}).
+					SetNode((&model_filesystem_pb.DirectoryLeaf_NodeBuilder{}).
+						SetName("file").
+						SetFile(newTestFileProperties(patcher, "Hello", false).Build()).Build()).Build()),
+		}
+	})
+	loadOptions := &changeTrackingDirectoryLoadOptions[model_core.CreatedObjectTree]{
+		context: t.Context(),
+	}
+	copier := newFileAndDependenciesCopier[model_core.CreatedObjectTree, model_core.CreatedObjectTree](loadOptions)
+	var rootDirectory testChangeTrackingDirectory
+	require.NoError(t, copier.copyFileAndDependencies(
+		copier.newResolver(
+			&testChangeTrackingDirectory{
+				directories: map[path.Component]*testChangeTrackingDirectory{
+					path.MustNewComponent("x"): {
+						unmodifiedDirectory: newUnmodifiedDirectoryFromContents(
+							model_core.Nested(contents, model_core.MustBuildRepeatedMessage[model_filesystem_pb.DirectoryEntryView](contents.Message...)),
+						),
+					},
+				},
+			},
+			&rootDirectory,
+		),
+		path.UNIXFormat.NewParser("x"),
+		/* fileType = */ nil,
+	))
+
+	x := rootDirectory.directories[path.MustNewComponent("x")]
+	require.Contains(t, x.files, path.MustNewComponent("file"))
+	for _, name := range []string{"a", "b"} {
+		require.ElementsMatch(t, []path.Component{
+			path.MustNewComponent("alias"),
+			path.MustNewComponent("link"),
+		}, slices.Collect(maps.Keys(x.directories[path.MustNewComponent(name)].symlinks)))
+	}
 }
