@@ -224,6 +224,14 @@ type InMemoryBuildQueueConfiguration struct {
 	// crash-looping a worker indefinitely.
 	WorkerTaskRetryCount int
 
+	// WorkerDisappearedRetryCount specifies how many times a task
+	// may be placed back in the queue, because the worker that was
+	// executing it disappeared. This allows tasks to survive hosts
+	// being terminated (e.g., due to autoscaling). By limiting
+	// this, we can prevent a single task from taking down all
+	// workers.
+	WorkerDisappearedRetryCount int
+
 	// WorkerWithNoSynchronizationsTimeout specifies how long a
 	// worker may remain registered by InMemoryBuildQueue when no
 	// Synchronize() calls are received.
@@ -1687,12 +1695,32 @@ func (scq *sizeClassQueue) removeStaleWorker(bq *InMemoryBuildQueue, workerKey w
 		scq.workersRemovedIdleTotal.Inc()
 	} else {
 		scq.workersRemovedExecutingTotal.Inc()
-		t.fail(
-			bq,
-			"WorkerDisappeared",
-			status.Errorf(codes.Unavailable, "Worker %s disappeared while task was executing", workerKey),
-			/* completedByWorker = */ false,
-		)
+		if t.workersDisappeared < bq.configuration.WorkerDisappearedRetryCount {
+			// Execute the task on another worker. If the
+			// current worker does return, any results it
+			// reports are ignored, as the task is no longer
+			// associated with it.
+			t.workersDisappeared++
+			t.leaveQueuedOrExecutingStage(
+				bq,
+				"WorkerDisappeared",
+				codes.Unavailable.String(),
+				/* completedByWorker = */ false,
+			)
+			t.reschedule(bq, scq)
+		} else {
+			t.fail(
+				bq,
+				"HitWorkerDisappearedRetryLimit",
+				status.Errorf(
+					codes.Internal,
+					"Attempted to execute task %d times, but workers disappeared while it was executing. This task may cause worker %s to crash.",
+					t.workersDisappeared+1,
+					workerKey,
+				),
+				/* completedByWorker = */ false,
+			)
+		}
 	}
 	w.clearLastInvocation()
 	delete(scq.workers, workerKey)
@@ -2456,6 +2484,10 @@ type task struct {
 	currentWorker *worker
 	retryCount    int
 
+	// The number of times the task was placed back in the queue,
+	// because the worker executing it disappeared.
+	workersDisappeared int
+
 	expectedDuration        time.Duration
 	initialSizeClassLearner initialsizeclass.Learner
 	mayExistWithoutWaiters  bool
@@ -2706,26 +2738,32 @@ func (t *task) complete(bq *InMemoryBuildQueue, completed *remoteworker_pb.Curre
 	} else if expectedDuration, timeout, initialSizeClassLearner := t.initialSizeClassLearner.Failed(completed.GetResult() == remoteworker_pb.CurrentState_Completed_TIMED_OUT); initialSizeClassLearner != nil {
 		// Re-execution against the largest size class is
 		// requested, using the original timeout value.
-		// Transplant all operations to the other size class
-		// queue and reschedule.
 		t.initialSizeClassLearner = initialSizeClassLearner
 		t.expectedDuration = expectedDuration
 		t.desiredState.SetEffectiveExecutionTimeout(durationpb.New(timeout))
-		t.registerCompletedStageFinished(bq)
-		largestSCQ := pq.sizeClassQueues[len(pq.sizeClassQueues)-1]
-		operations := t.operations
-		t.operations = make(map[*invocation]*operation, len(operations))
-		for oldI, o := range operations {
-			i := largestSCQ.getOrCreateInvocation(bq, oldI.invocationKeys)
-			t.operations[i] = o
-			o.invocation = i
-		}
-		t.schedule(bq)
-		t.reportNonFinalStageChange()
+		t.reschedule(bq, pq.sizeClassQueues[len(pq.sizeClassQueues)-1])
 	} else {
 		t.lastExecutionEvent = completed.GetEvent()
 		t.markCompleted(bq)
 	}
+}
+
+// reschedule a task that left the EXECUTING stage without having a final
+// result, so that it is executed again. All operations are transplanted
+// to the provided size class queue. Even if the task remains in the same
+// size class queue this is necessary, as invocations are removed once
+// they no longer have any executing operations.
+func (t *task) reschedule(bq *InMemoryBuildQueue, scq *sizeClassQueue) {
+	t.registerCompletedStageFinished(bq)
+	operations := t.operations
+	t.operations = make(map[*invocation]*operation, len(operations))
+	for oldI, o := range operations {
+		i := scq.getOrCreateInvocation(bq, oldI.invocationKeys)
+		t.operations[i] = o
+		o.invocation = i
+	}
+	t.schedule(bq)
+	t.reportNonFinalStageChange()
 }
 
 func (t *task) fail(bq *InMemoryBuildQueue, result string, failureErr error, completedByWorker bool) {

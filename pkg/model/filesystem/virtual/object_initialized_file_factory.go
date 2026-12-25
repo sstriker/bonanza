@@ -38,7 +38,7 @@ func NewObjectInitializedFileFactory(ctx context.Context, fileReader *model_file
 
 func (ff *objectInitializedFileFactory) LookupFile(fileContents model_filesystem.FileContentsEntry[object.LocalReference], isExecutable bool) (virtual.LinkableLeaf, error) {
 	endBytes := fileContents.GetEndBytes()
-	return ff.fileAllocator.NewFile(
+	f, err := ff.fileAllocator.NewFile(
 		&objectHoleSource{
 			factory:      ff,
 			fileContents: fileContents,
@@ -48,6 +48,22 @@ func (ff *objectInitializedFileFactory) LookupFile(fileContents model_filesystem
 		endBytes,
 		/* shareAccess = */ 0,
 	)
+	if err != nil {
+		return nil, err
+	}
+
+	// Files get created when they are first looked up. Don't let
+	// their modification times depend on that.
+	if s := f.VirtualSetAttributes(
+		ff.context,
+		(&virtual.Attributes{}).SetLastDataModificationTime(filesystem.DeterministicFileModificationTimestamp),
+		/* requested = */ 0,
+		&virtual.Attributes{},
+	); s != virtual.StatusOK {
+		f.Unlink()
+		return nil, status.Error(codes.Internal, "Failed to set modification time of input file")
+	}
+	return f, nil
 }
 
 func (ff *objectInitializedFileFactory) GetDecodingParametersSizeBytes(isFilecontentsList bool) int {

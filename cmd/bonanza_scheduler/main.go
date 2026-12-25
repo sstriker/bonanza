@@ -192,6 +192,7 @@ func main() {
 					return random.Duration(generator, 2*time.Minute)
 				},
 				WorkerTaskRetryCount:                  9,
+				WorkerDisappearedRetryCount:           3,
 				WorkerWithNoSynchronizationsTimeout:   time.Minute,
 				VerificationPrivateKeyRefreshInterval: time.Hour,
 			},

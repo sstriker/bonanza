@@ -12,6 +12,8 @@ import (
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/evaluation"
 	model_starlark "bonanza.build/pkg/model/starlark"
+	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
+	model_core_pb "bonanza.build/pkg/proto/model/core"
 	"bonanza.build/pkg/search"
 	"bonanza.build/pkg/starlark/eval"
 	"bonanza.build/pkg/starlark/unpack"
@@ -27,6 +29,18 @@ type repositoryContext[TReference object.BasicReference, TMetadata model_core.Re
 	originalName              label.ApparentRepo
 	rootRepoComponent         path.Component
 	attrs                     eval.Value
+	buildEnvironment          repositoryContextBuildEnvironment[TReference, TMetadata]
+}
+
+// repositoryContextBuildEnvironment contains the functions that
+// repository_ctx.build() depends on. Unlike the ones that are part of
+// moduleOrRepositoryContextEnvironment, these are not available to
+// module extensions. Analyzing targets requires that all module
+// extensions have been evaluated.
+type repositoryContextBuildEnvironment[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] interface {
+	getFileRootDirectoryEnvironment[TReference, TMetadata]
+	getProviderFromVisibleConfiguredTargetEnvironment[TReference, TMetadata]
+	StarlarkValueEncodersObjectGetter[TReference, TMetadata]
 }
 
 var (
@@ -80,6 +94,8 @@ func (rc *repositoryContext[TReference, TMetadata]) Attr(thread *eval.Thread, na
 	// Fields specific to repository_ctx.
 	case "attr":
 		return rc.attrs, nil
+	case "build":
+		return eval.NewBuiltin("repository_ctx.build", rc.doBuild), nil
 	case "delete":
 		return eval.NewBuiltin("repository_ctx.delete", rc.doDelete), nil
 	case "name":
@@ -113,6 +129,7 @@ func (rc *repositoryContext[TReference, TMetadata]) Attr(thread *eval.Thread, na
 func (repositoryContext[TReference, TMetadata]) AttrNames(*eval.Thread) ([]string, error) {
 	return []string{
 		"attr",
+		"build",
 		"delete",
 		"download_and_extract",
 		"download",
@@ -136,6 +153,140 @@ func (repositoryContext[TReference, TMetadata]) AttrNames(*eval.Thread) ([]strin
 		"which",
 		"workspace_root",
 	}, nil
+}
+
+// doBuild implements repository_ctx.build(), which is an extension that
+// is not provided by Bazel. It builds targets, and makes the files
+// contained in DefaultInfo.files available to the repository rule. A
+// dict is returned that maps the labels of the targets to the paths of
+// these files.
+//
+// Bazel cannot provide this, as it fetches all repos that a build needs
+// before executing any actions. Repository rules that depend on software
+// that needs to be built (e.g., to run its own configure scripts) need
+// to build it themselves, or require that it is provided by the host.
+//
+// Repository rules don't have a configuration. Targets are therefore
+// built using an empty one, meaning that all build settings have their
+// default values.
+func (rc *repositoryContext[TReference, TMetadata]) doBuild(thread *eval.Thread, b *eval.Builtin, args eval.Args) (eval.Value, error) {
+	mrc := rc.moduleOrRepositoryContext
+	currentPackage, err := model_starlark.CurrentFilePackage(thread)
+	if err != nil {
+		return nil, err
+	}
+	var targets []label.ResolvedLabel
+	if err := eval.UnpackArgs(
+		thread, b.Name(), args,
+		"targets", unpack.Bind(&targets, unpack.List(model_starlark.NewLabelOrStringUnpackerInto[TReference, TMetadata](currentPackage))),
+	); err != nil {
+		return nil, err
+	}
+
+	mrc.maybeGetDirectoryReaders()
+	if err := mrc.maybeGetStableInputRootPath(); err != nil {
+		return nil, err
+	}
+	valueReaders, gotValueReaders := getStarlarkValueReaders(rc.buildEnvironment)
+	if mrc.directoryLoadOptions == nil || !gotValueReaders {
+		return nil, evaluation.ErrMissingDependency
+	}
+
+	// Build all targets in parallel, by only reporting missing
+	// dependencies at the very end.
+	missingDependencies := false
+	result := eval.NewDict()
+	for _, target := range targets {
+		canonicalLabel, err := target.AsCanonical()
+		if err != nil {
+			return nil, err
+		}
+		paths, err := rc.buildTarget(canonicalLabel, valueReaders)
+		if err != nil {
+			if !errors.Is(err, evaluation.ErrMissingDependency) {
+				return nil, fmt.Errorf("target %#v: %w", canonicalLabel.String(), err)
+			}
+			missingDependencies = true
+			continue
+		}
+		if err := result.SetKey(thread, model_starlark.NewLabel[TReference, TMetadata](target), eval.NewList(paths)); err != nil {
+			return nil, err
+		}
+	}
+	if missingDependencies {
+		return nil, evaluation.ErrMissingDependency
+	}
+	return result, nil
+}
+
+// buildTarget builds a single target, adds the files contained in
+// DefaultInfo.files to the input root, and returns their paths.
+func (rc *repositoryContext[TReference, TMetadata]) buildTarget(target label.CanonicalLabel, valueReaders *model_starlark.ValueReaders[TReference]) ([]eval.Value, error) {
+	mrc := rc.moduleOrRepositoryContext
+	e := rc.buildEnvironment
+
+	// Like for any other files that repository rules access, the
+	// visibility of the target is not considered.
+	defaultInfoFields, _, err := getProviderFromVisibleConfiguredTarget(
+		e,
+		target.GetCanonicalPackage().String(),
+		target.String(),
+		model_core.NewSimpleMessage[TReference](model_core_pb.DecodableReferenceView{}),
+		defaultInfoProviderIdentifier,
+	)
+	if err != nil {
+		return nil, err
+	}
+	files, err := model_starlark.GetStructFieldValue(mrc.context, valueReaders.ListView, defaultInfoFields, "files")
+	if err != nil {
+		return nil, fmt.Errorf("field \"files\" of DefaultInfo: %w", err)
+	}
+	depset := files.Message.GetDepset()
+	if !depset.IsSet() {
+		return nil, errors.New("field \"files\" of DefaultInfo is not a depset")
+	}
+
+	missingDependencies := false
+	var paths []eval.Value
+	var errIter error
+	for element := range model_starlark.AllListLeafElementsSkippingDuplicateParents(
+		mrc.context,
+		valueReaders.ListView,
+		model_core.Nested(files, depset.GetElements()),
+		map[model_core.Decodable[object.LocalReference]]struct{}{},
+		&errIter,
+	) {
+		file := element.Message.GetFile()
+		if !file.IsSet() {
+			return nil, errors.New("field \"files\" of DefaultInfo contains an element that is not a File")
+		}
+		d, err := getFileRootDirectory(
+			mrc.context,
+			e,
+			mrc.directoryReaders.DirectoryEntries,
+			model_core.Nested(element, file),
+			model_analysis_pb.DirectoryLayout_INPUT_ROOT,
+		)
+		if err != nil {
+			if !errors.Is(err, evaluation.ErrMissingDependency) {
+				return nil, err
+			}
+			missingDependencies = true
+			continue
+		}
+		filePath, err := mrc.mergeFileRootDirectory(&d)
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, model_starlark.NewPath(filePath, mrc))
+	}
+	if errIter != nil {
+		return nil, errIter
+	}
+	if missingDependencies {
+		return nil, evaluation.ErrMissingDependency
+	}
+	return paths, nil
 }
 
 func (rc *repositoryContext[TReference, TMetadata]) doRename(thread *eval.Thread, b *eval.Builtin, args eval.Args) (eval.Value, error) {

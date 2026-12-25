@@ -53,6 +53,14 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetActionResultValue(ctx c
 		return PatchedTargetActionResultValue[TMetadata]{}, errors.New("action definition missing")
 	}
 
+	// TODO: Should we make the default execution timeout
+	// configurable? Bazel with REv2 does not set it for build
+	// actions, relying on the cluster to pick a default.
+	executionTimeout := (&wellknown.DurationBuilder{}).SetSeconds(3600)
+	if t := actionDefinition.GetExecutionTimeout(); t.IsSet() {
+		executionTimeout.SetSeconds(t.GetSeconds())
+	}
+
 	createdAction, err := actionEncoders.Creators.CommandAction.CreateObject(
 		model_core.BuildPatched(model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_command_pb.ActionBuilder {
 			return (&model_command_pb.ActionBuilder{}).
@@ -69,14 +77,9 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetActionResultValue(ctx c
 		if err != nil {
 			return nil, err
 		}
-		// TODO: Should we make the execution
-		// timeout on build actions configurable?
-		// Bazel with REv2 does not set this field
-		// for build actions, relying on the cluster
-		// to pick a default.
 		return (&model_analysis_pb.SuccessfulActionResult_KeyBuilder{}).
 			SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
-				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(3600).Build()).
+				SetExecutionTimeout(executionTimeout.Build()).
 				SetActionReference(actionReference.Build()).
 				SetPlatformPkixPublicKey(actionDefinition.GetPlatformPkixPublicKey()).Build()), nil
 	})

@@ -60,6 +60,7 @@ func (*baseComputer[TReference, TMetadata]) ComputeConfiguredAspectValue(ctx con
 		valueReaders,
 		aspectPackage,
 		model_core.Nested(aspectDefinition, aspectDefinition.Message.GetExecGroups()),
+		/* targetExecCompatibleWith = */ protorecord.RepeatedMessage[model_analysis_pb.ConstraintView]{},
 		configurationReference,
 	)
 	subruleDefinitions, subrulesErr := getSubruleDefinitions(e, aspectDefinition.Message.GetSubruleIdentifiers().ToSlice())

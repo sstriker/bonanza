@@ -2,6 +2,7 @@ package analysis_test
 
 import (
 	"io"
+	"slices"
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -9,6 +10,7 @@ import (
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	model_analysis "bonanza.build/pkg/model/analysis"
 	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/evaluation"
 	model_parser "bonanza.build/pkg/model/parser"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
@@ -149,10 +151,11 @@ func TestSourceTreeRepositoryRule(t *testing.T) {
 	// the provided implementation function. It returns the
 	// resulting source tree, and the paths of the SourceTree values
 	// that were requested while doing so.
-	compute := func(t *testing.T, source string) (model_analysis.PatchedSourceTreeValue[model_core.CreatedObjectTree], []string, error) {
+	computeWithExpectations := func(t *testing.T, source string, expect func(e *MockSourceTreeEnvironmentForTesting)) (model_analysis.PatchedSourceTreeValue[model_core.CreatedObjectTree], []string, error) {
 		implementation, program := compileTestBzlFunction(t, "@@rules+//:defs.bzl", source, "_impl")
 
 		e := NewMockSourceTreeEnvironmentForTesting(ctrl)
+		expect(e)
 		expectCapture(e)
 		expectDirectoryParameters(e)
 		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).
@@ -222,6 +225,10 @@ func TestSourceTreeRepositoryRule(t *testing.T) {
 			e,
 		)
 		return value, requestedPaths, err
+	}
+
+	compute := func(t *testing.T, source string) (model_analysis.PatchedSourceTreeValue[model_core.CreatedObjectTree], []string, error) {
+		return computeWithExpectations(t, source, func(e *MockSourceTreeEnvironmentForTesting) {})
 	}
 
 	// requireRequestedPaths invokes the repository rule, and
@@ -600,6 +607,109 @@ def _impl(rctx):
 `)
 			require.ErrorContains(t, err, testCase.expectedError, testCase.statement)
 		}
+	})
+
+	// expectTarget causes a target to be configured that has the
+	// provided files in DefaultInfo.files.
+	expectTarget := func(e *MockSourceTreeEnvironmentForTesting, targetLabel string, files ...*model_starlark_pb.FileBuilder) {
+		e.EXPECT().GetVisibleTargetValue(
+			eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.VisibleTarget_KeyBuilder {
+				return (&model_analysis_pb.VisibleTarget_KeyBuilder{}).
+					SetFromPackage("@@other+//sub/pkg").
+					SetToLabel(targetLabel)
+			}),
+		).Return(testMessageBuilderView[model_analysis_pb.VisibleTarget_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.VisibleTarget_ValueBuilder{}).
+			SetLabel(targetLabel))))
+		elements := make([]protorecord.Built[model_starlark_pb.ValueListView], 0, len(files))
+		for _, file := range files {
+			elements = append(elements, (&model_starlark_pb.ValueListBuilder{}).
+				SetLeaf((&model_starlark_pb.ValueBuilder{}).SetFile(file.Build()).Build()).Build())
+		}
+		e.EXPECT().GetTargetProviderValue(
+			eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.TargetProvider_KeyBuilder {
+				return (&model_analysis_pb.TargetProvider_KeyBuilder{}).
+					SetLabel(targetLabel).
+					SetProviderIdentifier("@@builtins_core+//:exports.bzl%DefaultInfo")
+			}),
+		).Return(testMessageBuilderView[model_analysis_pb.TargetProvider_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.TargetProvider_ValueBuilder{}).
+			SetFields((&model_starlark_pb.Struct_FieldsBuilder{}).
+				SetKeys(protorecord.BuildRepeatedString("files")).
+				SetValues(protorecord.BuildRepeatedMessage(
+					(&model_starlark_pb.ValueListBuilder{}).
+						SetLeaf((&model_starlark_pb.ValueBuilder{}).
+							SetDepset((&model_starlark_pb.DepsetBuilder{}).
+								SetElements(protorecord.BuildRepeatedMessage(elements...)).Build()).Build()).Build(),
+				)).Build()))))
+	}
+
+	t.Run("Build", func(t *testing.T) {
+		// Building a target should make its output files
+		// available outside of external/, while its source
+		// files should be placed in the repo they belong to.
+		generatedFile := func() *model_starlark_pb.FileBuilder {
+			return (&model_starlark_pb.FileBuilder{}).
+				SetLabel("@@other+//sub/pkg:generated.txt").
+				SetOwner((&model_starlark_pb.File_OwnerBuilder{}).
+					SetTargetName("generate").
+					SetType(model_starlark_pb.File_Owner_FILE).Build())
+		}
+		value, requestedPaths, err := computeWithExpectations(t, `
+def _impl(rctx):
+    generate = Label("@@other+//sub/pkg:generate")
+    paths = rctx.build([generate])[generate]
+    if len(paths) != 2:
+        fail("unexpected paths %s" % paths)
+    if not str(paths[0]).startswith("/stable/bazel-out/") or not str(paths[0]).endswith("/bin/external/other+/sub/pkg/generated.txt"):
+        fail("unexpected path %s" % paths[0])
+    if str(paths[1]) != "/stable/external/other+/sub/pkg/file.txt":
+        fail("unexpected path %s" % paths[1])
+    if rctx.read(paths[0]) != "Generated":
+        fail("unexpected contents of output file")
+    if rctx.read(paths[1]) != "Hello":
+        fail("unexpected contents of source file")
+    rctx.file("BUILD.bazel", "")
+`, func(e *MockSourceTreeEnvironmentForTesting) {
+			expectTarget(
+				e,
+				"@@other+//sub/pkg:generate",
+				generatedFile(),
+				(&model_starlark_pb.FileBuilder{}).SetLabel("@@other+//sub/pkg:file.txt"),
+			)
+			e.EXPECT().GetFileRootValue(
+				eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.FileRoot_KeyBuilder {
+					return (&model_analysis_pb.FileRoot_KeyBuilder{}).
+						SetFile(generatedFile().Build()).
+						SetDirectoryLayout(model_analysis_pb.DirectoryLayout_INPUT_ROOT)
+				}),
+			).Return(newBuilderView[model_analysis_pb.FileRoot_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.FileRoot_ValueBuilder {
+				directory := newTestDirectory(&testLeaves{
+					Files: []*testFileNode{fileWithContents(patcher, "generated.txt", "Generated")},
+				})
+				for _, name := range []string{"pkg", "sub", "other+", "external", "bin", "none", "bazel-out"} {
+					directory = singleChildDirectoryContents(name, directory)
+				}
+				return setTestMessages(&model_analysis_pb.FileRoot_ValueBuilder{}, directory, (*model_analysis_pb.FileRoot_ValueBuilder).SetRootDirectory)
+			}))
+		})
+		require.NoError(t, err)
+		// The source file is requested both when building the
+		// target and when reading it. No other parts of the
+		// repo should be loaded.
+		require.Equal(t, []string{"other+/sub/pkg/file.txt"}, slices.Compact(requestedPaths))
+		value.Discard()
+	})
+
+	t.Run("BuildMissingDependency", func(t *testing.T) {
+		// Targets should be built in parallel. If the first one
+		// has not been configured yet, the second one should
+		// still be requested.
+		_, _, err := computeWithExpectations(t, `
+def _impl(rctx):
+    rctx.build(["@@other+//:a", "@@other+//:b"])
+`, func(e *MockSourceTreeEnvironmentForTesting) {
+			e.EXPECT().GetVisibleTargetValue(gomock.Any()).Times(2)
+		})
+		require.ErrorIs(t, err, evaluation.ErrMissingDependency)
 	})
 
 	t.Run("WriteOutsideRepo", func(t *testing.T) {

@@ -199,4 +199,31 @@ message RunnerConfiguration {
   // directory. This should typically be set to the primary group of the
   // user that is used by bb_runner to run actions.
   uint32 build_directory_owner_group_id = 16;
+
+  // If set, provide actions access to a jobserver, using the protocol
+  // that was introduced by GNU make. This allows an action to run as
+  // many jobs as there are processors if the system is otherwise idle,
+  // without overloading it if many actions run at the same time. The
+  // value is the number of jobs that all actions on this runner should
+  // run in total. Each action may always run at least one.
+  //
+  // Actions discover the jobserver through the environment variable
+  // MAKEFLAGS, which is only set if it's not already part of the action
+  // or the environment_variables option above. The jobserver is not
+  // part of the action, meaning that changes to the number of slots
+  // don't cause actions to be rerun.
+  //
+  // The jobserver uses a FIFO that is placed next to the input root
+  // directory. This means that actions can't access it if bb_runner is
+  // configured to chroot into the input root directory. The mount
+  // needs to use FUSE or NFSv4.
+  //
+  // GNU make 4.4, Ninja 1.13 and Cargo are examples of tools that
+  // support this. These may ignore the jobserver if the number of jobs
+  // is specified explicitly (e.g., "make -j8"). The jobserver only
+  // limits how many processors are used. It does not limit memory usage.
+  //
+  // Recommended value: the number of processors of the system, or zero
+  // to not provide a jobserver.
+  uint32 jobserver_slots = 17;
 }

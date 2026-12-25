@@ -14,6 +14,7 @@ go_library(
     deps = [
         "//pkg/encoding/protorecord",
         "//pkg/encoding/protorecord/wellknown",
+        "//pkg/jobserver",
         "//pkg/model/core",
         "//pkg/model/core/btree",
         "//pkg/model/core/spill",

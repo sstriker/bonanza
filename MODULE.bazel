@@ -46,6 +46,11 @@ git_override(
 git_override(
     module_name = "com_github_buildbarn_bb_remote_execution",
     commit = "b8de922b7fe80d5a6b43bc7ff654f5129cff3800",
+    patches = [
+        # Prevent actions from losing the modification times of the
+        # files they create once the kernel evicts them from its cache.
+        "//:patches/com_github_buildbarn_bb_remote_execution/file-modification-times.diff",
+    ],
     remote = "https://github.com/buildbarn/bb-remote-execution.git",
 )
 
@@ -158,6 +163,7 @@ use_repo(
     "org_golang_x_exp",
     "org_golang_x_lint",
     "org_golang_x_sync",
+    "org_golang_x_sys",
     "org_golang_x_term",
     "org_uber_go_mock",
 )

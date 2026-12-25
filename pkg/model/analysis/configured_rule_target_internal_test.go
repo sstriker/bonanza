@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"fmt"
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -103,5 +104,31 @@ func TestRuleTargetAnalysisCheckAttrsNonEmpty(t *testing.T) {
 		// Values of attrs that have not been computed due to
 		// missing dependencies should be ignored.
 		require.NoError(t, newAnalysis(map[string]any{}).checkAttrsNonEmpty())
+	})
+}
+
+func TestGetExecutionTimeout(t *testing.T) {
+	t.Run("Default", func(t *testing.T) {
+		for _, executionRequirements := range []map[string]string{
+			nil,
+			{"no-cache": "1"},
+		} {
+			seconds, err := getExecutionTimeout(executionRequirements)
+			require.NoError(t, err)
+			require.Equal(t, int64(0), seconds)
+		}
+	})
+
+	t.Run("Explicit", func(t *testing.T) {
+		seconds, err := getExecutionTimeout(map[string]string{"timeout": "7200"})
+		require.NoError(t, err)
+		require.Equal(t, int64(7200), seconds)
+	})
+
+	t.Run("Invalid", func(t *testing.T) {
+		for _, timeout := range []string{"", "0", "-1", "1h", "1.5", "4294967296"} {
+			_, err := getExecutionTimeout(map[string]string{"timeout": timeout})
+			require.EqualError(t, err, fmt.Sprintf("execution requirement \"timeout\" has value %#v, which is not a positive number of seconds", timeout))
+		}
 	})
 }

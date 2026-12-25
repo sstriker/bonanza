@@ -5944,6 +5944,10 @@ func (TargetActionDefinitionView) validate(r protorecord.Region, maximumDepth, l
 			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.TargetActionDefinition", "use_default_shell_env", err)
 			}
+		case 9:
+			if err := protorecord.ValidateMessageField[wellknown.DurationView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetActionDefinition", "execution_timeout", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -5997,6 +6001,11 @@ func (v TargetActionDefinitionView) GetUseDefaultShellEnv() bool {
 	return protorecord.DecodeLastBool(payload)
 }
 
+// GetExecutionTimeout returns the value of field execution_timeout.
+func (v TargetActionDefinitionView) GetExecutionTimeout() wellknown.DurationView {
+	return wellknown.DurationView{Message: protorecord.GetRecordMessage(v.Message, 9)}
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v TargetActionDefinitionView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -6013,7 +6022,7 @@ func (v TargetActionDefinitionView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v TargetActionDefinitionView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x3fc, 0x1ec, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x7fc, 0x5ec, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return spill.SpillableView[TargetActionDefinitionView, list.ListView[btree.NodeView[starlark.ValueView, starlark.ValueListSummaryView]]]{Message: element}.HasUnknownFields()
@@ -6027,6 +6036,8 @@ func (v TargetActionDefinitionView) HasUnknownFields() bool {
 			return spill.SpillableView[TargetActionDefinitionView, list.ListView[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]]]{Message: element}.HasUnknownFields()
 		case 7:
 			return spill.SpillableView[TargetActionDefinitionView, list.ListView[btree.NodeView[command.EnvironmentVariableView, command.EnvironmentVariableListSummaryView]]]{Message: element}.HasUnknownFields()
+		case 9:
+			return wellknown.DurationView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -9305,6 +9316,10 @@ func (ConfiguredRule_KeyView) validate(r protorecord.Region, maximumDepth, linkT
 			if err := protorecord.ValidateMessageField[core.DecodableReferenceView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.ConfiguredRule.Key", "configuration_reference", err)
 			}
+		case 3:
+			if err := protorecord.ValidateMessageField[ConstraintView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ConfiguredRule.Key", "exec_compatible_with", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -9327,6 +9342,11 @@ func (v ConfiguredRule_KeyView) GetConfigurationReference() core.DecodableRefere
 	return core.DecodableReferenceView{Message: protorecord.GetRecordMessage(v.Message, 2)}
 }
 
+// GetExecCompatibleWith returns the value of field exec_compatible_with.
+func (v ConfiguredRule_KeyView) GetExecCompatibleWith() protorecord.RepeatedMessage[ConstraintView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[ConstraintView](v.Message, 3)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ConfiguredRule_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -9343,10 +9363,12 @@ func (v ConfiguredRule_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ConfiguredRule_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x18, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
+		case 3:
+			return ConstraintView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -9612,6 +9634,10 @@ func (ConfiguredRuleUsage_KeyView) validate(r protorecord.Region, maximumDepth, 
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.ConfiguredRuleUsage.Key", "explicit_public_attr_indices", err)
 			}
+		case 4:
+			if err := protorecord.ValidateMessageField[ConstraintView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ConfiguredRuleUsage.Key", "exec_compatible_with", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -9639,6 +9665,11 @@ func (v ConfiguredRuleUsage_KeyView) GetExplicitPublicAttrIndices() protorecord.
 	return protorecord.NewRepeatedIntFromValidatedField[uint32](v.Message, 3)
 }
 
+// GetExecCompatibleWith returns the value of field exec_compatible_with.
+func (v ConfiguredRuleUsage_KeyView) GetExecCompatibleWith() protorecord.RepeatedMessage[ConstraintView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[ConstraintView](v.Message, 4)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ConfiguredRuleUsage_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -9655,10 +9686,12 @@ func (v ConfiguredRuleUsage_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ConfiguredRuleUsage_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0x28, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
+		case 4:
+			return ConstraintView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})

@@ -245,6 +245,40 @@ func getExecGroupPlatformLabels[TReference any](ruleDefinition model_starlark_pb
 	return execGroupPlatformLabels, nil
 }
 
+// hasDefaultExecGroup returns whether targets of a rule are able to run
+// actions without specifying an exec group. This is not the case for
+// rules like toolchain(), for which exec_compatible_with has a different
+// meaning.
+func hasDefaultExecGroup(ruleDefinition model_starlark_pb.Rule_DefinitionView) bool {
+	for namedExecGroup := range ruleDefinition.GetExecGroups().Values() {
+		if namedExecGroup.GetName() == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// mergeConstraints adds constraints to a list of constraints that is
+// sorted by setting. Constraints for the same setting must be equal, as
+// there would be no platforms satisfying both of them otherwise.
+func mergeConstraints(base []*model_analysis_pb.ConstraintBuilder, additional protorecord.RepeatedMessage[model_analysis_pb.ConstraintView]) ([]*model_analysis_pb.ConstraintBuilder, error) {
+	if additional.Len() == 0 {
+		return base, nil
+	}
+	values := make(map[string]string, len(base)+additional.Len())
+	for _, constraint := range base {
+		values[constraint.GetSetting()] = constraint.GetValue()
+	}
+	for constraint := range additional.Values() {
+		setting, value := constraint.GetSetting(), constraint.GetValue()
+		if existingValue, ok := values[setting]; ok && existingValue != value {
+			return nil, fmt.Errorf("constraint setting %#v has value %#v, while the rule requires %#v", setting, value, existingValue)
+		}
+		values[setting] = value
+	}
+	return newSortedConstraints(values), nil
+}
+
 type configureExecGroupsEnvironment[TReference any, TMetadata model_core.ReferenceMetadata] interface {
 	getProviderFromVisibleConfiguredTargetEnvironment[TReference, TMetadata]
 	ResolvedToolchainsValueGetter[TReference, TMetadata]
@@ -253,6 +287,10 @@ type configureExecGroupsEnvironment[TReference any, TMetadata model_core.Referen
 // configureExecGroups resolves the toolchains and execution platforms
 // of the exec groups of a rule or aspect. Labels of constraint values
 // are resolved relative to the package declaring the rule or aspect.
+//
+// Targets may place additional constraints on the execution platform of
+// the default exec group. These are provided separately, as their
+// labels are relative to the package containing the target.
 //
 // In addition to the configured exec groups, a map of exec group names
 // to the labels of the execution platforms that were selected for them
@@ -263,6 +301,7 @@ func configureExecGroups[TReference object.BasicReference, TMetadata model_core.
 	valueReaders *model_starlark.ValueReaders[TReference],
 	definingPackage label.CanonicalPackage,
 	namedExecGroups model_core.Message[protorecord.RepeatedMessage[model_starlark_pb.NamedExecGroupView], TReference],
+	targetExecCompatibleWith protorecord.RepeatedMessage[model_analysis_pb.ConstraintView],
 	configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference],
 ) ([]*model_analysis_pb.ConfiguredExecGroupBuilder, map[string]string, error) {
 	missingDependencies := false
@@ -286,6 +325,12 @@ func configureExecGroups[TReference object.BasicReference, TMetadata model_core.
 				continue
 			}
 			return nil, nil, fmt.Errorf("invalid constraint values for exec group %#v: %w", namedExecGroup.GetName(), err)
+		}
+		if namedExecGroup.GetName() == "" {
+			execCompatibleWith, err = mergeConstraints(execCompatibleWith, targetExecCompatibleWith)
+			if err != nil {
+				return nil, nil, fmt.Errorf("exec_compatible_with of target: %w", err)
+			}
 		}
 		patchedConfigurationReference := model_core.Patch(e, configurationReference)
 		key := (&model_analysis_pb.ResolvedToolchains_KeyBuilder{}).
@@ -477,6 +522,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeConfiguredRuleValue(ctx con
 		valueReaders,
 		ruleIdentifier.GetCanonicalLabel().GetCanonicalPackage(),
 		model_core.Nested(ruleDefinition, ruleDefinition.Message.GetExecGroups()),
+		key.Message.GetExecCompatibleWith(),
 		configurationReference,
 	)
 	subruleDefinitions, subrulesErr := getSubruleDefinitions(e, ruleDefinition.Message.GetSubruleIdentifiers().ToSlice())

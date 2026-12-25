@@ -8,6 +8,7 @@ go_library(
     importpath = "bonanza.build/cmd/bonanza_worker",
     visibility = ["//visibility:private"],
     deps = [
+        "//pkg/jobserver",
         "//pkg/model/command",
         "//pkg/model/encoding",
         "//pkg/model/executewithstorage",

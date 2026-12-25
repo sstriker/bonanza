@@ -4639,6 +4639,7 @@ type TargetActionDefinitionBuilder struct {
 	f5    protorecord.Built[spill.SpillableView[TargetActionDefinitionView, command.PathPatternView]]
 	f6    protorecord.Built[spill.SpillableView[TargetActionDefinitionView, list.ListView[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]]]]
 	f7    protorecord.Built[spill.SpillableView[TargetActionDefinitionView, list.ListView[btree.NodeView[command.EnvironmentVariableView, command.EnvironmentVariableListSummaryView]]]]
+	f9    protorecord.Built[wellknown.DurationView]
 	state uint16
 }
 
@@ -4704,6 +4705,13 @@ func (b *TargetActionDefinitionBuilder) SetUseDefaultShellEnv(value bool) *Targe
 	return b
 }
 
+// SetExecutionTimeout sets field execution_timeout. Providing an unset value clears the field.
+func (b *TargetActionDefinitionBuilder) SetExecutionTimeout(value protorecord.Built[wellknown.DurationView]) *TargetActionDefinitionBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f9 = value
+	return b
+}
+
 // HasInputs returns whether field inputs is set.
 func (b *TargetActionDefinitionBuilder) HasInputs() bool {
 	return b.f1.IsSet()
@@ -4742,6 +4750,11 @@ func (b *TargetActionDefinitionBuilder) HasEnv() bool {
 // GetUseDefaultShellEnv returns the value of field use_default_shell_env.
 func (b *TargetActionDefinitionBuilder) GetUseDefaultShellEnv() bool {
 	return (b.state&0x200 != 0)
+}
+
+// HasExecutionTimeout returns whether field execution_timeout is set.
+func (b *TargetActionDefinitionBuilder) HasExecutionTimeout() bool {
+	return b.f9.IsSet()
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -4788,14 +4801,19 @@ func (b *TargetActionDefinitionBuilder) ComputeSize() (uint32, protorecord.Paylo
 		mask |= 0x200
 		payloadsSize += uint64(protorecord.SizeBool((b.state&0x200 != 0)))
 	}
+	if b.f9.IsSet() {
+		mask |= 0x400
+		payloadsSize += uint64(b.f9.SizeBytes())
+		flags |= b.f9.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *TargetActionDefinitionBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [8]int
-	var layouts [8]protorecord.FieldLayout
+	var sizes [9]int
+	var layouts [9]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -4855,6 +4873,14 @@ func (b *TargetActionDefinitionBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = protorecord.SizeBool((b.state&0x200 != 0))
 		n++
 	}
+	if b.f9.IsSet() {
+		mask |= 0x400
+		sizes[n] = int(b.f9.SizeBytes())
+		if b.f9.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -4882,6 +4908,9 @@ func (b *TargetActionDefinitionBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x200 != 0 {
 		dst = protorecord.AppendBool(dst, (b.state&0x200 != 0))
+	}
+	if mask&0x400 != 0 {
+		dst = b.f9.AppendTo(dst)
 	}
 	return dst
 }
@@ -7616,6 +7645,7 @@ func (b *ConfiguredRuleBuilder) Build() protorecord.Built[ConfiguredRuleView] {
 type ConfiguredRule_KeyBuilder struct {
 	f1    string
 	f2    protorecord.Built[core.DecodableReferenceView]
+	f3    protorecord.Built[protorecord.RepeatedMessage[ConstraintView]]
 	state uint8
 }
 
@@ -7632,6 +7662,14 @@ func (b *ConfiguredRule_KeyBuilder) SetIdentifier(value string) *ConfiguredRule_
 func (b *ConfiguredRule_KeyBuilder) SetConfigurationReference(value protorecord.Built[core.DecodableReferenceView]) *ConfiguredRule_KeyBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f2 = value
+	return b
+}
+
+// SetExecCompatibleWith sets repeated field exec_compatible_with. Providing an
+// unset value clears the field.
+func (b *ConfiguredRule_KeyBuilder) SetExecCompatibleWith(value protorecord.Built[protorecord.RepeatedMessage[ConstraintView]]) *ConfiguredRule_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
 	return b
 }
 
@@ -7660,14 +7698,20 @@ func (b *ConfiguredRule_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFl
 		payloadsSize += uint64(b.f2.SizeBytes())
 		flags |= b.f2.Flags()
 	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		elementsSize, _ := b.f3.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f3.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ConfiguredRule_KeyBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [2]int
-	var layouts [2]protorecord.FieldLayout
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
@@ -7682,6 +7726,12 @@ func (b *ConfiguredRule_KeyBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		size, layout := b.f3.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -7691,6 +7741,9 @@ func (b *ConfiguredRule_KeyBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x8 != 0 {
 		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = b.f3.AppendTo(dst)
 	}
 	return dst
 }
@@ -7859,6 +7912,7 @@ type ConfiguredRuleUsage_KeyBuilder struct {
 	f1    string
 	f2    protorecord.Built[core.DecodableReferenceView]
 	f3    protorecord.Built[protorecord.RepeatedInt[uint32]]
+	f4    protorecord.Built[protorecord.RepeatedMessage[ConstraintView]]
 	state uint8
 }
 
@@ -7883,6 +7937,14 @@ func (b *ConfiguredRuleUsage_KeyBuilder) SetConfigurationReference(value protore
 func (b *ConfiguredRuleUsage_KeyBuilder) SetExplicitPublicAttrIndices(value protorecord.Built[protorecord.RepeatedInt[uint32]]) *ConfiguredRuleUsage_KeyBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f3 = value
+	return b
+}
+
+// SetExecCompatibleWith sets repeated field exec_compatible_with. Providing an
+// unset value clears the field.
+func (b *ConfiguredRuleUsage_KeyBuilder) SetExecCompatibleWith(value protorecord.Built[protorecord.RepeatedMessage[ConstraintView]]) *ConfiguredRuleUsage_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
 	return b
 }
 
@@ -7917,14 +7979,20 @@ func (b *ConfiguredRuleUsage_KeyBuilder) ComputeSize() (uint32, protorecord.Payl
 		payloadsSize += uint64(elementsSize)
 		flags |= b.f3.Flags()
 	}
+	if b.f4.IsSet() {
+		mask |= 0x20
+		elementsSize, _ := b.f4.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f4.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ConfiguredRuleUsage_KeyBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [3]int
-	var layouts [3]protorecord.FieldLayout
+	var sizes [4]int
+	var layouts [4]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
@@ -7945,6 +8013,12 @@ func (b *ConfiguredRuleUsage_KeyBuilder) AppendTo(dst []byte) []byte {
 		sizes[n], layouts[n] = int(size), layout
 		n++
 	}
+	if b.f4.IsSet() {
+		mask |= 0x20
+		size, layout := b.f4.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -7957,6 +8031,9 @@ func (b *ConfiguredRuleUsage_KeyBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x10 != 0 {
 		dst = b.f3.AppendTo(dst)
+	}
+	if mask&0x20 != 0 {
+		dst = b.f4.AppendTo(dst)
 	}
 	return dst
 }

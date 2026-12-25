@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"bonanza.build/pkg/jobserver"
 	model_command "bonanza.build/pkg/model/command"
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_executewithstorage "bonanza.build/pkg/model/executewithstorage"
@@ -198,6 +199,13 @@ func main() {
 				}
 				runnerClient := runner_pb.NewRunnerClient(runnerConnection)
 
+				// Let actions share the processors of this
+				// system, if the tools they run support it.
+				var jobserverPool *jobserver.Pool
+				if slots := runnerConfiguration.GetJobserverSlots(); slots > 0 {
+					jobserverPool = jobserver.NewPool(int(slots), time.Second/20)
+				}
+
 				for threadID := uint64(0); threadID < runnerConfiguration.GetConcurrency(); threadID++ {
 					suspendableClock := re_clock.NewSuspendableClock(
 						clock.SystemClock,
@@ -240,6 +248,8 @@ func main() {
 						maximumExecutionTimeoutCompensation,
 						workerID,
 						model_encoding.NewBinaryEncoderFactory(configuration.GetPermitUnencryptedBinaryEncoders()),
+						jobserverPool,
+						buildDirectoryConfiguration.GetMount().GetMountPath(),
 					)
 
 					client, err := remoteworker.NewClient(
