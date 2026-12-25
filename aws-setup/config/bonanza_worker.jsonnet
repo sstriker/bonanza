@@ -27,6 +27,9 @@ local localStoreBytes = common.int('LOCAL_STORE_BYTES');
     runners: [{
       endpoint: { address: 'unix:///run/bonanza-runner/runner.sock' },
       concurrency: ncpu,
+      // Actions share the vCPUs: "make" and "ninja" find the jobserver
+      // through MAKEFLAGS. It limits CPU use, not memory.
+      jobserverSlots: ncpu,
       platformPrivateKeys: [importstr 'keys/worker-platform.key'],
       // Requests come from the builder.
       clientCertificateVerifier: {

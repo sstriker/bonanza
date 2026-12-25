@@ -252,7 +252,7 @@ chmod +x "$T/bin/curl" "$T/bin/session-manager-plugin"
 export XDG_CACHE_HOME=$T/cache
 : >"$STUB_LOG"
 "$root/client/bonanza-up" >/dev/null 2>&1
-check "bonanza-up wrote a bazelrc with the worker key" grep -q 'repo_platform_exec_pkix_public_key=W' "$T/cache/bonanza-aws/bonanza/bonanzarc"
+check "bonanza-up wrote a bazelrc with the worker key" grep -q 'repo_platform_exec_pkix_public_key=workers=W' "$T/cache/bonanza-aws/bonanza/bonanzarc"
 sleep 1
 # Running (not exited; a zombie counts as exited, since some sandboxes'
 # PID 1 never reaps orphans).

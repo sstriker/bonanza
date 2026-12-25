@@ -373,9 +373,10 @@ Run `bonanza-up` again to reconnect.
 
 The project you build must route actions to the workers. Its execution
 platform needs `exec_properties = {"pkix_public_key": "<worker key>"}`;
-`bonanza-up` prints the key. The bazelrc already sets
-`--repo_platform_exec_pkix_public_key` to the same key, so that module
-extensions and repository rules run on the workers too.
+`bonanza-up` prints the key. The bazelrc already
+declares a repo platform named `workers` with the same key and selects it
+with `--repo_strategy=workers`, so that module extensions and repository
+rules run on the workers too.
 
 ### 6. Give people and CI access
 
@@ -966,6 +967,14 @@ Checked against upstream `main` at 084094e3 (2026-12-17):
   gone. The client now passes `--repo_platform_exec_pkix_public_key`,
   `--repo_platform_os_arch` and `--repo_platform_os_name`; `bonanza-up`
   writes them (worker key, `amd64`, `linux`).
+- **Named repo platforms** (5abcff13, 2026-12-25): these flags now name the
+  platform they describe (`workers=...`), next to `--repo_platform=workers`
+  and `--repo_strategy=workers`. Clients and services from before and after
+  this change don't work together. After a release that crosses it, run
+  `bonanza-up` again, and paste a newly made `make-cloud-setup.sh` script
+  into cloud environments.
+- **Jobserver** (673d3a88, not on `main` yet): `jobserverSlots` lets the
+  actions on a worker share its vCPUs. Older releases reject this field.
 - **Platform key in `exec_properties`** (30231870): `platform()` reads the
   worker key from `exec_properties["pkix_public_key"]` instead of a
   Bonanza-specific attribute. The project being built must use that.
