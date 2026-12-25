@@ -2,6 +2,10 @@ package evaluation_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"maps"
+	"slices"
+	"sync/atomic"
 	"testing"
 
 	model_core "bonanza.build/pkg/model/core"
@@ -503,5 +507,476 @@ func TestRecursiveComputerFootprintRequests(t *testing.T) {
 			}
 		}
 		h.build(ctx, t, footprintTestFunctions(false), overrides, footprintTestKeyRoot)
+	})
+}
+
+// Keys of the graph used by the tests of lookups by footprints. Key 1 is
+// the root of a module whose source the client uploads, whose files
+// are the bits of the value of overridden key 100. Key 2 is a
+// directory containing file 4, keys 3 and 5 are files. Overridden key
+// 101 is read by the root of repository 10, which contains path 11.
+// Overridden key 102 is read by the root of the graph, causing it to be
+// computed again whenever it changes.
+const (
+	footprintLookupTestKeySourceBits  = 100
+	footprintLookupTestKeyRepository  = 101
+	footprintLookupTestKeyRootTrigger = 102
+)
+
+var footprintLookupTestDependencies = map[uint32][]uint32{
+	footprintTestKeyReadsOverridden1: {footprintLookupTestKeyRepository},
+	footprintTestKeyFootprintLeaf:    {3, footprintTestKeyRepositoryPath},
+	30:                               {2, 4, 3},
+	31:                               {30, 3},
+	32:                               {4, 3, 5},
+	footprintTestKeyImpure1:          {3},
+	41:                               {footprintTestKeyImpure1},
+}
+
+// footprintLookupTestFunctions returns the functions of the graph used
+// by the tests of lookups by footprints. The root of the graph obtains
+// the value of impure key 40 before the values of the other keys, and
+// reports both its value and that of key 41.
+func footprintLookupTestFunctions(observe func(v40, v41 uint32)) map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool) {
+	functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){}
+	for key, dependencies := range footprintLookupTestDependencies {
+		functions[key] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			sum, allOK := key, true
+			for _, dependency := range dependencies {
+				v, ok := get(dependency)
+				sum += v
+				allOK = allOK && ok
+			}
+			return sum, allOK
+		}
+	}
+	functions[footprintTestKeyModuleRoot] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+		return get(footprintLookupTestKeySourceBits)
+	}
+	files := map[uint32]uint32{2: 1<<2 | 1<<4, 3: 1 << 3, 4: 1 << 4, 5: 1 << 5}
+	for key, bits := range files {
+		parent, _, _ := footprintTestNarrowedFrom(key)
+		functions[key] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			v, ok := get(parent)
+			return v&bits | key<<20, ok
+		}
+	}
+	functions[footprintTestKeyRepositoryRoot] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+		return get(footprintTestKeyReadsOverridden1)
+	}
+	functions[footprintTestKeyRepositoryPath] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+		v, ok := get(footprintTestKeyRepositoryRoot)
+		return v + footprintTestKeyRepositoryPath, ok
+	}
+	functions[footprintTestKeyRoot] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+		trigger, okTrigger := get(footprintLookupTestKeyRootTrigger)
+		v40, ok40 := get(footprintTestKeyImpure1)
+		if !okTrigger || !ok40 {
+			return 0, false
+		}
+		sum, allOK := trigger+v40, true
+		var v41 uint32
+		for _, dependency := range []uint32{footprintTestKeyFootprintLeaf, 31, 32, 41} {
+			v, ok := get(dependency)
+			sum += v
+			allOK = allOK && ok
+			if dependency == 41 {
+				v41 = v
+			}
+		}
+		if allOK && observe != nil {
+			observe(v40, v41)
+		}
+		return sum, allOK
+	}
+	return functions
+}
+
+func TestRecursiveComputerFootprintLookups(t *testing.T) {
+	ctx := context.Background()
+	footprintLimits := model_evaluation.FootprintLimits{
+		MaximumSourceKeys:  2,
+		MaximumValueLeaves: 3,
+		MaximumImpureKeys:  2,
+	}
+	newHarness := func(t *testing.T, storage *cacheTestStorage, footprintLimits model_evaluation.FootprintLimits) *cacheTestHarness {
+		h := newCacheTestHarnessWithStorage(storage)
+		h.footprintLimits = footprintLimits
+		h.narrowedFrom = footprintTestNarrowedFrom
+		h.isFootprintLeaf = func(key uint32) bool { return key == footprintTestKeyFootprintLeaf }
+		h.isImpure = func(key uint32) bool { return key == footprintTestKeyImpure1 }
+		h.hoistedKeys = []uint32{footprintTestKeyFootprintLeaf, 30, 31, 32, 41}
+		return h
+	}
+	allFiles := uint32(1<<2 | 1<<3 | 1<<4 | 1<<5)
+	overrides := func(sourceBits, repository, trigger uint32) map[uint32]uint32 {
+		return map[uint32]uint32{
+			footprintLookupTestKeySourceBits:  sourceBits,
+			footprintLookupTestKeyRepository:  repository,
+			footprintLookupTestKeyRootTrigger: trigger,
+		}
+	}
+	// buildBoth performs the same build with and without footprints,
+	// against separate storage, and checks that the values of the
+	// root key are the same.
+	type harnesses struct{ withFootprints, without *cacheTestHarness }
+	newHarnesses := func(t *testing.T) harnesses {
+		hs := harnesses{
+			withFootprints: newHarness(t, newCacheTestStorage(), footprintLimits),
+			without:        newHarness(t, newCacheTestStorage(), model_evaluation.FootprintLimits{}),
+		}
+		hs.without.build(ctx, t, footprintLookupTestFunctions(nil), overrides(allFiles, 1, 1), footprintTestKeyRoot)
+		hs.withFootprints.build(ctx, t, footprintLookupTestFunctions(nil), overrides(allFiles, 1, 1), footprintTestKeyRoot)
+		return hs
+	}
+	buildBoth := func(t *testing.T, hs harnesses, o map[uint32]uint32) map[uint32]int {
+		expectedValue, _ := hs.without.build(ctx, t, footprintLookupTestFunctions(nil), o, footprintTestKeyRoot)
+		value, evaluations := hs.withFootprints.build(ctx, t, footprintLookupTestFunctions(nil), o, footprintTestKeyRoot)
+		require.Equal(t, expectedValue, value)
+		return evaluations
+	}
+
+	t.Run("Hit", func(t *testing.T) {
+		// Changing file 5 leaves the footprints of keys that
+		// don't read it the same. Their graphlets are obtained
+		// by their footprints, without computing them or
+		// anything below them. The source keys of these
+		// footprints are narrowed from the root of the module.
+		hs := newHarnesses(t)
+		pinnedState := func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+			// Key 30 is a hoisted dependency of the graphlet
+			// of key 31, whose footprint determines its value.
+			// It is obtained through its own footprint hit,
+			// without comparing its footprint.
+			ks, err := rc.GetOrCreateKeyState(cacheTestKey(30))
+			require.NoError(t, err)
+			_, _, hasOwnFootprint := rc.GetFootprintForTesting(ks, false)
+			require.False(t, hasOwnFootprint)
+			require.True(t, rc.IsValueLeafForTesting(ks))
+		}
+		hs.withFootprints.inspect = pinnedState
+		storage := hs.withFootprints.storage
+		readObjectsCounts := maps.Clone(storage.readObjectsCounts)
+		evaluations := buildBoth(t, hs, overrides(allFiles&^(1<<5), 1, 2))
+		readObjectsCountsAfterBuild := maps.Clone(storage.readObjectsCounts)
+		for _, key := range []uint32{footprintTestKeyFootprintLeaf, 30, 31, 41, 4} {
+			require.Equal(t, 0, evaluations[key], "Key %d", key)
+		}
+		for _, key := range []uint32{2, 3, 5, 32} {
+			require.NotZero(t, evaluations[key], "Key %d", key)
+		}
+
+		// The graphlet written above the hits, that of the root,
+		// has the tags it would have without footprints, so that
+		// a build without footprints obtains it.
+		_, evaluations = newHarness(t, storage, model_evaluation.FootprintLimits{}).build(ctx, t, footprintLookupTestFunctions(nil), overrides(allFiles&^(1<<5), 1, 2), footprintTestKeyRoot)
+		require.Equal(t, 0, evaluations[footprintTestKeyRoot])
+
+		// The footprints of keys 20 and 41 have the same source
+		// keys, whose list is read once.
+		var entries [2]model_evaluation.FootprintEntryForTesting
+		for i, key := range []uint32{footprintTestKeyFootprintLeaf, 41} {
+			ks, err := hs.withFootprints.recursiveComputer.GetOrCreateKeyState(cacheTestKey(key))
+			require.NoError(t, err)
+			var ok bool
+			entries[i], ok, err = hs.withFootprints.recursiveComputer.GetFootprintEntryForTesting(ctx, ks)
+			require.NoError(t, err)
+			require.True(t, ok)
+		}
+		require.Equal(t, entries[0].SourceKeysReference, entries[1].SourceKeysReference)
+		require.Equal(t, 1, readObjectsCountsAfterBuild[entries[0].SourceKeysReference]-readObjectsCounts[entries[0].SourceKeysReference])
+	})
+
+	t.Run("SourceKeyDiffers", func(t *testing.T) {
+		// Changing file 3 changes the footprints of all keys
+		// reading it. They are computed again.
+		hs := newHarnesses(t)
+		evaluations := buildBoth(t, hs, overrides(allFiles&^(1<<3), 1, 2))
+		for _, key := range []uint32{footprintTestKeyFootprintLeaf, 30, 31, 32, 41} {
+			require.NotZero(t, evaluations[key], "Key %d", key)
+		}
+	})
+
+	t.Run("ValueLeafDiffers", func(t *testing.T) {
+		// Changing the repository changes the value leaf in
+		// the footprint of key 20, which is computed again.
+		// Other keys are obtained by their footprints.
+		hs := newHarnesses(t)
+		evaluations := buildBoth(t, hs, overrides(allFiles, 2, 2))
+		require.NotZero(t, evaluations[footprintTestKeyFootprintLeaf])
+		for _, key := range []uint32{30, 31, 32, 41} {
+			require.Equal(t, 0, evaluations[key], "Key %d", key)
+		}
+	})
+
+	t.Run("TagsOnSourceKeyDiffers", func(t *testing.T) {
+		// A key whose source keys differ continues as it would
+		// without footprints, without requesting its value
+		// leaves. Source keys that are narrowed are computed
+		// without a lookup. The build therefore resolves no more
+		// tags than one without footprints.
+		hs := newHarnesses(t)
+		resolvedWithout := hs.without.storage.resolvedTagsCount
+		resolvedWith := hs.withFootprints.storage.resolvedTagsCount
+		buildBoth(t, hs, overrides(allFiles&^(1<<3), 1, 2))
+		require.LessOrEqual(t, hs.withFootprints.storage.resolvedTagsCount-resolvedWith, hs.without.storage.resolvedTagsCount-resolvedWithout)
+	})
+
+	t.Run("OverriddenHoistedDependency", func(t *testing.T) {
+		// Key 30 is overridden with the value it had when the
+		// graphlet of key 31 was written. The footprint of key
+		// 31 and the value of key 30 are the same, but the keys
+		// that are overridden differ from the ones that the
+		// footprint hit names. The hit is not used, and key 31
+		// is looked up as it would be without footprints.
+		o := overrides(allFiles, 1, 2)
+		functions := footprintLookupTestFunctions(nil)
+		var get func(key uint32) (uint32, bool)
+		get = func(key uint32) (uint32, bool) {
+			if v, ok := o[key]; ok {
+				return v, true
+			}
+			return functions[key](get)
+		}
+		o[30], _ = get(30)
+
+		hs := newHarnesses(t)
+		hs.withFootprints.inspect = func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+			ks, err := rc.GetOrCreateKeyState(cacheTestKey(31))
+			require.NoError(t, err)
+			_, _, hasOwnFootprint := rc.GetFootprintForTesting(ks, false)
+			require.False(t, hasOwnFootprint)
+		}
+		buildBoth(t, hs, o)
+	})
+
+	t.Run("ListedClaim", func(t *testing.T) {
+		// The footprint hit of key 41 lists the claim of impure
+		// key 40. Taking the hit resolves no claim tag: the build
+		// resolves the claim tag of key 40 as often as one
+		// without footprints, in which only the lookup of key 40
+		// itself does. Neither key is computed.
+		functions := footprintLookupTestFunctions(nil)
+		functions[footprintTestKeyRoot] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			sum, allOK := uint32(0), true
+			for _, dependency := range []uint32{footprintLookupTestKeyRootTrigger, footprintTestKeyFootprintLeaf, 31, 32, 41} {
+				v, ok := get(dependency)
+				sum += v
+				allOK = allOK && ok
+			}
+			return sum, allOK
+		}
+		var values [2]uint32
+		var resolvedClaimTagsCounts [2]int32
+		for i, limits := range []model_evaluation.FootprintLimits{{}, footprintLimits} {
+			storage := newCacheTestStorage()
+			var claimTagKeyHashes [][sha256.Size]byte
+			storage.onClaimTag = func(keyHash [sha256.Size]byte, reference object.LocalReference) {
+				claimTagKeyHashes = append(claimTagKeyHashes, keyHash)
+			}
+			h := newHarness(t, storage, limits)
+			h.build(ctx, t, functions, overrides(allFiles, 1, 1), footprintTestKeyRoot)
+			require.NotEmpty(t, claimTagKeyHashes)
+			storage.onClaimTag = nil
+			var resolvedClaimTagsCount atomic.Int32
+			storage.onResolveTag = func(keyHash [sha256.Size]byte) error {
+				if slices.Contains(claimTagKeyHashes, keyHash) {
+					resolvedClaimTagsCount.Add(1)
+				}
+				return nil
+			}
+			var evaluations map[uint32]int
+			values[i], evaluations = h.build(ctx, t, functions, overrides(allFiles, 1, 2), footprintTestKeyRoot)
+			require.Equal(t, 0, evaluations[41])
+			require.Equal(t, 0, evaluations[footprintTestKeyImpure1])
+			resolvedClaimTagsCounts[i] = resolvedClaimTagsCount.Load()
+		}
+		require.Equal(t, values[0], values[1])
+		require.Equal(t, resolvedClaimTagsCounts[0], resolvedClaimTagsCounts[1])
+	})
+
+	t.Run("SecondAttempt", func(t *testing.T) {
+		// The second attempt of a build binds impure keys to the
+		// claims that storage keeps, instead of to the ones that
+		// graphlets list. Footprint hits are taken in it as in
+		// the first attempt, as long as the claims they list are
+		// the ones that storage keeps.
+		hs := newHarnesses(t)
+		hs.withFootprints.verifyListedClaims = true
+		evaluations := buildBoth(t, hs, overrides(allFiles&^(1<<5), 1, 2))
+		for _, key := range []uint32{footprintTestKeyFootprintLeaf, 30, 31, 41} {
+			require.Equal(t, 0, evaluations[key], "Key %d", key)
+		}
+		require.Equal(t, 0, evaluations[footprintTestKeyImpure1])
+	})
+
+	t.Run("ClaimWithOtherIdentity", func(t *testing.T) {
+		// If storage no longer holds the claim of impure key
+		// 40, and the build computes another value for it, the
+		// claim that the footprint hit of key 41 lists has
+		// another identity than the one the build is bound to.
+		// The hit is not used, and key 41 is computed again
+		// with the value the build has for key 40. The listed
+		// claim is compared without resolving the claim tag.
+		storage := newCacheTestStorage()
+		var claimTagKeyHashes [][sha256.Size]byte
+		storage.onClaimTag = func(keyHash [sha256.Size]byte, reference object.LocalReference) {
+			claimTagKeyHashes = append(claimTagKeyHashes, keyHash)
+		}
+		h := newHarness(t, storage, footprintLimits)
+		h.build(ctx, t, footprintLookupTestFunctions(nil), overrides(allFiles, 1, 1), footprintTestKeyRoot)
+		storage.lock.Lock()
+		for _, keyHash := range claimTagKeyHashes {
+			delete(storage.tags, keyHash)
+			delete(storage.claimTimestamps, keyHash)
+		}
+		storage.lock.Unlock()
+		storage.onClaimTag = nil
+		var resolvedClaimTagsCount atomic.Int32
+		storage.onResolveTag = func(keyHash [sha256.Size]byte) error {
+			if slices.Contains(claimTagKeyHashes, keyHash) {
+				resolvedClaimTagsCount.Add(1)
+			}
+			return nil
+		}
+
+		var observed40, observed41 uint32
+		functions := footprintLookupTestFunctions(func(v40, v41 uint32) {
+			observed40, observed41 = v40, v41
+		})
+		computeImpure := functions[footprintTestKeyImpure1]
+		functions[footprintTestKeyImpure1] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			v, ok := computeImpure(get)
+			return v + 1000, ok
+		}
+		_, evaluations := h.build(ctx, t, functions, overrides(allFiles, 1, 2), footprintTestKeyRoot)
+		require.Equal(t, observed40+41, observed41)
+		require.Equal(t, 1, evaluations[footprintTestKeyImpure1])
+		require.Equal(t, 1, evaluations[41])
+		// Only the lookup of key 40 itself resolves its claim
+		// tag.
+		require.Equal(t, int32(1), resolvedClaimTagsCount.Load())
+	})
+
+	t.Run("ImpureKeyBelowValueLeaf", func(t *testing.T) {
+		// Key 46 nests footprint leaf 44, which nests impure key
+		// 40. The impure keys below key 46, down to its value
+		// leaves, are therefore none, while its graphlet lists
+		// key 40. A footprint hit on key 46 has the graphlet's
+		// list as its impure keys, so that the graphlet of the
+		// root, which nests key 46, lists key 40 as well.
+		dependencies := map[uint32][]uint32{
+			footprintTestKeyImpure1: {3},
+			44:                      {footprintTestKeyImpure1, 3},
+			47:                      {4, 5},
+			46:                      {44, 47},
+			51:                      {4, 5},
+			52:                      {2, 3},
+			50:                      {51, 52},
+		}
+		functions := footprintLookupTestFunctions(nil)
+		for key, keyDependencies := range dependencies {
+			functions[key] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				sum, allOK := key, true
+				for _, dependency := range keyDependencies {
+					v, ok := get(dependency)
+					sum += v
+					allOK = allOK && ok
+				}
+				return sum, allOK
+			}
+		}
+		functions[footprintTestKeyRoot] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			sum, allOK := uint32(0), true
+			for _, dependency := range []uint32{footprintLookupTestKeyRootTrigger, 46, 50} {
+				v, ok := get(dependency)
+				sum += v
+				allOK = allOK && ok
+			}
+			return sum, allOK
+		}
+		h := newHarness(t, newCacheTestStorage(), footprintLimits)
+		h.isFootprintLeaf = func(key uint32) bool { return key == 44 }
+		h.hoistedKeys = nil
+		// The second build obtains the value of key 46, and
+		// writes its graphlet with its entry, as the root was
+		// computed again. The third obtains key 46 by its
+		// footprint.
+		for trigger := uint32(1); trigger <= 2; trigger++ {
+			h.build(ctx, t, functions, overrides(allFiles, 1, trigger), footprintTestKeyRoot)
+		}
+		h.inspect = func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+			ks, err := rc.GetOrCreateKeyState(cacheTestKey(46))
+			require.NoError(t, err)
+			impureKeysBelow, ok := rc.GetImpureKeysBelowForTesting(ks)
+			require.True(t, ok)
+			require.Empty(t, impureKeysBelow)
+			require.Equal(t, footprintTestKeyReferences(footprintTestKeyImpure1), rc.GetImpureKeysForTesting(ks))
+
+			ks, err = rc.GetOrCreateKeyState(cacheTestKey(footprintTestKeyRoot))
+			require.NoError(t, err)
+			require.Contains(t, rc.GetImpureKeysForTesting(ks), cacheTestKeyReference(footprintTestKeyImpure1))
+		}
+		_, evaluations := h.build(ctx, t, functions, overrides(allFiles, 1, 3), footprintTestKeyRoot)
+		require.Equal(t, 0, evaluations[46])
+		require.Equal(t, 0, evaluations[44])
+		require.Equal(t, 1, evaluations[footprintTestKeyRoot])
+	})
+
+	t.Run("NoOp", func(t *testing.T) {
+		// A build without changes looks up the keys of the
+		// result as it would without footprints, resolving the
+		// same tags and reading the same objects.
+		storageWithFootprints, storageWithout := newCacheTestStorage(), newCacheTestStorage()
+		hWithFootprints := newHarness(t, storageWithFootprints, footprintLimits)
+		hWithout := newHarness(t, storageWithout, model_evaluation.FootprintLimits{})
+		for _, h := range []*cacheTestHarness{hWithFootprints, hWithout} {
+			// The second build writes the graphlet of the
+			// requested key, which the first one only wrote
+			// the value of.
+			h.requestedKeys = []uint32{footprintTestKeyRoot}
+			for range 2 {
+				h.build(ctx, t, footprintLookupTestFunctions(nil), overrides(allFiles, 1, 1), footprintTestKeyRoot)
+			}
+		}
+		// The number of tags resolved, objects read, and objects
+		// and tags written.
+		type counts struct{ resolvedTags, readObjects, writtenObjects, tags int }
+		getCounts := func(storage *cacheTestStorage) counts {
+			c := counts{
+				resolvedTags: storage.resolvedTagsCount,
+				tags:         len(storage.tags),
+			}
+			for _, count := range storage.readObjectsCounts {
+				c.readObjects += count
+			}
+			for _, count := range storage.capturedObjectsCounts {
+				c.writtenObjects += count
+			}
+			return c
+		}
+		var noOpCounts [2]counts
+		for i, h := range []*cacheTestHarness{hWithFootprints, hWithout} {
+			before := getCounts(h.storage)
+
+			_, evaluations := h.build(ctx, t, footprintLookupTestFunctions(nil), overrides(allFiles, 1, 1), footprintTestKeyRoot)
+			require.Equal(t, 0, evaluations[footprintTestKeyRoot])
+			after := getCounts(h.storage)
+			noOpCounts[i] = counts{
+				resolvedTags:   after.resolvedTags - before.resolvedTags,
+				readObjects:    after.readObjects - before.readObjects,
+				writtenObjects: after.writtenObjects - before.writtenObjects,
+				tags:           after.tags - before.tags,
+			}
+		}
+		// The harness requests the root through a key that is new
+		// in every build, which writes its value and graphlet.
+		// With footprints its graphlet has an entry, for which a
+		// FootprintHit object and the list of its value leaf are
+		// written. Nothing else differs.
+		require.Equal(t, noOpCounts[1].resolvedTags, noOpCounts[0].resolvedTags)
+		require.Equal(t, noOpCounts[1].readObjects, noOpCounts[0].readObjects)
+		require.Equal(t, noOpCounts[1].tags, noOpCounts[0].tags)
+		require.Equal(t, noOpCounts[1].writtenObjects+2, noOpCounts[0].writtenObjects)
 	})
 }

@@ -1786,13 +1786,14 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesCompu
 	}
 }
 
-// keyRequestMode describes how a key was first requested.
+// keyRequestMode describes how a key was first requested. It decides
+// how the key obtains its value in builds that use footprints.
 type keyRequestMode uint8
 
 const (
 	// The key was requested by the computation of another key, or
 	// as a dependency of a key that is not one of the keys of the
-	// result.
+	// result. It may obtain its graphlet by its footprint.
 	keyRequestModeDefault keyRequestMode = iota
 	// The key is one of the keys of the result: it was requested
 	// by the client, or as a hoisted dependency by the lookup of the
@@ -1948,7 +1949,8 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// the value of an impure key. For keys that are overridden,
 	// this is set together with the message fetcher.
 	identifiesImpure bool
-	// How the key was first requested.
+	// How the key was first requested, which decides how its value
+	// is obtained in builds that use footprints.
 	requestMode keyRequestMode
 
 	// Small variable fields. These are placed right after the small
@@ -2601,10 +2603,14 @@ func (rc *RecursiveComputer[TReference, TMetadata]) startCacheLookup(ctx context
 
 	switch rootLookupResult.Message.WhichResult() {
 	case model_evaluation_cache_pb.LookupResult_Initial_case:
+		initial := model_core.Nested(rootLookupResult, rootLookupResult.Message.GetInitial())
 		if granularity == cacheLookupGranularityGraphlet {
 			ks.hasCachedGraphlets = true
+			if newValueState, missingDependencies, ok := rc.footprints.startLookup(ctx, ks, initial); ok {
+				return newValueState, missingDependencies
+			}
 		}
-		return rc.continueCacheLookup(ctx, ks, granularity, model_core.Nested(rootLookupResult, rootLookupResult.Message.GetInitial()))
+		return rc.continueCacheLookup(ctx, ks, granularity, initial)
 	case model_evaluation_cache_pb.LookupResult_HitValue_case:
 		if granularity != cacheLookupGranularityValue || ks.isImpure {
 			// Impure keys always have variable

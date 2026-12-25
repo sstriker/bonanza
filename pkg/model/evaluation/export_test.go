@@ -307,6 +307,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetFootprintKeysCountForTest
 // initial lookup result of the graphlet of a key.
 type FootprintEntryForTesting struct {
 	SourceKeys, ValueLeaves []object.LocalReference
+	// The reference of the object holding the list of source keys.
+	SourceKeysReference object.LocalReference
 	// The impure keys that the FootprintHit lists.
 	ImpureKeys []object.LocalReference
 	// The hoisted dependencies of the graphlet: pinned ones, with
@@ -352,6 +354,13 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetFootprintEntryForTesting(
 	}
 	if entry.SourceKeys, err = readKeys(footprintEntry.Message.GetSourceKeysReference()); err != nil {
 		return entry, false, err
+	}
+	if footprintEntry.Message.GetSourceKeysReference().IsSet() {
+		sourceKeysReference, err := model_core.FlattenDecodableReference(model_core.Nested(footprintEntry, footprintEntry.Message.GetSourceKeysReference()))
+		if err != nil {
+			return entry, false, err
+		}
+		entry.SourceKeysReference = sourceKeysReference.Value.GetLocalReference()
 	}
 	for _, reference := range []model_core_pb.DecodableReferenceView{footprintEntry.Message.GetTreeValueLeafKeysReference(), footprintEntry.Message.GetOtherValueLeafKeysReference()} {
 		valueLeaves, err := readKeys(reference)
@@ -424,10 +433,10 @@ func (rc *RecursiveComputer[TReference, TMetadata]) HasValueForTesting(ctx conte
 	return found, err
 }
 
-// GetOrCreateNarrowedKeyStateForTesting requests a key so that it is
-// computed without a lookup if it is narrowed from another key, as
-// builds that use footprints are to request the source keys of a
-// footprint.
+// GetOrCreateNarrowedKeyStateForTesting requests a key in the same way
+// as a build that uses footprints requests the source keys of a
+// footprint, meaning that it is computed without a lookup if it is
+// narrowed from another key.
 func (rc *RecursiveComputer[TReference, TMetadata]) GetOrCreateNarrowedKeyStateForTesting(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) (*KeyState[TReference, TMetadata], error) {
 	keyReference, err := model_core.ComputeTopLevelMessageReference(key, rc.referenceFormat)
 	if err != nil {

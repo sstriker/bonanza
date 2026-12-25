@@ -369,9 +369,9 @@ type cacheTestHarness struct {
 	// Keys to request during the next build, in addition to the one
 	// that is used to obtain the value of the root key.
 	requestedKeys []uint32
-	// Keys to request during the next build so that they are
-	// computed without a lookup if they are narrowed from another
-	// key.
+	// Keys to request during the next build in the same way as a
+	// build that uses footprints requests the source keys of a
+	// footprint.
 	narrowedKeys []uint32
 
 	// The maximum number of keys that may await upload during the

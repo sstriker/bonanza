@@ -58,9 +58,9 @@ var ErrMissingDependency = errors.New("missing dependency")
 // the key of the path containing it, if its value is computed from the
 // value of that key. Paths at the root of a tree are not narrowed from
 // anything. IsFootprintLeaf returns whether the value of a key
-// summarizes everything it read, so that comparing its value can take
-// the place of comparing what it read. All three may only depend on the
-// key.
+// summarizes everything it read, so that builds that use footprints
+// compare its value instead of what it read. All three may only depend
+// on the key.
 type Computer[TReference any, TMetadata model_core.ReferenceMetadata] interface {
 	ComputeValue(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], e Environment[TReference, TMetadata]) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata], error)
 	ComputeObject(keyTypeName string, value model_core.TopLevelMessage[[]byte, TReference]) (any, error)

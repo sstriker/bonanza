@@ -26,11 +26,7 @@ func TestWeakMap(t *testing.T) {
 
 	// Once the number of entries has doubled since the last sweep,
 	// only the entries of values that are referenced should remain.
-	for i := 1000; ; i++ {
-		m.store(i, live)
-		if len(m.entries) == m.liveEntriesAtSweep {
-			break
-		}
+	for i := 1000; !m.store(i, live); i++ {
 	}
 	require.Len(t, m.entries, m.liveEntriesAtSweep)
 	for _, v := range m.entries {
