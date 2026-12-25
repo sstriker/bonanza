@@ -53,3 +53,16 @@ func EvaluateRestartingIfSupersededForTesting[TReference object.BasicReference, 
 	}
 	return attempts, errAttempt
 }
+
+// IsAwaitingUploadForTesting returns whether a key has been evaluated,
+// and is waiting for its results to be uploaded.
+func (rc *RecursiveComputer[TReference, TMetadata]) IsAwaitingUploadForTesting(ks *KeyState[TReference, TMetadata]) bool {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	for ksIter := rc.evaluatedKeys.head.nextKey; ksIter != &rc.evaluatedKeys.head; ksIter = ksIter.nextKey {
+		if ksIter == ks {
+			return true
+		}
+	}
+	return false
+}
