@@ -59,12 +59,7 @@ func EvaluateRestartingIfSupersededForTesting[TReference object.BasicReference, 
 func (rc *RecursiveComputer[TReference, TMetadata]) IsAwaitingUploadForTesting(ks *KeyState[TReference, TMetadata]) bool {
 	rc.lock.RLock()
 	defer rc.lock.RUnlock()
-	for ksIter := rc.evaluatedKeys.head.nextKey; ksIter != &rc.evaluatedKeys.head; ksIter = ksIter.nextKey {
-		if ksIter == ks {
-			return true
-		}
-	}
-	return false
+	return ks.list == keyListEvaluated
 }
 
 // GetAwaitingUploadKeysCountForTesting returns the number of keys that
