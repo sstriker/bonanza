@@ -86,3 +86,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) HoldsDirectDependenciesForTe
 	}
 	return false
 }
+
+// GetDependenciesOfComputingKeyForTesting returns the dependencies that
+// the previous attempt to compute the value of a key obtained.
+func (rc *RecursiveComputer[TReference, TMetadata]) GetDependenciesOfComputingKeyForTesting(ks *KeyState[TReference, TMetadata]) []*KeyState[TReference, TMetadata] {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	return ks.valueState.(*computingValueState[TReference, TMetadata]).dependencies
+}

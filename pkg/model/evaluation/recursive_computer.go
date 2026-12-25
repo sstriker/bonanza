@@ -2150,7 +2150,14 @@ func (unevaluatedValueState[TReference, TMetadata]) isVariableDependency() bool 
 type computingValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	unevaluatedValueState[TReference, TMetadata]
 
-	previousDirectVariableDependencies []*KeyState[TReference, TMetadata]
+	// The dependencies that the previous attempt to compute the
+	// value of the key obtained, evaluated or not. The first
+	// directVariableDependenciesCount of them are the direct
+	// variable dependencies that were evaluated, sorted by key
+	// reference. They are followed by the dependencies that were
+	// missing.
+	dependencies                    []*KeyState[TReference, TMetadata]
+	directVariableDependenciesCount int
 }
 
 func (computingValueState[TReference, TMetadata]) disableCacheLookup() valueState[TReference, TMetadata] {
@@ -2160,7 +2167,7 @@ func (computingValueState[TReference, TMetadata]) disableCacheLookup() valueStat
 func (vs *computingValueState[TReference, TMetadata]) gotFailedDependency(err NestedError[TReference, TMetadata]) valueState[TReference, TMetadata] {
 	return &evaluationFailedValueState[TReference, TMetadata]{
 		err:                        err,
-		directVariableDependencies: vs.previousDirectVariableDependencies,
+		directVariableDependencies: vs.dependencies[:vs.directVariableDependenciesCount],
 	}
 }
 
@@ -2769,7 +2776,7 @@ func (lookingUpValueState[TReference, TMetadata]) getHoistedDependencies() []*Ke
 	return nil
 }
 
-func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
+func (*computingValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
 	key, err := ks.keyMessageFetcher.getAny(ctx, rc)
 	if err != nil {
 		return &earlyFailedValueState[TReference, TMetadata]{
@@ -2788,8 +2795,13 @@ func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 					directVariableDependencies: sortedKeyStates(e.directVariableDependencies),
 				}, nil
 			}
-			vs.previousDirectVariableDependencies = sortedKeyStates(e.directVariableDependencies)
-			return vs, missingDependencies
+			// Return a new state instead of modifying this
+			// one, as the state of a key may be read while it
+			// is being evaluated.
+			return &computingValueState[TReference, TMetadata]{
+				dependencies:                    append(sortedKeyStates(e.directVariableDependencies), missingDependencies...),
+				directVariableDependenciesCount: len(e.directVariableDependencies),
+			}, missingDependencies
 		}
 		return &evaluationFailedValueState[TReference, TMetadata]{
 			err:                        err,

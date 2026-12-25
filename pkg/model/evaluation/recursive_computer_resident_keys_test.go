@@ -4,6 +4,10 @@ import (
 	"context"
 	"testing"
 
+	model_core "bonanza.build/pkg/model/core"
+	model_evaluation "bonanza.build/pkg/model/evaluation"
+	"bonanza.build/pkg/storage/object"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -59,5 +63,38 @@ func TestRecursiveComputerResidentKeysBound(t *testing.T) {
 				require.Equal(t, maximumResidentKeys == 0 && key == keyX, h.recursiveComputer.HoldsDirectDependenciesForTesting(ks), "Key %d, bound %d", key, maximumResidentKeys)
 			}
 		}
+	})
+
+	t.Run("DependencyEvaluatedDuringAttempt", func(t *testing.T) {
+		// Key K depends on A. While the first attempt to
+		// compute K is in progress, A gets evaluated. A should
+		// remain referenced by K until K is evaluated.
+		const keyI, keyA, keyK = 1, 1000, 1001
+		h := newCacheTestHarness(t)
+		getKeyState := func(key uint32) *model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata] {
+			ks, err := h.recursiveComputer.GetOrCreateKeyState(cacheTestKey(key))
+			require.NoError(t, err)
+			return ks
+		}
+		attempts := 0
+		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+			keyA: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				return get(keyI)
+			},
+			keyK: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				attempts++
+				if attempts == 2 {
+					require.Equal(t, []*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{getKeyState(keyA)}, h.recursiveComputer.GetDependenciesOfComputingKeyForTesting(getKeyState(keyK)))
+				}
+				a, ok := get(keyA)
+				if !ok {
+					require.NoError(t, h.recursiveComputer.WaitForEvaluation(ctx, getKeyState(keyA)))
+				}
+				return a, ok
+			},
+		}
+		value, _ := h.build(ctx, t, functions, map[uint32]uint32{keyI: 10}, keyK)
+		require.Equal(t, uint32(10), value)
+		require.Equal(t, 2, attempts)
 	})
 }
