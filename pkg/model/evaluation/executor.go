@@ -443,18 +443,24 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				chunkingParameters,
 				objectManager,
 				model_tag.NewBoundStore(
-					model_tag.NewObjectImportingBoundResolver(
-						model_tag.NewStorageBackedBoundResolver(
-							tag_namespacemapping.NewNamespaceAddingResolver(
-								e.tagResolver,
-								object.Namespace{
-									InstanceName:    instanceName,
-									ReferenceFormat: referenceFormat,
-								},
+					// Tags that this build updated resolve
+					// to their new values, even if storage
+					// has not finalized them yet.
+					buffered.NewTagBoundResolver(
+						model_tag.NewObjectImportingBoundResolver(
+							model_tag.NewStorageBackedBoundResolver(
+								tag_namespacemapping.NewNamespaceAddingResolver(
+									e.tagResolver,
+									object.Namespace{
+										InstanceName:    instanceName,
+										ReferenceFormat: referenceFormat,
+									},
+								),
+								*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
 							),
-							*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
+							objectExporter,
 						),
-						objectExporter,
+						objectPool,
 					),
 					buffered.NewTagBoundUpdater(
 						objectPool,
