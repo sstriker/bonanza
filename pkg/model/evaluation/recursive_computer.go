@@ -1932,6 +1932,17 @@ type valueState[TReference object.BasicReference, TMetadata model_core.Reference
 		ks *KeyState[TReference, TMetadata],
 		mustUploadGraphlet bool,
 	) (valueState[TReference, TMetadata], error)
+	// Returns true if upload() writes anything into the cache,
+	// given whether the graphlet of the key must be uploaded. The
+	// result only changes if mustUploadGraphlet becomes set, or if
+	// upload() returns a new value state. Keys for which it is
+	// false don't need to be uploaded. This method is only called
+	// against keys that have been evaluated.
+	writesOnUpload(
+		rc *RecursiveComputer[TReference, TMetadata],
+		ks *KeyState[TReference, TMetadata],
+		mustUploadGraphlet bool,
+	) bool
 
 	// During the next evaluation, do not attempt to perform any
 	// cache lookups. This is invoked when potential cyclic
@@ -2033,6 +2044,10 @@ func (unevaluatedValueState[TReference, TMetadata]) upload(ctx context.Context, 
 	panic("key has not finished evaluating")
 }
 
+func (unevaluatedValueState[TReference, TMetadata]) writesOnUpload(rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) bool {
+	panic("key has not finished evaluating")
+}
+
 func (unevaluatedValueState[TReference, TMetadata]) getValue(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata]) (model_core.TopLevelMessage[[]byte, TReference], error) {
 	panic("key has not finished evaluating")
 }
@@ -2114,6 +2129,12 @@ func (vs *earlyFailedValueState[TReference, TMetadata]) upload(ctx context.Conte
 	return vs, nil
 }
 
+// writesOnUpload returns false, as errors are never stored in the
+// cache.
+func (earlyFailedValueState[TReference, TMetadata]) writesOnUpload(rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) bool {
+	return false
+}
+
 func (vs *earlyFailedValueState[TReference, TMetadata]) getValue(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata]) (model_core.TopLevelMessage[[]byte, TReference], error) {
 	return model_core.TopLevelMessage[[]byte, TReference]{}, vs.err
 }
@@ -2155,6 +2176,12 @@ type evaluationFailedValueState[TReference object.BasicReference, TMetadata mode
 
 func (vs *evaluationFailedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) (valueState[TReference, TMetadata], error) {
 	return vs, nil
+}
+
+// writesOnUpload returns false, as errors are never stored in the
+// cache.
+func (evaluationFailedValueState[TReference, TMetadata]) writesOnUpload(rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) bool {
+	return false
 }
 
 func (vs *evaluationFailedValueState[TReference, TMetadata]) getValue(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata]) (model_core.TopLevelMessage[[]byte, TReference], error) {
@@ -3754,8 +3781,14 @@ func (vs *noDependenciesComputedValueState[TReference, TMetadata]) getGraphlet(c
 	return vs, newValueOnlyGraphlet(vs.value), nil
 }
 
+// writesOnUpload returns true if computing the value of the key is not
+// trivial, as only then the value is stored in the cache.
+func (noDependenciesComputedValueState[TReference, TMetadata]) writesOnUpload(rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) bool {
+	return !ks.isLookup
+}
+
 func (vs *noDependenciesComputedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) (valueState[TReference, TMetadata], error) {
-	if ks.isLookup {
+	if !vs.writesOnUpload(rc, ks, mustUploadGraphlet) {
 		return vs, nil
 	}
 
@@ -3786,12 +3819,43 @@ func (vs *noDependenciesComputedValueState[TReference, TMetadata]) upload(ctx co
 	}, nil
 }
 
+// variableDependenciesWritesValueOnUpload returns whether uploading a
+// key having a non-empty set of variable dependencies writes the lookup
+// results leading to its value, given whether its value was obtained
+// from the cache. These are derived from its direct variable
+// dependencies.
+//
+// The value of an impure key is its claim, which was written before
+// the value became visible. Only the lookup results leading to it are
+// stored, unless the claim was obtained from the cache. The values of
+// other keys are stored, unless they were obtained from the cache, or
+// computing them is trivial.
+func variableDependenciesWritesValueOnUpload[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ks *KeyState[TReference, TMetadata], valueIsCached bool) bool {
+	return !valueIsCached && (ks.isImpure || !ks.isLookup)
+}
+
+// variableDependenciesWritesOnUpload returns whether uploading a key
+// having a non-empty set of variable dependencies writes anything into
+// the cache, given the height of its graphlet and whether its value
+// was obtained from the cache.
+//
+// Apart from the value, only graphlets that subsequent builds are
+// expected to look up are stored, or ones that are tall enough that
+// reusing them prevents many other lookups. Graphlets of impure keys
+// are not stored.
+func (rc *RecursiveComputer[TReference, TMetadata]) variableDependenciesWritesOnUpload(ks *KeyState[TReference, TMetadata], graphletHeight uint32, valueIsCached, mustUploadGraphlet bool) bool {
+	return variableDependenciesWritesValueOnUpload(ks, valueIsCached) ||
+		(!ks.isImpure && (mustUploadGraphlet || graphletHeight >= rc.minimumCachedGraphletHeight))
+}
+
+func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) writesOnUpload(rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) bool {
+	return rc.variableDependenciesWritesOnUpload(ks, vs.graphletHeight, vs.valueIsCached, mustUploadGraphlet)
+}
+
 func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) (valueState[TReference, TMetadata], error) {
 	if ks.isImpure {
-		// The value of an impure key is its claim, which was
-		// written before the value became visible. Graphlets of
-		// impure keys are not stored.
-		if vs.valueIsCached {
+		// See variableDependenciesWritesValueOnUpload().
+		if !vs.writesOnUpload(rc, ks, mustUploadGraphlet) {
 			return vs, nil
 		}
 		if err := rc.uploadClaimLookupResults(ctx, ks, vs.directVariableDependencies); err != nil {
@@ -3828,12 +3892,16 @@ func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) getDepe
 	return vs.dependenciesHashRecordReference
 }
 
+func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) writesOnUpload(rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) bool {
+	return rc.variableDependenciesWritesOnUpload(ks, vs.graphletHeight, vs.valueIsCached, mustUploadGraphlet)
+}
+
 func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) (valueState[TReference, TMetadata], error) {
+	if !vs.writesOnUpload(rc, ks, mustUploadGraphlet) {
+		return vs, nil
+	}
 	if ks.isImpure {
-		// See variableDependenciesComputedValueState.upload().
-		if vs.valueIsCached {
-			return vs, nil
-		}
+		// See variableDependenciesWritesValueOnUpload().
 		if err := rc.uploadClaimLookupResults(ctx, ks, vs.directVariableDependencies); err != nil {
 			return vs, err
 		}
@@ -3855,20 +3923,13 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload
 	})
 	// Upload the graphlet and the value separately. As lookups of
 	// values don't depend on the set of hoisted keys, the value
-	// remains usable if the client provides a different set. There
-	// is no need to upload the value if it was obtained from the
-	// cache in the first place, or if computing it is trivial.
-	//
-	// Only upload graphlets that subsequent builds are expected to
-	// look up, or ones that are tall enough that reusing them
-	// prevents many other lookups. Other graphlets can be
-	// reconstructed at little cost, even if computing the value is
-	// expensive, as the value has a cache entry of its own.
-	shouldUploadValue := !vs.valueIsCached && !ks.isLookup
+	// remains usable if the client provides a different set.
+	// Graphlets that are not written can be reconstructed at little
+	// cost, even if computing the value is expensive, as the value
+	// has a cache entry of its own.
+	shouldUploadValue := variableDependenciesWritesValueOnUpload(ks, vs.valueIsCached)
 	if !mustUploadGraphlet && vs.graphletHeight < rc.minimumCachedGraphletHeight {
-		if !shouldUploadValue {
-			return vs, nil
-		}
+		// Only the value is written.
 		if _, err := rc.uploadLookupResults(ctx, ks, cacheLookupGranularityValue, vs.directVariableDependencies, storeHitValue); err != nil {
 			return vs, err
 		}
@@ -4320,6 +4381,12 @@ func (vs *noDependenciesUploadedValueState[TReference, TMetadata]) upload(ctx co
 	return vs, nil
 }
 
+// writesOnUpload returns false, as the value is stored in the cache
+// already.
+func (noDependenciesUploadedValueState[TReference, TMetadata]) writesOnUpload(rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) bool {
+	return false
+}
+
 func (vs *noDependenciesUploadedValueState[TReference, TMetadata]) getValue(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata]) (model_core.TopLevelMessage[[]byte, TReference], error) {
 	rootLookupResult, err := rc.lookupResultReader.ReadObject(ctx, vs.hitValueLookupResultReference)
 	if err != nil {
@@ -4350,6 +4417,12 @@ type variableDependenciesUploadedValueState[TReference object.BasicReference, TM
 
 func (vs *variableDependenciesUploadedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) (valueState[TReference, TMetadata], error) {
 	return vs, nil
+}
+
+// writesOnUpload returns false, as the graphlet is stored in the cache
+// already.
+func (variableDependenciesUploadedValueState[TReference, TMetadata]) writesOnUpload(rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) bool {
+	return false
 }
 
 func (vs *variableDependenciesUploadedValueState[TReference, TMetadata]) getValue(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata]) (model_core.TopLevelMessage[[]byte, TReference], error) {
@@ -4399,6 +4472,12 @@ type overriddenValueState[TReference object.BasicReference, TMetadata model_core
 
 func (overriddenValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) (valueState[TReference, TMetadata], error) {
 	panic("key already uploaded")
+}
+
+// writesOnUpload returns false, as values of keys that are overridden
+// are inputs of the build.
+func (overriddenValueState[TReference, TMetadata]) writesOnUpload(rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) bool {
+	return false
 }
 
 func (vs *overriddenValueState[TReference, TMetadata]) getValue(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata]) (model_core.TopLevelMessage[[]byte, TReference], error) {

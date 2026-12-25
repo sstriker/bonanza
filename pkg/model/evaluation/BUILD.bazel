@@ -83,6 +83,7 @@ go_test(
         "recursive_computer_impure_test.go",
         "recursive_computer_outcomes_test.go",
         "recursive_computer_test.go",
+        "recursive_computer_writes_on_upload_test.go",
         "wellknown_test.go",
     ],
     embed = [":evaluation"],
