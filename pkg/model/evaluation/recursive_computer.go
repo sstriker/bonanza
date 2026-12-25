@@ -2536,31 +2536,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) startCacheLookup(ctx context
 		if granularity == cacheLookupGranularityGraphlet {
 			ks.hasCachedGraphlets = true
 		}
-		variableDependencyKeys, err := spill.GetList(
-			ctx,
-			rc.lookupResultInitialReader,
-			model_core.Nested(rootLookupResult, rootLookupResult.Message.GetInitial()),
-			model_evaluation_cache_pb.LookupResult_InitialView.GetVariableDependencyKeys,
-		)
-		if err != nil {
-			return &earlyFailedValueState[TReference, TMetadata]{
-				err: err,
-			}, nil
-		}
-		dependencies, ok, err := rc.resolveCachedKeys(ctx, variableDependencyKeys, ks)
-		if err != nil {
-			return &earlyFailedValueState[TReference, TMetadata]{
-				err: err,
-			}, nil
-		}
-		if !ok {
-			// Malformed list of dependencies.
-			return rc.fallBackCacheLookup(ctx, ks, granularity)
-		}
-		return (&lookingUpValueState[TReference, TMetadata]{
-			granularity:  granularity,
-			dependencies: dependencies,
-		}).evaluate(ctx, rc, ks)
+		return rc.continueCacheLookup(ctx, ks, granularity, model_core.Nested(rootLookupResult, rootLookupResult.Message.GetInitial()))
 	case model_evaluation_cache_pb.LookupResult_HitValue_case:
 		if granularity != cacheLookupGranularityValue || ks.isImpure {
 			// Impure keys always have variable
@@ -2577,6 +2553,37 @@ func (rc *RecursiveComputer[TReference, TMetadata]) startCacheLookup(ctx context
 		// Malformed cache entry.
 		return rc.fallBackCacheLookup(ctx, ks, granularity)
 	}
+}
+
+// continueCacheLookup continues a cache lookup at a given granularity
+// once the initial lookup result has been obtained, by obtaining the
+// values of the dependencies it lists.
+func (rc *RecursiveComputer[TReference, TMetadata]) continueCacheLookup(ctx context.Context, ks *KeyState[TReference, TMetadata], granularity cacheLookupGranularity, initial model_core.Message[model_evaluation_cache_pb.LookupResult_InitialView, TReference]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
+	variableDependencyKeys, err := spill.GetList(
+		ctx,
+		rc.lookupResultInitialReader,
+		initial,
+		model_evaluation_cache_pb.LookupResult_InitialView.GetVariableDependencyKeys,
+	)
+	if err != nil {
+		return &earlyFailedValueState[TReference, TMetadata]{
+			err: err,
+		}, nil
+	}
+	dependencies, ok, err := rc.resolveCachedKeys(ctx, variableDependencyKeys, ks)
+	if err != nil {
+		return &earlyFailedValueState[TReference, TMetadata]{
+			err: err,
+		}, nil
+	}
+	if !ok {
+		// Malformed list of dependencies.
+		return rc.fallBackCacheLookup(ctx, ks, granularity)
+	}
+	return (&lookingUpValueState[TReference, TMetadata]{
+		granularity:  granularity,
+		dependencies: dependencies,
+	}).evaluate(ctx, rc, ks)
 }
 
 // fallBackCacheLookup is called when a cache lookup at a given
@@ -2704,27 +2711,14 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			if err != nil {
 				return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
 			}
-			// If the root of the graphlet is the identifying
-			// key of an impure key, its value must be the
-			// identity of the claim that is listed for it.
-			var identifiedKeys map[object.LocalReference]struct{}
-			if ks.identifiesImpure {
-				dependencyKeys, err := spill.GetList(ctx, rc.evaluationReader, evaluation, model_evaluation_pb.EvaluationView.GetDirectVariableDependencyKeys)
-				if err != nil {
-					return &earlyFailedValueState[TReference, TMetadata]{
-						err: err,
-					}, nil
-				}
-				keyReferences, ok, err := rc.getCachedKeyReferences(ctx, dependencyKeys)
-				if err != nil {
-					return &earlyFailedValueState[TReference, TMetadata]{
-						err: err,
-					}, nil
-				}
-				if !ok {
-					return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
-				}
-				identifiedKeys = keyReferences
+			identifiedKeys, ok, err := rc.getIdentifiedKeys(ctx, ks, evaluation)
+			if err != nil {
+				return &earlyFailedValueState[TReference, TMetadata]{
+					err: err,
+				}, nil
+			}
+			if !ok {
+				return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
 			}
 			impureKeys, ok, err := rc.bindListedClaims(
 				ctx,
@@ -3683,6 +3677,23 @@ func (rc *RecursiveComputer[TReference, TMetadata]) bindListedClaims(ctx context
 			return nil, false, err
 		}
 	}
+}
+
+// getIdentifiedKeys returns the references of the impure keys of which
+// a key is the identifying key, given the evaluation of the key in a
+// graphlet that is hit. If the root of the graphlet is the identifying
+// key of an impure key, its value must be the identity of the claim
+// that is listed for it. False is returned if the evaluation is
+// malformed.
+func (rc *RecursiveComputer[TReference, TMetadata]) getIdentifiedKeys(ctx context.Context, ks *KeyState[TReference, TMetadata], evaluation model_core.Message[model_evaluation_pb.EvaluationView, TReference]) (map[object.LocalReference]struct{}, bool, error) {
+	if !ks.identifiesImpure {
+		return nil, true, nil
+	}
+	dependencyKeys, err := spill.GetList(ctx, rc.evaluationReader, evaluation, model_evaluation_pb.EvaluationView.GetDirectVariableDependencyKeys)
+	if err != nil {
+		return nil, false, err
+	}
+	return rc.getCachedKeyReferences(ctx, dependencyKeys)
 }
 
 // checkIdentifiedKeys checks that the impure keys of a graphlet that
