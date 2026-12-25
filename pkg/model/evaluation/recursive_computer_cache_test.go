@@ -269,6 +269,18 @@ func (c *cacheTestComputer) IdentifiesImpure(key model_core.TopLevelMessage[mode
 	return ok && c.identifiesImpure != nil && c.identifiesImpure(n.Value)
 }
 
+func (*cacheTestComputer) IsTreeKey(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
+	return false
+}
+
+func (*cacheTestComputer) NarrowedFrom(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) (model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], bool) {
+	return model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]{}, false
+}
+
+func (*cacheTestComputer) IsFootprintLeaf(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
+	return false
+}
+
 // GetIdentity returns that values of impure keys identify themselves,
 // unless a function is provided that computes their identity.
 func (c *cacheTestComputer) GetIdentity(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], value model_core.TopLevelMessage[[]byte, object.LocalReference], e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_evaluation.IdentityKind, model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {

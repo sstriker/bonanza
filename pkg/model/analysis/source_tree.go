@@ -88,6 +88,21 @@ func (*baseComputer[TReference, TMetadata]) IsSourceTreeLookup(key model_analysi
 	return isNested && repoName != copiedFromRepoPlatformName
 }
 
+// GetSourceTreeNarrowedFrom returns the key of the parent directory of
+// a path inside a repo, as requested by narrowSourceTree(). The roots
+// of repos and paths on the repo platform are not narrowed from any
+// other key.
+func (*baseComputer[TReference, TMetadata]) GetSourceTreeNarrowedFrom(key model_analysis_pb.SourceTree_KeyView) (*model_analysis_pb.SourceTree_KeyBuilder, bool) {
+	keyPath, err := parseSourceTreeKeyPath(key.GetPath())
+	if err != nil || len(keyPath) < 2 || keyPath[0] == componentCopiedFromRepoPlatform {
+		return nil, false
+	}
+	if _, err := label.NewCanonicalRepo(keyPath[0].String()); err != nil {
+		return nil, false
+	}
+	return (&model_analysis_pb.SourceTree_KeyBuilder{}).SetPath(keyPath[:len(keyPath)-1].GetUNIXString()), true
+}
+
 // copiedFromRepoPlatformName is the name of the fictive repo
 // containing files that are copied from repo platforms. It contains one
 // directory per repo platform, named after the repo platform, which

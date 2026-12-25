@@ -52,12 +52,24 @@ var ErrMissingDependency = errors.New("missing dependency")
 // Values of an impure key are interchangeable if they have the same
 // identity. The environment provides the values of the dependencies
 // that computing the value used.
+//
+// IsTreeKey returns whether a key is a path in a tree, whose value
+// determines the values of the paths below it. NarrowedFrom returns
+// the key of the path containing it, if its value is computed from the
+// value of that key. Paths at the root of a tree are not narrowed from
+// anything. IsFootprintLeaf returns whether the value of a key
+// summarizes everything it read, so that comparing its value can take
+// the place of comparing what it read. All three may only depend on the
+// key.
 type Computer[TReference any, TMetadata model_core.ReferenceMetadata] interface {
 	ComputeValue(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], e Environment[TReference, TMetadata]) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata], error)
 	ComputeObject(keyTypeName string, value model_core.TopLevelMessage[[]byte, TReference]) (any, error)
 	IsLookup(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) bool
 	IsImpure(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) bool
 	IdentifiesImpure(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) bool
+	IsTreeKey(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) bool
+	NarrowedFrom(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) (model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], bool)
+	IsFootprintLeaf(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) bool
 	GetIdentity(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], value model_core.TopLevelMessage[[]byte, TReference], e Environment[TReference, TMetadata]) (IdentityKind, model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata], error)
 }
 
