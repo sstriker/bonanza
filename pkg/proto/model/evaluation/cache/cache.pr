@@ -113,7 +113,111 @@ message LookupResult {
     // contains no indirection. This ensures that the amount of
     // indirection does not continue to grow over time.
     google.protobuf.Timestamp contains_indirection_since = 2;
+
+    // In the initial lookup result of a graphlet: the footprint entry
+    // of the graphlet that the latest evaluation of the key wrote, if
+    // that evaluation computed a footprint of the key.
+    FootprintEntry footprint_entry = 3;
   }
+
+  // The footprint of a key, and the values its keys had when the key
+  // was evaluated. A build can obtain the graphlet of the key from it
+  // if the keys of the footprint still have the same values, without
+  // looking up the hoisted dependencies of the graphlet.
+  //
+  // The footprint is a cut through everything the key read. Every path
+  // from the key to a key that is overridden passes through one of its
+  // source keys, a key that is narrowed from one, or one of its value
+  // leaves.
+  message FootprintEntry {
+    // The source keys: paths in the source trees of the modules that
+    // the client uploads, sorted by key reference. Footprints with the
+    // same source keys refer to the same object.
+    bonanza.model.core.DecodableReference source_keys_reference = 1
+        [(bonanza.model.core.object_type) =
+             bonanza.encoding.protorecord.list.List<bonanza.model.evaluation.Keys>];
+
+    // The value leaves that are tree keys (e.g., the roots of
+    // repositories that are fetched), sorted by key reference.
+    bonanza.model.core.DecodableReference tree_value_leaf_keys_reference = 2
+        [(bonanza.model.core.object_type) =
+             bonanza.encoding.protorecord.list.List<bonanza.model.evaluation.Keys>];
+
+    // The other value leaves, sorted by key reference.
+    bonanza.model.core.DecodableReference other_value_leaf_keys_reference = 3
+        [(bonanza.model.core.object_type) =
+             bonanza.encoding.protorecord.list.List<bonanza.model.evaluation.Keys>];
+
+    // SHA-256 hash of the references of the DependenciesHashRecord
+    // messages of the source keys of the footprint, in the order of
+    // their list.
+    bytes source_values_hash = 4;
+
+    // The same for the value leaves of the footprint, those that are
+    // tree keys first.
+    bytes value_leaf_values_hash = 5;
+
+    // The graphlet and what is needed to use it.
+    bonanza.model.core.DecodableReference hit_reference = 6
+        [(bonanza.model.core.object_type) = FootprintHit];
+  }
+
+  // What a build needs to use the graphlet of a footprint entry.
+  message FootprintHit {
+    // The lookup result containing the graphlet.
+    bonanza.model.core.DecodableReference graphlet_lookup_result_reference = 1
+        [(bonanza.model.core.object_type) = LookupResult];
+
+    // The claims of the impure keys that are not overridden and lie
+    // below the root of the graphlet at any depth, down to the value
+    // leaves of the footprint and not below them. It has the same
+    // layout as HitGraphlet.impure_evaluations. The impure keys of the
+    // graphlet itself are listed by the lookup result containing the
+    // graphlet, which builds using it are to check as well.
+    bonanza.encoding.protorecord.list.List<ImpureEvaluations>
+        impure_evaluations = 2;
+
+    // The hoisted dependencies of the graphlet that are not overridden,
+    // and whose values the footprint determines, sorted by key
+    // reference.
+    bonanza.model.core.spill.SpillableList<
+      FootprintHit,
+      HoistedDependencies
+    > hoisted_dependencies = 3;
+
+    // The references of the overridden keys that the graphlet hoists,
+    // sorted. Builds using the entry are to use the values that these
+    // keys have in them.
+    repeated bytes overridden_key_references = 4;
+
+    // The other hoisted dependencies of the graphlet, whose values the
+    // footprint does not determine, sorted by key reference. Builds
+    // using the entry are to evaluate these, and to use the values
+    // that these keys have in them.
+    bonanza.model.core.spill.SpillableList<
+      FootprintHit,
+      bonanza.model.evaluation.Keys
+    > unpinned_hoisted_keys = 5;
+  }
+
+  // A hoisted dependency of a graphlet whose value is determined by
+  // the footprint of the graphlet.
+  message HoistedDependency {
+    bonanza.model.core.Any key = 1;
+
+    // The reference of the DependenciesHashRecord message of the key,
+    // which incorporates its value.
+    bytes value_record_reference = 2;
+
+    // The footprint hit of the key, if the build that wrote the
+    // graphlet had one. Builds can use the graphlet it names without
+    // looking up the key.
+    bonanza.model.core.DecodableReference hit_reference = 3
+        [(bonanza.model.core.object_type) = FootprintHit];
+  }
+
+  alias HoistedDependencies =
+      bonanza.model.core.btree.Node<HoistedDependency, google.protobuf.Empty>;
 
   // A claim that a graphlet was derived from.
   message ImpureEvaluation {

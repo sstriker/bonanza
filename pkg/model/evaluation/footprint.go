@@ -5,6 +5,7 @@ import (
 	"hash/maphash"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	model_core "bonanza.build/pkg/model/core"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
@@ -20,7 +21,8 @@ import (
 // a set of keys of footprints, or a key narrowed from it, refers to it.
 type footprintKey[TReference any] struct {
 	reference object.LocalReference
-	// The message of the key.
+	// The message of the key, which lists of footprints that are
+	// written to storage contain.
 	message model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]
 	isTree  bool
 	// For tree keys that are narrowed from another key: that key,
@@ -32,6 +34,12 @@ type footprintKey[TReference any] struct {
 	// and as a value leaf, once needed. Protected by the lock of
 	// footprintSets.
 	sourceKeyFootprint, valueLeafFootprint *footprint[TReference]
+
+	// The reference of the DependenciesHashRecord message of the
+	// value of the key in this evaluation, once the key has been
+	// evaluated. Footprint entries hash these, so that they can be
+	// written after the key state has been forgotten.
+	valueRecordReference atomic.Pointer[object.LocalReference]
 }
 
 // isNarrowedFrom returns whether a key is one of a set of source keys,
@@ -55,6 +63,11 @@ func compareFootprintKeys[TReference any](a, b *footprintKey[TReference]) int {
 // are usually the same pointer.
 type footprintKeySet[TReference any] struct {
 	keys []*footprintKey[TReference]
+
+	// The object holding the list of the keys, once it has been
+	// written. Lists are written when the first footprint entry
+	// referring to them is written.
+	listReference atomic.Pointer[model_core.Decodable[TReference]]
 }
 
 func (s *footprintKeySet[TReference]) contains(k *footprintKey[TReference]) bool {
@@ -118,7 +131,8 @@ func (fp *footprint[TReference]) isWithin(other *footprint[TReference]) bool {
 // keyFootprint describes the role of an evaluated key in the footprints
 // of the keys depending on it.
 type keyFootprint[TReference any] struct {
-	// The footprint of the key itself. Nil if the key has none.
+	// The footprint of the key itself, from which the footprint
+	// entry of the key is written. Nil if the key has none.
 	own *footprint[TReference]
 	// The footprint that keys depending on this key inherit from
 	// it. For value leaves, this consists of the key itself. Nil if
@@ -132,6 +146,9 @@ type keyFootprint[TReference any] struct {
 	// none of them to the keys depending on them.
 	impureKeysBelow      *impureKeySet[TReference]
 	impureKeysBelowKnown bool
+
+	// The FootprintHit object of the key, once it has been written.
+	hitReference atomic.Pointer[model_core.Decodable[TReference]]
 }
 
 // getInheritedImpureKeysBelow returns the impure keys that keys depending
@@ -209,6 +226,23 @@ func (fs *footprintSets[TReference]) getKeyLocked(reference object.LocalReferenc
 	}
 	fs.keys.store(reference, k)
 	return k
+}
+
+// lookUpKey returns the interned key of footprints for a given key, if
+// the key is part of any footprint.
+func (fs *footprintSets[TReference]) lookUpKey(reference object.LocalReference) (*footprintKey[TReference], bool) {
+	fs.lock.Lock()
+	defer fs.lock.Unlock()
+	k := fs.keys.get(reference)
+	return k, k != nil
+}
+
+// recordValue records the value that a key has in this evaluation in
+// its key of footprints, if footprints refer to it.
+func (fs *footprintSets[TReference]) recordValue(reference, valueRecordReference object.LocalReference) {
+	if k, ok := fs.lookUpKey(reference); ok {
+		k.valueRecordReference.Store(&valueRecordReference)
+	}
 }
 
 // internSet returns the set containing the provided keys, which must be
