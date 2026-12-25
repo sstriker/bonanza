@@ -211,6 +211,7 @@ go_test(
         "change_tracking_directory_internal_test.go",
         "compatible_toolchains_for_type_test.go",
         "configured_label_attr_internal_test.go",
+        "configured_rule_internal_test.go",
         "configured_rule_target_aspects_internal_test.go",
         "configured_rule_target_internal_test.go",
         "configured_rule_usage_internal_test.go",
