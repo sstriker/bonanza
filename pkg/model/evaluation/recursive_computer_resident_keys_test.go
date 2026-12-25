@@ -2,6 +2,7 @@ package evaluation_test
 
 import (
 	"context"
+	"runtime"
 	"testing"
 
 	model_core "bonanza.build/pkg/model/core"
@@ -96,5 +97,31 @@ func TestRecursiveComputerResidentKeysBound(t *testing.T) {
 		value, _ := h.build(ctx, t, functions, map[uint32]uint32{keyI: 10}, keyK)
 		require.Equal(t, uint32(10), value)
 		require.Equal(t, 2, attempts)
+	})
+
+	t.Run("NoKeyStatesReachableAfterBuild", func(t *testing.T) {
+		// Once a build is done and its RecursiveComputer is no
+		// longer referenced, none of its key states should be
+		// reachable.
+		const keyI, keyX, keyD = 1, 1000, 1001
+		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
+			keyX: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				return get(keyI)
+			},
+			keyD: func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				return get(keyX)
+			},
+		}
+		h := newCacheTestHarness(t)
+		h.maximumResidentKeys = 1 << 32
+		value, _ := h.build(ctx, t, functions, map[uint32]uint32{keyI: 10}, keyD)
+		require.Equal(t, uint32(10), value)
+		keyStates := h.recursiveComputer.GetWeakKeyStatesForTesting()
+		require.Len(t, keyStates, 4)
+		h.recursiveComputer = nil
+		runtime.GC()
+		for _, ks := range keyStates {
+			require.Nil(t, ks.Value())
+		}
 	})
 }

@@ -2,6 +2,7 @@ package evaluation
 
 import (
 	"context"
+	"weak"
 
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/storage/object"
@@ -93,4 +94,49 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetDependenciesOfComputingKe
 	rc.lock.RLock()
 	defer rc.lock.RUnlock()
 	return ks.valueState.(*computingValueState[TReference, TMetadata]).dependencies
+}
+
+// GetWeakKeyStatesForTesting returns weak pointers to all key states
+// that are indexed, in a build with a bound on resident keys.
+func (rc *RecursiveComputer[TReference, TMetadata]) GetWeakKeyStatesForTesting() []weak.Pointer[KeyState[TReference, TMetadata]] {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	rk := rc.residentKeys.(*boundedResidentKeys[TReference, TMetadata])
+	keyStates := make([]weak.Pointer[KeyState[TReference, TMetadata]], 0, len(rk.keys.entries))
+	for _, ks := range rk.keys.entries {
+		keyStates = append(keyStates, ks)
+	}
+	return keyStates
+}
+
+// getResidentKeyStatesLocked returns the key states that are held in
+// memory. In builds with a bound on resident keys, key states that are
+// no longer referenced are returned until they are garbage collected.
+func (rc *RecursiveComputer[TReference, TMetadata]) getResidentKeyStatesLocked() []*KeyState[TReference, TMetadata] {
+	var keyStates []*KeyState[TReference, TMetadata]
+	switch rk := rc.residentKeys.(type) {
+	case *unboundedResidentKeys[TReference, TMetadata]:
+		for _, ks := range rk.keys {
+			keyStates = append(keyStates, ks)
+		}
+	case *boundedResidentKeys[TReference, TMetadata]:
+		for _, ks := range rk.keys.entries {
+			if ks := ks.Value(); ks != nil {
+				keyStates = append(keyStates, ks)
+			}
+		}
+	default:
+		panic("unknown type of resident keys")
+	}
+	return keyStates
+}
+
+// GetResidentKeyStatesCountForTesting returns the number of key states
+// that are held in memory. In builds with a bound on resident keys, key
+// states that are no longer referenced are counted until they are
+// garbage collected.
+func (rc *RecursiveComputer[TReference, TMetadata]) GetResidentKeyStatesCountForTesting() int {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	return len(rc.getResidentKeyStatesLocked())
 }
