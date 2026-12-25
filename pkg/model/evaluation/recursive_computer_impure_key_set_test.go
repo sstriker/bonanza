@@ -21,7 +21,7 @@ func TestUnionImpureKeySets(t *testing.T) {
 	}
 	rc := &RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]{
 		impureKeySetsSeed: maphash.MakeSeed(),
-		impureKeySets:     map[uint64][]*impureKeySet[object.LocalReference]{},
+		impureKeySets:     newWeakMap[uint64, impureKeySet[object.LocalReference]](),
 	}
 	set := func(indices ...int) *impureKeySet[object.LocalReference] {
 		s := &impureKeySet[object.LocalReference]{}

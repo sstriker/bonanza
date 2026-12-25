@@ -192,13 +192,21 @@ message ApplicationConfiguration {
   // otherwise wait forever.
   uint64 maximum_awaiting_upload_keys = 27;
 
-  // The maximum number of keys whose state is to be kept in memory
-  // during a build. Builders don't forget the states of keys yet, so
-  // the states of all keys are kept until the build completes.
+  // The maximum number of keys whose state is kept in memory during a
+  // build. When set to zero, the states of all keys are kept until the
+  // build completes.
   //
-  // If set, the graphlet of a key is built as soon as the key is
-  // evaluated, instead of when it is uploaded. Keys then no longer
-  // refer to their direct dependencies once their results have been
-  // uploaded.
+  // If set, keys whose results have been uploaded, or don't need to
+  // be, are forgotten once more keys than this are unevaluated,
+  // awaiting upload or kept, the least recently used ones first. A key
+  // that is forgotten and requested once more is looked up again, and
+  // obtains the results that were uploaded. Keys that are referenced
+  // by other keys in memory, such as the hoisted dependencies of their
+  // graphlets, remain in memory, meaning that this limit may be
+  // exceeded.
+  //
+  // To prevent keys from referring to their direct dependencies once
+  // their results have been uploaded, the graphlet of a key is built
+  // as soon as the key is evaluated, instead of when it is uploaded.
   uint64 maximum_resident_keys = 28;
 }
