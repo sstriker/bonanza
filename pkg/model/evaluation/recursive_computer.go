@@ -724,15 +724,34 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextUploadableKey(ctx
 	if ks.mustUploadGraphlet != mustUploadGraphlet {
 		// While uploading, it was discovered that the graphlet
 		// of the key needs to be uploaded as well. Process it
-		// once more.
-		rc.evaluatedKeys.pushLast(ks)
-		rc.evaluatedKeysWait.Broadcast()
+		// once more if that writes anything.
+		rc.enqueueForUploadLocked(ks)
 	} else {
-		rc.completedKeys.pushLast(ks)
-		ks.isCompleted = true
+		rc.completeKeyStateLocked(ks)
 	}
 	rc.lock.Unlock()
 	return true, nil
+}
+
+// enqueueForUploadLocked queues a key that has been evaluated for
+// uploading if its upload writes anything into the cache. Otherwise the
+// key is completed right away. This function must be called with the
+// RecursiveComputer's lock held.
+func (rc *RecursiveComputer[TReference, TMetadata]) enqueueForUploadLocked(ks *KeyState[TReference, TMetadata]) {
+	if !ks.valueState.writesOnUpload(rc, ks, ks.mustUploadGraphlet) {
+		rc.completeKeyStateLocked(ks)
+		return
+	}
+	rc.evaluatedKeys.pushLast(ks)
+	rc.evaluatedKeysWait.Broadcast()
+}
+
+// completeKeyStateLocked adds a key whose upload is done, or that does
+// not need to be uploaded, to the list of completed keys. This function
+// must be called with the RecursiveComputer's lock held.
+func (rc *RecursiveComputer[TReference, TMetadata]) completeKeyStateLocked(ks *KeyState[TReference, TMetadata]) {
+	rc.completedKeys.pushLast(ks)
+	ks.isCompleted = true
 }
 
 // GracefullyStopUploading can be used to ensure that calls to
@@ -771,7 +790,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) requireGraphletUpload(ks *Ke
 		return
 	}
 	ks.mustUploadGraphlet = true
-	if ks.isCompleted {
+	if ks.isCompleted && ks.valueState.writesOnUpload(rc, ks, true) {
 		rc.completedKeys.remove(ks)
 		ks.isCompleted = false
 		rc.evaluatedKeys.pushLast(ks)
@@ -815,8 +834,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) evaluatedKeyState(ks *KeySta
 		}
 	}
 
-	rc.evaluatedKeys.pushLast(ks)
-	rc.evaluatedKeysWait.Broadcast()
+	rc.enqueueForUploadLocked(ks)
 }
 
 func (rc *RecursiveComputer[TReference, TMetadata]) forceUnblockKeyState(ks *KeyState[TReference, TMetadata], blockedOn []*KeyState[TReference, TMetadata]) {
@@ -3853,11 +3871,11 @@ func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) writesO
 }
 
 func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) (valueState[TReference, TMetadata], error) {
+	if !vs.writesOnUpload(rc, ks, mustUploadGraphlet) {
+		return vs, nil
+	}
 	if ks.isImpure {
 		// See variableDependenciesWritesValueOnUpload().
-		if !vs.writesOnUpload(rc, ks, mustUploadGraphlet) {
-			return vs, nil
-		}
 		if err := rc.uploadClaimLookupResults(ctx, ks, vs.directVariableDependencies); err != nil {
 			return vs, err
 		}

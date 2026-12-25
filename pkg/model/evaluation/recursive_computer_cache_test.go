@@ -1546,7 +1546,6 @@ func TestRecursiveComputerCacheEntries(t *testing.T) {
 		isLookup      func(key uint32) bool
 		tagsPerKey    int
 		evaluatedKeys []uint32
-		uploadedEarly bool
 	}{
 		"FeedbackLookups": {
 			isLookup:      allLookups,
@@ -1556,33 +1555,31 @@ func TestRecursiveComputerCacheEntries(t *testing.T) {
 			tagsPerKey:    tagsPerEntry,
 			evaluatedKeys: []uint32{keyD},
 		},
-		// The dependencies of D may already have been uploaded by
-		// the time it is discovered that their graphlets are
-		// needed. They should be processed once more.
-		"FeedbackLookupsUploadedEarly": {
-			isLookup:      allLookups,
-			evaluatedKeys: []uint32{keyX, keyY, keyZ, keyD},
-			uploadedEarly: true,
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newCacheTestHarness(t)
 			h.isLookup = testCase.isLookup
 			functions := maps.Clone(functions)
 			getD := functions[keyD]
-			uploadEarly := false
+			isAwaitingUpload := func(key uint32) bool {
+				ks, err := h.recursiveComputer.GetOrCreateKeyState(cacheTestKey(key))
+				require.NoError(t, err)
+				return h.recursiveComputer.IsAwaitingUploadForTesting(ks)
+			}
+			checkUploads := false
 			functions[keyD] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
 				value, ok := getD(get)
-				if ok && uploadEarly {
-					// X, Y and Z have been evaluated,
-					// but have not been uploaded.
-					tagsCount := len(h.storage.tags)
-					for range 3 {
-						shouldContinue, err := h.recursiveComputer.ProcessNextUploadableKey(ctx)
-						require.NoError(t, err)
-						require.True(t, shouldContinue)
+				if ok && checkUploads {
+					// X, Y and Z have been evaluated.
+					// As they are lookups or their
+					// values were obtained from the
+					// cache, and their graphlets are
+					// not tall enough, their uploads
+					// write nothing. They are not
+					// awaiting upload.
+					for _, key := range []uint32{keyX, keyY, keyZ} {
+						require.False(t, isAwaitingUpload(key))
 					}
-					require.Len(t, h.storage.tags, tagsCount)
 				}
 				return value, ok
 			}
@@ -1595,12 +1592,19 @@ func TestRecursiveComputerCacheEntries(t *testing.T) {
 			require.Len(t, h.storage.tags, tagsCount)
 
 			// The graphlet of D can't be reused. Graphlets of
-			// X, Y and Z should be written. The initial lookup
-			// results of D remain the same, meaning that only
-			// tags for hits are added.
-			uploadEarly = testCase.uploadedEarly
+			// X, Y and Z should be written, which causes them
+			// to await upload once D is evaluated. The initial
+			// lookup results of D remain the same, meaning that
+			// only tags for hits are added.
+			checkUploads = true
+			h.inspect = func(*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+				for _, key := range []uint32{keyX, keyY, keyZ} {
+					require.True(t, isAwaitingUpload(key))
+				}
+			}
 			value, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyI: 10, keyJ: 2}, keyD)
-			uploadEarly = false
+			checkUploads = false
+			h.inspect = nil
 			require.Equal(t, uint32(32), value)
 			require.ElementsMatch(t, testCase.evaluatedKeys, slices.Collect(maps.Keys(evaluations)))
 			hitTagsOfD := 1 + testCase.tagsPerKey/tagsPerEntry
