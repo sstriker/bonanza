@@ -1240,10 +1240,11 @@ message IndexedConfiguredLabelAttr {
 }
 
 // ConfiguredRule contains properties of a rule that only depend on the
-// rule definition and the configuration in which it is evaluated, but
-// not on the values of any of its public attrs. These properties are
-// shared by all targets of the same rule that are configured in the
-// same configuration.
+// rule definition, the configuration in which it is evaluated, and any
+// constraints that targets place on the execution platform, but not on
+// the values of any of its public attrs. These properties are shared by
+// all targets of the same rule that are configured in the same
+// configuration, and have the same constraints.
 message ConfiguredRule {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
@@ -1256,6 +1257,13 @@ message ConfiguredRule {
     // incoming edge transition has been applied.
     bonanza.model.core.DecodableReference configuration_reference = 2
         [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.starlark.BuildSettingOverrideList>];
+
+    // Constraints that the target places on the execution platform of
+    // the default exec group using exec_compatible_with, in addition to
+    // the ones in the rule definition. Sorted by setting.
+    //
+    // This list MUST be empty if the rule has no default exec group.
+    repeated Constraint exec_compatible_with = 3;
   }
 
   message Value {
@@ -1321,6 +1329,11 @@ message ConfiguredRuleUsage {
     // other attrs does not affect the value. This permits more targets
     // to share the same value.
     repeated uint32 explicit_public_attr_indices = 3;
+
+    // Constraints that the target places on the execution platform of
+    // the default exec group. These need to be passed on to
+    // ConfiguredRule.
+    repeated Constraint exec_compatible_with = 4;
   }
 
   message Value {

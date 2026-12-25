@@ -884,6 +884,26 @@ func (c *baseComputer[TReference, TMetadata]) configureRuleTargetAttrs(
 		propagatedAspects:        propagatedAspects,
 	}
 
+	// Targets may place additional constraints on the execution
+	// platform. Most don't, meaning that they can share the
+	// properties of the rule obtained below.
+	var execCompatibleWith []*model_analysis_pb.ConstraintBuilder
+	if constraintValues := ruleTarget.Message.GetExecCompatibleWith(); constraintValues.Len() > 0 && hasDefaultExecGroup(ruleDefinition.Message) {
+		execCompatibleWith, err = constraintValuesToConstraints(
+			ctx,
+			e,
+			&starlarkValueEncoders.Readers,
+			targetLabel.GetCanonicalPackage(),
+			constraintValues.ToSlice(),
+		)
+		if err != nil {
+			if !errors.Is(err, evaluation.ErrMissingDependency) {
+				err = fmt.Errorf("exec_compatible_with: %w", err)
+			}
+			return nil, model_core.Message[model_analysis_pb.ConfiguredRule_ValueView, TReference]{}, nil, err
+		}
+	}
+
 	// Obtain properties of the rule that are shared with other
 	// targets, and the values of non-label attrs that use
 	// select(). These are all independent of each other, so
@@ -897,7 +917,8 @@ func (c *baseComputer[TReference, TMetadata]) configureRuleTargetAttrs(
 				(&model_analysis_pb.ConfiguredRuleUsage_KeyBuilder{}).
 					SetIdentifier(ruleIdentifier.String()).
 					SetConfigurationReference(patchedConfigurationReference.Message).
-					SetExplicitPublicAttrIndices(protorecord.BuildRepeatedInt[uint32](explicitPublicAttrIndices...)),
+					SetExplicitPublicAttrIndices(protorecord.BuildRepeatedInt[uint32](explicitPublicAttrIndices...)).
+					SetExecCompatibleWith(protorecord.BuildAll(execCompatibleWith)),
 				patchedConfigurationReference.Patcher,
 			),
 		)
@@ -912,7 +933,8 @@ func (c *baseComputer[TReference, TMetadata]) configureRuleTargetAttrs(
 		model_core.NewPatchedMessage(
 			(&model_analysis_pb.ConfiguredRule_KeyBuilder{}).
 				SetIdentifier(ruleIdentifier.String()).
-				SetConfigurationReference(patchedConfigurationReference.Message),
+				SetConfigurationReference(patchedConfigurationReference.Message).
+				SetExecCompatibleWith(protorecord.BuildAll(execCompatibleWith)),
 			patchedConfigurationReference.Patcher,
 		),
 	)

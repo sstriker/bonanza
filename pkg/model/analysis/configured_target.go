@@ -118,6 +118,13 @@ func constraintValuesToConstraints[TReference object.BasicReference, TMetadata m
 		return nil, evaluation.ErrMissingDependency
 	}
 
+	return newSortedConstraints(constraints), nil
+}
+
+// newSortedConstraints converts a map of constraint setting labels to
+// constraint value labels to a list of Constraint messages, sorted by
+// setting.
+func newSortedConstraints(constraints map[string]string) []*model_analysis_pb.ConstraintBuilder {
 	sortedConstraints := make([]*model_analysis_pb.ConstraintBuilder, 0, len(constraints))
 	for _, constraintSetting := range slices.Sorted(maps.Keys(constraints)) {
 		sortedConstraints = append(
@@ -125,7 +132,7 @@ func constraintValuesToConstraints[TReference object.BasicReference, TMetadata m
 			(&model_analysis_pb.ConstraintBuilder{}).SetSetting(constraintSetting).SetValue(constraints[constraintSetting]),
 		)
 	}
-	return sortedConstraints, nil
+	return sortedConstraints
 }
 
 type getTargetCompatibleWithConstraintsEnvironment[TReference any, TMetadata model_core.ReferenceMetadata] interface {
