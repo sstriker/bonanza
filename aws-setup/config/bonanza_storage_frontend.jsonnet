@@ -29,9 +29,8 @@ local replica(name) = {
   },
   watermarkPollInterval: '10s',
 
-  // Both replicas are required by the frontend today. On one host they
-  // share a failure domain (plan §4.7); a single-replica mode is an open
-  // question upstream.
+  // No replica B: on one host and one volume it would only halve the
+  // space. Leaving it out needs "Allow running the storage frontend with
+  // a single replica" (3675d13c); older frontends refuse to start.
   shardsReplicaA: replica('a'),
-  shardsReplicaB: replica('b'),
 }

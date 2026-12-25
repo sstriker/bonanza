@@ -72,18 +72,19 @@ resize2fs "$dev" >/dev/null 2>&1 || true
 
 # The shard layout (blob size per shard) is fixed when first computed,
 # so that block device files never change size under a shard. A new
-# layout (no layout.env: first boot, or ops.sh resize-data --relayout;
+# layout (no layout.env: first boot, or ops.sh relayout;
 # or a different ShardsPerReplica) wipes the old shard files first.
 stop_shards() { systemctl stop bonanza.target 'bonanza-shard@*.service' || true; }
 ensure_layout /srv/bonanza "$shards_per_replica" "$(fs_bytes /srv/bonanza)"
 # shellcheck source=/dev/null
 . /srv/bonanza/layout.env
 shards=()
-for r in a b; do
-  for i in $(seq 0 $((shards_per_replica - 1))); do
-    shards+=("$r$i")
-    install -d -o bonanza -g bonanza -m 0750 "/srv/bonanza/shard_$r$i" "/srv/bonanza/shard_$r$i/persistent_state"
-  done
+# Replica A only. Files of a replica B from releases before the single
+# replica stay on the volume until the next relayout, so that rolling
+# back is possible.
+for i in $(seq 0 $((shards_per_replica - 1))); do
+  shards+=("a$i")
+  install -d -o bonanza -g bonanza -m 0750 "/srv/bonanza/shard_a$i" "/srv/bonanza/shard_a$i/persistent_state"
 done
 install -d -o bonanza -g bonanza -m 0750 /srv/bonanza/prometheus
 
@@ -133,10 +134,7 @@ EOF
   echo "      - targets: ['127.0.0.1:9986']"
   echo "        labels: { service: browser }"
   for s in "${shards[@]}"; do
-    r=${s:0:1}
-    i=${s:1}
-    [ "$r" = a ] && base=9990 || base=9995
-    echo "      - targets: ['127.0.0.1:$((base + i))']"
+    echo "      - targets: ['127.0.0.1:$((9990 + ${s:1}))']"
     echo "        labels: { service: shard, shard: $s }"
   done
   echo "  - job_name: prometheus"

@@ -89,7 +89,7 @@ Parameters:
     Type: Number
     Default: 1
     AllowedValues: [1, 2, 3, 4]
-    Description: Storage shards per replica (a, b). Changing it empties the cache.
+    Description: Storage shards. Changing it empties the cache.
   CorePrivateIp:
     Type: String
     Default: 10.42.1.10

@@ -4,11 +4,10 @@
 // the cache survives an idle stop.
 //
 // One systemd unit per shard (bonanza-shard@<name>.service) sets
-// SHARD_NAME, e.g. "a0" or "b0".
+// SHARD_NAME, e.g. "a0" (replica A, shard 0).
 local common = import 'common.libsonnet';
 
 local shardName = std.extVar('SHARD_NAME');
-local replica = std.substr(shardName, 0, 1);
 local index = std.parseInt(std.substr(shardName, 1, std.length(shardName) - 1));
 local dataPath = '/srv/bonanza/shard_' + shardName;
 
@@ -20,7 +19,7 @@ local blobBytes = common.int('SHARD_BLOB_BYTES');
 local mapBytes = std.max(1e8, std.floor(blobBytes / 100));
 
 {
-  global: common.diagnostics(9990 + { a: 0, b: 5 }[replica] + index),
+  global: common.diagnostics(9990 + index),
 
   grpcServers: [{
     listenPaths: ['/run/bonanza/shard_%s.sock' % shardName],

@@ -91,7 +91,7 @@ setup_scratch() {
 }
 
 # ensure_layout DIR SHARDS_PER_REPLICA VOLUME_BYTES: make DIR/layout.env
-# describe the shard layout for SHARDS_PER_REPLICA shards per replica.
+# describe the shard layout for SHARDS_PER_REPLICA shards (one replica).
 # Keeps an existing layout with the same shard count. Otherwise calls
 # stop_shards (defined by the caller) and removes DIR/shard_* before
 # writing the new layout, because shards must never reopen block files
@@ -110,7 +110,7 @@ ensure_layout() {
     stop_shards
     rm -rf "$dir"/shard_*
   fi
-  blob=$(( (volume * 85 / 100 - 5 * 1024 * 1024 * 1024) * 100 / (2 * spr * 103) ))
+  blob=$(( (volume * 85 / 100 - 5 * 1024 * 1024 * 1024) * 100 / (spr * 103) ))
   [ "$blob" -gt 1000000000 ] || die "data volume too small for $spr shard(s) per replica"
   printf 'LAYOUT_SHARDS_PER_REPLICA=%s\nSHARD_BLOB_BYTES=%s\n' "$spr" "$blob" >"$layout.new"
   mv "$layout.new" "$layout"

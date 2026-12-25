@@ -3,9 +3,9 @@
 This directory sets up the Phase 0 cluster from `bonanza-hosting-plan.md`
 on AWS. Phase 0 works with today's Bonanza code:
 
-- One **core host** runs the storage frontend, two storage shards (`a0`,
-  `b0`), the scheduler, three builders, the fetcher, the browser, Prometheus
-  and bb_autoscaler. The shards keep their data on an **EBS data volume**,
+- One **core host** runs the storage frontend, one storage shard (`a0`,
+  without a second copy), the scheduler, three builders, the fetcher, the
+  browser, Prometheus and bb_autoscaler. The shard keeps its data on an **EBS data volume**,
   so the cache survives when the host stops. The host **stops itself when
   idle** and starts again when CI or a developer runs `bonanza-up`.
 - **Workers** are Spot instances in an Auto Scaling group that scales
@@ -462,6 +462,14 @@ All from `deployments/aws/` on the admin workstation. `--stack` and
   pass `--relayout`: the core host then stops the shards, deletes their
   files (the cache) and starts them with the new size. EBS volumes can't
   shrink.
+- **One copy of the data.** Releases before the single replica kept two
+  copies (`a0`, `b0`) on the same volume. The first release without `b0`
+  keeps `a0` and its data at the old size, and leaves the files of `b0`
+  in place so that rolling back works. `./ops.sh relayout` then gives all
+  of the space to `a0`: about 124 GB instead of 62 GB on the default
+  volume. That empties the cache and interrupts running builds. This
+  needs a Bonanza version whose storage frontend accepts an empty
+  `shardsReplicaB`; others refuse to start.
 - **More shards** (if one shard process is CPU-bound, plan §4.7):
   `./deploy.sh --param ShardsPerReplica=2`, then `./ops.sh roll-core`. This
   empties the cache.

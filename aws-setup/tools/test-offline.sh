@@ -152,10 +152,17 @@ if (
   stopped=0
   stop_shards() { stopped=$((stopped + 1)); }
   ensure_layout "$d" 1 150000000000 2>/dev/null
-  [ "$stopped" = 1 ] && [ ! -e "$d/shard_a0" ] && grep -q '^LAYOUT_SHARDS_PER_REPLICA=1$' "$d/layout.env" || exit 1
+  [ "$stopped" = 1 ] && [ ! -e "$d/shard_a0" ] && [ ! -e "$d/shard_b0" ] || exit 1
+  # One replica gets all of the shards' space: (127.5 GB - 5 GiB) / 1.03.
+  grep -q '^SHARD_BLOB_BYTES=118574' "$d/layout.env" || exit 4
+  grep -q '^LAYOUT_SHARDS_PER_REPLICA=1$' "$d/layout.env" || exit 1
   mkdir -p "$d/shard_a0" && echo keep >"$d/shard_a0/x"
   ensure_layout "$d" 1 150000000000 2>/dev/null
   [ "$stopped" = 1 ] && [ -e "$d/shard_a0/x" ] || exit 2
+  # The layout of a two-replica release is kept as it is.
+  printf 'LAYOUT_SHARDS_PER_REPLICA=1\nSHARD_BLOB_BYTES=62000000000\n' >"$d/layout.env"
+  ensure_layout "$d" 1 150000000000 2>/dev/null
+  [ -e "$d/shard_a0/x" ] && grep -q '^SHARD_BLOB_BYTES=62000000000$' "$d/layout.env" || exit 5
   ensure_layout "$d" 2 150000000000 2>/dev/null
   [ "$stopped" = 2 ] && [ ! -e "$d/shard_a0" ] && grep -q '^LAYOUT_SHARDS_PER_REPLICA=2$' "$d/layout.env" || exit 3
 ); then ok "layout: missing layout.env wipes old shards; same count keeps them; new count wipes (M6)"; else bad "layout (exit $?)"; fi

@@ -13,6 +13,7 @@
 #   roll-workers       Terminate running workers; new ones use releases/current.
 #   resize-data GIB    Grow the data volume (online). Add --relayout to use the
 #                      new space for the shards (empties the cache).
+#   relayout           Fit the shards to the data volume (empties the cache).
 #   rotate-keys        Generate new keys, roll the core host, replace workers.
 #   kill-test          Fire the budget kill switch for real, to test it.
 #   restore            Undo the kill switch: untag the core host, workers back to MaxSize.
@@ -180,6 +181,13 @@ EOF
     else
       log "the file system grows at the next start${2:+; then run this again with --relayout}"
     fi
+    ;;
+  relayout)
+    [ "$(core_state "$core")" = running ] || die "the core host is not running (ops.sh start)"
+    echo "This empties the cache and interrupts running builds."
+    read -r -p "Type the stack name to continue: " answer
+    [ "$answer" = "$STACK" ] || die "aborted"
+    run_on "$core" 'rm -f /srv/bonanza/layout.env && systemctl restart bonanza-bootstrap.service && sleep 60 && /opt/bonanza/current/host/health.sh && cat /srv/bonanza/layout.env'
     ;;
   rotate-keys)
     log "Generating new keys under /$STACK/. Clients must run bonanza-up again."
