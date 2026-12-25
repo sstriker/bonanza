@@ -342,8 +342,11 @@ type cacheTestHarness struct {
 	// next build before evaluation is paused.
 	maximumAwaitingUploadKeys uint64
 
-	// The bound on resident keys of the next build.
-	maximumResidentKeys uint64
+	// The maximum number of keys whose state is kept in memory
+	// during the next build, and whether that build evaluates keys
+	// newest requests first right away.
+	maximumResidentKeys         uint64
+	evaluateNewestRequestsFirst bool
 
 	// The RecursiveComputer of the current build. This allows
 	// functions to upload results while evaluation is in progress.
@@ -367,7 +370,8 @@ func newCacheTestHarness(t *testing.T) *cacheTestHarness {
 // harnesses of a suite of tests perform builds, so that suites can be
 // run with and without a bound.
 type cacheTestResidentKeys struct {
-	maximumResidentKeys uint64
+	maximumResidentKeys         uint64
+	evaluateNewestRequestsFirst bool
 }
 
 func (rk cacheTestResidentKeys) newHarness(t *testing.T) *cacheTestHarness {
@@ -377,6 +381,7 @@ func (rk cacheTestResidentKeys) newHarness(t *testing.T) *cacheTestHarness {
 func (rk cacheTestResidentKeys) newHarnessWithStorage(storage *cacheTestStorage) *cacheTestHarness {
 	h := newCacheTestHarnessWithStorage(storage)
 	h.maximumResidentKeys = rk.maximumResidentKeys
+	h.evaluateNewestRequestsFirst = rk.evaluateNewestRequestsFirst
 	return h
 }
 
@@ -556,6 +561,9 @@ func (h *cacheTestHarness) newRecursiveComputer(t *testing.T, computer *cacheTes
 		hoistedKeys,
 		verifyListedClaims,
 	)
+	if h.evaluateNewestRequestsFirst {
+		recursiveComputer.EvaluateNewestRequestsFirstForTesting()
+	}
 
 	for key, value := range overrides {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))

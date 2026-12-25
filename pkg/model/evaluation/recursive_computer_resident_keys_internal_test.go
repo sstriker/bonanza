@@ -105,3 +105,71 @@ func TestResidentKeys(t *testing.T) {
 		}
 	})
 }
+
+func TestNewestFirst(t *testing.T) {
+	rc := newResidentKeysTestRecursiveComputer(10)
+	rk := rc.residentKeys.(*boundedResidentKeys[object.LocalReference, model_core.ReferenceMetadata])
+	queue := NewRecursiveComputerEvaluationQueue[object.LocalReference, model_core.ReferenceMetadata]()
+	newKey := func(i int, requester *testKeyState) *testKeyState {
+		ks := &testKeyState{
+			keyReference:     residentKeysTestKeyReference(i),
+			valueState:       initialValueState[object.LocalReference, model_core.ReferenceMetadata]{},
+			evaluationQueue:  queue,
+			cacheLookupQueue: queue,
+		}
+		rk.addUnevaluatedLocked(ks, requester)
+		return ks
+	}
+	pop := func() *testKeyState {
+		ks := rk.popQueuedLocked(queue)
+		rc.evaluatableKeysCount--
+		rc.evaluatingKeys.pushLast(ks)
+		return ks
+	}
+	block := func(ks *testKeyState, dependencies ...*testKeyState) {
+		rc.evaluatingKeys.remove(ks)
+		ks.valueState = &computingValueState[object.LocalReference, model_core.ReferenceMetadata]{
+			dependencies: dependencies,
+		}
+		rc.blockedKeys.pushLast(ks)
+		rk.blockLocked(ks, dependencies)
+	}
+
+	// Below half of the bound, keys are evaluated in the order in
+	// which they are queued, and they have no order.
+	a, b, c := newKey(1, nil), newKey(2, nil), newKey(3, nil)
+	require.False(t, rk.newestFirst)
+	require.Empty(t, rk.order)
+	require.Same(t, a, pop())
+
+	// Once half of the bound has been created, keys are evaluated
+	// newest requests first. Keys that are queued move into the
+	// heap of the queue, keeping the order in which they were
+	// queued, and the newest key comes first.
+	d := newKey(4, nil)
+	require.False(t, rk.newestFirst)
+	e := newKey(5, a)
+	require.True(t, rk.newestFirst)
+	require.Len(t, rk.order, 5)
+	require.True(t, queue.queuedKeys.empty())
+	require.Same(t, e, pop())
+
+	// A key that becomes blocked gets the highest priority, and so
+	// do its unevaluated dependencies, including keys that it
+	// created and ones that were queued earlier.
+	f := newKey(6, e)
+	block(e, f, c)
+	require.Same(t, f, pop())
+	require.Same(t, c, pop())
+
+	// A raise reaches the unevaluated dependencies of a key that is
+	// blocked, also if they were queued before it.
+	block(f, d)
+	g := newKey(7, nil)
+	rk.raiseLocked(f, rk.highestPriority+10)
+	require.Equal(t, rk.highestPriority+10, rk.order[d].priority)
+	require.Same(t, d, pop())
+	require.Same(t, g, pop())
+	require.Same(t, b, pop())
+	require.True(t, queue.empty())
+}

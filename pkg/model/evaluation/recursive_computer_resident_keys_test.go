@@ -18,20 +18,31 @@ import (
 func TestRecursiveComputerResidentKeysBound(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("CacheTests", func(t *testing.T) {
-		// Builds with a bound on resident keys build graphlets
-		// as soon as keys are evaluated. If the bound is not
-		// reached, builds should yield the same results, which
-		// the tests of the cache verify.
-		residentKeys := cacheTestResidentKeys{maximumResidentKeys: 1 << 32}
-		t.Run("Cache", func(t *testing.T) { testRecursiveComputerCache(t, residentKeys) })
-		t.Run("CacheLookupQueue", func(t *testing.T) { testRecursiveComputerCacheLookupQueue(t, residentKeys) })
-		t.Run("CacheHoistedKeys", func(t *testing.T) { testRecursiveComputerCacheHoistedKeys(t, residentKeys) })
-		t.Run("CacheEntries", func(t *testing.T) { testRecursiveComputerCacheEntries(t, residentKeys) })
-		t.Run("AwaitingUploadBound", func(t *testing.T) { testRecursiveComputerAwaitingUploadBound(t, residentKeys) })
-		t.Run("Impure", func(t *testing.T) { testRecursiveComputerImpure(t, residentKeys) })
-		t.Run("Outcomes", func(t *testing.T) { testRecursiveComputerOutcomes(t, residentKeys) })
-	})
+	for name, residentKeys := range map[string]cacheTestResidentKeys{
+		"CacheTests": {
+			maximumResidentKeys: 1 << 32,
+		},
+		"CacheTestsNewestFirst": {
+			maximumResidentKeys:         1 << 32,
+			evaluateNewestRequestsFirst: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Builds with a bound on resident keys build
+			// graphlets as soon as keys are evaluated, and
+			// evaluate keys newest requests first once half
+			// of the bound has been created. If the bound is
+			// not reached, builds should yield the same
+			// results, which the tests of the cache verify.
+			t.Run("Cache", func(t *testing.T) { testRecursiveComputerCache(t, residentKeys) })
+			t.Run("CacheLookupQueue", func(t *testing.T) { testRecursiveComputerCacheLookupQueue(t, residentKeys) })
+			t.Run("CacheHoistedKeys", func(t *testing.T) { testRecursiveComputerCacheHoistedKeys(t, residentKeys) })
+			t.Run("CacheEntries", func(t *testing.T) { testRecursiveComputerCacheEntries(t, residentKeys) })
+			t.Run("AwaitingUploadBound", func(t *testing.T) { testRecursiveComputerAwaitingUploadBound(t, residentKeys) })
+			t.Run("Impure", func(t *testing.T) { testRecursiveComputerImpure(t, residentKeys) })
+			t.Run("Outcomes", func(t *testing.T) { testRecursiveComputerOutcomes(t, residentKeys) })
+		})
+	}
 
 	t.Run("DirectDependencies", func(t *testing.T) {
 		// Key D depends on X and Y, which depend on I. The value

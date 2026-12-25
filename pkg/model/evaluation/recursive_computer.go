@@ -74,7 +74,11 @@ var (
 // that perform long-running network requests can use a higher amount of
 // concurrency.
 type RecursiveComputerEvaluationQueue[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	// The keys that are queued, in the order in which they were
+	// queued, or by priority once keys are evaluated newest
+	// requests first (see boundedResidentKeys).
 	queuedKeys     keyStateList[TReference, TMetadata]
+	queuedKeysHeap keyOrderHeap[TReference, TMetadata]
 	queuedKeysWait bonanza_sync.ConditionVariable
 }
 
@@ -84,6 +88,10 @@ func NewRecursiveComputerEvaluationQueue[TReference object.BasicReference, TMeta
 	var rceq RecursiveComputerEvaluationQueue[TReference, TMetadata]
 	rceq.queuedKeys.init(keyListQueued)
 	return &rceq
+}
+
+func (rceq *RecursiveComputerEvaluationQueue[TReference, TMetadata]) empty() bool {
+	return rceq.queuedKeys.empty() && len(rceq.queuedKeysHeap) == 0
 }
 
 // RecursiveComputerEvaluationQueuePicker is used by RecursiveComputer to pick a
@@ -506,7 +514,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 			rc.lock.Unlock()
 			return false
 		}
-		if !rceq.queuedKeys.empty() {
+		if !rceq.empty() {
 			// One or more keys are available for evaluation.
 			// If too many keys await upload, wait for
 			// uploads to complete first. Uploads never wait
@@ -648,8 +656,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 		}
 	}
 
-	// Extract the first queued key.
-	ks := rceq.queuedKeys.popFirst()
+	// Extract the key that should be evaluated next.
+	ks := rc.residentKeys.popQueuedLocked(rceq)
 	rc.evaluatableKeysCount--
 	rc.evaluatingKeys.pushLast(ks)
 	ks.currentEvaluationStart = rc.clock.Now()
@@ -708,6 +716,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 			}
 			if restartImmediately {
 				rc.enqueueForEvaluation(ks)
+			} else {
+				rc.residentKeys.blockLocked(ks, missingDependencies)
 			}
 		}
 	}
@@ -845,6 +855,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) evaluatedKeyState(ks *KeySta
 	if !ks.valueState.isEvaluated() {
 		panic("value state does not indicate the current key is evaluated")
 	}
+	rc.residentKeys.evaluatedLocked(ks)
 
 	// TODO: If ks.valueState.getError() returns a non-nil value,
 	// we should recursively ksBlocked.gotFailedDependency(). That
@@ -896,7 +907,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) isHoistedKey(keyReference ob
 	return util.Must(HoistedKeysContainsKey(rc.hoistedKeys, keyReference, key, rc.referenceFormat))
 }
 
-func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(keyReference object.LocalReference, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], keyMessageFetcher messageFetcher[TReference, TMetadata]) *KeyState[TReference, TMetadata] {
+// getOrCreateKeyStateLocked returns the key state of a key, creating it
+// if it does not exist. If the key is requested by another key, that
+// key is provided, so that keys that are created are evaluated in the
+// order of the keys requesting them. This function must be called with
+// the RecursiveComputer's lock held.
+func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(keyReference object.LocalReference, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], keyMessageFetcher messageFetcher[TReference, TMetadata], requester *KeyState[TReference, TMetadata]) *KeyState[TReference, TMetadata] {
 	ks, ok := rc.residentKeys.lookupLocked(keyReference)
 	if ok && ks.valueState.isEvaluated() {
 		rc.residentKeys.reuseLocked(ks)
@@ -917,7 +933,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 			evaluationQueue:    rc.evaluationQueuePicker.PickQueue(keyTypeName, false),
 			cacheLookupQueue:   rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
 		}
-		rc.residentKeys.addUnevaluatedLocked(ks)
+		rc.residentKeys.addUnevaluatedLocked(ks, requester)
 	} else if ks.keyMessageFetcher == nil {
 		// Key for which an override was created, but the key
 		// message itself was up to this point still unknown.
@@ -958,7 +974,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetOrCreateKeyState(key mode
 		message: key,
 	}
 	rc.lock.Lock()
-	ks := rc.getOrCreateKeyStateLocked(keyReference, key, keyMessageFetcher)
+	ks := rc.getOrCreateKeyStateLocked(keyReference, key, keyMessageFetcher, nil)
 	rc.lock.Unlock()
 	return ks, nil
 }
@@ -1113,7 +1129,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) enqueueForEvaluation(ks *Key
 	if ks.valueState.isCacheLookup() {
 		rceq = ks.cacheLookupQueue
 	}
-	rceq.queuedKeys.pushLast(ks)
+	rc.residentKeys.pushQueuedLocked(rceq, ks)
 	rc.evaluatableKeysCount++
 	rceq.queuedKeysWait.Broadcast()
 }
@@ -1393,7 +1409,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) forEachCachedKey(
 // entry to a list of KeyStates, sorted by key reference. KeyStates are
 // created for keys that have not been requested before, causing them
 // to be evaluated.
-func (rc *RecursiveComputer[TReference, TMetadata]) resolveCachedKeys(ctx context.Context, keys model_core.Message[protorecord.RepeatedMessage[model_evaluation_pb.KeysView], TReference]) ([]*KeyState[TReference, TMetadata], bool, error) {
+func (rc *RecursiveComputer[TReference, TMetadata]) resolveCachedKeys(ctx context.Context, keys model_core.Message[protorecord.RepeatedMessage[model_evaluation_pb.KeysView], TReference], requester *KeyState[TReference, TMetadata]) ([]*KeyState[TReference, TMetadata], bool, error) {
 	// Validate the full list before creating any KeyStates, so
 	// that malformed lists don't cause keys to be evaluated.
 	type cachedKey struct {
@@ -1428,7 +1444,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) resolveCachedKeys(ctx contex
 			// Key has not been requested before. Only
 			// consult the base computer in this case.
 			rc.lock.Lock()
-			ks = rc.getOrCreateKeyStateLocked(keyReference, key, keyMessageFetcher)
+			ks = rc.getOrCreateKeyStateLocked(keyReference, key, keyMessageFetcher, requester)
 			rc.lock.Unlock()
 		}
 		keyStates = append(keyStates, ks)
@@ -1571,7 +1587,7 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getValueState(p
 	rc.lock.Lock()
 	defer rc.lock.Unlock()
 
-	ks := rc.getOrCreateKeyStateLocked(keyReference, key, keyMessageFetcher)
+	ks := rc.getOrCreateKeyStateLocked(keyReference, key, keyMessageFetcher, e.keyState)
 	if !ks.valueState.isEvaluated() {
 		e.missingDependencies[ks] = struct{}{}
 		return nil, nil, ""
@@ -2064,6 +2080,11 @@ type valueState[TReference object.BasicReference, TMetadata model_core.Reference
 	// method has the same effect as disableCacheLookup().
 	gotFailedDependency(err NestedError[TReference, TMetadata]) valueState[TReference, TMetadata]
 
+	// Returns the keys that the previous attempt to evaluate the
+	// key depended on, evaluated or not, if the key has not been
+	// evaluated yet.
+	getAttemptDependencies() []*KeyState[TReference, TMetadata]
+
 	// Returns true if the key has been evaluated.
 	isEvaluated() bool
 	// Returns true if the value of the key was provided through
@@ -2137,6 +2158,10 @@ func (unevaluatedValueState[TReference, TMetadata]) isCacheLookup() bool {
 	return false
 }
 
+func (unevaluatedValueState[TReference, TMetadata]) getAttemptDependencies() []*KeyState[TReference, TMetadata] {
+	return nil
+}
+
 func (unevaluatedValueState[TReference, TMetadata]) isEvaluated() bool {
 	return false
 }
@@ -2190,6 +2215,10 @@ type computingValueState[TReference object.BasicReference, TMetadata model_core.
 	directVariableDependenciesCount int
 }
 
+func (vs *computingValueState[TReference, TMetadata]) getAttemptDependencies() []*KeyState[TReference, TMetadata] {
+	return vs.dependencies
+}
+
 func (computingValueState[TReference, TMetadata]) disableCacheLookup() valueState[TReference, TMetadata] {
 	return nil
 }
@@ -2213,6 +2242,10 @@ func (evaluatedValueState[TReference, TMetadata]) evaluate(ctx context.Context, 
 
 func (evaluatedValueState[TReference, TMetadata]) isCacheLookup() bool {
 	return false
+}
+
+func (evaluatedValueState[TReference, TMetadata]) getAttemptDependencies() []*KeyState[TReference, TMetadata] {
+	return nil
 }
 
 func (evaluatedValueState[TReference, TMetadata]) isEvaluated() bool {
@@ -2514,7 +2547,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) startCacheLookup(ctx context
 				err: err,
 			}, nil
 		}
-		dependencies, ok, err := rc.resolveCachedKeys(ctx, variableDependencyKeys)
+		dependencies, ok, err := rc.resolveCachedKeys(ctx, variableDependencyKeys, ks)
 		if err != nil {
 			return &earlyFailedValueState[TReference, TMetadata]{
 				err: err,
@@ -2596,6 +2629,10 @@ type lookingUpValueState[TReference object.BasicReference, TMetadata model_core.
 	// Dependencies gathered for the current granularity up to this
 	// point, sorted by key reference.
 	dependencies []*KeyState[TReference, TMetadata]
+}
+
+func (vs *lookingUpValueState[TReference, TMetadata]) getAttemptDependencies() []*KeyState[TReference, TMetadata] {
+	return vs.dependencies
 }
 
 func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
@@ -2783,7 +2820,7 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			// The dependencies gathered up to this point
 			// are insufficient to obtain a hit. Extend the
 			// set of dependencies and perform another lookup.
-			additionalDependencies, ok, err := rc.resolveCachedKeys(ctx, model_core.Nested(lookupResult, lookupResult.Message.GetMissingDependencies().GetElements()))
+			additionalDependencies, ok, err := rc.resolveCachedKeys(ctx, model_core.Nested(lookupResult, lookupResult.Message.GetMissingDependencies().GetElements()), ks)
 			if err != nil {
 				return &earlyFailedValueState[TReference, TMetadata]{
 					err: err,
@@ -2957,6 +2994,10 @@ type adoptingValueState[TReference object.BasicReference, TMetadata model_core.R
 	directVariableDependencies []*KeyState[TReference, TMetadata]
 }
 
+func (vs *adoptingValueState[TReference, TMetadata]) getAttemptDependencies() []*KeyState[TReference, TMetadata] {
+	return vs.directVariableDependencies
+}
+
 func (vs *adoptingValueState[TReference, TMetadata]) evaluate(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
 	fail := func(err error) (valueState[TReference, TMetadata], []*KeyState[TReference, TMetadata]) {
 		return &evaluationFailedValueState[TReference, TMetadata]{
@@ -2982,7 +3023,7 @@ func (vs *adoptingValueState[TReference, TMetadata]) evaluate(ctx context.Contex
 		if err != nil {
 			return fail(util.StatusWrap(err, "Failed to read dependencies of claim"))
 		}
-		dependencies, ok, err = rc.resolveCachedKeys(ctx, dependencyKeys)
+		dependencies, ok, err = rc.resolveCachedKeys(ctx, dependencyKeys, ks)
 		if err != nil {
 			return fail(util.StatusWrap(err, "Failed to read dependencies of claim"))
 		}

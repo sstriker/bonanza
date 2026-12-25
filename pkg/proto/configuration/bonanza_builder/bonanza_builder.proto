@@ -208,5 +208,8 @@ message ApplicationConfiguration {
   // To prevent keys from referring to their direct dependencies once
   // their results have been uploaded, the graphlet of a key is built
   // as soon as the key is evaluated, instead of when it is uploaded.
+  // Once half as many keys as this have been created, keys are
+  // evaluated newest requests first, which keeps the number of keys
+  // that are unevaluated low.
   uint64 maximum_resident_keys = 28;
 }
