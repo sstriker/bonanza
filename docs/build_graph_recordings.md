@@ -405,19 +405,19 @@ all users of a project store graphlets in the same way.
 As the set determines how graphlets are laid out, graphlets are only
 reused by builds that use the same set. This ensures that identical
 results are always stored as identical objects. Replacing the file thus
-causes the next build to look up every key individually, as if the file
-did not exist. Values are still reused, so keys are only executed if
-their dependencies changed. The file is therefore best updated
-occasionally, such as when the kinds of changes that are made to a
-project change, as opposed to after every build. The
-[expected performance](#expected-performance) reported by training does
-not include this, as replaying assumes that the cache was created using
-the same set.
+causes the next build to look up every key individually. Values are
+still reused, so keys are only executed if their dependencies changed.
+The file is therefore best updated occasionally, such as when the kinds
+of changes that are made to a project change, as opposed to after every
+build. The [expected performance](#expected-performance) reported by
+training does not include this, as replaying assumes that the cache was
+created using the same set.
 
-If the file does not exist, all keys are hoisted. As every key then needs
-to be looked up individually, builds work, but are slow. The `.bonanza`
-directory is not uploaded as part of the workspace, as changes to the set
-would otherwise be changes to the sources.
+If the file does not exist, builds use an empty set, as they do for an
+empty file. This causes only keys that are overridden to be hoisted, in
+addition to keys whose graphlets are tall. The `.bonanza` directory is
+not uploaded as part of the workspace, as changes to the set would
+otherwise be changes to the sources.
 
 ## Open questions
 

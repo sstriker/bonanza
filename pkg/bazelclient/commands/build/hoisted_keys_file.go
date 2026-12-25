@@ -69,16 +69,18 @@ func parseHoistedKeys(r io.Reader) (*model_evaluation.HoistedKeys, error) {
 }
 
 // readHoistedKeysFile reads the set of keys that should be hoisted from
-// a file. If no path is provided or the file does not exist, nil is
-// returned, meaning that builds should hoist all keys.
+// a file. If no path is provided or the file does not exist, an empty
+// set is returned, as is the case for workspaces for which no set has
+// been trained. Builders then still hoist keys that are overridden and
+// keys whose graphlets are tall.
 func readHoistedKeysFile(filePath string) (*model_evaluation.HoistedKeys, error) {
 	if filePath == "" {
-		return nil, nil
+		return model_evaluation.NewHoistedKeys(nil), nil
 	}
 	f, err := os.Open(filePath)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
+			return model_evaluation.NewHoistedKeys(nil), nil
 		}
 		return nil, err
 	}

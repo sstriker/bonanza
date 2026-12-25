@@ -283,9 +283,9 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			return result
 		}
 
-		// Load the set of keys that should be hoisted. If none
-		// is provided, all keys are hoisted.
-		var hoistedKeys *HoistedKeys
+		// Load the set of keys that should be hoisted. Actions
+		// leave the reference unset if the set is empty.
+		hoistedKeys := NewHoistedKeys(nil)
 		if hoistedKeysReference := actionMessage.Message.GetHoistedKeysReference(); hoistedKeysReference.IsSet() {
 			hoistedKeysMessage, err := model_parser.Dereference(
 				ctx,
@@ -321,10 +321,9 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 
 		// Compute the references of the GranularityTagKeyData messages
 		// from which tag key hashes of lookups of values and
-		// graphlets are derived. Graphlets are only looked up if
-		// a set of hoisted keys is provided. The set is rebuilt
-		// from its parsed form, so that different encodings of
-		// the same set yield the same tag keys.
+		// graphlets are derived. The set of hoisted keys is
+		// rebuilt from its parsed form, so that different
+		// encodings of the same set yield the same tag keys.
 		computeGranularityTagKeyReference := func(granularityTagKeyData *model_evaluation_cache_pb.GranularityTagKeyDataBuilder) (object.LocalReference, error) {
 			return object.NewLocalReferenceFromData(
 				referenceFormat,
@@ -340,16 +339,13 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			setFailure(status.Convert(err))
 			return result
 		}
-		var graphletGranularityTagKeyReference object.LocalReference
-		if hoistedKeys != nil {
-			graphletGranularityTagKeyReference, err = computeGranularityTagKeyReference(
-				(&model_evaluation_cache_pb.GranularityTagKeyDataBuilder{}).
-					SetGraphlet(hoistedKeys.ToBuilder().Build()),
-			)
-			if err != nil {
-				setFailure(status.Convert(err))
-				return result
-			}
+		graphletGranularityTagKeyReference, err := computeGranularityTagKeyReference(
+			(&model_evaluation_cache_pb.GranularityTagKeyDataBuilder{}).
+				SetGraphlet(hoistedKeys.ToBuilder().Build()),
+		)
+		if err != nil {
+			setFailure(status.Convert(err))
+			return result
 		}
 
 		keysReader := model_parser.LookupParsedObjectReader(

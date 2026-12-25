@@ -66,25 +66,26 @@ func TestParseHoistedKeys(t *testing.T) {
 }
 
 func TestReadHoistedKeysFile(t *testing.T) {
-	t.Run("Disabled", func(t *testing.T) {
+	// Builds of workspaces for which no set has been trained use an
+	// empty set, causing only keys that are overridden to be
+	// hoisted, in addition to keys whose graphlets are tall.
+	t.Run("NoPath", func(t *testing.T) {
 		hoistedKeys, err := readHoistedKeysFile("")
 		require.NoError(t, err)
-		require.Nil(t, hoistedKeys)
+		require.True(t, hoistedKeys.IsEmpty())
 	})
 
 	t.Run("Nonexistent", func(t *testing.T) {
 		hoistedKeys, err := readHoistedKeysFile(filepath.Join(t.TempDir(), "hoisted_keys"))
 		require.NoError(t, err)
-		require.Nil(t, hoistedKeys)
+		require.True(t, hoistedKeys.IsEmpty())
 	})
 
 	t.Run("EmptyFile", func(t *testing.T) {
-		// An empty file is not the same as a nonexistent one,
-		// as it causes all keys to be nested.
 		p := filepath.Join(t.TempDir(), "hoisted_keys")
 		require.NoError(t, os.WriteFile(p, nil, 0o666))
 		hoistedKeys, err := readHoistedKeysFile(p)
 		require.NoError(t, err)
-		require.NotNil(t, hoistedKeys)
+		require.True(t, hoistedKeys.IsEmpty())
 	})
 }

@@ -17,6 +17,7 @@ import (
 	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
 	model_encoding "bonanza.build/pkg/model/encoding"
+	model_evaluation "bonanza.build/pkg/model/evaluation"
 	"bonanza.build/pkg/model/evaluation/graphanalysis"
 	model_parser "bonanza.build/pkg/model/parser"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
@@ -275,6 +276,9 @@ func (l *outcomesLoader) loadFromStorage(ctx context.Context, argument string, c
 		evaluationEncoders:             l.evaluationEncoders,
 		evaluationEncoder:              l.evaluationEncoder,
 		chunkingParameters:             l.chunkingParameters,
+		// Results of the graph analyzer are not partitioned
+		// based on a trained set of hoisted keys.
+		hoistedKeys: model_evaluation.NewHoistedKeys(nil),
 		requestedKey: model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) protorecord.Built[model_core_pb.TopLevelAnyView] {
 			return model_core.NewTopLevelAny(
 				(model_graphanalysis_pb.RecordingFromEvaluations_KeyView{}).Type(),

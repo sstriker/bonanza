@@ -191,7 +191,7 @@ var commonFlags = []flag{
 	},
 	{
 		longName:    "remote_hoisted_keys_file",
-		description: "Path of a file containing the keys that should be hoisted, which controls how the results of builds are partitioned into cacheable units. Keys that are listed are cached individually, while all others are cached as part of the keys depending on them. This file can be created using the 'train-hoisted-keys' command, which writes to the same path. If the given path starts with '%workspace%', it is relative to the workspace root, and treated as empty outside of a workspace. If the file does not exist or the path is empty, the result of every key is cached individually.",
+		description: "Path of a file containing the keys that should be hoisted, which controls how the results of builds are partitioned into cacheable units. Keys that are listed are cached individually, while all others are cached as part of the keys depending on them. This file can be created using the 'train-hoisted-keys' command, which writes to the same path. If the given path starts with '%workspace%', it is relative to the workspace root, and treated as empty outside of a workspace. If the file does not exist or the path is empty, builds proceed as if the file contains no keys. If the file contains no keys, only keys whose values are provided as part of the build are cached individually, in addition to keys whose results are tall.",
 		flagType: pathFlagType{
 			stringFlagType: stringFlagType{
 				defaultValue: "%workspace%/.bonanza/hoisted_keys",
