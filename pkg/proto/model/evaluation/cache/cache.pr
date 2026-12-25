@@ -121,9 +121,9 @@ message LookupResult {
   }
 
   // The footprint of a key, and the values its keys had when the key
-  // was evaluated. A build can obtain the graphlet of the key from it
-  // if the keys of the footprint still have the same values, without
-  // looking up the hoisted dependencies of the graphlet.
+  // was evaluated. Builds that compute footprints obtain the graphlet
+  // of the key from it if the keys of the footprint still have the same
+  // values, without looking up the hoisted dependencies of the graphlet.
   //
   // The footprint is a cut through everything the key read. Every path
   // from the key to a key that is overridden passes through one of its
@@ -173,7 +173,7 @@ message LookupResult {
     // leaves of the footprint and not below them. It has the same
     // layout as HitGraphlet.impure_evaluations. The impure keys of the
     // graphlet itself are listed by the lookup result containing the
-    // graphlet, which builds using it are to check as well.
+    // graphlet, which builds check as well.
     bonanza.encoding.protorecord.list.List<ImpureEvaluations>
         impure_evaluations = 2;
 
@@ -186,14 +186,12 @@ message LookupResult {
     > hoisted_dependencies = 3;
 
     // The references of the overridden keys that the graphlet hoists,
-    // sorted. Builds using the entry are to use the values that these
-    // keys have in them.
+    // sorted. Builds use the values that these keys have in them.
     repeated bytes overridden_key_references = 4;
 
     // The other hoisted dependencies of the graphlet, whose values the
     // footprint does not determine, sorted by key reference. Builds
-    // using the entry are to evaluate these, and to use the values
-    // that these keys have in them.
+    // evaluate these, and use the values that these keys have in them.
     bonanza.model.core.spill.SpillableList<
       FootprintHit,
       bonanza.model.evaluation.Keys
@@ -210,7 +208,7 @@ message LookupResult {
     bytes value_record_reference = 2;
 
     // The footprint hit of the key, if the build that wrote the
-    // graphlet had one. Builds can use the graphlet it names without
+    // graphlet had one. Builds use the graphlet it names without
     // looking up the key.
     bonanza.model.core.DecodableReference hit_reference = 3
         [(bonanza.model.core.object_type) = FootprintHit];

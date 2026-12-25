@@ -52,7 +52,8 @@ type functionDefinition struct {
 	IsTree bool `json:"isTree"`
 	// Whether the value of a key summarizes everything it read
 	// (e.g., the contents of a directory), so that comparing the
-	// value is cheaper than comparing what it read.
+	// value is cheaper than comparing what it read. Builds that use
+	// footprints compare such keys by value.
 	IsFootprintLeaf bool `json:"isFootprintLeaf"`
 }
 

@@ -81,8 +81,8 @@ type KeyProperties struct {
 	IsTree bool
 
 	// IsFootprintLeaf indicates whether the value of the key
-	// summarizes everything it read, so that comparing its value
-	// can take the place of comparing what it read.
+	// summarizes everything it read, so that builds that use
+	// footprints compare its value instead of what it read.
 	IsFootprintLeaf bool
 }
 

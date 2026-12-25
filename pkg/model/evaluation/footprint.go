@@ -18,7 +18,8 @@ import (
 // a source key or a value leaf. Footprints refer to keys through these,
 // instead of through their key states, so that they don't keep key
 // states in memory. They are interned by key reference, for as long as
-// a set of keys of footprints, or a key narrowed from it, refers to it.
+// a set of keys of footprints, a list of keys of footprint entries that
+// has been read, or a key narrowed from it refers to it.
 type footprintKey[TReference any] struct {
 	reference object.LocalReference
 	// The message of the key, which lists of footprints that are
@@ -147,7 +148,8 @@ type keyFootprint[TReference any] struct {
 	impureKeysBelow      *impureKeySet[TReference]
 	impureKeysBelowKnown bool
 
-	// The FootprintHit object of the key, once it has been written.
+	// The FootprintHit object of the key, once it has been written
+	// or read.
 	hitReference atomic.Pointer[model_core.Decodable[TReference]]
 }
 

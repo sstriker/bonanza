@@ -27,11 +27,13 @@ func (m *weakMap[TKey, TValue]) get(key TKey) *TValue {
 	return m.entries[key].Value()
 }
 
-// store sets the value of a key.
-func (m *weakMap[TKey, TValue]) store(key TKey, value *TValue) {
+// store sets the value of a key. It returns true if it removed the
+// entries of values that have been garbage collected, so that callers
+// can remove what they keep for these entries.
+func (m *weakMap[TKey, TValue]) store(key TKey, value *TValue) bool {
 	m.entries[key] = weak.Make(value)
 	if len(m.entries) <= 2*m.liveEntriesAtSweep {
-		return
+		return false
 	}
 	for key, value := range m.entries {
 		if value.Value() == nil {
@@ -39,4 +41,5 @@ func (m *weakMap[TKey, TValue]) store(key TKey, value *TValue) {
 		}
 	}
 	m.liveEntriesAtSweep = len(m.entries)
+	return true
 }
