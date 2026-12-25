@@ -456,6 +456,11 @@
             "HTTPFileContents",
             "ModuleDotBazelContents",
             "RegisteredRepoPlatform",
+            "RepoEnvironmentVariable",
+            "RepoPlatformExecPkixPublicKey",
+            "RepoPlatformHostPath",
+            "RepoPlatformOperatingSystem",
+            "RepoStrategy",
             "RootModule",
             "SourceTree",
             "StableInputRootPath",
@@ -707,6 +712,19 @@
          ],
          "isLookup": false
       },
+      "RepoEnvironmentVariable": {
+         "dependsOn": [
+            "ActionEncoders",
+            "RegisteredRepoPlatform"
+         ],
+         "isLookup": true
+      },
+      "RepoPlatformExecPkixPublicKey": {
+         "dependsOn": [
+            "RegisteredRepoPlatform"
+         ],
+         "isLookup": true
+      },
       "RepoPlatformHostPath": {
          "dependsOn": [
             "ActionEncoders",
@@ -714,9 +732,22 @@
             "DirectoryCreationParameters",
             "FileCreationParameters",
             "RegisteredRepoPlatform",
+            "RepoPlatformExecPkixPublicKey",
             "SuccessfulActionResult"
          ],
          "isLookup": false
+      },
+      "RepoPlatformOperatingSystem": {
+         "dependsOn": [
+            "RegisteredRepoPlatform"
+         ],
+         "isLookup": true
+      },
+      "RepoStrategy": {
+         "dependsOn": [
+            "BuildSpecification"
+         ],
+         "isLookup": true
       },
       "ResolvedToolchains": {
          "dependsOn": [
@@ -824,7 +855,11 @@
             "ModuleOverrideDefinition",
             "ModuleWithLocalOverride",
             "RegisteredRepoPlatform",
+            "RepoEnvironmentVariable",
+            "RepoPlatformExecPkixPublicKey",
             "RepoPlatformHostPath",
+            "RepoPlatformOperatingSystem",
+            "RepoStrategy",
             "RootModule",
             "SourceTree",
             "StableInputRootPath",
@@ -840,6 +875,7 @@
             "FileAccessParameters",
             "FileCreationParameters",
             "RegisteredRepoPlatform",
+            "RepoPlatformExecPkixPublicKey",
             "SuccessfulActionResult"
          ],
          "isLookup": false,

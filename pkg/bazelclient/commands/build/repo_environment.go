@@ -6,7 +6,8 @@ import (
 	"unicode/utf8"
 )
 
-// getRepoEnvironment converts the values of --repo_env to a map of
+// getRepoEnvironment converts the values of --repo_env, or those of
+// --repo_platform_env for a single repo platform, to a map of
 // environment variables. Values without a "=" refer to variables in the
 // environment of the client, which are ignored if not set. If a
 // variable is provided multiple times, the last value wins.

@@ -1,9 +1,8 @@
 package filesystem
 
 import (
-	"sort"
-
 	"io"
+	"sort"
 
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"

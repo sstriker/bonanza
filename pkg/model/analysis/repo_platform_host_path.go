@@ -28,14 +28,19 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoPlatformHostPathValue(c
 	directoryCreationParametersMessage := e.GetDirectoryCreationParametersValue(&model_analysis_pb.DirectoryCreationParameters_KeyBuilder{})
 	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
 	fileCreationParametersMessage := e.GetFileCreationParametersValue(&model_analysis_pb.FileCreationParameters_KeyBuilder{})
-	repoPlatform := e.GetRegisteredRepoPlatformValue(&model_analysis_pb.RegisteredRepoPlatform_KeyBuilder{})
+	repoPlatform := e.GetRegisteredRepoPlatformValue((&model_analysis_pb.RegisteredRepoPlatform_KeyBuilder{}).SetName(key.GetRepoPlatformName()))
+	execPKIXPublicKey, gotExecPKIXPublicKey := getRepoPlatformExecPKIXPublicKey(e, key.GetRepoPlatformName())
 	if !gotActionEncoders ||
 		!gotDirectoryCreationParameters ||
 		!directoryCreationParametersMessage.IsSet() ||
 		!gotDirectoryReaders ||
 		!fileCreationParametersMessage.IsSet() ||
-		!repoPlatform.IsSet() {
+		!repoPlatform.IsSet() ||
+		!gotExecPKIXPublicKey {
 		return PatchedRepoPlatformHostPathValue[TMetadata]{}, evaluation.ErrMissingDependency
+	}
+	if execPKIXPublicKey == nil {
+		return PatchedRepoPlatformHostPathValue[TMetadata]{}, fmt.Errorf("repo platform %#v has no workers, meaning commands cannot be run on it", key.GetRepoPlatformName())
 	}
 
 	referenceFormat := c.referenceFormat
@@ -119,7 +124,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoPlatformHostPathValue(c
 		}
 		return (&model_analysis_pb.SuccessfulActionResult_KeyBuilder{}).
 			SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
-				SetPlatformPkixPublicKey(repoPlatform.Message.GetRepoPlatform().GetExecPkixPublicKey()).
+				SetPlatformPkixPublicKey(execPKIXPublicKey).
 				SetActionReference(actionReference.Build()).
 				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(600).Build()).Build()), nil
 	})
@@ -292,10 +297,7 @@ func rewriteRepoPlatformSymlinks[TReference object.BasicReference, TMetadata mod
 	// storage.
 	dPath = slices.Clip(dPath)
 	for name, target := range d.symlinks {
-		symlinkPath, err := getRepoPlatformAbsolutePath(append(dPath, name))
-		if err != nil {
-			return err
-		}
+		symlinkPath := getRepoPlatformAbsolutePath(append(dPath, name))
 		// Symbolic links are captured at their real
 		// locations, meaning the components of the path of
 		// the directory containing them are directories.

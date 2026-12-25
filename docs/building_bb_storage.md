@@ -108,6 +108,10 @@ common:bonanza --remote_executor_client_certificate_chain=/Users/ed/projects/bon
 # the workers to use. There is no requirement that this platform is
 # compatible with the one running bonanza_bazel or bonanza_builder.
 #
+# These flags describe a repo platform named "macos", and
+# --repo_strategy evaluates all module extensions and repository rules
+# on it.
+# --repo_platform declares the repo platform.
 # --repo_platform_exec_pkix_public_key contains the elliptic-curve
 # public key that identifies the type of worker.
 # --repo_platform_os_arch and --repo_platform_os_name control the
@@ -119,9 +123,11 @@ common:bonanza --remote_executor_client_certificate_chain=/Users/ed/projects/bon
 # means that if bonanza_bazel is run on Windows, bonanza_builder is run
 # on Linux, and the --repo_platform_* flags describe workers running
 # macOS, the build is expected to behave as if it is run on macOS.
-common:bonanza --repo_platform_exec_pkix_public_key=MCowBQYDK2VuAyEAM6QayAzb9lMiEsUBmrMV3ICThaM5NLGv0QnyC3H9hWw=
-common:bonanza --repo_platform_os_arch=aarch64
-common:bonanza "--repo_platform_os_name=mac os x"
+common:bonanza --repo_platform=macos
+common:bonanza --repo_platform_exec_pkix_public_key=macos=MCowBQYDK2VuAyEAM6QayAzb9lMiEsUBmrMV3ICThaM5NLGv0QnyC3H9hWw=
+common:bonanza --repo_platform_os_arch=macos=aarch64
+common:bonanza "--repo_platform_os_name=macos=mac os x"
+common:bonanza --repo_strategy=macos
 
 # Environment variables of module extensions and repository rules, and
 # of the commands they run. Only the variables listed here are

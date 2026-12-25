@@ -43,8 +43,8 @@ func TestIsLookup(t *testing.T) {
 			"myrepo+/dir":      true,
 			"myrepo+/dir/file": true,
 			// Paths on the repo platform need to be captured.
-			"copied_from_repo_platform":         false,
-			"copied_from_repo_platform/usr/bin": false,
+			"copied_from_repo_platform":               false,
+			"copied_from_repo_platform/linux/usr/bin": false,
 		} {
 			require.Equal(t, expected, isLookup(model_analysis_pb.SourceTree_KeyView{}, (&model_analysis_pb.SourceTree_KeyBuilder{}).SetPath(path)), path)
 		}

@@ -228,7 +228,9 @@ func (c *baseComputer[TReference, TMetadata]) ComputeModuleExtensionReposValue(c
 		}
 		moduleExtensionDefinitionValue := e.GetCompiledBzlFileGlobalValue((&model_analysis_pb.CompiledBzlFileGlobal_KeyBuilder{}).
 			SetIdentifier(moduleExtensionIdentifier.String()))
-		if !moduleExtensionDefinitionValue.IsSet() {
+		repoStrategy := e.GetRepoStrategyValue((&model_analysis_pb.RepoStrategy_KeyBuilder{}).
+			SetStarlarkIdentifier(moduleExtensionIdentifier.GetStarlarkIdentifier().String()))
+		if !moduleExtensionDefinitionValue.IsSet() || !repoStrategy.IsSet() {
 			return PatchedModuleExtensionReposValue[TMetadata]{}, evaluation.ErrMissingDependency
 		}
 		global := moduleExtensionDefinitionValue.Message.GetGlobal()
@@ -393,16 +395,12 @@ func (c *baseComputer[TReference, TMetadata]) ComputeModuleExtensionReposValue(c
 		moduleContext, err := c.newModuleOrRepositoryContext(ctx, e, path.ComponentPath{
 			path.MustNewComponent("modextwd"),
 			path.MustNewComponent(moduleExtension.String()),
-		})
+		}, "module extension", moduleExtensionIdentifier, repoStrategy.Message.GetRepoPlatformName())
 		if err != nil {
 			return PatchedModuleExtensionReposValue[TMetadata]{}, err
 		}
 		defer moduleContext.release()
 
-		repositoryOS, err := moduleContext.newRepositoryOS(thread)
-		if err != nil {
-			return PatchedModuleExtensionReposValue[TMetadata]{}, err
-		}
 		moduleCtx := model_starlark.NewStructFromDict[TReference, TMetadata](nil, map[string]any{
 			// Fields shared with repository_ctx.
 			"download":                           eval.NewBuiltin("module_ctx.download", moduleContext.doDownload),
@@ -411,7 +409,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeModuleExtensionReposValue(c
 			"extract":                            eval.NewBuiltin("module_ctx.extract", moduleContext.doExtract),
 			"file":                               eval.NewBuiltin("module_ctx.file", moduleContext.doFile),
 			"getenv":                             eval.NewBuiltin("module_ctx.getenv", moduleContext.doGetenv),
-			"os":                                 repositoryOS,
+			"os":                                 &repositoryOS[TReference, TMetadata]{moduleOrRepositoryContext: moduleContext},
 			"path":                               eval.NewBuiltin("module_ctx.path", moduleContext.doPath),
 			"read":                               eval.NewBuiltin("module_ctx.read", moduleContext.doRead),
 			"report_progress":                    eval.NewBuiltin("module_ctx.report_progress", moduleContext.doReportProgress),

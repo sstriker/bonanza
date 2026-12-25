@@ -87,9 +87,13 @@ the following:
 
 ### Layout and symbolic links
 
-A file at absolute path `/p` on the repo platform is placed at
-`copied_from_repo_platform/p` in the repos root directory. Symbolic
-links are rewritten as follows:
+A build may have multiple repo platforms, each of which has a directory
+of its own in this repo. A file at absolute path `/p` on a repo platform
+named `linux` is thus placed at `copied_from_repo_platform/linux/p` in
+the repos root directory. For brevity, all other paths in this document
+leave out the name of the repo platform.
+
+Symbolic links are rewritten as follows:
 
 - A symbolic link created by a repo rule whose target is an absolute
   path outside the stable input root is rewritten to a relative path
@@ -165,8 +169,8 @@ follows:
   lie outside of it (as determined using
   `EscapementCountingScopeWalker`), or whose targets contain `..`
   components following other components. Listing the paths of these
-  symbolic links instead of their targets means that keys of
-  `RepoPlatformHostPath` are always normalized paths, even if the
+  symbolic links instead of their targets means that `SourceTree` only
+  requests `RepoPlatformHostPath` for normalized paths, even if the
   targets contain `..` components that need to be resolved physically.
   `RepoPlatformHostPath` no longer invokes itself.
 
@@ -185,13 +189,14 @@ follows:
 Paths on the repo platform may contain `..` components. When a repo
 rule creates a symbolic link to `/usr/lib/../bin/java`, `path.Builder`
 cannot remove the `..` without knowing whether `/usr/lib` is a
-symbolic link. Unlike paths inside repos, keys of the shape
-`copied_from_repo_platform/p` therefore permit `..` components. These
-are resolved physically: by the capture script on the worker, and by
-following the captured symbolic links when copying `p` out of the
-merged tree. Paths that would go above the root directory are
-rejected, as `/..` resolves to `/` on the host, while it would escape
-`copied_from_repo_platform` in the repos root directory.
+symbolic link. Like paths inside repos, keys of the shape
+`copied_from_repo_platform/p` don't permit `..` components. Repo rules
+therefore resolve them physically before requesting `SourceTree` for
+the target: they request `RepoPlatformHostPath` for the path, whose
+key permits `..` components, and resolve the path within the result,
+which contains the symbolic links that were followed. As on the host,
+`/..` resolves to `/`. If the path does not exist, the symbolic link
+is made to point to itself, so that it remains dangling.
 
 `SourceTree(copied_from_repo_platform/p)` must not request
 `SourceTree` for the paths that remain to be captured. Doing so would
@@ -612,8 +617,9 @@ Each step can be landed and validated separately.
   description.
 
 - **Consistency of the repo platform.** `RepoPlatformHostPath` values
-  are keyed by path only. If files on the repo platform change, there
-  is no mechanism to invalidate them. This is not a new problem.
+  are keyed by the name of the repo platform and the path only. If
+  files on the repo platform change, there is no mechanism to
+  invalidate them. This is not a new problem.
 
 ## Alternatives considered
 

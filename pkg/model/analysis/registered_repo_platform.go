@@ -2,8 +2,9 @@ package analysis
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"sort"
+	"strings"
 
 	model_command "bonanza.build/pkg/model/command"
 	model_core "bonanza.build/pkg/model/core"
@@ -21,14 +22,19 @@ func (baseComputer[TReference, TMetadata]) ComputeRegisteredRepoPlatformValue(ct
 		return PatchedRegisteredRepoPlatformValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
-	// The repo platform is provided by the client through the
-	// --repo_platform_* command line flags. Without it, we cannot
-	// execute any commands as part of module extensions and
-	// repository rules.
-	repoPlatform := buildSpecification.Message.GetRepoPlatform()
-	if !repoPlatform.IsSet() {
-		return PatchedRegisteredRepoPlatformValue[TMetadata]{}, errors.New("no repo platform specified, meaning module extensions and repository rules cannot be evaluated")
+	// Repo platforms are declared by the user through the
+	// --repo_platform command line flag, and are sorted by name.
+	// None of them are built in.
+	name := key.GetName()
+	repoPlatforms := buildSpecification.Message.GetRepoPlatforms()
+	index, ok := sort.Find(
+		repoPlatforms.Len(),
+		func(i int) int { return strings.Compare(name, repoPlatforms.At(i).GetName()) },
+	)
+	if !ok {
+		return PatchedRegisteredRepoPlatformValue[TMetadata]{}, fmt.Errorf("repo platform %#v is not declared; use --repo_platform=%s to declare it", name, name)
 	}
+	repoPlatform := repoPlatforms.At(index).GetRepoPlatform()
 
 	patcher := model_core.NewReferencePatcher[TMetadata]()
 	return model_core.NewPatchedMessage(
@@ -66,3 +72,7 @@ func getRepoEnvironmentVariables[TReference any](
 	}
 	return environment, nil
 }
+
+// RegisteredRepoPlatformEnvironmentForTesting is used to generate
+// mocks for testing ComputeRegisteredRepoPlatformValue().
+type RegisteredRepoPlatformEnvironmentForTesting RegisteredRepoPlatformEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

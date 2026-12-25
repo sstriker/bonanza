@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"bonanza.build/pkg/encoding/protorecord"
+	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
 	model_starlark "bonanza.build/pkg/model/starlark"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
@@ -15,30 +16,37 @@ import (
 )
 
 // getRepositoryRuleDefinition obtains the definition of a repository
-// rule, given the identifier of the global holding it. An unset message
-// is returned if not all dependencies are available yet.
-func getRepositoryRuleDefinition[TReference any](e CompiledBzlFileGlobalValueGetter[TReference], identifier string) (model_core.Message[model_starlark_pb.RepositoryRule_DefinitionView, TReference], error) {
+// rule, given the identifier of the global holding it. As globals may
+// refer to repository rules that are defined by other globals, the
+// identifier of the global holding the definition is returned as well.
+// An unset message is returned if not all dependencies are available
+// yet.
+func getRepositoryRuleDefinition[TReference any](e CompiledBzlFileGlobalValueGetter[TReference], identifier string) (model_core.Message[model_starlark_pb.RepositoryRule_DefinitionView, TReference], label.CanonicalStarlarkIdentifier, error) {
 	seenIdentifiers := map[string]struct{}{}
 	for {
 		if _, ok := seenIdentifiers[identifier]; ok {
-			return model_core.Message[model_starlark_pb.RepositoryRule_DefinitionView, TReference]{}, fmt.Errorf("repository rule %#v refers to itself", identifier)
+			return model_core.Message[model_starlark_pb.RepositoryRule_DefinitionView, TReference]{}, label.CanonicalStarlarkIdentifier{}, fmt.Errorf("repository rule %#v refers to itself", identifier)
 		}
 		seenIdentifiers[identifier] = struct{}{}
 
 		repositoryRuleValue := e.GetCompiledBzlFileGlobalValue((&model_analysis_pb.CompiledBzlFileGlobal_KeyBuilder{}).
 			SetIdentifier(identifier))
 		if !repositoryRuleValue.IsSet() {
-			return model_core.Message[model_starlark_pb.RepositoryRule_DefinitionView, TReference]{}, nil
+			return model_core.Message[model_starlark_pb.RepositoryRule_DefinitionView, TReference]{}, label.CanonicalStarlarkIdentifier{}, nil
 		}
 
 		global := repositoryRuleValue.Message.GetGlobal()
 		if global.WhichKind() != model_starlark_pb.Value_RepositoryRule_case {
-			return model_core.Message[model_starlark_pb.RepositoryRule_DefinitionView, TReference]{}, errors.New("global value is not a repository rule")
+			return model_core.Message[model_starlark_pb.RepositoryRule_DefinitionView, TReference]{}, label.CanonicalStarlarkIdentifier{}, errors.New("global value is not a repository rule")
 		}
 		repositoryRule := global.GetRepositoryRule()
 		switch repositoryRule.WhichKind() {
 		case model_starlark_pb.RepositoryRule_Definition_case:
-			return model_core.Nested(repositoryRuleValue, repositoryRule.GetDefinition()), nil
+			canonicalIdentifier, err := label.NewCanonicalStarlarkIdentifier(identifier)
+			if err != nil {
+				return model_core.Message[model_starlark_pb.RepositoryRule_DefinitionView, TReference]{}, label.CanonicalStarlarkIdentifier{}, fmt.Errorf("invalid repository rule identifier %#v: %w", identifier, err)
+			}
+			return model_core.Nested(repositoryRuleValue, repositoryRule.GetDefinition()), canonicalIdentifier, nil
 		case model_starlark_pb.RepositoryRule_Reference_case:
 			// When use_repo_rule() is used, the repository
 			// rule identifier may still refer to a global
@@ -46,7 +54,7 @@ func getRepositoryRuleDefinition[TReference any](e CompiledBzlFileGlobalValueGet
 			// object.
 			identifier = repositoryRule.GetReference()
 		default:
-			return model_core.Message[model_starlark_pb.RepositoryRule_DefinitionView, TReference]{}, errors.New("unknown kind of repository rule")
+			return model_core.Message[model_starlark_pb.RepositoryRule_DefinitionView, TReference]{}, label.CanonicalStarlarkIdentifier{}, errors.New("unknown kind of repository rule")
 		}
 	}
 }

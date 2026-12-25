@@ -11,32 +11,30 @@ import (
 )
 
 func TestGetRepoPlatformSourceTreeKeyPath(t *testing.T) {
-	for hostPath, expected := range map[string]string{
-		"/usr/lib":             "copied_from_repo_platform/usr/lib",
-		"/usr/lib/../bin/java": "copied_from_repo_platform/usr/lib/../bin/java",
-		// Trailing slashes are not part of the key.
-		"/etc/foo/": "copied_from_repo_platform/etc/foo",
+	for _, testCase := range []struct {
+		repoPlatformName string
+		hostPath         path.ComponentPath
+		expected         string
+	}{
+		{"linux", path.ComponentPath{path.MustNewComponent("usr"), path.MustNewComponent("lib")}, "copied_from_repo_platform/linux/usr/lib"},
+		// Each repo platform has a directory of its own.
+		{"macos", path.ComponentPath{path.MustNewComponent("usr"), path.MustNewComponent("lib")}, "copied_from_repo_platform/macos/usr/lib"},
+		{"linux arm+", path.ComponentPath{path.MustNewComponent("usr"), path.MustNewComponent("lib")}, "copied_from_repo_platform/linux arm+/usr/lib"},
 	} {
-		b, scopeWalker := path.EmptyBuilder.Join(path.VoidScopeWalker)
-		require.NoError(t, path.Resolve(path.UNIXFormat.NewParser(hostPath), scopeWalker))
-		keyPath, err := getRepoPlatformSourceTreeKeyPath(b)
-		require.NoError(t, err, hostPath)
-		require.Equal(t, expected, keyPath, hostPath)
+		keyPath := getRepoPlatformSourceTreeKeyPath(path.MustNewComponent(testCase.repoPlatformName), testCase.hostPath)
+		require.Equal(t, testCase.expected, keyPath.GetUNIXString(), testCase)
 	}
 }
 
 func TestGetRepoPlatformAbsolutePath(t *testing.T) {
 	for _, testCase := range []struct {
-		hostPath path.Parser
+		hostPath path.ComponentPath
 		expected string
 	}{
 		{path.ComponentPath{}, "/"},
 		{path.ComponentPath{path.MustNewComponent("a"), path.MustNewComponent("b")}, "/a/b"},
-		{path.UNIXFormat.NewParser("usr/lib/../bin/java"), "/usr/lib/../bin/java"},
 	} {
-		absolutePath, err := getRepoPlatformAbsolutePath(testCase.hostPath)
-		require.NoError(t, err)
-		require.Equal(t, testCase.expected, absolutePath)
+		require.Equal(t, testCase.expected, getRepoPlatformAbsolutePath(testCase.hostPath))
 	}
 }
 

@@ -205,23 +205,38 @@ var commonFlags = []flag{
 	},
 	{
 		longName:    "repo_env",
-		description: "Specifies an environment variable to provide to module extensions and repository rules, in the form of <name>=<value>. If only a name is given, the value is taken from the environment of bonanza_bazel. Module extensions and repository rules see these both through getenv() and repository_os.environ, and in the commands they run. No other environment variables are provided.",
+		description: "Specifies an environment variable to provide to module extensions and repository rules, in the form of <name>=<value>. If only a name is given, the value is taken from the environment of bonanza_bazel. Module extensions and repository rules see these both through getenv() and repository_os.environ, and in the commands they run. Like in Bazel, they are provided to all of them, regardless of the repo platform on which they are evaluated, provided that it is declared through --repo_platform. Variables provided through --repo_platform_env take precedence. No other environment variables are provided.",
+		flagType:    stringListFlagType{},
+	},
+	{
+		longName:    "repo_platform",
+		description: "Declares a repo platform on which module extensions and repository rules can be evaluated. None are built in. The other --repo_platform_* flags provide its properties, and can only be provided for repo platforms that are declared through this flag. Names of repo platforms are used as pathname components, meaning they cannot be empty, \".\" or \"..\", and cannot contain slashes. The repo platforms on which module extensions and repository rules are evaluated are controlled by --repo_strategy. A repo platform for which no --repo_platform_exec_pkix_public_key is provided has no workers. Unlike Bazel, in which module extensions and repository rules always observe the host on which Bazel runs, the results of the ones evaluated on such a repo platform don't depend on the contents of any host. On it, paths outside the input root (\"/input_root\") don't exist, which() returns None, and running a command, reading or listing such a path, or leaving a symbolic link to it in a repo fails. This flag may be provided multiple times, also for the same repo platform.",
+		flagType:    stringListFlagType{},
+	},
+	{
+		longName:    "repo_platform_env",
+		description: "Specifies an environment variable that module extensions and repository rules observe on a single repo platform, in the form of <name>=<variable>=<value>. It takes precedence over a variable provided through --repo_env, which applies to all repo platforms. If only <name>=<variable> is given, the value is taken from the environment of bonanza_bazel. If it is not set there, the flag is ignored, meaning that a variable provided through --repo_env remains in place. Unlike Bazel, which only has --repo_env, this lets repo platforms differ in variables such as PATH. This flag may be provided multiple times.",
 		flagType:    stringListFlagType{},
 	},
 	{
 		longName:    "repo_platform_exec_pkix_public_key",
-		description: "The PKIX public key of the workers that are used to execute commands as part of module extensions and repository rules, in base64 encoded form. If this argument is not provided, module extensions and repository rules cannot be evaluated.",
-		flagType:    stringFlagType{},
+		description: "The PKIX public key of the workers of a repo platform that are used to execute commands as part of module extensions and repository rules, in the form of <name>=<base64 encoded key>. The repo platform must be declared through --repo_platform. The key cannot be empty: without this flag, the repo platform has no workers. This flag may be provided multiple times. If it is provided multiple times for the same repo platform, the last one wins.",
+		flagType:    stringListFlagType{},
 	},
 	{
 		longName:    "repo_platform_os_arch",
-		description: "The name of the architecture of the workers that are used to execute commands as part of module extensions and repository rules, as announced via repository_os.arch. This should match the value of the \"os.arch\" Java property converted to lower case (e.g., \"aarch64\" for ARM64, \"amd64\" for x86-64, \"x86\" for x86-32).",
-		flagType:    stringFlagType{},
+		description: "The name of the architecture of the workers of a repo platform, as announced via repository_os.arch, in the form of <name>=<value>. This should match the value of the \"os.arch\" Java property converted to lower case (e.g., \"aarch64\" for ARM64, \"amd64\" for x86-64, \"x86\" for x86-32). It must be provided together with --repo_platform_os_name. If neither is provided, reading repository_os.arch fails. This flag may be provided multiple times. If it is provided multiple times for the same repo platform, the last one wins.",
+		flagType:    stringListFlagType{},
 	},
 	{
 		longName:    "repo_platform_os_name",
-		description: "The name of the operating system of the workers that are used to execute commands as part of module extensions and repository rules, as announced via repository_os.name. This should match the value of the \"os.name\" Java property converted to lower case (e.g., \"linux\", \"mac os x\", \"windows 10\").",
-		flagType:    stringFlagType{},
+		description: "The name of the operating system of the workers of a repo platform, as announced via repository_os.name, in the form of <name>=<value>. This should match the value of the \"os.name\" Java property converted to lower case (e.g., \"linux\", \"mac os x\", \"windows 10\"). It must be provided together with --repo_platform_os_arch. If neither is provided, reading repository_os.name fails. This flag may be provided multiple times. If it is provided multiple times for the same repo platform, the last one wins.",
+		flagType:    stringListFlagType{},
+	},
+	{
+		longName:    "repo_strategy",
+		description: "Specifies the repo platform on which module extensions and repository rules are evaluated, in the form of [<rule>=]<platform>. <rule> is the name of a module extension as provided to use_extension(), or of the global to which the result of repository_rule() was assigned (e.g., \"git_repository\"), and applies to all module extensions and repository rules having that name. Without <rule>, the repo platform applies to everything for which no other value is provided. <platform> is the name of a repo platform that is declared through --repo_platform. There is no default repo platform: if no value without <rule> is provided, module extensions and repository rules for which no other value is provided fail. Like Bazel's --strategy, this flag may be provided multiple times, and if it is provided multiple times for the same rule, the last one wins. Unlike --strategy, a value without <rule> sets the default, for which Bazel has a separate flag, --spawn_strategy.",
+		flagType:    stringListFlagType{},
 	},
 }
 

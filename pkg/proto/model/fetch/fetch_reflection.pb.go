@@ -23,7 +23,7 @@ const rawFetchFileDescriptor = "" +
 	"\x1c\x10\x14name\x01\n" +
 	"\x1c\x14\x18value\x02\n" +
 	"\fj\x00bonanza.model.fetch.Action\x02@" +
-	"\xdc\x01X\\`dfileCreationParameters\x01\r\x02\x0e" +
+	"\xdc\x01X\\`dfileCreationParameters\x01\r\x02\x10" +
 	"\x9c\x01\x18\x1c target\x02\r\x01" +
 	"\ff\x00bonanza.model.fetch.Event\x04\x10@" +
 	"\x1c\f\x10url\x01\n" +
@@ -35,7 +35,7 @@ const rawFetchFileDescriptor = "" +
 	"\f\x8a\x00bonanza.model.fetch.Result.Success\x026" +
 	"\xdc\b $(.contents\x01\r\x01\x02\b" +
 	"\f\x04\x02\b" +
-	"\f\x04\x02\t" +
+	"\f\x04\x02\v" +
 	"\x1c\x18\x1csha256\x02\v" +
 	"\x06\x04\x0e " +
 	"\x04SHA256" +
