@@ -288,6 +288,10 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 	ctxWithIOError, cancelIOError := context.WithCancel(ctx)
 	defer cancelIOError()
 
+	// Error caused by the worker, as opposed to the action. Results
+	// of actions get cached, so it must not be part of those.
+	var errWorker error
+
 	result := model_core.MustBuildPatchedMessage(func(resultPatcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) *model_command_pb.ResultBuilder {
 		// Fetch the Command message, so that we know the arguments
 		// and environment variables of the process to spawn.
@@ -613,7 +617,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 				filepath.Join(e.mountPath, filepath.FromSlash(jobserverFIFOPath)),
 			)
 			if err != nil {
-				setStatus(status.Convert(util.StatusWrap(err, "Failed to provide access to jobserver")))
+				errWorker = util.StatusWrap(err, "Failed to provide access to jobserver")
 				return result
 			}
 			defer releaseJobserver()
@@ -806,6 +810,10 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 		}
 		return result
 	})
+	if errWorker != nil {
+		result.Discard()
+		return nil, 0, 0, errWorker
+	}
 
 	// Store the result in an object. As objects cannot be empty,
 	// don't return a result reference if the result message is
