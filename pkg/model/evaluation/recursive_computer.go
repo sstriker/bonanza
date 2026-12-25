@@ -194,7 +194,15 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// Woken up whenever an upload completes, so that evaluation
 	// paused by maximumAwaitingUploadKeys may continue.
 	uploadedKeysWait bonanza_sync.ConditionVariable
-	completedKeys    keyStateList[TReference, TMetadata]
+	// Keys whose upload is done, or that don't need to be
+	// uploaded. In builds with a bound on resident keys, the most
+	// recently used keys come first, and the least recently used
+	// ones are forgotten once the bound is exceeded (see
+	// boundedResidentKeys).
+	completedKeys keyStateList[TReference, TMetadata]
+	// The number of keys that are completed, regardless of whether
+	// completedKeys still contains them.
+	completedKeysCount uint64
 
 	// The claims to which impure keys are bound, by key reference.
 	impureClaims map[object.LocalReference]*impureClaim[TReference]
@@ -221,10 +229,15 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	drainedClosed bool
 
 	// Sets of impure keys that are the union of other sets, by
-	// hash, so that equal sets are represented by one
-	// impureKeySet, sharing their list of claims.
+	// hash, so that equal sets are usually represented by one
+	// impureKeySet, sharing their list of claims. A set whose hash
+	// equals that of another set replaces it, as sets are interned
+	// to share them, not to compare them. Sets are held through
+	// weak pointers, so that sets that no value state refers to
+	// anymore, such as those of keys that are forgotten, are
+	// garbage collected.
 	impureKeySetsLock sync.Mutex
-	impureKeySets     map[uint64][]*impureKeySet[TReference]
+	impureKeySets     weakMap[uint64, impureKeySet[TReference]]
 }
 
 // errSuperseded is the error of keys whose evaluation finds that
@@ -370,13 +383,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) internImpureKeySet(claims []
 
 	rc.impureKeySetsLock.Lock()
 	defer rc.impureKeySetsLock.Unlock()
-	for _, set := range rc.impureKeySets[sum] {
-		if slices.Equal(set.claims, claims) {
-			return set
-		}
+	if set := rc.impureKeySets.get(sum); set != nil && slices.Equal(set.claims, claims) {
+		return set
 	}
 	set := &impureKeySet[TReference]{claims: claims}
-	rc.impureKeySets[sum] = append(rc.impureKeySets[sum], set)
+	rc.impureKeySets.store(sum, set)
 	return set
 }
 
@@ -464,7 +475,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		supersedingKeys:           map[object.LocalReference]struct{}{},
 		drained:                   make(chan struct{}),
 		impureKeySetsSeed:         maphash.MakeSeed(),
-		impureKeySets:             map[uint64][]*impureKeySet[TReference]{},
+		impureKeySets:             newWeakMap[uint64, impureKeySet[TReference]](),
 	}
 	if maximumResidentKeys == 0 {
 		rc.residentKeys = &unboundedResidentKeys[TReference, TMetadata]{
@@ -472,7 +483,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 			keys: map[object.LocalReference]*KeyState[TReference, TMetadata]{},
 		}
 	} else {
-		rc.residentKeys = newBoundedResidentKeys(rc)
+		rc.residentKeys = newBoundedResidentKeys(rc, maximumResidentKeys)
 	}
 	rc.blockedKeys.init(keyListBlocked)
 	rc.evaluatingKeys.init(keyListEvaluating)
@@ -783,7 +794,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) enqueueForUploadLocked(ks *K
 // not need to be uploaded, to the list of completed keys. This function
 // must be called with the RecursiveComputer's lock held.
 func (rc *RecursiveComputer[TReference, TMetadata]) completeKeyStateLocked(ks *KeyState[TReference, TMetadata]) {
-	rc.completedKeys.pushLast(ks)
+	rc.completedKeysCount++
+	rc.residentKeys.completeLocked(ks)
 }
 
 // GracefullyStopUploading can be used to ensure that calls to
@@ -822,12 +834,18 @@ func (rc *RecursiveComputer[TReference, TMetadata]) requireGraphletUpload(ks *Ke
 		return
 	}
 	ks.mustUploadGraphlet = true
-	if ks.list == keyListCompleted && ks.valueState.writesOnUpload(rc, ks, true) {
-		rc.completedKeys.remove(ks)
-		rc.evaluatedKeys.pushLast(ks)
-		rc.evaluatedKeysWait.Broadcast()
-	}
 	if ks.valueState.isEvaluated() {
+		// Keys that are completed are uploaded once more. In
+		// builds with a bound on resident keys, they may have
+		// been forgotten while still being referenced.
+		if (ks.list == keyListCompleted || ks.list == keyListNone) && ks.valueState.writesOnUpload(rc, ks, true) {
+			if ks.list == keyListCompleted {
+				rc.completedKeys.remove(ks)
+			}
+			rc.completedKeysCount--
+			rc.evaluatedKeys.pushLast(ks)
+			rc.evaluatedKeysWait.Broadcast()
+		}
 		for _, ksDep := range ks.valueState.getHoistedDependencies() {
 			rc.requireGraphletUpload(ksDep)
 		}
@@ -891,8 +909,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) isHoistedKey(keyReference ob
 
 func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(keyReference object.LocalReference, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], keyMessageFetcher messageFetcher[TReference, TMetadata]) *KeyState[TReference, TMetadata] {
 	ks, ok := rc.residentKeys.lookupLocked(keyReference)
+	if ok && ks.valueState.isEvaluated() {
+		rc.residentKeys.reuseLocked(ks)
+	}
 	if !ok {
-		// Brand new key.
+		// Brand new key, or one that was forgotten.
 		keyTypeName := key.Message.GetType().String()
 		hoisted := rc.isHoistedKey(keyReference, key)
 		properties := rc.base.GetKeyProperties(key)
@@ -1056,6 +1077,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetProgress(ctx context.Cont
 		evaluatingKeys = append(evaluatingKeys, ks)
 		evaluatingKeysProgress = append(evaluatingKeysProgress, ks.progress)
 	}
+	progress := (&model_evaluation_pb.ProgressBuilder{}).
+		SetBlockedKeysCount(rc.blockedKeys.count).
+		SetEvaluatableKeysCount(rc.evaluatableKeysCount).
+		SetEvaluatedKeysCount(rc.evaluatedKeys.count).
+		SetUploadingKeysCount(rc.uploadingKeys.count).
+		SetCompletedKeysCount(rc.completedKeysCount)
 	rc.lock.Unlock()
 
 	return model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (*model_evaluation_pb.ProgressBuilder, error) {
@@ -1078,13 +1105,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetProgress(ctx context.Cont
 			}
 			oldestEvaluatingKeys = append(oldestEvaluatingKeys, evaluatingKey.Build())
 		}
-		return (&model_evaluation_pb.ProgressBuilder{}).
-			SetOldestEvaluatingKeys(protorecord.BuildRepeatedMessage(oldestEvaluatingKeys...)).
-			SetBlockedKeysCount(rc.blockedKeys.count).
-			SetEvaluatableKeysCount(rc.evaluatableKeysCount).
-			SetEvaluatedKeysCount(rc.evaluatedKeys.count).
-			SetUploadingKeysCount(rc.uploadingKeys.count).
-			SetCompletedKeysCount(rc.completedKeys.count), nil
+		return progress.SetOldestEvaluatingKeys(protorecord.BuildRepeatedMessage(oldestEvaluatingKeys...)), nil
 	})
 }
 
@@ -1751,6 +1772,19 @@ func (ksl *keyStateList[TReference, TMetadata]) popFirst() *KeyState[TReference,
 	ks := ksl.head.nextKey
 	ksl.remove(ks)
 	return ks
+}
+
+func (ksl *keyStateList[TReference, TMetadata]) pushFirst(ks *KeyState[TReference, TMetadata]) {
+	if ks.list != keyListNone {
+		panic("element is already in a list")
+	}
+	ks.list = ksl.list
+
+	ks.previousKey = &ksl.head
+	ks.nextKey = ksl.head.nextKey
+	ks.previousKey.nextKey = ks
+	ks.nextKey.previousKey = ks
+	ksl.count++
 }
 
 func (ksl *keyStateList[TReference, TMetadata]) pushLast(ks *KeyState[TReference, TMetadata]) {

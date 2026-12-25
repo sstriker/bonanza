@@ -2,6 +2,7 @@ package evaluation
 
 import (
 	"context"
+	"errors"
 	"weak"
 
 	model_core "bonanza.build/pkg/model/core"
@@ -139,4 +140,55 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetResidentKeyStatesCountFor
 	rc.lock.RLock()
 	defer rc.lock.RUnlock()
 	return len(rc.getResidentKeyStatesLocked())
+}
+
+// CheckKeyStatesForTesting checks invariants of the key states that
+// are in memory: a key names a list if and only if it is linked by
+// one, keys that are not linked by any list have been uploaded unless
+// they are unevaluated or overridden, and every unevaluated key is
+// queued, blocked or being evaluated.
+func (rc *RecursiveComputer[TReference, TMetadata]) CheckKeyStatesForTesting() error {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	unevaluatedKeysCount := uint64(0)
+	for _, ks := range rc.getResidentKeyStatesLocked() {
+		if (ks.list == keyListNone) != (ks.previousKey == nil && ks.nextKey == nil) {
+			return errors.New("key names a list without being linked by one, or is linked by a list without naming one")
+		}
+		if !ks.valueState.isEvaluated() {
+			unevaluatedKeysCount++
+		} else if ks.list == keyListNone && !ks.valueState.isOverridden() && ks.valueState.writesOnUpload(rc, ks, ks.mustUploadGraphlet) {
+			return errors.New("key is not linked by any list, even though it has not been uploaded")
+		}
+	}
+	if unevaluatedKeysCount != rc.evaluatableKeysCount+rc.blockedKeys.count+rc.evaluatingKeys.count {
+		return errors.New("number of unevaluated keys does not match the number of keys that are queued, blocked or being evaluated")
+	}
+	return nil
+}
+
+// HasKeyStateForTesting returns whether the state of a key is held in
+// memory.
+func (rc *RecursiveComputer[TReference, TMetadata]) HasKeyStateForTesting(keyReference object.LocalReference) bool {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	_, ok := rc.residentKeys.lookupLocked(keyReference)
+	return ok
+}
+
+// IsCompletedForTesting returns whether a key is on the list of
+// completed keys.
+func (rc *RecursiveComputer[TReference, TMetadata]) IsCompletedForTesting(ks *KeyState[TReference, TMetadata]) bool {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	return ks.list == keyListCompleted
+}
+
+// IsForgottenForTesting returns whether a key has been evaluated, and
+// has been forgotten, meaning that it is no longer on the list of
+// completed keys.
+func (rc *RecursiveComputer[TReference, TMetadata]) IsForgottenForTesting(ks *KeyState[TReference, TMetadata]) bool {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	return ks.list == keyListNone && ks.valueState.isEvaluated()
 }
