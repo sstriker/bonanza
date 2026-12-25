@@ -43,6 +43,17 @@ type functionDefinition struct {
 	// Get${functionName}Identity() that computes it. If not set,
 	// a value identifies itself.
 	IdentifiedBy string `json:"identifiedBy"`
+	// Whether the keys of the function are paths in a tree, where
+	// the value of a path can be computed from the value of the
+	// path containing it. The computer needs to provide a method
+	// named Get${functionName}NarrowedFrom() that returns the key
+	// of the containing path, if any. Keys of such functions may
+	// not contain references.
+	IsTree bool `json:"isTree"`
+	// Whether the value of a key summarizes everything it read
+	// (e.g., the contents of a directory), so that comparing the
+	// value is cheaper than comparing what it read.
+	IsFootprintLeaf bool `json:"isFootprintLeaf"`
 }
 
 func getMessageName(s string) string {
@@ -162,6 +173,11 @@ func main() {
 	}
 
 	checkImpureFunctions(computerDefinition.Functions)
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		if functionDefinition := computerDefinition.Functions[functionName]; functionDefinition.IsTree && functionDefinition.KeyContainsReferences {
+			log.Fatalf("Function %s is a tree, meaning its keys may not contain references", functionName)
+		}
+	}
 
 	fmt.Printf("package %s\n", computerDefinition.GoPackage)
 
@@ -233,6 +249,17 @@ func main() {
 				getMessageName(functionName),
 				functionName,
 				identifiedBy,
+			)
+		}
+		if functionDefinition.IsTree {
+			fmt.Printf("\t// Get%sNarrowedFrom returns the key of the path that\n", functionName)
+			fmt.Printf("\t// contains the path of a given key, if its value can be\n")
+			fmt.Printf("\t// computed from the value of that key.\n")
+			fmt.Printf(
+				"\tGet%sNarrowedFrom(%s) (%s, bool)\n",
+				functionName,
+				functionDefinition.getKeyType(functionName, false),
+				functionDefinition.getKeyType(functionName, true),
 			)
 		}
 		if functionDefinition.IsLookup == nil {
@@ -395,6 +422,28 @@ func main() {
 	fmt.Printf("\t}\n")
 	fmt.Printf("}\n")
 
+	fmt.Printf("func (c *typedComputer[TReference, TMetadata]) NarrowedFrom(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) (model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], bool) {\n")
+	fmt.Printf("\tswitch key.Message.GetType().String() {\n")
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		if !computerDefinition.Functions[functionName].IsTree {
+			continue
+		}
+		fmt.Printf("\tcase keyMessageName%s:\n", functionName)
+		fmt.Printf("\t\ttypedKey, err := model_core.NewViewUnmarshaler[pb.%s_KeyView]().Unmarshal(key.Message.GetValue(), key.OutgoingReferences.GetDegree())\n", getMessageName(functionName))
+		fmt.Printf("\t\tif err != nil {\n")
+		fmt.Printf("\t\t\treturn model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]{}, false\n")
+		fmt.Printf("\t\t}\n")
+		fmt.Printf("\t\tnarrowedFrom, ok := c.base.Get%sNarrowedFrom(typedKey)\n", functionName)
+		fmt.Printf("\t\tif !ok {\n")
+		fmt.Printf("\t\t\treturn model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]{}, false\n")
+		fmt.Printf("\t\t}\n")
+		fmt.Printf("\t\treturn model_core.NewSimpleTopLevelMessage[TReference](protorecord.ToView(model_core.NewTopLevelAny(keyMessageType%s, narrowedFrom))), true\n", functionName)
+	}
+	fmt.Printf("\tdefault:\n")
+	fmt.Printf("\t\treturn model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]{}, false\n")
+	fmt.Printf("\t}\n")
+	fmt.Printf("}\n")
+
 	identifyingFunctions := map[string]struct{}{}
 	for _, functionDefinition := range computerDefinition.Functions {
 		if identifiedBy := functionDefinition.IdentifiedBy; identifiedBy != "" {
@@ -407,7 +456,7 @@ func main() {
 		functionDefinition := computerDefinition.Functions[functionName]
 		_, identifiesImpure := identifyingFunctions[functionName]
 		isLookup := functionDefinition.IsLookup
-		if isLookup != nil && !*isLookup && !functionDefinition.IsImpure && !identifiesImpure {
+		if isLookup != nil && !*isLookup && !functionDefinition.IsImpure && !identifiesImpure && !functionDefinition.IsTree && !functionDefinition.IsFootprintLeaf {
 			continue
 		}
 		fmt.Printf("\tcase keyMessageName%s:\n", functionName)
@@ -420,6 +469,8 @@ func main() {
 		fmt.Printf("\t\t\tIsLookup: %s,\n", isLookupExpression)
 		fmt.Printf("\t\t\tIsImpure: %t,\n", functionDefinition.IsImpure)
 		fmt.Printf("\t\t\tIdentifiesImpure: %t,\n", identifiesImpure)
+		fmt.Printf("\t\t\tIsTree: %t,\n", functionDefinition.IsTree)
+		fmt.Printf("\t\t\tIsFootprintLeaf: %t,\n", functionDefinition.IsFootprintLeaf)
 		fmt.Printf("\t\t}\n")
 	}
 	fmt.Printf("\tdefault:\n")
