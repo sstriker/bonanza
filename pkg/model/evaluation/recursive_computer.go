@@ -161,10 +161,6 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// never paused.
 	maximumAwaitingUploadKeys uint64
 
-	// Decides how keys are evaluated, depending on whether there
-	// is a bound on resident keys.
-	residentKeys residentKeys[TReference, TMetadata]
-
 	// If set, impure keys are only bound to claims that storage
 	// names, instead of the ones named by lists of graphlets that
 	// are hit. This is done by the second attempt of a build whose
@@ -177,8 +173,8 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 
 	lock sync.RWMutex
 
-	// Map of all keys that have been requested.
-	keys map[object.LocalReference]*KeyState[TReference, TMetadata]
+	// The states of the keys that have been requested.
+	residentKeys residentKeys[TReference, TMetadata]
 
 	// Keys which are currently blocked on one or more other keys.
 	blockedKeys keyStateList[TReference, TMetadata]
@@ -462,7 +458,6 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		impureEvaluationsCreator:   model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]](referenceFormat, cacheDeterministicEncoder),
 		lookupResultInitialCreator: model_core.NewDeterministicMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResult_InitialView](referenceFormat, cacheDeterministicEncoder),
 
-		keys:                      map[object.LocalReference]*KeyState[TReference, TMetadata]{},
 		impureClaims:              map[object.LocalReference]*impureClaim[TReference]{},
 		acceptedImpureEvaluations: map[object.LocalReference]*impureKeySet[TReference]{},
 		claimIdentities:           map[object.LocalReference]claimIdentity[TReference]{},
@@ -472,9 +467,12 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		impureKeySets:             map[uint64][]*impureKeySet[TReference]{},
 	}
 	if maximumResidentKeys == 0 {
-		rc.residentKeys = unboundedResidentKeys[TReference, TMetadata]{}
+		rc.residentKeys = &unboundedResidentKeys[TReference, TMetadata]{
+			rc:   rc,
+			keys: map[object.LocalReference]*KeyState[TReference, TMetadata]{},
+		}
 	} else {
-		rc.residentKeys = &boundedResidentKeys[TReference, TMetadata]{rc: rc}
+		rc.residentKeys = newBoundedResidentKeys(rc)
 	}
 	rc.blockedKeys.init(keyListBlocked)
 	rc.evaluatingKeys.init(keyListEvaluating)
@@ -892,7 +890,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) isHoistedKey(keyReference ob
 }
 
 func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(keyReference object.LocalReference, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], keyMessageFetcher messageFetcher[TReference, TMetadata]) *KeyState[TReference, TMetadata] {
-	ks, ok := rc.keys[keyReference]
+	ks, ok := rc.residentKeys.lookupLocked(keyReference)
 	if !ok {
 		// Brand new key.
 		keyTypeName := key.Message.GetType().String()
@@ -910,8 +908,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 			evaluationQueue:    rc.evaluationQueuePicker.PickQueue(keyTypeName, false),
 			cacheLookupQueue:   rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
 		}
-		rc.keys[keyReference] = ks
-		rc.enqueueForEvaluation(ks)
+		rc.residentKeys.addUnevaluatedLocked(ks)
 	} else if ks.keyMessageFetcher == nil {
 		// Key for which an override was created, but the key
 		// message itself was up to this point still unknown.
@@ -984,8 +981,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) computeDependenciesHashRecor
 func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReference object.LocalReference, value model_core.TopLevelMessage[[]byte, TReference]) error {
 	dependenciesHashRecordReference := rc.computeDependenciesHashRecordReference(keyReference, value)
 	rc.lock.Lock()
-	if _, ok := rc.keys[keyReference]; !ok {
-		rc.keys[keyReference] = &KeyState[TReference, TMetadata]{
+	if _, ok := rc.residentKeys.lookupLocked(keyReference); !ok {
+		rc.residentKeys.addOverriddenLocked(&KeyState[TReference, TMetadata]{
 			keyReference: keyReference,
 			// Keys that are overridden must always be
 			// hoisted. As they are inputs of the build that
@@ -1001,7 +998,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReferenc
 				},
 				value: value,
 			},
-		}
+		})
 	}
 	rc.lock.Unlock()
 	return nil
@@ -1402,7 +1399,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) resolveCachedKeys(ctx contex
 			message: key,
 		}
 		rc.lock.Lock()
-		ks, exists := rc.keys[keyReference]
+		ks, exists := rc.residentKeys.lookupLocked(keyReference)
 		if exists && ks.keyMessageFetcher == nil {
 			rc.attachKeyMessageFetcherLocked(ks, key, keyMessageFetcher)
 		}
@@ -3460,7 +3457,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) bindListedClaims(ctx context
 		rc.lock.RLock()
 		var unboundClaims []impureClaim[TReference]
 		for _, listedClaim := range listedClaims {
-			if ks, ok := rc.keys[listedClaim.keyReference]; ok && ks.valueState.isOverridden() {
+			if ks, ok := rc.residentKeys.lookupLocked(listedClaim.keyReference); ok && ks.valueState.isOverridden() {
 				continue
 			}
 			if _, ok := rc.impureClaims[listedClaim.keyReference]; !ok {
@@ -3500,7 +3497,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) bindListedClaims(ctx context
 		rc.lock.Lock()
 		for i := range listedClaims {
 			listedClaim := &listedClaims[i]
-			if ks, ok := rc.keys[listedClaim.keyReference]; ok && ks.valueState.isOverridden() {
+			if ks, ok := rc.residentKeys.lookupLocked(listedClaim.keyReference); ok && ks.valueState.isOverridden() {
 				// The graphlet was derived from a claim,
 				// while this evaluation has another value.
 				conflict = true
