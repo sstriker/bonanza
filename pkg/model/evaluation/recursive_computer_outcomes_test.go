@@ -144,10 +144,8 @@ func TestRecursiveComputerOutcomes(t *testing.T) {
 		}
 	}
 	for name, testCase := range map[string]struct {
-		hoistedKeys   []uint32
-		noHoistedKeys bool
+		hoistedKeys []uint32
 	}{
-		"NoSet":       {noHoistedKeys: true},
 		"Empty":       {},
 		"Extractions": {hoistedKeys: extractions},
 		"Mixture":     {hoistedKeys: mixture},
@@ -158,7 +156,6 @@ func TestRecursiveComputerOutcomes(t *testing.T) {
 			// evaluated.
 			h := newCacheTestHarness(t)
 			h.hoistedKeys = testCase.hoistedKeys
-			h.noHoistedKeys = testCase.noHoistedKeys
 			other, fullEvaluationsCount := build(h, 0)
 			require.NotEqual(t, expected, other)
 			actual, evaluationsCount := build(h, 1<<3)

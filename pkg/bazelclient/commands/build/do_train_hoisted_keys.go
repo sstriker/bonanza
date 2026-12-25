@@ -102,6 +102,9 @@ func trainHoistedKeys(ctx context.Context, outcomesLoader *outcomesLoader, maxim
 		evaluationEncoders:             outcomesLoader.evaluationEncoders,
 		evaluationEncoder:              outcomesLoader.evaluationEncoder,
 		chunkingParameters:             outcomesLoader.chunkingParameters,
+		// Results of the graph analyzer are not partitioned
+		// based on a trained set of hoisted keys.
+		hoistedKeys: model_evaluation.NewHoistedKeys(nil),
 		requestedKey: model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) protorecord.Built[model_core_pb.TopLevelAnyView] {
 			recordingReferenceMessages := make([]protorecord.Built[model_core_pb.DecodableReferenceView], 0, len(recordingReferences))
 			for _, recordingReference := range recordingReferences {

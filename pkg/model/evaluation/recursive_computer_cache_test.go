@@ -304,10 +304,6 @@ type cacheTestHarness struct {
 	// other keys are nested.
 	hoistedKeys []uint32
 
-	// If set, no set of hoisted keys is provided during the next
-	// build, causing all keys to be hoisted.
-	noHoistedKeys bool
-
 	// If set, called to determine whether computing the value of a
 	// key is trivial. This is never the case for the key that is used
 	// to obtain the value of the root key.
@@ -485,31 +481,26 @@ func (h *cacheTestHarness) newRecursiveComputer(t *testing.T, computer *cacheTes
 	if queues == nil {
 		queues = model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](4).NewQueues()
 	}
-	var hoistedKeys *model_evaluation.HoistedKeys
-	var graphletGranularityTagKeyReference object.LocalReference
-	if !h.noHoistedKeys {
-		var erasedKeyReferences []uint64
-		for _, n := range h.hoistedKeys {
-			erasedKeyReference, err := model_evaluation.GetErasedKeyReference(cacheTestKey(n), object.SHA256V1ReferenceFormat)
-			require.NoError(t, err)
-			erasedKeyReferences = append(erasedKeyReferences, uint64(erasedKeyReference))
-		}
-		hoistedKeys = model_evaluation.NewHoistedKeys(map[model_evaluation_pb.KeyReferenceType][]uint64{
-			model_evaluation_pb.KeyReferenceType_ERASED_KEY: erasedKeyReferences,
-		})
-		// Derive the tag key reference of graphlets from the
-		// contents of the set, so that builds using different
-		// sets don't share graphlets. As an empty set marshals
-		// to an empty message and objects can't be empty,
-		// prepend a byte.
-		var err error
-		graphletGranularityTagKeyReference, err = object.NewLocalReferenceFromData(
-			object.SHA256V1ReferenceFormat,
-			object.OutgoingReferencesList[object.LocalReference]{},
-			append([]byte{0}, util.Must(protorecord.Marshal(hoistedKeys.ToBuilder().Build()))...),
-		)
+	var erasedKeyReferences []uint64
+	for _, n := range h.hoistedKeys {
+		erasedKeyReference, err := model_evaluation.GetErasedKeyReference(cacheTestKey(n), object.SHA256V1ReferenceFormat)
 		require.NoError(t, err)
+		erasedKeyReferences = append(erasedKeyReferences, uint64(erasedKeyReference))
 	}
+	hoistedKeys := model_evaluation.NewHoistedKeys(map[model_evaluation_pb.KeyReferenceType][]uint64{
+		model_evaluation_pb.KeyReferenceType_ERASED_KEY: erasedKeyReferences,
+	})
+	// Derive the tag key reference of graphlets from the
+	// contents of the set, so that builds using different
+	// sets don't share graphlets. As an empty set marshals
+	// to an empty message and objects can't be empty,
+	// prepend a byte.
+	graphletGranularityTagKeyReference, err := object.NewLocalReferenceFromData(
+		object.SHA256V1ReferenceFormat,
+		object.OutgoingReferencesList[object.LocalReference]{},
+		append([]byte{0}, util.Must(protorecord.Marshal(hoistedKeys.ToBuilder().Build()))...),
+	)
+	require.NoError(t, err)
 	recursiveComputer := model_evaluation.NewRecursiveComputer(
 		computer,
 		queues,
@@ -1132,13 +1123,6 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 		require.Equal(t, []uint32{keyD}, getTopLevelKeys(t, h))
 	})
 
-	t.Run("NoSet", func(t *testing.T) {
-		// If no set is provided, all keys are hoisted.
-		h := newCacheTestHarness(t)
-		h.noHoistedKeys = true
-		require.Equal(t, []uint32{keyX, keyD}, getTopLevelKeys(t, h))
-	})
-
 	t.Run("SetChanges", func(t *testing.T) {
 		// Graphlets are only shared between builds that use the
 		// same set, so that their shape only depends on the
@@ -1158,16 +1142,10 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 		for i, tc := range []struct {
 			input         uint32
 			hoistedKeys   []uint32
-			noHoistedKeys bool
 			topLevelKeys  []uint32
 			evaluatedKeys []uint32
 		}{
 			{input: 40, topLevelKeys: []uint32{keyD}, evaluatedKeys: []uint32{keyX, keyY, keyZ, keyD}},
-			{input: 40, hoistedKeys: []uint32{keyX}, topLevelKeys: []uint32{keyX, keyD}},
-
-			// If no set is provided, all keys are hoisted.
-			// Only lookups of values are performed.
-			{input: 40, noHoistedKeys: true, topLevelKeys: []uint32{keyX, keyD}},
 			{input: 40, hoistedKeys: []uint32{keyX}, topLevelKeys: []uint32{keyX, keyD}},
 
 			// Graphlets created using the same set should
@@ -1183,7 +1161,6 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 			{input: 50, hoistedKeys: []uint32{keyX}, topLevelKeys: []uint32{keyX, keyD}},
 		} {
 			h.hoistedKeys = tc.hoistedKeys
-			h.noHoistedKeys = tc.noHoistedKeys
 			var topLevelKeys []uint32
 			h.inspect = cacheTestGetTopLevelKeys(ctx, t, keyD, []uint32{keyX, keyD}, &topLevelKeys)
 			value, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyI: tc.input, keyJ: 1}, keyD)
@@ -1300,22 +1277,6 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 		// when starting with an empty cache.
 		require.Equal(t, []uint32{keyR}, getTopLevelKeys(newCacheTestHarness(t), 1, []uint32{keyP, keyQ, keyW, keyR}))
 	})
-
-	t.Run("NoSetFirst", func(t *testing.T) {
-		// Values that are written by a build without a set
-		// should be usable by a build that has one.
-		h := newCacheTestHarness(t)
-		h.noHoistedKeys = true
-		overrides := map[uint32]uint32{keyI: 42, keyJ: 1}
-		value, _ := h.build(ctx, t, functions, overrides, keyD)
-		require.Equal(t, uint32(42), value)
-
-		h.noHoistedKeys = false
-		h.hoistedKeys = []uint32{keyX}
-		value, evaluations := h.build(ctx, t, functions, overrides, keyD)
-		require.Equal(t, uint32(42), value)
-		require.Empty(t, evaluations)
-	})
 }
 
 func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
@@ -1362,7 +1323,7 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		h.storage,
 		h.storage,
 		/* valueGranularityTagKeyReference = */ object.MustNewSHA256V1LocalReference("9aa6b4ec3b3a1b6c3c4d7b0b07dcb1f3ee5e2e2a59a4b2e5e1f4e0de8d0e5c1a", 100, 0, 0, 0),
-		/* graphletGranularityTagKeyReference = */ object.LocalReference{},
+		/* graphletGranularityTagKeyReference = */ object.MustNewSHA256V1LocalReference("6a3a2b8f9d0c4e5f1b2a3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081", 100, 0, 0, 0),
 		h.graphletReader,
 		h.lookupResultReader,
 		h.lookupResultInitialReader,
@@ -1374,7 +1335,7 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		h.clock,
 		cacheTestIndirectionMaximumAge,
 		cacheTestMinimumCachedGraphletHeight,
-		/* hoistedKeys = */ nil,
+		/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 		h.verifyListedClaims,
 	)
 	for key := uint32(1); key <= overriddenKeys; key++ {
@@ -1537,21 +1498,6 @@ func TestRecursiveComputerCacheEntries(t *testing.T) {
 			require.ElementsMatch(t, testCase.evaluatedKeys, slices.Collect(maps.Keys(evaluations)))
 		})
 	}
-
-	t.Run("NoSetLookups", func(t *testing.T) {
-		// If no set of hoisted keys is provided, there are no
-		// entries for graphlets. Lookups should always be
-		// evaluated.
-		h := newCacheTestHarness(t)
-		h.isLookup = allLookups
-		h.noHoistedKeys = true
-		for i := 1; i <= 2; i++ {
-			value, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyI: 10, keyJ: 1}, keyD)
-			require.Equal(t, uint32(31), value)
-			require.ElementsMatch(t, []uint32{keyX, keyY, keyZ, keyD}, slices.Collect(maps.Keys(evaluations)))
-			require.Len(t, h.storage.tags, i*tagsPerEntry)
-		}
-	})
 
 	t.Run("TallGraphlets", func(t *testing.T) {
 		// Keys X and Y are both at the root of a binary tree of

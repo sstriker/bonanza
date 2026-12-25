@@ -923,21 +923,6 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		logger.Fatal(formatted.Textf("Failed to create overrides list object: %s", err))
 	}
 
-	// If a set of keys to hoist is available, upload it together
-	// with the action, so that the builder uses it to determine how
-	// results are partitioned into graphlets.
-	var createdHoistedKeys *model_core.Decodable[model_core.CreatedObject[dag.ObjectContentsWalker]]
-	if hoistedKeys != nil {
-		created, err := model_core.NewDeterministicMessageObjectCreator[dag.ObjectContentsWalker, model_evaluation_pb.HoistedKeysView](
-			referenceFormat,
-			evaluationEncoder,
-		).CreateObject(model_core.NewSimplePatchedMessage[dag.ObjectContentsWalker](hoistedKeys.ToBuilder().Build()))
-		if err != nil {
-			logger.Fatal(formatted.Textf("Failed to create set of hoisted keys: %s", err))
-		}
-		createdHoistedKeys = &created
-	}
-
 	return performEvaluation(ctx, logger, commonFlags, &evaluationRequest{
 		commandName:                 commandName,
 		uploadDescription:           "Uploading module sources",
@@ -956,7 +941,7 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		evaluationEncoder:  evaluationEncoder,
 		chunkingParameters: chunkingParameters,
 		createdOverrides:   &createdOverrides,
-		createdHoistedKeys: createdHoistedKeys,
+		hoistedKeys:        hoistedKeys,
 		requestedKey:       model_core.NewSimplePatchedMessage[dag.ObjectContentsWalker](protorecord.NewEmbedded(getRequestedKey(currentPackage), noLinks)),
 		linkedEncoders: []protorecord.Built[browser_pb.RecentlyObservedEncoderView]{
 			newLinkedEncoder("DirectoryAccessParameters", "encoders", directoryEncoders),

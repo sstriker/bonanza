@@ -197,7 +197,7 @@ message Action {
   // evaluations can be compared.
   bonanza.model.chunking.Parameters chunking_parameters = 3;
 
-  // If set, the keys that should be hoisted. This is used to decide how
+  // The keys that should be hoisted. This is used to decide how
   // the results of the evaluation are partitioned into graphlets.
   //
   // Whenever a key depends on another key, the evaluation of the
@@ -219,11 +219,10 @@ message Action {
   // set. Values of individual keys are shared regardless of the set
   // that is provided.
   //
-  // If not set, all keys are hoisted. This means that graphlets only
-  // contain the evaluation of a single key, and that cache lookups are
-  // only performed for the values of individual keys. Note that this
-  // differs from providing a set that is empty, which causes keys
-  // to be hoisted based on the height of their graphlets.
+  // If the set is empty, only keys that are overridden are hoisted,
+  // in addition to ones that are hoisted based on the height of their
+  // graphlets. As an empty set would be stored as an object of zero
+  // bytes, this field is left unset in that case.
   bonanza.model.core.DecodableReference hoisted_keys_reference = 4
       [(bonanza.model.core.object_type) = HoistedKeys];
 }
