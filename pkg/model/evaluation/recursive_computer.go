@@ -132,6 +132,7 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	lookupResultCreator                model_core.KeyedMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResultView]
 	clock                              clock.Clock
 	hoistedKeys                        *HoistedKeys
+	footprints                         footprints[TReference, TMetadata]
 
 	claimsOwn                  prometheus.Counter
 	claimsAdoptedSameIdentity  prometheus.Counter
@@ -423,6 +424,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	minimumCachedGraphletHeight uint32,
 	maximumAwaitingUploadKeys uint64,
 	maximumResidentKeys uint64,
+	footprintLimits FootprintLimits,
 	hoistedKeys *HoistedKeys,
 	verifyListedClaims bool,
 ) *RecursiveComputer[TReference, TMetadata] {
@@ -484,6 +486,11 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		drained:                   make(chan struct{}),
 		impureKeySetsSeed:         maphash.MakeSeed(),
 		impureKeySets:             newWeakMap[uint64, impureKeySet[TReference]](),
+	}
+	if footprintLimits.MaximumSourceKeys == 0 {
+		rc.footprints = disabledFootprints[TReference, TMetadata]{}
+	} else {
+		rc.footprints = newEnabledFootprints(rc, footprintLimits)
 	}
 	if maximumResidentKeys == 0 {
 		rc.residentKeys = &unboundedResidentKeys[TReference, TMetadata]{
@@ -669,7 +676,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 
 	newValueState, missingDependencies := valueState.evaluate(ctx, rc, ks)
 	if len(missingDependencies) == 0 {
-		newValueState = rc.residentKeys.finishEvaluation(ctx, ks, newValueState)
+		keyFootprint := rc.footprints.computeKeyFootprint(ctx, ks, newValueState)
+		newValueState = rc.footprints.wrapEvaluated(rc.residentKeys.finishEvaluation(ctx, ks, newValueState), keyFootprint)
 	}
 
 	rc.lock.Lock()

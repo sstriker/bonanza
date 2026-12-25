@@ -139,6 +139,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* minimumCachedGraphletHeight = */ 6,
 			/* maximumAwaitingUploadKeys = */ 0,
 			/* maximumResidentKeys = */ 0,
+			model_evaluation.FootprintLimits{},
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -269,6 +270,7 @@ func TestRecursiveComputer(t *testing.T) {
 					/* minimumCachedGraphletHeight = */ 6,
 					/* maximumAwaitingUploadKeys = */ 0,
 					/* maximumResidentKeys = */ 0,
+					model_evaluation.FootprintLimits{},
 					/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 					/* verifyListedClaims = */ false,
 				)
@@ -373,6 +375,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* minimumCachedGraphletHeight = */ 6,
 			/* maximumAwaitingUploadKeys = */ 0,
 			/* maximumResidentKeys = */ 0,
+			model_evaluation.FootprintLimits{},
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -453,6 +456,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* minimumCachedGraphletHeight = */ 6,
 			/* maximumAwaitingUploadKeys = */ 0,
 			/* maximumResidentKeys = */ 0,
+			model_evaluation.FootprintLimits{},
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -539,6 +543,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* minimumCachedGraphletHeight = */ 6,
 			/* maximumAwaitingUploadKeys = */ 0,
 			/* maximumResidentKeys = */ 0,
+			model_evaluation.FootprintLimits{},
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -626,6 +631,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* minimumCachedGraphletHeight = */ 6,
 			/* maximumAwaitingUploadKeys = */ 0,
 			/* maximumResidentKeys = */ 0,
+			model_evaluation.FootprintLimits{},
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -762,6 +768,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* minimumCachedGraphletHeight = */ 6,
 			/* maximumAwaitingUploadKeys = */ 0,
 			/* maximumResidentKeys = */ 0,
+			model_evaluation.FootprintLimits{},
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -855,6 +862,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* minimumCachedGraphletHeight = */ 6,
 			/* maximumAwaitingUploadKeys = */ 0,
 			/* maximumResidentKeys = */ 0,
+			model_evaluation.FootprintLimits{},
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -956,6 +964,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* minimumCachedGraphletHeight = */ 6,
 			/* maximumAwaitingUploadKeys = */ 0,
 			/* maximumResidentKeys = */ 0,
+			model_evaluation.FootprintLimits{},
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -1070,6 +1079,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* minimumCachedGraphletHeight = */ 6,
 			/* maximumAwaitingUploadKeys = */ 0,
 			/* maximumResidentKeys = */ 0,
+			model_evaluation.FootprintLimits{},
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -1186,6 +1196,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* minimumCachedGraphletHeight = */ 6,
 			/* maximumAwaitingUploadKeys = */ 0,
 			/* maximumResidentKeys = */ 0,
+			model_evaluation.FootprintLimits{},
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -1298,6 +1309,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* minimumCachedGraphletHeight = */ 6,
 			/* maximumAwaitingUploadKeys = */ 0,
 			/* maximumResidentKeys = */ 0,
+			model_evaluation.FootprintLimits{},
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -1412,6 +1424,7 @@ func TestRecursiveComputerObject(t *testing.T) {
 			/* minimumCachedGraphletHeight = */ 6,
 			/* maximumAwaitingUploadKeys = */ 0,
 			/* maximumResidentKeys = */ 0,
+			model_evaluation.FootprintLimits{},
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		), queues

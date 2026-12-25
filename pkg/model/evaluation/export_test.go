@@ -3,6 +3,7 @@ package evaluation
 import (
 	"context"
 	"errors"
+	"runtime"
 	"weak"
 
 	model_core "bonanza.build/pkg/model/core"
@@ -200,4 +201,97 @@ func (rc *RecursiveComputer[TReference, TMetadata]) EvaluateNewestRequestsFirstF
 	rc.lock.Lock()
 	defer rc.lock.Unlock()
 	rc.residentKeys.(*boundedResidentKeys[TReference, TMetadata]).switchToNewestFirstLocked()
+}
+
+// getKeyFootprintLocked returns the role of an evaluated key in
+// footprints, if the build computes them.
+func (*RecursiveComputer[TReference, TMetadata]) getKeyFootprintLocked(ks *KeyState[TReference, TMetadata]) (*keyFootprint[TReference], bool) {
+	vs, ok := ks.valueState.(*footprintValueState[TReference, TMetadata])
+	if !ok {
+		return nil, false
+	}
+	return vs.footprint, true
+}
+
+// HasKeyFootprintForTesting returns whether the value state of a key
+// that has been evaluated describes its role in footprints.
+func (rc *RecursiveComputer[TReference, TMetadata]) HasKeyFootprintForTesting(ks *KeyState[TReference, TMetadata]) bool {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	_, ok := rc.getKeyFootprintLocked(ks)
+	return ok
+}
+
+// GetFootprintForTesting returns the references of the source keys and
+// of the value leaves of the footprint of a key that has been
+// evaluated, value leaves that are tree keys first. If inherited is
+// set, the footprint that keys depending on the key inherit from it is
+// returned instead. False is returned if there is none.
+func (rc *RecursiveComputer[TReference, TMetadata]) GetFootprintForTesting(ks *KeyState[TReference, TMetadata], inherited bool) ([]object.LocalReference, []object.LocalReference, bool) {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	kf, ok := rc.getKeyFootprintLocked(ks)
+	if !ok {
+		return nil, nil, false
+	}
+	fp := kf.own
+	if inherited {
+		fp = kf.inherited
+	}
+	if fp == nil {
+		return nil, nil, false
+	}
+	getReferences := func(sets ...*footprintKeySet[TReference]) []object.LocalReference {
+		references := []object.LocalReference{}
+		for _, set := range sets {
+			for _, k := range set.keys {
+				references = append(references, k.reference)
+			}
+		}
+		return references
+	}
+	return getReferences(fp.sourceKeys), getReferences(fp.treeValueLeaves, fp.otherValueLeaves), true
+}
+
+// IsValueLeafForTesting returns whether the value of a key that has been
+// evaluated stands for everything it read in footprints.
+func (rc *RecursiveComputer[TReference, TMetadata]) IsValueLeafForTesting(ks *KeyState[TReference, TMetadata]) bool {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	kf, ok := rc.getKeyFootprintLocked(ks)
+	return ok && kf.isValueLeaf
+}
+
+// GetImpureKeysBelowForTesting returns the references of the impure keys
+// below a key that has been evaluated, down to the value leaves of its
+// footprint. False is returned if they are not known.
+func (rc *RecursiveComputer[TReference, TMetadata]) GetImpureKeysBelowForTesting(ks *KeyState[TReference, TMetadata]) ([]object.LocalReference, bool) {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	kf, ok := rc.getKeyFootprintLocked(ks)
+	if !ok || !kf.impureKeysBelowKnown {
+		return nil, false
+	}
+	keyReferences := []object.LocalReference{}
+	for _, claim := range kf.impureKeysBelow.getClaims() {
+		keyReferences = append(keyReferences, claim.keyReference)
+	}
+	return keyReferences, true
+}
+
+// GetFootprintKeysCountForTesting returns the number of keys of
+// footprints that are interned and still referenced, after collecting
+// garbage.
+func (rc *RecursiveComputer[TReference, TMetadata]) GetFootprintKeysCountForTesting() int {
+	runtime.GC()
+	fs := rc.footprints.(*enabledFootprints[TReference, TMetadata]).sets
+	fs.lock.Lock()
+	defer fs.lock.Unlock()
+	count := 0
+	for _, k := range fs.keys.entries {
+		if k.Value() != nil {
+			count++
+		}
+	}
+	return count
 }

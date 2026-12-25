@@ -499,6 +499,7 @@ type ActionBuilder struct {
 	f2    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[core.AnyView, wellknown.EmptyView]]]
 	f3    protorecord.Built[chunking.ParametersView]
 	f4    protorecord.Built[core.DecodableReferenceView]
+	f5    uint32
 	state uint8
 }
 
@@ -533,6 +534,13 @@ func (b *ActionBuilder) SetHoistedKeysReference(value protorecord.Built[core.Dec
 	return b
 }
 
+// SetMaximumFootprintSourceKeys sets field maximum_footprint_source_keys.
+func (b *ActionBuilder) SetMaximumFootprintSourceKeys(value uint32) *ActionBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f5 = value
+	return b
+}
+
 // HasOverridesReference returns whether field overrides_reference is set.
 func (b *ActionBuilder) HasOverridesReference() bool {
 	return b.f1.IsSet()
@@ -546,6 +554,11 @@ func (b *ActionBuilder) HasChunkingParameters() bool {
 // HasHoistedKeysReference returns whether field hoisted_keys_reference is set.
 func (b *ActionBuilder) HasHoistedKeysReference() bool {
 	return b.f4.IsSet()
+}
+
+// GetMaximumFootprintSourceKeys returns the value of field maximum_footprint_source_keys.
+func (b *ActionBuilder) GetMaximumFootprintSourceKeys() uint32 {
+	return b.f5
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -575,14 +588,18 @@ func (b *ActionBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		payloadsSize += uint64(b.f4.SizeBytes())
 		flags |= b.f4.Flags()
 	}
+	if !(b.f5 == 0) {
+		mask |= 0x40
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f5)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ActionBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [4]int
-	var layouts [4]protorecord.FieldLayout
+	var sizes [5]int
+	var layouts [5]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -614,6 +631,11 @@ func (b *ActionBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if !(b.f5 == 0) {
+		mask |= 0x40
+		sizes[n] = protorecord.SizeUint(uint64(b.f5))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -629,6 +651,9 @@ func (b *ActionBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x20 != 0 {
 		dst = b.f4.AppendTo(dst)
+	}
+	if mask&0x40 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f5))
 	}
 	return dst
 }

@@ -198,6 +198,10 @@ type cacheTestComputer struct {
 	// Keys whose evaluation fails once their dependencies are
 	// available.
 	fails func(key uint32) bool
+	// Whether a key is a tree key, and if so, the key from which it
+	// is narrowed, if any.
+	narrowedFrom    func(key uint32) (parent uint32, isNarrowed, isTree bool)
+	isFootprintLeaf func(key uint32) bool
 
 	lock        sync.Mutex
 	evaluations map[uint32]int
@@ -269,16 +273,30 @@ func (c *cacheTestComputer) IdentifiesImpure(key model_core.TopLevelMessage[mode
 	return ok && c.identifiesImpure != nil && c.identifiesImpure(n.Value)
 }
 
-func (*cacheTestComputer) IsTreeKey(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
-	return false
+func (c *cacheTestComputer) IsTreeKey(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
+	n, ok := decodeTestKey(key).(*wrapperspb.UInt32Value)
+	if !ok || c.narrowedFrom == nil {
+		return false
+	}
+	_, _, isTree := c.narrowedFrom(n.Value)
+	return isTree
 }
 
-func (*cacheTestComputer) NarrowedFrom(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) (model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], bool) {
-	return model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]{}, false
+func (c *cacheTestComputer) NarrowedFrom(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) (model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], bool) {
+	n, ok := decodeTestKey(key).(*wrapperspb.UInt32Value)
+	if !ok || c.narrowedFrom == nil {
+		return model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]{}, false
+	}
+	parent, isNarrowed, _ := c.narrowedFrom(n.Value)
+	if !isNarrowed {
+		return model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]{}, false
+	}
+	return cacheTestKey(parent), true
 }
 
-func (*cacheTestComputer) IsFootprintLeaf(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
-	return false
+func (c *cacheTestComputer) IsFootprintLeaf(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
+	n, ok := decodeTestKey(key).(*wrapperspb.UInt32Value)
+	return ok && c.isFootprintLeaf != nil && c.isFootprintLeaf(n.Value)
 }
 
 // GetIdentity returns that values of impure keys identify themselves,
@@ -359,6 +377,15 @@ type cacheTestHarness struct {
 	// newest requests first right away.
 	maximumResidentKeys         uint64
 	evaluateNewestRequestsFirst bool
+
+	// The limits on footprints of the next build. Footprints are
+	// computed if the maximum number of source keys is not zero.
+	footprintLimits model_evaluation.FootprintLimits
+	// If set, called to determine whether a key is a tree key, and
+	// if so, from which key it is narrowed.
+	narrowedFrom func(key uint32) (parent uint32, isNarrowed, isTree bool)
+	// If set, called to determine whether a key is a footprint leaf.
+	isFootprintLeaf func(key uint32) bool
 
 	// The RecursiveComputer of the current build. This allows
 	// functions to upload results while evaluation is in progress.
@@ -570,6 +597,7 @@ func (h *cacheTestHarness) newRecursiveComputer(t *testing.T, computer *cacheTes
 		cacheTestMinimumCachedGraphletHeight,
 		h.maximumAwaitingUploadKeys,
 		h.maximumResidentKeys,
+		h.footprintLimits,
 		hoistedKeys,
 		verifyListedClaims,
 	)
@@ -630,6 +658,8 @@ func (h *cacheTestHarness) tryBuild(
 		identity:         h.identity,
 		identifiesImpure: h.identifiesImpure,
 		fails:            h.fails,
+		narrowedFrom:     h.narrowedFrom,
+		isFootprintLeaf:  h.isFootprintLeaf,
 		evaluations:      map[uint32]int{},
 	}
 	h.builds++
@@ -691,6 +721,8 @@ func (h *cacheTestHarness) buildRestarting(
 		identity:         h.identity,
 		identifiesImpure: h.identifiesImpure,
 		fails:            h.fails,
+		narrowedFrom:     h.narrowedFrom,
+		isFootprintLeaf:  h.isFootprintLeaf,
 		evaluations:      map[uint32]int{},
 	}
 	h.builds++
@@ -1401,6 +1433,7 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		cacheTestMinimumCachedGraphletHeight,
 		/* maximumAwaitingUploadKeys = */ 0,
 		/* maximumResidentKeys = */ 0,
+		model_evaluation.FootprintLimits{},
 		/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 		h.verifyListedClaims,
 	)
