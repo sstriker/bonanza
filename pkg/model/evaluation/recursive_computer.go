@@ -1313,9 +1313,10 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) GetObject(patch
 	return object, true
 }
 
-// getGraphletLayout determines which dependencies of a key are stored
-// above or below it. As this requires access to the value states of the
-// dependencies, it acquires the RecursiveComputer's lock.
+// getGraphletLayoutLocked determines which dependencies of a key are
+// stored above or below it. As this requires access to the value states
+// of the dependencies, it must be called with the RecursiveComputer's
+// lock held.
 //
 // Dependencies are hoisted if they are overridden, or if they are part
 // of the set of hoisted keys that was provided by the client (see
@@ -1329,9 +1330,7 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) GetObject(patch
 // function may thus be called once more when constructing the graphlet,
 // so that the nested dependencies don't need to be tracked in the value
 // state.
-func (rc *RecursiveComputer[TReference, TMetadata]) getGraphletLayout(ks *KeyState[TReference, TMetadata], directVariableDependencies []*KeyState[TReference, TMetadata]) GraphletLayout[*KeyState[TReference, TMetadata]] {
-	rc.lock.RLock()
-	defer rc.lock.RUnlock()
+func (*RecursiveComputer[TReference, TMetadata]) getGraphletLayoutLocked(ks *KeyState[TReference, TMetadata], directVariableDependencies []*KeyState[TReference, TMetadata]) GraphletLayout[*KeyState[TReference, TMetadata]] {
 	return NewGraphletLayout(ks, directVariableDependencies, &GraphletLayoutParameters[*KeyState[TReference, TMetadata]]{
 		MustHoist: func(ksDep *KeyState[TReference, TMetadata]) bool {
 			return ksDep.valueState.isOverridden() || ksDep.hoisted
@@ -1357,7 +1356,9 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesCompu
 	if len(directVariableDependencies) == 0 {
 		panic("key does not have any direct variable dependencies")
 	}
-	layout := rc.getGraphletLayout(ks, directVariableDependencies)
+	rc.lock.RLock()
+	layout := rc.getGraphletLayoutLocked(ks, directVariableDependencies)
+	rc.lock.RUnlock()
 	hoistedVariableDependencies := sortedKeyStates(layout.Hoisted)
 	if len(hoistedVariableDependencies) == 0 {
 		panic("key does not have any hoisted variable dependencies")
@@ -1967,7 +1968,9 @@ func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) getHois
 func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) buildGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], value model_core.TopLevelMessage[[]byte, TReference]) (variableDependenciesMarshaledValueState[TReference, TMetadata], model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
 	// Attach evaluations of direct and transitive dependencies that
 	// did not get hoisted to the parent.
-	layout := rc.getGraphletLayout(ks, vs.directVariableDependencies)
+	rc.lock.RLock()
+	layout := rc.getGraphletLayoutLocked(ks, vs.directVariableDependencies)
+	rc.lock.RUnlock()
 	nestedVariableDependencies := sortedKeyStates(layout.Nested)
 
 	dependencyEvaluations, err := rc.getEvaluationsForSortedList(ctx, nestedVariableDependencies)
