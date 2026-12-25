@@ -342,6 +342,9 @@ type cacheTestHarness struct {
 	// next build before evaluation is paused.
 	maximumAwaitingUploadKeys uint64
 
+	// The bound on resident keys of the next build.
+	maximumResidentKeys uint64
+
 	// The RecursiveComputer of the current build. This allows
 	// functions to upload results while evaluation is in progress.
 	recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]
@@ -358,6 +361,23 @@ const (
 
 func newCacheTestHarness(t *testing.T) *cacheTestHarness {
 	return newCacheTestHarnessWithStorage(newCacheTestStorage())
+}
+
+// cacheTestResidentKeys is the bound on resident keys with which the
+// harnesses of a suite of tests perform builds, so that suites can be
+// run with and without a bound.
+type cacheTestResidentKeys struct {
+	maximumResidentKeys uint64
+}
+
+func (rk cacheTestResidentKeys) newHarness(t *testing.T) *cacheTestHarness {
+	return rk.newHarnessWithStorage(newCacheTestStorage())
+}
+
+func (rk cacheTestResidentKeys) newHarnessWithStorage(storage *cacheTestStorage) *cacheTestHarness {
+	h := newCacheTestHarnessWithStorage(storage)
+	h.maximumResidentKeys = rk.maximumResidentKeys
+	return h
 }
 
 // newCacheTestHarnessWithStorage creates a harness for performing
@@ -532,6 +552,7 @@ func (h *cacheTestHarness) newRecursiveComputer(t *testing.T, computer *cacheTes
 		cacheTestIndirectionMaximumAge,
 		cacheTestMinimumCachedGraphletHeight,
 		h.maximumAwaitingUploadKeys,
+		h.maximumResidentKeys,
 		hoistedKeys,
 		verifyListedClaims,
 	)
@@ -665,6 +686,10 @@ func (h *cacheTestHarness) buildRestarting(
 }
 
 func TestRecursiveComputerCache(t *testing.T) {
+	testRecursiveComputerCache(t, cacheTestResidentKeys{})
+}
+
+func testRecursiveComputerCache(t *testing.T, residentKeys cacheTestResidentKeys) {
 	ctx := context.Background()
 
 	// Keys for which overrides are provided.
@@ -676,7 +701,7 @@ func TestRecursiveComputerCache(t *testing.T) {
 		// The root key always depends on the same set of keys.
 		// Results for different values of these keys may be
 		// stored in the cache simultaneously.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
 			keyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
 				a, okA := get(keyA)
@@ -710,7 +735,7 @@ func TestRecursiveComputerCache(t *testing.T) {
 		// of keys stored in the initial lookup result don't fit
 		// inline, causing them to be spilled. Subsequent builds
 		// should still be able to obtain cache hits.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		const firstDependency, dependenciesCount = 1000, 1000
 		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
 			keyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
@@ -757,7 +782,7 @@ func TestRecursiveComputerCache(t *testing.T) {
 		// Cache entries need to be merged, so that keys whose
 		// dependencies vary between evaluations can still be
 		// obtained from the cache.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		for i, step := range []struct {
 			a, b, c, value uint32
 			expectHit      bool
@@ -815,7 +840,7 @@ func TestRecursiveComputerCache(t *testing.T) {
 			},
 		}
 
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		for i, step := range []struct {
 			a, b, value uint32
 			expectHit   bool
@@ -861,7 +886,7 @@ func TestRecursiveComputerCache(t *testing.T) {
 			{name: "Expired", elapsed: cacheTestIndirectionMaximumAge * 2, expectFinalHit: false},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				h := newCacheTestHarness(t)
+				h := residentKeys.newHarness(t)
 				_, evaluations := h.build(ctx, t, varyingFunctions, map[uint32]uint32{keyA: 0, keyB: 5, keyC: 7}, keyRoot)
 				require.NotZero(t, evaluations[keyRoot])
 				_, evaluations = h.build(ctx, t, varyingFunctions, map[uint32]uint32{keyA: 1, keyB: 5, keyC: 7}, keyRoot)
@@ -909,7 +934,7 @@ func TestRecursiveComputerCache(t *testing.T) {
 			},
 		}
 
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		value, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyX: 1, keyY: 4}, keyR)
 		require.Equal(t, uint32(4), value)
 		require.NotZero(t, evaluations[keyM])
@@ -986,6 +1011,10 @@ func (q *cacheLookupTestQueues) ProcessAllEvaluatableKeys(group program.Group, c
 }
 
 func TestRecursiveComputerCacheLookupQueue(t *testing.T) {
+	testRecursiveComputerCacheLookupQueue(t, cacheTestResidentKeys{})
+}
+
+func testRecursiveComputerCacheLookupQueue(t *testing.T, residentKeys cacheTestResidentKeys) {
 	// Cache lookups should be processed by the cache lookup queue,
 	// so that they don't occupy the queue that is used to evaluate
 	// keys. Only keys for which the lookup yields a miss should be
@@ -1003,7 +1032,7 @@ func TestRecursiveComputerCacheLookupQueue(t *testing.T) {
 			return b + 1, ok
 		},
 	}
-	h := newCacheTestHarness(t)
+	h := residentKeys.newHarness(t)
 
 	// Populate the cache.
 	h.queues = newCacheLookupTestQueues(true)
@@ -1054,6 +1083,10 @@ func cacheTestGetTopLevelKeys(ctx context.Context, t *testing.T, root uint32, ke
 }
 
 func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
+	testRecursiveComputerCacheHoistedKeys(t, cacheTestResidentKeys{})
+}
+
+func testRecursiveComputerCacheHoistedKeys(t *testing.T, residentKeys cacheTestResidentKeys) {
 	// Key D depends on key X, which returns the value of overridden
 	// key I. Whether D hoists or nests X depends on whether X is
 	// part of the set of hoisted keys. D also depends on Y and Z,
@@ -1111,17 +1144,17 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 	t.Run("Empty", func(t *testing.T) {
 		// If the set is empty, all keys are nested, as their
 		// graphlets all have the same height.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		require.Equal(t, []uint32{keyD}, getTopLevelKeys(t, h))
 	})
 
 	t.Run("Hoisted", func(t *testing.T) {
 		// Keys that are part of the set are hoisted.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		h.hoistedKeys = []uint32{keyX}
 		require.Equal(t, []uint32{keyX, keyD}, getTopLevelKeys(t, h))
 
-		h = newCacheTestHarness(t)
+		h = residentKeys.newHarness(t)
 		h.hoistedKeys = []uint32{keyD, keyX}
 		require.Equal(t, []uint32{keyX, keyD}, getTopLevelKeys(t, h))
 	})
@@ -1129,7 +1162,7 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 	t.Run("OnlyRootHoisted", func(t *testing.T) {
 		// Hoisting a key does not affect whether its own
 		// dependencies are nested.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		h.hoistedKeys = []uint32{keyD}
 		require.Equal(t, []uint32{keyD}, getTopLevelKeys(t, h))
 	})
@@ -1140,7 +1173,7 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 		// inputs used to look them up. Builds using a different
 		// set should still be able to reuse existing values,
 		// laying out graphlets according to their own set.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
 			keyX: func(get func(uint32) (uint32, bool)) (uint32, bool) {
 				i, ok := get(keyI)
@@ -1185,10 +1218,10 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 		// Keys that are requested should use the same layout as
 		// when they are a dependency of another key, so that
 		// their graphlets can be shared between both roles.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		h.hoistedKeys = []uint32{keyX}
 		require.Equal(t, []uint32{keyX, keyD}, getTopLevelKeys(t, h))
-		h = newCacheTestHarness(t)
+		h = residentKeys.newHarness(t)
 		h.hoistedKeys = []uint32{keyX}
 		h.requestedKeys = []uint32{keyD}
 		require.Equal(t, []uint32{keyX, keyD}, getTopLevelKeys(t, h))
@@ -1217,7 +1250,7 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 				return k + p + z, okK && okP && okZ
 			},
 		}
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		for i, evaluatedKeys := range [][]uint32{
 			{keyX, keyY, keyZ, keyP, keyR},
 			{keyR},
@@ -1271,7 +1304,7 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 			return topLevelKeys
 		}
 
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		require.Equal(t, []uint32{keyP, keyR}, getTopLevelKeys(h, 0, []uint32{keyX, keyY, keyQ, keyW, keyP, keyR}))
 		require.Equal(t, []uint32{keyR}, getTopLevelKeys(h, 1, []uint32{keyP}))
 		// As the second build could not reuse the graphlet of P,
@@ -1286,7 +1319,7 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 
 		// The layouts should be identical to the ones obtained
 		// when starting with an empty cache.
-		require.Equal(t, []uint32{keyR}, getTopLevelKeys(newCacheTestHarness(t), 1, []uint32{keyP, keyQ, keyW, keyR}))
+		require.Equal(t, []uint32{keyR}, getTopLevelKeys(residentKeys.newHarness(t), 1, []uint32{keyP, keyQ, keyW, keyR}))
 	})
 }
 
@@ -1347,6 +1380,7 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		cacheTestIndirectionMaximumAge,
 		cacheTestMinimumCachedGraphletHeight,
 		/* maximumAwaitingUploadKeys = */ 0,
+		/* maximumResidentKeys = */ 0,
 		/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 		h.verifyListedClaims,
 	)
@@ -1425,6 +1459,10 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 }
 
 func TestRecursiveComputerCacheEntries(t *testing.T) {
+	testRecursiveComputerCacheEntries(t, cacheTestResidentKeys{})
+}
+
+func testRecursiveComputerCacheEntries(t *testing.T, residentKeys cacheTestResidentKeys) {
 	ctx := context.Background()
 	const keyI, keyJ, keyX, keyY, keyZ, keyD = 1, 2, 1000, 1001, 1002, 1003
 
@@ -1491,7 +1529,7 @@ func TestRecursiveComputerCacheEntries(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := newCacheTestHarness(t)
+			h := residentKeys.newHarness(t)
 			h.isLookup = testCase.isLookup
 			h.hoistedKeys = testCase.hoistedKeys
 			value, _ := h.build(ctx, t, functions, map[uint32]uint32{keyI: 10, keyJ: 1}, keyD)
@@ -1519,7 +1557,7 @@ func TestRecursiveComputerCacheEntries(t *testing.T) {
 		// graphlets of the keys below them are not tall enough,
 		// and should not have any.
 		const height = cacheTestMinimumCachedGraphletHeight
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		h.isLookup = allLookups
 		functions := maps.Clone(functions)
 		nextKey := uint32(2000)
@@ -1569,7 +1607,7 @@ func TestRecursiveComputerCacheEntries(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := newCacheTestHarness(t)
+			h := residentKeys.newHarness(t)
 			h.isLookup = testCase.isLookup
 			functions := maps.Clone(functions)
 			getD := functions[keyD]
@@ -1637,7 +1675,7 @@ func TestRecursiveComputerCacheEntries(t *testing.T) {
 		// It may be discovered that the graphlet of a key is
 		// needed while its value is being uploaded. The key should
 		// be processed once more after that completes.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		functions := maps.Clone(functions)
 		getD := functions[keyD]
 		var startUpload func()

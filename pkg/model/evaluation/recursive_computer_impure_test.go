@@ -61,8 +61,8 @@ const (
 	impureTestKeyR = 30
 )
 
-func newImpureTestHarness(storage *cacheTestStorage) *cacheTestHarness {
-	h := newCacheTestHarnessWithStorage(storage)
+func newImpureTestHarness(residentKeys cacheTestResidentKeys, storage *cacheTestStorage) *cacheTestHarness {
+	h := residentKeys.newHarnessWithStorage(storage)
 	h.isImpure = func(key uint32) bool { return key == impureTestKeyI }
 	return h
 }
@@ -92,13 +92,17 @@ func objectReferences(storage *cacheTestStorage, parent, child object.LocalRefer
 }
 
 func TestRecursiveComputerImpure(t *testing.T) {
+	testRecursiveComputerImpure(t, cacheTestResidentKeys{})
+}
+
+func testRecursiveComputerImpure(t *testing.T, residentKeys cacheTestResidentKeys) {
 	ctx := context.Background()
 
 	t.Run("ClaimBeforeUse", func(t *testing.T) {
 		// Keys depending on an impure key may only obtain its
 		// value after storage has answered which claim it keeps.
 		storage := newCacheTestStorage()
-		h := newImpureTestHarness(storage)
+		h := newImpureTestHarness(residentKeys, storage)
 		var runs atomic.Uint32
 		var claimed, readBeforeClaim atomic.Bool
 		functions := impureTestFunctions(&runs)
@@ -139,13 +143,13 @@ func TestRecursiveComputerImpure(t *testing.T) {
 				// Let the first builder complete its
 				// build while the second one is about
 				// to claim its value.
-				value, _ := newImpureTestHarness(storage).build(ctx, t, impureTestFunctions(&runs1), overrides, impureTestKeyR)
+				value, _ := newImpureTestHarness(residentKeys, storage).build(ctx, t, impureTestFunctions(&runs1), overrides, impureTestKeyR)
 				require.Equal(t, impureTestRootValue(2001, 1), value)
 			}
 		}
 		// Let the second builder use other probe keys than
 		// the first one, so that it evaluates them.
-		h2 := newImpureTestHarness(storage)
+		h2 := newImpureTestHarness(residentKeys, storage)
 		h2.builds = 100
 		value, evaluations := h2.build(ctx, t, impureTestFunctions(&runs2), overrides, impureTestKeyR)
 		require.Equal(t, impureTestRootValue(2001, 1), value)
@@ -176,7 +180,7 @@ func TestRecursiveComputerImpure(t *testing.T) {
 		// up. It is the value of the claim that storage keeps,
 		// and the key is not computed again.
 		storage := newCacheTestStorage()
-		h := newImpureTestHarness(storage)
+		h := newImpureTestHarness(residentKeys, storage)
 		var runs atomic.Uint32
 		value, _ := h.build(ctx, t, impureTestFunctions(&runs), map[uint32]uint32{impureTestKeyA: 1, impureTestKeyB: 2}, impureTestKeyR)
 		require.Equal(t, impureTestRootValue(2001, 1), value)
@@ -219,7 +223,7 @@ func TestRecursiveComputerImpure(t *testing.T) {
 			keyY:  sum(keyI1, keyP2),
 			keyZ:  sum(keyY, keyW),
 		}
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		h.isImpure = func(key uint32) bool { return key == keyI1 || key == keyI2 }
 		h.identifiesImpure = func(key uint32) bool { return key == keyP2 }
 		var impureKeys [][]object.LocalReference
@@ -290,7 +294,7 @@ func TestRecursiveComputerImpure(t *testing.T) {
 	// returns the key hash of the tag holding the claims of I and
 	// the first claim that was written.
 	newListTestHarness := func(storage *cacheTestStorage) (*cacheTestHarness, func() impureTestClaim) {
-		h := newCacheTestHarnessWithStorage(storage)
+		h := residentKeys.newHarnessWithStorage(storage)
 		h.isImpure = func(key uint32) bool { return key == keyI }
 		var lock sync.Mutex
 		var claims []impureTestClaim
@@ -421,7 +425,7 @@ func TestRecursiveComputerImpure(t *testing.T) {
 			return map[uint32]uint32{impureTestKeyA: 1, impureTestKeyB: 2, keyC: c}
 		}
 		storage := newCacheTestStorage()
-		h := newCacheTestHarnessWithStorage(storage)
+		h := residentKeys.newHarnessWithStorage(storage)
 		h.queues = model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](1).NewQueues()
 		h.isImpure = func(key uint32) bool { return key == keyI || key == keyJ }
 		var claims []object.LocalReference
@@ -697,7 +701,7 @@ func TestRecursiveComputerImpure(t *testing.T) {
 			return map[uint32]uint32{impureTestKeyA: 1, impureTestKeyB: 2, keyC: c}
 		}
 		storage := newCacheTestStorage()
-		h := newCacheTestHarnessWithStorage(storage)
+		h := residentKeys.newHarnessWithStorage(storage)
 		h.isImpure = func(key uint32) bool { return key == keyI || key == keyJ }
 		h.identity = func(key, value uint32) uint32 { return value / 1000 }
 		var claims []impureTestClaim
@@ -934,7 +938,7 @@ func TestRecursiveComputerImpure(t *testing.T) {
 			keyT2: qThenP,
 		}
 		storage := newCacheTestStorage()
-		h := newCacheTestHarnessWithStorage(storage)
+		h := residentKeys.newHarnessWithStorage(storage)
 		h.isImpure = func(key uint32) bool { return key == keyI || key == keyJ }
 		h.identifiesImpure = func(key uint32) bool { return key == keyP }
 		h.identity = func(key, value uint32) uint32 { return value / 1000 }
@@ -1115,14 +1119,14 @@ func TestRecursiveComputerImpure(t *testing.T) {
 		var claims atomic.Int32
 		storage.onClaimTag = func(keyHash [sha256.Size]byte, reference object.LocalReference) {
 			if claims.Add(1) == 1 {
-				h2 := newCacheTestHarnessWithStorage(storage)
+				h2 := residentKeys.newHarnessWithStorage(storage)
 				h2.isImpure = func(key uint32) bool { return key == keyI }
 				h2.builds = 100
 				value, _ := h2.build(ctx, t, listTestFunctions(&runs2), listTestOverrides, keyY)
 				require.Equal(t, uint32(2501+2), value)
 			}
 		}
-		h1 := newCacheTestHarnessWithStorage(storage)
+		h1 := residentKeys.newHarnessWithStorage(storage)
 		h1.isImpure = func(key uint32) bool { return key == keyI }
 		value, _ := h1.build(ctx, t, listTestFunctions(&runs1), listTestOverrides, keyX)
 		require.Equal(t, uint32(2001+1), value)
@@ -1141,7 +1145,7 @@ func TestRecursiveComputerImpure(t *testing.T) {
 			x, ok := get(keyX)
 			return x + y, ok
 		}
-		h3 := newCacheTestHarnessWithStorage(storage)
+		h3 := residentKeys.newHarnessWithStorage(storage)
 		h3.isImpure = func(key uint32) bool { return key == keyI }
 		h3.builds = 200
 		value, evaluations, attempts, err := h3.buildRestarting(ctx, t, functions, listTestOverrides, keyYX)
@@ -1164,7 +1168,7 @@ func TestRecursiveComputerImpure(t *testing.T) {
 		for _, hoisted := range [][]uint32{nil, {impureTestKeyI}} {
 			resolvedTagsCounts := map[bool][]int{}
 			for _, impure := range []bool{false, true} {
-				h := newCacheTestHarness(t)
+				h := residentKeys.newHarness(t)
 				h.hoistedKeys = hoisted
 				if impure {
 					h.isImpure = func(key uint32) bool { return key == impureTestKeyI }

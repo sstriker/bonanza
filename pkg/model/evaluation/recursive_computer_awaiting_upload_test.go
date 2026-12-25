@@ -15,6 +15,10 @@ import (
 )
 
 func TestRecursiveComputerAwaitingUploadBound(t *testing.T) {
+	testRecursiveComputerAwaitingUploadBound(t, cacheTestResidentKeys{})
+}
+
+func testRecursiveComputerAwaitingUploadBound(t *testing.T, residentKeys cacheTestResidentKeys) {
 	ctx := context.Background()
 
 	// Key D depends on many keys X, which each depend on I. As none
@@ -54,7 +58,7 @@ func TestRecursiveComputerAwaitingUploadBound(t *testing.T) {
 	// newHarness creates a harness whose storage is slow to write
 	// tags, so that keys await upload while others are evaluated.
 	newHarness := func(t *testing.T, maximumAwaitingUploadKeys uint64) *cacheTestHarness {
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		h.queues = model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](evaluationConcurrency).NewQueues()
 		h.maximumAwaitingUploadKeys = maximumAwaitingUploadKeys
 		h.storage.onUpdateTag = func() { time.Sleep(time.Millisecond) }
