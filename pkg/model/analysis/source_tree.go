@@ -1118,6 +1118,7 @@ func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, can
 			originalName:              apparentRepo,
 			rootRepoComponent:         rootRepo.ToComponent(),
 			attrs:                     model_starlark.NewStructFromDict[TReference, TMetadata](nil, attrs),
+			buildEnvironment:          e,
 		},
 	}, Named:/* kwargs = */ nil})
 	if err != nil {
