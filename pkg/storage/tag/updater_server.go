@@ -29,26 +29,35 @@ func NewUpdaterServer(updater Updater[object.Namespace, []byte], clusterWatermar
 	}
 }
 
-func (s *updaterServer) UpdateTag(ctx context.Context, request *tag.UpdateTagRequest) (*emptypb.Empty, error) {
+// parseUpdateTagRequest validates and parses the fields of an
+// UpdateTagRequest.
+func (s *updaterServer) parseUpdateTagRequest(request *tag.UpdateTagRequest) (object.Namespace, Key, SignedValue, error) {
 	if err := s.clusterWatermark.ProcessLeaseValidationContext(request.GetLeaseValidationContext()); err != nil {
-		return nil, util.StatusWrap(err, "Invalid lease validation context")
+		return object.Namespace{}, Key{}, SignedValue{}, util.StatusWrap(err, "Invalid lease validation context")
 	}
 
 	namespace, err := object.NewNamespace(request.GetNamespace())
 	if err != nil {
-		return nil, util.StatusWrap(err, "Invalid namespace")
+		return object.Namespace{}, Key{}, SignedValue{}, util.StatusWrap(err, "Invalid namespace")
 	}
 
 	key, err := NewKeyFromProto(request.GetKey())
 	if err != nil {
-		return nil, util.StatusWrap(err, "Invalid key")
+		return object.Namespace{}, Key{}, SignedValue{}, util.StatusWrap(err, "Invalid key")
 	}
 
 	signedValue, err := NewSignedValueFromProto(request.GetSignedValue(), namespace.ReferenceFormat, key)
 	if err != nil {
-		return nil, util.StatusWrap(err, "Invalid signed value")
+		return object.Namespace{}, Key{}, SignedValue{}, util.StatusWrap(err, "Invalid signed value")
 	}
+	return namespace, key, signedValue, nil
+}
 
+func (s *updaterServer) UpdateTag(ctx context.Context, request *tag.UpdateTagRequest) (*emptypb.Empty, error) {
+	namespace, key, signedValue, err := s.parseUpdateTagRequest(request)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.updater.UpdateTag(ctx, namespace, key, signedValue, request.GetLease()); err != nil {
 		return nil, err
 	}

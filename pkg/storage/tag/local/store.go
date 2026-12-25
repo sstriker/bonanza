@@ -94,19 +94,23 @@ func (s *store) ResolveTag(ctx context.Context, namespace object.Namespace, key 
 	return valueWithLease.SignedValue, valueWithLease.Lease != 0 && valueWithLease.Lease >= leaseIncompleteCutoff, nil
 }
 
+// capLease caps a lease to the current time. Leases are computed by
+// the storage shard holding the object the tag references, based on
+// its own clock. This prevents clock skew from causing leases to remain
+// valid for longer than intended. Watermarks received from other shards
+// are capped in the same way.
+func capLease(lease object_flatbacked.Lease, now time.Time) object_flatbacked.Lease {
+	if leaseNow := object_flatbacked.NewLeaseFromTime(now); lease > leaseNow {
+		return leaseNow
+	}
+	return lease
+}
+
 func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease object_flatbacked.Lease) error {
 	if value.Value.KeepFirst {
 		return status.Error(codes.InvalidArgument, "Values that are claims cannot be written through UpdateTag()")
 	}
-
-	// Leases are computed by the storage shard holding the object
-	// the tag references, based on its own clock. Prevent clock
-	// skew from causing leases to remain valid for longer than
-	// intended by capping them to the current time. Watermarks
-	// received from other shards are capped in the same way.
-	if leaseNow := object_flatbacked.NewLeaseFromTime(s.clock.Now()); lease > leaseNow {
-		lease = leaseNow
-	}
+	lease = capLease(lease, s.clock.Now())
 
 	s.lock.Lock()
 	defer s.lock.Unlock()

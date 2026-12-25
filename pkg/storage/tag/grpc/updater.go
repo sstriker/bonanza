@@ -32,18 +32,24 @@ func NewUpdater(client tag_pb.UpdaterClient, leaseValidationContextSource object
 	}
 }
 
-func (d *updater) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease []byte) error {
+func newUpdateTagRequest(namespace object.Namespace, key tag.Key, value tag.SignedValue, lease []byte) (*tag_pb.UpdateTagRequest, error) {
 	keyMessage, err := key.ToProto()
 	if err != nil {
-		return util.StatusWrap(err, "Failed to marshal key")
+		return nil, util.StatusWrap(err, "Failed to marshal key")
 	}
-
-	request := tag_pb.UpdateTagRequest_builder{
+	return tag_pb.UpdateTagRequest_builder{
 		Namespace:   namespace.ToProto(),
 		Key:         keyMessage,
 		SignedValue: value.ToProto(),
 		Lease:       lease,
-	}.Build()
+	}.Build(), nil
+}
+
+func (d *updater) UpdateTag(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease []byte) error {
+	request, err := newUpdateTagRequest(namespace, key, value, lease)
+	if err != nil {
+		return err
+	}
 	_, err = object.CallWithLeaseValidationContext(
 		ctx,
 		d.leaseValidationContextSource,
