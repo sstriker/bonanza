@@ -2,12 +2,15 @@ package analysis
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"iter"
 	"slices"
 	"strings"
 
+	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/label"
 	model_command "bonanza.build/pkg/model/command"
 	model_core "bonanza.build/pkg/model/core"
@@ -25,6 +28,8 @@ import (
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
+	"github.com/buildbarn/go-cdc"
+	"github.com/kballard/go-shellquote"
 )
 
 // splitArgsTemplate preprocesses format strings that are provided to
@@ -495,7 +500,9 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetActionCommandValue(ct
 	directoryCreationParametersMessage := e.GetDirectoryCreationParametersValue(&model_analysis_pb.DirectoryCreationParameters_KeyBuilder{})
 	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
 	fileCreationParametersMessage := e.GetFileCreationParametersValue(&model_analysis_pb.FileCreationParameters_KeyBuilder{})
+	fileCreationParameters, gotFileCreationParameters := e.GetFileCreationParametersObject(&model_analysis_pb.FileCreationParameters_KeyBuilder{})
 	if !action.IsSet() ||
+		!gotFileCreationParameters ||
 		!allBuiltinsModulesNames.IsSet() ||
 		!gotActionEncoders ||
 		!directoryCreationParametersMessage.IsSet() ||
@@ -510,7 +517,6 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetActionCommandValue(ct
 	}
 
 	// Construct the list of command line arguments.
-	// TODO: Respect use_param_file().
 	referenceFormat := c.referenceFormat
 	argumentsBuilder := newArgumentsBuilder(ctx, &actionEncoders.Creators, referenceFormat, e)
 
@@ -530,20 +536,110 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetActionCommandValue(ct
 		environment:      e,
 		directoryReaders: directoryReaders,
 	}
+	outputDirectoryPath, err := getPackageOutputDirectoryPath(
+		model_core.Nested(id, id.Message.GetVariant().GetConfigurationReference()),
+		targetLabel.GetCanonicalPackage(),
+		model_analysis_pb.DirectoryLayout_INPUT_ROOT,
+	)
+	if err != nil {
+		return PatchedTargetActionCommandValue[TMetadata]{}, fmt.Errorf("failed to get package output directory: %w", err)
+	}
+	pushArgument := func(argument string) error {
+		return argumentsBuilder.PushChild(model_core.NewSimplePatchedMessage[TMetadata](newArgumentListLeaf(argument)))
+	}
+	var paramFiles []model_core.PatchedMessage[protorecord.Built[model_analysis_pb.TargetActionCommand_Value_ParamFileView], TMetadata]
+	discardParamFiles := func() {
+		for _, paramFile := range paramFiles {
+			paramFile.Discard()
+		}
+	}
 	var errIterArgs error
 	for argsView := range btree.AllLeaves(ctx, analysisReaders.Args, actionArguments, &errIterArgs) {
+		// If Args.use_param_file() was called, the arguments
+		// need to be gathered first, as it depends on their
+		// size whether they are spilled to a param file.
+		useParamFile := argsView.Message.GetUseParamFile()
+		// The arguments are kept grouped by the Args.add*()
+		// call that yielded them, as the flag_per_line format
+		// places each group on a line of its own.
+		var spillableArguments [][]string
+		spillableArgumentsSizeBytes := 0
+		emit := pushArgument
+		if useParamFile.IsSet() {
+			emit = func(argument string) error {
+				group := &spillableArguments[len(spillableArguments)-1]
+				*group = append(*group, argument)
+				spillableArgumentsSizeBytes += len(argument) + 1
+				return nil
+			}
+		}
+
 		var errIterAdd error
 		for addView := range btree.AllLeaves(ctx, analysisReaders.FormattedValues, model_core.Nested(argsView, argsView.Message.GetAdds()), &errIterAdd) {
-			if err := expandFormattedValues(expander, thread, addView, func(argument string) error {
-				return argumentsBuilder.PushChild(model_core.NewSimplePatchedMessage[TMetadata](newArgumentListLeaf(argument)))
-			}); err != nil {
+			spillableArguments = append(spillableArguments, nil)
+			if err := expandFormattedValues(expander, thread, addView, emit); err != nil {
+				discardParamFiles()
 				return PatchedTargetActionCommandValue[TMetadata]{}, err
 			}
 		}
 		if errIterAdd != nil {
+			discardParamFiles()
 			return PatchedTargetActionCommandValue[TMetadata]{}, errIterAdd
 		}
+
+		if useParamFile.IsSet() {
+			if useParamFile.GetUseAlways() || spillableArgumentsSizeBytes > maximumUnspilledArgsSizeBytes {
+				// Spill the arguments to a param file,
+				// replacing them by a single argument
+				// that refers to it.
+				paramFileContents, unspilledArguments, err := formatParamFile(spillableArguments, useParamFile.GetFormat())
+				if err != nil {
+					discardParamFiles()
+					return PatchedTargetActionCommandValue[TMetadata]{}, err
+				}
+				fileContents, err := model_filesystem.CreateFileMerkleTree(
+					ctx,
+					fileCreationParameters,
+					cdc.NewBytesPeeker(paramFileContents),
+					model_filesystem.NewSimpleFileMerkleTreeCapturer(e),
+				)
+				if err != nil {
+					discardParamFiles()
+					return PatchedTargetActionCommandValue[TMetadata]{}, fmt.Errorf("failed to create param file: %w", err)
+				}
+				paramFileName := getParamFileName(id.Message.GetActionId(), len(paramFiles))
+				paramFiles = append(paramFiles, model_core.NewPatchedMessage(
+					(&model_analysis_pb.TargetActionCommand_Value_ParamFileBuilder{}).
+						SetName(paramFileName).
+						SetProperties(
+							(&model_filesystem_pb.FilePropertiesBuilder{}).
+								SetContents(fileContents.Message).Build(),
+						).Build(),
+					fileContents.Patcher,
+				))
+				paramFilePath := append(slices.Clone(outputDirectoryPath), path.MustNewComponent(paramFileName)).GetUNIXString()
+				for _, argument := range append(
+					[]string{strings.Replace(useParamFile.GetParamFileArg(), "%s", paramFilePath, 1)},
+					unspilledArguments...,
+				) {
+					if err := pushArgument(argument); err != nil {
+						discardParamFiles()
+						return PatchedTargetActionCommandValue[TMetadata]{}, err
+					}
+				}
+			} else {
+				for _, group := range spillableArguments {
+					for _, argument := range group {
+						if err := pushArgument(argument); err != nil {
+							discardParamFiles()
+							return PatchedTargetActionCommandValue[TMetadata]{}, err
+						}
+					}
+				}
+			}
+		}
 	}
+	defer discardParamFiles()
 	if errIterArgs != nil {
 		return PatchedTargetActionCommandValue[TMetadata]{}, errIterArgs
 	}
@@ -575,14 +671,6 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetActionCommandValue(ct
 	outputPathPattern := model_command.NewPathPatternMatchingEverything[TMetadata]()
 	if packageRelativeOutputPathPattern.Message.IsSet() {
 		outputPathPattern = model_core.Patch(e, packageRelativeOutputPathPattern)
-	}
-	outputDirectoryPath, err := getPackageOutputDirectoryPath(
-		model_core.Nested(id, id.Message.GetVariant().GetConfigurationReference()),
-		targetLabel.GetCanonicalPackage(),
-		model_analysis_pb.DirectoryLayout_INPUT_ROOT,
-	)
-	if err != nil {
-		return PatchedTargetActionCommandValue[TMetadata]{}, fmt.Errorf("failed to get package output directory: %w", err)
 	}
 	outputPathPattern, err = model_command.PrependDirectoryToPathPattern(
 		ctx,
@@ -623,9 +711,82 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetActionCommandValue(ct
 		if err != nil {
 			return nil, err
 		}
+		paramFilesBuilder := make([]protorecord.Built[model_analysis_pb.TargetActionCommand_Value_ParamFileView], 0, len(paramFiles))
+		for _, paramFile := range paramFiles {
+			paramFilesBuilder = append(paramFilesBuilder, paramFile.Merge(patcher))
+		}
+		paramFiles = nil
 		return (&model_analysis_pb.TargetActionCommand_ValueBuilder{}).
-			SetCommandReference(patcher.AddDecodableReference(model_core.CopyDecodable(createdCommand, capturedCommand)).Build()), nil
+			SetCommandReference(patcher.AddDecodableReference(model_core.CopyDecodable(createdCommand, capturedCommand)).Build()).
+			SetParamFiles(protorecord.BuildRepeatedMessage(paramFilesBuilder...)), nil
 	})
+}
+
+// maximumUnspilledArgsSizeBytes is the size of the arguments of an
+// Args object above which they are spilled to a param file if
+// Args.use_param_file() was called without use_always. Systems tend to
+// limit the size of a single argument to 128 KiB and that of all
+// arguments and environment variables to a couple of megabytes. This
+// value leaves room for other arguments.
+const maximumUnspilledArgsSizeBytes = 1 << 16
+
+// getParamFileName returns the name of the file to which arguments of
+// an action are spilled. Each action has an input root of its own, so
+// the name only needs to be distinct from those of the files the
+// target declares.
+func getParamFileName(actionID []byte, index int) string {
+	hash := sha256.Sum256(actionID)
+	return fmt.Sprintf("params-%s-%d", hex.EncodeToString(hash[:16]), index)
+}
+
+// formatParamFile returns the contents of a param file holding the
+// provided arguments, in the format that was requested through
+// Args.set_param_file_format(). Arguments are grouped by the
+// Args.add*() call that yielded them.
+//
+// In the flag_per_line format, the arguments of each call are placed
+// on a single line, the first being separated from the others by '='.
+// Only lines starting with "--" are written to the param file. The
+// others are returned, so that they remain on the command line. This
+// is what Bazel does.
+func formatParamFile(argumentGroups [][]string, format model_analysis_pb.Args_UseParamFile_Format) ([]byte, []string, error) {
+	var out []byte
+	var unspilledArguments []string
+	switch format {
+	case model_analysis_pb.Args_UseParamFile_MULTILINE:
+		for _, group := range argumentGroups {
+			for _, argument := range group {
+				out = append(out, argument...)
+				out = append(out, '\n')
+			}
+		}
+	case model_analysis_pb.Args_UseParamFile_SHELL:
+		for _, group := range argumentGroups {
+			for _, argument := range group {
+				out = append(out, shellquote.Join(argument)...)
+				out = append(out, '\n')
+			}
+		}
+	case model_analysis_pb.Args_UseParamFile_FLAG_PER_LINE:
+		for _, group := range argumentGroups {
+			if len(group) == 0 {
+				continue
+			}
+			line := group[0]
+			if len(group) > 1 {
+				line += "=" + strings.Join(group[1:], " ")
+			}
+			if strings.HasPrefix(line, "--") {
+				out = append(out, line...)
+				out = append(out, '\n')
+			} else {
+				unspilledArguments = append(unspilledArguments, line)
+			}
+		}
+	default:
+		return nil, nil, errors.New("unknown param file format")
+	}
+	return out, unspilledArguments, nil
 }
 
 // directoryExpander implements the DirectoryExpander type that is

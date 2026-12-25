@@ -281,6 +281,14 @@ func (c *fileAndDependenciesCopier[TReference, TMetadata]) scanDirectoryDependen
 	return nil
 }
 
+const (
+	// The size of the blocks in which segment lists of composed
+	// files are fetched from storage, and how many are fetched
+	// ahead of the one being parsed.
+	composedFileSegmentsReadAheadBlockSizeBytes = 1 << 21
+	composedFileSegmentsReadAheadConcurrency    = 16
+)
+
 func (c *baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Context, key model_core.Message[model_analysis_pb.FileRoot_KeyView, TReference], e FileRootEnvironment[TReference, TMetadata]) (PatchedFileRootValue[TMetadata], error) {
 	f := model_core.Nested(key, key.Message.GetFile())
 	if !f.Message.IsSet() {
@@ -598,7 +606,19 @@ func (c *baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.C
 			if err != nil {
 				return PatchedFileRootValue[TMetadata]{}, fmt.Errorf("invalid contents of segment list: %w", err)
 			}
-			segments, err := model_filesystem.NewSegmentListReader(fileReader.FileOpenRead(ctx, segmentsContentsEntry, 0))
+			// Segment lists of large executables are hundreds
+			// of megabytes in size. Fetch them from storage
+			// with read-ahead, as reading one chunk at a time
+			// is slower than creating the Merkle tree.
+			segmentsReader := model_filesystem.NewReadAheadReader(
+				ctx,
+				fileReader.FileOpenReadAt(ctx, segmentsContentsEntry),
+				segmentsContentsEntry.GetEndBytes(),
+				composedFileSegmentsReadAheadBlockSizeBytes,
+				composedFileSegmentsReadAheadConcurrency,
+			)
+			defer segmentsReader.Close()
+			segments, err := model_filesystem.NewSegmentListReader(segmentsReader)
 			if err != nil {
 				return PatchedFileRootValue[TMetadata]{}, err
 			}

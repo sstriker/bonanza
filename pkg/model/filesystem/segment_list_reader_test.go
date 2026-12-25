@@ -20,6 +20,31 @@ type segmentListBuilder struct {
 	segments       []byte
 	segmentsCount  uint64
 	totalSizeBytes uint64
+	version2       bool
+}
+
+// patch of a patched slice: data that replaces data of the input,
+// preceded by a number of bytes of the input.
+type segmentListPatch struct {
+	precedingSizeBytes uint64
+	data               []byte
+}
+
+func (b *segmentListBuilder) patchedSlice(input, offsetBytes, sizeBytes uint64, patches ...segmentListPatch) *segmentListBuilder {
+	b.segments = append(b.segments, 3)
+	b.segments = binary.AppendUvarint(b.segments, input)
+	b.segments = binary.AppendUvarint(b.segments, offsetBytes)
+	b.segments = binary.AppendUvarint(b.segments, sizeBytes)
+	b.segments = binary.AppendUvarint(b.segments, uint64(len(patches)))
+	for _, patch := range patches {
+		b.segments = binary.AppendUvarint(b.segments, patch.precedingSizeBytes)
+		b.segments = binary.AppendUvarint(b.segments, uint64(len(patch.data)))
+		b.segments = append(b.segments, patch.data...)
+	}
+	b.segmentsCount++
+	b.totalSizeBytes += sizeBytes
+	b.version2 = true
+	return b
 }
 
 func (b *segmentListBuilder) slice(input, offsetBytes, sizeBytes uint64) *segmentListBuilder {
@@ -55,6 +80,9 @@ func (b *segmentListBuilder) build(inputsCount uint64) []byte {
 
 func (b *segmentListBuilder) buildWithTotalSize(inputsCount, totalSizeBytes uint64) []byte {
 	out := []byte("RLSG\x01\x00")
+	if b.version2 {
+		out[4] = 2
+	}
 	out = binary.AppendUvarint(out, totalSizeBytes)
 	out = binary.AppendUvarint(out, inputsCount)
 	out = binary.AppendUvarint(out, b.segmentsCount)
@@ -101,6 +129,36 @@ func TestSegmentListReader(t *testing.T) {
 		}, segments)
 	})
 
+	t.Run("PatchedSlice", func(t *testing.T) {
+		// Patched slices should be returned as the slices and
+		// inline segments of which they consist. The offsets
+		// of inline data should refer to the data of patches.
+		data := (&segmentListBuilder{}).
+			fill(0, 7).
+			patchedSlice(
+				1, 100, 30,
+				segmentListPatch{precedingSizeBytes: 8, data: []byte("abcd")},
+				segmentListPatch{precedingSizeBytes: 8, data: []byte("e")},
+			).
+			slice(0, 5, 2).
+			build(2)
+		r, err := model_filesystem.NewSegmentListReader(bytes.NewReader(data))
+		require.NoError(t, err)
+		require.Equal(t, uint64(39), r.GetTotalSizeBytes())
+
+		segments, err := readAllSegments(data)
+		require.NoError(t, err)
+		require.Equal(t, []model_filesystem.Segment{
+			{Kind: model_filesystem.SegmentKindFill, SizeBytes: 7},
+			{Kind: model_filesystem.SegmentKindSlice, SizeBytes: 8, Input: 1, OffsetBytes: 100},
+			{Kind: model_filesystem.SegmentKindInline, SizeBytes: 4, Data: []byte("abcd"), DataOffsetBytes: 19},
+			{Kind: model_filesystem.SegmentKindSlice, SizeBytes: 8, Input: 1, OffsetBytes: 112},
+			{Kind: model_filesystem.SegmentKindInline, SizeBytes: 1, Data: []byte("e"), DataOffsetBytes: 25},
+			{Kind: model_filesystem.SegmentKindSlice, SizeBytes: 9, Input: 1, OffsetBytes: 121},
+			{Kind: model_filesystem.SegmentKindSlice, SizeBytes: 2, Input: 0, OffsetBytes: 5},
+		}, segments)
+	})
+
 	t.Run("Empty", func(t *testing.T) {
 		segments, err := readAllSegments((&segmentListBuilder{}).build(0))
 		require.NoError(t, err)
@@ -112,17 +170,28 @@ func TestSegmentListReader(t *testing.T) {
 		code codes.Code
 	}{
 		"BadMagic":         {[]byte("RLSX\x01\x00\x00\x00\x00"), codes.InvalidArgument},
-		"BadVersion":       {[]byte("RLSG\x02\x00\x00\x00\x00"), codes.InvalidArgument},
+		"BadVersion":       {[]byte("RLSG\x03\x00\x00\x00\x00"), codes.InvalidArgument},
 		"TruncatedHeader":  {[]byte("RLSG\x01"), codes.InvalidArgument},
 		"InputOutOfRange":  {(&segmentListBuilder{}).slice(2, 0, 1).build(2), codes.InvalidArgument},
 		"ZeroLengthSlice":  {(&segmentListBuilder{}).slice(0, 0, 0).build(1), codes.InvalidArgument},
 		"ZeroLengthFill":   {(&segmentListBuilder{}).fill(1, 0).build(0), codes.InvalidArgument},
 		"ZeroLengthInline": {(&segmentListBuilder{}).inline(nil).build(0), codes.InvalidArgument},
-		"UnknownKind":      {append((&segmentListBuilder{segmentsCount: 1}).buildWithTotalSize(0, 1), 3, 1), codes.InvalidArgument},
-		"SizeTooSmall":     {(&segmentListBuilder{}).fill(1, 10).buildWithTotalSize(0, 11), codes.InvalidArgument},
-		"SizeTooLarge":     {(&segmentListBuilder{}).fill(1, 10).buildWithTotalSize(0, 9), codes.InvalidArgument},
-		"TrailingData":     {append((&segmentListBuilder{}).fill(1, 10).build(0), 0), codes.InvalidArgument},
-		"TruncatedInline":  {(&segmentListBuilder{}).inline([]byte("Hello")).build(0)[:15], codes.InvalidArgument},
+		"UnknownKind":      {append((&segmentListBuilder{segmentsCount: 1}).buildWithTotalSize(0, 1), 4, 1), codes.InvalidArgument},
+		// Patched slices are only part of version 2.
+		"PatchedSliceInVersion1":      {append((&segmentListBuilder{segmentsCount: 1}).buildWithTotalSize(1, 10), 3, 0, 0, 10, 1, 4, 2, 'x', 'y'), codes.InvalidArgument},
+		"PatchedSliceInputOutOfRange": {(&segmentListBuilder{}).patchedSlice(2, 0, 10, segmentListPatch{4, []byte("xy")}).build(2), codes.InvalidArgument},
+		"PatchedSliceWithoutPatches":  {(&segmentListBuilder{}).patchedSlice(0, 0, 10).build(1), codes.InvalidArgument},
+		"PatchedSliceZeroPreceding":   {(&segmentListBuilder{}).patchedSlice(0, 0, 10, segmentListPatch{0, []byte("xy")}).build(1), codes.InvalidArgument},
+		"PatchedSliceEmptyPatch":      {(&segmentListBuilder{}).patchedSlice(0, 0, 10, segmentListPatch{4, nil}).build(1), codes.InvalidArgument},
+		// Data of the input needs to follow the last patch.
+		"PatchedSliceEndsWithPatch": {(&segmentListBuilder{}).patchedSlice(0, 0, 6, segmentListPatch{4, []byte("xy")}).build(1), codes.InvalidArgument},
+		"PatchedSliceTooSmall":      {(&segmentListBuilder{}).patchedSlice(0, 0, 4, segmentListPatch{4, []byte("xy")}).build(1), codes.InvalidArgument},
+		"PatchedSliceTooLarge":      {(&segmentListBuilder{}).patchedSlice(0, 0, 10, segmentListPatch{4, []byte("xy")}).buildWithTotalSize(1, 9), codes.InvalidArgument},
+		"PatchedSliceTruncated":     {(&segmentListBuilder{}).patchedSlice(0, 0, 10, segmentListPatch{4, []byte("xy")}).build(1)[:16], codes.InvalidArgument},
+		"SizeTooSmall":              {(&segmentListBuilder{}).fill(1, 10).buildWithTotalSize(0, 11), codes.InvalidArgument},
+		"SizeTooLarge":              {(&segmentListBuilder{}).fill(1, 10).buildWithTotalSize(0, 9), codes.InvalidArgument},
+		"TrailingData":              {append((&segmentListBuilder{}).fill(1, 10).build(0), 0), codes.InvalidArgument},
+		"TruncatedInline":           {(&segmentListBuilder{}).inline([]byte("Hello")).build(0)[:15], codes.InvalidArgument},
 		// An inline segment whose size exceeds the remaining
 		// size should be rejected before allocating memory.
 		"HugeInline": {append((&segmentListBuilder{segmentsCount: 1}).buildWithTotalSize(0, 10), 1, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f), codes.InvalidArgument},

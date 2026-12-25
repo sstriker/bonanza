@@ -953,7 +953,8 @@
             "FileRoot",
             "FilesRoot",
             "SourceTree",
-            "TargetAction"
+            "TargetAction",
+            "TargetActionCommand"
          ],
          "isLookup": false,
          "keyContainsReferences": true

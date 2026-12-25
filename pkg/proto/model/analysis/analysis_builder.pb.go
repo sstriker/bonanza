@@ -22540,6 +22540,7 @@ func (b *TargetActionCommand_KeyBuilder) Build() protorecord.Built[TargetActionC
 // TargetActionCommand_ValueBuilder constructs message bonanza.model.analysis.TargetActionCommand.Value.
 type TargetActionCommand_ValueBuilder struct {
 	f1    protorecord.Built[core.DecodableReferenceView]
+	f2    protorecord.Built[protorecord.RepeatedMessage[TargetActionCommand_Value_ParamFileView]]
 	state uint8
 }
 
@@ -22549,6 +22550,14 @@ var _ protorecord.PayloadBuilder = (*TargetActionCommand_ValueBuilder)(nil)
 func (b *TargetActionCommand_ValueBuilder) SetCommandReference(value protorecord.Built[core.DecodableReferenceView]) *TargetActionCommand_ValueBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f1 = value
+	return b
+}
+
+// SetParamFiles sets repeated field param_files. Providing an
+// unset value clears the field.
+func (b *TargetActionCommand_ValueBuilder) SetParamFiles(value protorecord.Built[protorecord.RepeatedMessage[TargetActionCommand_Value_ParamFileView]]) *TargetActionCommand_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
 	return b
 }
 
@@ -22568,14 +22577,20 @@ func (b *TargetActionCommand_ValueBuilder) ComputeSize() (uint32, protorecord.Pa
 		payloadsSize += uint64(b.f1.SizeBytes())
 		flags |= b.f1.Flags()
 	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		elementsSize, _ := b.f2.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f2.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *TargetActionCommand_ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [1]int
-	var layouts [1]protorecord.FieldLayout
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -22585,12 +22600,21 @@ func (b *TargetActionCommand_ValueBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		size, layout := b.f2.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
 	if mask&0x4 != 0 {
 		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
 	}
 	return dst
 }
@@ -22606,6 +22630,102 @@ func (b *TargetActionCommand_ValueBuilder) Build() protorecord.Built[TargetActio
 	}
 	b.state |= 0x1
 	return protorecord.BuildPayload[TargetActionCommand_ValueView](b)
+}
+
+// TargetActionCommand_Value_ParamFileBuilder constructs message bonanza.model.analysis.TargetActionCommand.Value.ParamFile.
+type TargetActionCommand_Value_ParamFileBuilder struct {
+	f1    string
+	f2    protorecord.Built[filesystem.FilePropertiesView]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*TargetActionCommand_Value_ParamFileBuilder)(nil)
+
+// SetName sets field name.
+func (b *TargetActionCommand_Value_ParamFileBuilder) SetName(value string) *TargetActionCommand_Value_ParamFileBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetProperties sets field properties. Providing an unset value clears the field.
+func (b *TargetActionCommand_Value_ParamFileBuilder) SetProperties(value protorecord.Built[filesystem.FilePropertiesView]) *TargetActionCommand_Value_ParamFileBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// GetName returns the value of field name.
+func (b *TargetActionCommand_Value_ParamFileBuilder) GetName() string {
+	return b.f1
+}
+
+// HasProperties returns whether field properties is set.
+func (b *TargetActionCommand_Value_ParamFileBuilder) HasProperties() bool {
+	return b.f2.IsSet()
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *TargetActionCommand_Value_ParamFileBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		payloadsSize += uint64(b.f2.SizeBytes())
+		flags |= b.f2.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *TargetActionCommand_Value_ParamFileBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		sizes[n] = int(b.f2.SizeBytes())
+		if b.f2.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *TargetActionCommand_Value_ParamFileBuilder) Build() protorecord.Built[TargetActionCommand_Value_ParamFileView] {
+	if b == nil {
+		return protorecord.Built[TargetActionCommand_Value_ParamFileView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[TargetActionCommand_Value_ParamFileView](b)
 }
 
 // TargetActionInputRootBuilder constructs message bonanza.model.analysis.TargetActionInputRoot.

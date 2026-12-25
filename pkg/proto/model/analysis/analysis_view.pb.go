@@ -30752,6 +30752,10 @@ func (TargetActionCommand_ValueView) validate(r protorecord.Region, maximumDepth
 			if err := protorecord.ValidateMessageField[core.DecodableReferenceView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.TargetActionCommand.Value", "command_reference", err)
 			}
+		case 2:
+			if err := protorecord.ValidateMessageField[TargetActionCommand_Value_ParamFileView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetActionCommand.Value", "param_files", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -30766,6 +30770,11 @@ func (TargetActionCommand_ValueView) validate(r protorecord.Region, maximumDepth
 // GetCommandReference returns the value of field command_reference.
 func (v TargetActionCommand_ValueView) GetCommandReference() core.DecodableReferenceView {
 	return core.DecodableReferenceView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// GetParamFiles returns the value of field param_files.
+func (v TargetActionCommand_ValueView) GetParamFiles() protorecord.RepeatedMessage[TargetActionCommand_Value_ParamFileView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[TargetActionCommand_Value_ParamFileView](v.Message, 2)
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -30784,10 +30793,119 @@ func (v TargetActionCommand_ValueView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v TargetActionCommand_ValueView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0xc, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
+		case 2:
+			return TargetActionCommand_Value_ParamFileView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// TargetActionCommand_Value_ParamFileView is a read-only view of message bonanza.model.analysis.TargetActionCommand.Value.ParamFile.
+type TargetActionCommand_Value_ParamFileView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (TargetActionCommand_Value_ParamFileView) FromValidatedRegion(r protorecord.Region) TargetActionCommand_Value_ParamFileView {
+	return TargetActionCommand_Value_ParamFileView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.TargetActionCommand.Value.ParamFile. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (TargetActionCommand_Value_ParamFileView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("TargetActionCommand").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build(), (&messagetype.Type_MessageBuilder{}).SetName("ParamFile").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.TargetActionCommand.Value.ParamFile
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v TargetActionCommand_Value_ParamFileView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (TargetActionCommand_Value_ParamFileView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return TargetActionCommand_Value_ParamFileView{}, err
+	}
+	return TargetActionCommand_Value_ParamFileView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.TargetActionCommand.Value.ParamFile.
+func (TargetActionCommand_Value_ParamFileView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetActionCommand.Value.ParamFile", "name", err)
+			}
+		case 2:
+			if err := protorecord.ValidateMessageField[filesystem.FilePropertiesView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetActionCommand.Value.ParamFile", "properties", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetName returns the value of field name.
+func (v TargetActionCommand_Value_ParamFileView) GetName() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// GetProperties returns the value of field properties.
+func (v TargetActionCommand_Value_ParamFileView) GetProperties() filesystem.FilePropertiesView {
+	return filesystem.FilePropertiesView{Message: protorecord.GetRecordMessage(v.Message, 2)}
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v TargetActionCommand_Value_ParamFileView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v TargetActionCommand_Value_ParamFileView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v TargetActionCommand_Value_ParamFileView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 2:
+			return filesystem.FilePropertiesView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})

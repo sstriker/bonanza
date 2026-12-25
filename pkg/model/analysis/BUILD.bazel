@@ -269,6 +269,7 @@ go_test(
         "stable_input_root_path_test.go",
         "successful_action_result_internal_test.go",
         "symlink_following_resolver_internal_test.go",
+        "target_action_command_internal_test.go",
         "target_direct_dependencies_test.go",
         "target_incoming_edge_transition_test.go",
         "target_output_registrar_internal_test.go",
