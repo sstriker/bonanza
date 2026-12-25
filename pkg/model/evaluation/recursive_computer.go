@@ -129,6 +129,8 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	keysReader                         model_parser.MessageObjectReader[TReference, list_pb.ListView[model_evaluation_pb.KeysView]]
 	impureEvaluationsReader            model_parser.MessageObjectReader[TReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]]
 	evaluationReader                   model_parser.MessageObjectReader[TReference, model_evaluation_pb.EvaluationView]
+	footprintHitReader                 model_parser.MessageObjectReader[TReference, model_evaluation_cache_pb.LookupResult_FootprintHitView]
+	hoistedDependenciesReader          model_parser.MessageObjectReader[TReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_HoistedDependenciesView]]
 	lookupResultCreator                model_core.KeyedMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResultView]
 	clock                              clock.Clock
 	hoistedKeys                        *HoistedKeys
@@ -150,6 +152,8 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	keysCreator                model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_evaluation_pb.KeysView]]
 	impureEvaluationsCreator   model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]]
 	lookupResultInitialCreator model_core.DeterministicMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResult_InitialView]
+	footprintHitCreator        model_core.DeterministicMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResult_FootprintHitView]
+	hoistedDependenciesCreator model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_evaluation_cache_pb.LookupResult_HoistedDependenciesView]]
 
 	// The maximum amount of time an initial lookup result may
 	// indicate that it contains indirection. After this amount of
@@ -417,6 +421,8 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	keysReader model_parser.MessageObjectReader[TReference, list_pb.ListView[model_evaluation_pb.KeysView]],
 	impureEvaluationsReader model_parser.MessageObjectReader[TReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]],
 	evaluationReader model_parser.MessageObjectReader[TReference, model_evaluation_pb.EvaluationView],
+	footprintHitReader model_parser.MessageObjectReader[TReference, model_evaluation_cache_pb.LookupResult_FootprintHitView],
+	hoistedDependenciesReader model_parser.MessageObjectReader[TReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_HoistedDependenciesView]],
 	cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder,
 	cacheKeyedEncoder model_encoding.KeyedBinaryEncoder,
 	clock clock.Clock,
@@ -447,6 +453,8 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		keysReader:                         keysReader,
 		impureEvaluationsReader:            impureEvaluationsReader,
 		evaluationReader:                   evaluationReader,
+		footprintHitReader:                 footprintHitReader,
+		hoistedDependenciesReader:          hoistedDependenciesReader,
 		lookupResultCreator:                model_core.NewKeyedMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResultView](referenceFormat, cacheKeyedEncoder),
 		clock:                              clock,
 		hoistedKeys:                        hoistedKeys,
@@ -478,6 +486,8 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		keysCreator:                model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_evaluation_pb.KeysView]](referenceFormat, cacheDeterministicEncoder),
 		impureEvaluationsCreator:   model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]](referenceFormat, cacheDeterministicEncoder),
 		lookupResultInitialCreator: model_core.NewDeterministicMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResult_InitialView](referenceFormat, cacheDeterministicEncoder),
+		footprintHitCreator:        model_core.NewDeterministicMessageObjectCreator[TMetadata, model_evaluation_cache_pb.LookupResult_FootprintHitView](referenceFormat, cacheDeterministicEncoder),
+		hoistedDependenciesCreator: model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_evaluation_cache_pb.LookupResult_HoistedDependenciesView]](referenceFormat, cacheDeterministicEncoder),
 
 		impureClaims:              map[object.LocalReference]*impureClaim[TReference]{},
 		acceptedImpureEvaluations: map[object.LocalReference]*impureKeySet[TReference]{},
@@ -896,6 +906,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) evaluatedKeyState(ks *KeySta
 		ks.evaluatedWait = nil
 	}
 
+	rc.footprints.evaluatedLocked(ks)
 	if ks.mustUploadGraphlet {
 		for _, ksDep := range ks.valueState.getHoistedDependencies() {
 			rc.requireGraphletUpload(ksDep)
@@ -4031,6 +4042,13 @@ func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) writesO
 }
 
 func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) (valueState[TReference, TMetadata], error) {
+	return vs.uploadWithFootprintEntry(ctx, rc, ks, mustUploadGraphlet, noFootprintEntry[TReference, TMetadata])
+}
+
+// uploadWithFootprintEntry is identical to upload(), except that the
+// initial lookup result of the graphlet holds the footprint entry
+// built by buildFootprintEntry, if it returns one.
+func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) uploadWithFootprintEntry(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool, buildFootprintEntry footprintEntryBuilder[TReference, TMetadata]) (valueState[TReference, TMetadata], error) {
 	if !vs.writesOnUpload(rc, ks, mustUploadGraphlet) {
 		return vs, nil
 	}
@@ -4044,13 +4062,13 @@ func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) upload(
 		return &newValueState, nil
 	}
 	// Uploading the graphlet requires us to have the value in
-	// graphlet form anyway. Compute the graphlet and then call
-	// variableDependenciesMarshaledValueState.upload().
-	marshaledValueState, _, err := vs.getGraphlet(ctx, rc, ks)
+	// graphlet form anyway. Compute the graphlet and then upload it
+	// as variableDependenciesMarshaledValueState does.
+	marshaledValueState, _, err := vs.buildGraphlet(ctx, rc, ks, vs.value)
 	if err != nil {
-		return marshaledValueState, err
+		return vs, err
 	}
-	return marshaledValueState.upload(ctx, rc, ks, mustUploadGraphlet)
+	return marshaledValueState.uploadWithFootprintEntry(ctx, rc, ks, mustUploadGraphlet, buildFootprintEntry)
 }
 
 func (vs *variableDependenciesComputedValueState[TReference, TMetadata]) getGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
@@ -4085,6 +4103,13 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) withVa
 }
 
 func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) (valueState[TReference, TMetadata], error) {
+	return vs.uploadWithFootprintEntry(ctx, rc, ks, mustUploadGraphlet, noFootprintEntry[TReference, TMetadata])
+}
+
+// uploadWithFootprintEntry is identical to upload(), except that the
+// initial lookup result of the graphlet holds the footprint entry
+// built by buildFootprintEntry, if it returns one.
+func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) uploadWithFootprintEntry(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool, buildFootprintEntry footprintEntryBuilder[TReference, TMetadata]) (valueState[TReference, TMetadata], error) {
 	if !vs.writesOnUpload(rc, ks, mustUploadGraphlet) {
 		return vs, nil
 	}
@@ -4116,7 +4141,7 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload
 	shouldUploadValue := variableDependenciesWritesValueOnUpload(ks, vs.valueIsCached)
 	if !mustUploadGraphlet && vs.graphletHeight < rc.minimumCachedGraphletHeight {
 		// Only the value is written.
-		if _, err := rc.uploadLookupResults(ctx, ks, cacheLookupGranularityValue, vs.directVariableDependencies, storeHitValue); err != nil {
+		if _, err := rc.uploadLookupResults(ctx, ks, cacheLookupGranularityValue, vs.directVariableDependencies, storeHitValue, noFootprintEntry[TReference, TMetadata]); err != nil {
 			return vs, err
 		}
 		return vs.withValueCached(), nil
@@ -4136,7 +4161,7 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload
 	rc.lock.RUnlock()
 	if superseded {
 		if shouldUploadValue {
-			if _, err := rc.uploadLookupResults(ctx, ks, cacheLookupGranularityValue, vs.directVariableDependencies, storeHitValue); err != nil {
+			if _, err := rc.uploadLookupResults(ctx, ks, cacheLookupGranularityValue, vs.directVariableDependencies, storeHitValue, noFootprintEntry[TReference, TMetadata]); err != nil {
 				return vs, err
 			}
 		}
@@ -4174,12 +4199,13 @@ func (vs *variableDependenciesMarshaledValueState[TReference, TMetadata]) upload
 					},
 				), nil
 			}),
+			buildFootprintEntry,
 		)
 		return err
 	})
 	if shouldUploadValue {
 		group.Go(func() error {
-			_, err := rc.uploadLookupResults(groupCtx, ks, cacheLookupGranularityValue, vs.directVariableDependencies, storeHitValue)
+			_, err := rc.uploadLookupResults(groupCtx, ks, cacheLookupGranularityValue, vs.directVariableDependencies, storeHitValue, noFootprintEntry[TReference, TMetadata])
 			return err
 		})
 	}
@@ -4214,6 +4240,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadClaimLookupResults(ctx
 			var noReference TReference
 			return noReference, nil
 		},
+		noFootprintEntry[TReference, TMetadata],
 	)
 	return err
 }
@@ -4222,6 +4249,18 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadClaimLookupResults(ctx
 // that needs to be stored at the end of a chain of lookup results,
 // containing the graphlet or value of a key.
 type lookupResultBuilder[TMetadata model_core.ReferenceMetadata] func() (model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResultBuilder, TMetadata], error)
+
+// footprintEntryBuilder is invoked to construct the footprint entry
+// that is stored in the initial lookup result of a graphlet, given the
+// reference of the lookup result containing the graphlet. If false is
+// returned, no footprint entry is stored.
+type footprintEntryBuilder[TReference any, TMetadata model_core.ReferenceMetadata] func(ctx context.Context, hitGraphletLookupResultReference model_core.Decodable[TReference]) (model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResult_FootprintEntryBuilder, TMetadata], bool, error)
+
+// noFootprintEntry is the footprintEntryBuilder of uploads that store
+// no footprint entry.
+func noFootprintEntry[TReference any, TMetadata model_core.ReferenceMetadata](ctx context.Context, hitGraphletLookupResultReference model_core.Decodable[TReference]) (model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResult_FootprintEntryBuilder, TMetadata], bool, error) {
+	return model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResult_FootprintEntryBuilder, TMetadata]{}, false, nil
+}
 
 // lookupResultStorer is invoked to store the LookupResult message at
 // the end of a chain of lookup results under a given tag. It returns
@@ -4254,12 +4293,17 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newLookupResultStorer(buildH
 // returning missing dependencies are used to discriminate between
 // evaluations. The hit is stored by storeHit, and the reference of the
 // lookup result containing it is returned.
+//
+// If buildFootprintEntry returns a footprint entry, the
+// initial lookup result holds it, and is written even if its list of
+// dependencies did not change.
 func (rc *RecursiveComputer[TReference, TMetadata]) uploadLookupResults(
 	ctx context.Context,
 	ks *KeyState[TReference, TMetadata],
 	granularity cacheLookupGranularity,
 	variableDependencies []*KeyState[TReference, TMetadata],
 	storeHit lookupResultStorer[TReference],
+	buildFootprintEntry footprintEntryBuilder[TReference, TMetadata],
 ) (model_core.Decodable[TReference], error) {
 	var badReference model_core.Decodable[TReference]
 	rootTagKeyHash, err := rc.getCacheLookupTagKeyHash(ks, granularity, nil)
@@ -4318,12 +4362,18 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadLookupResults(
 		containsIndirectionSince = model_core.NewSimplePatchedMessage[TMetadata](wellknown.NewTimestampBuilderFromTime(rc.clock.Now()).Build())
 		rootNeedsUpdate = true
 	}
+	footprintEntry, hasFootprintEntry, err := buildFootprintEntry(ctx, hitLookupResultReference)
+	if err != nil {
+		return badReference, err
+	}
+	rootNeedsUpdate = rootNeedsUpdate || hasFootprintEntry
 	if rootNeedsUpdate {
 		if err := rc.storeInitialLookupResult(
 			ctx,
 			rootTagKeyHash,
 			initialDependencies,
 			containsIndirectionSince,
+			footprintEntry,
 		); err != nil {
 			return badReference, err
 		}
@@ -4467,24 +4517,33 @@ func (rc *RecursiveComputer[TReference, TMetadata]) uploadLookupResultChain(
 }
 
 // storeInitialLookupResult stores a LookupResult message containing
-// the expected set of dependencies of a key's graphlet or value.
+// the expected set of dependencies of a key's graphlet or value, and
+// the footprint entry of the graphlet, if one is provided.
 func (rc *RecursiveComputer[TReference, TMetadata]) storeInitialLookupResult(
 	ctx context.Context,
 	tagKeyHash model_tag.DecodableKeyHash,
 	variableDependencies []*KeyState[TReference, TMetadata],
 	containsIndirectionSince model_core.PatchedMessage[protorecord.Built[wellknown.TimestampView], TMetadata],
+	footprintEntry model_core.PatchedMessage[*model_evaluation_cache_pb.LookupResult_FootprintEntryBuilder, TMetadata],
 ) error {
 	variableDependencyKeys, err := rc.getKeysForSortedList(ctx, variableDependencies)
 	if err != nil {
 		return err
+	}
+	initial := (&model_evaluation_cache_pb.LookupResult_InitialBuilder{}).
+		SetContainsIndirectionSince(containsIndirectionSince.Message)
+	if footprintEntry.IsSet() {
+		// TODO: Keep the latest few entries, so that a key whose
+		// footprint alternates between two sets of values, as
+		// when two branches are built in turn, finds its own.
+		initial.SetFootprintEntry(footprintEntry.Merge(containsIndirectionSince.Patcher).Build())
 	}
 	lookupResultInitial, err := spill.Build(
 		ctx,
 		rc.spillOptions,
 		rc.lookupResultInitialCreator,
 		model_core.NewPatchedMessage(
-			(&model_evaluation_cache_pb.LookupResult_InitialBuilder{}).
-				SetContainsIndirectionSince(containsIndirectionSince.Message),
+			initial,
 			containsIndirectionSince.Patcher,
 		),
 		spill.NewListField(

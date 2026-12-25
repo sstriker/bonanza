@@ -7,7 +7,14 @@ import (
 	"weak"
 
 	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/core/btree"
+	"bonanza.build/pkg/model/core/spill"
+	model_parser "bonanza.build/pkg/model/parser"
+	model_core_pb "bonanza.build/pkg/proto/model/core"
+	model_evaluation_cache_pb "bonanza.build/pkg/proto/model/evaluation/cache"
 	"bonanza.build/pkg/storage/object"
+
+	"github.com/buildbarn/bb-storage/pkg/util"
 )
 
 // GetImpureKeysForTesting returns the references of the impure keys of
@@ -294,4 +301,125 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetFootprintKeysCountForTest
 		}
 	}
 	return count
+}
+
+// FootprintEntryForTesting describes the footprint entry stored in the
+// initial lookup result of the graphlet of a key.
+type FootprintEntryForTesting struct {
+	SourceKeys, ValueLeaves []object.LocalReference
+	// The impure keys that the FootprintHit lists.
+	ImpureKeys []object.LocalReference
+	// The hoisted dependencies of the graphlet: pinned ones, with
+	// whether they have a FootprintHit, overridden and unpinned ones.
+	PinnedKeys        map[object.LocalReference]bool
+	OverriddenKeys    []object.LocalReference
+	UnpinnedKeys      []object.LocalReference
+	GraphletIsWritten bool
+	// The reference of the FootprintHit object.
+	HitReference object.LocalReference
+}
+
+// GetFootprintEntryForTesting reads the footprint entry stored in the
+// initial lookup result of the graphlet of a key. False is returned if
+// there is none.
+func (rc *RecursiveComputer[TReference, TMetadata]) GetFootprintEntryForTesting(ctx context.Context, ks *KeyState[TReference, TMetadata]) (FootprintEntryForTesting, bool, error) {
+	var entry FootprintEntryForTesting
+	rootTagKeyHash, err := rc.getCacheLookupTagKeyHash(ks, cacheLookupGranularityGraphlet, nil)
+	if err != nil {
+		return entry, false, err
+	}
+	rootLookupResult, _, found, err := rc.readLookupResult(ctx, rootTagKeyHash)
+	if err != nil || !found {
+		return entry, false, err
+	}
+	footprintEntry := model_core.Nested(rootLookupResult, rootLookupResult.Message.GetInitial().GetFootprintEntry())
+	if !footprintEntry.Message.IsSet() {
+		return entry, false, nil
+	}
+	readKeys := func(reference model_core_pb.DecodableReferenceView) ([]object.LocalReference, error) {
+		if !reference.IsSet() {
+			return nil, nil
+		}
+		list, err := model_parser.Dereference(ctx, rc.keysReader, model_core.Nested(footprintEntry, reference))
+		if err != nil {
+			return nil, err
+		}
+		var keyReferences []object.LocalReference
+		_, err = rc.forEachCachedKey(ctx, model_core.Nested(list, list.Message.GetElements()), func(keyReference object.LocalReference, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) {
+			keyReferences = append(keyReferences, keyReference)
+		})
+		return keyReferences, err
+	}
+	if entry.SourceKeys, err = readKeys(footprintEntry.Message.GetSourceKeysReference()); err != nil {
+		return entry, false, err
+	}
+	for _, reference := range []model_core_pb.DecodableReferenceView{footprintEntry.Message.GetTreeValueLeafKeysReference(), footprintEntry.Message.GetOtherValueLeafKeysReference()} {
+		valueLeaves, err := readKeys(reference)
+		if err != nil {
+			return entry, false, err
+		}
+		entry.ValueLeaves = append(entry.ValueLeaves, valueLeaves...)
+	}
+
+	hitReference, err := model_core.FlattenDecodableReference(model_core.Nested(footprintEntry, footprintEntry.Message.GetHitReference()))
+	if err != nil {
+		return entry, false, err
+	}
+	entry.HitReference = hitReference.Value.GetLocalReference()
+	footprintHit, err := rc.footprintHitReader.ReadObject(ctx, hitReference)
+	if err != nil {
+		return entry, false, err
+	}
+	graphletLookupResult, err := model_parser.Dereference(ctx, rc.lookupResultReader, model_core.Nested(footprintHit, footprintHit.Message.GetGraphletLookupResultReference()))
+	if err != nil {
+		return entry, false, err
+	}
+	entry.GraphletIsWritten = graphletLookupResult.Message.GetHitGraphlet().IsSet()
+	impureEvaluations, err := btree.AllLeavesByLevel(ctx, rc.impureEvaluationsReader, model_core.Nested(footprintHit, footprintHit.Message.GetImpureEvaluations().GetElements()))
+	if err != nil {
+		return entry, false, err
+	}
+	for _, impureEvaluation := range impureEvaluations {
+		entry.ImpureKeys = append(entry.ImpureKeys, util.Must(rc.referenceFormat.NewLocalReference(impureEvaluation.Message.GetKeyReference())))
+	}
+	pinnedDependencies, err := spill.GetList(ctx, rc.footprintHitReader, footprintHit, model_evaluation_cache_pb.LookupResult_FootprintHitView.GetHoistedDependencies)
+	if err != nil {
+		return entry, false, err
+	}
+	entry.PinnedKeys = map[object.LocalReference]bool{}
+	var errIter error
+	for pinnedDependency := range btree.AllLeaves(ctx, rc.hoistedDependenciesReader, pinnedDependencies, &errIter) {
+		key, err := model_core.FlattenAny(model_core.Nested(pinnedDependency, pinnedDependency.Message.GetKey()))
+		if err != nil {
+			return entry, false, err
+		}
+		entry.PinnedKeys[util.Must(model_core.ComputeTopLevelMessageReference(key, rc.referenceFormat))] = pinnedDependency.Message.GetHitReference().IsSet()
+	}
+	if errIter != nil {
+		return entry, false, errIter
+	}
+	for keyReference := range footprintHit.Message.GetOverriddenKeyReferences().Values() {
+		entry.OverriddenKeys = append(entry.OverriddenKeys, util.Must(rc.referenceFormat.NewLocalReference(keyReference)))
+	}
+	unpinnedKeys, err := spill.GetList(ctx, rc.footprintHitReader, footprintHit, model_evaluation_cache_pb.LookupResult_FootprintHitView.GetUnpinnedHoistedKeys)
+	if err != nil {
+		return entry, false, err
+	}
+	if _, err := rc.forEachCachedKey(ctx, unpinnedKeys, func(keyReference object.LocalReference, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) {
+		entry.UnpinnedKeys = append(entry.UnpinnedKeys, keyReference)
+	}); err != nil {
+		return entry, false, err
+	}
+	return entry, true, nil
+}
+
+// HasValueForTesting returns whether the value of a key is stored in
+// the cache, separately from its graphlet.
+func (rc *RecursiveComputer[TReference, TMetadata]) HasValueForTesting(ctx context.Context, ks *KeyState[TReference, TMetadata]) (bool, error) {
+	rootTagKeyHash, err := rc.getCacheLookupTagKeyHash(ks, cacheLookupGranularityValue, nil)
+	if err != nil {
+		return false, err
+	}
+	_, _, found, err := rc.readLookupResult(ctx, rootTagKeyHash)
+	return found, err
 }

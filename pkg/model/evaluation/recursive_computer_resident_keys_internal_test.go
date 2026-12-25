@@ -42,6 +42,8 @@ func newResidentKeysTestRecursiveComputer(maximumResidentKeys uint64) *Recursive
 		/* keysReader = */ nil,
 		/* impureEvaluationsReader = */ nil,
 		/* evaluationReader = */ nil,
+		/* footprintHitReader = */ nil,
+		/* hoistedDependenciesReader = */ nil,
 		/* cacheDeterministicEncoder = */ nil,
 		/* cacheKeyedEncoder = */ nil,
 		/* clock = */ nil,

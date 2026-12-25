@@ -314,11 +314,139 @@ func TestRecursiveComputerFootprintKeys(t *testing.T) {
 	})
 
 	t.Run("Bounded", func(t *testing.T) {
-		// With a bound, keys B that no resident key refers to
-		// are forgotten, and so are the keys of footprints.
+		// With a bound, keys B, whose graphlets are written as
+		// they are value leaves, are forgotten once uploaded if
+		// no resident key refers to them, and so are the keys
+		// of footprints.
 		h := newHarness(4)
 		_, _, _, err := h.buildRestarting(ctx, t, functions, map[uint32]uint32{keyI: 10}, keyR)
 		require.NoError(t, err)
 		require.Less(t, h.recursiveComputer.GetFootprintKeysCountForTesting(), keysACount/2)
+	})
+}
+
+func TestRecursiveComputerFootprintEntries(t *testing.T) {
+	ctx := context.Background()
+	footprintLimits := model_evaluation.FootprintLimits{
+		MaximumSourceKeys:  2,
+		MaximumValueLeaves: 3,
+		MaximumImpureKeys:  1,
+	}
+	overrides := map[uint32]uint32{footprintTestKeyOverridden: 7}
+	getEntry := func(t *testing.T, h *cacheTestHarness, key uint32) (model_evaluation.FootprintEntryForTesting, bool) {
+		ks, err := h.recursiveComputer.GetOrCreateKeyState(cacheTestKey(key))
+		require.NoError(t, err)
+		entry, ok, err := h.recursiveComputer.GetFootprintEntryForTesting(ctx, ks)
+		require.NoError(t, err)
+		return entry, ok
+	}
+
+	t.Run("WrittenWithGraphlet", func(t *testing.T) {
+		// Keys whose graphlets are written store their footprint
+		// in the initial lookup result of the graphlet. The
+		// footprint hit lists the hoisted dependencies by
+		// whether the footprint determines their values: key 3
+		// is a source key of the footprint of key 30, while key
+		// 1 is the directory containing its source keys.
+		h := newFootprintTestHarness(t, footprintLimits)
+		h.hoistedKeys = []uint32{footprintTestKeyModuleRoot, 3, 30}
+		h.build(ctx, t, footprintTestFunctions(false), overrides, footprintTestKeyRoot)
+
+		entry, ok := getEntry(t, h, 30)
+		require.True(t, ok)
+		require.True(t, entry.GraphletIsWritten)
+		require.ElementsMatch(t, footprintTestKeyReferences(2, 3), entry.SourceKeys)
+		require.Empty(t, entry.ValueLeaves)
+		require.Contains(t, entry.PinnedKeys, cacheTestKeyReference(3))
+		require.Equal(t, footprintTestKeyReferences(footprintTestKeyModuleRoot), entry.UnpinnedKeys)
+		require.Empty(t, entry.OverriddenKeys)
+
+		// Source keys have no entry, as it would compare the
+		// value of the key with itself.
+		_, ok = getEntry(t, h, footprintTestKeyModuleRoot)
+		require.False(t, ok)
+
+		// Keys whose graphlets are not written have no entry.
+		_, ok = getEntry(t, h, 32)
+		require.False(t, ok)
+
+		// A build without changes obtains the graphlets of the
+		// keys, and writes no entries.
+		h.build(ctx, t, footprintTestFunctions(false), overrides, footprintTestKeyRoot)
+		entryAgain, ok := getEntry(t, h, 30)
+		require.True(t, ok)
+		entry, _ = getEntry(t, h, 30)
+		require.Equal(t, entry.HitReference, entryAgain.HitReference)
+	})
+
+	t.Run("ValueLeaves", func(t *testing.T) {
+		// The graphlets of value leaves are written, so that
+		// builds that compare footprints can look them up. A
+		// value leaf of a lookup function writes its graphlet
+		// and entry, and no value.
+		h := newFootprintTestHarness(t, footprintLimits)
+		h.isLookup = func(key uint32) bool { return key == footprintTestKeyFootprintLeaf }
+		h.build(ctx, t, footprintTestFunctions(false), overrides, footprintTestKeyRoot)
+
+		entry, ok := getEntry(t, h, footprintTestKeyFootprintLeaf)
+		require.True(t, ok)
+		require.True(t, entry.GraphletIsWritten)
+		require.Equal(t, footprintTestKeyReferences(3), entry.SourceKeys)
+		require.Equal(t, footprintTestKeyReferences(footprintTestKeyRepositoryRoot), entry.ValueLeaves)
+		ks, err := h.recursiveComputer.GetOrCreateKeyState(cacheTestKey(footprintTestKeyFootprintLeaf))
+		require.NoError(t, err)
+		hasValue, err := h.recursiveComputer.HasValueForTesting(ctx, ks)
+		require.NoError(t, err)
+		require.False(t, hasValue)
+
+		entry, ok = getEntry(t, h, footprintTestKeyRepositoryRoot)
+		require.True(t, ok)
+		require.Equal(t, footprintTestKeyReferences(footprintTestKeyReadsOverridden1), entry.ValueLeaves)
+	})
+
+	t.Run("ImpureKeysBelow", func(t *testing.T) {
+		// The footprint hit lists every impure key below the
+		// key, down to its value leaves.
+		h := newFootprintTestHarness(t, footprintLimits)
+		h.hoistedKeys = []uint32{41}
+		h.build(ctx, t, footprintTestFunctions(false), overrides, footprintTestKeyRoot)
+
+		entry, ok := getEntry(t, h, 41)
+		require.True(t, ok)
+		require.Equal(t, footprintTestKeyReferences(footprintTestKeyImpure1), entry.ImpureKeys)
+		require.Equal(t, footprintTestKeyReferences(3), entry.SourceKeys)
+
+		// Keys having more impure keys below them than
+		// permitted have no entry.
+		h.hoistedKeys = []uint32{43}
+		h.build(ctx, t, footprintTestFunctions(false), overrides, footprintTestKeyRoot)
+		_, ok = getEntry(t, h, 43)
+		require.False(t, ok)
+	})
+
+	t.Run("ColdBuildTags", func(t *testing.T) {
+		// A cold build with footprints writes the tags of one
+		// without them, and those of the graphlets of value
+		// leaves and what they hoist.
+		hWithFootprints := newFootprintTestHarness(t, footprintLimits)
+		hWithout := newFootprintTestHarness(t, model_evaluation.FootprintLimits{})
+		for _, h := range []*cacheTestHarness{hWithFootprints, hWithout} {
+			h.build(ctx, t, footprintTestFunctions(false), overrides, footprintTestKeyRoot)
+		}
+		for keyHash := range hWithout.storage.tags {
+			require.Contains(t, hWithFootprints.storage.tags, keyHash)
+		}
+		require.Greater(t, len(hWithFootprints.storage.tags), len(hWithout.storage.tags))
+		entry, ok := getEntry(t, hWithFootprints, footprintTestKeyRepositoryRoot)
+		require.True(t, ok)
+		require.True(t, entry.GraphletIsWritten)
+	})
+
+	t.Run("Disabled", func(t *testing.T) {
+		h := newFootprintTestHarness(t, model_evaluation.FootprintLimits{})
+		h.hoistedKeys = []uint32{30}
+		h.build(ctx, t, footprintTestFunctions(false), overrides, footprintTestKeyRoot)
+		_, ok := getEntry(t, h, 30)
+		require.False(t, ok)
 	})
 }

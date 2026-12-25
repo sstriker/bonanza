@@ -311,6 +311,8 @@ type cacheTestHarness struct {
 	keysReader                model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_pb.KeysView]]
 	impureEvaluationsReader   model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]]
 	evaluationReader          model_parser.MessageObjectReader[object.LocalReference, model_evaluation_pb.EvaluationView]
+	footprintHitReader        model_parser.MessageObjectReader[object.LocalReference, model_evaluation_cache_pb.LookupResult_FootprintHitView]
+	hoistedDependenciesReader model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_HoistedDependenciesView]]
 	cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder
 	cacheKeyedEncoder         model_encoding.KeyedBinaryEncoder
 	builds                    int
@@ -470,6 +472,20 @@ func newCacheTestHarnessWithStorage(storage *cacheTestStorage) *cacheTestHarness
 				model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]](),
 			),
 		),
+		footprintHitReader: model_parser.NewParsedObjectReader(
+			storage,
+			model_parser.NewChainedObjectParser(
+				model_parser.NewEncodedObjectParser[object.LocalReference](cacheDeterministicEncoder),
+				model_parser.NewProtoObjectParser[object.LocalReference, model_evaluation_cache_pb.LookupResult_FootprintHitView](),
+			),
+		),
+		hoistedDependenciesReader: model_parser.NewParsedObjectReader(
+			storage,
+			model_parser.NewChainedObjectParser(
+				model_parser.NewEncodedObjectParser[object.LocalReference](cacheDeterministicEncoder),
+				model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_HoistedDependenciesView]](),
+			),
+		),
 		cacheDeterministicEncoder: cacheDeterministicEncoder,
 		cacheKeyedEncoder:         cacheKeyedEncoder,
 	}
@@ -576,6 +592,8 @@ func (h *cacheTestHarness) newRecursiveComputer(t *testing.T, computer *cacheTes
 		h.keysReader,
 		h.impureEvaluationsReader,
 		h.evaluationReader,
+		h.footprintHitReader,
+		h.hoistedDependenciesReader,
 		h.cacheDeterministicEncoder,
 		h.cacheKeyedEncoder,
 		h.clock,
@@ -1412,6 +1430,8 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		h.keysReader,
 		h.impureEvaluationsReader,
 		h.evaluationReader,
+		h.footprintHitReader,
+		h.hoistedDependenciesReader,
 		h.cacheDeterministicEncoder,
 		h.cacheKeyedEncoder,
 		h.clock,

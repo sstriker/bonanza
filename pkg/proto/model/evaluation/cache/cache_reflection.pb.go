@@ -16,7 +16,7 @@ import (
 )
 
 const rawCacheFileDescriptor = "" +
-	"\x16L\x15\x12\x00\x10\x01\xea\x01\xa2\x02\xb8\x03h\x04\xb0\x05\xc0\x06l\bf\t" +
+	"\x16\xc4+\x18\x00\x10\x01\xea\x01\xa2\x02\xb8\x03h\x04\xb0\x05\xee\x06p\r&\x10\xf0\x11\x9c\x13\x96\x14" +
 	"\f\xbe\x00bonanza.model.evaluation.cache.ActionTagKeyData\x04.t" +
 	"\\@DHcommonTagKeyData\x01\r\a" +
 	"\x1cx|keyReferencesWithOverridesHash\x02\v" +
@@ -41,10 +41,10 @@ const rawCacheFileDescriptor = "" +
 	"$\x06\x03\x02\b" +
 	"\f\x04\x04\x04" +
 	"\x04\b" +
-	"\x9c\x01,04hitGraphlet\x03\r\b" +
+	"\x9c\x01,04hitGraphlet\x03\r\v" +
 	"\xdc\x01 $(,hitValue\x04\r\x04\x05" +
-	"\x9c\x018<@hitImpureValue\x05\r\t" +
-	"\f\xce\x00bonanza.model.evaluation.cache.LookupResult.Initial\x02b" +
+	"\x9c\x018<@hitImpureValue\x05\r\f" +
+	"\f\xce\x00bonanza.model.evaluation.cache.LookupResult.Initial\x04b\xa0" +
 	"\xdc\bX\\`fvariableDependencyKeys\x01\r\x05\x02\x04" +
 	"\b\x06" +
 	"$\x04\x01" +
@@ -52,6 +52,55 @@ const rawCacheFileDescriptor = "" +
 	"\f\x04\x04\x04" +
 	"\x04\b" +
 	"\\`dhcontainsIndirectionSince\x02\r\t" +
+	"\x9c\x018<@footprintEntry\x03\r\a" +
+	"\f\xea\x00bonanza.model.evaluation.cache.LookupResult.FootprintEntry\n\x00\x82" +
+	"\x01\x12\x03\xa4\x04\xce\x04\xfe\x04" +
+	"\xdc\x03L\x00P\x00T\x00X\x00\\\x00sourceKeysReference\x01\r\x04\x01" +
+	"\fx\x00bonanza.model.core.object_type\f\x84\x00bonanza.encoding.protorecord" +
+	".list\f\x10\x00List\f`\x00bonanza.model.core.btree\f\x12Node\x020\fHbonanza.model.c" +
+	"ore\x04Any\f<google.protobuf\x04Empty" +
+	"\xdc\x03h\x00l\x00p\x00t\x00x\x00treeValueLeafKeysReference\x02\r\x04\x01" +
+	"\fx\x00bonanza.model.core.object_type\f\x84\x00bonanza.encoding.protorecord" +
+	".list\f\x10\x00List\f`\x00bonanza.model.core.btree\f\x12Node\x020\fHbonanza.model.c" +
+	"ore\x04Any\f<google.protobuf\x04Empty" +
+	"\xdc\x03l\x00p\x00t\x00x\x00|\x00otherValueLeafKeysReference\x03\r\x04\x01" +
+	"\fx\x00bonanza.model.core.object_type\f\x84\x00bonanza.encoding.protorecord" +
+	".list\f\x10\x00List\f`\x00bonanza.model.core.btree\f\x12Node\x020\fHbonanza.model.c" +
+	"ore\x04Any\f<google.protobuf\x04Empty" +
+	"\x1c@DsourceValuesHash\x04\v" +
+	"\x1cLPvalueLeafValuesHash\x05\v" +
+	"\xdc\x030\x004\x008\x00<\x00@\x00hitReference\x06\r\x04\x01" +
+	"\fx\x00bonanza.model.core.object_type\fzbonanza.model.evaluation.cach" +
+	"e\x02\x1a\x04LookupResult\x04FootprintHit" +
+	"\f\xe2\x00bonanza.model.evaluation.cache.LookupResult.FootprintHit\b\x00\xf6\x00<" +
+	"\x01\x94\x01\xd0\x01" +
+	"\xdc\x03t\x00x\x00|\x00\x80\x00\x84\x00graphletLookupResultReference\x01\r\x04\x01" +
+	"\fx\x00bonanza.model.core.object_type\fxbonanza.model.evaluation.cach" +
+	"e\x04LookupResult" +
+	"\xdc\bDHLPimpureEvaluations\x02\r\x01" +
+	"$\x06\x03\x02\x04" +
+	"\b\n" +
+	"\x04\b" +
+	"\xdc\bLPTZhoistedDependencies\x03\r\x05\x02\x04" +
+	"\b\b" +
+	"$\x04\x01" +
+	"$\x06\x03\x02\x04" +
+	"\b\t" +
+	"\x04\b" +
+	"<\\`doverriddenKeyReferences\x04\v\x01" +
+	"\xdc\bLPTZunpinnedHoistedKeys\x05\r\x05\x02\x04" +
+	"\b\b" +
+	"$\x04\x01" +
+	"$\x06\x03\x02\b" +
+	"\f\x04\x04\x04" +
+	"\x04\b" +
+	"\f\xf6\x00bonanza.model.evaluation.cache.LookupResult.HoistedDependency" +
+	"\x04\x00\x1a\x00L\x00" +
+	"\xdc\x01\f\x10\x14\x18key\x01\r\x04\x04" +
+	"\x1cPTvalueRecordReference\x02\v" +
+	"\xdc\x030\x004\x008\x00<\x00@\x00hitReference\x03\r\x04\x01" +
+	"\fx\x00bonanza.model.core.object_type\fzbonanza.model.evaluation.cach" +
+	"e\x02\x1a\x04LookupResult\x04FootprintHit" +
 	"\f\xf2\x00bonanza.model.evaluation.cache.LookupResult.ImpureEvaluation\x04" +
 	"\x00\"\x00J\x00" +
 	"\x1c04keyReference\x01\v" +
@@ -64,7 +113,7 @@ const rawCacheFileDescriptor = "" +
 	"\x1c\x18\x1cheight\x02\x06" +
 	"\xdc\bDHLPimpureEvaluations\x03\r\x01" +
 	"$\x06\x03\x02\x04" +
-	"\b\a" +
+	"\b\n" +
 	"\x04\b" +
 	"\f\xea\x00bonanza.model.evaluation.cache.LookupResult.HitImpureValue\x06(F" +
 	"z" +
