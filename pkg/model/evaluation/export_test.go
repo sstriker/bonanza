@@ -192,3 +192,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) IsForgottenForTesting(ks *Ke
 	defer rc.lock.RUnlock()
 	return ks.list == keyListNone && ks.valueState.isEvaluated()
 }
+
+// EvaluateNewestRequestsFirstForTesting causes a RecursiveComputer with
+// a bound on resident keys to evaluate keys newest requests first right
+// away, instead of once half of the bound has been created.
+func (rc *RecursiveComputer[TReference, TMetadata]) EvaluateNewestRequestsFirstForTesting() {
+	rc.lock.Lock()
+	defer rc.lock.Unlock()
+	rc.residentKeys.(*boundedResidentKeys[TReference, TMetadata]).switchToNewestFirstLocked()
+}
