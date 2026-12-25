@@ -338,6 +338,10 @@ type cacheTestHarness struct {
 	// that is used to obtain the value of the root key.
 	requestedKeys []uint32
 
+	// The maximum number of keys that may await upload during the
+	// next build before evaluation is paused.
+	maximumAwaitingUploadKeys uint64
+
 	// The RecursiveComputer of the current build. This allows
 	// functions to upload results while evaluation is in progress.
 	recursiveComputer *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]
@@ -527,6 +531,7 @@ func (h *cacheTestHarness) newRecursiveComputer(t *testing.T, computer *cacheTes
 		h.clock,
 		cacheTestIndirectionMaximumAge,
 		cacheTestMinimumCachedGraphletHeight,
+		h.maximumAwaitingUploadKeys,
 		hoistedKeys,
 		verifyListedClaims,
 	)
@@ -1341,6 +1346,7 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		h.clock,
 		cacheTestIndirectionMaximumAge,
 		cacheTestMinimumCachedGraphletHeight,
+		/* maximumAwaitingUploadKeys = */ 0,
 		/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 		h.verifyListedClaims,
 	)

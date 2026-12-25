@@ -66,3 +66,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) IsAwaitingUploadForTesting(k
 	}
 	return false
 }
+
+// GetAwaitingUploadKeysCountForTesting returns the number of keys that
+// have been evaluated, and are waiting for their results to be uploaded
+// or are being uploaded.
+func (rc *RecursiveComputer[TReference, TMetadata]) GetAwaitingUploadKeysCountForTesting() uint64 {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	return rc.evaluatedKeys.count + rc.uploadingKeys.count
+}

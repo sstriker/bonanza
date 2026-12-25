@@ -78,6 +78,7 @@ go_test(
         "message_description_test.go",
         "mocks_encoding_test.go",
         "mocks_evaluation_test.go",
+        "recursive_computer_awaiting_upload_test.go",
         "recursive_computer_cache_test.go",
         "recursive_computer_impure_key_set_test.go",
         "recursive_computer_impure_test.go",

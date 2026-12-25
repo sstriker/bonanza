@@ -156,6 +156,11 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	// builds to look up more keys individually.
 	minimumCachedGraphletHeight uint32
 
+	// The maximum number of keys that may await upload before
+	// evaluation of further keys is paused. If zero, evaluation is
+	// never paused.
+	maximumAwaitingUploadKeys uint64
+
 	// If set, impure keys are only bound to claims that storage
 	// names, instead of the ones named by lists of graphlets that
 	// are hit. This is done by the second attempt of a build whose
@@ -186,7 +191,10 @@ type RecursiveComputer[TReference object.BasicReference, TMetadata model_core.Re
 	shouldStopUploading bool
 	evaluatedKeysWait   bonanza_sync.ConditionVariable
 	uploadingKeys       keyStateList[TReference, TMetadata]
-	completedKeys       keyStateList[TReference, TMetadata]
+	// Woken up whenever an upload completes, so that evaluation
+	// paused by maximumAwaitingUploadKeys may continue.
+	uploadedKeysWait bonanza_sync.ConditionVariable
+	completedKeys    keyStateList[TReference, TMetadata]
 
 	// The claims to which impure keys are bound, by key reference.
 	impureClaims map[object.LocalReference]*impureClaim[TReference]
@@ -394,6 +402,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 	clock clock.Clock,
 	cacheLookupResultIndirectionMaximumAge time.Duration,
 	minimumCachedGraphletHeight uint32,
+	maximumAwaitingUploadKeys uint64,
 	hoistedKeys *HoistedKeys,
 	verifyListedClaims bool,
 ) *RecursiveComputer[TReference, TMetadata] {
@@ -426,6 +435,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
 		minimumCachedGraphletHeight:            minimumCachedGraphletHeight,
+		maximumAwaitingUploadKeys:              maximumAwaitingUploadKeys,
 		verifyListedClaims:                     verifyListedClaims,
 
 		btreeOptions: btree.Options[TMetadata]{
@@ -479,7 +489,18 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 		}
 		if !rceq.queuedKeys.empty() {
 			// One or more keys are available for evaluation.
-			break
+			// If too many keys await upload, wait for
+			// uploads to complete first. Uploads never wait
+			// for evaluation, and a bound requires keys to
+			// be uploaded concurrently, so this cannot
+			// deadlock.
+			if rc.maximumAwaitingUploadKeys == 0 || rc.evaluatedKeys.count+rc.uploadingKeys.count < rc.maximumAwaitingUploadKeys {
+				break
+			}
+			if err := rc.uploadedKeysWait.Wait(ctx, &rc.lock); err != nil {
+				return false
+			}
+			continue
 		}
 
 		if rc.evaluatableKeysCount == 0 && rc.evaluatingKeys.empty() && !rc.blockedKeys.empty() {
@@ -710,6 +731,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextUploadableKey(ctx
 	rc.lock.Lock()
 	ks.valueState = newValueState
 	rc.uploadingKeys.remove(ks)
+	rc.uploadedKeysWait.Broadcast()
 	if ks.mustUploadGraphlet != mustUploadGraphlet {
 		// While uploading, it was discovered that the graphlet
 		// of the key needs to be uploaded as well. Process it

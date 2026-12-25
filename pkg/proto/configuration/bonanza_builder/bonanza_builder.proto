@@ -177,4 +177,18 @@ message ApplicationConfiguration {
   // bonanza_builder. Only enable this option to diagnose leaks that
   // have been reported.
   bool capture_metadata_stack_traces = 26;
+
+  // The maximum number of keys whose results may await being uploaded
+  // before evaluation of further keys is paused. Keys whose upload
+  // writes nothing into the cache don't await upload. When set to
+  // zero, evaluation is never paused.
+  //
+  // Keys that await upload hold their values and dependencies in
+  // memory. Setting this option bounds the memory they use if storage
+  // is slower than evaluation, at the cost of evaluating keys later.
+  // Evaluation may continue beyond the limit by the number of keys
+  // that are being evaluated when it is reached. Setting this option
+  // requires upload_concurrency to be nonzero, as evaluation would
+  // otherwise wait forever.
+  uint64 maximum_awaiting_upload_keys = 27;
 }

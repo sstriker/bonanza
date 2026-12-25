@@ -80,6 +80,7 @@ type executor struct {
 	tagResolver                            tag.Resolver[object.Namespace]
 	cacheTagSignaturePrivateKey            ed25519.PrivateKey
 	uploadConcurrency                      uint32
+	maximumAwaitingUploadKeys              uint64
 	cacheLookupResultIndirectionMaximumAge time.Duration
 	minimumCachedGraphletHeight            uint32
 	binaryEncoderFactory                   model_encoding.BinaryEncoderFactory
@@ -101,6 +102,7 @@ func NewExecutor(
 	tagResolver tag.Resolver[object.Namespace],
 	cacheTagSignaturePrivateKey ed25519.PrivateKey,
 	uploadConcurrency uint32,
+	maximumAwaitingUploadKeys uint64,
 	cacheLookupResultIndirectionMaximumAge time.Duration,
 	minimumCachedGraphletHeight uint32,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
@@ -123,6 +125,7 @@ func NewExecutor(
 		tagResolver:                            tagResolver,
 		cacheTagSignaturePrivateKey:            cacheTagSignaturePrivateKey,
 		uploadConcurrency:                      uploadConcurrency,
+		maximumAwaitingUploadKeys:              maximumAwaitingUploadKeys,
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
 		minimumCachedGraphletHeight:            minimumCachedGraphletHeight,
 		binaryEncoderFactory:                   binaryEncoderFactory,
@@ -505,6 +508,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				e.clock,
 				e.cacheLookupResultIndirectionMaximumAge,
 				e.minimumCachedGraphletHeight,
+				e.maximumAwaitingUploadKeys,
 				hoistedKeys,
 				verifyListedClaims,
 			)

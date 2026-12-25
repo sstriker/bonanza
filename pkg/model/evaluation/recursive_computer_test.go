@@ -137,6 +137,7 @@ func TestRecursiveComputer(t *testing.T) {
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
+			/* maximumAwaitingUploadKeys = */ 0,
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -265,6 +266,7 @@ func TestRecursiveComputer(t *testing.T) {
 					clock.SystemClock,
 					/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 					/* minimumCachedGraphletHeight = */ 6,
+					/* maximumAwaitingUploadKeys = */ 0,
 					/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 					/* verifyListedClaims = */ false,
 				)
@@ -367,6 +369,7 @@ func TestRecursiveComputer(t *testing.T) {
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
+			/* maximumAwaitingUploadKeys = */ 0,
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -445,6 +448,7 @@ func TestRecursiveComputer(t *testing.T) {
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
+			/* maximumAwaitingUploadKeys = */ 0,
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -529,6 +533,7 @@ func TestRecursiveComputer(t *testing.T) {
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
+			/* maximumAwaitingUploadKeys = */ 0,
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -614,6 +619,7 @@ func TestRecursiveComputer(t *testing.T) {
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
+			/* maximumAwaitingUploadKeys = */ 0,
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -748,6 +754,7 @@ func TestRecursiveComputer(t *testing.T) {
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
+			/* maximumAwaitingUploadKeys = */ 0,
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -839,6 +846,7 @@ func TestRecursiveComputer(t *testing.T) {
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
+			/* maximumAwaitingUploadKeys = */ 0,
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -938,6 +946,7 @@ func TestRecursiveComputer(t *testing.T) {
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
+			/* maximumAwaitingUploadKeys = */ 0,
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -1050,6 +1059,7 @@ func TestRecursiveComputer(t *testing.T) {
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
+			/* maximumAwaitingUploadKeys = */ 0,
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -1164,6 +1174,7 @@ func TestRecursiveComputer(t *testing.T) {
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
+			/* maximumAwaitingUploadKeys = */ 0,
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -1274,6 +1285,7 @@ func TestRecursiveComputer(t *testing.T) {
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
+			/* maximumAwaitingUploadKeys = */ 0,
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
@@ -1386,6 +1398,7 @@ func TestRecursiveComputerObject(t *testing.T) {
 			clock.SystemClock,
 			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
 			/* minimumCachedGraphletHeight = */ 6,
+			/* maximumAwaitingUploadKeys = */ 0,
 			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		), queues
