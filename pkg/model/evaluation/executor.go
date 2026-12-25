@@ -315,6 +315,16 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			}
 		}
 
+		// Footprints are used if the client asks for them, with
+		// at most the number of source keys that builders
+		// permit. They are not part of any tag key, so that
+		// builds share graphlets and values regardless.
+		footprintLimits := FootprintLimits{
+			MaximumSourceKeys:  min(actionMessage.Message.GetMaximumFootprintSourceKeys(), MaximumFootprintSourceKeys),
+			MaximumValueLeaves: MaximumFootprintValueLeaves,
+			MaximumImpureKeys:  MaximumFootprintImpureKeys,
+		}
+
 		cacheTagSignaturePublicKey := e.cacheTagSignaturePrivateKey.Public().(ed25519.PublicKey)
 		commonTagKeyData := (&model_tag_pb.CommonKeyDataBuilder{}).
 			SetSignaturePublicKey(crypto.MarshalPKIXEd25519PublicKey(cacheTagSignaturePublicKey)).
@@ -513,6 +523,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				e.minimumCachedGraphletHeight,
 				e.maximumAwaitingUploadKeys,
 				e.maximumResidentKeys,
+				footprintLimits,
 				hoistedKeys,
 				verifyListedClaims,
 			)

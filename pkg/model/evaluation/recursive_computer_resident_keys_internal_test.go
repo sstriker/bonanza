@@ -49,6 +49,7 @@ func newResidentKeysTestRecursiveComputer(maximumResidentKeys uint64) *Recursive
 		/* minimumCachedGraphletHeight = */ 0,
 		/* maximumAwaitingUploadKeys = */ 0,
 		maximumResidentKeys,
+		FootprintLimits{},
 		NewHoistedKeys(nil),
 		/* verifyListedClaims = */ false,
 	)

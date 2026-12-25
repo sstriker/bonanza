@@ -225,6 +225,17 @@ message Action {
   // bytes, this field is left unset in that case.
   bonanza.model.core.DecodableReference hoisted_keys_reference = 4
       [(bonanza.model.core.object_type) = HoistedKeys];
+
+  // The maximum number of source keys of the footprints that builds
+  // compute for keys. Source keys are paths in the source trees of
+  // the modules that the client uploads. Footprints that read more
+  // are coarsened to the directories containing them.
+  //
+  // When set to zero, footprints are not used. Builders cap the
+  // number at a fixed limit (MaximumFootprintSourceKeys in package
+  // bonanza.build/pkg/model/evaluation), so that clients can't let
+  // them compute arbitrarily large footprints.
+  uint32 maximum_footprint_source_keys = 5;
 }
 
 message Progress {
