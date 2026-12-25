@@ -140,6 +140,7 @@ func main() {
 						),
 						cacheTagSignaturePrivateKey,
 						configuration.GetUploadConcurrency(),
+						/* maximumAwaitingUploadKeys = */ 0,
 						cacheLookupResultIndirectionMaximumAge.AsDuration(),
 						configuration.GetMinimumCachedGraphletHeight(),
 						binaryEncoderFactory,

@@ -139,6 +139,10 @@ func main() {
 		if err := cacheLookupResultIndirectionMaximumAge.CheckValid(); err != nil {
 			return util.StatusWrapWithCode(err, codes.InvalidArgument, "Invalid cache lookup result indirection maximum age")
 		}
+		if configuration.GetMaximumAwaitingUploadKeys() > 0 && configuration.GetUploadConcurrency() == 0 {
+			// Evaluation waits for uploads that never happen.
+			return status.Error(codes.InvalidArgument, "A maximum number of keys awaiting upload requires a nonzero upload concurrency")
+		}
 		binaryEncoderFactory := model_encoding.NewBinaryEncoderFactory(configuration.GetPermitUnencryptedBinaryEncoders())
 
 		// Registry of the types of evaluation keys, so that keys
@@ -183,6 +187,7 @@ func main() {
 						),
 						cacheTagSignaturePrivateKey,
 						configuration.GetUploadConcurrency(),
+						configuration.GetMaximumAwaitingUploadKeys(),
 						cacheLookupResultIndirectionMaximumAge.AsDuration(),
 						configuration.GetMinimumCachedGraphletHeight(),
 						binaryEncoderFactory,
