@@ -70,3 +70,19 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetAwaitingUploadKeysCountFo
 	defer rc.lock.RUnlock()
 	return rc.evaluatedKeys.count + rc.uploadingKeys.count
 }
+
+// HoldsDirectDependenciesForTesting returns whether the state of a key
+// refers to the key's direct dependencies.
+func (rc *RecursiveComputer[TReference, TMetadata]) HoldsDirectDependenciesForTesting(ks *KeyState[TReference, TMetadata]) bool {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	switch vs := ks.valueState.(type) {
+	case *variableDependenciesComputedValueState[TReference, TMetadata]:
+		return len(vs.directVariableDependencies) > 0
+	case *variableDependenciesMarshaledValueState[TReference, TMetadata]:
+		return len(vs.directVariableDependencies) > 0
+	case *evaluationFailedValueState[TReference, TMetadata]:
+		return len(vs.directVariableDependencies) > 0
+	}
+	return false
+}

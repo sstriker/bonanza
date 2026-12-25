@@ -191,4 +191,14 @@ message ApplicationConfiguration {
   // requires upload_concurrency to be nonzero, as evaluation would
   // otherwise wait forever.
   uint64 maximum_awaiting_upload_keys = 27;
+
+  // The maximum number of keys whose state is to be kept in memory
+  // during a build. Builders don't forget the states of keys yet, so
+  // the states of all keys are kept until the build completes.
+  //
+  // If set, the graphlet of a key is built as soon as the key is
+  // evaluated, instead of when it is uploaded. Keys then no longer
+  // refer to their direct dependencies once their results have been
+  // uploaded.
+  uint64 maximum_resident_keys = 28;
 }

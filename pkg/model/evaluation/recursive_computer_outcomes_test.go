@@ -72,6 +72,10 @@ func cacheTestGraphKey(n uint32) graphanalysis.Key {
 // describe the full build graph, regardless of which parts of it were
 // obtained from the cache, and of which keys are hoisted.
 func TestRecursiveComputerOutcomes(t *testing.T) {
+	testRecursiveComputerOutcomes(t, cacheTestResidentKeys{})
+}
+
+func testRecursiveComputerOutcomes(t *testing.T, residentKeys cacheTestResidentKeys) {
 	ctx := context.Background()
 
 	// Every leaf depends on an extraction, which yields a single bit
@@ -126,7 +130,7 @@ func TestRecursiveComputerOutcomes(t *testing.T) {
 
 	// Outcomes should contain the input, the root, all extractions
 	// and all leaves. They should not contain the constant key.
-	expected, evaluationsCount := build(newCacheTestHarness(t), 1<<3)
+	expected, evaluationsCount := build(residentKeys.newHarness(t), 1<<3)
 	require.NotZero(t, evaluationsCount)
 	require.Len(t, expected, 2+2*count)
 	require.Contains(t, expected, cacheTestGraphKey(keyA))
@@ -154,7 +158,7 @@ func TestRecursiveComputerOutcomes(t *testing.T) {
 			// Perform the same build while a different one
 			// is cached, causing part of the keys to be
 			// evaluated.
-			h := newCacheTestHarness(t)
+			h := residentKeys.newHarness(t)
 			h.hoistedKeys = testCase.hoistedKeys
 			other, fullEvaluationsCount := build(h, 0)
 			require.NotEqual(t, expected, other)
@@ -175,7 +179,7 @@ func TestRecursiveComputerOutcomes(t *testing.T) {
 		// If the set changes between builds, graphlets that are
 		// obtained from the cache and ones that are created
 		// hoist different keys.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		h.hoistedKeys = extractions
 		build(h, 0)
 		h.hoistedKeys = mixture
