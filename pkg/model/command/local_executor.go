@@ -280,6 +280,14 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 
 	var virtualExecutionDuration time.Duration
 	var resultStatusCode codes.Code
+
+	// Context that is canceled when I/O errors occur. Writable input
+	// files use it to obtain their contents from storage. As that may
+	// still be necessary while uploading the result, it needs to
+	// outlive the construction of the result.
+	ctxWithIOError, cancelIOError := context.WithCancel(ctx)
+	defer cancelIOError()
+
 	result := model_core.MustBuildPatchedMessage(func(resultPatcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) *model_command_pb.ResultBuilder {
 		// Fetch the Command message, so that we know the arguments
 		// and environment variables of the process to spawn.
@@ -438,8 +446,6 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 		}
 
 		// Error logger to terminate execution and capture I/O error events.
-		ctxWithIOError, cancelIOError := context.WithCancel(ctx)
-		defer cancelIOError()
 		ioErrorCapturer := &capturingErrorLogger{cancel: cancelIOError}
 
 		fileCreationParameters, err := model_filesystem.NewFileCreationParameters(
