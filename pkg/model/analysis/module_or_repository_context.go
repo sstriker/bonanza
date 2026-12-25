@@ -431,6 +431,17 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) mergeSourceTree(sou
 		return fmt.Errorf("source tree of path %#v contains files or symbolic links in its root directory", sourceTreePath)
 	}
 
+	if err := mrc.mergeReposRootDirectory(&reposRootDirectory); err != nil {
+		return fmt.Errorf("failed to merge source tree of path %#v: %w", sourceTreePath, err)
+	}
+	mrc.loadedSourceTreePaths[sourceTreePath] = struct{}{}
+	return nil
+}
+
+// mergeReposRootDirectory merges a directory containing parts of repos
+// as siblings into the external/ directory of the input root. Repos that
+// were not present are marked as being partially present.
+func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) mergeReposRootDirectory(reposRootDirectory *changeTrackingDirectory[TReference, TMetadata]) error {
 	externalDirectory, err := mrc.inputRootDirectory.getOrCreateDirectory(model_starlark.ComponentExternal)
 	if err != nil {
 		return fmt.Errorf("failed to create directory %#v: %w", model_starlark.ComponentStrExternal, err)
@@ -442,22 +453,62 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) mergeSourceTree(sou
 		repoDirectory := reposRootDirectory.directories[name]
 		if existingDirectory, ok := externalDirectory.directories[name]; ok {
 			if err := existingDirectory.mergeDirectoryAtPath(externalPath.Append(name), repoDirectory, mrc.directoryLoadOptions); err != nil {
-				return fmt.Errorf("failed to merge source tree of path %#v into %#v directory: %w", sourceTreePath, model_starlark.ComponentStrExternal, err)
+				return fmt.Errorf("failed to merge repo %#v into %#v directory: %w", name.String(), model_starlark.ComponentStrExternal, err)
 			}
 		} else {
 			if externalDirectory.hasChild(name) {
-				return fmt.Errorf("directory %#v in source tree of path %#v conflicts with an existing file or symbolic link", name.String(), sourceTreePath)
+				return fmt.Errorf("repo %#v conflicts with an existing file or symbolic link", name.String())
 			}
 			if name != componentCopiedFromRepoPlatform {
-				// The source tree only contains the
-				// parts of the repo that are needed.
+				// Only the parts of the repo that are
+				// needed are present.
 				repoDirectory.partialSourceTreePath = (*path.Trace)(nil).Append(name)
 			}
 			externalDirectory.setDirectorySimple(name, repoDirectory)
 		}
 	}
-	mrc.loadedSourceTreePaths[sourceTreePath] = struct{}{}
 	return nil
+}
+
+// mergeFileRootDirectory merges the directory hierarchy containing a
+// file into the input root, and returns the absolute path of the file.
+func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) mergeFileRootDirectory(fileRootDirectory *fileRootDirectory[TReference]) (*model_starlark.BarePath, error) {
+	rootDirectory := &changeTrackingDirectory[TReference, TMetadata]{
+		unmodifiedDirectory: newUnmodifiedDirectoryFromContents(fileRootDirectory.contents),
+	}
+	filePath := mrc.stableInputRootPath
+	for _, component := range fileRootDirectory.prefix {
+		filePath = filePath.Append(component)
+	}
+	for _, component := range fileRootDirectory.filePath {
+		filePath = filePath.Append(component)
+	}
+
+	if err := rootDirectory.maybeLoadContents(mrc.directoryLoadOptions); err != nil {
+		return nil, err
+	}
+	reposRootDirectory := rootDirectory
+	if len(fileRootDirectory.prefix) == 0 {
+		// Output file. In addition to the file itself, the
+		// directory may contain files in repos that are reached
+		// through symbolic links.
+		externalDirectory, ok := rootDirectory.directories[model_starlark.ComponentExternal]
+		delete(rootDirectory.directories, model_starlark.ComponentExternal)
+		if err := mrc.inputRootDirectory.mergeDirectory(rootDirectory, mrc.directoryLoadOptions); err != nil {
+			return nil, fmt.Errorf("failed to merge output file %#v into the input root: %w", filePath.GetUNIXString(), err)
+		}
+		if !ok {
+			return filePath, nil
+		}
+		if err := externalDirectory.maybeLoadContents(mrc.directoryLoadOptions); err != nil {
+			return nil, err
+		}
+		reposRootDirectory = externalDirectory
+	}
+	if err := mrc.mergeReposRootDirectory(reposRootDirectory); err != nil {
+		return nil, err
+	}
+	return filePath, nil
 }
 
 // lookupExternalDirectory looks up a directory in the input root,
