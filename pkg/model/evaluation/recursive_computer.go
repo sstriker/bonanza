@@ -82,7 +82,7 @@ type RecursiveComputerEvaluationQueue[TReference object.BasicReference, TMetadat
 // RecursiveComputerEvaluationQueue that does not have any queues keys.
 func NewRecursiveComputerEvaluationQueue[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata]() *RecursiveComputerEvaluationQueue[TReference, TMetadata] {
 	var rceq RecursiveComputerEvaluationQueue[TReference, TMetadata]
-	rceq.queuedKeys.init()
+	rceq.queuedKeys.init(keyListQueued)
 	return &rceq
 }
 
@@ -466,11 +466,11 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
 		impureKeySetsSeed:         maphash.MakeSeed(),
 		impureKeySets:             map[uint64][]*impureKeySet[TReference]{},
 	}
-	rc.blockedKeys.init()
-	rc.evaluatingKeys.init()
-	rc.evaluatedKeys.init()
-	rc.uploadingKeys.init()
-	rc.completedKeys.init()
+	rc.blockedKeys.init(keyListBlocked)
+	rc.evaluatingKeys.init(keyListEvaluating)
+	rc.evaluatedKeys.init(keyListEvaluated)
+	rc.uploadingKeys.init(keyListUploading)
+	rc.completedKeys.init(keyListCompleted)
 	return rc
 }
 
@@ -773,7 +773,6 @@ func (rc *RecursiveComputer[TReference, TMetadata]) enqueueForUploadLocked(ks *K
 // must be called with the RecursiveComputer's lock held.
 func (rc *RecursiveComputer[TReference, TMetadata]) completeKeyStateLocked(ks *KeyState[TReference, TMetadata]) {
 	rc.completedKeys.pushLast(ks)
-	ks.isCompleted = true
 }
 
 // GracefullyStopUploading can be used to ensure that calls to
@@ -812,9 +811,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) requireGraphletUpload(ks *Ke
 		return
 	}
 	ks.mustUploadGraphlet = true
-	if ks.isCompleted && ks.valueState.writesOnUpload(rc, ks, true) {
+	if ks.list == keyListCompleted && ks.valueState.writesOnUpload(rc, ks, true) {
 		rc.completedKeys.remove(ks)
-		ks.isCompleted = false
 		rc.evaluatedKeys.pushLast(ks)
 		rc.evaluatedKeysWait.Broadcast()
 	}
@@ -1707,14 +1705,32 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesCompu
 	}
 }
 
+// keyList identifies the list of the RecursiveComputer by which a key
+// is linked.
+type keyList uint8
+
+const (
+	keyListNone keyList = iota
+	keyListQueued
+	keyListBlocked
+	keyListEvaluating
+	keyListEvaluated
+	keyListUploading
+	keyListCompleted
+)
+
+// keyStateList is a doubly linked list of keys. A key is linked by at
+// most one list at a time, which KeyState.list names.
 type keyStateList[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	head  KeyState[TReference, TMetadata]
 	count uint64
+	list  keyList
 }
 
-func (ksl *keyStateList[TReference, TMetadata]) init() {
+func (ksl *keyStateList[TReference, TMetadata]) init(list keyList) {
 	ksl.head.previousKey = &ksl.head
 	ksl.head.nextKey = &ksl.head
+	ksl.list = list
 }
 
 func (ksl *keyStateList[TReference, TMetadata]) empty() bool {
@@ -1728,9 +1744,10 @@ func (ksl *keyStateList[TReference, TMetadata]) popFirst() *KeyState[TReference,
 }
 
 func (ksl *keyStateList[TReference, TMetadata]) pushLast(ks *KeyState[TReference, TMetadata]) {
-	if ks.previousKey != nil || ks.nextKey != nil {
+	if ks.list != keyListNone {
 		panic("element is already in a list")
 	}
+	ks.list = ksl.list
 
 	ks.previousKey = ksl.head.previousKey
 	ks.nextKey = &ksl.head
@@ -1740,9 +1757,13 @@ func (ksl *keyStateList[TReference, TMetadata]) pushLast(ks *KeyState[TReference
 }
 
 func (ksl *keyStateList[TReference, TMetadata]) remove(ks *KeyState[TReference, TMetadata]) {
+	if ks.list != ksl.list {
+		panic("element is not in this list")
+	}
 	if ksl.count == 0 {
 		panic("invalid list element count")
 	}
+	ks.list = keyListNone
 
 	ks.previousKey.nextKey = ks.nextKey
 	ks.nextKey.previousKey = ks.previousKey
@@ -1826,11 +1847,12 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// regardless of whether these can be reused. This field is only
 	// accessed while evaluating the key.
 	hasCachedGraphlets bool
-	// Whether the key is part of the list of completed keys.
-	isCompleted bool
-	restarts    uint32
+	// The list by which the key is linked, if any.
+	list     keyList
+	restarts uint32
 
-	// Pointers to siblings in the keyStateList.
+	// Pointers to siblings in the keyStateList. Both are nil if
+	// list is keyListNone.
 	previousKey *KeyState[TReference, TMetadata]
 	nextKey     *KeyState[TReference, TMetadata]
 
