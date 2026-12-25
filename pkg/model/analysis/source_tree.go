@@ -36,13 +36,9 @@ import (
 )
 
 func (c *baseComputer[TReference, TMetadata]) ComputeSourceTreeValue(ctx context.Context, key model_analysis_pb.SourceTree_KeyView, e SourceTreeEnvironment[TReference, TMetadata]) (PatchedSourceTreeValue[TMetadata], error) {
-	var keyPath path.ComponentPath
-	for component := range strings.SplitSeq(key.GetPath(), "/") {
-		validComponent, ok := path.NewComponent(component)
-		if !ok {
-			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("invalid path component %#v", component)
-		}
-		keyPath = append(keyPath, validComponent)
+	keyPath, err := parseSourceTreeKeyPath(key.GetPath())
+	if err != nil {
+		return PatchedSourceTreeValue[TMetadata]{}, err
 	}
 
 	if keyPath[0] == componentCopiedFromRepoPlatform {
@@ -68,6 +64,19 @@ func (c *baseComputer[TReference, TMetadata]) ComputeSourceTreeValue(ctx context
 	// Path inside a repo. Compute it by narrowing the value of the
 	// parent directory.
 	return c.narrowSourceTree(ctx, keyPath, e)
+}
+
+// parseSourceTreeKeyPath parses the path in a key of SourceTree.
+func parseSourceTreeKeyPath(keyPath string) (path.ComponentPath, error) {
+	var parsedPath path.ComponentPath
+	for component := range strings.SplitSeq(keyPath, "/") {
+		validComponent, ok := path.NewComponent(component)
+		if !ok {
+			return nil, fmt.Errorf("invalid path component %#v", component)
+		}
+		parsedPath = append(parsedPath, validComponent)
+	}
+	return parsedPath, nil
 }
 
 // IsSourceTreeLookup returns whether the key corresponds to a path inside
