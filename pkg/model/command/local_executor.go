@@ -54,15 +54,14 @@ import (
 
 // Filenames of objects to be created inside the build directory.
 var (
-	stdoutComponent              = path.MustNewComponent("stdout")
-	stderrComponent              = path.MustNewComponent("stderr")
-	inputRootDirectoryComponent  = path.MustNewComponent("root")
-	serverLogsDirectoryComponent = path.MustNewComponent("server_logs")
-	temporaryDirectoryComponent  = path.MustNewComponent("tmp")
-	checkReadinessComponent      = path.MustNewComponent("check_readiness")
-	stableInputRootComponent     = path.MustNewComponent("stable")
-	jobserverDirectoryComponent  = path.MustNewComponent("jobserver")
-	jobserverFIFOComponent       = path.MustNewComponent("fifo")
+	stdoutComponent             = path.MustNewComponent("stdout")
+	stderrComponent             = path.MustNewComponent("stderr")
+	inputRootDirectoryComponent = path.MustNewComponent("root")
+	temporaryDirectoryComponent = path.MustNewComponent("tmp")
+	checkReadinessComponent     = path.MustNewComponent("check_readiness")
+	stableInputRootComponent    = path.MustNewComponent("stable")
+	jobserverDirectoryComponent = path.MustNewComponent("jobserver")
+	jobserverFIFOComponent      = path.MustNewComponent("fifo")
 )
 
 // capturingErrorLogger is an error logger that stores up to a single
@@ -252,6 +251,24 @@ func isWorkerError(err error) bool {
 		return true
 	default:
 		return util.IsInfrastructureError(err)
+	}
+}
+
+// waitForLogs waits until none of the logs are opened for writing. As
+// commands keep their standard output and standard error opened, this can
+// be used to wait for them to terminate.
+func waitForLogs(serverLogsDirectory virtual.PrepopulatedDirectory, timeout <-chan struct{}) {
+	_, files, err := serverLogsDirectory.LookupAllChildren()
+	if err != nil {
+		return
+	}
+	for _, file := range files {
+		openReadFrozen := virtual.ApplyOpenReadFrozen{
+			WritableFileDelay: timeout,
+		}
+		if file.Child.VirtualApply(&openReadFrozen) && openReadFrozen.Err == nil {
+			openReadFrozen.Reader.Close()
+		}
 	}
 }
 
@@ -507,18 +524,21 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 			e.defaultAttributesSetter,
 			namedAttributesFactory,
 		)
-		buildDirectory := virtual.NewInMemoryPrepopulatedDirectory(
-			virtual.NewHandleAllocatingFileAllocator(fileAllocator, e.handleAllocator),
-			e.symlinkFactory,
-			ioErrorCapturer,
-			e.handleAllocator,
-			e.initialContentsSorter,
-			e.hiddenFilesMatcher,
-			e.clock,
-			virtual.CaseSensitiveComponentNormalizer,
-			e.defaultAttributesSetter,
-			namedAttributesFactory,
-		)
+		newTopLevelChild := func() virtual.PrepopulatedDirectory {
+			return virtual.NewInMemoryPrepopulatedDirectory(
+				virtual.NewHandleAllocatingFileAllocator(fileAllocator, e.handleAllocator),
+				e.symlinkFactory,
+				ioErrorCapturer,
+				e.handleAllocator,
+				e.initialContentsSorter,
+				e.hiddenFilesMatcher,
+				e.clock,
+				virtual.CaseSensitiveComponentNormalizer,
+				e.defaultAttributesSetter,
+				namedAttributesFactory,
+			)
+		}
+		buildDirectory := newTopLevelChild()
 		defer buildDirectory.RemoveAllChildren(true)
 
 		// For regular build actions we want input files to be
@@ -590,9 +610,8 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 			)
 		}
 		if err := buildDirectory.CreateChildren(map[path.Component]virtual.InitialChild{
-			inputRootDirectoryComponent:  virtual.InitialChild{}.FromDirectory(inputRootContentsFetcher),
-			serverLogsDirectoryComponent: virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
-			temporaryDirectoryComponent:  virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
+			inputRootDirectoryComponent: virtual.InitialChild{}.FromDirectory(inputRootContentsFetcher),
+			temporaryDirectoryComponent: virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
 		}, false); err != nil {
 			setStatus(status.Convert(util.StatusWrap(err, "Failed to create initial children of build directory")))
 			return result
@@ -643,11 +662,23 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 			time.Sleep(1)
 		}
 
-		// Invoke the command. Standard output and standard
-		// error are written into the server logs directory, so
-		// that they are captured together with any other logs
-		// the runner chooses to write.
-		serverLogsDirectoryPath := buildDirectoryPath.Append(serverLogsDirectoryComponent)
+		// Create a directory in which standard output and
+		// standard error are written, so that they are captured
+		// together with any other logs the runner chooses to
+		// write. Its name is always unique, even if the command
+		// requires a stable input root path. This ensures that
+		// requests against the runner can never create logs that
+		// belong to another action.
+		serverLogsDirectory := newTopLevelChild()
+		defer serverLogsDirectory.RemoveAllChildren(true)
+		serverLogsDirectoryName := path.MustNewComponent(util.Must(e.uuidGenerator()).String())
+		serverLogsDirectoryPath := (*path.Trace)(nil).Append(serverLogsDirectoryName)
+		if err := e.topLevelDirectory.AddChild(ctx, serverLogsDirectoryName, virtual.DirectoryChild{}.FromDirectory(serverLogsDirectory)); err != nil {
+			setStatus(status.Convert(util.StatusWrap(err, "Failed to attach server logs directory")))
+			return result
+		}
+
+		// Invoke the command.
 		ctxWithTimeout, cancelTimeout := suspendableClock.NewContextWithTimeout(ctxWithIOError, executionTimeout)
 		runResponse, runErr := e.runner.Run(ctxWithTimeout, &runner_pb.RunRequest{
 			Arguments:            arguments,
@@ -660,12 +691,31 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 			ServerLogsDirectory:  serverLogsDirectoryPath.GetUNIXString(),
 		})
 
+		// Calls against the runner return as soon as the context
+		// is done, even if the runner is still processing them.
+		// The runner only launches commands after creating their
+		// logs. Prevent it from still doing so after this point.
+		e.topLevelDirectory.RemoveChild(serverLogsDirectoryName)
+
 		// Determine the amount of time the action ran, minus the time
 		// it was delayed reading data from storage.
 		cancelTimeout()
 		<-ctxWithTimeout.Done()
 		if d, ok := ctxWithTimeout.Value(re_clock.UnsuspendedDurationKey{}).(time.Duration); ok {
 			virtualExecutionDuration = d
+		}
+
+		// If the action is canceled, there is nobody to report
+		// the result to. Still wait for the command to
+		// terminate, as it would otherwise be able to access the
+		// input root of the next action that uses the same
+		// stable input root path.
+		if err := util.StatusFromContext(ctx); err != nil {
+			terminationCtx, terminationCancel := e.clock.NewContextWithTimeout(context.WithoutCancel(ctx), e.maximumWritableFileUploadDelay)
+			defer terminationCancel()
+			waitForLogs(serverLogsDirectory, terminationCtx.Done())
+			setStatus(status.Convert(err))
+			return result
 		}
 
 		setError := func(err error) {
@@ -702,11 +752,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 		outputsPatcher := model_core.NewReferencePatcher[dag.ObjectContentsWalker]()
 
 		var logSizesBytes []uint64
-		if serverLogs, err := buildDirectory.LookupChild(serverLogsDirectoryComponent); err != nil {
-			setError(util.StatusWrap(err, "Failed to look up server logs directory"))
-		} else if serverLogsDirectory, _ := serverLogs.GetPair(); serverLogsDirectory == nil {
-			setError(status.Error(codes.InvalidArgument, "Server logs directory is not a directory"))
-		} else if _, serverLogsFiles, err := serverLogsDirectory.LookupAllChildren(); err != nil {
+		if _, serverLogsFiles, err := serverLogsDirectory.LookupAllChildren(); err != nil {
 			setError(util.StatusWrap(err, "Failed to look up files in server logs directory"))
 		} else {
 			// Capture all regular files in the server logs
