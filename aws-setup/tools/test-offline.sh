@@ -55,7 +55,7 @@ case "$*" in
   "ssm get-parameter --name /bonanza/"*) exit 1 ;;
   "ssm get-parameter --name /aws/service/"*) echo ami-0123456789abcdef0 ;;
   "ssm put-parameter"*|"cloudformation deploy"*|"cloudformation update-termination-protection"*) ;;
-  "autoscaling update-auto-scaling-group"*|"ec2 delete-tags"*|"ssm terminate-session"*) ;;
+  "autoscaling set-instance-protection"*|"autoscaling update-auto-scaling-group"*|"ec2 delete-tags"*|"ssm terminate-session"*) ;;
   "ssm start-session"*)
     # Like the plugin: a child process that keeps the session open.
     port=$(sed -n 's/.*portNumber=\([0-9]*\),.*/\1/p' <<<"$*")
@@ -414,6 +414,31 @@ end = [x for x in R["ClientAccessPolicy"]["Properties"]["PolicyDocument"]["State
 assert end["Resource"] == "*" and end["Condition"]["StringLike"]["ssm:resourceTag/aws:ssmmessages:session-id"] == "${aws:userid}", end
 PY
 then ok "Lambda: core-stopped, uptime stop, budget check and kill, SNS kill; template wiring (M3, H2, N2-N5)"; else bad "Lambda paths / template wiring"; fi
+
+# ------------------------------------------------------------------
+# Scale-in protection of busy workers. Subdirectories stand in for the
+# build directories that bonanza_worker attaches: both add a link.
+runners=$(mktemp -d /dev/shm/runners.XXXXXX)
+mkdir -p "$runners"/{0,1}/build
+python3 -c 'import socket,time
+s=socket.create_server(("127.0.0.2",8982)); time.sleep(60)' &
+scheduler=$!
+sleep 1
+: >"$STUB_LOG"
+WORKER_ASG_NAME=bonanza-workers INSTANCE_ID=i-1 CORE_IP=127.0.0.2 RUNNERS_DIR=$runners \
+  INTERVAL=0.2 IDLE_CHECKS=3 CORE_TIMEOUT=4 "$here/../host/protect-busy.sh" >/dev/null 2>&1 &
+protector=$!
+calls() { grep -c -- "set-instance-protection --auto-scaling-group-name bonanza-workers --instance-ids i-1 $1\$" "$STUB_LOG"; }
+sleep 2
+check "protect-busy: an idle worker is not protected" [ "$(calls --protected-from-scale-in)/$(calls --no-protected-from-scale-in)" = 0/1 ]
+mkdir "$runners/1/build/task"; sleep 1.5
+check "protect-busy: a busy worker is protected, once" [ "$(calls --protected-from-scale-in)/$(calls --no-protected-from-scale-in)" = 1/1 ]
+rmdir "$runners/1/build/task"; sleep 2
+check "protect-busy: protection ends when idle" [ "$(calls --protected-from-scale-in)/$(calls --no-protected-from-scale-in)" = 1/2 ]
+mkdir "$runners/0/build/task"; sleep 1.5
+kill "$scheduler"; sleep 7
+check "protect-busy: no protection without a scheduler" [ "$(calls --protected-from-scale-in)/$(calls --no-protected-from-scale-in)" = 2/3 ]
+kill "$protector"; rm -rf "$runners"
 
 echo
 echo "$pass passed, $fail failed"

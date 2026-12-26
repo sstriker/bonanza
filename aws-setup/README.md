@@ -994,6 +994,11 @@ Checked against upstream `main` at 084094e3 (2026-12-17):
   scrapes `bonanza_worker` (job `worker`, port 9983) and `node_exporter`
   (job `worker-node`, port 9984: CPU, memory, disk and pressure of the
   machine, build actions included). Only the core host can reach them.
+- **Busy workers are protected from scale-in** (`host/protect-busy.sh`):
+  every worker turns on its own scale-in protection while it runs tasks.
+  A worker that hasn't reached the core host for 5 minutes drops it, so
+  after the kill switch or an idle stop, busy workers can stay up to 5
+  minutes longer. Spot interruptions still happen.
 - **Warm worker**: one worker stays for 30 minutes after the last task,
   others for 5 (`config/bb_autoscaler.jsonnet`).
 - **Object store concurrency** (PR #77): storage shards don't start

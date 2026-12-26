@@ -1,0 +1,11 @@
+# Installed by host/setup-worker.sh. See host/protect-busy.sh.
+[Unit]
+Description=Protect this worker from scale-in while it runs tasks
+PartOf=bonanza-worker.target
+
+[Service]
+EnvironmentFile=/etc/bonanza/bonanza.env
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
+ExecStart=/opt/bonanza/current/host/protect-busy.sh
+Restart=always
+RestartSec=5

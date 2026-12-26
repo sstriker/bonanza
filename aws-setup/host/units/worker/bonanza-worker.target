@@ -3,4 +3,4 @@
 [Unit]
 Description=Bonanza worker services
 # setup-worker.sh starts the bonanza-runner@ instances.
-Wants=bonanza-worker.service bonanza-node-exporter.service
+Wants=bonanza-worker.service bonanza-node-exporter.service bonanza-protect-busy.service
