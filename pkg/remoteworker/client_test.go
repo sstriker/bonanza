@@ -49,6 +49,7 @@ func (s *fakeScheduler) Synchronize(ctx context.Context, in *remoteworker_pb.Syn
 			Idle:      in.GetCurrentState().GetIdle(),
 			Rejected:  in.GetCurrentState().GetRejected(),
 		}.Build(),
+		PreferBeingIdle: in.GetPreferBeingIdle(),
 	}.Build())
 	if len(s.responses) == 0 {
 		return nil, status.Error(codes.Internal, "No more responses")
@@ -286,5 +287,10 @@ func TestClient(t *testing.T) {
 		require.NotNil(t, rejected, "Worker state is %v", scheduler.requests[1].GetCurrentState().WhichWorkerState())
 		require.Equal(t, "task-a", rejected.GetTaskUuid())
 		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Storage is offline"), status.ErrorProto(rejected.GetReason()))
+
+		// The error may be caused by the worker being unhealthy.
+		// It should perform readiness checks before picking up
+		// more work.
+		require.True(t, scheduler.requests[1].GetPreferBeingIdle())
 	})
 }

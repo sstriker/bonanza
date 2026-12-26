@@ -1,0 +1,236 @@
+package command_test
+
+import (
+	"context"
+	"path/filepath"
+	"sort"
+	"sync"
+	"testing"
+	"time"
+
+	"bonanza.build/pkg/encoding/protorecord"
+	model_command "bonanza.build/pkg/model/command"
+	model_core "bonanza.build/pkg/model/core"
+	model_encoding "bonanza.build/pkg/model/encoding"
+	model_executewithstorage "bonanza.build/pkg/model/executewithstorage"
+	model_filesystem_virtual "bonanza.build/pkg/model/filesystem/virtual"
+	model_parser "bonanza.build/pkg/model/parser"
+	model_chunking_pb "bonanza.build/pkg/proto/model/chunking"
+	model_command_pb "bonanza.build/pkg/proto/model/command"
+	model_encoding_pb "bonanza.build/pkg/proto/model/encoding"
+	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
+	remoteworker_pb "bonanza.build/pkg/proto/remoteworker"
+	"bonanza.build/pkg/remoteworker"
+	"bonanza.build/pkg/storage/dag"
+	"bonanza.build/pkg/storage/object"
+
+	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/pool"
+	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual"
+	pool_pb "github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem"
+	runner_pb "github.com/buildbarn/bb-remote-execution/pkg/proto/runner"
+	"github.com/buildbarn/bb-storage/pkg/clock"
+	"github.com/buildbarn/bb-storage/pkg/eviction"
+	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
+	blockdevice_pb "github.com/buildbarn/bb-storage/pkg/proto/configuration/blockdevice"
+	"github.com/buildbarn/bb-storage/pkg/random"
+	"github.com/buildbarn/bb-storage/pkg/testutil"
+	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"golang.org/x/sync/semaphore"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+const stableInputRootPathUUID = "0ff0e1b0-4c9d-4c8b-9d5e-0d3a3f0f6b0c"
+
+// fakeStorage is a simple object store that keeps all objects in
+// memory.
+type fakeStorage struct {
+	dag.Uploader[object.InstanceName, object.GlobalReference]
+
+	lock    sync.Mutex
+	objects map[object.LocalReference]*object.Contents
+}
+
+func (s *fakeStorage) DownloadObject(ctx context.Context, reference object.GlobalReference) (*object.Contents, error) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if contents, ok := s.objects[reference.LocalReference]; ok {
+		return contents, nil
+	}
+	return nil, status.Error(codes.NotFound, "Object not found")
+}
+
+func (s *fakeStorage) UploadDAG(ctx context.Context, rootReference object.GlobalReference, rootObjectContentsWalker dag.ObjectContentsWalker) error {
+	contents, children, err := rootObjectContentsWalker.GetContents(ctx)
+	if err != nil {
+		return err
+	}
+	for _, child := range children {
+		child.Discard()
+	}
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.objects[rootReference.LocalReference] = contents
+	return nil
+}
+
+// fakeRunner is a runner whose behavior is determined by a callback.
+type fakeRunner struct {
+	runner_pb.RunnerClient
+
+	run func(ctx context.Context, request *runner_pb.RunRequest) (*runner_pb.RunResponse, error)
+}
+
+func (r *fakeRunner) Run(ctx context.Context, request *runner_pb.RunRequest, opts ...grpc.CallOption) (*runner_pb.RunResponse, error) {
+	return r.run(ctx, request)
+}
+
+// localExecutorTester allows running a single action that requires a
+// stable input root path using a fake runner.
+type localExecutorTester struct {
+	storage  *fakeStorage
+	action   *model_executewithstorage.NamespacedAction
+	runner   *fakeRunner
+	executor remoteworker.Executor[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]]
+}
+
+func newLocalExecutorTester(t *testing.T) *localExecutorTester {
+	// Create an action that has a command, but no input root.
+	storage := &fakeStorage{objects: map[object.LocalReference]*object.Contents{}}
+	referenceFormat := object.SHA256V1ReferenceFormat
+	encoder := util.Must(model_encoding.NewBinaryEncoderFactory(true).NewDeterministicBinaryEncoder(
+		protorecord.RepeatedMessage[model_encoding_pb.BinaryEncoderView]{},
+		uint32(referenceFormat.GetMaximumObjectSizeBytes()),
+	))
+	chunkingParameters := (&model_chunking_pb.ParametersBuilder{}).
+		SetMinimumSizeBytes(1 << 12).
+		SetHorizonSizeBytes(8 << 12).
+		Build()
+	command := util.Must(model_core.NewDeterministicMessageObjectCreator[model_core.NoopReferenceMetadata, model_command_pb.CommandView](referenceFormat, encoder).CreateObject(
+		model_core.NewSimplePatchedMessage[model_core.NoopReferenceMetadata](
+			(&model_command_pb.CommandBuilder{}).
+				SetDirectoryCreationParameters((&model_filesystem_pb.DirectoryCreationParametersBuilder{}).
+					SetAccess((&model_filesystem_pb.DirectoryAccessParametersBuilder{}).Build()).
+					SetDirectoriesParameters(chunkingParameters).
+					Build()).
+				SetFileCreationParameters((&model_filesystem_pb.FileCreationParametersBuilder{}).
+					SetAccess((&model_filesystem_pb.FileAccessParametersBuilder{}).Build()).
+					SetChunkParameters(chunkingParameters).
+					SetFileContentsListParameters(chunkingParameters).
+					Build()).
+				SetStableInputRootPathUuid(stableInputRootPathUUID).
+				Build(),
+		),
+	))
+	storage.objects[command.Value.GetLocalReference()] = command.Value.Contents
+	action := util.Must(model_core.NewDeterministicMessageObjectCreator[model_core.NoopReferenceMetadata, model_command_pb.ActionView](referenceFormat, encoder).CreateObject(
+		model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[model_core.NoopReferenceMetadata]) protorecord.Built[model_command_pb.ActionView] {
+			return (&model_command_pb.ActionBuilder{}).
+				SetCommandReference(patcher.AddDecodableReference(model_core.CopyDecodable(
+					command,
+					model_core.MetadataEntry[model_core.NoopReferenceMetadata]{LocalReference: command.Value.GetLocalReference()},
+				)).Build()).
+				Build()
+		}),
+	))
+	storage.objects[action.Value.GetLocalReference()] = action.Value.Contents
+	actionReference := model_core.CopyDecodable(action, action.Value.GetLocalReference())
+
+	filePool, err := pool.NewFilePoolFromConfiguration(&pool_pb.FilePoolConfiguration{
+		Backend: &pool_pb.FilePoolConfiguration_BlockDevice{
+			BlockDevice: &blockdevice_pb.Configuration{
+				Source: &blockdevice_pb.Configuration_File{
+					File: &blockdevice_pb.FileConfiguration{
+						Path:      filepath.Join(t.TempDir(), "file_pool"),
+						SizeBytes: 1 << 20,
+					},
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	defaultAttributesSetter := func(requested virtual.AttributesMask, attributes *virtual.Attributes) {}
+	handleAllocator := virtual.NewFUSEHandleAllocator(random.CryptoThreadSafeGenerator)
+	topLevelDirectory := model_filesystem_virtual.NewWorkerTopLevelDirectory(handleAllocator.New())
+	runner := &fakeRunner{}
+	return &localExecutorTester{
+		storage: storage,
+		action: &model_executewithstorage.NamespacedAction{
+			Namespace: object.Namespace{ReferenceFormat: referenceFormat},
+			Action: model_executewithstorage.Action[object.LocalReference]{
+				Reference: &actionReference,
+				Type:      util.Must(protorecord.NewKey(model_command_pb.ActionView{}.Type())),
+			},
+		},
+		runner: runner,
+		executor: model_command.NewLocalExecutor(
+			storage,
+			semaphore.NewWeighted(1),
+			model_parser.NewParsedObjectPool(eviction.NewLRUSet[model_parser.ParsedObjectEvictionKey](), 1000, 1<<20),
+			storage,
+			semaphore.NewWeighted(1),
+			topLevelDirectory,
+			handleAllocator,
+			filePool,
+			virtual.NewHandleAllocatingSymlinkFactory(
+				virtual.NewBaseSymlinkFactory(defaultAttributesSetter),
+				handleAllocator.New(),
+				path.UNIXFormat,
+			),
+			sort.Sort,
+			/* hiddenFilesMatcher = */ func(string) bool { return false },
+			runner,
+			clock.SystemClock,
+			uuid.NewRandom,
+			/* maximumWritableFileUploadDelay = */ time.Minute,
+			/* environmentVariables = */ nil,
+			defaultAttributesSetter,
+			/* maximumExecutionTimeoutCompensation = */ time.Minute,
+			/* workerID = */ nil,
+			model_encoding.NewBinaryEncoderFactory(true),
+			/* jobserverPool = */ nil,
+			/* mountPath = */ "",
+		),
+	}
+}
+
+func TestLocalExecutor(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("InvalidCommandIsReportedInResult", func(t *testing.T) {
+		// Errors that are caused by the action should be part of
+		// its result, so that they are cached.
+		et := newLocalExecutorTester(t)
+		et.runner.run = func(ctx context.Context, request *runner_pb.RunRequest) (*runner_pb.RunResponse, error) {
+			return nil, status.Error(codes.InvalidArgument, "Insufficient number of command arguments")
+		}
+		result, _, resultCode, err := et.executor.Execute(ctx, et.action, time.Hour, nil)
+		require.NoError(t, err)
+		require.NotNil(t, result)
+		require.Equal(t, remoteworker_pb.CurrentState_Completed_FAILED, resultCode)
+	})
+
+	t.Run("WorkerErrorIsNotReportedInResult", func(t *testing.T) {
+		// Errors that are caused by the worker should not end
+		// up in the cache. The action may succeed if it is run
+		// again.
+		for _, runErr := range []error{
+			status.Error(codes.Unknown, "Failed to open stdout path: file exists"),
+			status.Error(codes.Internal, "Failed to start process: too many open files"),
+			status.Error(codes.Unavailable, "connection refused"),
+			status.Error(codes.ResourceExhausted, "No free sectors available"),
+		} {
+			et := newLocalExecutorTester(t)
+			et.runner.run = func(ctx context.Context, request *runner_pb.RunRequest) (*runner_pb.RunResponse, error) {
+				return nil, runErr
+			}
+			_, _, _, err := et.executor.Execute(ctx, et.action, time.Hour, nil)
+			testutil.RequireEqualStatus(t, util.StatusWrap(runErr, "Failed to run command"), err)
+		}
+	})
+}

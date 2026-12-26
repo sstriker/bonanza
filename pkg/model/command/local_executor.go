@@ -239,6 +239,22 @@ func captureLog(ctx context.Context, file virtual.LinkableLeaf, writableFileUplo
 	return fileContents, true, nil
 }
 
+// isWorkerError returns whether an error that occurred while running an
+// action is caused by the worker, as opposed to the action itself.
+func isWorkerError(err error) bool {
+	switch status.Code(err) {
+	case codes.Canceled:
+		return true
+	case codes.ResourceExhausted:
+		// The worker is out of resources that are shared by all
+		// actions, such as space in the file pool. If an action
+		// exceeds its own quota, codes.InvalidArgument is used.
+		return true
+	default:
+		return util.IsInfrastructureError(err)
+	}
+}
+
 var actionObjectType = util.Must(protorecord.NewKey(model_command_pb.ActionView{}.Type()))
 
 func (e *localExecutor) Execute(ctx context.Context, action *model_executewithstorage.NamespacedAction, executionTimeout time.Duration, executionEvents chan<- *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], time.Duration, remoteworker_pb.CurrentState_Completed_Result, error) {
@@ -279,7 +295,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 	resultCreator := model_core.NewDeterministicMessageObjectCreator[dag.ObjectContentsWalker, model_command_pb.ResultView](referenceFormat, actionEncoder)
 
 	var virtualExecutionDuration time.Duration
-	var resultStatusCode codes.Code
+	resultStatus := status.New(codes.OK, "")
 
 	// Context that is canceled when I/O errors occur. Writable input
 	// files use it to obtain their contents from storage. As that may
@@ -287,10 +303,6 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 	// outlive the construction of the result.
 	ctxWithIOError, cancelIOError := context.WithCancel(ctx)
 	defer cancelIOError()
-
-	// Error caused by the worker, as opposed to the action. Results
-	// of actions get cached, so it must not be part of those.
-	var errWorker error
 
 	result := model_core.MustBuildPatchedMessage(func(resultPatcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) *model_command_pb.ResultBuilder {
 		// Fetch the Command message, so that we know the arguments
@@ -308,7 +320,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 		}
 		result.SetWorkerId(protorecord.BuildRepeatedMessage(workerID...))
 		setStatus := func(s *status.Status) {
-			resultStatusCode = s.Code()
+			resultStatus = s
 			result.SetStatus(wellknown.NewStatusBuilderFromProto(s.Proto()).Build())
 		}
 		actionReader := model_parser.LookupParsedObjectReader[object.LocalReference](
@@ -617,7 +629,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 				filepath.Join(e.mountPath, filepath.FromSlash(jobserverFIFOPath)),
 			)
 			if err != nil {
-				errWorker = util.StatusWrap(err, "Failed to provide access to jobserver")
+				setStatus(status.Convert(util.StatusWrap(err, "Failed to provide access to jobserver")))
 				return result
 			}
 			defer releaseJobserver()
@@ -810,9 +822,13 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 		}
 		return result
 	})
-	if errWorker != nil {
+
+	// Results of actions get cached. Errors that are caused by the
+	// worker, as opposed to the action, must therefore not be part of
+	// them. Running the same action again may succeed.
+	if err := resultStatus.Err(); isWorkerError(err) {
 		result.Discard()
-		return nil, 0, 0, errWorker
+		return nil, 0, 0, err
 	}
 
 	// Store the result in an object. As objects cannot be empty,
@@ -837,8 +853,8 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 	}
 
 	resultCode := remoteworker_pb.CurrentState_Completed_SUCCEEDED
-	if resultStatusCode != codes.OK {
-		if resultStatusCode == codes.DeadlineExceeded {
+	if resultStatus.Code() != codes.OK {
+		if resultStatus.Code() == codes.DeadlineExceeded {
 			resultCode = remoteworker_pb.CurrentState_Completed_TIMED_OUT
 		} else {
 			resultCode = remoteworker_pb.CurrentState_Completed_FAILED

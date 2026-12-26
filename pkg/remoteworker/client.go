@@ -397,7 +397,10 @@ func (c *Client) Run(ctx context.Context) (bool, error) {
 		// we can still do this before picking up more work.
 		c.request.SetPreferBeingIdle(c.schedulerMayThinkExecutingUntil != nil)
 	case remoteworker_pb.CurrentState_Rejected_case:
-		c.request.SetPreferBeingIdle(false)
+		// Tasks may be rejected because the worker failed to
+		// execute them. Just like for completion below, perform
+		// health checks prior to picking up more work.
+		c.request.SetPreferBeingIdle(true)
 	case remoteworker_pb.CurrentState_Executing_case:
 		currentStateIsExecuting = true
 		c.request.SetPreferBeingIdle(false)
