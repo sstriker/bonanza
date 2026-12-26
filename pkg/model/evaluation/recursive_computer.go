@@ -940,10 +940,24 @@ func (rc *RecursiveComputer[TReference, TMetadata]) isHoistedKey(keyReference ob
 // getOrCreateKeyStateLocked returns the key state of a key, creating it
 // if it does not exist. If the key is requested by another key, that
 // key is provided, so that keys that are created are evaluated in the
-// order of the keys requesting them. The request mode is recorded in a
-// key state that is created. This function must be called with the
-// RecursiveComputer's lock held.
+// order of the keys requesting them. The request mode decides how a key
+// that is created obtains its value. This function must be called with
+// the RecursiveComputer's lock held.
 func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(keyReference object.LocalReference, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], keyMessageFetcher messageFetcher[TReference, TMetadata], requester *KeyState[TReference, TMetadata], requestMode keyRequestMode) *KeyState[TReference, TMetadata] {
+	var initialValueState valueState[TReference, TMetadata] = initialValueState[TReference, TMetadata]{}
+	if requestMode == keyRequestModeNarrowed {
+		// Paths narrowed from other paths are computed
+		// without a lookup.
+		initialValueState = &computingValueState[TReference, TMetadata]{}
+	}
+	return rc.getOrCreateKeyStateWithValueStateLocked(keyReference, key, keyMessageFetcher, requester, requestMode, initialValueState)
+}
+
+// getOrCreateKeyStateWithValueStateLocked is identical to
+// getOrCreateKeyStateLocked(), except that the value state of a key that
+// is created is provided. This function must be called with the
+// RecursiveComputer's lock held.
+func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateWithValueStateLocked(keyReference object.LocalReference, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], keyMessageFetcher messageFetcher[TReference, TMetadata], requester *KeyState[TReference, TMetadata], requestMode keyRequestMode, initialValueState valueState[TReference, TMetadata]) *KeyState[TReference, TMetadata] {
 	ks, ok := rc.residentKeys.lookupLocked(keyReference)
 	if ok && ks.valueState.isEvaluated() {
 		rc.residentKeys.reuseLocked(ks)
@@ -962,7 +976,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 			requestMode:        requestMode,
 			mustUploadGraphlet: hoisted,
 			keyMessageFetcher:  keyMessageFetcher,
-			valueState:         initialValueState[TReference, TMetadata]{},
+			valueState:         initialValueState,
 			evaluationQueue:    rc.evaluationQueuePicker.PickQueue(keyTypeName, false),
 			cacheLookupQueue:   rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
 		}
@@ -1609,7 +1623,7 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getValueState(p
 	rc.lock.Lock()
 	defer rc.lock.Unlock()
 
-	ks := rc.getOrCreateKeyStateLocked(keyReference, key, keyMessageFetcher, e.keyState, keyRequestModeDefault)
+	ks := rc.getOrCreateKeyStateLocked(keyReference, key, keyMessageFetcher, e.keyState, rc.footprints.getRequestModeLocked(e.keyState, key))
 	if !ks.valueState.isEvaluated() {
 		e.missingDependencies[ks] = struct{}{}
 		return nil, nil, ""
@@ -1787,6 +1801,11 @@ const (
 	// would without footprints, so that builds without changes look
 	// up the keys they would without footprints.
 	keyRequestModeResult
+	// The key is a path in a tree, narrowed from another path,
+	// whose value is computed without a lookup. Its value is
+	// computed from the value of the path it is narrowed from,
+	// which is requested in the same way if it is narrowed too.
+	keyRequestModeNarrowed
 )
 
 // getLookupRequestMode returns how keys are requested that a lookup of

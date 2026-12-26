@@ -73,6 +73,10 @@ type footprints[TReference object.BasicReference, TMetadata model_core.Reference
 	// role of the key in footprints and the hoisted dependencies of
 	// the graphlet.
 	newFootprintEntryBuilder(ks *KeyState[TReference, TMetadata], kf *keyFootprint[TReference], hoistedDependencies []*KeyState[TReference, TMetadata]) footprintEntryBuilder[TReference, TMetadata]
+	// getRequestModeLocked returns how a key is requested that the
+	// computation of another key requests. It is called with the
+	// RecursiveComputer's lock held.
+	getRequestModeLocked(requester *KeyState[TReference, TMetadata], key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) keyRequestMode
 }
 
 // disabledFootprints computes no footprints. The RecursiveComputer then
@@ -88,6 +92,10 @@ func (disabledFootprints[TReference, TMetadata]) wrapEvaluated(vs valueState[TRe
 }
 
 func (disabledFootprints[TReference, TMetadata]) evaluatedLocked(ks *KeyState[TReference, TMetadata]) {
+}
+
+func (disabledFootprints[TReference, TMetadata]) getRequestModeLocked(requester *KeyState[TReference, TMetadata], key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) keyRequestMode {
+	return keyRequestModeDefault
 }
 
 func (disabledFootprints[TReference, TMetadata]) newFootprintEntryBuilder(ks *KeyState[TReference, TMetadata], kf *keyFootprint[TReference], hoistedDependencies []*KeyState[TReference, TMetadata]) footprintEntryBuilder[TReference, TMetadata] {
@@ -269,6 +277,19 @@ func (*enabledFootprints[TReference, TMetadata]) evaluatedLocked(ks *KeyState[TR
 			ks.mustUploadGraphlet = true
 		}
 	}
+}
+
+// getRequestModeLocked causes a path that is narrowed from another path
+// to be computed without a lookup if it is requested by a path that is
+// computed that way, so that the paths that a footprint lists can be
+// narrowed from the root of the tree without looking them up.
+func (f *enabledFootprints[TReference, TMetadata]) getRequestModeLocked(requester *KeyState[TReference, TMetadata], key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) keyRequestMode {
+	if requester.requestMode == keyRequestModeNarrowed {
+		if _, ok := f.rc.base.NarrowedFrom(key); ok {
+			return keyRequestModeNarrowed
+		}
+	}
+	return keyRequestModeDefault
 }
 
 func (*enabledFootprints[TReference, TMetadata]) wrapEvaluated(vs valueState[TReference, TMetadata], kf *keyFootprint[TReference]) valueState[TReference, TMetadata] {

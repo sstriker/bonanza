@@ -355,6 +355,10 @@ type cacheTestHarness struct {
 	// Keys to request during the next build, in addition to the one
 	// that is used to obtain the value of the root key.
 	requestedKeys []uint32
+	// Keys to request during the next build so that they are
+	// computed without a lookup if they are narrowed from another
+	// key.
+	narrowedKeys []uint32
 
 	// The maximum number of keys that may await upload during the
 	// next build before evaluation is paused.
@@ -615,6 +619,10 @@ func (h *cacheTestHarness) newRecursiveComputer(t *testing.T, computer *cacheTes
 
 	for _, key := range h.requestedKeys {
 		_, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(key))
+		require.NoError(t, err)
+	}
+	for _, key := range h.narrowedKeys {
+		_, err := recursiveComputer.GetOrCreateNarrowedKeyStateForTesting(cacheTestKey(key))
 		require.NoError(t, err)
 	}
 

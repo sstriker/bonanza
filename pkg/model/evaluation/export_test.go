@@ -424,6 +424,24 @@ func (rc *RecursiveComputer[TReference, TMetadata]) HasValueForTesting(ctx conte
 	return found, err
 }
 
+// GetOrCreateNarrowedKeyStateForTesting requests a key so that it is
+// computed without a lookup if it is narrowed from another key, as
+// builds that use footprints are to request the source keys of a
+// footprint.
+func (rc *RecursiveComputer[TReference, TMetadata]) GetOrCreateNarrowedKeyStateForTesting(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) (*KeyState[TReference, TMetadata], error) {
+	keyReference, err := model_core.ComputeTopLevelMessageReference(key, rc.referenceFormat)
+	if err != nil {
+		return nil, err
+	}
+	requestMode := keyRequestModeDefault
+	if _, ok := rc.base.NarrowedFrom(key); ok {
+		requestMode = keyRequestModeNarrowed
+	}
+	rc.lock.Lock()
+	defer rc.lock.Unlock()
+	return rc.getOrCreateKeyStateLocked(keyReference, key, &staticMessageFetcher[TReference, TMetadata]{message: key}, nil, requestMode), nil
+}
+
 // IsResultKeyForTesting returns whether a key is one of the keys of the
 // result, which obtain their values as they would without footprints.
 func (*RecursiveComputer[TReference, TMetadata]) IsResultKeyForTesting(ks *KeyState[TReference, TMetadata]) bool {
