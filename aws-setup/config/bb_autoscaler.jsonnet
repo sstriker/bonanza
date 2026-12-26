@@ -23,7 +23,9 @@ local completed = 'sum by (pkix_public_key, size_class) (bonanza_scheduler_in_me
 
   // Desired workers = tasks queued or executing (scheduled minus
   // completed), maximised over the last 5 minutes so that workers stay
-  // around briefly between bursts.
+  // around briefly between bursts. One worker stays for 30 minutes after
+  // the last task, because starting the first one takes two minutes. The
+  // idle watchdog stops the core host and all workers after that time.
   //
   // Tasks that are cancelled while queued still count as completed in
   // the scheduler, so the difference returns to zero. The scheduler
@@ -36,18 +38,15 @@ local completed = 'sum by (pkix_public_key, size_class) (bonanza_scheduler_in_me
   // quotes need no escaping.
   prometheusQuery: |||
     label_replace(
-      max_over_time(
-        (
-            %(scheduled)s
-          -
-            (%(completed)s or 0 * %(scheduled)s)
-        )[5m:]
+      max by (pkix_public_key, size_class) (
+          label_replace(max_over_time((%(outstanding)s)[5m:]), "hold", "all", "", "")
+        or
+          label_replace(clamp_max(max_over_time((%(outstanding)s)[30m:]), 1), "hold", "one", "", "")
       ),
       "platform", `%(platform)s`, "pkix_public_key", ".*"
     )
   ||| % {
-    scheduled: scheduled,
-    completed: completed,
+    outstanding: '%s - (%s or 0 * %s)' % [scheduled, completed, scheduled],
     platform: std.manifestJsonMinified(platform),
   },
 

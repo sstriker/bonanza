@@ -9,7 +9,7 @@ local scratch = std.extVar('SCRATCH_DIR');
 local localStoreBytes = common.int('LOCAL_STORE_BYTES');
 
 {
-  global: common.diagnostics(9983),
+  global: common.diagnostics(9983, address=''),
 
   storageGrpcClient: { address: coreIp + ':8980' },
   schedulerGrpcClient: { address: coreIp + ':8982' },

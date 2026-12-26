@@ -277,6 +277,16 @@ Resources:
       VpcId: !Ref Vpc
       Tags:
         - { Key: Name, Value: !Sub '${AWS::StackName}-worker' }
+  # Changing the description of WorkerSecurityGroup would replace it.
+  WorkerIngressMetrics:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref WorkerSecurityGroup
+      Description: Worker and node metrics, from the core host
+      IpProtocol: tcp
+      FromPort: 9983
+      ToPort: 9984
+      SourceSecurityGroupId: !Ref CoreSecurityGroup
   CoreIngressStorage:
     Type: AWS::EC2::SecurityGroupIngress
     Properties:
@@ -446,9 +456,9 @@ Resources:
                 Effect: Allow
                 Action: autoscaling:SetDesiredCapacity
                 Resource: !Sub 'arn:${AWS::Partition}:autoscaling:${AWS::Region}:${AWS::AccountId}:autoScalingGroup:*:autoScalingGroupName/${AWS::StackName}-workers'
-              - Sid: DescribeForAutoscalerAndWatchdog
+              - Sid: DescribeForAutoscalerWatchdogAndPrometheus
                 Effect: Allow
-                Action: ['autoscaling:DescribeAutoScalingGroups', 'ssm:DescribeSessions']
+                Action: ['autoscaling:DescribeAutoScalingGroups', 'ec2:DescribeInstances', 'ssm:DescribeSessions']
                 Resource: '*'
         - !If
           - S3Persistence

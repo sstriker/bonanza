@@ -15,12 +15,14 @@
 // variables available through std.extVar() (see
 // bb-storage/pkg/util/jsonnet.go).
 {
-  // Diagnostics (Prometheus metrics, pprof) only listen on loopback.
-  // Prometheus on the core host scrapes them; nothing else needs them.
-  diagnostics(port):: {
+  // Diagnostics (Prometheus metrics, pprof) only listen on loopback,
+  // where Prometheus on the core host scrapes them. Workers listen on
+  // all addresses instead: their security group only lets the core host
+  // in.
+  diagnostics(port, address='127.0.0.1'):: {
     diagnosticsHttpServer: {
       httpServers: [{
-        listenAddresses: ['127.0.0.1:%d' % port],
+        listenAddresses: ['%s:%d' % [address, port]],
         authenticationPolicy: { allow: {} },
       }],
       enablePrometheus: true,

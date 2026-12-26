@@ -990,6 +990,12 @@ Checked against upstream `main` at 084094e3 (2026-12-17):
   they run one at a time within a build directory. Each worker has one
   build directory and one `bonanza-runner@N` per vCPU. Every runner sees
   its own directory at `/var/lib/bonanza/build`.
+- **Worker metrics**: Prometheus finds the workers through the EC2 API and
+  scrapes `bonanza_worker` (job `worker`, port 9983) and `node_exporter`
+  (job `worker-node`, port 9984: CPU, memory, disk and pressure of the
+  machine, build actions included). Only the core host can reach them.
+- **Warm worker**: one worker stays for 30 minutes after the last task,
+  others for 5 (`config/bb_autoscaler.jsonnet`).
 - **Object store concurrency** (PR #77): storage shards don't start
   without `objectStoreConcurrency`. Older releases reject it.
 - **Platform key in `exec_properties`** (30231870): `platform()` reads the

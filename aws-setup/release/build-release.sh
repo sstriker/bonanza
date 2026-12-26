@@ -31,6 +31,8 @@ BB_AUTOSCALER_REPO=https://github.com/buildbarn/bb-autoscaler.git
 BB_AUTOSCALER_COMMIT=9e8d8bec87763a812f3817a8df57155314e9688a
 PROMETHEUS_VERSION=3.17.0
 PROMETHEUS_SHA256=9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427
+NODE_EXPORTER_VERSION=1.13.1
+NODE_EXPORTER_SHA256=5c00c5234f1ee45900b25539a5a0ab82146a098c15c16a4ec3bc855b597a6477
 
 [ "$(uname -s)/$(uname -m)" = Linux/x86_64 ] || { echo "build on linux/amd64" >&2; exit 1; }
 
@@ -68,12 +70,17 @@ git clone --quiet "$BB_AUTOSCALER_REPO" "$work/bb-autoscaler"
 git -C "$work/bb-autoscaler" checkout --quiet "$BB_AUTOSCALER_COMMIT"
 (cd "$work/bb-autoscaler" && CGO_ENABLED=0 go build -trimpath -o "$stage/bin/bb_autoscaler" ./cmd/bb_autoscaler)
 
-# 3. Prometheus, pinned and checked.
+# 3. Prometheus and node_exporter, pinned and checked.
 curl -sSfL -o "$work/prometheus.tar.gz" \
   "https://github.com/prometheus/prometheus/releases/download/v$PROMETHEUS_VERSION/prometheus-$PROMETHEUS_VERSION.linux-amd64.tar.gz"
 echo "$PROMETHEUS_SHA256  $work/prometheus.tar.gz" | sha256sum --check --strict --quiet
 tar -xzf "$work/prometheus.tar.gz" -C "$work" "prometheus-$PROMETHEUS_VERSION.linux-amd64/prometheus"
 install -m 0755 "$work/prometheus-$PROMETHEUS_VERSION.linux-amd64/prometheus" "$stage/bin/prometheus"
+curl -sSfL -o "$work/node_exporter.tar.gz" \
+  "https://github.com/prometheus/node_exporter/releases/download/v$NODE_EXPORTER_VERSION/node_exporter-$NODE_EXPORTER_VERSION.linux-amd64.tar.gz"
+echo "$NODE_EXPORTER_SHA256  $work/node_exporter.tar.gz" | sha256sum --check --strict --quiet
+tar -xzf "$work/node_exporter.tar.gz" -C "$work" "node_exporter-$NODE_EXPORTER_VERSION.linux-amd64/node_exporter"
+install -m 0755 "$work/node_exporter-$NODE_EXPORTER_VERSION.linux-amd64/node_exporter" "$stage/bin/node_exporter"
 
 # 4. Configuration and host scripts from this directory.
 install -m 0644 "$aws_dir"/config/*.jsonnet "$aws_dir"/config/*.libsonnet "$stage/config/"
@@ -84,6 +91,7 @@ name: $name
 bonanza: $(git -C "$checkout" rev-parse HEAD)
 bb-autoscaler: $BB_AUTOSCALER_COMMIT
 prometheus: $PROMETHEUS_VERSION
+node_exporter: $NODE_EXPORTER_VERSION
 built: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 EOF
 

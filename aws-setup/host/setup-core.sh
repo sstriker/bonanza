@@ -137,6 +137,22 @@ EOF
     echo "      - targets: ['127.0.0.1:$((9990 + ${s:1}))']"
     echo "        labels: { service: shard, shard: $s }"
   done
+  # Workers come and go. Job "worker" is bonanza_worker,
+  # "worker-node" the machine as a whole, including build actions.
+  asg=$(cfg workerAsgName)
+  for job in worker:9983 worker-node:9984; do
+    echo "  - job_name: ${job%:*}"
+    echo "    ec2_sd_configs:"
+    echo "      - region: $AWS_REGION"
+    echo "        port: ${job#*:}"
+    echo "        refresh_interval: 15s"
+    echo "        filters:"
+    echo "          - { name: 'tag:aws:autoscaling:groupName', values: ['$asg'] }"
+    echo "          - { name: instance-state-name, values: [running] }"
+    echo "    relabel_configs:"
+    echo "      - { source_labels: [__meta_ec2_instance_id], target_label: instance }"
+    echo "      - { target_label: service, replacement: ${job%:*} }"
+  done
   echo "  - job_name: prometheus"
   echo "    static_configs:"
   echo "      - targets: ['127.0.0.1:9090']"

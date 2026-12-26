@@ -1,0 +1,18 @@
+# Installed by host/setup-worker.sh. CPU, memory, disk and network use of
+# the worker as a whole, including build actions. Prometheus on the core
+# host scrapes it; the security group lets nothing else in.
+[Unit]
+Description=node_exporter for Bonanza workers
+PartOf=bonanza-worker.target
+
+[Service]
+DynamicUser=yes
+ExecStart=/opt/bonanza/current/bin/node_exporter \
+  --web.listen-address=:9984 \
+  --collector.disable-defaults \
+  --collector.cpu --collector.diskstats --collector.filesystem \
+  --collector.loadavg --collector.meminfo --collector.netdev \
+  --collector.pressure --collector.stat --collector.uname \
+  --collector.filesystem.mount-points-exclude='^/(dev|proc|run|sys|snap|var/lib/bonanza-runners)($|/)'
+Restart=on-failure
+RestartSec=5
