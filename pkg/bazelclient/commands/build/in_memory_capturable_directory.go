@@ -1,7 +1,6 @@
 package build
 
 import (
-	"bytes"
 	"context"
 	"sort"
 
@@ -13,6 +12,7 @@ import (
 
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
+	"github.com/buildbarn/go-cdc"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -68,7 +68,7 @@ func (f *inMemoryCapturableFile) CreateFileMerkleTree(ctx context.Context) (mode
 	return model_filesystem.CreateFileMerkleTree(
 		ctx,
 		f.fileParameters,
-		f.fileParameters.NewChunkingReader(bytes.NewReader(f.contents)),
+		cdc.NewBytesPeeker(f.contents),
 		model_filesystem.NewSimpleFileMerkleTreeCapturer(model_core.WalkableCreatedObjectCapturer),
 	)
 }
