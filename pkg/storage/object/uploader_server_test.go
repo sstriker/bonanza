@@ -2,6 +2,9 @@ package object_test
 
 import (
 	"context"
+	"io"
+	"sort"
+	"sync"
 	"testing"
 	"time"
 
@@ -9,8 +12,11 @@ import (
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/testutil"
+	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
 
+	"golang.org/x/sync/semaphore"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -18,6 +24,113 @@ import (
 
 	"go.uber.org/mock/gomock"
 )
+
+// fakeUploadObjectsServer is an UploadObjects() stream on which the
+// client sends a fixed list of requests, after which it closes its side
+// of the stream.
+type fakeUploadObjectsServer struct {
+	grpc.ServerStream
+
+	ctx      context.Context
+	requests []*object_pb.UploadObjectsRequest
+
+	lock      sync.Mutex
+	responses []*object_pb.UploadObjectsResponse
+}
+
+func (s *fakeUploadObjectsServer) Context() context.Context {
+	return s.ctx
+}
+
+func (s *fakeUploadObjectsServer) Recv() (*object_pb.UploadObjectsRequest, error) {
+	if len(s.requests) == 0 {
+		return nil, io.EOF
+	}
+	request := s.requests[0]
+	s.requests = s.requests[1:]
+	return request, nil
+}
+
+func (s *fakeUploadObjectsServer) Send(response *object_pb.UploadObjectsResponse) error {
+	s.lock.Lock()
+	s.responses = append(s.responses, response)
+	s.lock.Unlock()
+	return nil
+}
+
+// unreadUploadObjectsServer is an UploadObjects() stream on which the
+// client sends requests through a channel, but never reads any
+// results.
+type unreadUploadObjectsServer struct {
+	grpc.ServerStream
+
+	ctx      context.Context
+	requests chan *object_pb.UploadObjectsRequest
+}
+
+func (s *unreadUploadObjectsServer) Context() context.Context {
+	return s.ctx
+}
+
+func (s *unreadUploadObjectsServer) Recv() (*object_pb.UploadObjectsRequest, error) {
+	select {
+	case request := <-s.requests:
+		return request, nil
+	case <-s.ctx.Done():
+		return nil, util.StatusFromContext(s.ctx)
+	}
+}
+
+func (s *unreadUploadObjectsServer) Send(response *object_pb.UploadObjectsResponse) error {
+	<-s.ctx.Done()
+	return util.StatusFromContext(s.ctx)
+}
+
+var testHandshake = object_pb.UploadObjectsRequest_builder{
+	Handshake: object_pb.UploadObjectsRequest_Handshake_builder{
+		Namespace: object_pb.Namespace_builder{
+			InstanceName:    "hello/world",
+			ReferenceFormat: object_pb.ReferenceFormat_SHA256_V1,
+		}.Build(),
+	}.Build(),
+}.Build()
+
+func newPerformOperationsRequest(leaseValidationContext *object_pb.LeaseValidationContext, operations ...*object_pb.UploadObjectsRequest_Operation) *object_pb.UploadObjectsRequest {
+	return object_pb.UploadObjectsRequest_builder{
+		PerformOperations: object_pb.UploadObjectsRequest_PerformOperations_builder{
+			LeaseValidationContext: leaseValidationContext,
+			Operations:             operations,
+		}.Build(),
+	}.Build()
+}
+
+// uploadObjects calls UploadObjects() against namespace "hello/world"
+// with the provided requests, and returns the results of all
+// operations, sorted by operation index.
+func uploadObjects(ctx context.Context, t *testing.T, server object_pb.UploaderServer, requests ...*object_pb.UploadObjectsRequest) []*object_pb.UploadObjectsResponse_Result {
+	stream := &fakeUploadObjectsServer{
+		ctx:      ctx,
+		requests: append([]*object_pb.UploadObjectsRequest{testHandshake}, requests...),
+	}
+	require.NoError(t, server.UploadObjects(stream))
+	var results []*object_pb.UploadObjectsResponse_Result
+	for _, response := range stream.responses {
+		results = append(results, response.GetResults()...)
+	}
+	sort.Slice(results, func(i, j int) bool { return results[i].GetOperationIndex() < results[j].GetOperationIndex() })
+	return results
+}
+
+// uploadObject performs a single operation, and returns its result, or
+// the error contained in it.
+func uploadObject(ctx context.Context, t *testing.T, server object_pb.UploaderServer, leaseValidationContext *object_pb.LeaseValidationContext, operation *object_pb.UploadObjectsRequest_Operation) (*object_pb.UploadObjectsResponse_Result, error) {
+	results := uploadObjects(ctx, t, server, newPerformOperationsRequest(leaseValidationContext, operation))
+	require.Len(t, results, 1)
+	if results[0].WhichType() == object_pb.UploadObjectsResponse_Result_Error_case {
+		return nil, status.ErrorProto(results[0].GetError())
+	}
+	return results[0], nil
+}
 
 func TestUploaderServer(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(context.Background(), t)
@@ -29,6 +142,7 @@ func TestUploaderServer(t *testing.T) {
 		uploader,
 		object.NewWatermark(clock, time.Minute, []byte("incarnation"), []byte("hash"), func() {}),
 		func() (time.Time, time.Time) { return time.Unix(1700000000, 0), time.Unix(1700001000, 0) },
+		/* objectStoreSemaphore = */ semaphore.NewWeighted(10),
 	)
 	leaseValidationContext := object_pb.LeaseValidationContext_builder{
 		Watermark: object_pb.Watermark_builder{
@@ -38,35 +152,8 @@ func TestUploaderServer(t *testing.T) {
 		ExpectedIncarnation: []byte("incarnation"),
 	}.Build()
 
-	t.Run("InvalidNamespace", func(t *testing.T) {
-		_, err := server.UploadObject(ctx, object_pb.UploadObjectRequest_builder{
-			LeaseValidationContext: leaseValidationContext,
-			Reference: []byte{
-				// SHA-256 hash.
-				0xf7, 0x42, 0x5b, 0x6c, 0x3d, 0xe5, 0x64, 0x77,
-				0xb1, 0x48, 0x52, 0x91, 0xb2, 0x53, 0x78, 0xb9,
-				0x3e, 0xc2, 0x46, 0x69, 0xb9, 0x06, 0xea, 0x2c,
-				0x46, 0xe5, 0xf2, 0x8c, 0x6e, 0x4b, 0xc0, 0x1e,
-				// Size in bytes.
-				0x06, 0x54, 0x00,
-				// Height.
-				0x00,
-				// Degree.
-				0x00, 0x00,
-				// Maximum parents total size in bytes.
-				0x00, 0x00,
-			},
-		}.Build())
-		testutil.RequireEqualStatus(t, status.Error(codes.InvalidArgument, "Invalid namespace: No message provided"), err)
-	})
-
 	t.Run("InvalidReference", func(t *testing.T) {
-		_, err := server.UploadObject(ctx, object_pb.UploadObjectRequest_builder{
-			LeaseValidationContext: leaseValidationContext,
-			Namespace: object_pb.Namespace_builder{
-				InstanceName:    "hello/world",
-				ReferenceFormat: object_pb.ReferenceFormat_SHA256_V1,
-			}.Build(),
+		_, err := uploadObject(ctx, t, server, leaseValidationContext, object_pb.UploadObjectsRequest_Operation_builder{
 			Reference: []byte{
 				// SHA-256 hash.
 				0x59, 0x6b, 0x9a, 0x92, 0x27, 0xec, 0xbe, 0xd4,
@@ -87,12 +174,7 @@ func TestUploaderServer(t *testing.T) {
 	})
 
 	t.Run("InvalidContents", func(t *testing.T) {
-		_, err := server.UploadObject(ctx, object_pb.UploadObjectRequest_builder{
-			LeaseValidationContext: leaseValidationContext,
-			Namespace: object_pb.Namespace_builder{
-				InstanceName:    "hello/world",
-				ReferenceFormat: object_pb.ReferenceFormat_SHA256_V1,
-			}.Build(),
+		_, err := uploadObject(ctx, t, server, leaseValidationContext, object_pb.UploadObjectsRequest_Operation_builder{
 			Reference: []byte{
 				// SHA-256 hash.
 				0x0d, 0x85, 0x7e, 0x7a, 0xfd, 0xe4, 0x4e, 0x5c,
@@ -114,12 +196,7 @@ func TestUploaderServer(t *testing.T) {
 	})
 
 	t.Run("InvalidLeasesCount", func(t *testing.T) {
-		_, err := server.UploadObject(ctx, object_pb.UploadObjectRequest_builder{
-			LeaseValidationContext: leaseValidationContext,
-			Namespace: object_pb.Namespace_builder{
-				InstanceName:    "hello/world",
-				ReferenceFormat: object_pb.ReferenceFormat_SHA256_V1,
-			}.Build(),
+		_, err := uploadObject(ctx, t, server, leaseValidationContext, object_pb.UploadObjectsRequest_Operation_builder{
 			Reference: []byte{
 				// SHA-256 hash.
 				0xba, 0xec, 0x0e, 0xab, 0x58, 0x9d, 0x71, 0xd8,
@@ -148,12 +225,7 @@ func TestUploaderServer(t *testing.T) {
 		// object's contents as part of UploadObject(), and at
 		// the same time ask for a copy of the contents when the
 		// object is incomplete. This only wastes bandwidth.
-		_, err := server.UploadObject(ctx, object_pb.UploadObjectRequest_builder{
-			LeaseValidationContext: leaseValidationContext,
-			Namespace: object_pb.Namespace_builder{
-				InstanceName:    "hello/world",
-				ReferenceFormat: object_pb.ReferenceFormat_SHA256_V1,
-			}.Build(),
+		_, err := uploadObject(ctx, t, server, leaseValidationContext, object_pb.UploadObjectsRequest_Operation_builder{
 			Reference: []byte{
 				// SHA-256 hash.
 				0x8b, 0x5a, 0xaa, 0xd9, 0x0e, 0x51, 0x1b, 0x29,
@@ -197,12 +269,7 @@ func TestUploaderServer(t *testing.T) {
 		// go into an incomplete state, as they don't depend on
 		// any leases. This means that setting
 		// want_contents_if_incomplete is meaningless.
-		_, err := server.UploadObject(ctx, object_pb.UploadObjectRequest_builder{
-			LeaseValidationContext: leaseValidationContext,
-			Namespace: object_pb.Namespace_builder{
-				InstanceName:    "hello/world",
-				ReferenceFormat: object_pb.ReferenceFormat_SHA256_V1,
-			}.Build(),
+		_, err := uploadObject(ctx, t, server, leaseValidationContext, object_pb.UploadObjectsRequest_Operation_builder{
 			Reference: []byte{
 				// SHA-256 hash.
 				0x47, 0x9a, 0x9e, 0x91, 0x76, 0x71, 0x22, 0x06,
@@ -225,7 +292,7 @@ func TestUploaderServer(t *testing.T) {
 
 	t.Run("SuccessComplete", func(t *testing.T) {
 		uploader.EXPECT().UploadObject(
-			ctx,
+			gomock.Any(),
 			object.MustNewSHA256V1GlobalReference("hello/world", "8693e433b985caef948beeb9e124c0bcb09803f6d8d0c16a9b6f450a179aac8e", 28532, 3, 2, 256),
 			/* contents = */ nil,
 			/* childrenLeases = */ [][]byte{
@@ -237,12 +304,7 @@ func TestUploaderServer(t *testing.T) {
 			Lease: []byte{7, 8, 9},
 		}, nil)
 
-		response, err := server.UploadObject(ctx, object_pb.UploadObjectRequest_builder{
-			LeaseValidationContext: leaseValidationContext,
-			Namespace: object_pb.Namespace_builder{
-				InstanceName:    "hello/world",
-				ReferenceFormat: object_pb.ReferenceFormat_SHA256_V1,
-			}.Build(),
+		response, err := uploadObject(ctx, t, server, leaseValidationContext, object_pb.UploadObjectsRequest_Operation_builder{
 			Reference: []byte{
 				// SHA-256 hash.
 				0x86, 0x93, 0xe4, 0x33, 0xb9, 0x85, 0xca, 0xef,
@@ -264,8 +326,8 @@ func TestUploaderServer(t *testing.T) {
 			},
 		}.Build())
 		require.NoError(t, err)
-		testutil.RequireEqualProto(t, object_pb.UploadObjectResponse_builder{
-			Complete: object_pb.UploadObjectResponse_Complete_builder{
+		testutil.RequireEqualProto(t, object_pb.UploadObjectsResponse_Result_builder{
+			Complete: object_pb.UploadObjectsResponse_Result_Complete_builder{
 				Lease: []byte{7, 8, 9},
 			}.Build(),
 		}.Build(), response)
@@ -273,7 +335,7 @@ func TestUploaderServer(t *testing.T) {
 
 	t.Run("SuccessIncompleteWithoutContents", func(t *testing.T) {
 		uploader.EXPECT().UploadObject(
-			ctx,
+			gomock.Any(),
 			object.MustNewSHA256V1GlobalReference("hello/world", "2046e13faa09ceb376fe9ff31be9c3a592880c1fe345e222a8442459acb0b014", 28532, 3, 2, 256),
 			/* contents = */ nil,
 			/* childrenLeases = */ nil,
@@ -282,12 +344,7 @@ func TestUploaderServer(t *testing.T) {
 			WantOutgoingReferencesLeases: []int{0, 1},
 		}, nil)
 
-		response, err := server.UploadObject(ctx, object_pb.UploadObjectRequest_builder{
-			LeaseValidationContext: leaseValidationContext,
-			Namespace: object_pb.Namespace_builder{
-				InstanceName:    "hello/world",
-				ReferenceFormat: object_pb.ReferenceFormat_SHA256_V1,
-			}.Build(),
+		response, err := uploadObject(ctx, t, server, leaseValidationContext, object_pb.UploadObjectsRequest_Operation_builder{
 			Reference: []byte{
 				// SHA-256 hash.
 				0x20, 0x46, 0xe1, 0x3f, 0xaa, 0x09, 0xce, 0xb3,
@@ -305,8 +362,8 @@ func TestUploaderServer(t *testing.T) {
 			},
 		}.Build())
 		require.NoError(t, err)
-		testutil.RequireEqualProto(t, object_pb.UploadObjectResponse_builder{
-			Incomplete: object_pb.UploadObjectResponse_Incomplete_builder{
+		testutil.RequireEqualProto(t, object_pb.UploadObjectsResponse_Result_builder{
+			Incomplete: object_pb.UploadObjectsResponse_Result_Incomplete_builder{
 				WantOutgoingReferencesLeases: []uint32{0, 1},
 			}.Build(),
 		}.Build(), response)
@@ -314,7 +371,7 @@ func TestUploaderServer(t *testing.T) {
 
 	t.Run("SuccessIncompleteWithContents", func(t *testing.T) {
 		uploader.EXPECT().UploadObject(
-			ctx,
+			gomock.Any(),
 			object.MustNewSHA256V1GlobalReference("hello/world", "78464d06cd7fa7086884c31c04e85679c2f03813d0f7cea6e4dc83b0b97abeda", 45, 1, 1, 0),
 			/* contents = */ nil,
 			/* childrenLeases = */ nil,
@@ -330,12 +387,7 @@ func TestUploaderServer(t *testing.T) {
 			),
 		}, nil)
 
-		response, err := server.UploadObject(ctx, object_pb.UploadObjectRequest_builder{
-			LeaseValidationContext: leaseValidationContext,
-			Namespace: object_pb.Namespace_builder{
-				InstanceName:    "hello/world",
-				ReferenceFormat: object_pb.ReferenceFormat_SHA256_V1,
-			}.Build(),
+		response, err := uploadObject(ctx, t, server, leaseValidationContext, object_pb.UploadObjectsRequest_Operation_builder{
 			Reference: []byte{
 				// SHA-256 hash.
 				0x78, 0x46, 0x4d, 0x06, 0xcd, 0x7f, 0xa7, 0x08,
@@ -354,8 +406,8 @@ func TestUploaderServer(t *testing.T) {
 			WantContentsIfIncomplete: true,
 		}.Build())
 		require.NoError(t, err)
-		testutil.RequireEqualProto(t, object_pb.UploadObjectResponse_builder{
-			Incomplete: object_pb.UploadObjectResponse_Incomplete_builder{
+		testutil.RequireEqualProto(t, object_pb.UploadObjectsResponse_Result_builder{
+			Incomplete: object_pb.UploadObjectsResponse_Result_Incomplete_builder{
 				Contents: []byte{
 					// SHA-256 hash.
 					0x41, 0xb1, 0x61, 0x20, 0xa7, 0xfd, 0x00, 0x40,
@@ -381,22 +433,16 @@ func TestUploaderServer(t *testing.T) {
 
 	t.Run("SuccessMissing", func(t *testing.T) {
 		// UploadObjectMissing results should get translated to
-		// NOT_FOUND errors at the RPC level. This makes metrics
-		// on the monitoring side more useful.
+		// results of type 'missing'.
 		uploader.EXPECT().UploadObject(
-			ctx,
+			gomock.Any(),
 			object.MustNewSHA256V1GlobalReference("hello/world", "a966f39598fc9a54634a928879f543ec0043f4b6acf587bc32cb431fe0a47f86", 29890, 0, 0, 0),
 			/* contents = */ nil,
 			/* childrenLeases = */ nil,
 			/* wantContentsIfIncomplete = */ false,
 		).Return(object.UploadObjectMissing[[]byte]{}, nil)
 
-		_, err := server.UploadObject(ctx, object_pb.UploadObjectRequest_builder{
-			LeaseValidationContext: leaseValidationContext,
-			Namespace: object_pb.Namespace_builder{
-				InstanceName:    "hello/world",
-				ReferenceFormat: object_pb.ReferenceFormat_SHA256_V1,
-			}.Build(),
+		result, err := uploadObject(ctx, t, server, leaseValidationContext, object_pb.UploadObjectsRequest_Operation_builder{
 			Reference: []byte{
 				// SHA-256 hash.
 				0xa9, 0x66, 0xf3, 0x95, 0x98, 0xfc, 0x9a, 0x54,
@@ -413,7 +459,10 @@ func TestUploaderServer(t *testing.T) {
 				0x00, 0x00,
 			},
 		}.Build())
-		testutil.RequireEqualStatus(t, status.Error(codes.NotFound, "Object not found"), err)
+		require.NoError(t, err)
+		testutil.RequireEqualProto(t, object_pb.UploadObjectsResponse_Result_builder{
+			Missing: &emptypb.Empty{},
+		}.Build(), result)
 	})
 }
 
@@ -428,6 +477,7 @@ func TestUploaderServerWatermark(t *testing.T) {
 			NewMockUploaderForTestingBytes(ctrl),
 			clusterWatermark,
 			func() (time.Time, time.Time) { return time.Unix(1700000000, 0), time.Unix(1700001000, 0) },
+			/* objectStoreSemaphore = */ semaphore.NewWeighted(10),
 		)
 
 		response, err := server.GetWatermark(ctx, &emptypb.Empty{})
@@ -442,47 +492,402 @@ func TestUploaderServerWatermark(t *testing.T) {
 
 		// Requests without a lease validation context, or
 		// intended for another incarnation, should be rejected.
-		_, err = server.UploadObject(ctx, &object_pb.UploadObjectRequest{})
+		_, err = uploadObject(ctx, t, server, nil, &object_pb.UploadObjectsRequest_Operation{})
 		testutil.RequireEqualStatus(t, status.Error(codes.InvalidArgument, "Invalid lease validation context: No lease validation context provided"), err)
-		_, err = server.UploadObject(ctx, object_pb.UploadObjectRequest_builder{
-			LeaseValidationContext: object_pb.LeaseValidationContext_builder{
-				Watermark: object_pb.Watermark_builder{
-					ObtainedAt: &timestamppb.Timestamp{Seconds: 1700000990},
-				}.Build(),
-				IncarnationsHash:    []byte("hash"),
-				ExpectedIncarnation: []byte("other"),
+		_, err = uploadObject(ctx, t, server, object_pb.LeaseValidationContext_builder{
+			Watermark: object_pb.Watermark_builder{
+				ObtainedAt: &timestamppb.Timestamp{Seconds: 1700000990},
 			}.Build(),
-		}.Build())
+			IncarnationsHash:    []byte("hash"),
+			ExpectedIncarnation: []byte("other"),
+		}.Build(), &object_pb.UploadObjectsRequest_Operation{})
 		require.Equal(t, codes.FailedPrecondition, status.Code(err))
 
 		// The cluster watermark provided by clients should be
 		// tracked, even if the request is invalid otherwise.
-		_, err = server.UploadObject(ctx, object_pb.UploadObjectRequest_builder{
-			LeaseValidationContext: object_pb.LeaseValidationContext_builder{
-				Watermark: object_pb.Watermark_builder{
-					Watermark:  &timestamppb.Timestamp{Seconds: 1700000500},
-					ObtainedAt: &timestamppb.Timestamp{Seconds: 1700000990},
-				}.Build(),
-				IncarnationsHash:    []byte("hash"),
-				ExpectedIncarnation: []byte("incarnation"),
+		_, err = uploadObject(ctx, t, server, object_pb.LeaseValidationContext_builder{
+			Watermark: object_pb.Watermark_builder{
+				Watermark:  &timestamppb.Timestamp{Seconds: 1700000500},
+				ObtainedAt: &timestamppb.Timestamp{Seconds: 1700000990},
 			}.Build(),
-		}.Build())
+			IncarnationsHash:    []byte("hash"),
+			ExpectedIncarnation: []byte("incarnation"),
+		}.Build(), &object_pb.UploadObjectsRequest_Operation{})
 		require.Error(t, err)
 		require.Equal(t, time.Unix(1700000500, 0), clusterWatermark.Get())
 
 		// Cluster watermarks that are too old should cause
 		// requests to be rejected.
-		_, err = server.UploadObject(ctx, object_pb.UploadObjectRequest_builder{
-			LeaseValidationContext: object_pb.LeaseValidationContext_builder{
-				Watermark: object_pb.Watermark_builder{
-					Watermark:  &timestamppb.Timestamp{Seconds: 1700000900},
-					ObtainedAt: &timestamppb.Timestamp{Seconds: 1700000939},
-				}.Build(),
-				IncarnationsHash:    []byte("hash"),
-				ExpectedIncarnation: []byte("incarnation"),
+		_, err = uploadObject(ctx, t, server, object_pb.LeaseValidationContext_builder{
+			Watermark: object_pb.Watermark_builder{
+				Watermark:  &timestamppb.Timestamp{Seconds: 1700000900},
+				ObtainedAt: &timestamppb.Timestamp{Seconds: 1700000939},
 			}.Build(),
-		}.Build())
+			IncarnationsHash:    []byte("hash"),
+			ExpectedIncarnation: []byte("incarnation"),
+		}.Build(), &object_pb.UploadObjectsRequest_Operation{})
 		testutil.RequireEqualStatus(t, status.Error(codes.Unavailable, "Invalid lease validation context: Watermark of the cluster was obtained 1m1s ago, which exceeds the maximum permitted age of 1m0s, meaning data may have been lost in the meantime"), err)
 		require.Equal(t, time.Unix(1700000500, 0), clusterWatermark.Get())
+	})
+}
+
+func TestUploaderServerHandshake(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	clock := NewMockClock(ctrl)
+	server := object.NewUploaderServer(
+		NewMockUploaderForTestingBytes(ctrl),
+		object.NewWatermark(clock, time.Minute, []byte("incarnation"), []byte("hash"), func() {}),
+		func() (time.Time, time.Time) { return time.Unix(1700000000, 0), time.Unix(1700001000, 0) },
+		/* objectStoreSemaphore = */ semaphore.NewWeighted(10),
+	)
+
+	for _, tc := range []struct {
+		name     string
+		requests []*object_pb.UploadObjectsRequest
+		err      error
+	}{
+		{
+			name: "NoInitialMessage",
+			err:  status.Error(codes.InvalidArgument, "Did not receive initial message from client"),
+		},
+		{
+			name:     "NoHandshake",
+			requests: []*object_pb.UploadObjectsRequest{newPerformOperationsRequest(nil)},
+			err:      status.Error(codes.InvalidArgument, "Initial message from client did not contain a handshake"),
+		},
+		{
+			// The namespace applies to all operations sent
+			// over the stream, meaning it must be valid.
+			name: "InvalidNamespace",
+			requests: []*object_pb.UploadObjectsRequest{
+				object_pb.UploadObjectsRequest_builder{
+					Handshake: &object_pb.UploadObjectsRequest_Handshake{},
+				}.Build(),
+			},
+			err: status.Error(codes.InvalidArgument, "Invalid namespace: No message provided"),
+		},
+		{
+			name:     "RepeatedHandshake",
+			requests: []*object_pb.UploadObjectsRequest{testHandshake, testHandshake},
+			err:      status.Error(codes.InvalidArgument, "Client sent a message that does not contain operations"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream := &fakeUploadObjectsServer{
+				ctx:      ctx,
+				requests: tc.requests,
+			}
+			testutil.RequireEqualStatus(t, tc.err, server.UploadObjects(stream))
+			require.Empty(t, stream.responses)
+		})
+	}
+}
+
+func TestUploaderServerUploadObjects(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	clock := NewMockClock(ctrl)
+	clock.EXPECT().Now().Return(time.Unix(1700001000, 0)).AnyTimes()
+	uploader := NewMockUploaderForTestingBytes(ctrl)
+	objectStoreSemaphore := semaphore.NewWeighted(2)
+	server := object.NewUploaderServer(
+		uploader,
+		object.NewWatermark(clock, time.Minute, []byte("incarnation"), []byte("hash"), func() {}),
+		func() (time.Time, time.Time) { return time.Unix(1700000000, 0), time.Unix(1700001000, 0) },
+		objectStoreSemaphore,
+	)
+	leaseValidationContext := object_pb.LeaseValidationContext_builder{
+		Watermark: object_pb.Watermark_builder{
+			ObtainedAt: &timestamppb.Timestamp{Seconds: 1700001000},
+		}.Build(),
+		IncarnationsHash:    []byte("hash"),
+		ExpectedIncarnation: []byte("incarnation"),
+	}.Build()
+	reference1 := object.MustNewSHA256V1GlobalReference("hello/world", "8693e433b985caef948beeb9e124c0bcb09803f6d8d0c16a9b6f450a179aac8e", 28532, 3, 2, 256)
+	reference2 := object.MustNewSHA256V1GlobalReference("hello/world", "f7425b6c3de56477b1485291b25378b93ec24669b906ea2c46e5f28c6e4bc01e", 21510, 0, 0, 0)
+	reference3 := object.MustNewSHA256V1GlobalReference("hello/world", "596b9a9227ecbed441a43f760d889747fa9882826ead60975a23cfb24aa321a7", 54505, 0, 0, 0)
+
+	t.Run("InvalidLeaseValidationContext", func(t *testing.T) {
+		// The lease validation context applies to all
+		// operations in a message. Failing to process it fails
+		// these operations, but not the stream. Operation
+		// indices are assigned across messages.
+		uploader.EXPECT().UploadObject(gomock.Any(), reference3, nil, nil, false).
+			Return(object.UploadObjectMissing[[]byte]{}, nil)
+
+		testutil.RequireEqualProto(t, object_pb.UploadObjectsResponse_builder{
+			Results: []*object_pb.UploadObjectsResponse_Result{
+				object_pb.UploadObjectsResponse_Result_builder{
+					OperationIndex: 0,
+					Error:          status.New(codes.InvalidArgument, "Invalid lease validation context: No lease validation context provided").Proto(),
+				}.Build(),
+				object_pb.UploadObjectsResponse_Result_builder{
+					OperationIndex: 1,
+					Error:          status.New(codes.InvalidArgument, "Invalid lease validation context: No lease validation context provided").Proto(),
+				}.Build(),
+				object_pb.UploadObjectsResponse_Result_builder{
+					OperationIndex: 2,
+					Missing:        &emptypb.Empty{},
+				}.Build(),
+			},
+		}.Build(), object_pb.UploadObjectsResponse_builder{
+			Results: uploadObjects(ctx, t, server,
+				newPerformOperationsRequest(
+					nil,
+					object_pb.UploadObjectsRequest_Operation_builder{
+						Reference: reference1.GetRawReference(),
+					}.Build(),
+					object_pb.UploadObjectsRequest_Operation_builder{
+						Reference: reference2.GetRawReference(),
+					}.Build(),
+				),
+				newPerformOperationsRequest(
+					leaseValidationContext,
+					object_pb.UploadObjectsRequest_Operation_builder{
+						Reference: reference3.GetRawReference(),
+					}.Build(),
+				),
+			),
+		}.Build())
+	})
+
+	t.Run("ConcurrentOperations", func(t *testing.T) {
+		// Operations should be processed concurrently, meaning
+		// that the result of an operation can be returned while
+		// another one is still in progress. Each operation
+		// should report its own outcome.
+		operation1Done := make(chan struct{})
+		uploader.EXPECT().UploadObject(gomock.Any(), reference1, nil, [][]byte{{1, 2, 3}, {4, 5, 6}}, false).
+			DoAndReturn(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases [][]byte, wantContentsIfIncomplete bool) (object.UploadObjectResult[[]byte], error) {
+				<-operation1Done
+				return object.UploadObjectComplete[[]byte]{Lease: []byte{7, 8, 9}}, nil
+			})
+		uploader.EXPECT().UploadObject(gomock.Any(), reference2, nil, nil, false).
+			DoAndReturn(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases [][]byte, wantContentsIfIncomplete bool) (object.UploadObjectResult[[]byte], error) {
+				close(operation1Done)
+				return nil, status.Error(codes.Unavailable, "Disk on fire")
+			})
+
+		testutil.RequireEqualProto(t, object_pb.UploadObjectsResponse_builder{
+			Results: []*object_pb.UploadObjectsResponse_Result{
+				object_pb.UploadObjectsResponse_Result_builder{
+					OperationIndex: 0,
+					Complete: object_pb.UploadObjectsResponse_Result_Complete_builder{
+						Lease: []byte{7, 8, 9},
+					}.Build(),
+				}.Build(),
+				object_pb.UploadObjectsResponse_Result_builder{
+					OperationIndex: 1,
+					Error:          status.New(codes.Unavailable, "Disk on fire").Proto(),
+				}.Build(),
+				object_pb.UploadObjectsResponse_Result_builder{
+					OperationIndex: 2,
+					Error:          status.New(codes.InvalidArgument, "Invalid reference: Degree is 0 and height is 1, while both either have to be zero or non-zero").Proto(),
+				}.Build(),
+			},
+		}.Build(), object_pb.UploadObjectsResponse_builder{
+			Results: uploadObjects(ctx, t, server, newPerformOperationsRequest(
+				leaseValidationContext,
+				object_pb.UploadObjectsRequest_Operation_builder{
+					Reference:                reference1.GetRawReference(),
+					OutgoingReferencesLeases: [][]byte{{1, 2, 3}, {4, 5, 6}},
+				}.Build(),
+				object_pb.UploadObjectsRequest_Operation_builder{
+					Reference: reference2.GetRawReference(),
+				}.Build(),
+				object_pb.UploadObjectsRequest_Operation_builder{
+					Reference: []byte{
+						// SHA-256 hash.
+						0x59, 0x6b, 0x9a, 0x92, 0x27, 0xec, 0xbe, 0xd4,
+						0x41, 0xa4, 0x3f, 0x76, 0x0d, 0x88, 0x97, 0x47,
+						0xfa, 0x98, 0x82, 0x82, 0x6e, 0xad, 0x60, 0x97,
+						0x5a, 0x23, 0xcf, 0xb2, 0x4a, 0xa3, 0x21, 0xa7,
+						// Size in bytes.
+						0xe9, 0xd4, 0x00,
+						// Height.
+						0x01,
+						// Degree.
+						0x00, 0x00,
+						// Maximum parents total size in bytes.
+						0x00, 0x00,
+					},
+				}.Build(),
+			)),
+		}.Build())
+	})
+
+	// startUnreadStream calls UploadObjects() in the background
+	// using a client that never reads any results, and sends the
+	// handshake.
+	startUnreadStream := func() (*unreadUploadObjectsServer, context.CancelFunc, <-chan error) {
+		streamCtx, cancel := context.WithCancel(ctx)
+		stream := &unreadUploadObjectsServer{
+			ctx:      streamCtx,
+			requests: make(chan *object_pb.UploadObjectsRequest),
+		}
+		done := make(chan error, 1)
+		go func() { done <- server.UploadObjects(stream) }()
+		stream.requests <- testHandshake
+		return stream, cancel, done
+	}
+
+	t.Run("UnsentResults", func(t *testing.T) {
+		// A client that keeps sending operations, but never
+		// reads any results. Operations complete immediately,
+		// so the number of operations in progress never reaches
+		// the limit. Results that cannot be sent must still
+		// count towards it, as they would otherwise be buffered
+		// without bound. This also applies to results of
+		// operations whose lease validation context is invalid,
+		// as these are never handed to a worker.
+		uploader.EXPECT().UploadObject(gomock.Any(), reference2, nil, nil, false).
+			Return(object.UploadObjectMissing[[]byte]{}, nil).
+			AnyTimes()
+
+		for _, tc := range []struct {
+			name                   string
+			leaseValidationContext *object_pb.LeaseValidationContext
+		}{
+			{"ValidLeaseValidationContext", leaseValidationContext},
+			{"MissingLeaseValidationContext", nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				// As slots are shared by all streams,
+				// this also checks that the previous
+				// stream released its slots when it
+				// ended.
+				stream, cancel, done := startUnreadStream()
+				defer cancel()
+
+				newRequest := func() *object_pb.UploadObjectsRequest {
+					return newPerformOperationsRequest(
+						tc.leaseValidationContext,
+						object_pb.UploadObjectsRequest_Operation_builder{
+							Reference: reference2.GetRawReference(),
+						}.Build(),
+					)
+				}
+
+				// The server reads one more message than
+				// the limit of 2, as it can only determine
+				// that it has to wait after receiving it.
+				for i := 0; i < 3; i++ {
+					select {
+					case stream.requests <- newRequest():
+					case <-time.After(10 * time.Second):
+						t.Fatalf("Server did not read operation %d", i)
+					}
+				}
+				select {
+				case stream.requests <- newRequest():
+					t.Fatal("Server kept reading operations, even though the client does not read results")
+				case <-time.After(100 * time.Millisecond):
+				}
+
+				cancel()
+				testutil.RequireEqualStatus(t, status.Error(codes.Canceled, "context canceled"), <-done)
+			})
+		}
+	})
+
+	t.Run("SharedLimit", func(t *testing.T) {
+		// The limit applies to all streams combined. If a
+		// client that does not read results holds all slots,
+		// operations of other streams have to wait. Once that
+		// stream ends, its slots must be released.
+		uploader.EXPECT().UploadObject(gomock.Any(), reference2, nil, nil, false).
+			Return(object.UploadObjectMissing[[]byte]{}, nil).
+			AnyTimes()
+
+		unreadStream, cancelUnreadStream, unreadStreamDone := startUnreadStream()
+		defer cancelUnreadStream()
+		request := newPerformOperationsRequest(
+			leaseValidationContext,
+			object_pb.UploadObjectsRequest_Operation_builder{
+				Reference: reference2.GetRawReference(),
+			}.Build(),
+		)
+		// The server only reads the third message after it has
+		// acquired slots for the first two.
+		for i := 0; i < 3; i++ {
+			unreadStream.requests <- request
+		}
+
+		otherStream := &fakeUploadObjectsServer{
+			ctx:      ctx,
+			requests: []*object_pb.UploadObjectsRequest{testHandshake, request},
+		}
+		otherStreamDone := make(chan error, 1)
+		go func() { otherStreamDone <- server.UploadObjects(otherStream) }()
+		select {
+		case <-otherStreamDone:
+			t.Fatal("Operation was performed, even though another stream holds all slots")
+		case <-time.After(100 * time.Millisecond):
+		}
+
+		cancelUnreadStream()
+		testutil.RequireEqualStatus(t, status.Error(codes.Canceled, "context canceled"), <-unreadStreamDone)
+		select {
+		case err := <-otherStreamDone:
+			require.NoError(t, err)
+			testutil.RequireEqualProto(t, object_pb.UploadObjectsResponse_builder{
+				Results: []*object_pb.UploadObjectsResponse_Result{
+					object_pb.UploadObjectsResponse_Result_builder{
+						Missing: &emptypb.Empty{},
+					}.Build(),
+				},
+			}.Build(), otherStream.responses[0])
+		case <-time.After(10 * time.Second):
+			t.Fatal("Slots of a stream that ended were not released")
+		}
+	})
+
+	t.Run("SharedSemaphore", func(t *testing.T) {
+		// The semaphore may be shared with other users of the
+		// object store. Operations have to wait while those hold
+		// all of its capacity.
+		uploader.EXPECT().UploadObject(gomock.Any(), reference3, nil, nil, false).
+			Return(object.UploadObjectMissing[[]byte]{}, nil)
+
+		require.NoError(t, objectStoreSemaphore.Acquire(ctx, 2))
+		stream := &fakeUploadObjectsServer{
+			ctx: ctx,
+			requests: []*object_pb.UploadObjectsRequest{
+				testHandshake,
+				newPerformOperationsRequest(
+					leaseValidationContext,
+					object_pb.UploadObjectsRequest_Operation_builder{
+						Reference: reference3.GetRawReference(),
+					}.Build(),
+				),
+			},
+		}
+		streamDone := make(chan error, 1)
+		go func() { streamDone <- server.UploadObjects(stream) }()
+		select {
+		case <-streamDone:
+			t.Fatal("Operation was performed, even though the semaphore is held by another user")
+		case <-time.After(100 * time.Millisecond):
+		}
+
+		objectStoreSemaphore.Release(2)
+		select {
+		case err := <-streamDone:
+			require.NoError(t, err)
+			testutil.RequireEqualProto(t, object_pb.UploadObjectsResponse_builder{
+				Results: []*object_pb.UploadObjectsResponse_Result{
+					object_pb.UploadObjectsResponse_Result_builder{
+						Missing: &emptypb.Empty{},
+					}.Build(),
+				},
+			}.Build(), stream.responses[0])
+		case <-time.After(10 * time.Second):
+			t.Fatal("Operation was not performed after the semaphore was released")
+		}
+
+		// All slots acquired by the stream have been released.
+		require.True(t, objectStoreSemaphore.TryAcquire(2))
+		objectStoreSemaphore.Release(2)
 	})
 }

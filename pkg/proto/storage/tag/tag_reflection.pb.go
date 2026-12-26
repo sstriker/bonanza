@@ -28,7 +28,7 @@ const rawTagFileDescriptor = "" +
 	"\xdc\x01$(,0namespace\x01\r\x01\x01" +
 	"\x1c\f\x10key\x02\r" +
 	"\\@DHminimumTimestamp\x03\r\x03" +
-	"\xdc\x01X\\`dleaseValidationContext\x04\r\x01\n" +
+	"\xdc\x01X\\`dleaseValidationContext\x04\r\x01\x0e" +
 	"\f\x9a\x00bonanza.storage.tag.ResolveTagResponse\x02&" +
 	"\x9c\x01,04signedValue\x01\r\x02" +
 	"\x1c $complete\x02\x01" +
@@ -37,7 +37,7 @@ const rawTagFileDescriptor = "" +
 	"\x1c\f\x10key\x02\r" +
 	"\x9c\x01,04signedValue\x03\r\x02" +
 	"\x1c\x14\x18lease\x04\v" +
-	"\xdc\x01X\\`dleaseValidationContext\x05\r\x01\nbonanza.storage.tag"
+	"\xdc\x01X\\`dleaseValidationContext\x05\r\x01\x0ebonanza.storage.tag"
 
 // TagFileDescriptor contains the schema of bonanza.build/pkg/proto/storage/tag/tag.proto.
 var TagFileDescriptor = reflection.NewFileDescriptor(rawTagFileDescriptor, object.ObjectFileDescriptor, wellknown.EmptyFileDescriptor, wellknown.TimestampFileDescriptor)

@@ -13,6 +13,7 @@ import (
 	"bonanza.build/pkg/storage/object"
 	object_grpc "bonanza.build/pkg/storage/object/grpc"
 	object_local "bonanza.build/pkg/storage/object/local"
+	object_metrics "bonanza.build/pkg/storage/object/metrics"
 	object_mirrored "bonanza.build/pkg/storage/object/mirrored"
 	object_readcaching "bonanza.build/pkg/storage/object/readcaching"
 	object_sharded "bonanza.build/pkg/storage/object/sharded"
@@ -52,7 +53,7 @@ func main() {
 		if err := watermarkPollInterval.CheckValid(); err != nil {
 			return util.StatusWrap(err, "Invalid watermark poll interval")
 		}
-		objectStoreA, tagStoreA, err := createShardsForReplica(grpcClientFactory, configuration.GetShardsReplicaA(), watermarkPollInterval.AsDuration(), dependenciesGroup)
+		objectStoreA, tagStoreA, err := createShardsForReplica(grpcClientFactory, "replica_a", configuration.GetShardsReplicaA(), watermarkPollInterval.AsDuration(), dependenciesGroup)
 		if err != nil {
 			return util.StatusWrap(err, "Failed to create storage shards for replica A")
 		}
@@ -66,7 +67,7 @@ func main() {
 		}
 
 		// Combine mirrored replicas together.
-		objectStoreB, tagStoreB, err := createShardsForReplica(grpcClientFactory, configuration.GetShardsReplicaB(), watermarkPollInterval.AsDuration(), dependenciesGroup)
+		objectStoreB, tagStoreB, err := createShardsForReplica(grpcClientFactory, "replica_b", configuration.GetShardsReplicaB(), watermarkPollInterval.AsDuration(), dependenciesGroup)
 		if err != nil {
 			return util.StatusWrap(err, "Failed to create storage shards for replica B")
 		}
@@ -168,7 +169,7 @@ func serve[TLease any](
 	return nil
 }
 
-func createShardsForReplica(grpcClientFactory bb_grpc.ClientFactory, shards map[string]*bonanza_storage_frontend.ApplicationConfiguration_Shard, watermarkPollInterval time.Duration, dependenciesGroup program.Group) (object.Store[object.GlobalReference, []byte], tag.Store[object.Namespace, []byte], error) {
+func createShardsForReplica(grpcClientFactory bb_grpc.ClientFactory, replicaName string, shards map[string]*bonanza_storage_frontend.ApplicationConfiguration_Shard, watermarkPollInterval time.Duration, dependenciesGroup program.Group) (object.Store[object.GlobalReference, []byte], tag.Store[object.Namespace, []byte], error) {
 	// Create gRPC clients for each shard.
 	shardNames := make([]string, 0, len(shards))
 	weightedShards := make([]object_sharded.WeightedShard, 0, len(shards))
@@ -235,23 +236,33 @@ func createShardsForReplica(grpcClientFactory bb_grpc.ClientFactory, shards map[
 	}
 
 	// If we have multiple stores, instantiate the sharded backend.
+	var objectDownloader object.Downloader[object.GlobalReference]
+	var objectUploader object.Uploader[object.GlobalReference, []byte]
+	var tagStore tag.Store[object.Namespace, []byte]
 	switch len(shards) {
 	case 0:
 		return nil, nil, status.Error(codes.InvalidArgument, "No shards provided")
 	case 1:
-		return object.NewStore(objectDownloaders[0], objectUploaders[0]),
-			tag.NewStore(tagResolvers[0], tagUpdaters[0]),
-			nil
+		objectDownloader = objectDownloaders[0]
+		objectUploader = objectUploaders[0]
+		tagStore = tag.NewStore(tagResolvers[0], tagUpdaters[0])
 	default:
 		picker := object_sharded.NewWeightedRendezvousPicker(weightedShards)
-		return object.NewStore(
-				object_sharded.NewDownloader(objectDownloaders, shardNames, picker),
-				object_sharded.NewUploader[object.GlobalReference, []byte](objectUploaders, shardNames, picker),
-			),
-			tag.NewStore(
-				tag_sharded.NewResolver(tagResolvers, shardNames, picker),
-				tag_sharded.NewUpdater[object.Namespace, []byte](tagUpdaters, shardNames, picker),
-			),
-			nil
+		objectDownloader = object_sharded.NewDownloader(objectDownloaders, shardNames, picker)
+		objectUploader = object_sharded.NewUploader[object.GlobalReference, []byte](objectUploaders, shardNames, picker)
+		tagStore = tag.NewStore(
+			tag_sharded.NewResolver(tagResolvers, shardNames, picker),
+			tag_sharded.NewUpdater[object.Namespace, []byte](tagUpdaters, shardNames, picker),
+		)
 	}
+
+	// Label metrics with the replica, as labeling them with the
+	// shard would lead to a high cardinality in large setups.
+	// Shards expose metrics of their own.
+	return object.NewStore(
+			object_metrics.NewDownloader(objectDownloader, clock.SystemClock, replicaName),
+			object_metrics.NewUploader(objectUploader, clock.SystemClock, replicaName),
+		),
+		tagStore,
+		nil
 }

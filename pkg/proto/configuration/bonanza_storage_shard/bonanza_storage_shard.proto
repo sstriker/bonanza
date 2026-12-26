@@ -118,4 +118,16 @@ message ApplicationConfiguration {
   //
   // Recommended value: '60s'
   google.protobuf.Duration watermark_lookahead = 8;
+
+  // The maximum number of concurrent operations this process should
+  // perform against its object store. Operations received through
+  // UploadObjects() count from the moment they are received until their
+  // results have been sent. This limit applies to all UploadObjects()
+  // streams combined, as it protects the memory and concurrency of the
+  // storage shard as a whole. Further operations are only received
+  // once others have completed and their results have been sent,
+  // causing gRPC's flow control to apply backpressure to the clients.
+  //
+  // Recommended value: 100
+  int64 object_store_concurrency = 9;
 }

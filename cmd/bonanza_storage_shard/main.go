@@ -13,6 +13,7 @@ import (
 	object_flatbacked "bonanza.build/pkg/storage/object/flatbacked"
 	object_leasemarshaling "bonanza.build/pkg/storage/object/leasemarshaling"
 	object_local "bonanza.build/pkg/storage/object/local"
+	object_metrics "bonanza.build/pkg/storage/object/metrics"
 	object_namespacemapping "bonanza.build/pkg/storage/object/namespacemapping"
 	"bonanza.build/pkg/storage/tag"
 	tag_leasemarshaling "bonanza.build/pkg/storage/tag/leasemarshaling"
@@ -25,6 +26,7 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/program"
 	"github.com/buildbarn/bb-storage/pkg/util"
 
+	"golang.org/x/sync/semaphore"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -66,6 +68,16 @@ func main() {
 		if err := watermarkLookahead.CheckValid(); err != nil {
 			return util.StatusWrap(err, "Invalid watermark lookahead")
 		}
+
+		// Operations of all gRPC servers share the semaphore,
+		// so that the object store concurrency applies to the
+		// process as a whole.
+		objectStoreConcurrency := configuration.GetObjectStoreConcurrency()
+		if objectStoreConcurrency <= 0 {
+			return status.Error(codes.InvalidArgument, "Object store concurrency must be positive")
+		}
+		objectStoreSemaphore := semaphore.NewWeighted(objectStoreConcurrency)
+
 		var localObjectStore object_local.Store
 		var clusterWatermark *object.Watermark
 		getWatermark := func() time.Time {
@@ -203,6 +215,19 @@ func main() {
 			getLeaseRenewalCutoff,
 		)
 
+		// Expose metrics on the operations performed against
+		// the object store of this shard.
+		objectDownloader := object_metrics.NewDownloader[object.LocalReference](
+			flatBackedObjectStore,
+			clock.SystemClock,
+			"local",
+		)
+		objectUploader := object_metrics.NewUploader[object.LocalReference, object_flatbacked.Lease](
+			flatBackedObjectStore,
+			clock.SystemClock,
+			"local",
+		)
+
 		// Expose all storage backends via gRPC.
 		leaseMarshaler := object_flatbacked.LeaseMarshaler
 		if err := bb_grpc.NewServersFromConfigurationAndServe(
@@ -212,7 +237,7 @@ func main() {
 					s,
 					object.NewDownloaderServer(
 						object_namespacemapping.NewNamespaceRemovingDownloader[object.GlobalReference](
-							flatBackedObjectStore,
+							objectDownloader,
 						),
 					),
 				)
@@ -221,7 +246,7 @@ func main() {
 					object.NewUploaderServer(
 						object_leasemarshaling.NewUploader(
 							object_namespacemapping.NewNamespaceRemovingUploader[object.GlobalReference](
-								flatBackedObjectStore,
+								objectUploader,
 							),
 							leaseMarshaler,
 						),
@@ -229,6 +254,7 @@ func main() {
 						/* getWatermark = */ func() (time.Time, time.Time) {
 							return localObjectStore.GetWatermark(), clock.SystemClock.Now()
 						},
+						objectStoreSemaphore,
 					),
 				)
 				tag_pb.RegisterResolverServer(
