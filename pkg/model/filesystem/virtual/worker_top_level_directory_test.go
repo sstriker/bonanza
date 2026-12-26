@@ -10,7 +10,11 @@ import (
 
 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
+	"github.com/buildbarn/bb-storage/pkg/testutil"
 	"github.com/stretchr/testify/require"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // fakeDirectoryHandle records the names for which removal notifications
@@ -154,5 +158,24 @@ func TestWorkerTopLevelDirectory(t *testing.T) {
 		close(release)
 		<-removed
 		require.NoError(t, <-added)
+	})
+
+	t.Run("AddChildCanceledWhileWaiting", func(t *testing.T) {
+		// Actions that are canceled while waiting for a name to
+		// become available must not keep waiting, nor claim the
+		// name afterwards.
+		d := model_filesystem_virtual.NewWorkerTopLevelDirectory(&fakeDirectoryHandle{})
+		require.NoError(t, d.AddChild(ctx, name, virtual.DirectoryChild{}))
+
+		canceledCtx, cancel := context.WithCancel(ctx)
+		added := make(chan error, 1)
+		go func() {
+			added <- d.AddChild(canceledCtx, name, virtual.DirectoryChild{})
+		}()
+		cancel()
+		testutil.RequireEqualStatus(t, status.Error(codes.Canceled, "context canceled"), <-added)
+
+		d.RemoveChild(name)
+		require.NoError(t, d.AddChild(ctx, name, virtual.DirectoryChild{}))
 	})
 }

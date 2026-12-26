@@ -7,6 +7,7 @@ import (
 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual"
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
+	"github.com/buildbarn/bb-storage/pkg/util"
 )
 
 // WorkerTopLevelDirectory is the top-level directory that is exposed
@@ -48,7 +49,9 @@ func NewWorkerTopLevelDirectory(handleAllocation virtual.StatefulHandleAllocatio
 // actions that require the same stable input root path, at the cost of
 // those actions running sequentially. To prevent actions from running
 // sequentially, workers should use file system namespace
-// virtualization (i.e., containers, jails) where possible.
+// virtualization (i.e., containers, jails) where possible. If the
+// context is canceled while waiting, an error is returned and the child
+// is not added.
 func (d *WorkerTopLevelDirectory) AddChild(ctx context.Context, name path.Component, child virtual.DirectoryChild) error {
 	for {
 		d.lock.Lock()
@@ -72,7 +75,11 @@ func (d *WorkerTopLevelDirectory) AddChild(ctx context.Context, name path.Compon
 		}
 		w := d.removalWait
 		d.lock.Unlock()
-		<-w
+		select {
+		case <-w:
+		case <-ctx.Done():
+			return util.StatusFromContext(ctx)
+		}
 	}
 }
 
