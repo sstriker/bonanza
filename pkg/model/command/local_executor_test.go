@@ -92,10 +92,11 @@ func (r *fakeRunner) Run(ctx context.Context, request *runner_pb.RunRequest, opt
 // localExecutorTester allows running a single action that requires a
 // stable input root path using a fake runner.
 type localExecutorTester struct {
-	storage  *fakeStorage
-	action   *model_executewithstorage.NamespacedAction
-	runner   *fakeRunner
-	executor remoteworker.Executor[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]]
+	storage           *fakeStorage
+	topLevelDirectory *model_filesystem_virtual.WorkerTopLevelDirectory
+	action            *model_executewithstorage.NamespacedAction
+	runner            *fakeRunner
+	executor          remoteworker.Executor[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]]
 }
 
 func newLocalExecutorTester(t *testing.T) *localExecutorTester {
@@ -159,7 +160,8 @@ func newLocalExecutorTester(t *testing.T) *localExecutorTester {
 	topLevelDirectory := model_filesystem_virtual.NewWorkerTopLevelDirectory(handleAllocator.New())
 	runner := &fakeRunner{}
 	return &localExecutorTester{
-		storage: storage,
+		storage:           storage,
+		topLevelDirectory: topLevelDirectory,
 		action: &model_executewithstorage.NamespacedAction{
 			Namespace: object.Namespace{ReferenceFormat: referenceFormat},
 			Action: model_executewithstorage.Action[object.LocalReference]{
@@ -199,8 +201,82 @@ func newLocalExecutorTester(t *testing.T) *localExecutorTester {
 	}
 }
 
+// lookupTopLevel returns whether a directory is present in the
+// top-level directory.
+func (et *localExecutorTester) lookupTopLevel(name string) (virtual.Directory, bool) {
+	var attributes virtual.Attributes
+	child, s := et.topLevelDirectory.VirtualLookup(context.Background(), path.MustNewComponent(name), 0, &attributes)
+	if s != virtual.StatusOK {
+		return nil, false
+	}
+	directory, _ := child.GetPair()
+	return directory, true
+}
+
 func TestLocalExecutor(t *testing.T) {
 	ctx := context.Background()
+
+	t.Run("CancelationWaitsForCommand", func(t *testing.T) {
+		// When an action is canceled, the call to the runner
+		// returns immediately, even though the command is still
+		// running. Because the build directory may be reused by
+		// the next action, it must remain attached until the
+		// command has terminated.
+		et := newLocalExecutorTester(t)
+		executeCtx, cancel := context.WithCancel(ctx)
+		var logsDirectoryName string
+		var stdout virtual.Leaf
+		et.runner.run = func(ctx context.Context, request *runner_pb.RunRequest) (*runner_pb.RunResponse, error) {
+			require.Equal(t, stableInputRootPathUUID+"/root", request.InputRootDirectory)
+
+			// Logs should not be stored under the stable
+			// name, so that the runner can't create them in
+			// the build directory of another action.
+			logsDirectoryName = request.ServerLogsDirectory
+			require.NotContains(t, logsDirectoryName, stableInputRootPathUUID)
+			require.Equal(t, logsDirectoryName+"/stdout", request.StdoutPath)
+			require.Equal(t, logsDirectoryName+"/stderr", request.StderrPath)
+
+			logsDirectory, ok := et.lookupTopLevel(logsDirectoryName)
+			require.True(t, ok)
+			var attributes virtual.Attributes
+			var s virtual.Status
+			stdout, _, _, s = logsDirectory.VirtualOpenChild(
+				ctx,
+				path.MustNewComponent("stdout"),
+				virtual.ShareMaskWrite,
+				(&virtual.Attributes{}).SetPermissions(virtual.PermissionsRead|virtual.PermissionsWrite),
+				/* existingOptions = */ nil,
+				/* requested = */ 0,
+				&attributes,
+			)
+			require.Equal(t, virtual.StatusOK, s)
+
+			cancel()
+			return nil, status.Error(codes.Canceled, "context canceled")
+		}
+
+		done := make(chan error, 1)
+		go func() {
+			_, _, _, err := et.executor.Execute(executeCtx, et.action, time.Hour, nil)
+			done <- err
+		}()
+
+		select {
+		case <-done:
+			t.Fatal("Execution completed while the command was still running")
+		case <-time.After(100 * time.Millisecond):
+		}
+		_, ok := et.lookupTopLevel(stableInputRootPathUUID)
+		require.True(t, ok)
+		_, ok = et.lookupTopLevel(logsDirectoryName)
+		require.False(t, ok, "Runner is still able to create logs, and thereby launch the command")
+
+		stdout.VirtualClose(virtual.ShareMaskWrite)
+		testutil.RequireEqualStatus(t, status.Error(codes.Canceled, "context canceled"), <-done)
+		_, ok = et.lookupTopLevel(stableInputRootPathUUID)
+		require.False(t, ok)
+	})
 
 	t.Run("InvalidCommandIsReportedInResult", func(t *testing.T) {
 		// Errors that are caused by the action should be part of
