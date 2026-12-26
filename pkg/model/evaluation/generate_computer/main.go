@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"maps"
@@ -163,14 +164,54 @@ func (fd functionDefinition) getObjectGetterTypeParameters(functionName string) 
 	return getTypeParameters(fd.getObjectGetterMethod(functionName), referenceConstraint)
 }
 
+// printKeyTypesPackage prints the body of a package that lists the
+// types of the keys of all functions, whether they are lookups or
+// impure, and whether they play a role in footprints, so that tools that
+// analyze recordings of builds can identify keys, as recordings only
+// contain references of their types, and determine which values builds
+// write, without depending on the computer.
+func printKeyTypesPackage(computerDefinition *computerDefinition, packageName string) {
+	fmt.Printf("package %s\n", packageName)
+	fmt.Printf("import pb %#v\n", computerDefinition.ProtoPackage)
+	fmt.Printf("// KeyTypes contains the types of the keys of all functions, sorted\n")
+	fmt.Printf("// by name.\n")
+	fmt.Printf("var KeyTypes = []KeyType{\n")
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		functionDefinition := computerDefinition.Functions[functionName]
+		lookupKind := "LookupPerKey"
+		if v := functionDefinition.IsLookup; v != nil {
+			lookupKind = "NotLookup"
+			if *v {
+				lookupKind = "Lookup"
+			}
+		}
+		fmt.Printf(
+			"\t{Name: %#v, Type: (pb.%s_KeyView{}).Type(), LookupKind: %s, IsImpure: %t, IsTree: %t, IsFootprintLeaf: %t},\n",
+			functionName,
+			getMessageName(functionName),
+			lookupKind,
+			functionDefinition.IsImpure,
+			functionDefinition.IsTree,
+			functionDefinition.IsFootprintLeaf,
+		)
+	}
+	fmt.Printf("}\n")
+}
+
 func main() {
-	computerDefinitionData, err := os.ReadFile(os.Args[1])
+	keyTypesPackage := flag.String("key_types_package", "", "Instead of a computer, print a package with this name that lists the types of the keys of all functions")
+	flag.Parse()
+	computerDefinitionData, err := os.ReadFile(flag.Arg(0))
 	if err != nil {
 		log.Fatal("Failed to read computer definition: ", err)
 	}
 	var computerDefinition computerDefinition
 	if err := json.Unmarshal(computerDefinitionData, &computerDefinition); err != nil {
 		log.Fatal("Failed to unmarshal computer definition: ", err)
+	}
+	if *keyTypesPackage != "" {
+		printKeyTypesPackage(&computerDefinition, *keyTypesPackage)
+		return
 	}
 
 	checkImpureFunctions(computerDefinition.Functions)
