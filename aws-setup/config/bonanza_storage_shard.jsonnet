@@ -32,8 +32,11 @@ local mapBytes = std.max(1e8, std.floor(blobBytes / 100));
         path: dataPath + '/reference_location_map',
         sizeBytes: mapBytes,
       } },
-      maximumGetAttempts: 16,
-      maximumPutAttempts: 64,
+      // With 16, entries got discarded while the map was only 23% full,
+      // making objects unreachable. The value can change at any time,
+      // as it does not affect the layout.
+      maximumGetAttempts: 64,
+      maximumPutAttempts: 256,
     },
 
     locationBlobMapOnBlockDevice: { file: {
