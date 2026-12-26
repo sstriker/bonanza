@@ -450,3 +450,32 @@ func TestRecursiveComputerFootprintEntries(t *testing.T) {
 		require.False(t, ok)
 	})
 }
+
+func TestRecursiveComputerFootprintRequests(t *testing.T) {
+	ctx := context.Background()
+	footprintLimits := model_evaluation.FootprintLimits{
+		MaximumSourceKeys:  2,
+		MaximumValueLeaves: 3,
+		MaximumImpureKeys:  1,
+	}
+	overrides := map[uint32]uint32{footprintTestKeyOverridden: 7}
+
+	t.Run("KeysOfTheResult", func(t *testing.T) {
+		// Keys requested by the client are keys of the result,
+		// and so are the hoisted dependencies that their lookups
+		// request.
+		h := newFootprintTestHarness(t, footprintLimits)
+		h.requestedKeys = []uint32{footprintTestKeyRoot}
+		h.hoistedKeys = []uint32{30}
+		h.build(ctx, t, footprintTestFunctions(false), overrides, footprintTestKeyRoot)
+		h.inspect = func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+			for _, key := range []uint32{footprintTestKeyRoot, 30} {
+				require.True(t, rc.HasKeyStateForTesting(cacheTestKeyReference(key)), "Key %d", key)
+				ks, err := rc.GetOrCreateKeyState(cacheTestKey(key))
+				require.NoError(t, err)
+				require.True(t, rc.IsResultKeyForTesting(ks), "Key %d", key)
+			}
+		}
+		h.build(ctx, t, footprintTestFunctions(false), overrides, footprintTestKeyRoot)
+	})
+}
