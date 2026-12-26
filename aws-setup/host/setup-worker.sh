@@ -6,7 +6,7 @@
 # 1. Mount instance-store NVMe at /mnt/nvme (RAID 0 over several).
 # 2. Fetch the worker platform key and the builder's certificate.
 # 3. Render /etc/bonanza/bonanza.env and start bonanza-worker.target
-#    (bb_runner as the unprivileged build user, bonanza_worker as root
+#    (one bb_runner per vCPU as the unprivileged build user, bonanza_worker as root
 #    for FUSE).
 set -euo pipefail
 # shellcheck source=/dev/null
@@ -51,7 +51,14 @@ else
   local_store_bytes=0
 fi
 [ "$filepool_bytes" -le 200000000000 ] || filepool_bytes=200000000000
-install -d -m 0755 /var/lib/bonanza /var/lib/bonanza/build
+# One build directory and bb_runner per vCPU (bonanza-runner@.service).
+# /var/lib/bonanza is where every runner sees its own.
+install -d -m 0755 /var/lib/bonanza /var/lib/bonanza-runners
+runners=()
+for i in $(seq 0 $(( $(nproc) - 1 ))); do
+  install -d -m 0755 "/var/lib/bonanza-runners/$i" "/var/lib/bonanza-runners/$i/build"
+  runners+=("bonanza-runner@$i.service")
+done
 
 # 2. Keys and configuration files.
 conf=/etc/bonanza/config
@@ -85,5 +92,5 @@ systemd-tmpfiles --create /etc/tmpfiles.d/bonanza-runner.conf
 install_units "$release"/host/units/worker/*
 systemctl daemon-reload
 systemctl stop bonanza-worker.target
-systemctl start --no-block bonanza-worker.target
+systemctl start --no-block "${runners[@]}" bonanza-worker.target
 log "bonanza-worker.target started from release $(basename "$release")"

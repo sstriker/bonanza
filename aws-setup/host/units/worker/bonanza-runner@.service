@@ -1,0 +1,25 @@
+# Installed by host/setup-worker.sh. bb_runner runs build actions as the
+# unprivileged user "build".
+#
+# One instance per build directory (bonanza-runner@0..NCPU-1). Commands
+# of module extensions and repository rules need an input root path that
+# never changes, so they run one at a time within a build directory.
+# Each runner has a mount namespace of its own, in which its build
+# directory is always at /var/lib/bonanza/build. The parent of the mount
+# point is bound instead of the mount itself, so that the FUSE mount
+# shows up when bonanza_worker (re)starts after the runner.
+[Unit]
+Description=bb_runner %i for Bonanza build actions
+PartOf=bonanza-worker.target
+
+[Service]
+User=build
+Group=build
+Environment=RUNNER_INDEX=%i
+BindPaths=/var/lib/bonanza-runners/%i:/var/lib/bonanza
+MountFlags=slave
+ExecStart=/opt/bonanza/current/bin/bb_runner /etc/bonanza-runner/bb_runner.jsonnet
+Restart=on-failure
+RestartSec=5
+PrivateTmp=yes
+LimitNOFILE=1048576

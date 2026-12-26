@@ -2,4 +2,5 @@
 # it at boot, after it has fetched keys and rendered the configuration.
 [Unit]
 Description=Bonanza worker services
-Wants=bonanza-runner.service bonanza-worker.service
+# setup-worker.sh starts the bonanza-runner@ instances.
+Wants=bonanza-worker.service

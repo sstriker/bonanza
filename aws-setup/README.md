@@ -981,8 +981,17 @@ Checked against upstream `main` at 084094e3 (2026-12-17):
   this change don't work together. After a release that crosses it, run
   `bonanza-up` again, and paste a newly made `make-cloud-setup.sh` script
   into cloud environments.
-- **Jobserver** (673d3a88, not on `main` yet): `jobserverSlots` lets the
-  actions on a worker share its vCPUs. Older releases reject this field.
+- **Jobserver** (673d3a88 and 26b57b97, not on `main` yet):
+  `jobserverSlots` lets the actions on a worker share its vCPUs. It is an
+  option of the worker as a whole, so that all runners share one pool.
+  Older releases reject it.
+- **One runner per vCPU** (26b57b97, not on `main` yet): commands of
+  module extensions and repository rules need a fixed input root path, so
+  they run one at a time within a build directory. Each worker has one
+  build directory and one `bonanza-runner@N` per vCPU. Every runner sees
+  its own directory at `/var/lib/bonanza/build`.
+- **Object store concurrency** (PR #77): storage shards don't start
+  without `objectStoreConcurrency`. Older releases reject it.
 - **Platform key in `exec_properties`** (30231870): `platform()` reads the
   worker key from `exec_properties["pkix_public_key"]` instead of a
   Bonanza-specific attribute. The project being built must use that.

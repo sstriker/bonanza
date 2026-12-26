@@ -23,13 +23,16 @@ local localStoreBytes = common.int('LOCAL_STORE_BYTES');
     sizeBytes: common.int('FILEPOOL_BYTES'),
   } } },
   objectStoreConcurrency: ncpu,
+  // Actions share the vCPUs: "make" and "ninja" find the jobserver
+  // through MAKEFLAGS. It limits CPU use, not memory.
+  jobserverSlots: ncpu,
+  // One build directory per vCPU, each running one action at a time.
+  // Commands of repository rules and module extensions need a fixed input
+  // root path and would otherwise wait for each other.
   buildDirectories: [{
     runners: [{
-      endpoint: { address: 'unix:///run/bonanza-runner/runner.sock' },
-      concurrency: ncpu,
-      // Actions share the vCPUs: "make" and "ninja" find the jobserver
-      // through MAKEFLAGS. It limits CPU use, not memory.
-      jobserverSlots: ncpu,
+      endpoint: { address: 'unix:///run/bonanza-runner/%d.sock' % i },
+      concurrency: 1,
       platformPrivateKeys: [importstr 'keys/worker-platform.key'],
       // Requests come from the builder.
       clientCertificateVerifier: {
@@ -55,6 +58,8 @@ local localStoreBytes = common.int('LOCAL_STORE_BYTES');
       workerId: {
         host: std.extVar('HOSTNAME'),
         instance: std.extVar('INSTANCE_ID'),
+        // Worker IDs must be unique.
+        runner: std.toString(i),
       },
       environmentVariables: {
         HOME: std.extVar('BUILD_HOME'),
@@ -63,7 +68,7 @@ local localStoreBytes = common.int('LOCAL_STORE_BYTES');
       buildDirectoryOwnerGroupId: common.int('BUILD_GROUP_ID'),
     }],
     mount: {
-      mountPath: '/var/lib/bonanza/build',
+      mountPath: '/var/lib/bonanza-runners/%d/build' % i,
       fuse: {
         directoryEntryValidity: '300s',
         inodeAttributeValidity: '300s',
@@ -71,7 +76,7 @@ local localStoreBytes = common.int('LOCAL_STORE_BYTES');
         allowOther: true,
       },
     },
-  }],
+  } for i in std.range(0, ncpu - 1)],
 } + (
   // Read cache for objects fetched from the core host, on instance-store
   // NVMe (plan §4.7, bonanza_worker field 7). It starts empty on every

@@ -60,7 +60,7 @@ echo "== worker, with and without instance store"
 (
   export HOSTNAME=worker INSTANCE_ID=i-0123456789abcdef0 NCPU=16 CORE_IP=10.42.1.10
   export SCRATCH_DIR=/mnt/nvme/bonanza FILEPOOL_BYTES=200000000000 BUILD_USER_ID=2000
-  export BUILD_GROUP_ID=2000 BUILD_HOME=/home/build
+  export BUILD_GROUP_ID=2000 BUILD_HOME=/home/build RUNNER_INDEX=3
   LOCAL_STORE_BYTES=450000000000 "$work/configcheck" "$conf"/bonanza_worker.jsonnet "$conf"/bb_runner.jsonnet
   LOCAL_STORE_BYTES=0 "$work/configcheck" "$conf"/bonanza_worker.jsonnet
 ) || status=1
