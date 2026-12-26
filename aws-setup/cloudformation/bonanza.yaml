@@ -74,7 +74,7 @@ Parameters:
 
   CoreInstanceType:
     Type: String
-    Default: r6id.2xlarge
+    Default: r6id.xlarge
     Description: Core host type (instance-store NVMe is used as scratch).
   CoreRootVolumeGiB:
     Type: Number

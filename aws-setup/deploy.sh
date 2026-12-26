@@ -94,7 +94,7 @@ param_or_default() { # KEY DEFAULT: value from --param, the stack, or DEFAULT
   done
   if [ "$exists" = 1 ]; then stack_param "$1"; else echo "$2"; fi
 }
-core_type=$(param_or_default CoreInstanceType r6id.2xlarge)
+core_type=$(param_or_default CoreInstanceType r6id.xlarge)
 worker_types=(
   "$(param_or_default WorkerInstanceType1 c6id.4xlarge)"
   "$(param_or_default WorkerInstanceType2 m6id.4xlarge)"

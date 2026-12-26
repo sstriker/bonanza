@@ -31,8 +31,9 @@ install -d -m 0755 /var/lib/bonanza
 scratch=$(setup_scratch)
 install -d -o bonanza -g bonanza -m 0750 "$scratch/bonanza"
 # Builders, each running one build at a time; more builds queue up. One
-# peaked at 8 GB of memory and 3 cores on 2026-12-24, so three fit on an
-# r6id.2xlarge (8 vCPUs, 64 GiB) next to the shards.
+# peaked at 8 GB of memory and 3 cores on 2026-12-24. Three at their peak
+# are a tight fit on an r6id.xlarge (4 vCPUs, 32 GiB), but never coincided:
+# the host averaged 3% CPU on 25 and 26 December 2026 with 8 vCPUs.
 builders=3
 # File pools: a quarter of instance store each, at most 50 GB. On the
 # root volume (no instance store), 10% each.
