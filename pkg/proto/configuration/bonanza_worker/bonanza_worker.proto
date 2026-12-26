@@ -25,6 +25,22 @@ message ApplicationConfiguration {
   buildbarn.configuration.grpc.ClientConfiguration scheduler_grpc_client = 3;
 
   // Directories on the system in which builds take place.
+  //
+  // Commands of module extensions and repository rules may assume that
+  // their input root is always stored at the same path. Such commands
+  // therefore run sequentially within a build directory, regardless of
+  // the concurrency of its runners. To run them in parallel, use
+  // multiple build directories. For each of them, launch a bb_runner in
+  // a mount namespace of its own, in which that build directory is
+  // bind mounted at a path that is the same for all of them. Without
+  // the latter, commands would observe different paths, depending on
+  // which build directory they use. By bind mounting the parent
+  // directory of the mount with slave propagation, instead of the mount
+  // itself, bb_runner does not need to be restarted together with this
+  // process.
+  //
+  // If build directories use the same platform_private_keys, the
+  // worker_id of their runners must differ.
   repeated BuildDirectoryConfiguration build_directories = 4;
 
   // Location where temporary files that are created by the worker are
@@ -52,6 +68,34 @@ message ApplicationConfiguration {
   // rejected, ensuring that this process only reads and writes
   // encrypted objects on behalf of clients.
   bool permit_unencrypted_binary_encoders = 9;
+
+  // If set, provide actions access to a jobserver, using the protocol
+  // that was introduced by GNU make. This allows an action to run as
+  // many jobs as there are processors if the system is otherwise idle,
+  // without overloading it if many actions run at the same time. The
+  // value is the number of jobs that all actions on this worker should
+  // run in total, regardless of which runner they use. Each action may
+  // always run at least one.
+  //
+  // Actions discover the jobserver through the environment variable
+  // MAKEFLAGS, which is only set if it's not already part of the action
+  // or the environment_variables option of the runner. The jobserver is
+  // not part of the action, meaning that changes to the number of slots
+  // don't cause actions to be rerun.
+  //
+  // The jobserver uses a FIFO that is placed next to the input root
+  // directory. This means that actions can't access it if bb_runner is
+  // configured to chroot into the input root directory. All mounts need
+  // to use FUSE or NFSv4.
+  //
+  // GNU make 4.4, Ninja 1.13 and Cargo are examples of tools that
+  // support this. These may ignore the jobserver if the number of jobs
+  // is specified explicitly (e.g., "make -j8"). The jobserver only
+  // limits how many processors are used. It does not limit memory usage.
+  //
+  // Recommended value: the number of processors of the system, or zero
+  // to not provide a jobserver.
+  uint32 jobserver_slots = 10;
 }
 
 message BuildDirectoryConfiguration {
@@ -200,30 +244,8 @@ message RunnerConfiguration {
   // user that is used by bb_runner to run actions.
   uint32 build_directory_owner_group_id = 16;
 
-  // If set, provide actions access to a jobserver, using the protocol
-  // that was introduced by GNU make. This allows an action to run as
-  // many jobs as there are processors if the system is otherwise idle,
-  // without overloading it if many actions run at the same time. The
-  // value is the number of jobs that all actions on this runner should
-  // run in total. Each action may always run at least one.
-  //
-  // Actions discover the jobserver through the environment variable
-  // MAKEFLAGS, which is only set if it's not already part of the action
-  // or the environment_variables option above. The jobserver is not
-  // part of the action, meaning that changes to the number of slots
-  // don't cause actions to be rerun.
-  //
-  // The jobserver uses a FIFO that is placed next to the input root
-  // directory. This means that actions can't access it if bb_runner is
-  // configured to chroot into the input root directory. The mount
-  // needs to use FUSE or NFSv4.
-  //
-  // GNU make 4.4, Ninja 1.13 and Cargo are examples of tools that
-  // support this. These may ignore the jobserver if the number of jobs
-  // is specified explicitly (e.g., "make -j8"). The jobserver only
-  // limits how many processors are used. It does not limit memory usage.
-  //
-  // Recommended value: the number of processors of the system, or zero
-  // to not provide a jobserver.
-  uint32 jobserver_slots = 17;
+  // Was 'jobserver_slots'. This option has been moved to
+  // ApplicationConfiguration, so that all runners share the processors
+  // of the system.
+  reserved 17;
 }
