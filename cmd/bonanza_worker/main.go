@@ -115,6 +115,13 @@ func main() {
 			return util.StatusWrap(err, "Failed to create file pool")
 		}
 
+		// Let actions share the processors of this system, if the
+		// tools they run support it.
+		var jobserverPool *jobserver.Pool
+		if slots := configuration.GetJobserverSlots(); slots > 0 {
+			jobserverPool = jobserver.NewPool(int(slots), time.Second/20)
+		}
+
 		objectStoreSemaphore := semaphore.NewWeighted(configuration.GetObjectStoreConcurrency())
 		for _, buildDirectoryConfiguration := range configuration.GetBuildDirectories() {
 			mount, handleAllocator, err := virtual_configuration.NewMountFromConfiguration(
@@ -198,13 +205,6 @@ func main() {
 					return util.StatusWrap(err, "Failed to create runner RPC client")
 				}
 				runnerClient := runner_pb.NewRunnerClient(runnerConnection)
-
-				// Let actions share the processors of this
-				// system, if the tools they run support it.
-				var jobserverPool *jobserver.Pool
-				if slots := runnerConfiguration.GetJobserverSlots(); slots > 0 {
-					jobserverPool = jobserver.NewPool(int(slots), time.Second/20)
-				}
 
 				for threadID := uint64(0); threadID < runnerConfiguration.GetConcurrency(); threadID++ {
 					suspendableClock := re_clock.NewSuspendableClock(
