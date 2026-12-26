@@ -423,3 +423,9 @@ func (rc *RecursiveComputer[TReference, TMetadata]) HasValueForTesting(ctx conte
 	_, _, found, err := rc.readLookupResult(ctx, rootTagKeyHash)
 	return found, err
 }
+
+// IsResultKeyForTesting returns whether a key is one of the keys of the
+// result, which obtain their values as they would without footprints.
+func (*RecursiveComputer[TReference, TMetadata]) IsResultKeyForTesting(ks *KeyState[TReference, TMetadata]) bool {
+	return ks.requestMode == keyRequestModeResult
+}

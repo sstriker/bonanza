@@ -929,9 +929,10 @@ func (rc *RecursiveComputer[TReference, TMetadata]) isHoistedKey(keyReference ob
 // getOrCreateKeyStateLocked returns the key state of a key, creating it
 // if it does not exist. If the key is requested by another key, that
 // key is provided, so that keys that are created are evaluated in the
-// order of the keys requesting them. This function must be called with
-// the RecursiveComputer's lock held.
-func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(keyReference object.LocalReference, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], keyMessageFetcher messageFetcher[TReference, TMetadata], requester *KeyState[TReference, TMetadata]) *KeyState[TReference, TMetadata] {
+// order of the keys requesting them. The request mode is recorded in a
+// key state that is created. This function must be called with the
+// RecursiveComputer's lock held.
+func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(keyReference object.LocalReference, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], keyMessageFetcher messageFetcher[TReference, TMetadata], requester *KeyState[TReference, TMetadata], requestMode keyRequestMode) *KeyState[TReference, TMetadata] {
 	ks, ok := rc.residentKeys.lookupLocked(keyReference)
 	if ok && ks.valueState.isEvaluated() {
 		rc.residentKeys.reuseLocked(ks)
@@ -946,6 +947,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
 			isLookup:           rc.base.IsLookup(key),
 			isImpure:           rc.base.IsImpure(key),
 			identifiesImpure:   rc.base.IdentifiesImpure(key),
+			requestMode:        requestMode,
 			mustUploadGraphlet: hoisted,
 			keyMessageFetcher:  keyMessageFetcher,
 			valueState:         initialValueState[TReference, TMetadata]{},
@@ -993,7 +995,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetOrCreateKeyState(key mode
 		message: key,
 	}
 	rc.lock.Lock()
-	ks := rc.getOrCreateKeyStateLocked(keyReference, key, keyMessageFetcher, nil)
+	ks := rc.getOrCreateKeyStateLocked(keyReference, key, keyMessageFetcher, nil, keyRequestModeResult)
 	rc.lock.Unlock()
 	return ks, nil
 }
@@ -1427,8 +1429,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) forEachCachedKey(
 // resolveCachedKeys converts a list of keys that is stored in a cache
 // entry to a list of KeyStates, sorted by key reference. KeyStates are
 // created for keys that have not been requested before, causing them
-// to be evaluated.
-func (rc *RecursiveComputer[TReference, TMetadata]) resolveCachedKeys(ctx context.Context, keys model_core.Message[protorecord.RepeatedMessage[model_evaluation_pb.KeysView], TReference], requester *KeyState[TReference, TMetadata]) ([]*KeyState[TReference, TMetadata], bool, error) {
+// to be evaluated in the provided request mode.
+func (rc *RecursiveComputer[TReference, TMetadata]) resolveCachedKeys(ctx context.Context, keys model_core.Message[protorecord.RepeatedMessage[model_evaluation_pb.KeysView], TReference], requester *KeyState[TReference, TMetadata], requestMode keyRequestMode) ([]*KeyState[TReference, TMetadata], bool, error) {
 	// Validate the full list before creating any KeyStates, so
 	// that malformed lists don't cause keys to be evaluated.
 	type cachedKey struct {
@@ -1463,7 +1465,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) resolveCachedKeys(ctx contex
 			// Key has not been requested before. Only
 			// consult the base computer in this case.
 			rc.lock.Lock()
-			ks = rc.getOrCreateKeyStateLocked(keyReference, key, keyMessageFetcher, requester)
+			ks = rc.getOrCreateKeyStateLocked(keyReference, key, keyMessageFetcher, requester, requestMode)
 			rc.lock.Unlock()
 		}
 		keyStates = append(keyStates, ks)
@@ -1606,7 +1608,7 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getValueState(p
 	rc.lock.Lock()
 	defer rc.lock.Unlock()
 
-	ks := rc.getOrCreateKeyStateLocked(keyReference, key, keyMessageFetcher, e.keyState)
+	ks := rc.getOrCreateKeyStateLocked(keyReference, key, keyMessageFetcher, e.keyState, keyRequestModeDefault)
 	if !ks.valueState.isEvaluated() {
 		e.missingDependencies[ks] = struct{}{}
 		return nil, nil, ""
@@ -1770,6 +1772,32 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesCompu
 	}
 }
 
+// keyRequestMode describes how a key was first requested.
+type keyRequestMode uint8
+
+const (
+	// The key was requested by the computation of another key, or
+	// as a dependency of a key that is not one of the keys of the
+	// result.
+	keyRequestModeDefault keyRequestMode = iota
+	// The key is one of the keys of the result: it was requested
+	// by the client, or as a hoisted dependency by the lookup of the
+	// graphlet of a key of the result. It obtains its value as it
+	// would without footprints, so that builds without changes look
+	// up the keys they would without footprints.
+	keyRequestModeResult
+)
+
+// getLookupRequestMode returns how keys are requested that a lookup of
+// a key at a given granularity requests: the hoisted dependencies of a
+// graphlet of a key of the result are keys of the result too.
+func (ks *KeyState[TReference, TMetadata]) getLookupRequestMode(granularity cacheLookupGranularity) keyRequestMode {
+	if ks.requestMode == keyRequestModeResult && granularity == cacheLookupGranularityGraphlet {
+		return keyRequestModeResult
+	}
+	return keyRequestModeDefault
+}
+
 // keyList identifies the list of the RecursiveComputer by which a key
 // is linked.
 type keyList uint8
@@ -1901,6 +1929,8 @@ type KeyState[TReference object.BasicReference, TMetadata model_core.ReferenceMe
 	// the value of an impure key. For keys that are overridden,
 	// this is set together with the message fetcher.
 	identifiesImpure bool
+	// How the key was first requested.
+	requestMode keyRequestMode
 
 	// Small variable fields. These are placed right after the small
 	// constant fields, so that no space is wasted on padding. The
@@ -2589,7 +2619,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) continueCacheLookup(ctx cont
 			err: err,
 		}, nil
 	}
-	dependencies, ok, err := rc.resolveCachedKeys(ctx, variableDependencyKeys, ks)
+	dependencies, ok, err := rc.resolveCachedKeys(ctx, variableDependencyKeys, ks, ks.getLookupRequestMode(granularity))
 	if err != nil {
 		return &earlyFailedValueState[TReference, TMetadata]{
 			err: err,
@@ -2833,7 +2863,7 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			// The dependencies gathered up to this point
 			// are insufficient to obtain a hit. Extend the
 			// set of dependencies and perform another lookup.
-			additionalDependencies, ok, err := rc.resolveCachedKeys(ctx, model_core.Nested(lookupResult, lookupResult.Message.GetMissingDependencies().GetElements()), ks)
+			additionalDependencies, ok, err := rc.resolveCachedKeys(ctx, model_core.Nested(lookupResult, lookupResult.Message.GetMissingDependencies().GetElements()), ks, ks.getLookupRequestMode(vs.granularity))
 			if err != nil {
 				return &earlyFailedValueState[TReference, TMetadata]{
 					err: err,
@@ -3036,7 +3066,7 @@ func (vs *adoptingValueState[TReference, TMetadata]) evaluate(ctx context.Contex
 		if err != nil {
 			return fail(util.StatusWrap(err, "Failed to read dependencies of claim"))
 		}
-		dependencies, ok, err = rc.resolveCachedKeys(ctx, dependencyKeys, ks)
+		dependencies, ok, err = rc.resolveCachedKeys(ctx, dependencyKeys, ks, keyRequestModeDefault)
 		if err != nil {
 			return fail(util.StatusWrap(err, "Failed to read dependencies of claim"))
 		}
