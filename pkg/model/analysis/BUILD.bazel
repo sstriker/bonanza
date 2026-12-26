@@ -9,6 +9,8 @@ genrule(
     tools = ["//pkg/model/evaluation/generate_computer"],
 )
 
+exports_files(["computer.json"])
+
 go_library(
     name = "analysis",
     srcs = [
