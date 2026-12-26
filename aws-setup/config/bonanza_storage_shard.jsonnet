@@ -61,6 +61,7 @@ local mapBytes = std.max(1e8, std.floor(blobBytes / 100));
   },
   leaseRenewalFraction: 0.5,
   watermarkLookahead: '60s',
+  objectStoreConcurrency: 100,
 
   tagsMap: {
     onBlockDevice: { file: {
