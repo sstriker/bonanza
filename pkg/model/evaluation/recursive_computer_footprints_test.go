@@ -460,6 +460,32 @@ func TestRecursiveComputerFootprintRequests(t *testing.T) {
 	}
 	overrides := map[uint32]uint32{footprintTestKeyOverridden: 7}
 
+	t.Run("Narrowed", func(t *testing.T) {
+		// A path narrowed from another path that is requested
+		// without a lookup is computed without one, and so is
+		// the path it is narrowed from. The root of the module
+		// is looked up.
+		h := newFootprintTestHarness(t, footprintLimits)
+		h.build(ctx, t, footprintTestFunctions(false), overrides, footprintTestKeyRoot)
+		h.narrowedKeys = []uint32{4}
+		h.inspect = func(rc *model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+			ks, err := rc.GetOrCreateKeyState(cacheTestKey(4))
+			require.NoError(t, err)
+			require.False(t, rc.IsResultKeyForTesting(ks))
+		}
+		_, evaluations := h.build(ctx, t, footprintTestFunctions(false), overrides, footprintTestKeyRoot)
+		require.NotZero(t, evaluations[4])
+		require.NotZero(t, evaluations[2])
+		require.Zero(t, evaluations[footprintTestKeyModuleRoot])
+
+		// The value is the one the key has when looked up.
+		h.narrowedKeys = nil
+		h.inspect = nil
+		value, evaluations := h.build(ctx, t, footprintTestFunctions(false), overrides, 4)
+		require.Equal(t, uint32((7*10+2)*10+4), value)
+		require.Equal(t, 0, evaluations[4])
+	})
+
 	t.Run("KeysOfTheResult", func(t *testing.T) {
 		// Keys requested by the client are keys of the result,
 		// and so are the hoisted dependencies that their lookups
