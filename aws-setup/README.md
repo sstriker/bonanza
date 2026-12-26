@@ -123,7 +123,7 @@ In AWS:
 Useful `--param` keys: `IdleMinutes` (30), `CoreMaxUptimeHours` (12),
 `WorkerMaxLifetimeMinutes` (360), `CoreInstanceType` (r6id.xlarge),
 `WorkerInstanceType1..3` (c6id.4xlarge, m6id.4xlarge, c5d.4xlarge),
-`WorkerVcpus` (16), `DataVolumeGiB` (150), `ShardsPerReplica` (1),
+`WorkerVcpus` (16), `DataVolumeGiB` (150, ours 250), `ShardsPerReplica` (1),
 `GitHubEnvironment` (bonanza).
 
 ## Step by step
@@ -999,6 +999,10 @@ Checked against upstream `main` at 084094e3 (2026-12-17):
   A worker that hasn't reached the core host for 5 minutes drops it, so
   after the kill switch or an idle stop, busy workers can stay up to 5
   minutes longer. Spot interruptions still happen.
+- **Processes left behind are killed** (`host/kill-leftovers.sh`), such as
+  those of a command that exceeded its timeout. Don't set bb_runner's
+  `cleanProcessTable`: the runners of a worker share a user, so they
+  would kill each other's actions.
 - **Warm worker**: one worker stays for 30 minutes after the last task,
   others for 5 (`config/bb_autoscaler.jsonnet`).
 - **Object store concurrency** (PR #77): storage shards don't start

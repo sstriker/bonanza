@@ -54,5 +54,7 @@ local index = std.extVar('BUILDER_INDEX');
   uploadConcurrency: ncpu,
   objectStoreConcurrency: ncpu,
   cacheLookupResultIndirectionMaximumAge: '86400s',
+  // As in the demo. Without it, every graphlet is written to the cache.
+  minimumCachedGraphletHeight: 6,
   cacheTagSignaturePrivateKey: importstr 'keys/cache-tag-signing.key',
 }

@@ -440,6 +440,27 @@ kill "$scheduler"; sleep 7
 check "protect-busy: no protection without a scheduler" [ "$(calls --protected-from-scale-in)/$(calls --no-protected-from-scale-in)" = 2/3 ]
 kill "$protector"; rm -rf "$runners"
 
+# ------------------------------------------------------------------
+# Cleanup of processes that actions leave behind. A file that lists the
+# live ones among these stands in for the control group of a runner.
+left=$(mktemp -d /dev/shm/leftovers.XXXXXX)
+sleep 61 & own1=$!
+bash -c 'trap "" TERM; sleep 62' & own2=$!
+sleep 63 & other=$!
+(while :; do
+  for p in $own1 $own2 "$(cat "$left/runner" 2>/dev/null)"; do [ -n "$p" ] && kill -0 "$p" 2>/dev/null && echo "$p"; done >"$left/new"
+  mv "$left/new" "$left/procs"; sleep 0.02
+done) & lister=$!
+sleep 0.3
+# A shell that waits for the script stands in for bb_runner.
+CGROUP_PROCS=$left/procs bash -c 'echo $$ >"$1/runner"; sleep 0.2; "$2"; echo $? >"$1/exit"' _ "$left" "$here/../host/kill-leftovers.sh"
+alive() { kill -0 "$1" 2>/dev/null; }
+check "kill-leftovers: kills what is left behind and spares the runner" [ "$(cat "$left/exit")" = 0 ]
+check "kill-leftovers: processes are gone" eval '! alive $own1 && ! alive $own2'
+check "kill-leftovers: leaves processes of others alone" alive "$other"
+check "kill-leftovers: refuses to run outside of a runner" eval '! "$here/../host/kill-leftovers.sh" 2>/dev/null'
+kill "$lister" "$other"; rm -rf "$left"
+
 echo
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]
