@@ -176,13 +176,12 @@ type localCapturableFile[TFile model_core.ReferenceMetadata] struct {
 
 func (f *localCapturableFile[TFile]) CreateFileMerkleTree(ctx context.Context) (model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], TFile], error) {
 	defer f.Discard()
-	contents, err := model_filesystem.CreateFileMerkleTree(
+	return model_filesystem.CreateFileMerkleTreeFromFile(
 		ctx,
 		f.options.fileParameters,
-		f.options.fileParameters.NewChunkingReader(io.NewSectionReader(f.file, 0, math.MaxInt64)),
+		f.file,
 		f.options.capturer,
 	)
-	return contents, err
 }
 
 func (f *localCapturableFile[TFile]) Discard() {
