@@ -1223,7 +1223,8 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getValueState(p
 	key := model_core.Unpatch(rc.objectManager, patchedKey)
 	keyReference, err := model_core.ComputeTopLevelMessageReference(key, rc.referenceFormat)
 	if err != nil {
-		panic(err)
+		e.setError(util.StatusWrapf(err, "Cannot compute reference of key of type %s", key.Message.GetType().String()))
+		return nil, nil, ""
 	}
 	keyMessageFetcher := &staticMessageFetcher[TReference, TMetadata]{
 		message: key,
