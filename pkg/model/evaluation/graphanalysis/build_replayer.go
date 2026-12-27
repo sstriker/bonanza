@@ -28,6 +28,8 @@ type BuildReplayer struct {
 	// Reusing the graphlet requires that the values of all of these
 	// are unchanged.
 	hoistedDependencies map[Key][]Key
+	// For every key, the height of its graphlet.
+	heights map[Key]uint32
 }
 
 // NewBuildReplayer creates a BuildReplayer that assumes that the cache
@@ -37,6 +39,7 @@ func NewBuildReplayer(oldOutcomes *Outcomes, hoistedKeys *model_evaluation.Hoist
 	br := &BuildReplayer{
 		oldOutcomes:         oldOutcomes,
 		hoistedDependencies: make(map[Key][]Key, len(oldOutcomes.Keys)),
+		heights:             make(map[Key]uint32, len(oldOutcomes.Keys)),
 	}
 
 	// Keys that are provided as part of the build are always
@@ -54,7 +57,7 @@ func NewBuildReplayer(oldOutcomes *Outcomes, hoistedKeys *model_evaluation.Hoist
 		return false
 	}
 
-	heights := make(map[Key]uint32, len(oldOutcomes.Keys))
+	heights := br.heights
 	visiting := map[Key]struct{}{}
 	var visit func(key Key)
 	visit = func(key Key) {
