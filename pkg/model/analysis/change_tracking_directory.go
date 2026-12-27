@@ -581,13 +581,12 @@ type patchedFileContents[TReference object.BasicReference, TMetadata model_core.
 }
 
 func (fc patchedFileContents[TReference, TMetadata]) createFileMerkleTree(ctx context.Context, options *capturableChangeTrackingDirectoryOptions[TReference, TMetadata]) (model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], TMetadata], error) {
-	contents, err := model_filesystem.CreateFileMerkleTree(
+	return model_filesystem.CreateFileMerkleTreeFromReader(
 		ctx,
 		options.fileCreationParameters,
-		options.fileCreationParameters.NewChunkingReader(io.NewSectionReader(options.patchedFiles, fc.offsetBytes, fc.sizeBytes)),
+		io.NewSectionReader(options.patchedFiles, fc.offsetBytes, fc.sizeBytes),
 		options.fileMerkleTreeCapturer,
 	)
-	return contents, err
 }
 
 func (fc patchedFileContents[TReference, TMetadata]) openRead(ctx context.Context, fileReader *model_filesystem.FileReader[TReference], patchedFiles io.ReaderAt) (io.Reader, error) {
