@@ -15,7 +15,7 @@ import (
 )
 
 const rawGraphanalysisFileDescriptor = "" +
-	"\x16`\x1f\x14\x00\n\x01\xfe\x01\xa4\x028\x04\xb8\x04\x96\b\x10\n\x92\n\x82\rd\x0e" +
+	"\x16\xec.\x1e\x00\n\x01\xfe\x01\xa4\x028\x04\xb8\x04\x96\b\x10\n\x92\n\x82\rd\x0e\x84\x0f\x04\x10\x00\x14\xe0\x14B\x16" +
 	"\f\xc2\x00bonanza.model.evaluation.graphanalysis.Recording\x04*^" +
 	"\xfc\b\x10\x14\x18\x1c\"keys\x01\r\x01\x02\x02\x04" +
 	"\b\x01" +
@@ -75,7 +75,38 @@ const rawGraphanalysisFileDescriptor = "" +
 	"ngs.Replay\x04\"V" +
 	"\x1c04lookupsCount\x01\x06" +
 	"\x1cTXunchangedLookupsCount\x02\x06" +
-	"\x1cLPminimumLookupsCount\x03\x06bonanza.model.evaluation.graphanalysis"
+	"\x1cLPminimumLookupsCount\x03\x06" +
+	"\x04bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings" +
+	",\x0e\x01l\x06bonanza.model.evaluation.graphanalysis.FootprintsFromRecord" +
+	"ings.Key\x0e\x00<\x00.\x01X\x01\x96\x01\xce\x01\x18\x02T\x02" +
+	"\xfc\x01HLPTXevaluationEncoders\x01\r\x01\x04\x02" +
+	"\xfc\x03L\x00P\x00T\x00X\x00\\\x00`\x00recordingReferences\x02\r\x01\x03\x01" +
+	"\fx\x00bonanza.model.core.object_type\f\x98bonanza.model.evaluation.grap" +
+	"hanalysis\x04Recording" +
+	"\xdc\x01,048hoistedKeys\x03\r\x06\n" +
+	"\x1chlmaximumFootprintSourceKeys\x04\x06" +
+	"<TX\\treeKeyTypeReferences\x05\a\x01" +
+	"<x|\x80footprintLeafKeyTypeReferences\x06\a\x01" +
+	"<\\`dlookupKeyTypeReferences\a\a\x01" +
+	"<\\`dimpureKeyTypeReferences\b\a\x01" +
+	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Replayin" +
+	"g build graphs with footprints" +
+	"\f\x16\x01bonanza.model.evaluation.graphanalysis.FootprintsFromRecordin" +
+	"gs.Value\x02\"" +
+	"\xbc\x01\x1c $(replays\x01\r\x01\x0f" +
+	"\x1c@DfootprintsPayOff\x02\x01" +
+	"\f:\x01bonanza.model.evaluation.graphanalysis.FootprintsFromRecordin" +
+	"gs.EvaluationCost\n @Vx\x98" +
+	"\x1c,0tagResolves\x01\x06" +
+	"\x1c,0tagsWritten\x02\x06" +
+	"\x1c\x18\x1crounds\x03\x06" +
+	"\x1c04bytesWritten\x04\a" +
+	"\x1c,0objectReads\x05\x06" +
+	"\x1c$(keyStates\x06\x06" +
+	"\f\x1a\x01bonanza.model.evaluation.graphanalysis.FootprintsFromRecordin" +
+	"gs.Replay\x022" +
+	"\x9c\x01DHLwithoutFootprints\x01\r\x0e" +
+	"\x9c\x018<@withFootprints\x02\r\x0ebonanza.model.evaluation.graphanalysis"
 
 // GraphanalysisFileDescriptor contains the schema of bonanza.build/pkg/proto/model/evaluation/graphanalysis/graphanalysis.pr.
 var GraphanalysisFileDescriptor = reflection.NewFileDescriptor(rawGraphanalysisFileDescriptor, list.ListFileDescriptor, btree.BtreeFileDescriptor, core.CoreFileDescriptor, encoding.EncodingFileDescriptor, description.DescriptionFileDescriptor, evaluation.EvaluationFileDescriptor, wellknown.EmptyFileDescriptor)

@@ -78,7 +78,7 @@ following is stored for every key:
 The recording also contains the `minimum_cached_graphlet_height` with
 which the builder performed the build, if the result states it. Results
 of builders that predate it don't. The tags that builds write depend on
-it.
+it (see [footprints](#footprints)).
 
 Recordings only contain keys that were evaluated successfully. If a build
 failed, its recording contains the part of the graph that succeeded. Keys
@@ -403,6 +403,39 @@ storage. Actual builds also perform lookups for
 [constant keys, which recordings don't contain](#contents), and every
 lookup may request multiple objects.
 
+### Footprints
+
+Training also decides whether builds of the workspace use footprints. The
+footprint of a key consists of the paths in the sources of the workspace
+and the value leaves, such as the roots of repositories that are fetched,
+whose values determine the value of the key. If these have the same values
+as before, builds obtain the graphlet of the key without looking up its
+hoisted dependencies. This saves lookups after changes to large build
+graphs, but costs more lookups in small ones, as builds need to look up
+the value leaves.
+
+After training, the `FootprintsFromRecordings` evaluation function
+replays the builds once more against the keys that are hoisted, with and
+without footprints of at most 128 source keys, carrying the footprints
+that each build writes to the next. Builds use footprints only if this
+shows that they pay off: no build after the first looks up more keys or
+waits for more rounds of lookups with footprints, what footprints add to
+the tags that builds write is at most half of the lookups they save, both
+summed over all builds, and builds write at most 1.2 times as many bytes.
+In that case the file contains the line `footprint-source-keys 128`.
+
+The tags that builds write depend on the
+`minimum_cached_graphlet_height` configuration option of builders, which
+they state in the results of builds, and which recordings contain.
+Training therefore requires all recordings to have the same one, and
+rejects recordings that don't contain it, such as recordings created by
+clients or of builds by builders that predate it. Such builds need to be
+recorded again. The hoisted keys are written before the builds are
+replayed with footprints, so that they are kept without the line if
+replaying fails. The work of every build without and with footprints is
+printed, including the objects it reads and the number of keys it holds
+in memory, which don't affect the decision.
+
 ### Using the resulting keys
 
 Builds read the keys to hoist from the file that is provided through
@@ -423,9 +456,13 @@ created using the same set.
 
 If the file does not exist, builds use an empty set, as they do for an
 empty file. This causes only keys that are overridden to be hoisted, in
-addition to keys whose graphlets are tall. The `.bonanza` directory is
-not uploaded as part of the workspace, as changes to the set would
-otherwise be changes to the sources.
+addition to keys whose graphlets are tall. If the file contains a
+`footprint-source-keys` line, builds ask the builder to use footprints
+with at most that number of source keys. Builders cap it at a fixed
+limit, so that clients can't let them compute arbitrarily large
+footprints. The `.bonanza` directory is not uploaded as part of the
+workspace, as changes to the set would otherwise be changes to the
+sources.
 
 ## Open questions
 

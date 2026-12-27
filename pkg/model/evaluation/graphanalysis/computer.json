@@ -1,5 +1,9 @@
 {
    "functions": {
+      "FootprintsFromRecordings": {
+         "isLookup": false,
+         "keyContainsReferences": true
+      },
       "HoistedKeysFromRecordings": {
          "isLookup": false,
          "keyContainsReferences": true

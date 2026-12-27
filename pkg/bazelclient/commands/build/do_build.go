@@ -413,7 +413,7 @@ const (
 // Commands that don't build any targets can provide
 // DefaultWorkspaceStatus.
 func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspacePath path.Parser, commandName string, workspaceStatus WorkspaceStatus, getRequestedKey func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView) *Evaluation {
-	hoistedKeys, err := readHoistedKeysFile(commonFlags.RemoteHoistedKeysFile)
+	hoistedKeysFile, err := readHoistedKeysFile(commonFlags.RemoteHoistedKeysFile)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to read --remote_hoisted_keys_file=%#v: %s", commonFlags.RemoteHoistedKeysFile, err))
 	}
@@ -935,14 +935,15 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 			Count:     1000,
 			SizeBytes: 1 << 20,
 		}.Build()),
-		remoteCacheClient:  remoteCacheClient,
-		referenceFormat:    referenceFormat,
-		evaluationEncoders: evaluationEncoders,
-		evaluationEncoder:  evaluationEncoder,
-		chunkingParameters: chunkingParameters,
-		createdOverrides:   &createdOverrides,
-		hoistedKeys:        hoistedKeys,
-		requestedKey:       model_core.NewSimplePatchedMessage[dag.ObjectContentsWalker](protorecord.NewEmbedded(getRequestedKey(currentPackage), noLinks)),
+		remoteCacheClient:          remoteCacheClient,
+		referenceFormat:            referenceFormat,
+		evaluationEncoders:         evaluationEncoders,
+		evaluationEncoder:          evaluationEncoder,
+		chunkingParameters:         chunkingParameters,
+		createdOverrides:           &createdOverrides,
+		hoistedKeys:                hoistedKeysFile.hoistedKeys,
+		maximumFootprintSourceKeys: hoistedKeysFile.maximumFootprintSourceKeys,
+		requestedKey:               model_core.NewSimplePatchedMessage[dag.ObjectContentsWalker](protorecord.NewEmbedded(getRequestedKey(currentPackage), noLinks)),
 		linkedEncoders: []protorecord.Built[browser_pb.RecentlyObservedEncoderView]{
 			newLinkedEncoder("DirectoryAccessParameters", "encoders", directoryEncoders),
 			newLinkedEncoder("FileAccessParameters", "chunk_encoders", chunkEncoders),

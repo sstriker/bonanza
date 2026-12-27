@@ -37,6 +37,7 @@ go_library(
         "//pkg/encoding/protorecord/wellknown",
         "//pkg/glob",
         "//pkg/label",
+        "//pkg/model/analysis/keytypes",
         "//pkg/model/chunking",
         "//pkg/model/command",
         "//pkg/model/core",

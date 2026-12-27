@@ -40,7 +40,9 @@ type FootprintLimits struct {
 	MaximumImpureKeys uint32
 }
 
-// The limits on footprints that builders apply.
+// The limits on footprints that builders apply. FootprintsFromRecordings
+// applies them as well, so that it decides whether builds of a
+// workspace use footprints under the same limits.
 const (
 	// The maximum number of source keys of a footprint. Actions
 	// request a number of source keys, which builders cap at this,

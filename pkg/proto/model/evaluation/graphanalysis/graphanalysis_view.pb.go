@@ -1196,6 +1196,641 @@ func (v HoistedKeysFromRecordings_ReplayView) HasUnknownFields() bool {
 	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0, nil)
 }
 
+// FootprintsFromRecordingsView is a read-only view of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.
+type FootprintsFromRecordingsView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (FootprintsFromRecordingsView) FromValidatedRegion(r protorecord.Region) FootprintsFromRecordingsView {
+	return FootprintsFromRecordingsView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (FootprintsFromRecordingsView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.evaluation.graphanalysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("FootprintsFromRecordings").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v FootprintsFromRecordingsView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (FootprintsFromRecordingsView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return FootprintsFromRecordingsView{}, err
+	}
+	return FootprintsFromRecordingsView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.
+func (FootprintsFromRecordingsView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v FootprintsFromRecordingsView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v FootprintsFromRecordingsView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v FootprintsFromRecordingsView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+}
+
+// FootprintsFromRecordings_KeyView is a read-only view of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Key.
+type FootprintsFromRecordings_KeyView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (FootprintsFromRecordings_KeyView) FromValidatedRegion(r protorecord.Region) FootprintsFromRecordings_KeyView {
+	return FootprintsFromRecordings_KeyView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Key. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (FootprintsFromRecordings_KeyView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.evaluation.graphanalysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("FootprintsFromRecordings").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Key").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Key
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v FootprintsFromRecordings_KeyView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (FootprintsFromRecordings_KeyView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return FootprintsFromRecordings_KeyView{}, err
+	}
+	return FootprintsFromRecordings_KeyView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Key.
+func (FootprintsFromRecordings_KeyView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[encoding.BinaryEncoderView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Key", "evaluation_encoders", err)
+			}
+		case 2:
+			if err := protorecord.ValidateMessageField[core.DecodableReferenceView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Key", "recording_references", err)
+			}
+		case 3:
+			if err := protorecord.ValidateMessageField[evaluation.HoistedKeysView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Key", "hoisted_keys", err)
+			}
+		case 4:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Key", "maximum_footprint_source_keys", err)
+			}
+		case 5:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 64)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 64)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Key", "tree_key_type_references", err)
+			}
+		case 6:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 64)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 64)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Key", "footprint_leaf_key_type_references", err)
+			}
+		case 7:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 64)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 64)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Key", "lookup_key_type_references", err)
+			}
+		case 8:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 64)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 64)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Key", "impure_key_type_references", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetEvaluationEncoders returns the value of field evaluation_encoders.
+func (v FootprintsFromRecordings_KeyView) GetEvaluationEncoders() protorecord.RepeatedMessage[encoding.BinaryEncoderView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[encoding.BinaryEncoderView](v.Message, 1)
+}
+
+// GetRecordingReferences returns the value of field recording_references.
+func (v FootprintsFromRecordings_KeyView) GetRecordingReferences() protorecord.RepeatedMessage[core.DecodableReferenceView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[core.DecodableReferenceView](v.Message, 2)
+}
+
+// GetHoistedKeys returns the value of field hoisted_keys.
+func (v FootprintsFromRecordings_KeyView) GetHoistedKeys() evaluation.HoistedKeysView {
+	return evaluation.HoistedKeysView{Message: protorecord.GetRecordMessage(v.Message, 3)}
+}
+
+// GetMaximumFootprintSourceKeys returns the value of field maximum_footprint_source_keys.
+func (v FootprintsFromRecordings_KeyView) GetMaximumFootprintSourceKeys() uint32 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 4)
+	return uint32(protorecord.DecodeUint(payload))
+}
+
+// GetTreeKeyTypeReferences returns the value of field tree_key_type_references.
+func (v FootprintsFromRecordings_KeyView) GetTreeKeyTypeReferences() protorecord.RepeatedInt[uint64] {
+	return protorecord.NewRepeatedIntFromValidatedField[uint64](v.Message, 5)
+}
+
+// GetFootprintLeafKeyTypeReferences returns the value of field footprint_leaf_key_type_references.
+func (v FootprintsFromRecordings_KeyView) GetFootprintLeafKeyTypeReferences() protorecord.RepeatedInt[uint64] {
+	return protorecord.NewRepeatedIntFromValidatedField[uint64](v.Message, 6)
+}
+
+// GetLookupKeyTypeReferences returns the value of field lookup_key_type_references.
+func (v FootprintsFromRecordings_KeyView) GetLookupKeyTypeReferences() protorecord.RepeatedInt[uint64] {
+	return protorecord.NewRepeatedIntFromValidatedField[uint64](v.Message, 7)
+}
+
+// GetImpureKeyTypeReferences returns the value of field impure_key_type_references.
+func (v FootprintsFromRecordings_KeyView) GetImpureKeyTypeReferences() protorecord.RepeatedInt[uint64] {
+	return protorecord.NewRepeatedIntFromValidatedField[uint64](v.Message, 8)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v FootprintsFromRecordings_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v FootprintsFromRecordings_KeyView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v FootprintsFromRecordings_KeyView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x3fc, 0x1c, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return encoding.BinaryEncoderView{Message: element}.HasUnknownFields()
+		case 2:
+			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
+		case 3:
+			return evaluation.HoistedKeysView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// FootprintsFromRecordings_ValueView is a read-only view of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Value.
+type FootprintsFromRecordings_ValueView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (FootprintsFromRecordings_ValueView) FromValidatedRegion(r protorecord.Region) FootprintsFromRecordings_ValueView {
+	return FootprintsFromRecordings_ValueView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Value. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (FootprintsFromRecordings_ValueView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.evaluation.graphanalysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("FootprintsFromRecordings").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Value
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v FootprintsFromRecordings_ValueView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (FootprintsFromRecordings_ValueView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return FootprintsFromRecordings_ValueView{}, err
+	}
+	return FootprintsFromRecordings_ValueView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Value.
+func (FootprintsFromRecordings_ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[FootprintsFromRecordings_ReplayView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Value", "replays", err)
+			}
+		case 2:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Value", "footprints_pay_off", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetReplays returns the value of field replays.
+func (v FootprintsFromRecordings_ValueView) GetReplays() protorecord.RepeatedMessage[FootprintsFromRecordings_ReplayView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[FootprintsFromRecordings_ReplayView](v.Message, 1)
+}
+
+// GetFootprintsPayOff returns the value of field footprints_pay_off.
+func (v FootprintsFromRecordings_ValueView) GetFootprintsPayOff() bool {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 2)
+	return protorecord.DecodeLastBool(payload)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v FootprintsFromRecordings_ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v FootprintsFromRecordings_ValueView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v FootprintsFromRecordings_ValueView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return FootprintsFromRecordings_ReplayView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// FootprintsFromRecordings_EvaluationCostView is a read-only view of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.EvaluationCost.
+type FootprintsFromRecordings_EvaluationCostView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (FootprintsFromRecordings_EvaluationCostView) FromValidatedRegion(r protorecord.Region) FootprintsFromRecordings_EvaluationCostView {
+	return FootprintsFromRecordings_EvaluationCostView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.EvaluationCost. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (FootprintsFromRecordings_EvaluationCostView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.evaluation.graphanalysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("FootprintsFromRecordings").Build(), (&messagetype.Type_MessageBuilder{}).SetName("EvaluationCost").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.EvaluationCost
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v FootprintsFromRecordings_EvaluationCostView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (FootprintsFromRecordings_EvaluationCostView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return FootprintsFromRecordings_EvaluationCostView{}, err
+	}
+	return FootprintsFromRecordings_EvaluationCostView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.EvaluationCost.
+func (FootprintsFromRecordings_EvaluationCostView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.EvaluationCost", "tag_resolves", err)
+			}
+		case 2:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.EvaluationCost", "tags_written", err)
+			}
+		case 3:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.EvaluationCost", "rounds", err)
+			}
+		case 4:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 64)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 64)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.EvaluationCost", "bytes_written", err)
+			}
+		case 5:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.EvaluationCost", "object_reads", err)
+			}
+		case 6:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.EvaluationCost", "key_states", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetTagResolves returns the value of field tag_resolves.
+func (v FootprintsFromRecordings_EvaluationCostView) GetTagResolves() uint32 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return uint32(protorecord.DecodeUint(payload))
+}
+
+// GetTagsWritten returns the value of field tags_written.
+func (v FootprintsFromRecordings_EvaluationCostView) GetTagsWritten() uint32 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 2)
+	return uint32(protorecord.DecodeUint(payload))
+}
+
+// GetRounds returns the value of field rounds.
+func (v FootprintsFromRecordings_EvaluationCostView) GetRounds() uint32 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 3)
+	return uint32(protorecord.DecodeUint(payload))
+}
+
+// GetBytesWritten returns the value of field bytes_written.
+func (v FootprintsFromRecordings_EvaluationCostView) GetBytesWritten() uint64 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 4)
+	return uint64(protorecord.DecodeUint(payload))
+}
+
+// GetObjectReads returns the value of field object_reads.
+func (v FootprintsFromRecordings_EvaluationCostView) GetObjectReads() uint32 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 5)
+	return uint32(protorecord.DecodeUint(payload))
+}
+
+// GetKeyStates returns the value of field key_states.
+func (v FootprintsFromRecordings_EvaluationCostView) GetKeyStates() uint32 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 6)
+	return uint32(protorecord.DecodeUint(payload))
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v FootprintsFromRecordings_EvaluationCostView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v FootprintsFromRecordings_EvaluationCostView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v FootprintsFromRecordings_EvaluationCostView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xfc, 0, nil)
+}
+
+// FootprintsFromRecordings_ReplayView is a read-only view of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Replay.
+type FootprintsFromRecordings_ReplayView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (FootprintsFromRecordings_ReplayView) FromValidatedRegion(r protorecord.Region) FootprintsFromRecordings_ReplayView {
+	return FootprintsFromRecordings_ReplayView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Replay. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (FootprintsFromRecordings_ReplayView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.evaluation.graphanalysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("FootprintsFromRecordings").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Replay").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Replay
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v FootprintsFromRecordings_ReplayView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (FootprintsFromRecordings_ReplayView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return FootprintsFromRecordings_ReplayView{}, err
+	}
+	return FootprintsFromRecordings_ReplayView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Replay.
+func (FootprintsFromRecordings_ReplayView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[FootprintsFromRecordings_EvaluationCostView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Replay", "without_footprints", err)
+			}
+		case 2:
+			if err := protorecord.ValidateMessageField[FootprintsFromRecordings_EvaluationCostView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Replay", "with_footprints", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetWithoutFootprints returns the value of field without_footprints.
+func (v FootprintsFromRecordings_ReplayView) GetWithoutFootprints() FootprintsFromRecordings_EvaluationCostView {
+	return FootprintsFromRecordings_EvaluationCostView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// GetWithFootprints returns the value of field with_footprints.
+func (v FootprintsFromRecordings_ReplayView) GetWithFootprints() FootprintsFromRecordings_EvaluationCostView {
+	return FootprintsFromRecordings_EvaluationCostView{Message: protorecord.GetRecordMessage(v.Message, 2)}
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v FootprintsFromRecordings_ReplayView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v FootprintsFromRecordings_ReplayView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v FootprintsFromRecordings_ReplayView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0xc, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return FootprintsFromRecordings_EvaluationCostView{Message: element}.HasUnknownFields()
+		case 2:
+			return FootprintsFromRecordings_EvaluationCostView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
 // RecordedKeysView is an alias of bonanza.model.core.btree.Node<bonanza.model.evaluation.graphanalysis.RecordedKey,google.protobuf.Empty>.
 type RecordedKeysView = btree.NodeView[RecordedKeyView, wellknown.EmptyView]
 

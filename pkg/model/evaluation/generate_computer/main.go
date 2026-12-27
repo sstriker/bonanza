@@ -166,10 +166,10 @@ func (fd functionDefinition) getObjectGetterTypeParameters(functionName string) 
 
 // printKeyTypesPackage prints the body of a package that lists the
 // types of the keys of all functions, whether they are lookups or
-// impure, and whether they play a role in footprints, so that tools that
-// analyze recordings of builds can identify keys, as recordings only
-// contain references of their types, and determine which values builds
-// write, without depending on the computer.
+// impure, and whether they play a role in footprints. Tools that
+// analyze recordings of builds use it to identify keys and to determine
+// which values builds write without depending on the computer, as
+// recordings only contain the references of the types of keys.
 func printKeyTypesPackage(computerDefinition *computerDefinition, packageName string) {
 	fmt.Printf("package %s\n", packageName)
 	fmt.Printf("import pb %#v\n", computerDefinition.ProtoPackage)
