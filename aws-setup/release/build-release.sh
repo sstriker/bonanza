@@ -83,7 +83,8 @@ tar -xzf "$work/node_exporter.tar.gz" -C "$work" "node_exporter-$NODE_EXPORTER_V
 install -m 0755 "$work/node_exporter-$NODE_EXPORTER_VERSION.linux-amd64/node_exporter" "$stage/bin/node_exporter"
 
 # 4. Configuration and host scripts from this directory.
-install -m 0644 "$aws_dir"/config/*.jsonnet "$aws_dir"/config/*.libsonnet "$stage/config/"
+install -m 0644 "$aws_dir"/config/*.jsonnet "$aws_dir"/config/*.libsonnet \
+  "$aws_dir/config/prometheus-rules.yml" "$stage/config/"
 cp -R "$aws_dir/host/." "$stage/host/"
 chmod 0755 "$stage"/host/*.sh
 cat >"$stage/VERSION" <<EOF
