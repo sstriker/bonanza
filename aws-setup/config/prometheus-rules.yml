@@ -34,9 +34,10 @@ groups:
     rules:
       - record: bonanza:workers_up:count
         expr: count(up{job="worker"} == 1) or vector(0)
-      # Fraction of CPU time in use, build actions included.
+      # Fraction of CPU time in use, build actions included. Don't use
+      # 1 - idle: that is far too high until there are 5 minutes of data.
       - record: bonanza:worker_cpu:ratio5m
-        expr: 1 - avg by (instance) (rate(node_cpu_seconds_total{job="worker-node",mode="idle"}[5m]))
+        expr: sum by (instance) (rate(node_cpu_seconds_total{job="worker-node",mode!="idle"}[5m])) / sum by (instance) (rate(node_cpu_seconds_total{job="worker-node"}[5m]))
       # Cores that bonanza_worker itself uses: overhead, not build actions.
       - record: bonanza:worker_process_cpu:cores5m
         expr: sum by (instance) (rate(process_cpu_seconds_total{job="worker"}[5m]))
@@ -49,7 +50,7 @@ groups:
     rules:
       # Whether the core host is large enough.
       - record: bonanza:core_cpu:ratio5m
-        expr: 1 - avg(rate(node_cpu_seconds_total{job="core-node",mode="idle"}[5m]))
+        expr: sum(rate(node_cpu_seconds_total{job="core-node",mode!="idle"}[5m])) / sum(rate(node_cpu_seconds_total{job="core-node"}[5m]))
       - record: bonanza:core_cpu_waiting:ratio5m
         expr: rate(node_pressure_cpu_waiting_seconds_total{job="core-node"}[5m])
       - record: bonanza:core_memory_available:bytes
