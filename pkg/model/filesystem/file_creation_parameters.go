@@ -80,10 +80,9 @@ func (p *FileCreationParameters) getChunkingBufferSizeBytes() int {
 
 // NewChunkingReader creates a buffered reader that can be provided to
 // CreateFileMerkleTree(). Its buffer is large enough to perform
-// chunking. As this buffer may be large, callers that create Merkle
-// trees of many files sequentially should reuse the buffered reader by
-// calling Reset() on it. Callers that have an io.ReaderAt should call
-// CreateFileMerkleTreeFromFile() instead.
+// chunking. As this buffer may be large, callers should call
+// CreateFileMerkleTreeFromReader() or CreateFileMerkleTreeFromFile()
+// instead, which reuse buffered readers across calls.
 func (p *FileCreationParameters) NewChunkingReader(r io.Reader) *bufio.Reader {
 	return bufio.NewReaderSize(r, p.getChunkingBufferSizeBytes())
 }

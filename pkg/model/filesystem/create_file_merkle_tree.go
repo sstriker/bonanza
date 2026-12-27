@@ -147,25 +147,32 @@ func CreateFileMerkleTree[T model_core.ReferenceMetadata](ctx context.Context, p
 }
 
 // chunkingReaderPool contains readers created by NewChunkingReader()
-// that are not in use. CreateFileMerkleTreeFromFile() reuses them, as
-// allocating their buffers is expensive.
+// that are not in use. CreateFileMerkleTreeFromReader() reuses them,
+// as allocating their buffers is expensive.
 var chunkingReaderPool sync.Pool
 
-// CreateFileMerkleTreeFromFile is identical to CreateFileMerkleTree(),
+// CreateFileMerkleTreeFromReader is identical to CreateFileMerkleTree(),
 // except that it reads the contents of a file through a chunking reader
 // that is reused across calls.
-func CreateFileMerkleTreeFromFile[T model_core.ReferenceMetadata](ctx context.Context, parameters *FileCreationParameters, f io.ReaderAt, capturer FileMerkleTreeCapturer[T]) (model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], T], error) {
+func CreateFileMerkleTreeFromReader[T model_core.ReferenceMetadata](ctx context.Context, parameters *FileCreationParameters, f io.Reader, capturer FileMerkleTreeCapturer[T]) (model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], T], error) {
 	r, ok := chunkingReaderPool.Get().(*bufio.Reader)
 	if !ok || r.Size() < parameters.getChunkingBufferSizeBytes() {
 		r = parameters.NewChunkingReader(nil)
 	}
-	r.Reset(io.NewSectionReader(f, 0, math.MaxInt64))
+	r.Reset(f)
 	fileContents, err := CreateFileMerkleTree(ctx, parameters, r, capturer)
 
 	// Prevent the pool from keeping the file alive.
 	r.Reset(nil)
 	chunkingReaderPool.Put(r)
 	return fileContents, err
+}
+
+// CreateFileMerkleTreeFromFile is identical to
+// CreateFileMerkleTreeFromReader(), except that it reads the contents
+// of a file through its io.ReaderAt interface.
+func CreateFileMerkleTreeFromFile[T model_core.ReferenceMetadata](ctx context.Context, parameters *FileCreationParameters, f io.ReaderAt, capturer FileMerkleTreeCapturer[T]) (model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], T], error) {
+	return CreateFileMerkleTreeFromReader(ctx, parameters, io.NewSectionReader(f, 0, math.MaxInt64), capturer)
 }
 
 // CreateChunkDiscardingFileMerkleTree is a helper function for creating
