@@ -1,6 +1,7 @@
 package filesystem_test
 
 import (
+	"math"
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
@@ -58,7 +59,6 @@ func TestFileReader(t *testing.T) {
 					),
 				),
 			),
-			/* maximumSizeBytes = */ 1<<20,
 		)
 		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Failed to read chunk with reference Yp2ywsKorpRF_-0iy_LztaidcGKn60y982khexDpmDg5BQAAAAAAAA.FQ2U7ALuGb0: Server offline"), err)
 	})
@@ -93,7 +93,6 @@ func TestFileReader(t *testing.T) {
 					),
 				),
 			),
-			/* maximumSizeBytes = */ 1<<20,
 		)
 		testutil.RequireEqualStatus(t, status.Error(codes.InvalidArgument, "Chunk with reference K2CCsApvC_xfdmsalNy38Vl9DhAaxFrUUA8eevqMKyxkAAAAAAAAAA.jk_oOkDD1hQ is 31 bytes in size, while 100 bytes were expected"), err)
 	})
@@ -123,7 +122,6 @@ func TestFileReader(t *testing.T) {
 					),
 				),
 			),
-			/* maximumSizeBytes = */ 1<<20,
 		)
 		require.NoError(t, err)
 		require.Equal(t, []byte("Hello world"), data)
@@ -154,9 +152,26 @@ func TestFileReader(t *testing.T) {
 					),
 				),
 			),
-			/* maximumSizeBytes = */ 1<<20,
 		)
 		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Failed to read file contents list with reference x7nquoCPNYNxHDheDPlZsR54puB2u-OykuThGKykwuDQBwABAgAAAA.jPUrbpuvp4Y: Server offline"), err)
+	})
+
+	t.Run("TooLargeForByteSlice", func(t *testing.T) {
+		// Holes take up no space in storage, meaning a file
+		// may claim to be larger than any byte slice. Sizes
+		// that can't be represented as an int should be
+		// reported as an error.
+		_, err := fileReader.FileReadAll(
+			ctx,
+			util.Must(
+				model_filesystem.NewFileContentsEntry(
+					model_core.NewSimpleMessage[object.LocalReference](
+						model_core.MustBuildView[model_filesystem_pb.FileContentsView]((&model_filesystem_pb.FileContentsBuilder{}).SetLeaf((&model_filesystem_pb.FilePartBuilder{}).SetHole((&wellknown.EmptyBuilder{}).Build()).SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).SetTotalSizeBytes(math.MaxUint64).Build()).Build())),
+					),
+				),
+			),
+		)
+		testutil.RequireEqualStatus(t, status.Errorf(codes.InvalidArgument, "File is 18446744073709551615 bytes in size, which exceeds the maximum size of a byte slice of %d bytes", math.MaxInt), err)
 	})
 
 	// TODO: Add more testing coverage.

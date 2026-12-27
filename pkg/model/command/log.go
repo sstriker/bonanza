@@ -42,7 +42,10 @@ func ReadLog[TReference object.BasicReference](ctx context.Context, fileReader *
 	if err != nil {
 		return nil, util.StatusWrap(err, "Invalid contents")
 	}
-	return fileReader.FileReadAll(ctx, entry, maximumSizeBytes)
+	if sizeBytes := entry.GetEndBytes(); sizeBytes > maximumSizeBytes {
+		return nil, status.Errorf(codes.InvalidArgument, "Log is %d bytes in size, which exceeds the permitted maximum of %d bytes", sizeBytes, maximumSizeBytes)
+	}
+	return fileReader.FileReadAll(ctx, entry)
 }
 
 // ReadLogByName is a helper function for reading the full contents of

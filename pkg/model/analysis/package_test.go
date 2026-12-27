@@ -1,18 +1,23 @@
 package analysis_test
 
 import (
+	"strings"
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/protorecordtest"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	"bonanza.build/pkg/label"
+	model_analysis "bonanza.build/pkg/model/analysis"
 	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
 	model_encoding "bonanza.build/pkg/model/encoding"
 	"bonanza.build/pkg/model/evaluation"
+	model_parser "bonanza.build/pkg/model/parser"
 	model_starlark "bonanza.build/pkg/model/starlark"
+	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
+	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/storage/object"
 
@@ -705,5 +710,60 @@ def _impl(name, visibility):
 
 		_, err := computeMacroInstance(e, "m")
 		require.Equal(t, evaluation.ErrMissingDependency, err)
+	})
+
+	t.Run("LargeBuildFile", func(t *testing.T) {
+		// Generated BUILD files may be large. Like Bazel, we
+		// should load them regardless of their size.
+		buildFile := strings.Repeat("# Padding.\n", 1<<17) + "alias(name = \"a\", actual = \"//bar:b\")\n"
+		require.Greater(t, len(buildFile), 1<<20)
+
+		e := NewMockPackageEnvironmentForTesting(ctrl)
+		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+		e.EXPECT().GetFileCreationParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(bct.newFileReader(), true).AnyTimes()
+		e.EXPECT().GetBuiltinsModuleNamesValue(gomock.Any()).
+			Return(testMessageBuilderView[model_analysis_pb.BuiltinsModuleNames_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](&model_analysis_pb.BuiltinsModuleNames_ValueBuilder{}))).
+			AnyTimes()
+		e.EXPECT().GetRepoDefaultAttrsValue(
+			eqKey((&model_analysis_pb.RepoDefaultAttrs_KeyBuilder{}).SetCanonicalRepo("main+")),
+		).Return(testMessageBuilderView[model_analysis_pb.RepoDefaultAttrs_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.RepoDefaultAttrs_ValueBuilder{}).
+			SetInheritableAttrs(model_starlark.NewDefaultInheritableAttrsBuilder().Build()))))
+		e.EXPECT().GetDirectoryAccessParametersObject(gomock.Any()).Return(&model_analysis.DirectoryReaders[model_core.CreatedObjectTree]{
+			DirectoryEntries: model_parser.LookupParsedObjectReader(
+				bct.parsedObjectPoolIngester,
+				model_parser.NewProtoObjectParser[model_core.CreatedObjectTree, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](),
+			),
+		}, true)
+		e.EXPECT().GetSourceTreeValue(
+			eqKey((&model_analysis_pb.SourceTree_KeyBuilder{}).SetPath("main+/foo/BUILD.bazel")),
+		).Return(newBuilderView[model_analysis_pb.SourceTree_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.SourceTree_ValueBuilder {
+			return setTestMessages(&model_analysis_pb.SourceTree_ValueBuilder{}, withDirectories(
+				newTestDirectory(emptyLeaves),
+				directoryNode("main+", withDirectories(
+					newTestDirectory(emptyLeaves),
+					directoryNode("foo", newTestDirectory(&testLeaves{
+						Files: []*testFileNode{{
+							Name: "BUILD.bazel",
+							Properties: (&model_filesystem_pb.FilePropertiesBuilder{}).
+								SetContents(newTestFileContents(patcher, buildFile).Build()),
+						}},
+					})),
+				)),
+			), (*model_analysis_pb.SourceTree_ValueBuilder).SetRootDirectory)
+		}))
+
+		value, err := bct.computer.ComputePackageValue(ctx, testBuilderView[model_analysis_pb.Package_KeyView]((&model_analysis_pb.Package_KeyBuilder{}).SetLabel("@@main+//foo")), e)
+		require.NoError(t, err)
+		topLevel, _ := model_core.SortAndSetReferences(model_core.BuildPatched(value))
+		requireEqualBuilderView(t, (&model_analysis_pb.Package_ValueBuilder{}).
+			SetTargets(protorecord.BuildRepeatedMessage((&model_analysis_pb.TargetListBuilder{}).
+				SetLeaf((&model_starlark_pb.TargetBuilder{}).
+					SetName("a").
+					SetDefinition((&model_starlark_pb.Target_DefinitionBuilder{}).
+						SetAlias((&model_starlark_pb.AliasBuilder{}).
+							SetActual(valueSelectGroup(labelValue("@@main+//bar:b")).Build()).
+							SetVisibility(newVisibility().Build()).Build()).Build()).Build()).Build())), topLevel.Message)
 	})
 }

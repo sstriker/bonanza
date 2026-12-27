@@ -126,6 +126,10 @@ func TestMaybeInlineFileContents(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []byte("Hello"), data)
 
+		// The size should be checked before reading any data.
+		_, err = fileReader.MaybeInlineFileContentsReadAll(ctx, m, 4)
+		require.ErrorContains(t, err, "exceeds the permitted maximum")
+
 		p := make([]byte, 3)
 		n, err := fileReader.MaybeInlineFileContentsReadAt(ctx, m, p, 2)
 		require.NoError(t, err)

@@ -279,18 +279,25 @@ func attachObject(
 		SetDecodingParameters(createdObject.GetDecodingParameters())
 }
 
+// newTestFileContents creates a FileContents message that refers to a
+// single chunk holding the provided contents. It can be called within
+// the builder callback provided to newMessage().
+func newTestFileContents(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree], contents string) *model_filesystem_pb.FileContentsBuilder {
+	return (&model_filesystem_pb.FileContentsBuilder{}).
+		SetLeaf((&model_filesystem_pb.FilePartBuilder{}).
+			SetChunkReference(attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[wellknown.BytesValueView] {
+				return (&wellknown.BytesValueBuilder{}).SetValue([]byte(contents)).Build()
+			})).Build()).
+			SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).
+				SetTotalSizeBytes(uint64(len(contents))).Build()).Build())
+}
+
 // newTestModuleDotBazelContentsValue creates a ModuleDotBazelContents
 // value that refers to a MODULE.bazel file with the provided contents.
 func newTestModuleDotBazelContentsValue(contents string) model_core.Message[model_analysis_pb.ModuleDotBazelContents_ValueView, model_core.CreatedObjectTree] {
 	return newBuilderView[model_analysis_pb.ModuleDotBazelContents_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.ModuleDotBazelContents_ValueBuilder {
 		return (&model_analysis_pb.ModuleDotBazelContents_ValueBuilder{}).
-			SetContents((&model_filesystem_pb.FileContentsBuilder{}).
-				SetLeaf((&model_filesystem_pb.FilePartBuilder{}).
-					SetChunkReference(attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[wellknown.BytesValueView] {
-						return (&wellknown.BytesValueBuilder{}).SetValue([]byte(contents)).Build()
-					})).Build()).
-					SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).
-						SetTotalSizeBytes(uint64(len(contents))).Build()).Build()).Build())
+			SetContents(newTestFileContents(patcher, contents).Build())
 	})
 }
 

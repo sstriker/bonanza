@@ -649,7 +649,7 @@ func (c *baseComputer[TReference, TMetadata]) fetchModuleFromRegistry(
 		return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("invalid file contents: %w", err)
 	}
 
-	sourceJSONData, err := fileReader.FileReadAll(ctx, sourceJSONContentsEntry, 1<<20)
+	sourceJSONData, err := fileReader.FileReadAll(ctx, sourceJSONContentsEntry)
 	if err != nil {
 		return PatchedSourceTreeValue[TMetadata]{}, err
 	}

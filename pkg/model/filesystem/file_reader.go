@@ -3,6 +3,7 @@ package filesystem
 import (
 	"context"
 	"io"
+	"math"
 	"sort"
 
 	model_core "bonanza.build/pkg/model/core"
@@ -191,11 +192,12 @@ func (w byteSliceChunkAndHoleWriter) WriteHole(offsetBytes, sizeBytes uint64) er
 }
 
 // FileReadAll reads the entire contents of a file that has been written
-// to storage, returning the contents as a byte slice.
-func (fr *FileReader[TReference]) FileReadAll(ctx context.Context, fileContents FileContentsEntry[TReference], maximumSizeBytes uint64) ([]byte, error) {
+// to storage, returning the contents as a byte slice. Callers that need
+// to bound memory usage should check the size of the file first.
+func (fr *FileReader[TReference]) FileReadAll(ctx context.Context, fileContents FileContentsEntry[TReference]) ([]byte, error) {
 	endBytes := fileContents.GetEndBytes()
-	if endBytes > maximumSizeBytes {
-		return nil, status.Errorf(codes.InvalidArgument, "File is %d bytes in size, which exceeds the permitted maximum of %d bytes", endBytes, maximumSizeBytes)
+	if endBytes > math.MaxInt {
+		return nil, status.Errorf(codes.InvalidArgument, "File is %d bytes in size, which exceeds the maximum size of a byte slice of %d bytes", endBytes, math.MaxInt)
 	}
 	p := make([]byte, endBytes)
 	fileContentsIterator := NewFileContentsIterator(fileContents, 0)

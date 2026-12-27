@@ -67,21 +67,21 @@ func getExternalFileContentsEntry[TReference object.BasicReference](m model_core
 }
 
 // MaybeInlineFileContentsReadAll returns all data that is stored in a
-// MaybeInlineFileContents message.
+// MaybeInlineFileContents message. An error is returned if the size of
+// the data exceeds the provided maximum.
 func (fr *FileReader[TReference]) MaybeInlineFileContentsReadAll(ctx context.Context, m model_core.Message[model_filesystem_pb.MaybeInlineFileContentsView, TReference], maximumSizeBytes uint64) ([]byte, error) {
+	if sizeBytes := GetMaybeInlineFileContentsSizeBytes(m.Message); sizeBytes > maximumSizeBytes {
+		return nil, status.Errorf(codes.InvalidArgument, "Data is %d bytes in size, which exceeds the permitted maximum of %d bytes", sizeBytes, maximumSizeBytes)
+	}
 	switch m.Message.WhichLevel() {
 	case model_filesystem_pb.MaybeInlineFileContents_ContentsInline_case:
-		contents := m.Message.GetContentsInline()
-		if sizeBytes := uint64(len(contents)); sizeBytes > maximumSizeBytes {
-			return nil, status.Errorf(codes.InvalidArgument, "Data is %d bytes in size, which exceeds the permitted maximum of %d bytes", sizeBytes, maximumSizeBytes)
-		}
-		return contents, nil
+		return m.Message.GetContentsInline(), nil
 	case model_filesystem_pb.MaybeInlineFileContents_ContentsExternal_case:
 		fileContents, err := getExternalFileContentsEntry(m)
 		if err != nil {
 			return nil, err
 		}
-		return fr.FileReadAll(ctx, fileContents, maximumSizeBytes)
+		return fr.FileReadAll(ctx, fileContents)
 	default:
 		return nil, nil
 	}
