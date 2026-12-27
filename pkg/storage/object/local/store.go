@@ -8,6 +8,8 @@ import (
 
 	"bonanza.build/pkg/storage/object"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -44,10 +46,82 @@ type Store interface {
 	InvalidateLeases()
 }
 
+// refreshCause indicates why an object that is present in the store
+// needs to be refreshed by rewriting it.
+type refreshCause int
+
+const (
+	refreshCauseNone refreshCause = iota
+	refreshCausePosition
+	refreshCauseLease
+)
+
+var (
+	storePrometheusMetrics sync.Once
+
+	// The values of the "cause" label of writes, indexed by
+	// refreshCause. Objects that don't need to be refreshed are
+	// only written if they are absent.
+	storeWriteCauses = [...]string{
+		refreshCauseNone:     "new",
+		refreshCausePosition: "refresh_position",
+		refreshCauseLease:    "refresh_lease",
+	}
+
+	storeWritesTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "object",
+			Name:      "local_store_writes_total",
+			Help:      "Number of objects written to the local object store, labeled with the operation that wrote it, and whether the object was absent (\"new\") or needed to be refreshed due to its position in the ring buffer (\"refresh_position\") or its lease (\"refresh_lease\"). Objects needing to be refreshed for both reasons are counted as \"refresh_position\". Writes are counted once the contents of the object are written, even if indexing the object fails afterwards.",
+		},
+		[]string{"operation", "cause"},
+	)
+	storeWrittenBytesTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "object",
+			Name:      "local_store_written_bytes_total",
+			Help:      "Number of bytes of objects written to the local object store, labeled in the same way as bonanza_object_local_store_writes_total.",
+		},
+		[]string{"operation", "cause"},
+	)
+	storeRedundantWritesSkippedTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "object",
+			Name:      "local_store_redundant_writes_skipped_total",
+			Help:      "Number of times an object was going to be written to the local object store, but was found to be present and not in need of a refresh after acquiring the write lock, for example because another client wrote it in the meantime.",
+		},
+		[]string{"operation"},
+	)
+)
+
+// storeOperationMetrics contains the Prometheus metrics of the writes
+// performed by one of the operations of the store.
+type storeOperationMetrics struct {
+	writesTotal                 [len(storeWriteCauses)]prometheus.Counter
+	writtenBytesTotal           [len(storeWriteCauses)]prometheus.Counter
+	redundantWritesSkippedTotal prometheus.Counter
+}
+
+func newStoreOperationMetrics(operation string) storeOperationMetrics {
+	m := storeOperationMetrics{
+		redundantWritesSkippedTotal: storeRedundantWritesSkippedTotal.WithLabelValues(operation),
+	}
+	for cause, label := range storeWriteCauses {
+		m.writesTotal[cause] = storeWritesTotal.WithLabelValues(operation, label)
+		m.writtenBytesTotal[cause] = storeWrittenBytesTotal.WithLabelValues(operation, label)
+	}
+	return m
+}
+
 type store struct {
 	currentRegionSizeBytes uint64
 	newRegionSizeBytes     uint64
 	minimumSafeSince       func() time.Time
+	downloadMetrics        storeOperationMetrics
+	uploadMetrics          storeOperationMetrics
 
 	lock                 *sync.RWMutex
 	referenceLocationMap ReferenceLocationMap
@@ -73,6 +147,12 @@ func NewStore(
 	newRegionSizeBytes uint64,
 	minimumSafeSince func() time.Time,
 ) Store {
+	storePrometheusMetrics.Do(func() {
+		prometheus.MustRegister(storeWritesTotal)
+		prometheus.MustRegister(storeWrittenBytesTotal)
+		prometheus.MustRegister(storeRedundantWritesSkippedTotal)
+	})
+
 	return &store{
 		lock:                 lock,
 		referenceLocationMap: referenceLocationMap,
@@ -82,10 +162,12 @@ func NewStore(
 		currentRegionSizeBytes: currentRegionSizeBytes,
 		newRegionSizeBytes:     newRegionSizeBytes,
 		minimumSafeSince:       minimumSafeSince,
+		downloadMetrics:        newStoreOperationMetrics("download"),
+		uploadMetrics:          newStoreOperationMetrics("upload"),
 	}
 }
 
-func (s *store) getObjectLocation(reference object.FlatReference) (uint64, bool, time.Time, error) {
+func (s *store) getObjectLocation(reference object.FlatReference) (uint64, refreshCause, time.Time, error) {
 	s.lock.RLock()
 	location, err := s.referenceLocationMap.Get(reference, s.epochList)
 	var safeSince time.Time
@@ -94,7 +176,7 @@ func (s *store) getObjectLocation(reference object.FlatReference) (uint64, bool,
 	}
 	s.lock.RUnlock()
 	if err != nil {
-		return 0, false, time.Time{}, err
+		return 0, refreshCauseNone, time.Time{}, err
 	}
 
 	// Determine whether the object needs to be refreshed based on
@@ -111,14 +193,16 @@ func (s *store) getObjectLocation(reference object.FlatReference) (uint64, bool,
 	// object is relocated, preventing the same objects from always
 	// being refreshed earlier than others.
 	threshold := (location ^ binary.LittleEndian.Uint64(reference.GetRawFlatReference())) % s.currentRegionSizeBytes
-	needsRefresh := distanceFromMaximum > int64(s.newRegionSizeBytes+threshold)
+	if distanceFromMaximum > int64(s.newRegionSizeBytes+threshold) {
+		return location, refreshCausePosition, safeSince, nil
+	}
 
 	// Also refresh the object if its lease is too low. Without
 	// this, leases of objects could not be renewed.
-	if !needsRefresh && s.minimumSafeSince != nil && safeSince.Before(s.minimumSafeSince()) {
-		needsRefresh = true
+	if s.minimumSafeSince != nil && safeSince.Before(s.minimumSafeSince()) {
+		return location, refreshCauseLease, safeSince, nil
 	}
-	return location, needsRefresh, safeSince, nil
+	return location, refreshCauseNone, safeSince, nil
 }
 
 func (s *store) readObjectAtLocation(reference object.FlatReference, location uint64) (*object.Contents, error) {
@@ -154,7 +238,7 @@ func (s *store) readObjectAtLocation(reference object.FlatReference, location ui
 // not exist or needs to be refreshed. This filters out redundant object
 // uploads or refreshes, which may occur if multiple clients interact
 // with the same object.
-func (s *store) maybeWriteObject(reference object.FlatReference, contents *object.Contents) (time.Time, error) {
+func (s *store) maybeWriteObject(reference object.FlatReference, contents *object.Contents, metrics *storeOperationMetrics) (time.Time, error) {
 	// Acquire a lock throughout the entire process to ensure that
 	// no data is written redundantly. Let the first byte of the
 	// reference determine which lock to acquire, so that we can
@@ -164,12 +248,16 @@ func (s *store) maybeWriteObject(reference object.FlatReference, contents *objec
 	defer writeLock.Unlock()
 
 	// Check whether the object exists or needs to be refreshed.
-	if _, needsRefresh, safeSince, err := s.getObjectLocation(reference); err != nil {
+	// Determine the cause of the write while holding the lock, as
+	// the state observed by the caller may be outdated.
+	_, cause, currentSafeSince, err := s.getObjectLocation(reference)
+	if err != nil {
 		if status.Code(err) != codes.NotFound {
 			return time.Time{}, err
 		}
-	} else if !needsRefresh {
-		return safeSince, nil
+	} else if cause == refreshCauseNone {
+		metrics.redundantWritesSkippedTotal.Inc()
+		return currentSafeSince, nil
 	}
 
 	// Object does not exist. Allocate space for storing the object
@@ -179,6 +267,8 @@ func (s *store) maybeWriteObject(reference object.FlatReference, contents *objec
 	if err != nil {
 		return time.Time{}, err
 	}
+	metrics.writesTotal[cause].Inc()
+	metrics.writtenBytesTotal[cause].Add(float64(len(data)))
 
 	s.lock.Lock()
 	var safeSince time.Time
@@ -202,7 +292,7 @@ func (s *store) maybeWriteObject(reference object.FlatReference, contents *objec
 }
 
 func (s *store) DownloadObject(ctx context.Context, reference object.FlatReference) (*object.Contents, error) {
-	location, needsRefresh, _, err := s.getObjectLocation(reference)
+	location, cause, _, err := s.getObjectLocation(reference)
 	if err != nil {
 		return nil, err
 	}
@@ -210,8 +300,8 @@ func (s *store) DownloadObject(ctx context.Context, reference object.FlatReferen
 	if err != nil {
 		return nil, err
 	}
-	if needsRefresh {
-		if _, err := s.maybeWriteObject(reference, contents); err != nil {
+	if cause != refreshCauseNone {
+		if _, err := s.maybeWriteObject(reference, contents, &s.downloadMetrics); err != nil {
 			return nil, err
 		}
 	}
@@ -219,7 +309,7 @@ func (s *store) DownloadObject(ctx context.Context, reference object.FlatReferen
 }
 
 func (s *store) UploadObject(ctx context.Context, reference object.FlatReference, contents *object.Contents, childrenLeases []time.Time, wantContentsIfIncomplete bool) (object.UploadObjectResult[time.Time], error) {
-	location, needsRefresh, safeSince, err := s.getObjectLocation(reference)
+	location, cause, safeSince, err := s.getObjectLocation(reference)
 	if err != nil {
 		if status.Code(err) != codes.NotFound {
 			return nil, err
@@ -228,11 +318,11 @@ func (s *store) UploadObject(ctx context.Context, reference object.FlatReference
 		if contents == nil {
 			return object.UploadObjectMissing[time.Time]{}, nil
 		}
-		safeSince, err = s.maybeWriteObject(reference, contents)
+		safeSince, err = s.maybeWriteObject(reference, contents, &s.uploadMetrics)
 		if err != nil {
 			return nil, err
 		}
-	} else if needsRefresh {
+	} else if cause != refreshCauseNone {
 		if contents == nil {
 			contents, err = s.readObjectAtLocation(reference, location)
 			if err != nil {
@@ -242,7 +332,7 @@ func (s *store) UploadObject(ctx context.Context, reference object.FlatReference
 				return object.UploadObjectMissing[time.Time]{}, nil
 			}
 		}
-		safeSince, err = s.maybeWriteObject(reference, contents)
+		safeSince, err = s.maybeWriteObject(reference, contents, &s.uploadMetrics)
 		if err != nil {
 			return nil, err
 		}
