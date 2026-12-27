@@ -941,3 +941,47 @@ func (fc *footprintCount) coarsen(keys []Key) ([]Key, bool) {
 	}
 	return slices.Sorted(maps.Keys(members)), true
 }
+
+// FootprintReplay contains the work of a build without and with
+// footprints, as counted by FootprintCounter.
+type FootprintReplay struct {
+	WithoutFootprints, WithFootprints BuildCost
+}
+
+// Thresholds of FootprintsPayOff(), as integer ratios.
+const (
+	// The tag resolves that footprints need to save for every tag
+	// they write in addition, both summed over all builds, the
+	// first one included.
+	footprintSavedTagResolvesPerAdditionalTag = 2
+	// The bytes that builds may write with footprints, in percent
+	// of the bytes they write without them.
+	footprintMaximumBytesWrittenPercent = 120
+)
+
+// FootprintsPayOff decides whether builds should use footprints, given
+// the work of a series of builds without and with them, in the order in
+// which they were performed. Footprints pay off if no build after the
+// first resolves more tags or takes more rounds with them, if they save
+// enough tag resolves for the tags they write in addition, and if they
+// don't write many more bytes. The first build is a cold build, which
+// only pays for footprints.
+func FootprintsPayOff(replays []FootprintReplay) bool {
+	if len(replays) < 2 {
+		return false
+	}
+	additionalTagsWritten, savedTagResolves := 0, 0
+	var bytesWrittenWithout, bytesWrittenWith int64
+	for i, replay := range replays {
+		without, with := replay.WithoutFootprints, replay.WithFootprints
+		if i > 0 && (with.TagResolves > without.TagResolves || with.Rounds > without.Rounds) {
+			return false
+		}
+		additionalTagsWritten += with.TagsWritten - without.TagsWritten
+		savedTagResolves += without.TagResolves - with.TagResolves
+		bytesWrittenWithout += without.BytesWritten
+		bytesWrittenWith += with.BytesWritten
+	}
+	return footprintSavedTagResolvesPerAdditionalTag*additionalTagsWritten <= savedTagResolves &&
+		100*bytesWrittenWith <= footprintMaximumBytesWrittenPercent*bytesWrittenWithout
+}

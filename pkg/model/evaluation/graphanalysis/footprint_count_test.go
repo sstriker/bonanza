@@ -152,3 +152,47 @@ func TestFootprintCounterImpureKeys(t *testing.T) {
 	}
 	require.Greater(t, count(0).TagResolves, count(1).TagResolves)
 }
+
+func TestFootprintsPayOff(t *testing.T) {
+	cost := func(tagResolves, tagsWritten, rounds int, bytesWritten int64) graphanalysis.BuildCost {
+		return graphanalysis.BuildCost{
+			TagResolves:  tagResolves,
+			TagsWritten:  tagsWritten,
+			Rounds:       rounds,
+			BytesWritten: bytesWritten,
+		}
+	}
+	// A cold build, followed by an edit.
+	replays := func(cold, edit graphanalysis.BuildCost) []graphanalysis.FootprintReplay {
+		return []graphanalysis.FootprintReplay{
+			{WithoutFootprints: cost(100, 100, 10, 100000), WithFootprints: cold},
+			{WithoutFootprints: cost(100, 10, 10, 10000), WithFootprints: edit},
+		}
+	}
+
+	t.Run("PayOff", func(t *testing.T) {
+		require.True(t, graphanalysis.FootprintsPayOff(replays(cost(100, 120, 10, 110000), cost(50, 10, 8, 10000))))
+	})
+
+	t.Run("SingleBuild", func(t *testing.T) {
+		require.False(t, graphanalysis.FootprintsPayOff(replays(cost(100, 100, 10, 100000), cost(50, 10, 8, 10000))[:1]))
+	})
+
+	t.Run("MoreTagResolves", func(t *testing.T) {
+		require.False(t, graphanalysis.FootprintsPayOff(replays(cost(100, 100, 10, 100000), cost(101, 10, 8, 10000))))
+	})
+
+	t.Run("MoreRounds", func(t *testing.T) {
+		require.False(t, graphanalysis.FootprintsPayOff(replays(cost(100, 100, 10, 100000), cost(50, 10, 11, 10000))))
+	})
+
+	t.Run("TooManyTagsWritten", func(t *testing.T) {
+		// 26 additional tags written against 50 tag resolves
+		// saved.
+		require.False(t, graphanalysis.FootprintsPayOff(replays(cost(100, 120, 10, 100000), cost(50, 16, 8, 10000))))
+	})
+
+	t.Run("TooManyBytesWritten", func(t *testing.T) {
+		require.False(t, graphanalysis.FootprintsPayOff(replays(cost(100, 100, 10, 123000), cost(50, 10, 8, 10000))))
+	})
+}

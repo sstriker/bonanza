@@ -1,7 +1,7 @@
 // Package keytypes lists the types of the keys of the functions of the
-// analysis computer, so that tools that analyze recordings of builds
-// can identify keys, as recordings only contain references of their
-// types, without depending on the computer itself.
+// analysis computer. Tools that analyze recordings of builds use it to
+// identify keys without depending on the computer itself, as recordings
+// only contain the references of their types.
 package keytypes
 
 import (

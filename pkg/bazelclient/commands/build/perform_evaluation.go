@@ -85,6 +85,9 @@ type evaluationRequest struct {
 	// that the worker uses it to determine how results are
 	// partitioned into graphlets.
 	hoistedKeys *model_evaluation.HoistedKeys
+	// The maximum number of source keys of the footprints that the
+	// worker uses, or zero if it should not use footprints.
+	maximumFootprintSourceKeys uint32
 	// The key that should be evaluated. Objects that are
 	// referenced by the key are uploaded together with the action.
 	requestedKey model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], dag.ObjectContentsWalker]
@@ -178,7 +181,8 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 		action := (&model_evaluation_pb.ActionBuilder{}).
 			SetRequestedKeys(protorecord.BuildRepeatedMessage((&model_evaluation_pb.KeysBuilder{}).
 				SetLeaf(model_core.EmbedTopLevelAny(patcher, requestedKeyCapturer, requestedKeyAny).Build()).Build())).
-			SetChunkingParameters(chunkingParameters.ToProto())
+			SetChunkingParameters(chunkingParameters.ToProto()).
+			SetMaximumFootprintSourceKeys(request.maximumFootprintSourceKeys)
 		if createdOverrides != nil {
 			overridesReference, err := patcher.CaptureAndAddDecodableReference(ctx, *createdOverrides, model_core.WalkableCreatedObjectCapturer)
 			if err != nil {
