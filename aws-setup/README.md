@@ -121,7 +121,7 @@ In AWS:
 | Anything else | `--param Key=Value` (see the template's Parameters) | template defaults |
 
 Useful `--param` keys: `IdleMinutes` (30), `CoreMaxUptimeHours` (12),
-`WorkerMaxLifetimeMinutes` (360), `CoreInstanceType` (r6id.xlarge),
+`WorkerMaxLifetimeMinutes` (360), `CoreInstanceType` (r6id.2xlarge),
 `WorkerInstanceType1..3` (c6id.4xlarge, m6id.4xlarge, c5d.4xlarge),
 `WorkerVcpus` (16), `DataVolumeGiB` (150, ours 250), `ShardsPerReplica` (1),
 `GitHubEnvironment` (bonanza).
@@ -753,7 +753,7 @@ Approximate list prices for eu-west-1. Check the AWS Pricing Calculator.
 |---|---|---|
 | Data volume, 150 GB gp3 | ≈ $13 | ≈ $13 |
 | Core root volume, 30 GB gp3 | ≈ $2.6 | ≈ $2.6 |
-| Core host r6id.xlarge, ≈ $0.34/h | $0 | 60 h ≈ $20 |
+| Core host r6id.2xlarge, ≈ $0.67/h | $0 | 60 h ≈ $40 |
 | Workers c6id.4xlarge Spot, ≈ $0.30/h each | $0 | 200 h ≈ $60 |
 | Worker root volumes, 20 GB while running | $0 | < $1 |
 | Public IPv4 while running, $0.005/h | $0 | ≈ $1.3 |
