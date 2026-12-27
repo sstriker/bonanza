@@ -67,8 +67,11 @@ func runActionWithRetries[TAction, TEvent, TResult any](
 // actions report.
 func newExecutionProgress[TEvent any](attempt uint32, update remoteexecution.ExecutionUpdate[TEvent]) *model_analysis_pb.ExecutionProgressBuilder {
 	stage := model_analysis_pb.ExecutionProgress_QUEUED
-	if update.Stage == remoteexecution.ExecutionStageExecuting {
+	switch update.Stage {
+	case remoteexecution.ExecutionStageExecuting:
 		stage = model_analysis_pb.ExecutionProgress_EXECUTING
+	case remoteexecution.ExecutionStageSchedulerUnavailable:
+		stage = model_analysis_pb.ExecutionProgress_SCHEDULER_UNAVAILABLE
 	}
 	return (&model_analysis_pb.ExecutionProgressBuilder{}).
 		SetStage(stage).

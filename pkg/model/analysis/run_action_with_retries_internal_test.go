@@ -143,6 +143,7 @@ func TestNewExecutionProgress(t *testing.T) {
 	}{
 		{remoteexecution.ExecutionStageQueued, model_analysis_pb.ExecutionProgress_QUEUED},
 		{remoteexecution.ExecutionStageExecuting, model_analysis_pb.ExecutionProgress_EXECUTING},
+		{remoteexecution.ExecutionStageSchedulerUnavailable, model_analysis_pb.ExecutionProgress_SCHEDULER_UNAVAILABLE},
 	} {
 		protorecordtest.RequireEqualBuilders(
 			t,

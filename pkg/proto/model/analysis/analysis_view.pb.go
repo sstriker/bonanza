@@ -61,8 +61,9 @@ func (x DirectoryLayout) String() string {
 type ExecutionProgress_Stage int32
 
 const (
-	ExecutionProgress_QUEUED    ExecutionProgress_Stage = 0
-	ExecutionProgress_EXECUTING ExecutionProgress_Stage = 1
+	ExecutionProgress_QUEUED                ExecutionProgress_Stage = 0
+	ExecutionProgress_EXECUTING             ExecutionProgress_Stage = 1
+	ExecutionProgress_SCHEDULER_UNAVAILABLE ExecutionProgress_Stage = 2
 )
 
 // Enum value maps for ExecutionProgress_Stage.
@@ -70,10 +71,12 @@ var (
 	ExecutionProgress_Stage_name = map[int32]string{
 		0: "QUEUED",
 		1: "EXECUTING",
+		2: "SCHEDULER_UNAVAILABLE",
 	}
 	ExecutionProgress_Stage_value = map[string]int32{
-		"QUEUED":    0,
-		"EXECUTING": 1,
+		"QUEUED":                0,
+		"EXECUTING":             1,
+		"SCHEDULER_UNAVAILABLE": 2,
 	}
 )
 

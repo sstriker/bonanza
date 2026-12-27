@@ -54,6 +54,11 @@ message ExecutionProgress {
 
     // The action is executing on a worker.
     EXECUTING = 1;
+
+    // The scheduler could not be reached, or reported being
+    // unavailable. The builder is attempting to submit the action,
+    // or to reattach to it.
+    SCHEDULER_UNAVAILABLE = 2;
   }
 
   // The stage of execution the action is currently in.
