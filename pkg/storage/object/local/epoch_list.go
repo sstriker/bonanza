@@ -15,7 +15,11 @@ type EpochList interface {
 	// Indicate that a write of an object to the location-blob map
 	// ending at a given location has completed, and that a
 	// reference-location map entry is about to be written.
-	FinalizeWriteUpToLocation(location uint64) error
+	//
+	// The object preferably gets a lease that is not below
+	// minimumSafeSince. This is best effort, as the points in time
+	// at which data is written are only tracked once per second.
+	FinalizeWriteUpToLocation(location uint64, minimumSafeSince time.Time) error
 
 	// Indicate that an object ending at a given location was read
 	// from the location-blob map, but that its contents were

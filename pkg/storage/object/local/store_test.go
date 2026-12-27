@@ -17,16 +17,18 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/testutil"
 	"github.com/stretchr/testify/require"
 
+	"go.uber.org/mock/gomock"
+
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
 // newTestStore creates a store with real in-memory implementations for testing.
-func newTestStore(t *testing.T, bufferSize, currentRegionSizeBytes, newRegionSizeBytes uint64) (object_local.Store, object_local.EpochList) {
+func newTestStore(t *testing.T, bufferSize, currentRegionSizeBytes, newRegionSizeBytes uint64, leaseTrackingClock clock.Clock, minimumSafeSince func() time.Time) (object_local.Store, object_local.EpochList) {
 	var lock sync.RWMutex
 	randomNumberGenerator := random.NewFastSingleThreadedGenerator()
 	epochList := object_local.NewVolatileEpochList(bufferSize, randomNumberGenerator, &object_local.LeaseTrackingConfiguration{
-		Clock: clock.SystemClock,
+		Clock: leaseTrackingClock,
 	})
 
 	recordArray := object_local.NewInMemoryReferenceLocationRecordArray(1024)
@@ -57,7 +59,7 @@ func newTestStore(t *testing.T, bufferSize, currentRegionSizeBytes, newRegionSiz
 		epochList,
 		currentRegionSizeBytes,
 		newRegionSizeBytes,
-		/* minimumSafeSince = */ nil,
+		minimumSafeSince,
 	)
 
 	return store, epochList
@@ -72,6 +74,8 @@ func TestStoreRefreshObjectInOldRegion(t *testing.T) {
 		/* bufferSizeBytes = */ 1000,
 		/* currentRegionSize = */ 300,
 		/* newRegionSizeBytes = */ 200,
+		clock.SystemClock,
+		/* minimumSafeSince = */ nil,
 	)
 	ctx := context.Background()
 
@@ -112,6 +116,46 @@ func TestStoreRefreshObjectInOldRegion(t *testing.T) {
 	downloadedContents, err = store.DownloadObject(ctx, ref)
 	require.NoError(t, err)
 	require.Equal(t, exampleData, downloadedContents.GetFullData())
+}
+
+func TestStoreMinimumSafeSince(t *testing.T) {
+	// Objects that are rewritten because their lease is below the
+	// minimum lease must get a lease that is not below it, even if
+	// little data has been written since the lease of the object
+	// was handed out. This happens if the watermark of the cluster
+	// is raised by other storage shards.
+	ctrl := gomock.NewController(t)
+	t0 := time.Unix(1700000000, 0).UTC()
+	now := t0
+	mockClock := NewMockClock(ctrl)
+	mockClock.EXPECT().Now().DoAndReturn(func() time.Time { return now }).AnyTimes()
+	var minimumSafeSince time.Time
+	store, _ := newTestStore(
+		t,
+		/* bufferSizeBytes = */ 512000,
+		/* currentRegionSize = */ 100000,
+		/* newRegionSizeBytes = */ 400000,
+		mockClock,
+		func() time.Time { return minimumSafeSince },
+	)
+	ctx := context.Background()
+
+	exampleData := []byte("Hello")
+	ref := object.MustNewSHA256V1FlatReference("185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969", uint32(len(exampleData)))
+	contents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, exampleData)
+
+	result, err := store.UploadObject(ctx, ref, contents, nil, false)
+	require.NoError(t, err)
+	require.Equal(t, object.UploadObjectComplete[time.Time]{Lease: t0}, result)
+
+	// Uploading the object again causes it to be rewritten. As
+	// its lease is below the minimum, it gets a lease based on
+	// the current time.
+	now = t0.Add(20 * time.Second)
+	minimumSafeSince = t0.Add(10 * time.Second)
+	result, err = store.UploadObject(ctx, ref, contents, nil, false)
+	require.NoError(t, err)
+	require.Equal(t, object.UploadObjectComplete[time.Time]{Lease: now}, result)
 }
 
 // failingReferenceLocationMap is a reference-location map for which

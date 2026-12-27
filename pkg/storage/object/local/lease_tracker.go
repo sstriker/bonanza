@@ -108,6 +108,7 @@ func newLeaseTracker(configuration *LeaseTrackingConfiguration, state *pb.LeaseT
 			state.GetLocationTimeline(),
 			state.GetWatermark(),
 			maximumLocation,
+			maximumLocationSpan,
 		),
 	}
 	now := lt.clock.Now()
@@ -119,7 +120,7 @@ func newLeaseTracker(configuration *LeaseTrackingConfiguration, state *pb.LeaseT
 		rand.Read(lt.incarnation)
 		lt.lastIncarnationsHash = nil
 	}
-	lt.locationTimeline.record(maximumLocation, now)
+	lt.locationTimeline.record(maximumLocation, now, time.Time{})
 	return lt
 }
 
@@ -131,10 +132,13 @@ func (lt *leaseTracker) reset() {
 	}
 }
 
-// record that writing data at a given location starts now.
-func (lt *leaseTracker) record(location uint64) {
+// record that writing data at a given location starts now. Data written
+// preferably gets a lease that is not below minimumSafeSince. This is
+// best effort, as entries are added to the location timeline at most
+// once per second, using the current time.
+func (lt *leaseTracker) record(location uint64, minimumSafeSince time.Time) {
 	if lt != nil {
-		lt.locationTimeline.record(location, lt.clock.Now())
+		lt.locationTimeline.record(location, lt.clock.Now(), minimumSafeSince)
 	}
 }
 
