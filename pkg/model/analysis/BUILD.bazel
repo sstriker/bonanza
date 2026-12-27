@@ -317,6 +317,7 @@ go_test(
         "//pkg/starlark/unpack",
         "//pkg/storage/object",
         "@com_github_buildbarn_bb_remote_execution//pkg/filesystem/pool",
+        "@com_github_buildbarn_bb_storage//pkg/eviction",
         "@com_github_buildbarn_bb_storage//pkg/filesystem",  # keep
         "@com_github_buildbarn_bb_storage//pkg/filesystem/path",  # keep
         "@com_github_buildbarn_bb_storage//pkg/util",
