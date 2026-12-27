@@ -90,3 +90,8 @@ message ExecuteResponse {
     google.rpc.Status failed = 5;
   }
 }
+
+// Detail of ExecuteResponse.failed, indicating that the worker that was
+// executing the operation disappeared. Executing the action again may
+// succeed.
+message WorkerDisappeared {}

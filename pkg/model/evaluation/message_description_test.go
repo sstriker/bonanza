@@ -287,10 +287,15 @@ func TestDescribeProgress(t *testing.T) {
 
 	t.Run("Enum", func(t *testing.T) {
 		description, ok, err := model_evaluation.DescribeProgress(analysisTestMessage(t, messagetype_pb.Name((model_analysis_pb.RawActionResult_ProgressView{}).Type()),
-			(&model_analysis_pb.RawActionResult_ProgressBuilder{}).SetStage(model_analysis_pb.RawActionResult_Progress_EXECUTING)))
+			(&model_analysis_pb.RawActionResult_ProgressBuilder{}).SetExecution(
+				(&model_analysis_pb.ExecutionProgressBuilder{}).
+					SetStage(model_analysis_pb.ExecutionProgress_EXECUTING).
+					SetAttempt(2).
+					Build(),
+			)))
 		require.NoError(t, err)
 		require.True(t, ok)
-		require.Equal(t, "EXECUTING", description.String())
+		require.Equal(t, "EXECUTING, attempt 2", description.String())
 		require.False(t, description.Counter.IsSet())
 	})
 
@@ -310,10 +315,19 @@ func TestDescribeProgress(t *testing.T) {
 				SetTotal(tc.total).
 				SetUnit(model_evaluation_pb.ProgressCounter_BYTES)
 			description, ok, err := model_evaluation.DescribeProgress(analysisTestMessage(t, messagetype_pb.Name((model_analysis_pb.HttpFileContents_ProgressView{}).Type()),
-				(&model_analysis_pb.HttpFileContents_ProgressBuilder{}).SetDownloaded(counter.Build())))
+				(&model_analysis_pb.HttpFileContents_ProgressBuilder{}).
+					SetDownloaded(counter.Build()).
+					SetExecution((&model_analysis_pb.ExecutionProgressBuilder{}).
+						SetStage(model_analysis_pb.ExecutionProgress_EXECUTING).
+						SetAttempt(1).
+						Build())))
 			require.NoError(t, err)
 			require.True(t, ok)
 			require.Equal(t, []model_evaluation.MessageDescriptionSegment{
+				{Text: "EXECUTING", IsField: true},
+				{Text: ", attempt "},
+				{Text: "1", IsField: true},
+				{Text: ", "},
 				{Text: tc.text, IsField: true},
 			}, description.Segments)
 			protorecordtest.RequireEqual(t, counter, description.Counter)
@@ -324,7 +338,7 @@ func TestDescribeProgress(t *testing.T) {
 		description, ok, err := model_evaluation.DescribeProgress(analysisTestMessage(t, messagetype_pb.Name((model_analysis_pb.HttpFileContents_ProgressView{}).Type()), &model_analysis_pb.HttpFileContents_ProgressBuilder{}))
 		require.NoError(t, err)
 		require.True(t, ok)
-		require.Equal(t, "0", description.String())
+		require.Equal(t, "QUEUED, attempt 0, 0", description.String())
 		require.False(t, description.Counter.IsSet())
 	})
 

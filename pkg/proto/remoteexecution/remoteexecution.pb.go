@@ -434,6 +434,49 @@ func (*executeResponse_Completed_) isExecuteResponse_Stage() {}
 
 func (*executeResponse_Failed) isExecuteResponse_Stage() {}
 
+type WorkerDisappeared struct {
+	state         protoimpl.MessageState `protogen:"opaque.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkerDisappeared) Reset() {
+	*x = WorkerDisappeared{}
+	mi := &file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkerDisappeared) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkerDisappeared) ProtoMessage() {}
+
+func (x *WorkerDisappeared) ProtoReflect() protoreflect.Message {
+	mi := &file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+type WorkerDisappeared_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+}
+
+func (b0 WorkerDisappeared_builder) Build() *WorkerDisappeared {
+	m0 := &WorkerDisappeared{}
+	b, x := &b0, m0
+	_, _ = b, x
+	return m0
+}
+
 type ExecuteResponse_Queued struct {
 	state         protoimpl.MessageState `protogen:"opaque.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -442,7 +485,7 @@ type ExecuteResponse_Queued struct {
 
 func (x *ExecuteResponse_Queued) Reset() {
 	*x = ExecuteResponse_Queued{}
-	mi := &file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_msgTypes[3]
+	mi := &file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -454,7 +497,7 @@ func (x *ExecuteResponse_Queued) String() string {
 func (*ExecuteResponse_Queued) ProtoMessage() {}
 
 func (x *ExecuteResponse_Queued) ProtoReflect() protoreflect.Message {
-	mi := &file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_msgTypes[3]
+	mi := &file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -486,7 +529,7 @@ type ExecuteResponse_Executing struct {
 
 func (x *ExecuteResponse_Executing) Reset() {
 	*x = ExecuteResponse_Executing{}
-	mi := &file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_msgTypes[4]
+	mi := &file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -498,7 +541,7 @@ func (x *ExecuteResponse_Executing) String() string {
 func (*ExecuteResponse_Executing) ProtoMessage() {}
 
 func (x *ExecuteResponse_Executing) ProtoReflect() protoreflect.Message {
-	mi := &file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_msgTypes[4]
+	mi := &file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -554,7 +597,7 @@ type ExecuteResponse_Completed struct {
 
 func (x *ExecuteResponse_Completed) Reset() {
 	*x = ExecuteResponse_Completed{}
-	mi := &file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_msgTypes[5]
+	mi := &file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -566,7 +609,7 @@ func (x *ExecuteResponse_Completed) String() string {
 func (*ExecuteResponse_Completed) ProtoMessage() {}
 
 func (x *ExecuteResponse_Completed) ProtoReflect() protoreflect.Message {
-	mi := &file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_msgTypes[5]
+	mi := &file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -635,31 +678,33 @@ const file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_rawDesc
 	"last_event\x18\x01 \x01(\v2\x1e.bonanza.encryptedaction.EventR\tlastEvent\x1aV\n" +
 	"\tCompleted\x12I\n" +
 	"\x10completion_event\x18\x01 \x01(\v2\x1e.bonanza.encryptedaction.EventR\x0fcompletionEventB\a\n" +
-	"\x05stage2\xd7\x01\n" +
+	"\x05stage\"\x13\n" +
+	"\x11WorkerDisappeared2\xd7\x01\n" +
 	"\tExecution\x12^\n" +
 	"\aExecute\x12'.bonanza.remoteexecution.ExecuteRequest\x1a(.bonanza.remoteexecution.ExecuteResponse0\x01\x12j\n" +
 	"\rWaitExecution\x12-.bonanza.remoteexecution.WaitExecutionRequest\x1a(.bonanza.remoteexecution.ExecuteResponse0\x01B.Z'bonanza.build/pkg/proto/remoteexecution\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
-var file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_goTypes = []any{
 	(*ExecuteRequest)(nil),            // 0: bonanza.remoteexecution.ExecuteRequest
 	(*WaitExecutionRequest)(nil),      // 1: bonanza.remoteexecution.WaitExecutionRequest
 	(*ExecuteResponse)(nil),           // 2: bonanza.remoteexecution.ExecuteResponse
-	(*ExecuteResponse_Queued)(nil),    // 3: bonanza.remoteexecution.ExecuteResponse.Queued
-	(*ExecuteResponse_Executing)(nil), // 4: bonanza.remoteexecution.ExecuteResponse.Executing
-	(*ExecuteResponse_Completed)(nil), // 5: bonanza.remoteexecution.ExecuteResponse.Completed
-	(*encryptedaction.Action)(nil),    // 6: bonanza.encryptedaction.Action
-	(*status.Status)(nil),             // 7: google.rpc.Status
-	(*encryptedaction.Event)(nil),     // 8: bonanza.encryptedaction.Event
+	(*WorkerDisappeared)(nil),         // 3: bonanza.remoteexecution.WorkerDisappeared
+	(*ExecuteResponse_Queued)(nil),    // 4: bonanza.remoteexecution.ExecuteResponse.Queued
+	(*ExecuteResponse_Executing)(nil), // 5: bonanza.remoteexecution.ExecuteResponse.Executing
+	(*ExecuteResponse_Completed)(nil), // 6: bonanza.remoteexecution.ExecuteResponse.Completed
+	(*encryptedaction.Action)(nil),    // 7: bonanza.encryptedaction.Action
+	(*status.Status)(nil),             // 8: google.rpc.Status
+	(*encryptedaction.Event)(nil),     // 9: bonanza.encryptedaction.Event
 }
 var file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_depIdxs = []int32{
-	6, // 0: bonanza.remoteexecution.ExecuteRequest.action:type_name -> bonanza.encryptedaction.Action
-	3, // 1: bonanza.remoteexecution.ExecuteResponse.queued:type_name -> bonanza.remoteexecution.ExecuteResponse.Queued
-	4, // 2: bonanza.remoteexecution.ExecuteResponse.executing:type_name -> bonanza.remoteexecution.ExecuteResponse.Executing
-	5, // 3: bonanza.remoteexecution.ExecuteResponse.completed:type_name -> bonanza.remoteexecution.ExecuteResponse.Completed
-	7, // 4: bonanza.remoteexecution.ExecuteResponse.failed:type_name -> google.rpc.Status
-	8, // 5: bonanza.remoteexecution.ExecuteResponse.Executing.last_event:type_name -> bonanza.encryptedaction.Event
-	8, // 6: bonanza.remoteexecution.ExecuteResponse.Completed.completion_event:type_name -> bonanza.encryptedaction.Event
+	7, // 0: bonanza.remoteexecution.ExecuteRequest.action:type_name -> bonanza.encryptedaction.Action
+	4, // 1: bonanza.remoteexecution.ExecuteResponse.queued:type_name -> bonanza.remoteexecution.ExecuteResponse.Queued
+	5, // 2: bonanza.remoteexecution.ExecuteResponse.executing:type_name -> bonanza.remoteexecution.ExecuteResponse.Executing
+	6, // 3: bonanza.remoteexecution.ExecuteResponse.completed:type_name -> bonanza.remoteexecution.ExecuteResponse.Completed
+	8, // 4: bonanza.remoteexecution.ExecuteResponse.failed:type_name -> google.rpc.Status
+	9, // 5: bonanza.remoteexecution.ExecuteResponse.Executing.last_event:type_name -> bonanza.encryptedaction.Event
+	9, // 6: bonanza.remoteexecution.ExecuteResponse.Completed.completion_event:type_name -> bonanza.encryptedaction.Event
 	0, // 7: bonanza.remoteexecution.Execution.Execute:input_type -> bonanza.remoteexecution.ExecuteRequest
 	1, // 8: bonanza.remoteexecution.Execution.WaitExecution:input_type -> bonanza.remoteexecution.WaitExecutionRequest
 	2, // 9: bonanza.remoteexecution.Execution.Execute:output_type -> bonanza.remoteexecution.ExecuteResponse
@@ -688,7 +733,7 @@ func file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_rawDesc), len(file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

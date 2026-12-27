@@ -1687,10 +1687,15 @@ func (scq *sizeClassQueue) removeStaleWorker(bq *InMemoryBuildQueue, workerKey w
 		scq.workersRemovedIdleTotal.Inc()
 	} else {
 		scq.workersRemovedExecutingTotal.Inc()
+		// Let clients know that the task may succeed if it is
+		// executed again.
 		t.fail(
 			bq,
 			"WorkerDisappeared",
-			status.Errorf(codes.Unavailable, "Worker %s disappeared while task was executing", workerKey),
+			util.Must(
+				status.Newf(codes.Unavailable, "Worker %s disappeared while task was executing", workerKey).
+					WithDetails(&remoteexecution_pb.WorkerDisappeared{}),
+			).Err(),
 			/* completedByWorker = */ false,
 		)
 	}

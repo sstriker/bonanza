@@ -19,7 +19,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 // fakeCall describes how the fake scheduler responds to a call: the
@@ -163,8 +162,9 @@ func TestRemoteClient(t *testing.T) {
 	t.Run("Failed", func(t *testing.T) {
 		// If the scheduler reports that the action failed, the
 		// status should be returned as is, including its
-		// details.
-		failure := util.Must(status.New(codes.Unavailable, "Worker cannot reach storage").WithDetails(&emptypb.Empty{}))
+		// details. These allow callers to determine whether
+		// the action may be executed again.
+		failure := util.Must(status.New(codes.Unavailable, "Worker disappeared while task was executing").WithDetails(&remoteexecution_pb.WorkerDisappeared{}))
 		events, _, err := runAction(t, &fakeScheduler{
 			execute: func(eventEncoder *encryptedaction.EventEncoder) ([]*remoteexecution_pb.ExecuteResponse, error) {
 				return []*remoteexecution_pb.ExecuteResponse{
@@ -174,6 +174,7 @@ func TestRemoteClient(t *testing.T) {
 			},
 		})
 		testutil.RequireEqualStatus(t, failure.Err(), err)
+		require.True(t, remoteexecution.IsWorkerDisappeared(err))
 		require.Equal(t, []string{"Event"}, events)
 	})
 
