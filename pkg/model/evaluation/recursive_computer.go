@@ -1307,10 +1307,6 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getGraphletLayout(ks *KeySta
 	})
 }
 
-func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getVariableDependenciesComputedValueState(ks *KeyState[TReference, TMetadata], value model_core.TopLevelMessage[[]byte, TReference]) *variableDependenciesComputedValueState[TReference, TMetadata] {
-	return e.computer.newVariableDependenciesComputedValueState(ks, sortedKeyStates(e.directVariableDependencies), value)
-}
-
 // newVariableDependenciesComputedValueState creates the value state of
 // a key whose value has been obtained, and has a non-empty set of
 // direct variable dependencies. The list of direct variable
@@ -2302,7 +2298,7 @@ func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			},
 		}, nil
 	}
-	return e.getVariableDependenciesComputedValueState(ks, marshaledValue), nil
+	return rc.newVariableDependenciesComputedValueState(ks, sortedKeyStates(e.directVariableDependencies), marshaledValue), nil
 }
 
 func (vs *computingValueState[TReference, TMetadata]) getGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
