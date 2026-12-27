@@ -5,10 +5,12 @@ import (
 	"context"
 	"io"
 	"math/rand/v2"
+	"strconv"
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/protorecordtest"
+	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	"bonanza.build/pkg/encoding/utf8stat"
 	model_core "bonanza.build/pkg/model/core"
 	model_encoding "bonanza.build/pkg/model/encoding"
@@ -17,6 +19,7 @@ import (
 	"bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	model_chunking_pb "bonanza.build/pkg/proto/model/chunking"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
+	model_encoding_pb "bonanza.build/pkg/proto/model/encoding"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	object_pb "bonanza.build/pkg/proto/storage/object"
 	"bonanza.build/pkg/storage/dag"
@@ -29,6 +32,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.uber.org/mock/gomock"
+
+	"golang.org/x/sync/errgroup"
 )
 
 func TestCreateFileMerkleTree(t *testing.T) {
@@ -112,12 +117,19 @@ func TestCreateFileMerkleTree(t *testing.T) {
 			files = append(files, data)
 		}
 
+		var capturedObjects []*object.Contents
+		capturer := model_core.CreatedObjectCapturerFunc[model_core.NoopReferenceMetadata](
+			func(ctx context.Context, createdObject model_core.CreatedObject[model_core.NoopReferenceMetadata]) (model_core.NoopReferenceMetadata, error) {
+				capturedObjects = append(capturedObjects, createdObject.Contents)
+				return model_core.NoopReferenceMetadata{}, nil
+			},
+		)
 		createFileMerkleTree := func(f cdc.Peeker) (protorecord.Built[model_filesystem_pb.FileContentsView], object.OutgoingReferencesList[object.LocalReference]) {
 			fileContents, err := model_filesystem.CreateFileMerkleTree(
 				ctx,
 				fileCreationParameters,
 				f,
-				model_filesystem.NewSimpleFileMerkleTreeCapturer(model_core.DiscardingCreatedObjectCapturer),
+				model_filesystem.NewSimpleFileMerkleTreeCapturer(capturer),
 			)
 			require.NoError(t, err)
 			references, _ := fileContents.Patcher.SortAndSetReferences()
@@ -135,6 +147,56 @@ func TestCreateFileMerkleTree(t *testing.T) {
 			actualMessage, actualReferences = createFileMerkleTree(cdc.NewBytesPeeker(data))
 			protorecordtest.RequireEqualBuilders(t, expectedMessage, actualMessage)
 			require.Equal(t, expectedReferences, actualReferences)
+		}
+
+		// Objects may not refer to the buffer of the reader, as
+		// its contents are overwritten when reading the next
+		// file. Their contents should thus still match their
+		// references after all files have been processed.
+		require.NotEmpty(t, capturedObjects)
+		for _, contents := range capturedObjects {
+			_, err := object.NewContentsFromFullData(contents.GetLocalReference(), contents.GetFullData())
+			require.NoError(t, err)
+		}
+	})
+
+	t.Run("FromFile", func(t *testing.T) {
+		// Readers may be reused across calls, both sequentially
+		// and concurrently, and for files of different sizes.
+		// This should yield the same results as creating Merkle
+		// trees of the files from memory.
+		rng := rand.NewChaCha8([32]byte{})
+		files := make([][]byte, 32)
+		for i := range files {
+			files[i] = make([]byte, (i*7%len(files))<<17+i)
+			rng.Read(files[i])
+		}
+
+		actualContents := make([]model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], model_core.NoopReferenceMetadata], len(files))
+		var group errgroup.Group
+		group.SetLimit(4)
+		for i, data := range files {
+			group.Go(func() (err error) {
+				actualContents[i], err = model_filesystem.CreateFileMerkleTreeFromFile(
+					ctx,
+					fileCreationParameters,
+					bytes.NewReader(data),
+					model_filesystem.NewSimpleFileMerkleTreeCapturer(model_core.DiscardingCreatedObjectCapturer),
+				)
+				return err
+			})
+		}
+		require.NoError(t, group.Wait())
+
+		for i, data := range files {
+			expectedContents, err := model_filesystem.CreateFileMerkleTree(
+				ctx,
+				fileCreationParameters,
+				cdc.NewBytesPeeker(data),
+				model_filesystem.NewSimpleFileMerkleTreeCapturer(model_core.DiscardingCreatedObjectCapturer),
+			)
+			require.NoError(t, err)
+			require.True(t, model_core.PatchedMessagesEqual(expectedContents, actualContents[i]))
 		}
 	})
 
@@ -310,5 +372,55 @@ func TestCreateChunkDiscardingFileMerkleTree(t *testing.T) {
 		require.True(t, f.closed)
 		require.Equal(t, chunksWrittenBefore+chunksCount, getObjectsWrittenCount(t, "google.protobuf.BytesValue"))
 		require.Equal(t, listsWrittenBefore+listsCount, getObjectsWrittenCount(t, fileContentsListTypeName))
+	}
+}
+
+func BenchmarkCreateChunkDiscardingFileMerkleTree(b *testing.B) {
+	// Let chunks be compressed and encrypted, so that the
+	// benchmark includes the cost of encoding them.
+	fileCreationParameters := util.Must(model_filesystem.NewFileCreationParameters(
+		protorecord.ToView(
+			(&model_filesystem_pb.FileCreationParametersBuilder{}).
+				SetAccess((&model_filesystem_pb.FileAccessParametersBuilder{}).
+					SetChunkEncoders(protorecord.BuildRepeatedMessage(
+						(&model_encoding_pb.BinaryEncoderBuilder{}).
+							SetZstdCompressing((&wellknown.EmptyBuilder{}).Build()).
+							Build(),
+						(&model_encoding_pb.BinaryEncoderBuilder{}).
+							SetEncrypting((&model_encoding_pb.EncryptingBinaryEncoderBuilder{}).
+								SetEncryptionKey(make([]byte, 32)).
+								Build()).
+							Build(),
+					)).
+					Build()).
+				SetChunkParameters((&model_chunking_pb.ParametersBuilder{}).
+					SetMinimumSizeBytes(64*1024).
+					SetHorizonSizeBytes(512*1024).Build()).
+				SetFileContentsListParameters((&model_chunking_pb.ParametersBuilder{}).
+					SetMinimumSizeBytes(4*1024).
+					SetHorizonSizeBytes(8*4*1024).Build()).
+				Build(),
+		),
+		util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)),
+		model_encoding.NewBinaryEncoderFactory(true),
+	))
+
+	rng := rand.NewChaCha8([32]byte{})
+	for _, sizeBytes := range []int{1 << 10, 64 << 10, 1 << 20, 2 << 20, 64 << 20} {
+		data := make([]byte, sizeBytes)
+		rng.Read(data)
+		b.Run(strconv.Itoa(sizeBytes), func(b *testing.B) {
+			b.SetBytes(int64(sizeBytes))
+			b.ReportAllocs()
+			b.RunParallel(func(pb *testing.PB) {
+				for pb.Next() {
+					fileContents, err := model_filesystem.CreateChunkDiscardingFileMerkleTree(context.Background(), fileCreationParameters, newBytesFileReader(data))
+					if err != nil {
+						b.Fatal(err)
+					}
+					fileContents.Discard()
+				}
+			})
+		})
 	}
 }
