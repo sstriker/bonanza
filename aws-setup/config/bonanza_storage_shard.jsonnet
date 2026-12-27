@@ -59,8 +59,9 @@ local mapBytes = std.max(1e8, std.floor(blobBytes / 100));
       path: dataPath + '/leases',
       sizeBytes: mapBytes,
     } },
-    maximumGetAttempts: 16,
-    maximumPutAttempts: 64,
+    // As above: with 16 and 64, entries got discarded on 2026-12-27.
+    maximumGetAttempts: 64,
+    maximumPutAttempts: 256,
   },
   leaseRenewalFraction: 0.5,
   watermarkLookahead: '60s',
