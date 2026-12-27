@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/x509"
+	"io"
 	"iter"
 
 	"bonanza.build/pkg/encryptedaction"
@@ -89,6 +90,9 @@ func (c *remoteClient) RunAction(ctx context.Context, platformECDHPublicKey *ecd
 		for {
 			response, err := client.Recv()
 			if err != nil {
+				if err == io.EOF {
+					err = status.Error(codes.Internal, "Scheduler closed the stream before the action completed")
+				}
 				*errOut = err
 				return
 			}
@@ -133,6 +137,9 @@ func (c *remoteClient) RunAction(ctx context.Context, platformECDHPublicKey *ecd
 				}
 				*result = completionEvent
 				*errOut = nil
+				return
+			default:
+				*errOut = status.Error(codes.Internal, "Scheduler sent a response with an unknown stage")
 				return
 			}
 		}
