@@ -1,18 +1,26 @@
 package analysis_test
 
 import (
+	"fmt"
 	"testing"
 
+	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/glob"
 	model_analysis "bonanza.build/pkg/model/analysis"
+	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
+	model_encoding "bonanza.build/pkg/model/encoding"
 	model_parser "bonanza.build/pkg/model/parser"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
+	"bonanza.build/pkg/storage/object"
 
+	"github.com/buildbarn/bb-storage/pkg/eviction"
 	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
+
+	"golang.org/x/sync/semaphore"
 
 	"go.uber.org/mock/gomock"
 )
@@ -240,4 +248,138 @@ func TestGlob(t *testing.T) {
 		_, err := compute(t, "@@myrepo+//pkg", newTestDirectory(emptyLeaves), []string{"**"}, false)
 		require.ErrorContains(t, err, "failed to resolve package directory")
 	})
+}
+
+// newGlobTestPackage returns the root directory of FilesInPackage for
+// package "@@myrepo+//pkg", containing a given number of files below
+// directory "include". As directories are stored inline, the files are
+// spread out across directories of 100 files each. The paths of the
+// files relative to the package are returned in sorted order.
+func newGlobTestPackage(filesCount int, fileNamePrefix string) ([]*model_filesystem_pb.DirectoryEntryBuilder, []string) {
+	var directories []testDirectoryNode
+	var paths []string
+	for first := 0; first < filesCount; first += 100 {
+		directoryName := fmt.Sprintf("d%04d", first/100)
+		var files []*testFileNode
+		for i := first; i < min(first+100, filesCount); i++ {
+			fileName := fmt.Sprintf("%s%06d.h", fileNamePrefix, i)
+			files = append(files, &testFileNode{Name: fileName, Properties: &model_filesystem_pb.FilePropertiesBuilder{}})
+			paths = append(paths, "include/"+directoryName+"/"+fileName)
+		}
+		directories = append(directories, directoryNode(directoryName, newTestDirectory(&testLeaves{Files: files})))
+	}
+	return withDirectories(
+		newTestDirectory(emptyLeaves),
+		directoryNode("myrepo+", withDirectories(
+			newTestDirectory(emptyLeaves),
+			directoryNode("pkg", withDirectories(
+				newTestDirectory(&testLeaves{
+					Files: []*testFileNode{{Name: "BUILD", Properties: &model_filesystem_pb.FilePropertiesBuilder{}}},
+				}),
+				directoryNode("include", withDirectories(newTestDirectory(emptyLeaves), directories...)),
+			)),
+		)),
+	), paths
+}
+
+// globBenchmarkEnvironment provides the dependencies of Glob to
+// BenchmarkGlob, without the overhead of matching calls against the
+// expectations of a mock.
+type globBenchmarkEnvironment struct {
+	*MockGlobEnvironmentForTesting
+	directoryReaders *model_analysis.DirectoryReaders[model_core.CreatedObjectTree]
+	filesInPackage   model_core.Message[model_analysis_pb.FilesInPackage_ValueView, model_core.CreatedObjectTree]
+}
+
+func (e *globBenchmarkEnvironment) GetDirectoryAccessParametersObject(*model_analysis_pb.DirectoryAccessParameters_KeyBuilder) (*model_analysis.DirectoryReaders[model_core.CreatedObjectTree], bool) {
+	return e.directoryReaders, true
+}
+
+func (e *globBenchmarkEnvironment) GetFilesInPackageValue(*model_analysis_pb.FilesInPackage_KeyBuilder) model_core.Message[model_analysis_pb.FilesInPackage_ValueView, model_core.CreatedObjectTree] {
+	return e.filesInPackage
+}
+
+// BenchmarkGlob measures the time it takes to compute the value of
+// Glob, and to read the matched paths from it, for a varying number of
+// matched paths. It also reports the storage occupied by the value.
+func BenchmarkGlob(b *testing.B) {
+	ctrl, ctx := gomock.WithContext(b.Context(), b)
+
+	// Use the chunking parameters of bonanza_bazel, and cache
+	// parsed objects like bonanza_builder.
+	parsedObjectPoolIngester := model_parser.NewParsedObjectPoolIngester(
+		model_parser.NewParsedObjectPool(eviction.NewLRUSet[model_parser.ParsedObjectEvictionKey](), 1<<20, 1<<30),
+		createdObjectReader{},
+	)
+	computer := model_analysis.NewBaseComputer[model_core.CreatedObjectTree, model_core.CreatedObjectTree](
+		parsedObjectPoolIngester,
+		object.SHA256V1ReferenceFormat,
+		util.Must(chunking.NewParameters(8*1024, 8*8*1024, object.SHA256V1ReferenceFormat)),
+		nil,
+		nil,
+		nil,
+		nil,
+		semaphore.NewWeighted(1),
+		model_encoding.NewBinaryEncoderFactory(true),
+	)
+	directoryReaders := &model_analysis.DirectoryReaders[model_core.CreatedObjectTree]{
+		DirectoryEntries: model_parser.LookupParsedObjectReader(
+			parsedObjectPoolIngester,
+			model_parser.NewProtoObjectParser[model_core.CreatedObjectTree, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](),
+		),
+	}
+	key := testBuilderView[model_analysis_pb.Glob_KeyView]((&model_analysis_pb.Glob_KeyBuilder{}).
+		SetPackage("@@myrepo+//pkg").
+		SetPattern(util.Must(glob.NewNFAFromPatterns([]string{"include/**/*.h"}, nil)).Bytes()))
+
+	for _, pathsCount := range []int{10, 100, 1000, 10000, 60000} {
+		rootDirectory, paths := newGlobTestPackage(pathsCount, "source_file_")
+		e := &globBenchmarkEnvironment{
+			MockGlobEnvironmentForTesting: NewMockGlobEnvironmentForTesting(ctrl),
+			directoryReaders:              directoryReaders,
+			filesInPackage: newBuilderView[model_analysis_pb.FilesInPackage_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.FilesInPackage_ValueBuilder {
+				return setTestMessages(&model_analysis_pb.FilesInPackage_ValueBuilder{}, rootDirectory, (*model_analysis_pb.FilesInPackage_ValueBuilder).SetRootDirectory)
+			}),
+		}
+
+		b.Run(fmt.Sprintf("Compute/%d", pathsCount), func(b *testing.B) {
+			for b.Loop() {
+				value := util.Must(computer.ComputeGlobValue(ctx, key, e))
+				value.Discard()
+			}
+		})
+
+		// Read the matched paths from the value, as if it were
+		// just loaded from storage.
+		value := util.Must(computer.ComputeGlobValue(ctx, key, e))
+		_, metadata := value.Patcher.SortAndSetReferences()
+		data := util.Must(protorecord.Marshal(protorecord.BuildPayload[protorecord.Message](value.Message)))
+		readMatchedPaths := func() []string {
+			view := util.Must(protorecord.Parse[model_analysis_pb.Glob_ValueView](data, len(metadata)))
+			return view.GetMatchedPaths().ToSlice()
+		}
+		require.Equal(b, paths, readMatchedPaths())
+
+		// Also report how much storage the value occupies, as
+		// the size of the value itself and the number and total
+		// size of the objects it references.
+		objectsCount, objectsSizeBytes := 0, 0
+		var addObjects func(objects []model_core.CreatedObjectTree)
+		addObjects = func(objects []model_core.CreatedObjectTree) {
+			for _, o := range objects {
+				objectsCount++
+				objectsSizeBytes += o.GetSizeBytes()
+				addObjects(o.Metadata)
+			}
+		}
+		addObjects(metadata)
+		b.Run(fmt.Sprintf("Read/%d", pathsCount), func(b *testing.B) {
+			for b.Loop() {
+				readMatchedPaths()
+			}
+			b.ReportMetric(float64(len(data)), "value-bytes")
+			b.ReportMetric(float64(objectsCount), "objects")
+			b.ReportMetric(float64(objectsSizeBytes), "object-bytes")
+		})
+	}
 }
