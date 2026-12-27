@@ -180,9 +180,17 @@ func (s *store) maybeWriteObject(reference object.FlatReference, contents *objec
 		return time.Time{}, err
 	}
 
+	// Ensure that the object doesn't get a lease that needs to be
+	// renewed right away. Obtain the minimum lease before locking,
+	// as computing it may call into this store.
+	var minimumSafeSince time.Time
+	if s.minimumSafeSince != nil {
+		minimumSafeSince = s.minimumSafeSince()
+	}
+
 	s.lock.Lock()
 	var safeSince time.Time
-	err = s.epochList.FinalizeWriteUpToLocation(location + uint64(len(data)))
+	err = s.epochList.FinalizeWriteUpToLocation(location+uint64(len(data)), minimumSafeSince)
 	if err == nil {
 		err = s.referenceLocationMap.Put(reference, location, s.epochList)
 		if err == nil {

@@ -27,7 +27,7 @@ func TestVolatileEpochListWatermarkLookahead(t *testing.T) {
 		})
 		for i := 1; i <= seconds; i++ {
 			now = t0.Add(time.Duration(i) * time.Second)
-			require.NoError(t, el.FinalizeWriteUpToLocation(uint64(10*i)))
+			require.NoError(t, el.FinalizeWriteUpToLocation(uint64(10*i), time.Time{}))
 		}
 		return el
 	}
@@ -47,14 +47,16 @@ func TestVolatileEpochListWatermarkLookahead(t *testing.T) {
 	})
 
 	t.Run("PartiallyFull", func(t *testing.T) {
-		// 6000 of 10000 bytes used. The lookahead of 1220 bytes
-		// still fits, but writing another 5000 bytes would
-		// overwrite data up to location 2220, which was written
-		// at 223s. Leases of that data need to be renewed.
+		// 6000 of 10000 bytes used. Buckets are 19 bytes, so
+		// the timeline has an entry for every 20 bytes. The
+		// lookahead of 1240 bytes still fits, but writing
+		// another 5000 bytes would overwrite data up to location
+		// 2240, which was written at 225s. Leases of that data
+		// need to be renewed.
 		ctrl := gomock.NewController(t)
 		el := newEpochList(ctrl, 10000, 600)
 		require.Equal(t, t0, el.GetWatermark())
-		require.Equal(t, t0.Add(223*time.Second), el.GetLeaseRenewalCutoff())
+		require.Equal(t, t0.Add(225*time.Second), el.GetLeaseRenewalCutoff())
 	})
 
 	t.Run("Full", func(t *testing.T) {

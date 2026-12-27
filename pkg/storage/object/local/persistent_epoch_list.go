@@ -162,7 +162,7 @@ func (el *PersistentEpochList) pruneStaleEpochs() {
 // may also cause old epochs to be discarded, if it is known that all
 // objects covered by those epochs have in the meantime been
 // overwritten.
-func (el *PersistentEpochList) FinalizeWriteUpToLocation(location uint64) error {
+func (el *PersistentEpochList) FinalizeWriteUpToLocation(location uint64, minimumSafeSince time.Time) error {
 	if el.closedForWriting {
 		return status.Error(codes.Unavailable, "Cannot write object to storage, as storage is shutting down")
 	}
@@ -184,7 +184,7 @@ func (el *PersistentEpochList) FinalizeWriteUpToLocation(location uint64) error 
 
 		// Track the point in time at which data was written,
 		// so that leases can be computed.
-		el.leaseTracker.record(maximumLocation)
+		el.leaseTracker.record(maximumLocation, minimumSafeSince)
 
 		// If this is the first write since the start of the
 		// last synchronization, we should create a new epoch.

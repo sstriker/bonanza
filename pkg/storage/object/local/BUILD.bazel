@@ -53,6 +53,7 @@ go_test(
         "configuration_test.go",
         "directory_backed_persistent_state_store_test.go",
         "in_memory_location_blob_map_test.go",
+        "lease_tracker_test.go",
         "location_timeline_test.go",
         "mocks_blockdevice_test.go",
         "mocks_clock_test.go",
