@@ -2706,26 +2706,30 @@ func (t *task) complete(bq *InMemoryBuildQueue, completed *remoteworker_pb.Curre
 	} else if expectedDuration, timeout, initialSizeClassLearner := t.initialSizeClassLearner.Failed(completed.GetResult() == remoteworker_pb.CurrentState_Completed_TIMED_OUT); initialSizeClassLearner != nil {
 		// Re-execution against the largest size class is
 		// requested, using the original timeout value.
-		// Transplant all operations to the other size class
-		// queue and reschedule.
 		t.initialSizeClassLearner = initialSizeClassLearner
 		t.expectedDuration = expectedDuration
 		t.desiredState.SetEffectiveExecutionTimeout(durationpb.New(timeout))
 		t.registerCompletedStageFinished(bq)
-		largestSCQ := pq.sizeClassQueues[len(pq.sizeClassQueues)-1]
-		operations := t.operations
-		t.operations = make(map[*invocation]*operation, len(operations))
-		for oldI, o := range operations {
-			i := largestSCQ.getOrCreateInvocation(bq, oldI.invocationKeys)
-			t.operations[i] = o
-			o.invocation = i
-		}
-		t.schedule(bq)
-		t.reportNonFinalStageChange()
+		t.reschedule(bq, pq.sizeClassQueues[len(pq.sizeClassQueues)-1])
 	} else {
 		t.lastExecutionEvent = completed.GetEvent()
 		t.markCompleted(bq)
 	}
+}
+
+// reschedule a task that left the EXECUTING stage without having a final
+// result, so that it is executed again. All operations are transplanted
+// to the provided size class queue.
+func (t *task) reschedule(bq *InMemoryBuildQueue, scq *sizeClassQueue) {
+	operations := t.operations
+	t.operations = make(map[*invocation]*operation, len(operations))
+	for oldI, o := range operations {
+		i := scq.getOrCreateInvocation(bq, oldI.invocationKeys)
+		t.operations[i] = o
+		o.invocation = i
+	}
+	t.schedule(bq)
+	t.reportNonFinalStageChange()
 }
 
 func (t *task) fail(bq *InMemoryBuildQueue, result string, failureErr error, completedByWorker bool) {
