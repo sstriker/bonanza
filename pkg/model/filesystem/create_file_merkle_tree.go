@@ -158,7 +158,11 @@ var chunkingReaderPool sync.Pool
 // that is reused across calls.
 func CreateFileMerkleTreeFromReader[T model_core.ReferenceMetadata](ctx context.Context, parameters *FileCreationParameters, f io.Reader, capturer FileMerkleTreeCapturer[T]) (model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], T], error) {
 	r, ok := chunkingReaderPool.Get().(*bufio.Reader)
-	if sizeBytes := parameters.getChunkingBufferSizeBytes(); !ok || r.Size() < sizeBytes {
+	// The buffer must be large enough to perform chunking.
+	if sizeBytes := max(
+		parameters.referenceFormat.GetMaximumObjectSizeBytes(),
+		parameters.contentDefinedChunker.GetMaximumPeekSizeBytes(),
+	); !ok || r.Size() < sizeBytes {
 		r = bufio.NewReaderSize(nil, sizeBytes)
 	}
 	r.Reset(f)

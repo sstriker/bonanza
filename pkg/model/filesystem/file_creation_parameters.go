@@ -1,9 +1,6 @@
 package filesystem
 
 import (
-	"bufio"
-	"io"
-
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
@@ -67,22 +64,4 @@ func NewFileCreationParameters(m model_filesystem_pb.FileCreationParametersView,
 		chunkCreator:               model_core.NewDeterministicMessageObjectCreator[model_core.ReferenceMetadata, wellknown.BytesValueView](referenceFormat, accessParameters.chunkEncoder),
 		fileContentsListCreator:    model_core.NewDeterministicMessageObjectCreator[model_core.ReferenceMetadata, list_pb.ListView[model_filesystem_pb.FileContentsView]](referenceFormat, accessParameters.fileContentsListEncoder),
 	}, nil
-}
-
-// getChunkingBufferSizeBytes returns the size of a buffer that is
-// large enough to perform chunking.
-func (p *FileCreationParameters) getChunkingBufferSizeBytes() int {
-	return max(
-		p.referenceFormat.GetMaximumObjectSizeBytes(),
-		p.contentDefinedChunker.GetMaximumPeekSizeBytes(),
-	)
-}
-
-// NewChunkingReader creates a buffered reader that can be provided to
-// CreateFileMerkleTree(). Its buffer is large enough to perform
-// chunking. As this buffer may be large, callers should call
-// CreateFileMerkleTreeFromReader() or CreateFileMerkleTreeFromFile()
-// instead, which reuse buffered readers across calls.
-func (p *FileCreationParameters) NewChunkingReader(r io.Reader) *bufio.Reader {
-	return bufio.NewReaderSize(r, p.getChunkingBufferSizeBytes())
 }
