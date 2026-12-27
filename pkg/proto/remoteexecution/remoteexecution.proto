@@ -3,10 +3,14 @@ edition = "2024";
 package bonanza.remoteexecution;
 
 import "bonanza.build/pkg/proto/encryptedaction/encryptedaction.proto";
+import "google/rpc/status.proto";
 
 option features.field_presence = IMPLICIT;
 option go_package = "bonanza.build/pkg/proto/remoteexecution";
 
+// Errors returned by Execute() and WaitExecution() indicate that the
+// request or the stream failed. Failures of operations are reported
+// through ExecuteResponse.
 service Execution {
   rpc Execute(ExecuteRequest) returns (stream ExecuteResponse);
   rpc WaitExecution(WaitExecutionRequest) returns (stream ExecuteResponse);
@@ -75,5 +79,14 @@ message ExecuteResponse {
     // The operation has finished executing on a worker. The scheduler
     // will terminate the stream afterwards.
     Completed completed = 4;
+
+    // The scheduler was unable to obtain a completion event from a
+    // worker, for example because the worker rejected the action, or
+    // because the operation was killed. The scheduler will terminate
+    // the stream afterwards.
+    //
+    // Unlike execution events, this status is not encrypted and
+    // authenticated by the worker.
+    google.rpc.Status failed = 5;
   }
 }

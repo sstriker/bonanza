@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 // fakeCall describes how the fake scheduler responds to a call: the
@@ -60,6 +61,13 @@ func completed(eventEncoder *encryptedaction.EventEncoder, result string) *remot
 		Completed: remoteexecution_pb.ExecuteResponse_Completed_builder{
 			CompletionEvent: util.Must(eventEncoder.EncodeEvent([]byte(result), true, rand.Reader)),
 		}.Build(),
+	}.Build()
+}
+
+func failed(s *status.Status) *remoteexecution_pb.ExecuteResponse {
+	return remoteexecution_pb.ExecuteResponse_builder{
+		Name:   "my-operation",
+		Failed: s.Proto(),
 	}.Build()
 }
 
@@ -150,5 +158,33 @@ func TestRemoteClient(t *testing.T) {
 		})
 		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Scheduler sent a response with an unknown stage"), err)
 		require.Equal(t, []string{"Event"}, events)
+	})
+
+	t.Run("Failed", func(t *testing.T) {
+		// If the scheduler reports that the action failed, the
+		// status should be returned as is, including its
+		// details.
+		failure := util.Must(status.New(codes.Unavailable, "Worker cannot reach storage").WithDetails(&emptypb.Empty{}))
+		events, _, err := runAction(t, &fakeScheduler{
+			execute: func(eventEncoder *encryptedaction.EventEncoder) ([]*remoteexecution_pb.ExecuteResponse, error) {
+				return []*remoteexecution_pb.ExecuteResponse{
+					executing(eventEncoder, "Event"),
+					failed(failure),
+				}, nil
+			},
+		})
+		testutil.RequireEqualStatus(t, failure.Err(), err)
+		require.Equal(t, []string{"Event"}, events)
+	})
+
+	t.Run("FailedWithoutError", func(t *testing.T) {
+		_, _, err := runAction(t, &fakeScheduler{
+			execute: func(eventEncoder *encryptedaction.EventEncoder) ([]*remoteexecution_pb.ExecuteResponse, error) {
+				return []*remoteexecution_pb.ExecuteResponse{
+					failed(status.New(codes.OK, "")),
+				}, nil
+			},
+		})
+		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Action failed, but no error was returned"), err)
 	})
 }

@@ -8,6 +8,7 @@ package remoteexecution
 
 import (
 	encryptedaction "bonanza.build/pkg/proto/encryptedaction"
+	status "google.golang.org/genproto/googleapis/rpc/status"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -227,6 +228,15 @@ func (x *ExecuteResponse) GetCompleted() *ExecuteResponse_Completed {
 	return nil
 }
 
+func (x *ExecuteResponse) GetFailed() *status.Status {
+	if x != nil {
+		if x, ok := x.xxx_hidden_Stage.(*executeResponse_Failed); ok {
+			return x.Failed
+		}
+	}
+	return nil
+}
+
 func (x *ExecuteResponse) SetName(v string) {
 	x.xxx_hidden_Name = v
 }
@@ -253,6 +263,14 @@ func (x *ExecuteResponse) SetCompleted(v *ExecuteResponse_Completed) {
 		return
 	}
 	x.xxx_hidden_Stage = &executeResponse_Completed_{v}
+}
+
+func (x *ExecuteResponse) SetFailed(v *status.Status) {
+	if v == nil {
+		x.xxx_hidden_Stage = nil
+		return
+	}
+	x.xxx_hidden_Stage = &executeResponse_Failed{v}
 }
 
 func (x *ExecuteResponse) HasStage() bool {
@@ -286,6 +304,14 @@ func (x *ExecuteResponse) HasCompleted() bool {
 	return ok
 }
 
+func (x *ExecuteResponse) HasFailed() bool {
+	if x == nil {
+		return false
+	}
+	_, ok := x.xxx_hidden_Stage.(*executeResponse_Failed)
+	return ok
+}
+
 func (x *ExecuteResponse) ClearStage() {
 	x.xxx_hidden_Stage = nil
 }
@@ -308,10 +334,17 @@ func (x *ExecuteResponse) ClearCompleted() {
 	}
 }
 
+func (x *ExecuteResponse) ClearFailed() {
+	if _, ok := x.xxx_hidden_Stage.(*executeResponse_Failed); ok {
+		x.xxx_hidden_Stage = nil
+	}
+}
+
 const ExecuteResponse_Stage_not_set_case case_ExecuteResponse_Stage = 0
 const ExecuteResponse_Queued_case case_ExecuteResponse_Stage = 2
 const ExecuteResponse_Executing_case case_ExecuteResponse_Stage = 3
 const ExecuteResponse_Completed_case case_ExecuteResponse_Stage = 4
+const ExecuteResponse_Failed_case case_ExecuteResponse_Stage = 5
 
 func (x *ExecuteResponse) WhichStage() case_ExecuteResponse_Stage {
 	if x == nil {
@@ -324,6 +357,8 @@ func (x *ExecuteResponse) WhichStage() case_ExecuteResponse_Stage {
 		return ExecuteResponse_Executing_case
 	case *executeResponse_Completed_:
 		return ExecuteResponse_Completed_case
+	case *executeResponse_Failed:
+		return ExecuteResponse_Failed_case
 	default:
 		return ExecuteResponse_Stage_not_set_case
 	}
@@ -337,6 +372,7 @@ type ExecuteResponse_builder struct {
 	Queued    *ExecuteResponse_Queued
 	Executing *ExecuteResponse_Executing
 	Completed *ExecuteResponse_Completed
+	Failed    *status.Status
 	// -- end of xxx_hidden_Stage
 }
 
@@ -353,6 +389,9 @@ func (b0 ExecuteResponse_builder) Build() *ExecuteResponse {
 	}
 	if b.Completed != nil {
 		x.xxx_hidden_Stage = &executeResponse_Completed_{b.Completed}
+	}
+	if b.Failed != nil {
+		x.xxx_hidden_Stage = &executeResponse_Failed{b.Failed}
 	}
 	return m0
 }
@@ -383,11 +422,17 @@ type executeResponse_Completed_ struct {
 	Completed *ExecuteResponse_Completed `protobuf:"bytes,4,opt,name=completed,oneof"`
 }
 
+type executeResponse_Failed struct {
+	Failed *status.Status `protobuf:"bytes,5,opt,name=failed,oneof"`
+}
+
 func (*executeResponse_Queued_) isExecuteResponse_Stage() {}
 
 func (*executeResponse_Executing_) isExecuteResponse_Stage() {}
 
 func (*executeResponse_Completed_) isExecuteResponse_Stage() {}
+
+func (*executeResponse_Failed) isExecuteResponse_Stage() {}
 
 type ExecuteResponse_Queued struct {
 	state         protoimpl.MessageState `protogen:"opaque.v1"`
@@ -572,17 +617,18 @@ var File_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto protorefl
 
 const file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_rawDesc = "" +
 	"\n" +
-	"=bonanza.build/pkg/proto/remoteexecution/remoteexecution.proto\x12\x17bonanza.remoteexecution\x1a=bonanza.build/pkg/proto/encryptedaction/encryptedaction.proto\"e\n" +
+	"=bonanza.build/pkg/proto/remoteexecution/remoteexecution.proto\x12\x17bonanza.remoteexecution\x1a=bonanza.build/pkg/proto/encryptedaction/encryptedaction.proto\x1a\x17google/rpc/status.proto\"e\n" +
 	"\x0eExecuteRequest\x127\n" +
 	"\x06action\x18\x01 \x01(\v2\x1f.bonanza.encryptedaction.ActionR\x06action\x12\x1a\n" +
 	"\bpriority\x18\x02 \x01(\x05R\bpriority\"*\n" +
 	"\x14WaitExecutionRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"\xcf\x03\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\"\xfd\x03\n" +
 	"\x0fExecuteResponse\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12I\n" +
 	"\x06queued\x18\x02 \x01(\v2/.bonanza.remoteexecution.ExecuteResponse.QueuedH\x00R\x06queued\x12R\n" +
 	"\texecuting\x18\x03 \x01(\v22.bonanza.remoteexecution.ExecuteResponse.ExecutingH\x00R\texecuting\x12R\n" +
-	"\tcompleted\x18\x04 \x01(\v22.bonanza.remoteexecution.ExecuteResponse.CompletedH\x00R\tcompleted\x1a\b\n" +
+	"\tcompleted\x18\x04 \x01(\v22.bonanza.remoteexecution.ExecuteResponse.CompletedH\x00R\tcompleted\x12,\n" +
+	"\x06failed\x18\x05 \x01(\v2\x12.google.rpc.StatusH\x00R\x06failed\x1a\b\n" +
 	"\x06Queued\x1aJ\n" +
 	"\tExecuting\x12=\n" +
 	"\n" +
@@ -603,24 +649,26 @@ var file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_goTypes =
 	(*ExecuteResponse_Executing)(nil), // 4: bonanza.remoteexecution.ExecuteResponse.Executing
 	(*ExecuteResponse_Completed)(nil), // 5: bonanza.remoteexecution.ExecuteResponse.Completed
 	(*encryptedaction.Action)(nil),    // 6: bonanza.encryptedaction.Action
-	(*encryptedaction.Event)(nil),     // 7: bonanza.encryptedaction.Event
+	(*status.Status)(nil),             // 7: google.rpc.Status
+	(*encryptedaction.Event)(nil),     // 8: bonanza.encryptedaction.Event
 }
 var file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_depIdxs = []int32{
 	6, // 0: bonanza.remoteexecution.ExecuteRequest.action:type_name -> bonanza.encryptedaction.Action
 	3, // 1: bonanza.remoteexecution.ExecuteResponse.queued:type_name -> bonanza.remoteexecution.ExecuteResponse.Queued
 	4, // 2: bonanza.remoteexecution.ExecuteResponse.executing:type_name -> bonanza.remoteexecution.ExecuteResponse.Executing
 	5, // 3: bonanza.remoteexecution.ExecuteResponse.completed:type_name -> bonanza.remoteexecution.ExecuteResponse.Completed
-	7, // 4: bonanza.remoteexecution.ExecuteResponse.Executing.last_event:type_name -> bonanza.encryptedaction.Event
-	7, // 5: bonanza.remoteexecution.ExecuteResponse.Completed.completion_event:type_name -> bonanza.encryptedaction.Event
-	0, // 6: bonanza.remoteexecution.Execution.Execute:input_type -> bonanza.remoteexecution.ExecuteRequest
-	1, // 7: bonanza.remoteexecution.Execution.WaitExecution:input_type -> bonanza.remoteexecution.WaitExecutionRequest
-	2, // 8: bonanza.remoteexecution.Execution.Execute:output_type -> bonanza.remoteexecution.ExecuteResponse
-	2, // 9: bonanza.remoteexecution.Execution.WaitExecution:output_type -> bonanza.remoteexecution.ExecuteResponse
-	8, // [8:10] is the sub-list for method output_type
-	6, // [6:8] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	7, // 4: bonanza.remoteexecution.ExecuteResponse.failed:type_name -> google.rpc.Status
+	8, // 5: bonanza.remoteexecution.ExecuteResponse.Executing.last_event:type_name -> bonanza.encryptedaction.Event
+	8, // 6: bonanza.remoteexecution.ExecuteResponse.Completed.completion_event:type_name -> bonanza.encryptedaction.Event
+	0, // 7: bonanza.remoteexecution.Execution.Execute:input_type -> bonanza.remoteexecution.ExecuteRequest
+	1, // 8: bonanza.remoteexecution.Execution.WaitExecution:input_type -> bonanza.remoteexecution.WaitExecutionRequest
+	2, // 9: bonanza.remoteexecution.Execution.Execute:output_type -> bonanza.remoteexecution.ExecuteResponse
+	2, // 10: bonanza.remoteexecution.Execution.WaitExecution:output_type -> bonanza.remoteexecution.ExecuteResponse
+	9, // [9:11] is the sub-list for method output_type
+	7, // [7:9] is the sub-list for method input_type
+	7, // [7:7] is the sub-list for extension type_name
+	7, // [7:7] is the sub-list for extension extendee
+	0, // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_init() }
@@ -632,6 +680,7 @@ func file_bonanza_build_pkg_proto_remoteexecution_remoteexecution_proto_init() {
 		(*executeResponse_Queued_)(nil),
 		(*executeResponse_Executing_)(nil),
 		(*executeResponse_Completed_)(nil),
+		(*executeResponse_Failed)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

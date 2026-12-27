@@ -138,6 +138,15 @@ func (c *remoteClient) RunAction(ctx context.Context, platformECDHPublicKey *ecd
 				*result = completionEvent
 				*errOut = nil
 				return
+			case remoteexecution_pb.ExecuteResponse_Failed_case:
+				// The scheduler was unable to obtain a
+				// completion event from a worker.
+				if err := status.ErrorProto(response.GetFailed()); err != nil {
+					*errOut = err
+				} else {
+					*errOut = status.Error(codes.Internal, "Action failed, but no error was returned")
+				}
+				return
 			default:
 				*errOut = status.Error(codes.Internal, "Scheduler sent a response with an unknown stage")
 				return
