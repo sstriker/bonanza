@@ -51,7 +51,7 @@ func (c *leakCheckingComputer[TReference, TMetadata]) ComputeValue(ctx context.C
 	if err != nil {
 		if leaks := objectManager.GetCurrentValidMetadataCount(); leaks != 0 {
 			c.reportLeaks(objectManager, key, leaks, err)
-			return model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata]{}, fmt.Errorf("leaked %d metadata values after failing with error: %v", leaks, err)
+			return model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata]{}, fmt.Errorf("leaked %d metadata values after failing with error: %w", leaks, err)
 		}
 		return model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata]{}, err
 	}

@@ -72,6 +72,7 @@ go_test(
         "hoisted_keys_test.go",
         "key_message_types_test.go",
         "key_pairing_test.go",
+        "leak_checking_computer_test.go",
         "message_description_test.go",
         "mocks_encoding_test.go",
         "mocks_evaluation_test.go",
