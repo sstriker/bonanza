@@ -25,6 +25,7 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/lossymap"
 	"github.com/buildbarn/bb-storage/pkg/program"
 	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"golang.org/x/sync/semaphore"
 	"google.golang.org/grpc"
@@ -199,6 +200,49 @@ func main() {
 			incarnation,
 			lastIncarnationsHash,
 			localObjectStore.InvalidateLeases,
+		)
+
+		// Expose the values from which the watermark and the
+		// lease renewal cutoff are computed, so that it can be
+		// determined why the local object store refreshes
+		// objects.
+		timestampSeconds := func(get func() time.Time) func() float64 {
+			return func() float64 {
+				t := get()
+				if t.IsZero() {
+					return 0
+				}
+				return float64(t.UnixNano()) / 1e9
+			}
+		}
+		prometheus.MustRegister(
+			prometheus.NewGaugeFunc(
+				prometheus.GaugeOpts{
+					Namespace: "bonanza",
+					Subsystem: "object",
+					Name:      "cluster_watermark_timestamp_seconds",
+					Help:      "Highest watermark of the cluster provided by storage frontends, as a Unix timestamp in seconds, or zero if none has been provided.",
+				},
+				timestampSeconds(clusterWatermark.Get),
+			),
+			prometheus.NewGaugeFunc(
+				prometheus.GaugeOpts{
+					Namespace: "bonanza",
+					Subsystem: "object",
+					Name:      "local_store_watermark_timestamp_seconds",
+					Help:      "Watermark of the local object store, as a Unix timestamp in seconds. Data written before this time may be overwritten within the watermark lookahead. It rises as data gets overwritten or discarded, and is raised to the current time when leases are invalidated.",
+				},
+				timestampSeconds(localObjectStore.GetWatermark),
+			),
+			prometheus.NewGaugeFunc(
+				prometheus.GaugeOpts{
+					Namespace: "bonanza",
+					Subsystem: "object",
+					Name:      "local_store_lease_renewal_cutoff_timestamp_seconds",
+					Help:      "Lease renewal cutoff of the local object store, as a Unix timestamp in seconds. Objects are refreshed if their lease is below the highest of this value, the cluster watermark and the watermark of the local object store.",
+				},
+				timestampSeconds(localObjectStore.GetLeaseRenewalCutoff),
+			),
 		)
 
 		flatBackedObjectStore := object_flatbacked.NewStore(
