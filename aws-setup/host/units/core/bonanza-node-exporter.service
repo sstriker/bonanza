@@ -1,0 +1,18 @@
+# Installed by host/setup-core.sh. CPU, memory, disk and network use of
+# the core host, and how full the data volume is. Loopback only.
+[Unit]
+Description=node_exporter for the Bonanza core host
+PartOf=bonanza.target
+RequiresMountsFor=/srv/bonanza
+
+[Service]
+DynamicUser=yes
+ExecStart=/opt/bonanza/current/bin/node_exporter \
+  --web.listen-address=127.0.0.1:9987 \
+  --collector.disable-defaults \
+  --collector.cpu --collector.diskstats --collector.filesystem \
+  --collector.loadavg --collector.meminfo --collector.netdev \
+  --collector.pressure --collector.stat --collector.uname \
+  --collector.filesystem.mount-points-exclude='^/(dev|proc|run|sys|snap)($|/)'
+Restart=on-failure
+RestartSec=5

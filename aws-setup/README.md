@@ -994,6 +994,10 @@ Checked against upstream `main` at 084094e3 (2026-12-17):
   scrapes `bonanza_worker` (job `worker`, port 9983) and `node_exporter`
   (job `worker-node`, port 9984: CPU, memory, disk and pressure of the
   machine, build actions included). Only the core host can reach them.
+- **Core host metrics and recorded key figures**: job `core-node` covers
+  the core host and the fill level of the data volume.
+  `config/prometheus-rules.yml` records storage, queue, worker and core
+  host figures as `bonanza:*`, once per minute.
 - **Busy workers are protected from scale-in** (`host/protect-busy.sh`):
   every worker turns on its own scale-in protection while it runs tasks.
   A worker that hasn't reached the core host for 5 minutes drops it, so
@@ -1040,4 +1044,3 @@ The hooks are in place; nothing else is needed now.
   the core host per run (possibly Spot) instead of stopping it.
 - **Graceful worker scale-in**, if retries prove a problem: bb-autoscaler's
   `bb_asg_lifecycle_hook`, and reacting to Spot interruption notices.
-- **Worker metrics**: Prometheus only scrapes the core host today.

@@ -7,4 +7,5 @@
 Description=Bonanza core services
 Wants=bonanza-frontend.service bonanza-scheduler.service
 Wants=bonanza-fetcher.service bonanza-browser.service
-Wants=bonanza-prometheus.service bonanza-autoscaler.timer
+Wants=bonanza-prometheus.service bonanza-node-exporter.service
+Wants=bonanza-autoscaler.timer

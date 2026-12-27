@@ -1,0 +1,62 @@
+# Key figures, recorded once per minute. Installed by host/setup-core.sh.
+# The raw metrics are kept as well (30 days or 4 GB), so anything else can
+# still be computed later. pkix_public_key tells the queues of workers,
+# builders and the fetcher apart.
+groups:
+  - name: storage
+    interval: 1m
+    rules:
+      # Space in use on the data volume. The shard's file is sparse, so
+      # this grows with what is written, until the cache wraps around.
+      - record: bonanza:storage_used:bytes
+        expr: node_filesystem_size_bytes{job="core-node",mountpoint="/srv/bonanza"} - node_filesystem_free_bytes{job="core-node",mountpoint="/srv/bonanza"}
+      # Index entries discarded for lack of a free slot. Should be 0.
+      - record: bonanza:map_entries_lost:increase5m
+        expr: sum by (name) (increase(buildbarn_lossymap_hash_map_put_iterations_count{service="shard",outcome="TooManyAttempts"}[5m]))
+      - record: bonanza:map_puts:rate5m
+        expr: sum by (name, outcome) (rate(buildbarn_lossymap_hash_map_put_iterations_count{service="shard"}[5m]))
+  - name: tasks
+    interval: 1m
+    rules:
+      # Queued plus executing.
+      - record: bonanza:tasks_outstanding:count
+        expr: sum by (pkix_public_key) (bonanza_scheduler_in_memory_build_queue_tasks_scheduled_total) - sum by (pkix_public_key) (bonanza_scheduler_in_memory_build_queue_tasks_executing_duration_seconds_count)
+      - record: bonanza:tasks_finished:rate5m
+        expr: sum by (pkix_public_key, result, grpc_code) (rate(bonanza_scheduler_in_memory_build_queue_tasks_executing_duration_seconds_count[5m]))
+      - record: bonanza:task_executing_seconds:p50_15m
+        expr: histogram_quantile(0.5, sum by (pkix_public_key, le) (rate(bonanza_scheduler_in_memory_build_queue_tasks_executing_duration_seconds_bucket[15m])))
+      - record: bonanza:task_executing_seconds:p95_15m
+        expr: histogram_quantile(0.95, sum by (pkix_public_key, le) (rate(bonanza_scheduler_in_memory_build_queue_tasks_executing_duration_seconds_bucket[15m])))
+      - record: bonanza:task_queued_seconds:p95_15m
+        expr: histogram_quantile(0.95, sum by (pkix_public_key, le) (rate(bonanza_scheduler_in_memory_build_queue_tasks_queued_duration_seconds_bucket[15m])))
+  - name: workers
+    interval: 1m
+    rules:
+      - record: bonanza:workers_up:count
+        expr: count(up{job="worker"} == 1) or vector(0)
+      # Fraction of CPU time in use, build actions included.
+      - record: bonanza:worker_cpu:ratio5m
+        expr: 1 - avg by (instance) (rate(node_cpu_seconds_total{job="worker-node",mode="idle"}[5m]))
+      # Cores that bonanza_worker itself uses: overhead, not build actions.
+      - record: bonanza:worker_process_cpu:cores5m
+        expr: sum by (instance) (rate(process_cpu_seconds_total{job="worker"}[5m]))
+      - record: bonanza:worker_memory_available:ratio
+        expr: node_memory_MemAvailable_bytes{job="worker-node"} / node_memory_MemTotal_bytes{job="worker-node"}
+      - record: bonanza:worker_io_waiting:ratio5m
+        expr: rate(node_pressure_io_waiting_seconds_total{job="worker-node"}[5m])
+  - name: core
+    interval: 1m
+    rules:
+      # Whether the core host is large enough.
+      - record: bonanza:core_cpu:ratio5m
+        expr: 1 - avg(rate(node_cpu_seconds_total{job="core-node",mode="idle"}[5m]))
+      - record: bonanza:core_cpu_waiting:ratio5m
+        expr: rate(node_pressure_cpu_waiting_seconds_total{job="core-node"}[5m])
+      - record: bonanza:core_memory_available:bytes
+        expr: node_memory_MemAvailable_bytes{job="core-node"}
+      - record: bonanza:core_disk_busy:ratio5m
+        expr: rate(node_disk_io_time_seconds_total{job="core-node"}[5m])
+      - record: bonanza:service_cpu:cores5m
+        expr: sum by (service, builder) (rate(process_cpu_seconds_total{job="bonanza"}[5m]))
+      - record: bonanza:service_memory:bytes
+        expr: sum by (service, builder) (process_resident_memory_bytes{job="bonanza"})

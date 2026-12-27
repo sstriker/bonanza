@@ -119,6 +119,7 @@ EOF
 
 {
   echo "global: { scrape_interval: 15s, evaluation_interval: 15s }"
+  echo "rule_files: [prometheus-rules.yml]"
   echo "scrape_configs:"
   echo "  - job_name: bonanza"
   echo "    static_configs:"
@@ -154,10 +155,15 @@ EOF
     echo "      - { source_labels: [__meta_ec2_instance_id], target_label: instance }"
     echo "      - { target_label: service, replacement: ${job%:*} }"
   done
+  echo "  - job_name: core-node"
+  echo "    static_configs:"
+  echo "      - targets: ['127.0.0.1:9987']"
+  echo "        labels: { service: core-node }"
   echo "  - job_name: prometheus"
   echo "    static_configs:"
   echo "      - targets: ['127.0.0.1:9090']"
 } >/etc/bonanza/prometheus.yml
+install -m 0644 "$release/config/prometheus-rules.yml" /etc/bonanza/prometheus-rules.yml
 
 # 5. systemd units.
 printf 'd /run/bonanza 0750 bonanza bonanza -\n' >/etc/tmpfiles.d/bonanza.conf
