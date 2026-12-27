@@ -461,6 +461,8 @@ check "kill-leftovers: leaves processes of others alone" alive "$other"
 check "kill-leftovers: refuses to run outside of a runner" eval '! "$here/../host/kill-leftovers.sh" 2>/dev/null'
 kill "$lister" "$other"; rm -rf "$left"
 
+check "runners stop after the worker" grep -qx "Before=bonanza-worker.service" "$here/../host/units/worker/bonanza-runner@.service"
+
 echo
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

@@ -1003,6 +1003,10 @@ Checked against upstream `main` at 084094e3 (2026-12-17):
   A worker that hasn't reached the core host for 5 minutes drops it, so
   after the kill switch or an idle stop, busy workers can stay up to 5
   minutes longer. Spot interruptions still happen.
+- **Workers stop before their runners** (`Before=` in
+  `bonanza-runner@.service`), so that a worker that is scaled in can
+  finish tasks of up to 60 seconds. Until 2026-12-27 the runners stopped
+  first, and such tasks failed.
 - **Processes left behind are killed** (`host/kill-leftovers.sh`), such as
   those of a command that exceeded its timeout. Don't set bb_runner's
   `cleanProcessTable`: the runners of a worker share a user, so they

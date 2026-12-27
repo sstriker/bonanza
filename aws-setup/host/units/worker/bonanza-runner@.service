@@ -11,6 +11,10 @@
 [Unit]
 Description=bb_runner %i for Bonanza build actions
 PartOf=bonanza-worker.target
+# Start before the worker, and thus stop after it. When this host shuts
+# down, bonanza_worker first finishes its tasks. If its runner were gone
+# by then, it would reject them and fail the build.
+Before=bonanza-worker.service
 
 [Service]
 User=build

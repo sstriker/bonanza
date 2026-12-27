@@ -3,6 +3,9 @@
 [Unit]
 Description=Bonanza worker
 PartOf=bonanza-worker.target
+# Also keeps the network up until the worker has stopped.
+Wants=network-online.target
+After=network-online.target
 
 [Service]
 EnvironmentFile=/etc/bonanza/bonanza.env
@@ -13,5 +16,6 @@ ExecStopPost=-/bin/sh -c 'umount -l /var/lib/bonanza-runners/*/build'
 Restart=on-failure
 RestartSec=5
 KillSignal=SIGTERM
+# Longer tasks are lost with the worker; the scheduler runs them again.
 TimeoutStopSec=60
 LimitNOFILE=1048576
