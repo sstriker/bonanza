@@ -3306,6 +3306,9 @@ func (a *args[TReference, TMetadata]) doUseParamFile(thread *eval.Thread, b *eva
 	); err != nil {
 		return nil, err
 	}
+	if _, _, err := splitArgsTemplate(paramFileArg); err != nil {
+		return nil, fmt.Errorf("%s: invalid param_file_arg %#v: %w", b.Name(), paramFileArg, err)
+	}
 	a.useParamFile = &argsUseParamFile{
 		paramFileArg: paramFileArg,
 		useAlways:    useAlways,
