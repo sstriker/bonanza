@@ -398,7 +398,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 
 // ProcessNextUploadableKey processes one of the recently evaluated keys
 // and uploads its results into storage, so that subsequent builds can
-// reuse cached results.
+// reuse cached results. Failures to upload are wrapped in NestedError,
+// so that the key is included in stack traces.
 func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextUploadableKey(ctx context.Context) (bool, error) {
 	rc.lock.Lock()
 	for {
@@ -424,7 +425,10 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextUploadableKey(ctx
 
 	newValueState, err := valueState.upload(ctx, rc, ks, mustUploadGraphlet)
 	if err != nil {
-		return false, err
+		return false, NestedError[TReference, TMetadata]{
+			KeyState: ks,
+			Err:      util.StatusWrap(err, "Failed to upload evaluation results"),
+		}
 	}
 
 	rc.lock.Lock()

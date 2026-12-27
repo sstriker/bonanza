@@ -850,6 +850,60 @@ func TestRecursiveComputer(t *testing.T) {
 		)
 	})
 
+	t.Run("UploadFailure", func(t *testing.T) {
+		// If uploading the results of a key fails, the key
+		// should be part of the error, so that it ends up in
+		// the stack trace.
+		computer := NewMockComputerForTesting(ctrl)
+		computer.EXPECT().IsLookup(gomock.Any()).Return(false).AnyTimes()
+		computer.EXPECT().ComputeValue(gomock.Any(), gomock.Any(), gomock.Any()).
+			Return(protoValue(&wrapperspb.UInt64Value{Value: 42}), nil)
+		objectManager := NewMockObjectManagerForTesting(ctrl)
+		objectManager.EXPECT().CaptureCreatedObject(gomock.Any(), gomock.Any()).
+			Return(nil, status.Error(codes.Unavailable, "Storage offline"))
+		tagStore := NewMockBoundStoreForTesting(ctrl)
+		tagStore.EXPECT().ResolveTag(gomock.Any(), gomock.Any()).Return(object.LocalReference{}, status.Error(codes.NotFound, "Tag does not exist")).AnyTimes()
+		lookupResultReader := NewMockLookupResultReaderForTesting(ctrl)
+		lookupResultReader.EXPECT().GetDecodingParametersSizeBytes().Return(16).AnyTimes()
+
+		queuesFactory := model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](1)
+		queues := queuesFactory.NewQueues()
+		recursiveComputer := model_evaluation.NewRecursiveComputer(
+			computer,
+			queues,
+			object.SHA256V1ReferenceFormat,
+			testChunkingParameters,
+			objectManager,
+			tagStore,
+			/* valueGranularityTagKeyReference = */ object.MustNewSHA256V1LocalReference("f07997aa26d63ad33c8b2e6f920ae9b42c93bacb67c84ae529d065c6d572d342", 2323, 0, 0, 0),
+			/* graphletGranularityTagKeyReference = */ object.LocalReference{},
+			NewMockGraphletReaderForTesting(ctrl),
+			lookupResultReader,
+			NewMockLookupResultInitialReaderForTesting(ctrl),
+			NewMockKeysReaderForTesting(ctrl),
+			model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+			model_encoding.NewChainedKeyedBinaryEncoder(nil),
+			clock.SystemClock,
+			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+			/* minimumCachedGraphletHeight = */ 6,
+			/* hoistedKeys = */ nil,
+		)
+
+		keyState, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(1))
+		require.NoError(t, err)
+		require.NoError(t, program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
+			return recursiveComputer.WaitForEvaluation(ctx, keyState)
+		}))
+
+		recursiveComputer.GracefullyStopUploading([]*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{keyState})
+		_, err = recursiveComputer.ProcessNextUploadableKey(ctx)
+		var nestedErr model_evaluation.NestedError[object.LocalReference, model_core.ReferenceMetadata]
+		require.ErrorAs(t, err, &nestedErr)
+		require.Equal(t, keyState, nestedErr.KeyState)
+		testutil.RequireEqualStatus(t, status.Error(codes.Unavailable, "Failed to upload evaluation results: Storage offline"), nestedErr.Err)
+	})
+
 	t.Run("CacheLookupFailure", func(t *testing.T) {
 		// If reading from the cache fails, the key should fail
 		// without being evaluated. Its graphlet should still
