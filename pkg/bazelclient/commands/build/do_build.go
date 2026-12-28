@@ -1061,7 +1061,7 @@ func formatKey(namespace object.Namespace, keyAny model_core.Message[model_core_
 			}
 		}
 		if description, ok, err := model_evaluation.DescribeKey(key.Message); messageFormatter.renderer.Pretty && err == nil && ok {
-			body = formatMessageDescription(description)
+			body = messageFormatter.formatKeyDescription(description, key.Decay())
 		} else {
 			body = messageFormatter.formatSingleLine(
 				messageFormatter.message(key.Decay()),
