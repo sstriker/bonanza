@@ -84,6 +84,17 @@ local statePath = std.extVar('STATE_PATH');
   // Public key of bonanza_credential_service, whose statements of
   // which hosts a build may obtain credentials for are trusted.
   credentialAuthorizationPkixPublicKeys: ['MCowBQYDK2VwAyEAsxT1tU8LeU6wnvDG4mdh34MCBYJNM12XgYyw3VXk+mY='],
+  // Credential service with which statements are renewed while builds
+  // use credentials. The builder identifies itself with a demo token
+  // that has the role "builder", which no host policy permits to
+  // receive credentials.
+  credentialServiceGrpcClient: {
+    address: 'unix://%s/bonanza_credential_service.sock' % statePath,
+    addMetadata: [{
+      header: 'authorization',
+      values: ['Bearer eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImJvbmFuemEtZGVtbyJ9.eyJpc3MiOiJib25hbnphLWRlbW8iLCJzdWIiOiJib25hbnphX2J1aWxkZXIiLCJyb2xlIjoiYnVpbGRlciIsImV4cCI6NDEwMjQ0NDgwMH0.ej5UyBUF8DtOXBqIPMrZ3l7OU_i1x8PgT2k5QTwQ3fgBzt1swrUtbL2W1HYI_CuaEuOGzakG5YZGd0s6tytOCQ'],
+    }],
+  },
 
   cacheTagSignaturePrivateKey: |||
     -----BEGIN PRIVATE KEY-----

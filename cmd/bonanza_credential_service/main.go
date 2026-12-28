@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"time"
 
 	"bonanza.build/pkg/credentials"
 	"bonanza.build/pkg/crypto"
@@ -42,6 +43,22 @@ func main() {
 		}
 		if maximumGrantLifetime.AsDuration() <= 0 {
 			return status.Error(codes.InvalidArgument, "Maximum grant lifetime must be positive")
+		}
+
+		authorizationLifetime := 5 * time.Minute
+		if d := configuration.GetAuthorizationLifetime(); d != nil {
+			if err := d.CheckValid(); err != nil {
+				return util.StatusWrap(err, "Invalid authorization lifetime")
+			}
+			authorizationLifetime = d.AsDuration()
+			if authorizationLifetime <= 0 {
+				return status.Error(codes.InvalidArgument, "Authorization lifetime must be positive")
+			}
+		}
+
+		builderAuthorizer, err := auth_configuration.DefaultAuthorizerFactory.NewAuthorizerFromConfiguration(configuration.GetBuilderAuthorizer(), dependenciesGroup, grpcClientFactory)
+		if err != nil {
+			return util.StatusWrap(err, "Failed to create builder authorizer")
 		}
 
 		hostPolicies := make([]credentials.HostPolicy, 0, len(configuration.GetHostPolicies()))
@@ -88,9 +105,11 @@ func main() {
 		credentialsServer := credentials.NewServer(
 			clock.SystemClock,
 			maximumGrantLifetime.AsDuration(),
+			authorizationLifetime,
 			hostPolicies,
 			serverCredentials,
 			signingKey,
+			builderAuthorizer,
 		)
 		for i, grpcServerConfiguration := range configuration.GetGrpcServers() {
 			if err := credentials.CheckServerTransportSecurity(grpcServerConfiguration); err != nil {
