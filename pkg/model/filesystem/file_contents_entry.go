@@ -2,6 +2,7 @@ package filesystem
 
 import (
 	"io"
+	"sort"
 
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
@@ -14,6 +15,8 @@ import (
 	object_pb "bonanza.build/pkg/proto/storage/object"
 	"bonanza.build/pkg/storage/dag"
 	"bonanza.build/pkg/storage/object"
+
+	"github.com/buildbarn/bb-storage/pkg/util"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -48,6 +51,102 @@ type FileContentsEntry[TReference object.BasicReference] struct {
 	// Summary of whether the data of the current entry is valid
 	// UTF-8 and how many line breaks it contains.
 	utf8Stat utf8stat.Stat
+
+	// If set, the current entry is a slice of another file,
+	// optionally followed by literal data. Such entries may only be
+	// stored in file contents lists. contiguousCount is greater
+	// than zero, as these entries consist of data, but no reference
+	// is set.
+	slice *slicePart[TReference]
+}
+
+// slicePart contains the properties of an entry in a file contents
+// list whose data consists of ranges of bytes of another file, each
+// optionally followed by literal data.
+type slicePart[TReference object.BasicReference] struct {
+	source FileContentsEntry[TReference]
+	ranges []sliceRange
+}
+
+// sliceRange is a single range of bytes of the source file of a slice,
+// followed by literal data.
+type sliceRange struct {
+	sourceOffsetBytes uint64
+	sourceSizeBytes   uint64
+	suffix            []byte
+
+	// The offset within the part at which the suffix ends.
+	endBytes uint64
+}
+
+// findRange returns the index of the range containing the provided
+// offset within the part, and the offset within the part at which the
+// range starts.
+func (sp *slicePart[TReference]) findRange(offsetBytes uint64) (int, uint64) {
+	index := sort.Search(len(sp.ranges), func(i int) bool {
+		return sp.ranges[i].endBytes > offsetBytes
+	})
+	if index == 0 {
+		return 0, 0
+	}
+	return index, sp.ranges[index-1].endBytes
+}
+
+// newFileContentsListEntry constructs a FileContentsEntry based on a
+// FileContents message that is stored in a file contents list. Unlike
+// NewFileContentsEntry(), it permits the use of slices.
+func newFileContentsListEntry[TReference object.BasicReference](fileContents model_core.Message[model_filesystem_pb.FileContentsView, TReference]) (FileContentsEntry[TReference], error) {
+	if fileContents.Message.WhichLevel() != model_core_btree_pb.Node_Leaf_case || fileContents.Message.GetLeaf().WhichKind() != model_filesystem_pb.FilePart_Slice_case {
+		return NewFileContentsEntry(fileContents)
+	}
+	part := fileContents.Message.GetLeaf()
+	sizeBytes := part.GetStats().GetTotalSizeBytes()
+	slice := part.GetSlice()
+	source, err := NewFileContentsEntry(model_core.Nested(fileContents, slice.GetSource()))
+	if err != nil {
+		return FileContentsEntry[TReference]{}, util.StatusWrap(err, "Invalid slice source")
+	}
+	if source.GetReference() == nil {
+		return FileContentsEntry[TReference]{}, status.Error(codes.InvalidArgument, "Slice source must be a chunk or a parent node")
+	}
+
+	rangesList := slice.GetRanges()
+	if rangesList.Len() == 0 {
+		return FileContentsEntry[TReference]{}, status.Error(codes.InvalidArgument, "Slice does not contain any ranges")
+	}
+	ranges := make([]sliceRange, 0, rangesList.Len())
+	endBytes := uint64(0)
+	for i, r := range rangesList.All() {
+		offsetBytes, sourceSizeBytes, suffix := r.GetOffsetBytes(), r.GetSizeBytes(), r.GetSuffix()
+		if sourceSizeBytes == 0 {
+			return FileContentsEntry[TReference]{}, status.Errorf(codes.InvalidArgument, "Range at index %d of slice does not contain any data of the source file", i)
+		}
+		if offsetBytes > source.endBytes || sourceSizeBytes > source.endBytes-offsetBytes {
+			return FileContentsEntry[TReference]{}, status.Errorf(codes.InvalidArgument, "Range at index %d of slice at offset %d with size %d exceeds the size of the source file, which is %d bytes", i, offsetBytes, sourceSizeBytes, source.endBytes)
+		}
+		rangeSizeBytes := sourceSizeBytes + uint64(len(suffix))
+		if rangeSizeBytes > sizeBytes-endBytes {
+			return FileContentsEntry[TReference]{}, status.Errorf(codes.InvalidArgument, "Ranges of slice exceed its total size of %d bytes", sizeBytes)
+		}
+		endBytes += rangeSizeBytes
+		ranges = append(ranges, sliceRange{
+			sourceOffsetBytes: offsetBytes,
+			sourceSizeBytes:   sourceSizeBytes,
+			suffix:            suffix,
+			endBytes:          endBytes,
+		})
+	}
+	if endBytes != sizeBytes {
+		return FileContentsEntry[TReference]{}, status.Errorf(codes.InvalidArgument, "Slice has a total size of %d bytes, while its ranges have a total size of %d bytes", sizeBytes, endBytes)
+	}
+	return FileContentsEntry[TReference]{
+		endBytes:        sizeBytes,
+		contiguousCount: 1,
+		slice: &slicePart[TReference]{
+			source: source,
+			ranges: ranges,
+		},
+	}, nil
 }
 
 // NewFileContentsEntry constructs a FileContentsEntry based on
@@ -100,6 +199,8 @@ func NewFileContentsEntry[TReference object.BasicReference](fileContents model_c
 			contiguousCount = 1
 		case model_filesystem_pb.FilePart_Hole_case:
 			contiguousCount = -1
+		case model_filesystem_pb.FilePart_Slice_case:
+			return FileContentsEntry[TReference]{}, status.Error(codes.InvalidArgument, "Slices may only be stored in file contents lists")
 		default:
 			return FileContentsEntry[TReference]{}, status.Error(codes.InvalidArgument, "Unknown file contents part kind")
 		}
@@ -206,13 +307,19 @@ func (fce *FileContentsEntry[TReference]) GetUTF8Stat() utf8stat.Stat {
 }
 
 // GetReference returns the reference of the chunk or file contents list
-// stored in this entry. If the current entry is a hole, this function
-// returns nil.
+// stored in this entry. If the current entry is a hole or a slice, this
+// function returns nil.
 func (fce *FileContentsEntry[TReference]) GetReference() *model_core.Decodable[TReference] {
-	if fce.contiguousCount < 0 {
+	if fce.contiguousCount < 0 || fce.slice != nil {
 		return nil
 	}
 	return &fce.reference
+}
+
+// IsHole returns true if the current entry corresponds to a hole in the
+// file.
+func (fce *FileContentsEntry[TReference]) IsHole() bool {
+	return fce.contiguousCount < 0
 }
 
 // AppendBinary converts a FileContentsEntry to a compact binary
@@ -267,30 +374,41 @@ func FileContentsEntryToBuilder[TReference object.BasicReference](
 	}
 
 	return model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) protorecord.Built[model_filesystem_pb.FileContentsView] {
-		reference := (&model_core_pb.DecodableReferenceBuilder{}).
-			SetReference(patcher.AddReference(model_core.MetadataEntry[dag.ObjectContentsWalker]{
-				LocalReference: entry.reference.Value.GetLocalReference(),
-				Metadata:       dag.ExistingObjectContentsWalker,
-			})).
-			SetDecodingParameters(entry.reference.GetDecodingParameters()).
-			Build()
-		stats := newFileContentsStats(entry.endBytes, entry.utf8Stat)
-		if entry.reference.Value.GetHeight() > 0 {
-			return (&model_filesystem_pb.FileContentsBuilder{}).
-				SetParent((&model_filesystem_pb.FileContents_ParentBuilder{}).
-					SetReference(reference).
-					SetSummary((&model_filesystem_pb.FileSummaryBuilder{}).
-						SetStats(stats).
-						SetSparse(entry.contiguousCount == 0).
-						Build()).
-					Build()).
-				Build()
-		}
+		return newFileContentsFromEntry(entry, patcher, dag.ExistingObjectContentsWalker)
+	})
+}
+
+// newFileContentsFromEntry reconstructs the file contents of an entry
+// that refers to a chunk or a file contents list. The reference is
+// added to the provided patcher, using the provided metadata.
+func newFileContentsFromEntry[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	entry *FileContentsEntry[TReference],
+	patcher *model_core.ReferencePatcher[TMetadata],
+	metadata TMetadata,
+) protorecord.Built[model_filesystem_pb.FileContentsView] {
+	reference := (&model_core_pb.DecodableReferenceBuilder{}).
+		SetReference(patcher.AddReference(model_core.MetadataEntry[TMetadata]{
+			LocalReference: entry.reference.Value.GetLocalReference(),
+			Metadata:       metadata,
+		})).
+		SetDecodingParameters(entry.reference.GetDecodingParameters()).
+		Build()
+	stats := newFileContentsStats(entry.endBytes, entry.utf8Stat)
+	if entry.reference.Value.GetHeight() > 0 {
 		return (&model_filesystem_pb.FileContentsBuilder{}).
-			SetLeaf((&model_filesystem_pb.FilePartBuilder{}).
-				SetChunkReference(reference).
-				SetStats(stats).
+			SetParent((&model_filesystem_pb.FileContents_ParentBuilder{}).
+				SetReference(reference).
+				SetSummary((&model_filesystem_pb.FileSummaryBuilder{}).
+					SetStats(stats).
+					SetSparse(entry.contiguousCount == 0).
+					Build()).
 				Build()).
 			Build()
-	})
+	}
+	return (&model_filesystem_pb.FileContentsBuilder{}).
+		SetLeaf((&model_filesystem_pb.FilePartBuilder{}).
+			SetChunkReference(reference).
+			SetStats(stats).
+			Build()).
+		Build()
 }

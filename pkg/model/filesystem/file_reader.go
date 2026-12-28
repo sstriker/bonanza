@@ -87,25 +87,168 @@ func (fr *FileReader[TReference]) GetDecodingParametersSizeBytes(isFileContentsL
 	return fr.fileChunkReader.GetDecodingParametersSizeBytes()
 }
 
-func (fr *FileReader[TReference]) getNextChunkOrHole(ctx context.Context, fileContentsIterator *FileContentsIterator[TReference]) (*model_core.Decodable[TReference], uint64, uint64, error) {
+// fileReaderPart is a part of a file that is returned by
+// getNextPart(). It either corresponds to a hole, a chunk, or a slice
+// of another file.
+type fileReaderPart[TReference object.BasicReference] struct {
+	entry       *FileContentsEntry[TReference]
+	offsetBytes uint64
+	sizeBytes   uint64
+}
+
+func (fr *FileReader[TReference]) getNextPart(ctx context.Context, fileContentsIterator *FileContentsIterator[TReference]) (fileReaderPart[TReference], error) {
 	for {
-		partReference, partOffsetBytes, partSizeBytes := fileContentsIterator.GetCurrentPart()
+		entry, partOffsetBytes, partSizeBytes := fileContentsIterator.GetCurrentPart()
+		partReference := entry.GetReference()
 		if partReference == nil || partReference.Value.GetDegree() == 0 {
-			// Reached a hole or chunk.
+			// Reached a hole, chunk or slice.
 			fileContentsIterator.ToNextPart()
-			return partReference, partOffsetBytes, partSizeBytes, nil
+			return fileReaderPart[TReference]{
+				entry:       entry,
+				offsetBytes: partOffsetBytes,
+				sizeBytes:   partSizeBytes,
+			}, nil
 		}
 
 		// We need to push one or more file contents lists onto
 		// the stack to reach a chunk.
 		fileContentsList, err := fr.fileContentsListReader.ReadObject(ctx, *partReference)
 		if err != nil {
-			return nil, 0, 0, util.StatusWrapf(err, "Failed to read file contents list with reference %s", model_core.DecodableLocalReferenceToString(*partReference))
+			return fileReaderPart[TReference]{}, util.StatusWrapf(err, "Failed to read file contents list with reference %s", model_core.DecodableLocalReferenceToString(*partReference))
 		}
 		if err := fileContentsIterator.PushFileContentsList(fileContentsList); err != nil {
-			return nil, 0, 0, util.StatusWrapf(err, "Invalid file contents list with reference %s", model_core.DecodableLocalReferenceToString(*partReference))
+			return fileReaderPart[TReference]{}, util.StatusWrapf(err, "Invalid file contents list with reference %s", model_core.DecodableLocalReferenceToString(*partReference))
 		}
 	}
+}
+
+// readPart reads the data of a part that is not a hole, starting at the
+// offset within the part. At most maximumSizeBytes bytes are returned.
+func (fr *FileReader[TReference]) readPart(ctx context.Context, part fileReaderPart[TReference], maximumSizeBytes uint64) ([]byte, error) {
+	if slice := part.entry.slice; slice != nil {
+		data := make([]byte, min(maximumSizeBytes, part.sizeBytes-part.offsetBytes))
+		if err := fr.readSlice(ctx, slice, part.offsetBytes, data); err != nil {
+			return nil, util.StatusWrap(err, "Failed to read slice")
+		}
+		return data, nil
+	}
+
+	chunk, err := fr.readChunk(ctx, *part.entry.GetReference(), part.offsetBytes, part.sizeBytes)
+	if err != nil {
+		return nil, err
+	}
+	return chunk[:min(maximumSizeBytes, uint64(len(chunk)))], nil
+}
+
+// maximumSliceSourceGapSizeBytes is the maximum amount of data of the
+// source file of a slice that readSlice() is willing to read without
+// it being part of the output, so that adjacent ranges can be obtained
+// using a single read of the source file.
+const maximumSliceSourceGapSizeBytes = 1 << 12
+
+// readSlice reads data from a slice of another file, starting at the
+// offset within the slice.
+//
+// Slices tend to consist of many small ranges of the source file that
+// are stored close to each other (e.g., code between relocations).
+// Ranges that are in ascending order and close together are therefore
+// obtained using a single read of the source file.
+func (fr *FileReader[TReference]) readSlice(ctx context.Context, slice *slicePart[TReference], offsetBytes uint64, output []byte) error {
+	index, rangeStartBytes := slice.findRange(offsetBytes)
+	skipBytes := offsetBytes - rangeStartBytes
+
+	// Determine which parts of the output need to be filled with
+	// data of the source file, and fill in the suffixes.
+	type sourceRead struct {
+		sourceOffsetBytes uint64
+		output            []byte
+	}
+	var sourceReads []sourceRead
+	for ; len(output) > 0; index++ {
+		r := &slice.ranges[index]
+		if skipBytes < r.sourceSizeBytes {
+			n := min(uint64(len(output)), r.sourceSizeBytes-skipBytes)
+			sourceReads = append(sourceReads, sourceRead{
+				sourceOffsetBytes: r.sourceOffsetBytes + skipBytes,
+				output:            output[:n],
+			})
+			output = output[n:]
+			skipBytes = 0
+		} else {
+			skipBytes -= r.sourceSizeBytes
+		}
+		output = output[copy(output, r.suffix[skipBytes:]):]
+		skipBytes = 0
+	}
+
+	var buffer []byte
+	for len(sourceReads) > 0 {
+		// Group reads that are in ascending order and close
+		// together.
+		first := &sourceReads[0]
+		count := 1
+		endBytes := first.sourceOffsetBytes + uint64(len(first.output))
+		for count < len(sourceReads) {
+			next := &sourceReads[count]
+			if next.sourceOffsetBytes < endBytes || next.sourceOffsetBytes-endBytes > maximumSliceSourceGapSizeBytes {
+				break
+			}
+			endBytes = next.sourceOffsetBytes + uint64(len(next.output))
+			count++
+		}
+
+		if count == 1 {
+			if err := fr.readSliceSource(ctx, slice, first.sourceOffsetBytes, first.output); err != nil {
+				return err
+			}
+		} else {
+			startBytes := first.sourceOffsetBytes
+			if sizeBytes := endBytes - startBytes; uint64(cap(buffer)) < sizeBytes {
+				buffer = make([]byte, sizeBytes)
+			} else {
+				buffer = buffer[:sizeBytes]
+			}
+			if err := fr.readSliceSource(ctx, slice, startBytes, buffer); err != nil {
+				return err
+			}
+			for _, sourceRead := range sourceReads[:count] {
+				copy(sourceRead.output, buffer[sourceRead.sourceOffsetBytes-startBytes:])
+			}
+		}
+		sourceReads = sourceReads[count:]
+	}
+	return nil
+}
+
+// readSliceSource reads data from the source file of a slice, starting
+// at the offset within the source file. Chunks are read sequentially.
+// Parallelism is achieved by reading multiple slices concurrently.
+func (fr *FileReader[TReference]) readSliceSource(ctx context.Context, slice *slicePart[TReference], offsetBytes uint64, output []byte) error {
+	fileContentsIterator := NewFileContentsIterator(slice.source, offsetBytes)
+	for len(output) > 0 {
+		part, err := fr.getNextPart(ctx, &fileContentsIterator)
+		if err != nil {
+			return err
+		}
+		readSizeBytes := min(uint64(len(output)), part.sizeBytes-part.offsetBytes)
+		if part.entry.IsHole() {
+			clear(output[:readSizeBytes])
+		} else if part.entry.slice != nil {
+			// Slices may not refer to files that contain
+			// slices themselves, as that would permit
+			// constructing chains of slices of arbitrary
+			// length.
+			return status.Error(codes.InvalidArgument, "Slice source contains slices")
+		} else {
+			chunk, err := fr.readChunk(ctx, *part.entry.GetReference(), part.offsetBytes, part.sizeBytes)
+			if err != nil {
+				return err
+			}
+			copy(output, chunk[:readSizeBytes])
+		}
+		output = output[readSizeBytes:]
+	}
+	return nil
 }
 
 func (fr *FileReader[TReference]) readChunk(ctx context.Context, partReference model_core.Decodable[TReference], partOffsetBytes, partSizeBytes uint64) ([]byte, error) {
@@ -138,19 +281,23 @@ func (fr *FileReader[TReference]) walkChunksAndHoles(
 	group.Go(func() error {
 		outputOffsetBytes := uint64(0)
 		for outputOffsetBytes < outputSizeBytes {
-			partReference, partOffsetBytes, partSizeBytes, err := fr.getNextChunkOrHole(ctx, fileContentsIterator)
+			part, err := fr.getNextPart(ctx, fileContentsIterator)
 			if err != nil {
 				return err
 			}
 
-			readSizeBytes := min(outputSizeBytes-outputOffsetBytes, partSizeBytes-partOffsetBytes)
-			if partReference == nil {
+			readSizeBytes := min(outputSizeBytes-outputOffsetBytes, part.sizeBytes-part.offsetBytes)
+			if part.entry.IsHole() {
 				// Reached a hole.
 				if err := writer.WriteHole(outputOffsetBytes, readSizeBytes); err != nil {
 					return err
 				}
 			} else {
-				// Reached a chunk.
+				// Reached a chunk or a slice of another
+				// file. The chunks of the source file of a
+				// slice are read sequentially, so that
+				// reading a slice takes up as much
+				// concurrency as reading a chunk.
 				currentOutputOffsetBytes := outputOffsetBytes
 				if err := util.AcquireSemaphore(groupCtx, fr.fileChunkReaderConcurrency, 1); err != nil {
 					return err
@@ -158,11 +305,11 @@ func (fr *FileReader[TReference]) walkChunksAndHoles(
 				group.Go(func() error {
 					defer fr.fileChunkReaderConcurrency.Release(1)
 
-					chunk, err := fr.readChunk(groupCtx, *partReference, partOffsetBytes, partSizeBytes)
+					data, err := fr.readPart(groupCtx, part, readSizeBytes)
 					if err != nil {
 						return err
 					}
-					return writer.WriteChunk(currentOutputOffsetBytes, chunk[:readSizeBytes])
+					return writer.WriteChunk(currentOutputOffsetBytes, data)
 				})
 			}
 			outputOffsetBytes += readSizeBytes
@@ -262,6 +409,15 @@ func (fr *FileReader[TReference]) FileSeek(ctx context.Context, fileContents Fil
 // offsetBytes, which lies within this range. If no region of the
 // requested type exists in the remainder of the part, nil is returned.
 func (fr *FileReader[TReference]) seekInPart(ctx context.Context, part *FileContentsEntry[TReference], startBytes, endBytes, offsetBytes uint64, regionType filesystem.RegionType) (*uint64, error) {
+	if part.slice != nil {
+		// Part is a slice of another file.
+		// Slices are considered to consist entirely of data,
+		// even if the source file contains holes.
+		if regionType == filesystem.Data {
+			return &offsetBytes, nil
+		}
+		return nil, nil
+	}
 	reference := part.GetReference()
 	if reference == nil {
 		// Part is a hole.
@@ -415,15 +571,15 @@ func (r *SequentialFileReader[TReference]) Read(p []byte) (int, error) {
 			return nRead, io.EOF
 		}
 
-		partReference, partOffsetBytes, partSizeBytes, err := r.fileReader.getNextChunkOrHole(r.context, &r.fileContentsIterator)
+		part, err := r.fileReader.getNextPart(r.context, &r.fileContentsIterator)
 		if err != nil {
 			return nRead, err
 		}
-		if partReference == nil {
-			r.holeSizeBytes = partSizeBytes - partOffsetBytes
+		if part.entry.IsHole() {
+			r.holeSizeBytes = part.sizeBytes - part.offsetBytes
 			r.offsetBytes += r.holeSizeBytes
 		} else {
-			chunk, err := r.fileReader.readChunk(r.context, *partReference, partOffsetBytes, partSizeBytes)
+			chunk, err := r.fileReader.readPart(r.context, part, part.sizeBytes-part.offsetBytes)
 			if err != nil {
 				return nRead, err
 			}

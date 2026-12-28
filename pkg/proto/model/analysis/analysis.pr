@@ -568,6 +568,24 @@ message CompiledBzlFileGlobal {
   }
 }
 
+message ComposedFileContents {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Composing {file.label}"
+    };
+    // The output file that was declared using ctx.actions.compose().
+    bonanza.model.starlark.File file = 1;
+  }
+
+  message Value {
+    // The contents of the output file, which consist of slices of
+    // the source files. The contents do not depend on the directory
+    // layout, so that FileRoot can place them in every layout without
+    // composing the file again.
+    bonanza.model.filesystem.FileContents contents = 1;
+  }
+}
+
 message FormattedValues {
   // If set, emit a string argument before the values.
   string start_with = 1 [features.field_presence = EXPLICIT];
@@ -818,6 +836,28 @@ message TargetOutputDefinition {
     bool is_executable = 2;
   }
 
+  message Compose {
+    // File containing a segment list that describes how the output
+    // file is composed out of ranges of bytes of the source files,
+    // data that is stored inline, and runs of repeated bytes. The
+    // format of the segment list is described in
+    // bonanza.build/pkg/model/filesystem.SegmentListReader.
+    bonanza.model.starlark.File segments = 1;
+
+    // List of File objects of the files that slices in the segment
+    // list refer to. Each file is listed once. The list is stored in
+    // the same way as the inputs of actions, so that the root
+    // directories of the files can be obtained using FilesRoot.
+    repeated bonanza.model.starlark.ValueList unique_sources = 2;
+
+    // Whether the output file is executable.
+    bool is_executable = 3;
+
+    // For each input of the segment list, the index of the file in
+    // unique_sources. The same file may be referred to multiple times.
+    repeated uint32 source_indices = 4;
+  }
+
   oneof source {
     // Output of a command that was declared using
     // ctx.actions.run() or ctx.actions.run_shell(). The
@@ -841,6 +881,11 @@ message TargetOutputDefinition {
 
     // Output of ctx.actions.write(content=<Args>).
     Write write = 6;
+
+    // Output of ctx.actions.compose(). The contents of the output
+    // file refer to the contents of the source files, meaning that
+    // the output file is never written out in its entirety.
+    Compose compose = 7;
   }
 }
 

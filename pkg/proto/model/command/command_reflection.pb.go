@@ -26,8 +26,8 @@ const rawCommandFileDescriptor = "" +
 	"$\x06\x02\x02\x04" +
 	"\b\x05" +
 	"\b\x06" +
-	"\xdc\x01lptxdirectoryCreationParameters\x03\r\x05\f" +
-	"\xdc\x01X\\`dfileCreationParameters\x04\r\x05\x0e" +
+	"\xdc\x01lptxdirectoryCreationParameters\x03\r\x05\x0e" +
+	"\xdc\x01X\\`dfileCreationParameters\x04\r\x05\x10" +
 	"\xdc\bDHLRoutputPathPattern\x05\r\x04\x02\x00" +
 	"\b\x01" +
 	"\x1c@DworkingDirectory\x06\n" +
@@ -63,7 +63,7 @@ const rawCommandFileDescriptor = "" +
 	"\x1c\x10\x14name\x01\n" +
 	"\xdc\b $(.contents\x02\r\x02\x02\b" +
 	"\f\x04\x05\b" +
-	"\f\x04\x05\t" +
+	"\f\x04\x05\v" +
 	"\f~\x00bonanza.model.command.LogTiming\x04\x00\"\x00J\x00" +
 	"\\(,0totalDelay\x01\r\a" +
 	"<48<logSizesBytes\x02\a\x01" +

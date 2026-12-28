@@ -3,6 +3,7 @@ package filesystem_test
 import (
 	"testing"
 
+	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	model_core "bonanza.build/pkg/model/core"
 	model_filesystem "bonanza.build/pkg/model/filesystem"
@@ -157,6 +158,71 @@ func TestFileReader(t *testing.T) {
 			/* maximumSizeBytes = */ 1<<20,
 		)
 		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Failed to read file contents list with reference x7nquoCPNYNxHDheDPlZsR54puB2u-OykuThGKykwuDQBwABAgAAAA.jPUrbpuvp4Y: Server offline"), err)
+	})
+
+	t.Run("Slice", func(t *testing.T) {
+		// A file consisting of a chunk, followed by a slice of
+		// two ranges of another file, the first followed by a
+		// suffix, and a hole. As the ranges are close together,
+		// the chunk of the source file should only be read
+		// once.
+		listReference := object.MustNewSHA256V1LocalReference("3a1f5c7e9b2d4f6a8c0e1d3b5f7a9c2e4d6f8b0a1c3e5d7f9b2a4c6e8d0f1a3b", 300, 1, 2, 0)
+		chunkReference := object.MustNewSHA256V1LocalReference("5e7a9c1b3d5f7e9a2c4e6b8d0f1a3c5e7b9d2f4a6c8e0b1d3f5a7c9e2b4d6f8a", 5, 0, 0, 0)
+		sourceReference := object.MustNewSHA256V1LocalReference("9c2e4a6b8d0f1c3e5a7b9d2f4e6a8c0b1d3f5e7a9c2b4d6f8e0a1c3b5d7f9e2a", 10, 0, 0, 0)
+		newStats := func(sizeBytes uint64) *model_filesystem_pb.FileContentsStatsBuilder {
+			return (&model_filesystem_pb.FileContentsStatsBuilder{}).SetTotalSizeBytes(sizeBytes)
+		}
+		newChunkReference := func(index uint32) *model_core_pb.DecodableReferenceBuilder {
+			return (&model_core_pb.DecodableReferenceBuilder{}).SetReference(new(model_core_pb.Reference(index)))
+		}
+		fileContentsListReader.EXPECT().ReadObject(gomock.Any(), util.Must(model_core.NewDecodable(listReference, nil))).Return(
+			util.Must(model_filesystem.NewFileContentsList(
+				model_core.NewMessage(
+					model_core.MustBuildRepeatedMessage[model_filesystem_pb.FileContentsView](
+						(&model_filesystem_pb.FileContentsBuilder{}).SetLeaf((&model_filesystem_pb.FilePartBuilder{}).
+							SetChunkReference(newChunkReference(0).Build()).
+							SetStats(newStats(5).Build()).Build()),
+						(&model_filesystem_pb.FileContentsBuilder{}).SetLeaf((&model_filesystem_pb.FilePartBuilder{}).
+							SetSlice((&model_filesystem_pb.FilePart_SliceBuilder{}).
+								SetSource((&model_filesystem_pb.FileContentsBuilder{}).SetLeaf((&model_filesystem_pb.FilePartBuilder{}).
+									SetChunkReference(newChunkReference(1).Build()).
+									SetStats(newStats(10).Build()).Build()).Build()).
+								SetRanges(protorecord.BuildRepeatedMessage(
+									(&model_filesystem_pb.FilePart_Slice_RangeBuilder{}).SetOffsetBytes(2).SetSizeBytes(3).SetSuffix([]byte("X")).Build(),
+									(&model_filesystem_pb.FilePart_Slice_RangeBuilder{}).SetOffsetBytes(7).SetSizeBytes(2).Build(),
+								)).Build()).
+							SetStats(newStats(6).Build()).Build()),
+						(&model_filesystem_pb.FileContentsBuilder{}).SetLeaf((&model_filesystem_pb.FilePartBuilder{}).
+							SetHole((&wellknown.EmptyBuilder{}).Build()).
+							SetStats(newStats(4).Build()).Build()),
+					),
+					object.OutgoingReferencesList[object.LocalReference]{chunkReference, sourceReference},
+				),
+			)), nil,
+		).Times(3)
+		chunkReader.EXPECT().ReadObject(gomock.Any(), util.Must(model_core.NewDecodable(chunkReference, nil))).Return([]byte("12345"), nil)
+		chunkReader.EXPECT().ReadObject(gomock.Any(), util.Must(model_core.NewDecodable(sourceReference, nil))).Return([]byte("abcdefghij"), nil)
+
+		file := util.Must(model_filesystem.NewFileContentsEntry(
+			model_core.NewMessage(
+				model_core.MustBuildView[model_filesystem_pb.FileContentsView]((&model_filesystem_pb.FileContentsBuilder{}).SetParent((&model_filesystem_pb.FileContents_ParentBuilder{}).
+					SetReference(newChunkReference(0).Build()).
+					SetSummary((&model_filesystem_pb.FileSummaryBuilder{}).SetStats(newStats(15).Build()).SetSparse(true).SetContainsSlices(true).Build()).Build())),
+				object.OutgoingReferencesList[object.LocalReference]{listReference},
+			),
+		))
+		data, err := fileReader.FileReadAll(ctx, file /* maximumSizeBytes = */, 1<<20)
+		require.NoError(t, err)
+		require.Equal(t, []byte("12345cdeXhi\x00\x00\x00\x00"), data)
+
+		// Slices are considered to consist of data.
+		offsetBytes, err := fileReader.FileSeek(ctx, file, 7, filesystem.Data)
+		require.NoError(t, err)
+		require.Equal(t, ptr(7), offsetBytes)
+
+		offsetBytes, err = fileReader.FileSeek(ctx, file, 7, filesystem.Hole)
+		require.NoError(t, err)
+		require.Equal(t, ptr(11), offsetBytes)
 	})
 
 	// TODO: Add more testing coverage.

@@ -133,6 +133,20 @@
          ],
          "isLookup": true
       },
+      "ComposedFileContents": {
+         "dependsOn": [
+            "DirectoryAccessParameters",
+            "FileAccessParameters",
+            "FileCreationParameters",
+            "FileRoot",
+            "FilesRoot",
+            "SourceTree",
+            "StarlarkValueEncoders",
+            "TargetOutput"
+         ],
+         "isLookup": false,
+         "keyContainsReferences": true
+      },
       "ConfiguredAspect": {
          "dependsOn": [
             "CompiledBzlFileGlobal",
@@ -320,6 +334,7 @@
             "CanonicalRepoName",
             "CompiledBzlFile",
             "CompiledBzlFileGlobal",
+            "ComposedFileContents",
             "DirectoryAccessParameters",
             "DirectoryCreationParameters",
             "FileAccessParameters",

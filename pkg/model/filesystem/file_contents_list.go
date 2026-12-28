@@ -32,7 +32,7 @@ func NewFileContentsList[TReference object.BasicReference](l model_core.Message[
 	var cumulativeEndBytes uint64
 	fileContentsList := make(FileContentsList[TReference], 0, partsCount)
 	for i, part := range l.Message.All() {
-		entry, err := NewFileContentsEntry(model_core.Nested(l, part))
+		entry, err := newFileContentsListEntry(model_core.Nested(l, part))
 		if err != nil {
 			return nil, util.StatusWrapf(err, "Part at index %d", i)
 		}

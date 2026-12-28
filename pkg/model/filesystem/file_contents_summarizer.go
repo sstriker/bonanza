@@ -21,6 +21,7 @@ type fileContentsSummary struct {
 	totalSizeBytes uint64
 	utf8Stat       utf8stat.Stat
 	sparse         bool
+	containsSlices bool
 }
 
 func newFileContentsStats(totalSizeBytes uint64, utf8Stat utf8stat.Stat) protorecord.Built[model_filesystem_pb.FileContentsStatsView] {
@@ -50,6 +51,7 @@ func (fileContentsSummarizer) Combine(children []fileContentsSummary) (fileConte
 			summary.utf8Stat = utf8stat.Combine(summary.utf8Stat, child.utf8Stat)
 		}
 		summary.sparse = summary.sparse || child.sparse
+		summary.containsSlices = summary.containsSlices || child.containsSlices
 	}
 	return summary, nil
 }
@@ -59,16 +61,18 @@ func (fileContentsSummarizer) Build(summary fileContentsSummary) protorecord.Bui
 	return (&model_filesystem_pb.FileSummaryBuilder{}).
 		SetStats(newFileContentsStats(summary.totalSizeBytes, summary.utf8Stat)).
 		SetSparse(summary.sparse).
+		SetContainsSlices(summary.containsSlices).
 		Build()
 }
 
-// LeafFromView returns the summary of a chunk or hole.
+// LeafFromView returns the summary of a chunk, hole or slice.
 func (fileContentsSummarizer) LeafFromView(part model_filesystem_pb.FilePartView) (fileContentsSummary, error) {
 	stats := part.GetStats()
 	return fileContentsSummary{
 		totalSizeBytes: stats.GetTotalSizeBytes(),
 		utf8Stat:       utf8stat.Stat(stats.GetUtf8Stat()),
 		sparse:         part.WhichKind() == model_filesystem_pb.FilePart_Hole_case,
+		containsSlices: part.WhichKind() == model_filesystem_pb.FilePart_Slice_case,
 	}, nil
 }
 
@@ -79,6 +83,7 @@ func (fileContentsSummarizer) ParentFromView(summary model_filesystem_pb.FileSum
 		totalSizeBytes: stats.GetTotalSizeBytes(),
 		utf8Stat:       utf8stat.Stat(stats.GetUtf8Stat()),
 		sparse:         summary.GetSparse(),
+		containsSlices: summary.GetContainsSlices(),
 	}, nil
 }
 

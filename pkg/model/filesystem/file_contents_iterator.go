@@ -3,7 +3,6 @@ package filesystem
 import (
 	"sort"
 
-	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/storage/object"
 
 	"google.golang.org/grpc/codes"
@@ -47,7 +46,7 @@ func NewFileContentsIterator[TReference object.BasicReference](root FileContents
 	}
 }
 
-// GetCurrentPart returns the reference of the part of the file that
+// GetCurrentPart returns the entry of the part of the file that
 // contain the data corresponding with the current offset. It also
 // returns the offset within the part from which data should be read,
 // and the expected total size of the part.
@@ -55,9 +54,9 @@ func NewFileContentsIterator[TReference object.BasicReference](root FileContents
 // It is the caller's responsibility to track whether iteration has
 // reached the end of the file. Once the end of the file has been
 // reached, GetCurrentPart() may no longer be called.
-func (i *FileContentsIterator[TReference]) GetCurrentPart() (reference *model_core.Decodable[TReference], offsetBytes, sizeBytes uint64) {
+func (i *FileContentsIterator[TReference]) GetCurrentPart() (entry *FileContentsEntry[TReference], offsetBytes, sizeBytes uint64) {
 	lastSpan := &i.spans[len(i.spans)-1]
-	return lastSpan.list[0].GetReference(), i.initialOffsetBytes, lastSpan.list[0].GetEndBytes() - lastSpan.startBytes
+	return &lastSpan.list[0], i.initialOffsetBytes, lastSpan.list[0].GetEndBytes() - lastSpan.startBytes
 }
 
 // PushFileContentsList can be invoked after GetCurrentPart() to signal

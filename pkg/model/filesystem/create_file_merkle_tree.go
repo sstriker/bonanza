@@ -39,14 +39,29 @@ type fileContentsNode = btree.Node[model_filesystem_pb.FilePartView, model_files
 // newFileContentsPart creates a leaf of the B-tree containing the
 // contents of a file that is under construction.
 func newFileContentsPart(part *model_filesystem_pb.FilePartBuilder, totalSizeBytes uint64, utf8Stat utf8stat.Stat) fileContentsNode {
-	isHole := part.HasHole()
+	isHole, isSlice := part.HasHole(), part.HasSlice()
 	return btree.NewLeaf[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView](
 		part.SetStats(newFileContentsStats(totalSizeBytes, utf8Stat)).Build(),
 		fileContentsSummary{
 			totalSizeBytes: totalSizeBytes,
 			utf8Stat:       utf8Stat,
 			sparse:         isHole,
+			containsSlices: isSlice,
 		},
+	)
+}
+
+// newFileContentsBuilder creates a builder for the B-tree containing
+// the contents of a file.
+func newFileContentsBuilder[T model_core.ReferenceMetadata](ctx context.Context, parameters *FileCreationParameters, capturer FileMerkleTreeCapturer[T]) btree.Builder[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView, fileContentsSummary, T] {
+	return btree.NewBuilder(
+		ctx,
+		btree.Options[T]{
+			Capturer:           model_core.CreatedObjectCapturerFunc[T](capturer.CaptureFileContentsList),
+			ChunkingParameters: parameters.fileContentsListParameters,
+		},
+		model_core.DeterministicMessageObjectCreator[T, list_pb.ListView[model_filesystem_pb.FileContentsView]](parameters.fileContentsListCreator),
+		btree.Summarizer[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView, fileContentsSummary](fileContentsSummarizer{}),
 	)
 }
 
@@ -73,15 +88,7 @@ func CreateFileMerkleTree[T model_core.ReferenceMetadata](ctx context.Context, p
 	chunkReader := parameters.contentDefinedChunker.NewChunkReader(f)
 	chunkCreator := model_core.DeterministicMessageObjectCreator[T, wellknown.BytesValueView](parameters.chunkCreator)
 	chunkCapturer := model_core.CreatedObjectCapturerFunc[T](capturer.CaptureChunk)
-	treeBuilder := btree.NewBuilder(
-		ctx,
-		btree.Options[T]{
-			Capturer:           model_core.CreatedObjectCapturerFunc[T](capturer.CaptureFileContentsList),
-			ChunkingParameters: parameters.fileContentsListParameters,
-		},
-		model_core.DeterministicMessageObjectCreator[T, list_pb.ListView[model_filesystem_pb.FileContentsView]](parameters.fileContentsListCreator),
-		btree.Summarizer[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView, fileContentsSummary](fileContentsSummarizer{}),
-	)
+	treeBuilder := newFileContentsBuilder(ctx, parameters, capturer)
 	defer treeBuilder.Discard()
 
 	currentHoleSizeBytes := uint64(0)

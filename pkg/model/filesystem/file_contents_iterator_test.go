@@ -37,8 +37,8 @@ func TestFileContentsIterator(t *testing.T) {
 			/* initialOffsetBytes = */ 14,
 		)
 
-		reference, offsetBytes, sizeBytes := iterator.GetCurrentPart()
-		require.Equal(t, util.Must(model_core.NewDecodable(object.MustNewSHA256V1LocalReference("d10d524d6144f4b0b0ffed862d43c19181b133bb149a560b2f86e3dc10f155b0", 21, 0, 0, 0), nil)), *reference)
+		entry, offsetBytes, sizeBytes := iterator.GetCurrentPart()
+		require.Equal(t, util.Must(model_core.NewDecodable(object.MustNewSHA256V1LocalReference("d10d524d6144f4b0b0ffed862d43c19181b133bb149a560b2f86e3dc10f155b0", 21, 0, 0, 0), nil)), *entry.GetReference())
 		require.Equal(t, uint64(14), offsetBytes)
 		require.Equal(t, uint64(21), sizeBytes)
 
@@ -64,8 +64,8 @@ func TestFileContentsIterator(t *testing.T) {
 			/* initialOffsetBytes = */ 328312,
 		)
 
-		reference, offsetBytes, sizeBytes := iterator.GetCurrentPart()
-		require.Equal(t, util.Must(model_core.NewDecodable(object.MustNewSHA256V1LocalReference("d10d524d6144f4b0b0ffed862d43c19181b133bb149a560b2f86e3dc10f155b0", 200, 2, 4, 250), nil)), *reference)
+		entry, offsetBytes, sizeBytes := iterator.GetCurrentPart()
+		require.Equal(t, util.Must(model_core.NewDecodable(object.MustNewSHA256V1LocalReference("d10d524d6144f4b0b0ffed862d43c19181b133bb149a560b2f86e3dc10f155b0", 200, 2, 4, 250), nil)), *entry.GetReference())
 		require.Equal(t, uint64(328312), offsetBytes)
 		require.Equal(t, uint64(593838), sizeBytes)
 
@@ -93,8 +93,8 @@ func TestFileContentsIterator(t *testing.T) {
 			),
 		))
 
-		reference, offsetBytes, sizeBytes = iterator.GetCurrentPart()
-		require.Equal(t, util.Must(model_core.NewDecodable(object.MustNewSHA256V1LocalReference("f8a601950adcc0c5a45f232defe3c2eb0710788359ea13a661241d55455c302c", 200, 1, 4, 0), nil)), *reference)
+		entry, offsetBytes, sizeBytes = iterator.GetCurrentPart()
+		require.Equal(t, util.Must(model_core.NewDecodable(object.MustNewSHA256V1LocalReference("f8a601950adcc0c5a45f232defe3c2eb0710788359ea13a661241d55455c302c", 200, 1, 4, 0), nil)), *entry.GetReference())
 		require.Equal(t, uint64(127990), offsetBytes)
 		require.Equal(t, uint64(129020), sizeBytes)
 
@@ -122,8 +122,8 @@ func TestFileContentsIterator(t *testing.T) {
 			),
 		))
 
-		reference, offsetBytes, sizeBytes = iterator.GetCurrentPart()
-		require.Equal(t, util.Must(model_core.NewDecodable(object.MustNewSHA256V1LocalReference("eb87d4b6244ac9634290ce59fe98c146468c422c761c001ebd5ea3ae94beba56", 33977, 0, 0, 0), nil)), *reference)
+		entry, offsetBytes, sizeBytes = iterator.GetCurrentPart()
+		require.Equal(t, util.Must(model_core.NewDecodable(object.MustNewSHA256V1LocalReference("eb87d4b6244ac9634290ce59fe98c146468c422c761c001ebd5ea3ae94beba56", 33977, 0, 0, 0), nil)), *entry.GetReference())
 		require.Equal(t, uint64(32947), offsetBytes)
 		require.Equal(t, uint64(33977), sizeBytes)
 
@@ -134,8 +134,8 @@ func TestFileContentsIterator(t *testing.T) {
 		// case where the tree is malformed. Namely, the total
 		// size encoded in the parent does match with the
 		// combined size of all parts contained in the child.
-		reference, offsetBytes, sizeBytes = iterator.GetCurrentPart()
-		require.Equal(t, util.Must(model_core.NewDecodable(object.MustNewSHA256V1LocalReference("c6c3973b86875df3c305b3e61fee444ad24dc7fb9f143f21b5b6e9fe4cecf448", 200, 1, 4, 0), nil)), *reference)
+		entry, offsetBytes, sizeBytes = iterator.GetCurrentPart()
+		require.Equal(t, util.Must(model_core.NewDecodable(object.MustNewSHA256V1LocalReference("c6c3973b86875df3c305b3e61fee444ad24dc7fb9f143f21b5b6e9fe4cecf448", 200, 1, 4, 0), nil)), *entry.GetReference())
 		require.Equal(t, uint64(0), offsetBytes)
 		require.Equal(t, uint64(128107), sizeBytes)
 
