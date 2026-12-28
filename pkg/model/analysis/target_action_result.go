@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/evaluation"
@@ -44,7 +45,8 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetActionResultValue(ctx c
 			patchedID3.Patcher,
 		),
 	)
-	if !action.IsSet() || !command.IsSet() || !gotActionEncoders || !gotDirectoryReaders || !inputRoot.IsSet() {
+	actionCredentialHosts := e.GetActionCredentialHostsValue(&model_analysis_pb.ActionCredentialHosts_KeyBuilder{})
+	if !action.IsSet() || !command.IsSet() || !gotActionEncoders || !gotDirectoryReaders || !inputRoot.IsSet() || !actionCredentialHosts.IsSet() {
 		return PatchedTargetActionResultValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
@@ -52,6 +54,11 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetActionResultValue(ctx c
 	if !actionDefinition.IsSet() {
 		return PatchedTargetActionResultValue[TMetadata]{}, errors.New("action definition missing")
 	}
+
+	// The command may obtain credentials for the hosts listed for
+	// the mnemonic of the action. Builds that list none don't
+	// depend on the access to any host.
+	credentialHosts := getActionCredentialHosts(actionCredentialHosts.Message.GetEntries(), actionDefinition.GetMnemonic())
 
 	createdAction, err := actionEncoders.Creators.CommandAction.CreateObject(
 		model_core.BuildPatched(model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_command_pb.ActionBuilder {
@@ -74,11 +81,15 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetActionResultValue(ctx c
 		// Bazel with REv2 does not set this field
 		// for build actions, relying on the cluster
 		// to pick a default.
+		executeRequest := (&model_analysis_pb.ExecuteRequestBuilder{}).
+			SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(3600).Build()).
+			SetActionReference(actionReference.Build()).
+			SetPlatformPkixPublicKey(actionDefinition.GetPlatformPkixPublicKey())
+		if len(credentialHosts) > 0 {
+			executeRequest.SetCredentialHosts(protorecord.BuildRepeatedString(credentialHosts...))
+		}
 		return (&model_analysis_pb.SuccessfulActionResult_KeyBuilder{}).
-			SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
-				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(3600).Build()).
-				SetActionReference(actionReference.Build()).
-				SetPlatformPkixPublicKey(actionDefinition.GetPlatformPkixPublicKey()).Build()), nil
+			SetExecuteRequest(executeRequest.Build()), nil
 	})
 	if err != nil {
 		return PatchedTargetActionResultValue[TMetadata]{}, fmt.Errorf("failed to create action result key: %w", err)

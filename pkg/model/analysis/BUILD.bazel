@@ -12,6 +12,7 @@ genrule(
 go_library(
     name = "analysis",
     srcs = [
+        "action_credential_hosts.go",
         "action_encoders.go",
         "action_result.go",
         "action_tools.go",
@@ -209,6 +210,7 @@ go_library(
 go_test(
     name = "analysis_test",
     srcs = [
+        "action_credential_hosts_test.go",
         "action_tools_internal_test.go",
         "archive_contents_test.go",
         "archive_format_internal_test.go",
@@ -363,6 +365,7 @@ gomock(
     name = "mocks_analysis",
     out = "mocks_analysis_test.go",
     interfaces = [
+        "ActionCredentialHostsEnvironmentForTesting",
         "ArchiveContentsEnvironmentForTesting",
         "AspectChainEnvironmentForTesting",
         "BuildSettingValueEnvironmentForTesting",
