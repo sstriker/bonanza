@@ -378,10 +378,14 @@
       },
       "Glob": {
          "dependsOn": [
+            "AnalysisEncoders",
             "DirectoryAccessParameters",
             "FilesInPackage"
          ],
-         "isLookup": false
+         "isLookup": false,
+         "objectType": {
+            "type": "*GlobMatchedPaths[TReference]"
+         }
       },
       "HTTPArchiveContents": {
          "dependsOn": [

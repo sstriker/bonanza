@@ -10929,7 +10929,7 @@ func (b *Glob_KeyBuilder) Build() protorecord.Built[Glob_KeyView] {
 
 // Glob_ValueBuilder constructs message bonanza.model.analysis.Glob.Value.
 type Glob_ValueBuilder struct {
-	f1    protorecord.Built[protorecord.RepeatedString]
+	f1    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[wellknown.StringValueView, wellknown.EmptyView]]]
 	state uint8
 }
 
@@ -10937,7 +10937,7 @@ var _ protorecord.PayloadBuilder = (*Glob_ValueBuilder)(nil)
 
 // SetMatchedPaths sets repeated field matched_paths. Providing an
 // unset value clears the field.
-func (b *Glob_ValueBuilder) SetMatchedPaths(value protorecord.Built[protorecord.RepeatedString]) *Glob_ValueBuilder {
+func (b *Glob_ValueBuilder) SetMatchedPaths(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[wellknown.StringValueView, wellknown.EmptyView]]]) *Glob_ValueBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f1 = value
 	return b
@@ -25926,6 +25926,12 @@ type RepoNameListBuilder = btree.NodeBuilder[wellknown.StringValueView, wellknow
 
 // RepoNameList_ParentBuilder is an alias of bonanza.model.core.btree.Node<google.protobuf.StringValue,google.protobuf.Empty>.Parent.
 type RepoNameList_ParentBuilder = btree.Node_ParentBuilder[wellknown.StringValueView, wellknown.EmptyView]
+
+// PathNodeBuilder is an alias of bonanza.model.core.btree.Node<google.protobuf.StringValue,google.protobuf.Empty>.
+type PathNodeBuilder = btree.NodeBuilder[wellknown.StringValueView, wellknown.EmptyView]
+
+// PathNode_ParentBuilder is an alias of bonanza.model.core.btree.Node<google.protobuf.StringValue,google.protobuf.Empty>.Parent.
+type PathNode_ParentBuilder = btree.Node_ParentBuilder[wellknown.StringValueView, wellknown.EmptyView]
 
 // TargetListBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.starlark.Target,bonanza.model.analysis.TargetListSummary>.
 type TargetListBuilder = btree.NodeBuilder[starlark.TargetView, TargetListSummaryView]

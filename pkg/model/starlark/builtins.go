@@ -103,7 +103,10 @@ const (
 // GlobExpander is invoked when a glob directive is encountered in a
 // BUILD file. It is responsible for performing the glob expansion and
 // returning relative pathnames that were matched.
-type GlobExpander = func(include, exclude []string, includeDirectories bool) ([]string, error)
+//
+// The matching files are returned as Starlark strings. Callers must not
+// modify the list, as it may be shared by multiple calls.
+type GlobExpander = func(include, exclude []string, includeDirectories bool) ([]eval.Value, error)
 
 // SubpackagesExpander is invoked when native.subpackages() is called in
 // a BUILD file. It is responsible for returning the relative paths of
@@ -1595,11 +1598,7 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 						return nil, errors.New("glob does not match any source files")
 					}
 
-					labels := make([]eval.Value, 0, len(targetNames))
-					for _, targetName := range targetNames {
-						labels = append(labels, eval.String(targetName))
-					}
-					return eval.NewList(labels), nil
+					return eval.NewList(slices.Clone(targetNames)), nil
 				},
 			),
 			"label_flag": eval.NewBuiltin(

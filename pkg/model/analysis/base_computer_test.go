@@ -16,6 +16,7 @@ import (
 	model_analysis "bonanza.build/pkg/model/analysis"
 	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/core/btree"
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_parser "bonanza.build/pkg/model/parser"
@@ -402,6 +403,56 @@ func setTestIntList[TBuilder any, T protorecord.Integer](builder TBuilder, value
 // expressions of setters.
 func setTestStrings[TBuilder any](builder TBuilder, values []string, set func(TBuilder, protorecord.Built[protorecord.RepeatedString]) TBuilder) TBuilder {
 	return set(builder, protorecord.BuildRepeatedString(values...))
+}
+
+// setTestPathNodes sets a B-tree of type PathNode to the provided
+// paths, stored as leaves of the root. This is how B-trees smaller than
+// the minimum object size are stored. It can be used in combination
+// with method expressions of setters.
+func setTestPathNodes[TBuilder any](builder TBuilder, paths []string, set func(TBuilder, protorecord.Built[protorecord.RepeatedMessage[model_analysis_pb.PathNodeView]]) TBuilder) TBuilder {
+	nodes := make([]*model_analysis_pb.PathNodeBuilder, 0, len(paths))
+	for _, path := range paths {
+		nodes = append(nodes, (&model_analysis_pb.PathNodeBuilder{}).SetLeaf(wellknown.NewStringValue(path)))
+	}
+	return setTestMessages(builder, nodes, set)
+}
+
+// readTestPathNodes returns all paths contained in a B-tree of type
+// PathNode, which may be spread out across multiple objects.
+func readTestPathNodes(t *testing.T, analysisReaders *model_analysis.Readers[model_core.CreatedObjectTree], pathNodes model_core.Message[protorecord.RepeatedMessage[model_analysis_pb.PathNodeView], model_core.CreatedObjectTree]) []string {
+	t.Helper()
+	var paths []string
+	var errIter error
+	for path := range btree.AllLeaves(t.Context(), analysisReaders.Path, pathNodes, &errIter) {
+		paths = append(paths, path.Message.GetValue())
+	}
+	require.NoError(t, errIter)
+	return paths
+}
+
+// requireMultipleObjects checks that a value references other objects,
+// and that the value and all objects referenced by it are within the
+// maximum object size. The value is returned in parsed form, so that
+// the objects referenced by it can be read.
+func requireMultipleObjects[TView model_core.ViewParser[TView], TBuilder protorecord.PayloadBuilder](t *testing.T, value model_core.PatchedMessage[TBuilder, model_core.CreatedObjectTree]) model_core.Message[TView, model_core.CreatedObjectTree] {
+	t.Helper()
+	_, metadata := value.Patcher.SortAndSetReferences()
+	require.NotEmpty(t, metadata)
+	data := util.Must(protorecord.Marshal(protorecord.BuildPayload[protorecord.Message](value.Message)))
+	maximumSizeBytes := object.SHA256V1ReferenceFormat.GetMaximumObjectSizeBytes()
+	require.LessOrEqual(t, len(data), maximumSizeBytes)
+	var requireObjectSizes func(objects []model_core.CreatedObjectTree)
+	requireObjectSizes = func(objects []model_core.CreatedObjectTree) {
+		for _, o := range objects {
+			require.LessOrEqual(t, o.GetSizeBytes(), maximumSizeBytes)
+			requireObjectSizes(o.Metadata)
+		}
+	}
+	requireObjectSizes(metadata)
+	return model_core.NewMessage(
+		util.Must(protorecord.Parse[TView](data, len(metadata))),
+		object.OutgoingReferencesList[model_core.CreatedObjectTree](metadata),
+	)
 }
 
 func setTestMessages[TBuilder, TMessage any, TView protorecord.RepeatedMessageElement[TView]](builder TBuilder, messages []TMessage, set func(TBuilder, protorecord.Built[protorecord.RepeatedMessage[TView]]) TBuilder) TBuilder {

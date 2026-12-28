@@ -106,6 +106,52 @@ func TestNativeSubpackages(t *testing.T) {
 	})
 }
 
+func TestGlob(t *testing.T) {
+	_, buildFileBuiltins := model_starlark.GetBuiltins[object.LocalReference, model_core.CreatedObjectTree]()
+	glob := buildFileBuiltins["glob"]
+	include := []eval.Value{eval.NewList([]eval.Value{eval.String("**")})}
+
+	t.Run("Success", func(t *testing.T) {
+		// Every call should return a new list, so that
+		// modifying one does not affect the paths returned by
+		// subsequent calls.
+		matchedPaths := []eval.Value{eval.String("a.txt"), eval.String("b.txt")}
+		thread := newTestThread(t)
+		thread.SetLocal(model_starlark.GlobExpanderKey, model_starlark.GlobExpander(func(include, exclude []string, includeDirectories bool) ([]eval.Value, error) {
+			require.Equal(t, []string{"**"}, include)
+			require.Empty(t, exclude)
+			require.False(t, includeDirectories)
+			return matchedPaths, nil
+		}))
+		v1, err := eval.Call(thread, glob, eval.Args{Positional: include})
+		require.NoError(t, err)
+		require.Equal(t, "[\"a.txt\", \"b.txt\"]", util.Must(eval.Repr(thread, v1)))
+		require.NoError(t, v1.(eval.List).SetIndex(thread, 0, eval.String("c.txt")))
+
+		v2, err := eval.Call(thread, glob, eval.Args{Positional: include})
+		require.NoError(t, err)
+		require.Equal(t, "[\"a.txt\", \"b.txt\"]", util.Must(eval.Repr(thread, v2)))
+	})
+
+	t.Run("Empty", func(t *testing.T) {
+		// Matching no files is an error, unless allow_empty is
+		// set.
+		thread := newTestThread(t)
+		thread.SetLocal(model_starlark.GlobExpanderKey, model_starlark.GlobExpander(func(include, exclude []string, includeDirectories bool) ([]eval.Value, error) {
+			return nil, nil
+		}))
+		_, err := eval.Call(thread, glob, eval.Args{Positional: include})
+		require.ErrorContains(t, err, "glob does not match any source files")
+
+		v, err := eval.Call(thread, glob, eval.Args{
+			Positional: include,
+			Named:      namedArgs("allow_empty", eval.True),
+		})
+		require.NoError(t, err)
+		require.Equal(t, "[]", util.Must(eval.Repr(thread, v)))
+	})
+}
+
 func TestBuildFileBuiltinsContainNative(t *testing.T) {
 	// All functions provided by the "native" module should also be
 	// available as globals in BUILD files.

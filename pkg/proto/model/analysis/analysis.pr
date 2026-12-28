@@ -1722,6 +1722,10 @@ message FilesRoot {
   }
 }
 
+// Relative paths, stored as a B-tree. The order of the paths is
+// documented by the fields that use this type.
+alias PathNode = bonanza.model.core.btree.Node<google.protobuf.StringValue, google.protobuf.Empty>;
+
 message Glob {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
@@ -1776,9 +1780,10 @@ message Glob {
     // matched by one or more of the include patterns and none of the
     // exclude patterns.
     //
-    // Paths are sorted alphabetically, with the '/' character having no
-    // special meaning.
-    repeated string matched_paths = 1;
+    // Paths are unique, and sorted alphabetically, with the '/'
+    // character having no special meaning. As a glob may match many
+    // files, the paths are stored as a B-tree.
+    repeated PathNode matched_paths = 1;
   }
 }
 

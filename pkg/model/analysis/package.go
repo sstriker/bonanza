@@ -112,19 +112,23 @@ func (c *baseComputer[TReference, TMetadata]) computeTopLevelPackageValue(ctx co
 		thread.SetLocal(model_starlark.CanonicalPackageKey, canonicalPackage)
 		valueEncodingOptions := valueEncodingOptionsFactory.newValueEncodingOptions(ctx, nil)
 		thread.SetLocal(model_starlark.ValueEncodingOptionsKey, valueEncodingOptions)
-		thread.SetLocal(model_starlark.GlobExpanderKey, func(includePatterns, excludePatterns []string, includeDirectories bool) ([]string, error) {
+		thread.SetLocal(model_starlark.GlobExpanderKey, func(includePatterns, excludePatterns []string, includeDirectories bool) ([]eval.Value, error) {
 			nfa, err := glob.NewNFAFromPatterns(includePatterns, excludePatterns)
 			if err != nil {
 				return nil, err
 			}
-			globValue := e.GetGlobValue((&model_analysis_pb.Glob_KeyBuilder{}).
+			globMatchedPaths, ok := e.GetGlobObject((&model_analysis_pb.Glob_KeyBuilder{}).
 				SetPackage(canonicalPackage.String()).
 				SetPattern(nfa.Bytes()).
 				SetIncludeDirectories(includeDirectories))
-			if !globValue.IsSet() {
+			if !ok {
 				return nil, evaluation.ErrMissingDependency
 			}
-			return globValue.Message.GetMatchedPaths().ToSlice(), nil
+			matchedPaths, err := globMatchedPaths.Get(ctx, &analysisEncoders.Readers)
+			if err != nil {
+				return nil, fmt.Errorf("failed to read matched paths: %w", err)
+			}
+			return matchedPaths, nil
 		})
 		thread.SetLocal(model_starlark.SubpackagesExpanderKey, func(includePatterns, excludePatterns []string) ([]string, error) {
 			nfa, err := glob.NewNFAFromPatterns(includePatterns, excludePatterns)

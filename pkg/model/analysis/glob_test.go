@@ -1,7 +1,10 @@
 package analysis_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -9,11 +12,13 @@ import (
 	model_analysis "bonanza.build/pkg/model/analysis"
 	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/core/btree"
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_parser "bonanza.build/pkg/model/parser"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
+	"bonanza.build/pkg/starlark/eval"
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/eviction"
@@ -33,8 +38,12 @@ func TestGlob(t *testing.T) {
 		return &testFileNode{Name: name, Properties: &model_filesystem_pb.FilePropertiesBuilder{}}
 	}
 
+	analysisEncoders := bct.newAnalysisEncoders()
+
 	compute := func(t *testing.T, packageName string, filesInPackage []*model_filesystem_pb.DirectoryEntryBuilder, includes []string, includeDirectories bool) (model_analysis.PatchedGlobValue[model_core.CreatedObjectTree], error) {
 		e := NewMockGlobEnvironmentForTesting(ctrl)
+		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(analysisEncoders, true)
+		e.EXPECT().CaptureCreatedObject(gomock.Any(), gomock.Any()).DoAndReturn(createdObjectTreeCapturer{}.CaptureCreatedObject).AnyTimes()
 		e.EXPECT().GetDirectoryAccessParametersObject(
 			eqKey(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{}),
 		).Return(&model_analysis.DirectoryReaders[model_core.CreatedObjectTree]{
@@ -58,11 +67,15 @@ func TestGlob(t *testing.T) {
 		)
 	}
 
+	// requireMatchedPaths checks that the matched paths are stored
+	// as leaves of the root of the B-tree, without referencing any
+	// objects, which is the case for lists that are smaller than
+	// the minimum object size.
 	requireMatchedPaths := func(t *testing.T, value model_analysis.PatchedGlobValue[model_core.CreatedObjectTree], err error, want []string) {
 		t.Helper()
 		require.NoError(t, err)
 		requireEqualPatchedBuilders(t, func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.Glob_ValueBuilder {
-			return setTestStrings(&model_analysis_pb.Glob_ValueBuilder{}, want, (*model_analysis_pb.Glob_ValueBuilder).SetMatchedPaths)
+			return setTestPathNodes(&model_analysis_pb.Glob_ValueBuilder{}, want, (*model_analysis_pb.Glob_ValueBuilder).SetMatchedPaths)
 		}, value)
 		value.Discard()
 	}
@@ -244,10 +257,79 @@ func TestGlob(t *testing.T) {
 		})
 	})
 
+	t.Run("MaximumObjectSize", func(t *testing.T) {
+		// A glob matching 33,000 paths of 88 bytes, whose
+		// list of paths would exceed the maximum object size if
+		// stored in the value itself. The paths should be
+		// spread out across multiple objects.
+		rootDirectory, paths := newGlobTestPackage(33000, strings.Repeat("x", 66))
+		require.Len(t, paths[0], 88)
+		require.Greater(t, int(protorecord.BuildRepeatedString(paths...).SizeBytes()), object.SHA256V1ReferenceFormat.GetMaximumObjectSizeBytes())
+
+		value, err := compute(t, "@@myrepo+//pkg", rootDirectory, []string{"**/*.h"}, false)
+		require.NoError(t, err)
+		m := requireMultipleObjects[model_analysis_pb.Glob_ValueView](t, value)
+		require.Equal(t, paths, readTestPathNodes(t, &analysisEncoders.Readers, model_core.Nested(m, m.Message.GetMatchedPaths())))
+	})
+
+	t.Run("Object", func(t *testing.T) {
+		// Packages request the matched paths every time they
+		// are evaluated. They should only be read from storage
+		// once, except if doing so fails.
+		rootDirectory, paths := newGlobTestPackage(3000, strings.Repeat("x", 66))
+		value, err := compute(t, "@@myrepo+//pkg", rootDirectory, []string{"**/*.h"}, false)
+		require.NoError(t, err)
+		matchedPaths, err := bct.computer.ComputeGlobObject(requireMultipleObjects[model_analysis_pb.Glob_ValueView](t, value))
+		require.NoError(t, err)
+
+		pathReader := &countingPathReader{
+			MessageObjectReader: analysisEncoders.Readers.Path,
+			err:                 errors.New("storage offline"),
+		}
+		analysisReaders := analysisEncoders.Readers
+		analysisReaders.Path = pathReader
+		_, err = matchedPaths.Get(ctx, &analysisReaders)
+		require.ErrorContains(t, err, "storage offline")
+
+		pathReader.err = nil
+		pathReader.readsCount = 0
+		wantPaths := make([]eval.Value, 0, len(paths))
+		for _, path := range paths {
+			wantPaths = append(wantPaths, eval.String(path))
+		}
+		gotPaths, err := matchedPaths.Get(ctx, &analysisReaders)
+		require.NoError(t, err)
+		require.Equal(t, wantPaths, gotPaths)
+		readsCount := pathReader.readsCount
+		require.Positive(t, readsCount)
+
+		gotPaths, err = matchedPaths.Get(ctx, &analysisReaders)
+		require.NoError(t, err)
+		require.Equal(t, wantPaths, gotPaths)
+		require.Equal(t, readsCount, pathReader.readsCount)
+	})
+
 	t.Run("NonExistentPackage", func(t *testing.T) {
 		_, err := compute(t, "@@myrepo+//pkg", newTestDirectory(emptyLeaves), []string{"**"}, false)
 		require.ErrorContains(t, err, "failed to resolve package directory")
 	})
+}
+
+// countingPathReader is a decorator for the reader of objects of
+// B-trees of type PathNode that keeps track of the number of objects
+// that are read. Reads can be made to fail by setting err.
+type countingPathReader struct {
+	model_parser.MessageObjectReader[model_core.CreatedObjectTree, list_pb.ListView[model_analysis_pb.PathNodeView]]
+	readsCount int
+	err        error
+}
+
+func (r *countingPathReader) ReadObject(ctx context.Context, reference model_core.Decodable[model_core.CreatedObjectTree]) (model_core.Message[list_pb.ListView[model_analysis_pb.PathNodeView], model_core.CreatedObjectTree], error) {
+	r.readsCount++
+	if r.err != nil {
+		return model_core.Message[list_pb.ListView[model_analysis_pb.PathNodeView], model_core.CreatedObjectTree]{}, r.err
+	}
+	return r.MessageObjectReader.ReadObject(ctx, reference)
 }
 
 // newGlobTestPackage returns the root directory of FilesInPackage for
@@ -287,8 +369,17 @@ func newGlobTestPackage(filesCount int, fileNamePrefix string) ([]*model_filesys
 // expectations of a mock.
 type globBenchmarkEnvironment struct {
 	*MockGlobEnvironmentForTesting
+	analysisEncoders *model_analysis.Encoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
 	directoryReaders *model_analysis.DirectoryReaders[model_core.CreatedObjectTree]
 	filesInPackage   model_core.Message[model_analysis_pb.FilesInPackage_ValueView, model_core.CreatedObjectTree]
+}
+
+func (e *globBenchmarkEnvironment) GetAnalysisEncodersObject(*model_analysis_pb.AnalysisEncoders_KeyBuilder) (*model_analysis.Encoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree], bool) {
+	return e.analysisEncoders, true
+}
+
+func (globBenchmarkEnvironment) CaptureCreatedObject(ctx context.Context, createdObject model_core.CreatedObject[model_core.CreatedObjectTree]) (model_core.CreatedObjectTree, error) {
+	return createdObjectTreeCapturer{}.CaptureCreatedObject(ctx, createdObject)
 }
 
 func (e *globBenchmarkEnvironment) GetDirectoryAccessParametersObject(*model_analysis_pb.DirectoryAccessParameters_KeyBuilder) (*model_analysis.DirectoryReaders[model_core.CreatedObjectTree], bool) {
@@ -332,10 +423,16 @@ func BenchmarkGlob(b *testing.B) {
 		SetPackage("@@myrepo+//pkg").
 		SetPattern(util.Must(glob.NewNFAFromPatterns([]string{"include/**/*.h"}, nil)).Bytes()))
 
+	analysisEncoders := util.Must(computer.ComputeAnalysisEncodersObject(
+		model_core.NewSimpleMessage[model_core.CreatedObjectTree](
+			testBuilderView[model_analysis_pb.AnalysisEncoders_ValueView](&model_analysis_pb.AnalysisEncoders_ValueBuilder{}),
+		),
+	))
 	for _, pathsCount := range []int{10, 100, 1000, 10000, 60000} {
 		rootDirectory, paths := newGlobTestPackage(pathsCount, "source_file_")
 		e := &globBenchmarkEnvironment{
 			MockGlobEnvironmentForTesting: NewMockGlobEnvironmentForTesting(ctrl),
+			analysisEncoders:              analysisEncoders,
 			directoryReaders:              directoryReaders,
 			filesInPackage: newBuilderView[model_analysis_pb.FilesInPackage_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.FilesInPackage_ValueBuilder {
 				return setTestMessages(&model_analysis_pb.FilesInPackage_ValueBuilder{}, rootDirectory, (*model_analysis_pb.FilesInPackage_ValueBuilder).SetRootDirectory)
@@ -354,9 +451,16 @@ func BenchmarkGlob(b *testing.B) {
 		value := util.Must(computer.ComputeGlobValue(ctx, key, e))
 		_, metadata := value.Patcher.SortAndSetReferences()
 		data := util.Must(protorecord.Marshal(protorecord.BuildPayload[protorecord.Message](value.Message)))
+		outgoingReferences := object.OutgoingReferencesList[model_core.CreatedObjectTree](metadata)
 		readMatchedPaths := func() []string {
 			view := util.Must(protorecord.Parse[model_analysis_pb.Glob_ValueView](data, len(metadata)))
-			return view.GetMatchedPaths().ToSlice()
+			var matchedPaths []string
+			var errIter error
+			for matchedPath := range btree.AllLeaves(ctx, analysisEncoders.Readers.Path, model_core.NewMessage(view.GetMatchedPaths(), outgoingReferences), &errIter) {
+				matchedPaths = append(matchedPaths, matchedPath.Message.GetValue())
+			}
+			require.NoError(b, errIter)
+			return matchedPaths
 		}
 		require.Equal(b, paths, readMatchedPaths())
 

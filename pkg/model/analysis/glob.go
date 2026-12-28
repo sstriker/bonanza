@@ -5,15 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"sync"
 
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/glob"
 	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/core/btree"
 	"bonanza.build/pkg/model/evaluation"
 	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
+	"bonanza.build/pkg/starlark/eval"
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
@@ -225,16 +228,17 @@ MatchNodes:
 	return nil
 }
 
-func (*baseComputer[TReference, TMetadata]) ComputeGlobValue(ctx context.Context, key model_analysis_pb.Glob_KeyView, e GlobEnvironment[TReference, TMetadata]) (PatchedGlobValue[TMetadata], error) {
+func (c *baseComputer[TReference, TMetadata]) ComputeGlobValue(ctx context.Context, key model_analysis_pb.Glob_KeyView, e GlobEnvironment[TReference, TMetadata]) (PatchedGlobValue[TMetadata], error) {
 	canonicalPackage, err := label.NewCanonicalPackage(key.GetPackage())
 	if err != nil {
 		return PatchedGlobValue[TMetadata]{}, fmt.Errorf("invalid package: %w", err)
 	}
 
+	analysisEncoders, gotAnalysisEncoders := getAnalysisEncoders(e)
 	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
 	filesInPackageValue := e.GetFilesInPackageValue((&model_analysis_pb.FilesInPackage_KeyBuilder{}).
 		SetPackage(key.GetPackage()))
-	if !gotDirectoryReaders || !filesInPackageValue.IsSet() {
+	if !gotAnalysisEncoders || !gotDirectoryReaders || !filesInPackageValue.IsSet() {
 		return PatchedGlobValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
@@ -281,10 +285,58 @@ func (*baseComputer[TReference, TMetadata]) ComputeGlobValue(ctx context.Context
 	// character.
 	sort.Strings(w.matchedPaths)
 
-	return model_core.NewSimplePatchedMessage[TMetadata](
+	matchedPaths, err := c.buildPathNodes(ctx, analysisEncoders, e, w.matchedPaths)
+	if err != nil {
+		return PatchedGlobValue[TMetadata]{}, err
+	}
+	return model_core.NewPatchedMessage(
 		(&model_analysis_pb.Glob_ValueBuilder{}).
-			SetMatchedPaths(protorecord.BuildRepeatedString(w.matchedPaths...)),
+			SetMatchedPaths(btree.BuildAll(matchedPaths.Message)),
+		matchedPaths.Patcher,
 	), nil
+}
+
+// GlobMatchedPaths provides access to the matched paths contained in a
+// value of Glob.
+//
+// A package is evaluated from the start whenever glob() is called for
+// which no value is available yet. Keep the matched paths once they
+// have been read, so that they aren't read from the B-tree again every
+// time this happens. For the same reason, they are kept in the form of
+// Starlark strings.
+type GlobMatchedPaths[TReference any] struct {
+	nodes model_core.Message[protorecord.RepeatedMessage[model_analysis_pb.PathNodeView], TReference]
+
+	lock  sync.Mutex
+	paths []eval.Value // Nil if not read yet.
+}
+
+// ComputeGlobObject creates a GlobMatchedPaths for a value of Glob. The
+// matched paths are only read once they are requested, as doing so may
+// require objects to be read from storage.
+func (*baseComputer[TReference, TMetadata]) ComputeGlobObject(value model_core.Message[model_analysis_pb.Glob_ValueView, TReference]) (*GlobMatchedPaths[TReference], error) {
+	return &GlobMatchedPaths[TReference]{
+		nodes: model_core.Nested(value, value.Message.GetMatchedPaths()),
+	}, nil
+}
+
+// Get returns the matched paths as Starlark strings. The list is shared
+// by all callers, and must not be modified.
+func (p *GlobMatchedPaths[TReference]) Get(ctx context.Context, analysisReaders *Readers[TReference]) ([]eval.Value, error) {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+
+	if p.paths == nil {
+		paths, err := readPathNodes(ctx, analysisReaders, p.nodes)
+		if err != nil {
+			return nil, err
+		}
+		p.paths = make([]eval.Value, 0, len(paths))
+		for _, path := range paths {
+			p.paths = append(p.paths, eval.String(path))
+		}
+	}
+	return p.paths, nil
 }
 
 // GlobEnvironmentForTesting is used to generate mocks for testing
