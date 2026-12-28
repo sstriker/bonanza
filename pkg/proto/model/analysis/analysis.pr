@@ -3527,11 +3527,16 @@ message ModuleExtension {
   }
 
   message TagClass {
+    // A node of a B-tree containing tags, in the order in which they
+    // were declared.
+    alias TagNode = bonanza.model.core.btree.Node<Tag, google.protobuf.Empty>;
+
     // Starlark identifier of the tag class.
     string name = 1;
 
-    // One or more tags of this class that have been provided.
-    repeated Tag tags = 2;
+    // B-tree of one or more tags of this class that have been
+    // provided, in the order in which they were declared.
+    repeated TagNode tags = 2;
   }
 
   message Tag {

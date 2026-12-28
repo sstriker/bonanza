@@ -33180,7 +33180,7 @@ func (ModuleExtension_TagClassView) validate(r protorecord.Region, maximumDepth,
 				return protorecord.FieldError("bonanza.model.analysis.ModuleExtension.TagClass", "name", err)
 			}
 		case 2:
-			if err := protorecord.ValidateMessageField[ModuleExtension_TagView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+			if err := protorecord.ValidateMessageField[btree.NodeView[ModuleExtension_TagView, wellknown.EmptyView]](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.ModuleExtension.TagClass", "tags", err)
 			}
 		default:
@@ -33201,8 +33201,8 @@ func (v ModuleExtension_TagClassView) GetName() string {
 }
 
 // GetTags returns the value of field tags.
-func (v ModuleExtension_TagClassView) GetTags() protorecord.RepeatedMessage[ModuleExtension_TagView] {
-	return protorecord.NewRepeatedMessageFromValidatedField[ModuleExtension_TagView](v.Message, 2)
+func (v ModuleExtension_TagClassView) GetTags() protorecord.RepeatedMessage[btree.NodeView[ModuleExtension_TagView, wellknown.EmptyView]] {
+	return protorecord.NewRepeatedMessageFromValidatedField[btree.NodeView[ModuleExtension_TagView, wellknown.EmptyView]](v.Message, 2)
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -33224,7 +33224,7 @@ func (v ModuleExtension_TagClassView) HasUnknownFields() bool {
 	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
-			return ModuleExtension_TagView{Message: element}.HasUnknownFields()
+			return btree.NodeView[ModuleExtension_TagView, wellknown.EmptyView]{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -34843,6 +34843,12 @@ type ModuleExtensionRepos_Value_RepoNodeView = btree.NodeView[starlark.RepoView,
 
 // ModuleExtensionRepos_Value_RepoNode_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.starlark.Repo,bonanza.model.analysis.RepoListSummary>.Parent.
 type ModuleExtensionRepos_Value_RepoNode_ParentView = btree.Node_ParentView[starlark.RepoView, RepoListSummaryView]
+
+// ModuleExtension_TagClass_TagNodeView is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.ModuleExtension.Tag,google.protobuf.Empty>.
+type ModuleExtension_TagClass_TagNodeView = btree.NodeView[ModuleExtension_TagView, wellknown.EmptyView]
+
+// ModuleExtension_TagClass_TagNode_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.ModuleExtension.Tag,google.protobuf.Empty>.Parent.
+type ModuleExtension_TagClass_TagNode_ParentView = btree.Node_ParentView[ModuleExtension_TagView, wellknown.EmptyView]
 
 // UsedModuleExtensions_Value_ModuleExtensionNodeView is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.ModuleExtension,bonanza.model.analysis.ModuleExtensionListSummary>.
 type UsedModuleExtensions_Value_ModuleExtensionNodeView = btree.NodeView[ModuleExtensionView, ModuleExtensionListSummaryView]
