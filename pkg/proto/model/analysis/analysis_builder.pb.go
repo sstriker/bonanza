@@ -24296,7 +24296,7 @@ func (b *ModuleExtension_UserBuilder) Build() protorecord.Built[ModuleExtension_
 // ModuleExtension_TagClassBuilder constructs message bonanza.model.analysis.ModuleExtension.TagClass.
 type ModuleExtension_TagClassBuilder struct {
 	f1    string
-	f2    protorecord.Built[protorecord.RepeatedMessage[ModuleExtension_TagView]]
+	f2    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[ModuleExtension_TagView, wellknown.EmptyView]]]
 	state uint8
 }
 
@@ -24311,7 +24311,7 @@ func (b *ModuleExtension_TagClassBuilder) SetName(value string) *ModuleExtension
 
 // SetTags sets repeated field tags. Providing an
 // unset value clears the field.
-func (b *ModuleExtension_TagClassBuilder) SetTags(value protorecord.Built[protorecord.RepeatedMessage[ModuleExtension_TagView]]) *ModuleExtension_TagClassBuilder {
+func (b *ModuleExtension_TagClassBuilder) SetTags(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[ModuleExtension_TagView, wellknown.EmptyView]]]) *ModuleExtension_TagClassBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f2 = value
 	return b
@@ -25600,6 +25600,12 @@ type ModuleExtensionRepos_Value_RepoNodeBuilder = btree.NodeBuilder[starlark.Rep
 
 // ModuleExtensionRepos_Value_RepoNode_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.starlark.Repo,bonanza.model.analysis.RepoListSummary>.Parent.
 type ModuleExtensionRepos_Value_RepoNode_ParentBuilder = btree.Node_ParentBuilder[starlark.RepoView, RepoListSummaryView]
+
+// ModuleExtension_TagClass_TagNodeBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.ModuleExtension.Tag,google.protobuf.Empty>.
+type ModuleExtension_TagClass_TagNodeBuilder = btree.NodeBuilder[ModuleExtension_TagView, wellknown.EmptyView]
+
+// ModuleExtension_TagClass_TagNode_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.ModuleExtension.Tag,google.protobuf.Empty>.Parent.
+type ModuleExtension_TagClass_TagNode_ParentBuilder = btree.Node_ParentBuilder[ModuleExtension_TagView, wellknown.EmptyView]
 
 // UsedModuleExtensions_Value_ModuleExtensionNodeBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.ModuleExtension,bonanza.model.analysis.ModuleExtensionListSummary>.
 type UsedModuleExtensions_Value_ModuleExtensionNodeBuilder = btree.NodeBuilder[ModuleExtensionView, ModuleExtensionListSummaryView]
