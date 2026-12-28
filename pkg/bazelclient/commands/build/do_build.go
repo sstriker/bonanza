@@ -302,24 +302,24 @@ func SplitTagFilters(tagFilters string) []string {
 	return strings.FieldsFunc(tagFilters, func(r rune) bool { return r == ',' })
 }
 
-// NewBuildResultConfigurations returns the configurations that can be
-// provided to BuildResult, based on the flags provided on the command
-// line.
-func NewBuildResultConfigurations(currentPackage label.CanonicalPackage, buildFlags *arguments.BuildFlags, buildSettingOverrides []arguments.BuildSettingOverride) protorecord.Built[protorecord.RepeatedMessage[model_analysis_pb.BuildResult_Key_ConfigurationView]] {
+// NewCommandLineConfigurations returns the configurations specified by
+// the flags provided on the command line, which can be provided to
+// functions acting on targets yielded by a query, such as BuildResult.
+func NewCommandLineConfigurations(currentPackage label.CanonicalPackage, buildFlags *arguments.BuildFlags, buildSettingOverrides []arguments.BuildSettingOverride) protorecord.Built[protorecord.RepeatedMessage[model_analysis_pb.CommandLineConfigurationView]] {
 	// The Bazel CLI only supports specifying build setting
 	// overrides and a single list of platforms. However, there is
 	// no way to pick different build setting overrides depending on
 	// the platform.
-	commonBuildSettingOverrides := make([]*model_analysis_pb.BuildResult_Key_BuildSettingOverrideBuilder, 0, len(buildSettingOverrides)+1)
+	commonBuildSettingOverrides := make([]*model_analysis_pb.CommandLineConfiguration_BuildSettingOverrideBuilder, 0, len(buildSettingOverrides)+1)
 	rootRepo := currentPackage.GetCanonicalRepo()
 	for _, override := range buildSettingOverrides {
 		commonBuildSettingOverrides = append(commonBuildSettingOverrides,
-			(&model_analysis_pb.BuildResult_Key_BuildSettingOverrideBuilder{}).
+			(&model_analysis_pb.CommandLineConfiguration_BuildSettingOverrideBuilder{}).
 				SetLabel(rootRepo.AppendLabel(override.Label).String()).
 				SetValue(override.Value))
 	}
 	commonBuildSettingOverrides = append(commonBuildSettingOverrides,
-		(&model_analysis_pb.BuildResult_Key_BuildSettingOverrideBuilder{}).
+		(&model_analysis_pb.CommandLineConfiguration_BuildSettingOverrideBuilder{}).
 			SetLabel("@bazel_tools//command_line_option:host_platform").
 			SetValue(buildFlags.HostPlatform))
 
@@ -330,16 +330,16 @@ func NewBuildResultConfigurations(currentPackage label.CanonicalPackage, buildFl
 		targetPlatforms = []string{buildFlags.HostPlatform}
 	}
 
-	configurations := make([]protorecord.Built[model_analysis_pb.BuildResult_Key_ConfigurationView], 0, len(targetPlatforms))
+	configurations := make([]protorecord.Built[model_analysis_pb.CommandLineConfigurationView], 0, len(targetPlatforms))
 	for _, targetPlatform := range targetPlatforms {
-		configurationBuildSettingOverrides := make([]protorecord.Built[model_analysis_pb.BuildResult_Key_BuildSettingOverrideView], 0, 1+len(commonBuildSettingOverrides))
-		configurationBuildSettingOverrides = append(configurationBuildSettingOverrides, (&model_analysis_pb.BuildResult_Key_BuildSettingOverrideBuilder{}).
+		configurationBuildSettingOverrides := make([]protorecord.Built[model_analysis_pb.CommandLineConfiguration_BuildSettingOverrideView], 0, 1+len(commonBuildSettingOverrides))
+		configurationBuildSettingOverrides = append(configurationBuildSettingOverrides, (&model_analysis_pb.CommandLineConfiguration_BuildSettingOverrideBuilder{}).
 			SetLabel("@bazel_tools//command_line_option:platforms").
 			SetValue(targetPlatform).Build())
 		for _, override := range commonBuildSettingOverrides {
 			configurationBuildSettingOverrides = append(configurationBuildSettingOverrides, override.Build())
 		}
-		configurations = append(configurations, (&model_analysis_pb.BuildResult_Key_ConfigurationBuilder{}).
+		configurations = append(configurations, (&model_analysis_pb.CommandLineConfigurationBuilder{}).
 			SetBuildSettingOverrides(protorecord.BuildRepeatedMessage(configurationBuildSettingOverrides...)).
 			Build())
 	}
@@ -385,7 +385,7 @@ func NewBuildResultKey(logger logging.Logger, currentPackage label.CanonicalPack
 
 	return (&model_analysis_pb.BuildResult_KeyBuilder{}).
 		SetQuery(label.QueryToString(query)).
-		SetConfigurations(NewBuildResultConfigurations(currentPackage, buildFlags, buildSettingOverrides)).
+		SetConfigurations(NewCommandLineConfigurations(currentPackage, buildFlags, buildSettingOverrides)).
 		SetAspects(protorecord.BuildRepeatedString(aspects...)).
 		SetAspectParameters(protorecord.BuildRepeatedMessage(aspectParameters...)).
 		SetOutputs(outputSelection.Build()).
