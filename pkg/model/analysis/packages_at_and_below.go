@@ -10,6 +10,7 @@ import (
 	"bonanza.build/pkg/glob"
 	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/core/btree"
 	"bonanza.build/pkg/model/evaluation"
 	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_parser "bonanza.build/pkg/model/parser"
@@ -68,9 +69,10 @@ func getPackageDirectory[TReference object.BasicReference](
 	return baseDirectory, nil
 }
 
-func (*baseComputer[TReference, TMetadata]) ComputePackagesAtAndBelowValue(ctx context.Context, key model_analysis_pb.PackagesAtAndBelow_KeyView, e PackagesAtAndBelowEnvironment[TReference, TMetadata]) (PatchedPackagesAtAndBelowValue[TMetadata], error) {
+func (c *baseComputer[TReference, TMetadata]) ComputePackagesAtAndBelowValue(ctx context.Context, key model_analysis_pb.PackagesAtAndBelow_KeyView, e PackagesAtAndBelowEnvironment[TReference, TMetadata]) (PatchedPackagesAtAndBelowValue[TMetadata], error) {
+	analysisEncoders, gotAnalysisEncoders := getAnalysisEncoders(e)
 	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
-	if !gotDirectoryReaders {
+	if !gotAnalysisEncoders || !gotDirectoryReaders {
 		return PatchedPackagesAtAndBelowValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
@@ -103,9 +105,16 @@ func (*baseComputer[TReference, TMetadata]) ComputePackagesAtAndBelowValue(ctx c
 		return PatchedPackagesAtAndBelowValue[TMetadata]{}, err
 	}
 
-	return model_core.NewSimplePatchedMessage[TMetadata]((&model_analysis_pb.PackagesAtAndBelow_ValueBuilder{}).
-		SetPackageAtBasePackage(packageAtBasePackage).
-		SetPackagesBelowBasePackage(protorecord.BuildRepeatedString(checker.packagesBelowBasePackage...))), nil
+	packagesBelowBasePackage, err := c.buildPathNodes(ctx, analysisEncoders, e, checker.packagesBelowBasePackage)
+	if err != nil {
+		return PatchedPackagesAtAndBelowValue[TMetadata]{}, err
+	}
+	return model_core.NewPatchedMessage(
+		(&model_analysis_pb.PackagesAtAndBelow_ValueBuilder{}).
+			SetPackageAtBasePackage(packageAtBasePackage).
+			SetPackagesBelowBasePackage(btree.BuildAll(packagesBelowBasePackage.Message)),
+		packagesBelowBasePackage.Patcher,
+	), nil
 }
 
 // PackagesAtAndBelowEnvironmentForTesting is used to generate mocks

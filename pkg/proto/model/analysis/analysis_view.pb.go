@@ -21997,12 +21997,7 @@ func (PackagesAtAndBelow_ValueView) validate(r protorecord.Region, maximumDepth,
 				return protorecord.FieldError("bonanza.model.analysis.PackagesAtAndBelow.Value", "package_at_base_package", err)
 			}
 		case 2:
-			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
-				if flagged {
-					return protorecord.ErrLinkFlagMismatch
-				}
-				return protorecord.ValidateUTF8(element.Raw())
-			}); err != nil {
+			if err := protorecord.ValidateMessageField[btree.NodeView[wellknown.StringValueView, wellknown.EmptyView]](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.PackagesAtAndBelow.Value", "packages_below_base_package", err)
 			}
 		default:
@@ -22023,8 +22018,8 @@ func (v PackagesAtAndBelow_ValueView) GetPackageAtBasePackage() bool {
 }
 
 // GetPackagesBelowBasePackage returns the value of field packages_below_base_package.
-func (v PackagesAtAndBelow_ValueView) GetPackagesBelowBasePackage() protorecord.RepeatedString {
-	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 2)
+func (v PackagesAtAndBelow_ValueView) GetPackagesBelowBasePackage() protorecord.RepeatedMessage[btree.NodeView[wellknown.StringValueView, wellknown.EmptyView]] {
+	return protorecord.NewRepeatedMessageFromValidatedField[btree.NodeView[wellknown.StringValueView, wellknown.EmptyView]](v.Message, 2)
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -22043,7 +22038,13 @@ func (v PackagesAtAndBelow_ValueView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v PackagesAtAndBelow_ValueView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0, nil)
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 2:
+			return btree.NodeView[wellknown.StringValueView, wellknown.EmptyView]{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
 }
 
 // QueryExpansionView is a read-only view of message bonanza.model.analysis.QueryExpansion.

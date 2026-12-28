@@ -16288,7 +16288,7 @@ func (b *PackagesAtAndBelow_KeyBuilder) Build() protorecord.Built[PackagesAtAndB
 
 // PackagesAtAndBelow_ValueBuilder constructs message bonanza.model.analysis.PackagesAtAndBelow.Value.
 type PackagesAtAndBelow_ValueBuilder struct {
-	f2    protorecord.Built[protorecord.RepeatedString]
+	f2    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[wellknown.StringValueView, wellknown.EmptyView]]]
 	state uint8
 }
 
@@ -16307,7 +16307,7 @@ func (b *PackagesAtAndBelow_ValueBuilder) SetPackageAtBasePackage(value bool) *P
 
 // SetPackagesBelowBasePackage sets repeated field packages_below_base_package. Providing an
 // unset value clears the field.
-func (b *PackagesAtAndBelow_ValueBuilder) SetPackagesBelowBasePackage(value protorecord.Built[protorecord.RepeatedString]) *PackagesAtAndBelow_ValueBuilder {
+func (b *PackagesAtAndBelow_ValueBuilder) SetPackagesBelowBasePackage(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[wellknown.StringValueView, wellknown.EmptyView]]]) *PackagesAtAndBelow_ValueBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f2 = value
 	return b
