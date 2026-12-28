@@ -3739,6 +3739,57 @@ message TestSuiteTests {
   }
 }
 
+// TestSummary executes the tests yielded by a query, and returns their
+// results. This is used to implement "bazel test". Each test is
+// executed by its own TestResult. The tests are not built as part of
+// TestSummary, though building them is a prerequisite for executing
+// them. Clients wanting to build the tests as well can request a
+// BuildResult whose query includes them, with the same configurations,
+// as part of the same evaluation.
+message TestSummary {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Testing {query}"
+    };
+
+    // Configurations in which tests should be executed.
+    repeated CommandLineConfiguration configurations = 1;
+
+    // Query expression yielding the tests that should be executed.
+    // Every target yielded by the query MUST be a test rule target.
+    // Queries can be wrapped in tests() to expand test suites and to
+    // ignore targets that are not tests, and in tag() to filter tests
+    // by tag. The requirements on the query expression are otherwise
+    // the same as for BuildResult.Key.query.
+    string query = 2;
+  }
+
+  message Value {
+    message Test {
+      // The canonical label of the test.
+      string label = 1;
+
+      // The result of executing the test.
+      TestResult.Value result = 2;
+
+      // The configuration in which the test was executed, being the
+      // configuration yielded by the test's incoming edge transition.
+      bonanza.model.core.DecodableReference configuration_reference = 3
+          [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.starlark.BuildSettingOverrideList>];
+    }
+
+    // A node of a B-tree containing the results of tests, sorted by
+    // label in the order defined by label.CanonicalLabel.Compare(),
+    // and subsequently by the order of the configurations in the key
+    // through which each test was first reached. Each combination of
+    // label and configuration_reference occurs at most once.
+    alias TestNode = bonanza.model.core.btree.Node<Test, google.protobuf.Empty>;
+
+    // The results of the tests that were executed.
+    repeated TestNode tests = 1;
+  }
+}
+
 message ModuleExtension {
   message User {
     // The module instance that uses the module extension.
