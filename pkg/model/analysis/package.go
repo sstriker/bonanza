@@ -122,7 +122,15 @@ func (c *baseComputer[TReference, TMetadata]) computeTopLevelPackageValue(ctx co
 			if !globValue.IsSet() {
 				return nil, evaluation.ErrMissingDependency
 			}
-			return globValue.Message.GetMatchedPaths().ToSlice(), nil
+			var matchedPaths []string
+			var errIter error
+			for matchedPath := range btree.AllLeaves(ctx, analysisEncoders.Readers.Path, model_core.Nested(globValue, globValue.Message.GetMatchedPaths()), &errIter) {
+				matchedPaths = append(matchedPaths, matchedPath.Message.GetValue())
+			}
+			if errIter != nil {
+				return nil, fmt.Errorf("failed to read matched paths: %w", errIter)
+			}
+			return matchedPaths, nil
 		})
 		thread.SetLocal(model_starlark.SubpackagesExpanderKey, func(includePatterns, excludePatterns []string) ([]string, error) {
 			nfa, err := glob.NewNFAFromPatterns(includePatterns, excludePatterns)

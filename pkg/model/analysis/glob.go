@@ -10,6 +10,7 @@ import (
 	"bonanza.build/pkg/glob"
 	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/core/btree"
 	"bonanza.build/pkg/model/evaluation"
 	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
@@ -225,16 +226,17 @@ MatchNodes:
 	return nil
 }
 
-func (*baseComputer[TReference, TMetadata]) ComputeGlobValue(ctx context.Context, key model_analysis_pb.Glob_KeyView, e GlobEnvironment[TReference, TMetadata]) (PatchedGlobValue[TMetadata], error) {
+func (c *baseComputer[TReference, TMetadata]) ComputeGlobValue(ctx context.Context, key model_analysis_pb.Glob_KeyView, e GlobEnvironment[TReference, TMetadata]) (PatchedGlobValue[TMetadata], error) {
 	canonicalPackage, err := label.NewCanonicalPackage(key.GetPackage())
 	if err != nil {
 		return PatchedGlobValue[TMetadata]{}, fmt.Errorf("invalid package: %w", err)
 	}
 
+	analysisEncoders, gotAnalysisEncoders := getAnalysisEncoders(e)
 	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
 	filesInPackageValue := e.GetFilesInPackageValue((&model_analysis_pb.FilesInPackage_KeyBuilder{}).
 		SetPackage(key.GetPackage()))
-	if !gotDirectoryReaders || !filesInPackageValue.IsSet() {
+	if !gotAnalysisEncoders || !gotDirectoryReaders || !filesInPackageValue.IsSet() {
 		return PatchedGlobValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
@@ -281,9 +283,14 @@ func (*baseComputer[TReference, TMetadata]) ComputeGlobValue(ctx context.Context
 	// character.
 	sort.Strings(w.matchedPaths)
 
-	return model_core.NewSimplePatchedMessage[TMetadata](
+	matchedPaths, err := c.buildPathNodes(ctx, analysisEncoders, e, w.matchedPaths)
+	if err != nil {
+		return PatchedGlobValue[TMetadata]{}, err
+	}
+	return model_core.NewPatchedMessage(
 		(&model_analysis_pb.Glob_ValueBuilder{}).
-			SetMatchedPaths(protorecord.BuildRepeatedString(w.matchedPaths...)),
+			SetMatchedPaths(btree.BuildAll(matchedPaths.Message)),
+		matchedPaths.Patcher,
 	), nil
 }
 
