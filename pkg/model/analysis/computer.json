@@ -1035,12 +1035,14 @@
       },
       "UsedModuleExtension": {
          "dependsOn": [
+            "AnalysisEncoders",
             "UsedModuleExtensions"
          ],
          "isLookup": true
       },
       "UsedModuleExtensions": {
          "dependsOn": [
+            "AnalysisEncoders",
             "CanonicalRepoName",
             "FileAccessParameters",
             "FileCreationParameters",

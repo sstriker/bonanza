@@ -11,6 +11,7 @@ import (
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/core/btree"
 	"bonanza.build/pkg/model/evaluation"
 	model_starlark "bonanza.build/pkg/model/starlark"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
@@ -174,9 +175,10 @@ func (usedModuleExtensionExtractingModuleDotBazelHandler[TReference, TMetadata])
 }
 
 func (c *baseComputer[TReference, TMetadata]) ComputeUsedModuleExtensionsValue(ctx context.Context, key model_analysis_pb.UsedModuleExtensions_KeyView, e UsedModuleExtensionsEnvironment[TReference, TMetadata]) (PatchedUsedModuleExtensionsValue[TMetadata], error) {
+	analysisEncoders, gotAnalysisEncoders := getAnalysisEncoders(e)
 	starlarkValueEncoders, gotStarlarkValueEncoders := getStarlarkValueEncoders(e)
 
-	if !gotStarlarkValueEncoders {
+	if !gotAnalysisEncoders || !gotStarlarkValueEncoders {
 		return PatchedUsedModuleExtensionsValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
@@ -216,40 +218,93 @@ func (c *baseComputer[TReference, TMetadata]) ComputeUsedModuleExtensionsValue(c
 		return PatchedUsedModuleExtensionsValue[TMetadata]{}, err
 	}
 
-	// Sort and populate tag classes of each module extension user,
-	// and add the users to the module extension.
-	patcher := model_core.NewReferencePatcher[TMetadata]()
-	for _, ume := range usedModuleExtensions {
-		users := make([]protorecord.Built[model_analysis_pb.ModuleExtension_UserView], 0, len(ume.orderedUsers))
-		for _, meu := range ume.orderedUsers {
-			tagClasses := make([]protorecord.Built[model_analysis_pb.ModuleExtension_TagClassView], 0, len(meu.tagClasses))
-			for _, name := range slices.Sorted(maps.Keys(meu.tagClasses)) {
-				tags := make([]protorecord.Built[model_analysis_pb.ModuleExtension_TagView], 0, len(meu.tagClasses[name]))
-				for _, tag := range meu.tagClasses[name] {
-					tags = append(tags, tag.Merge(patcher))
-				}
-				tagClasses = append(tagClasses, (&model_analysis_pb.ModuleExtension_TagClassBuilder{}).
-					SetName(name).
-					SetTags(protorecord.BuildRepeatedMessage(tags...)).
-					Build())
-			}
-			users = append(users, meu.message.SetTagClasses(protorecord.BuildRepeatedMessage(tagClasses...)).Build())
-		}
-		ume.message.SetUsers(protorecord.BuildRepeatedMessage(users...))
-	}
-
-	sortedNames := slices.SortedFunc(
+	// Store all module extensions in a B-tree sorted by name, as
+	// many module extensions may be used.
+	treeBuilder := btree.NewBuilder(
+		ctx,
+		c.btreeOptions(e),
+		analysisEncoders.Creators.UsedModuleExtensionsModuleExtension,
+		btree.Summarizer[model_analysis_pb.ModuleExtensionView, model_analysis_pb.ModuleExtensionListSummaryView, label.ModuleExtension](moduleExtensionListSummarizer{}),
+	)
+	defer treeBuilder.Discard()
+	for _, name := range slices.SortedFunc(
 		maps.Keys(usedModuleExtensions),
 		func(a, b label.ModuleExtension) int { return strings.Compare(a.String(), b.String()) },
-	)
-	moduleExtensions := make([]protorecord.Built[model_analysis_pb.ModuleExtensionView], 0, len(sortedNames))
-	for _, name := range sortedNames {
-		moduleExtensions = append(moduleExtensions, usedModuleExtensions[name].message.Build())
+	) {
+		// Sort and populate tag classes of each module
+		// extension user, and add the users to the module
+		// extension.
+		ume := usedModuleExtensions[name]
+		if err := treeBuilder.PushLeaf(
+			model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) protorecord.Built[model_analysis_pb.ModuleExtensionView] {
+				users := make([]protorecord.Built[model_analysis_pb.ModuleExtension_UserView], 0, len(ume.orderedUsers))
+				for _, meu := range ume.orderedUsers {
+					tagClasses := make([]protorecord.Built[model_analysis_pb.ModuleExtension_TagClassView], 0, len(meu.tagClasses))
+					for _, tagClassName := range slices.Sorted(maps.Keys(meu.tagClasses)) {
+						tags := make([]protorecord.Built[model_analysis_pb.ModuleExtension_TagView], 0, len(meu.tagClasses[tagClassName]))
+						for _, tag := range meu.tagClasses[tagClassName] {
+							tags = append(tags, tag.Merge(patcher))
+						}
+						tagClasses = append(tagClasses, (&model_analysis_pb.ModuleExtension_TagClassBuilder{}).
+							SetName(tagClassName).
+							SetTags(protorecord.BuildRepeatedMessage(tags...)).
+							Build())
+					}
+					users = append(users, meu.message.SetTagClasses(protorecord.BuildRepeatedMessage(tagClasses...)).Build())
+				}
+				return ume.message.SetUsers(protorecord.BuildRepeatedMessage(users...)).Build()
+			}),
+			name,
+		); err != nil {
+			return PatchedUsedModuleExtensionsValue[TMetadata]{}, err
+		}
 	}
+	moduleExtensionsList, err := treeBuilder.FinalizeList()
+	if err != nil {
+		return PatchedUsedModuleExtensionsValue[TMetadata]{}, err
+	}
+
 	return model_core.NewPatchedMessage(
-		(&model_analysis_pb.UsedModuleExtensions_ValueBuilder{}).SetModuleExtensions(protorecord.BuildRepeatedMessage(moduleExtensions...)),
-		patcher,
+		(&model_analysis_pb.UsedModuleExtensions_ValueBuilder{}).SetModuleExtensions(btree.BuildAll(moduleExtensionsList.Message)),
+		moduleExtensionsList.Patcher,
 	), nil
+}
+
+// moduleExtensionListSummarizer is the summarizer of B-trees of type
+// UsedModuleExtensions.Value.ModuleExtensionNode, whose parent nodes
+// hold the name of the first module extension contained in them.
+//
+// The name of a module extension is not stored in its leaf. It is
+// derived from the canonical Starlark identifier of the
+// module_extension() object, which may fail.
+type moduleExtensionListSummarizer struct{}
+
+var _ btree.Summarizer[model_analysis_pb.ModuleExtensionView, model_analysis_pb.ModuleExtensionListSummaryView, label.ModuleExtension] = moduleExtensionListSummarizer{}
+
+func (moduleExtensionListSummarizer) Combine(children []label.ModuleExtension) (label.ModuleExtension, error) {
+	return children[0], nil
+}
+
+func (moduleExtensionListSummarizer) Build(firstModuleExtension label.ModuleExtension) protorecord.Built[model_analysis_pb.ModuleExtensionListSummaryView] {
+	return (&model_analysis_pb.ModuleExtensionListSummaryBuilder{}).
+		SetFirstModuleExtension(firstModuleExtension.String()).
+		Build()
+}
+
+func (moduleExtensionListSummarizer) LeafFromView(leaf model_analysis_pb.ModuleExtensionView) (label.ModuleExtension, error) {
+	identifier, err := label.NewCanonicalStarlarkIdentifier(leaf.GetIdentifier())
+	if err != nil {
+		return label.ModuleExtension{}, fmt.Errorf("invalid module extension Starlark identifier %#v: %w", leaf.GetIdentifier(), err)
+	}
+	return identifier.ToModuleExtension(), nil
+}
+
+func (moduleExtensionListSummarizer) ParentFromView(summary model_analysis_pb.ModuleExtensionListSummaryView) (label.ModuleExtension, error) {
+	firstModuleExtension, err := label.NewModuleExtension(summary.GetFirstModuleExtension())
+	if err != nil {
+		return label.ModuleExtension{}, fmt.Errorf("invalid module extension %#v: %w", summary.GetFirstModuleExtension(), err)
+	}
+	return firstModuleExtension, nil
 }
 
 // UsedModuleExtensionsEnvironmentForTesting is used to generate mocks

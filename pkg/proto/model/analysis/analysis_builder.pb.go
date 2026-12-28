@@ -24653,6 +24653,73 @@ func (b *UsedModuleExtension_ValueBuilder) Build() protorecord.Built[UsedModuleE
 	return protorecord.BuildPayload[UsedModuleExtension_ValueView](b)
 }
 
+// ModuleExtensionListSummaryBuilder constructs message bonanza.model.analysis.ModuleExtensionListSummary.
+type ModuleExtensionListSummaryBuilder struct {
+	f1    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*ModuleExtensionListSummaryBuilder)(nil)
+
+// SetFirstModuleExtension sets field first_module_extension.
+func (b *ModuleExtensionListSummaryBuilder) SetFirstModuleExtension(value string) *ModuleExtensionListSummaryBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// GetFirstModuleExtension returns the value of field first_module_extension.
+func (b *ModuleExtensionListSummaryBuilder) GetFirstModuleExtension() string {
+	return b.f1
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *ModuleExtensionListSummaryBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *ModuleExtensionListSummaryBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *ModuleExtensionListSummaryBuilder) Build() protorecord.Built[ModuleExtensionListSummaryView] {
+	if b == nil {
+		return protorecord.Built[ModuleExtensionListSummaryView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[ModuleExtensionListSummaryView](b)
+}
+
 // UsedModuleExtensionsBuilder constructs message bonanza.model.analysis.UsedModuleExtensions.
 type UsedModuleExtensionsBuilder struct {
 }
@@ -24719,7 +24786,7 @@ func (b *UsedModuleExtensions_KeyBuilder) Build() protorecord.Built[UsedModuleEx
 
 // UsedModuleExtensions_ValueBuilder constructs message bonanza.model.analysis.UsedModuleExtensions.Value.
 type UsedModuleExtensions_ValueBuilder struct {
-	f1    protorecord.Built[protorecord.RepeatedMessage[ModuleExtensionView]]
+	f1    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[ModuleExtensionView, ModuleExtensionListSummaryView]]]
 	state uint8
 }
 
@@ -24727,7 +24794,7 @@ var _ protorecord.PayloadBuilder = (*UsedModuleExtensions_ValueBuilder)(nil)
 
 // SetModuleExtensions sets repeated field module_extensions. Providing an
 // unset value clears the field.
-func (b *UsedModuleExtensions_ValueBuilder) SetModuleExtensions(value protorecord.Built[protorecord.RepeatedMessage[ModuleExtensionView]]) *UsedModuleExtensions_ValueBuilder {
+func (b *UsedModuleExtensions_ValueBuilder) SetModuleExtensions(value protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[ModuleExtensionView, ModuleExtensionListSummaryView]]]) *UsedModuleExtensions_ValueBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f1 = value
 	return b
@@ -25533,3 +25600,9 @@ type ModuleExtensionRepos_Value_RepoNodeBuilder = btree.NodeBuilder[starlark.Rep
 
 // ModuleExtensionRepos_Value_RepoNode_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.starlark.Repo,bonanza.model.analysis.RepoListSummary>.Parent.
 type ModuleExtensionRepos_Value_RepoNode_ParentBuilder = btree.Node_ParentBuilder[starlark.RepoView, RepoListSummaryView]
+
+// UsedModuleExtensions_Value_ModuleExtensionNodeBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.ModuleExtension,bonanza.model.analysis.ModuleExtensionListSummary>.
+type UsedModuleExtensions_Value_ModuleExtensionNodeBuilder = btree.NodeBuilder[ModuleExtensionView, ModuleExtensionListSummaryView]
+
+// UsedModuleExtensions_Value_ModuleExtensionNode_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.ModuleExtension,bonanza.model.analysis.ModuleExtensionListSummary>.Parent.
+type UsedModuleExtensions_Value_ModuleExtensionNode_ParentBuilder = btree.Node_ParentBuilder[ModuleExtensionView, ModuleExtensionListSummaryView]
