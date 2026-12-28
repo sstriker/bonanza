@@ -103,10 +103,8 @@ func reportedFieldNumbers(nums []FieldNumber) []FieldNumber {
 // numbers that are reported when iterating over the fields of a record
 // having this presence mask.
 func decodedFieldNumbers(b []byte) []FieldNumber {
-	mask, _, highFieldsCount := readPresenceMask(b)
-	h := recordHeader{mask: mask, highFieldsCount: highFieldsCount}
 	var nums []FieldNumber
-	for _, num := range h.fieldNumbers() {
+	for _, num := range readRecordHeader(b).fieldNumbers() {
 		nums = append(nums, num)
 	}
 	return nums
@@ -278,6 +276,24 @@ func TestPresenceMaskCanonical(t *testing.T) {
 		require.Equal(t, reportedFieldNumbers(nums), decodedFieldNumbers(b))
 	}
 	require.Greater(t, accepted, 10000)
+}
+
+func TestPresenceMaskSingleGroup(t *testing.T) {
+	// The first bytes that isSingleGroup() reports should be exactly
+	// the ones that form a valid presence mask on their own, which
+	// decodes to the byte itself.
+	for c := range 256 {
+		b := []byte{byte(c)}
+		sizeBytes, err := validatePresenceMask(b)
+		valid := err == nil && sizeBytes == 1
+		require.Equal(t, valid, isSingleGroup(byte(c)), "byte 0x%02x", c)
+		if valid {
+			mask, maskSizeBytes, highFieldsCount := readPresenceMask(b)
+			require.Equal(t, uint64(c), mask)
+			require.Equal(t, 1, maskSizeBytes)
+			require.Equal(t, 0, highFieldsCount)
+		}
+	}
 }
 
 func TestPresenceMaskInvalid(t *testing.T) {

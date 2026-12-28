@@ -190,6 +190,24 @@ func TestRecord(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("SingleGroupPresenceMask", func(t *testing.T) {
+		// Presence masks consisting of a single group are
+		// decoded without inspecting any further bytes. The
+		// cumulative sizes still need to be validated.
+		_, err := protorecord.ParseRecord(mustNewRegion([]byte{0x0c}))
+		require.EqualError(t, err, "record header contains 1 sizes, which exceeds the size of the record")
+		_, err = protorecord.ParseRecord(mustNewRegion([]byte{0x0c, 0x0c, 'a', 'b'}))
+		require.EqualError(t, err, "field 1 starts at offset 3, which exceeds the size of the payloads of 2 bytes")
+
+		// First bytes that hold no field bits are skips, and
+		// first bytes that have their top bit set are followed
+		// by more tokens. Both need to be validated.
+		for _, data := range [][]byte{{0x00}, {0x01}, {0x80}, {0x84}} {
+			_, err := protorecord.ParseRecord(mustNewRegion(data))
+			require.EqualError(t, err, "presence mask is truncated")
+		}
+	})
 }
 
 func TestLinks(t *testing.T) {

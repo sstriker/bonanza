@@ -82,6 +82,54 @@ func TestField(t *testing.T) {
 		require.Error(t, protorecord.ValidatePackedField(protorecord.AppendInt(nil, 7), protorecord.FieldLayoutListOfFlaggedElements, 0, validateInt, validatePackedInt))
 	})
 
+	t.Run("ValidateList", func(t *testing.T) {
+		// Every element of a list should be validated, together
+		// with its own flag.
+		elements := [][]byte{[]byte("a"), nil, []byte("bc"), []byte("d")}
+		flags := []bool{true, false, true, false}
+		data := protorecord.AppendList(nil, []int{1, 0, 2, 1}, func(i int) bool { return flags[i] }, func(dst []byte, i int) []byte {
+			return append(dst, elements[i]...)
+		})
+		var actualElements [][]byte
+		var actualFlags []bool
+		require.NoError(t, protorecord.ValidateFieldElements(mustNewRegion(data), protorecord.FieldLayoutListOfFlaggedElements, func(i int, element protorecord.Region, hasLinks bool) error {
+			require.Equal(t, len(actualElements), i)
+			actualElements = append(actualElements, element.Raw())
+			actualFlags = append(actualFlags, hasLinks)
+			return nil
+		}))
+		require.Equal(t, [][]byte{[]byte("a"), {}, []byte("bc"), []byte("d")}, actualElements)
+		require.Equal(t, flags, actualFlags)
+
+		// Elements of message fields need to be flagged if and
+		// only if they contain links. Errors identify the
+		// element that is flagged incorrectly.
+		data = protorecord.AppendList(nil, []int{0, 0, 0}, func(i int) bool { return i == 1 }, func(dst []byte, _ int) []byte {
+			return dst
+		})
+		err := protorecord.ValidateMessageField[testmessages_pb.AnnotationView](mustNewRegion(data), protorecord.FieldLayoutListOfFlaggedElements, protorecord.DefaultMaximumDepth, 0)
+		require.ErrorIs(t, err, protorecord.ErrLinkFlagMismatch)
+		require.ErrorContains(t, err, "element 1: ")
+
+		// The same applies to elements that contain links in
+		// fields unknown to the schema, but are not flagged.
+		withLink := appendTestRecord(nil, map[protorecord.FieldNumber]testField{
+			30: {payload: []byte{0, 0, 0, 0}, layout: protorecord.FieldLayoutLinkOrMessageWithLinks},
+		})
+		listWithLink := func(flagged bool) protorecord.Region {
+			return mustNewRegion(protorecord.AppendList(nil, []int{0, len(withLink)}, func(i int) bool { return i == 1 && flagged }, func(dst []byte, i int) []byte {
+				if i == 1 {
+					return append(dst, withLink...)
+				}
+				return dst
+			}))
+		}
+		err = protorecord.ValidateMessageField[testmessages_pb.AnnotationView](listWithLink(false), protorecord.FieldLayoutListOfFlaggedElements, protorecord.DefaultMaximumDepth, 1)
+		require.ErrorIs(t, err, protorecord.ErrLinkFlagMismatch)
+		require.ErrorContains(t, err, "element 1: ")
+		require.NoError(t, protorecord.ValidateMessageField[testmessages_pb.AnnotationView](listWithLink(true), protorecord.FieldLayoutListOfFlaggedElements, protorecord.DefaultMaximumDepth, 1))
+	})
+
 	t.Run("PackedLinks", func(t *testing.T) {
 		// Links in packed lists can be located without a
 		// schema, but only if the list is flagged as holding
