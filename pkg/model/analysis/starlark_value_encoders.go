@@ -115,6 +115,13 @@ func (c *baseComputer[TReference, TMetadata]) ComputeStarlarkValueEncodersObject
 					model_parser.NewProtoObjectParser[TReference, model_starlark_pb.PackageGroup_SubpackagesView](),
 				),
 			),
+			StringList: model_parser.LookupParsedObjectReader(
+				c.parsedObjectPoolIngester,
+				model_parser.NewChainedObjectParser(
+					encodedObjectParser,
+					model_parser.NewProtoObjectParser[TReference, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]](),
+				),
+			),
 			FileReader: fileReader,
 		},
 		bzlFileBuiltins: c.bzlFileBuiltins,

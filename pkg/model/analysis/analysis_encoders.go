@@ -43,7 +43,6 @@ type Readers[TReference any] struct {
 	TargetActionDefinition                 model_parser.MessageObjectReader[TReference, model_analysis_pb.TargetActionDefinitionView]
 	TargetDependencies                     model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.TargetDependenciesListView]]
 	TargetLabel                            model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.TargetLabelListView]]
-	TestSuiteTest                          model_parser.MessageObjectReader[TReference, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]]
 }
 
 // Creators contains MessageObjectCreators that can be used to create
@@ -210,13 +209,6 @@ func (c *baseComputer[TReference, TMetadata]) ComputeAnalysisEncodersObject(valu
 				model_parser.NewChainedObjectParser(
 					encodedObjectParser,
 					model_parser.NewProtoObjectParser[TReference, list_pb.ListView[model_analysis_pb.TargetLabelListView]](),
-				),
-			),
-			TestSuiteTest: model_parser.LookupParsedObjectReader(
-				c.parsedObjectPoolIngester,
-				model_parser.NewChainedObjectParser(
-					encodedObjectParser,
-					model_parser.NewProtoObjectParser[TReference, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]](),
 				),
 			),
 		},

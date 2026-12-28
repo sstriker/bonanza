@@ -12,7 +12,6 @@ import (
 	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
 	model_encoding "bonanza.build/pkg/model/encoding"
-	model_parser "bonanza.build/pkg/model/parser"
 	model_starlark "bonanza.build/pkg/model/starlark"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
@@ -39,11 +38,6 @@ func (r fakeExistingRulesResolver) LookupExistingRule(targetName label.TargetNam
 	return r.definitionView(targetName.String()), nil
 }
 
-func (fakeExistingRulesResolver) GetTestSuiteTestReader() model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]] {
-	// Tests of test_suite() targets are always stored inline.
-	return nil
-}
-
 func (r fakeExistingRulesResolver) ForEachExistingRule(yield func(targetName label.TargetName, definition model_core.Message[model_starlark_pb.Target_DefinitionView, object.LocalReference]) error) error {
 	for _, name := range slices.Sorted(func(yield func(string) bool) {
 		for name := range r {
@@ -57,6 +51,18 @@ func (r fakeExistingRulesResolver) ForEachExistingRule(yield func(targetName lab
 		}
 	}
 	return nil
+}
+
+// storedExistingRulesResolver is an implementation of
+// ExistingRulesResolver that only supports looking up a single target,
+// whose definition may refer to other objects.
+type storedExistingRulesResolver struct {
+	model_starlark.ExistingRulesResolver[object.LocalReference]
+	definition model_core.Message[model_starlark_pb.Target_DefinitionView, object.LocalReference]
+}
+
+func (r storedExistingRulesResolver) LookupExistingRule(targetName label.TargetName) (model_core.Message[model_starlark_pb.Target_DefinitionView, object.LocalReference], error) {
+	return r.definition, nil
 }
 
 func TestExistingRules(t *testing.T) {
@@ -299,6 +305,60 @@ func TestExistingRules(t *testing.T) {
 		alias, _, err := existingRules.Get(thread, eval.String("alias"))
 		require.NoError(t, err)
 		require.Error(t, alias.(eval.Dict).SetKey(thread, eval.String("x"), eval.None))
+	})
+
+	t.Run("TestSuiteTestsInOtherObjects", func(t *testing.T) {
+		// Lists of tests that are too large to store in a
+		// single object are stored as B-trees. Their objects
+		// should be read using the Starlark value readers.
+		encoder := model_encoding.NewChainedDeterministicBinaryEncoder(nil)
+		store := &inMemoryObjectStore{objects: map[object.LocalReference]*object.Contents{}}
+		definition, err := toTopLevelView[model_starlark_pb.Target_DefinitionView](model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[model_core.NoopReferenceMetadata]) (*model_starlark_pb.Target_DefinitionBuilder, error) {
+			tests, err := model_starlark.NewValueCreators[model_core.NoopReferenceMetadata](object.SHA256V1ReferenceFormat, encoder).StringList.CreateObject(
+				model_core.NewSimplePatchedMessage[model_core.NoopReferenceMetadata](
+					(&list_pb.ListBuilder[model_starlark_pb.TestSuite_TestNodeView]{}).
+						SetElements(protorecord.BuildRepeatedMessage(
+							(&model_starlark_pb.TestSuite_TestNodeBuilder{}).
+								SetLeaf(wellknown.NewStringValue("@@main+//foo:a")).Build(),
+							(&model_starlark_pb.TestSuite_TestNodeBuilder{}).
+								SetLeaf(wellknown.NewStringValue("@@main+//foo:b")).Build(),
+						)).
+						Build(),
+				),
+			)
+			if err != nil {
+				return nil, err
+			}
+			reference, err := patcher.CaptureAndAddDecodableReference(t.Context(), tests, store)
+			if err != nil {
+				return nil, err
+			}
+			return (&model_starlark_pb.Target_DefinitionBuilder{}).
+				SetTestSuite((&model_starlark_pb.TestSuiteBuilder{}).
+					SetTests(protorecord.BuildRepeatedMessage(
+						(&model_starlark_pb.TestSuite_TestNodeBuilder{}).
+							SetParent((&model_starlark_pb.TestSuite_TestNode_ParentBuilder{}).
+								SetReference(reference.Build()).Build()).Build(),
+						(&model_starlark_pb.TestSuite_TestNodeBuilder{}).
+							SetLeaf(wellknown.NewStringValue("@@main+//foo:c")).Build(),
+					)).Build()), nil
+		}))
+		require.NoError(t, err)
+
+		thread := newThread(t, storedExistingRulesResolver{definition: definition.Decay()})
+		thread.SetLocal(model_starlark.ValueDecodingOptionsKey, &model_starlark.ValueDecodingOptions[object.LocalReference]{
+			Readers: &model_starlark.ValueReaders[object.LocalReference]{
+				StringList: newViewListReader[model_starlark_pb.TestSuite_TestNodeView](store, encoder),
+			},
+			LabelCreator: func(l label.ResolvedLabel) (eval.Value, error) {
+				return model_starlark.NewLabel[object.LocalReference, model_core.CreatedObjectTree](l), nil
+			},
+		})
+		existingRule, err := eval.Call(thread, nativeExistingRule, eval.Args{Positional: []eval.Value{eval.String("suite")}})
+		require.NoError(t, err)
+		tests, _, err := existingRule.(eval.Dict).Get(thread, eval.String("tests"))
+		require.NoError(t, err)
+		require.Equal(t, `(":a", ":b", ":c")`, util.Must(eval.Repr(thread, tests)))
 	})
 
 	t.Run("OmitMacroInternals", func(t *testing.T) {

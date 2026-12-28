@@ -19,9 +19,9 @@ import (
 // allTestSuiteTests returns the labels of the tests and test suites
 // that are listed in the "tests" attribute of a test suite. As this
 // list may be large, it is stored as a B-tree.
-func allTestSuiteTests[TReference object.BasicReference](ctx context.Context, analysisReaders *Readers[TReference], tests model_core.Message[protorecord.RepeatedMessage[model_starlark_pb.TestSuite_TestNodeView], TReference], errOut *error) iter.Seq[string] {
+func allTestSuiteTests[TReference object.BasicReference](ctx context.Context, valueReaders *model_starlark.ValueReaders[TReference], tests model_core.Message[protorecord.RepeatedMessage[model_starlark_pb.TestSuite_TestNodeView], TReference], errOut *error) iter.Seq[string] {
 	return func(yield func(string) bool) {
-		for test := range btree.AllLeaves(ctx, analysisReaders.TestSuiteTest, tests, errOut) {
+		for test := range btree.AllLeaves(ctx, valueReaders.StringList, tests, errOut) {
 			if !yield(test.Message.GetValue()) {
 				return
 			}
@@ -31,13 +31,13 @@ func allTestSuiteTests[TReference object.BasicReference](ctx context.Context, an
 
 func (c *baseComputer[TReference, TMetadata]) ComputeTestSuiteTestsValue(ctx context.Context, key model_analysis_pb.TestSuiteTests_KeyView, e TestSuiteTestsEnvironment[TReference, TMetadata]) (PatchedTestSuiteTestsValue[TMetadata], error) {
 	analysisEncoders, gotAnalysisEncoders := getAnalysisEncoders(e)
+	valueReaders, gotValueReaders := getStarlarkValueReaders(e)
 
 	targetValue := e.GetTargetValue((&model_analysis_pb.Target_KeyBuilder{}).
 		SetLabel(key.GetLabel()))
-	if !targetValue.IsSet() || !gotAnalysisEncoders {
+	if !targetValue.IsSet() || !gotAnalysisEncoders || !gotValueReaders {
 		return PatchedTestSuiteTestsValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
-	analysisReaders := &analysisEncoders.Readers
 	targetValueDefinition := targetValue.Message.GetDefinition()
 	if !targetValueDefinition.IsSet() {
 		return PatchedTestSuiteTestsValue[TMetadata]{}, fmt.Errorf("target %#v does not exist", key.GetLabel())
@@ -101,7 +101,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTestSuiteTestsValue(ctx con
 		return nil
 	}
 	var errIter error
-	for testLabelStr := range allTestSuiteTests(ctx, analysisReaders, model_core.Nested(targetValue, testSuite.GetTests()), &errIter) {
+	for testLabelStr := range allTestSuiteTests(ctx, valueReaders, model_core.Nested(targetValue, testSuite.GetTests()), &errIter) {
 		testLabel, err := canonicalizeQueryLabel(testLabelStr)
 		if err != nil {
 			return PatchedTestSuiteTestsValue[TMetadata]{}, err
