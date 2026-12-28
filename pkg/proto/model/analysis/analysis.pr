@@ -2417,9 +2417,10 @@ message PackagesAtAndBelow {
 
     // List of relative paths that can be appended to the base package
     // to obtain packages below the base package containing a
-    // BUILD.bazel or BUILD file. Paths are sorted lexicographically by
-    // their components.
-    repeated string packages_below_base_package = 2;
+    // BUILD.bazel or BUILD file. Paths are unique, and sorted
+    // lexicographically by their components. As a repo may contain many
+    // packages, the paths are stored as a B-tree.
+    repeated PathNode packages_below_base_package = 2;
   }
 }
 

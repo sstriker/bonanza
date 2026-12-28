@@ -139,8 +139,13 @@ func (c *baseComputer[TReference, TMetadata]) computeTopLevelPackageValue(ctx co
 			if !packagesAtAndBelowValue.IsSet() {
 				return nil, evaluation.ErrMissingDependency
 			}
+			subpackages, err := readPathNodes(ctx, &analysisEncoders.Readers, model_core.Nested(packagesAtAndBelowValue, packagesAtAndBelowValue.Message.GetPackagesBelowBasePackage()))
+			if err != nil {
+				return nil, fmt.Errorf("failed to read subpackages: %w", err)
+			}
 			// Sort results in the same way as glob().
-			return slices.Sorted(packagesAtAndBelowValue.Message.GetPackagesBelowBasePackage().Values()), nil
+			slices.Sort(subpackages)
+			return subpackages, nil
 		})
 
 		targetRegistrar := model_starlark.NewTargetRegistrar(
