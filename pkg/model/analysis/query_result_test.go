@@ -48,3 +48,79 @@ func TestQueryResult(t *testing.T) {
 				SetDefinition((&model_starlark_pb.Target_DefinitionBuilder{}).
 					SetSourceFileTarget((&model_starlark_pb.SourceFileTargetBuilder{}).Build()).Build()).Build()).Build())), value.Message)
 }
+
+func TestQueryResultDependencyOrder(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(t.Context(), t)
+	bct := newBaseComputerTester(ctrl)
+
+	e := NewMockQueryResultEnvironmentForTesting(ctrl)
+	e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+	e.EXPECT().GetRootModuleValue(
+		eqKey(&model_analysis_pb.RootModule_KeyBuilder{}),
+	).Return(testMessageBuilderView[model_analysis_pb.RootModule_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.RootModule_ValueBuilder{}).
+		SetRootModuleName("main")))).AnyTimes()
+	e.EXPECT().GetQueryExpansionValue(
+		eqKey((&model_analysis_pb.QueryExpansion_KeyBuilder{}).SetQuery("@@main+//...").SetIncludeImplicitDeps(false)),
+	).Return(testMessageBuilderView[model_analysis_pb.QueryExpansion_ValueView](newQueryExpansionValue(
+		"@@main+//a:x",
+		"@@main+//a/c:v",
+		"@@main+//a-b:w",
+		"@@main+//b:y",
+		"@@other+//:z",
+	)))
+
+	// Dependencies on targets that are not part of the results
+	// must be ignored, as must dependencies that cannot be resolved,
+	// and implicit dependencies if they are not requested. There is a cycle between //a:x and //b:y.
+	expectPackageDependencies := func(canonicalPackage string, targets ...*model_analysis_pb.TargetDependenciesBuilder) {
+		elements := make([]protorecord.Built[model_analysis_pb.TargetDependenciesListView], 0, len(targets))
+		for _, target := range targets {
+			elements = append(elements, (&model_analysis_pb.TargetDependenciesListBuilder{}).SetLeaf(target.Build()).Build())
+		}
+		e.EXPECT().GetPackageDependenciesValue(
+			eqKey((&model_analysis_pb.PackageDependencies_KeyBuilder{}).SetPackage(canonicalPackage)),
+		).Return(testMessageBuilderView[model_analysis_pb.PackageDependencies_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](
+			(&model_analysis_pb.PackageDependencies_ValueBuilder{}).SetTargets(protorecord.BuildRepeatedMessage(elements...)),
+		))).AnyTimes()
+	}
+	targetDependencies := func(targetName string, explicitDependencies, implicitDependencies []string) *model_analysis_pb.TargetDependenciesBuilder {
+		b := setTestMessages(&model_analysis_pb.TargetDependenciesBuilder{}, newTargetLabels(explicitDependencies...), (*model_analysis_pb.TargetDependenciesBuilder).SetExplicitDependencies)
+		return setTestMessages(b, newTargetLabels(implicitDependencies...), (*model_analysis_pb.TargetDependenciesBuilder).SetImplicitDependencies).
+			SetTargetName(targetName)
+	}
+	expectPackageDependencies("@@main+//a", targetDependencies("x", []string{"@@main+//b:y", "@@main+//d:outside", "@@other+//:z"}, []string{"@@main+//a/c:v"}))
+	expectPackageDependencies("@@main+//a/c", targetDependencies("v", []string{"@@main+//a:x"}, nil))
+	expectPackageDependencies("@@main+//a-b", targetDependencies("w", nil, nil).
+		SetUnresolvedExplicitDependencies(protorecord.BuildRepeatedString("@@[unknown repo 'foo' requested from @@main+]//:x")))
+	expectPackageDependencies("@@main+//b", targetDependencies("y", []string{"@@main+//a:x", "@@main+//a-b:w"}, nil))
+	// Source files that are not referenced by exports_files()
+	// have no entries. The package is then checked for macro
+	// instances that may declare them.
+	expectPackageDependencies("@@other+")
+	e.EXPECT().GetPackageValue(
+		eqKey((&model_analysis_pb.Package_KeyBuilder{}).SetLabel("@@other+")),
+	).Return(testMessageBuilderView[model_analysis_pb.Package_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](&model_analysis_pb.Package_ValueBuilder{}))).AnyTimes()
+
+	value, err := bct.computer.ComputeQueryResultValue(ctx, testMessageBuilderView[model_analysis_pb.QueryResult_KeyView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.QueryResult_KeyBuilder{}).
+		SetQuery("@@main+//...").
+		SetDefinitionDetail(model_analysis_pb.QueryTarget_NONE).
+		SetOrder(model_analysis_pb.QueryResult_DEPENDENCIES))).Message, e)
+	require.NoError(t, err)
+
+	// Like Bazel, labels in the root module's repo come first, and
+	// package paths are compared as strings, so that //a-b sorts
+	// before //a/c. A depth-first search is performed from //a:x,
+	// which visits //b:y, //a-b:w and @@other+//:z. A search
+	// performed from //a/c:v visits no other targets.
+	var labels []string
+	for target := range testBuilderView[model_analysis_pb.QueryResult_ValueView](value.Message).GetTargets().Values() {
+		labels = append(labels, target.GetLeaf().GetLabel())
+	}
+	require.Equal(t, []string{
+		"@@main+//a/c:v",
+		"@@main+//a:x",
+		"@@other+//:z",
+		"@@main+//b:y",
+		"@@main+//a-b:w",
+	}, labels)
+}
