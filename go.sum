@@ -35,7 +35,6 @@ github.com/buildbarn/go-cdc v0.0.11 h1:NzillzWgzFhQ429CC/GkgzM5hrLEykIHJA6bpLy1p
 github.com/buildbarn/go-cdc v0.0.11/go.mod h1:vImAFzKmVqxoy9mKuh7wrD3bl3s2VDL5+0Ma6sLxRWA=
 github.com/buildbarn/go-sha256tree v0.0.0-20250310211320-0f70f20e855b h1:IKUxixGBm9UxobU7c248z0BF0ojG19uoSLz8MFZM/KA=
 github.com/buildbarn/go-sha256tree v0.0.0-20250310211320-0f70f20e855b/go.mod h1:e7g3/yWApcg+PpDqd4eQEEV8pexQmfCgK3frP+1Wuvk=
-github.com/buildbarn/go-xdr v0.0.0-20261005144839-a2095890273e/go.mod h1:zO8MAbsa53deqysDsONWhnRaj8fNFKDU96pKWrvieOw=
 github.com/buildbarn/go-xdr v0.0.0-20261221210941-71b2a3ac01f0 h1:OFKxPLoYtd+LrbGxpNYvE9jBeSdtifedOXqgvveNyWk=
 github.com/buildbarn/go-xdr v0.0.0-20261221210941-71b2a3ac01f0/go.mod h1:zO8MAbsa53deqysDsONWhnRaj8fNFKDU96pKWrvieOw=
 github.com/census-instrumentation/opencensus-proto v0.2.1/go.mod h1:f6KPmirojxKA12rnyqOA5BBL4O983OfeGPqjHWSTneU=

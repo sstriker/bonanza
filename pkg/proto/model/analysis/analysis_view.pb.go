@@ -99,6 +99,44 @@ func (x DirectoryLayout) String() string {
 	return strconv.Itoa(int(x))
 }
 
+type ExecutionProgress_Stage int32
+
+const (
+	ExecutionProgress_QUEUED                ExecutionProgress_Stage = 0
+	ExecutionProgress_EXECUTING             ExecutionProgress_Stage = 1
+	ExecutionProgress_SCHEDULER_UNAVAILABLE ExecutionProgress_Stage = 2
+)
+
+// Enum value maps for ExecutionProgress_Stage.
+var (
+	ExecutionProgress_Stage_name = map[int32]string{
+		0: "QUEUED",
+		1: "EXECUTING",
+		2: "SCHEDULER_UNAVAILABLE",
+	}
+	ExecutionProgress_Stage_value = map[string]int32{
+		"QUEUED":                0,
+		"EXECUTING":             1,
+		"SCHEDULER_UNAVAILABLE": 2,
+	}
+)
+
+// Enum returns a pointer to a copy of the enum value.
+func (x ExecutionProgress_Stage) Enum() *ExecutionProgress_Stage {
+	p := new(ExecutionProgress_Stage)
+	*p = x
+	return p
+}
+
+// String returns the name of the enum value, or its number if it
+// does not have a name.
+func (x ExecutionProgress_Stage) String() string {
+	if name, ok := ExecutionProgress_Stage_name[int32(x)]; ok {
+		return name
+	}
+	return strconv.Itoa(int(x))
+}
+
 type ExtractOptions_Format int32
 
 const (
@@ -187,6 +225,41 @@ func (x Args_UseParamFile_Format) String() string {
 	return strconv.Itoa(int(x))
 }
 
+type QueryResult_Order int32
+
+const (
+	QueryResult_LABEL        QueryResult_Order = 0
+	QueryResult_DEPENDENCIES QueryResult_Order = 1
+)
+
+// Enum value maps for QueryResult_Order.
+var (
+	QueryResult_Order_name = map[int32]string{
+		0: "LABEL",
+		1: "DEPENDENCIES",
+	}
+	QueryResult_Order_value = map[string]int32{
+		"LABEL":        0,
+		"DEPENDENCIES": 1,
+	}
+)
+
+// Enum returns a pointer to a copy of the enum value.
+func (x QueryResult_Order) Enum() *QueryResult_Order {
+	p := new(QueryResult_Order)
+	*p = x
+	return p
+}
+
+// String returns the name of the enum value, or its number if it
+// does not have a name.
+func (x QueryResult_Order) String() string {
+	if name, ok := QueryResult_Order_name[int32(x)]; ok {
+		return name
+	}
+	return strconv.Itoa(int(x))
+}
+
 type QueryTarget_DefinitionDetail int32
 
 const (
@@ -220,41 +293,6 @@ func (x QueryTarget_DefinitionDetail) Enum() *QueryTarget_DefinitionDetail {
 // does not have a name.
 func (x QueryTarget_DefinitionDetail) String() string {
 	if name, ok := QueryTarget_DefinitionDetail_name[int32(x)]; ok {
-		return name
-	}
-	return strconv.Itoa(int(x))
-}
-
-type RawActionResult_Progress_Stage int32
-
-const (
-	RawActionResult_Progress_QUEUED    RawActionResult_Progress_Stage = 0
-	RawActionResult_Progress_EXECUTING RawActionResult_Progress_Stage = 1
-)
-
-// Enum value maps for RawActionResult_Progress_Stage.
-var (
-	RawActionResult_Progress_Stage_name = map[int32]string{
-		0: "QUEUED",
-		1: "EXECUTING",
-	}
-	RawActionResult_Progress_Stage_value = map[string]int32{
-		"QUEUED":    0,
-		"EXECUTING": 1,
-	}
-)
-
-// Enum returns a pointer to a copy of the enum value.
-func (x RawActionResult_Progress_Stage) Enum() *RawActionResult_Progress_Stage {
-	p := new(RawActionResult_Progress_Stage)
-	*p = x
-	return p
-}
-
-// String returns the name of the enum value, or its number if it
-// does not have a name.
-func (x RawActionResult_Progress_Stage) String() string {
-	if name, ok := RawActionResult_Progress_Stage_name[int32(x)]; ok {
 		return name
 	}
 	return strconv.Itoa(int(x))
@@ -663,6 +701,113 @@ func (v ExecuteRequestView) HasUnknownFields() bool {
 		}
 		return false
 	})
+}
+
+// ExecutionProgressView is a read-only view of message bonanza.model.analysis.ExecutionProgress.
+type ExecutionProgressView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (ExecutionProgressView) FromValidatedRegion(r protorecord.Region) ExecutionProgressView {
+	return ExecutionProgressView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.ExecutionProgress. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (ExecutionProgressView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("ExecutionProgress").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.ExecutionProgress
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v ExecutionProgressView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (ExecutionProgressView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return ExecutionProgressView{}, err
+	}
+	return ExecutionProgressView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.ExecutionProgress.
+func (ExecutionProgressView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateInt(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedInt(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ExecutionProgress", "stage", err)
+			}
+		case 2:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ExecutionProgress", "attempt", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetStage returns the value of field stage.
+func (v ExecutionProgressView) GetStage() ExecutionProgress_Stage {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return ExecutionProgress_Stage(protorecord.DecodeInt(payload))
+}
+
+// GetAttempt returns the value of field attempt.
+func (v ExecutionProgressView) GetAttempt() uint32 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 2)
+	return uint32(protorecord.DecodeUint(payload))
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v ExecutionProgressView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v ExecutionProgressView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v ExecutionProgressView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0, nil)
 }
 
 // AnalysisEncodersView is a read-only view of message bonanza.model.analysis.AnalysisEncoders.
@@ -5175,6 +5320,267 @@ func (v CompiledBzlFileGlobal_ValueView) HasUnknownFields() bool {
 	})
 }
 
+// ComposedFileContentsView is a read-only view of message bonanza.model.analysis.ComposedFileContents.
+type ComposedFileContentsView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (ComposedFileContentsView) FromValidatedRegion(r protorecord.Region) ComposedFileContentsView {
+	return ComposedFileContentsView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.ComposedFileContents. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (ComposedFileContentsView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("ComposedFileContents").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.ComposedFileContents
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v ComposedFileContentsView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (ComposedFileContentsView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return ComposedFileContentsView{}, err
+	}
+	return ComposedFileContentsView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.ComposedFileContents.
+func (ComposedFileContentsView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v ComposedFileContentsView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v ComposedFileContentsView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v ComposedFileContentsView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+}
+
+// ComposedFileContents_KeyView is a read-only view of message bonanza.model.analysis.ComposedFileContents.Key.
+type ComposedFileContents_KeyView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (ComposedFileContents_KeyView) FromValidatedRegion(r protorecord.Region) ComposedFileContents_KeyView {
+	return ComposedFileContents_KeyView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.ComposedFileContents.Key. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (ComposedFileContents_KeyView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("ComposedFileContents").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Key").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.ComposedFileContents.Key
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v ComposedFileContents_KeyView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (ComposedFileContents_KeyView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return ComposedFileContents_KeyView{}, err
+	}
+	return ComposedFileContents_KeyView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.ComposedFileContents.Key.
+func (ComposedFileContents_KeyView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[starlark.FileView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ComposedFileContents.Key", "file", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetFile returns the value of field file.
+func (v ComposedFileContents_KeyView) GetFile() starlark.FileView {
+	return starlark.FileView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v ComposedFileContents_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v ComposedFileContents_KeyView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v ComposedFileContents_KeyView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return starlark.FileView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// ComposedFileContents_ValueView is a read-only view of message bonanza.model.analysis.ComposedFileContents.Value.
+type ComposedFileContents_ValueView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (ComposedFileContents_ValueView) FromValidatedRegion(r protorecord.Region) ComposedFileContents_ValueView {
+	return ComposedFileContents_ValueView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.ComposedFileContents.Value. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (ComposedFileContents_ValueView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("ComposedFileContents").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.ComposedFileContents.Value
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v ComposedFileContents_ValueView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (ComposedFileContents_ValueView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return ComposedFileContents_ValueView{}, err
+	}
+	return ComposedFileContents_ValueView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.ComposedFileContents.Value.
+func (ComposedFileContents_ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[btree.NodeView[filesystem.FilePartView, filesystem.FileSummaryView]](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ComposedFileContents.Value", "contents", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetContents returns the value of field contents.
+func (v ComposedFileContents_ValueView) GetContents() btree.NodeView[filesystem.FilePartView, filesystem.FileSummaryView] {
+	return btree.NodeView[filesystem.FilePartView, filesystem.FileSummaryView]{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v ComposedFileContents_ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v ComposedFileContents_ValueView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v ComposedFileContents_ValueView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return btree.NodeView[filesystem.FilePartView, filesystem.FileSummaryView]{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
 // FormattedValuesView is a read-only view of message bonanza.model.analysis.FormattedValues.
 type FormattedValuesView struct {
 	protorecord.Message
@@ -6052,6 +6458,10 @@ func (TargetActionDefinitionView) validate(r protorecord.Region, maximumDepth, l
 			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.TargetActionDefinition", "use_default_shell_env", err)
 			}
+		case 9:
+			if err := protorecord.ValidateMessageField[wellknown.DurationView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetActionDefinition", "execution_timeout", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -6105,6 +6515,11 @@ func (v TargetActionDefinitionView) GetUseDefaultShellEnv() bool {
 	return protorecord.DecodeLastBool(payload)
 }
 
+// GetExecutionTimeout returns the value of field execution_timeout.
+func (v TargetActionDefinitionView) GetExecutionTimeout() wellknown.DurationView {
+	return wellknown.DurationView{Message: protorecord.GetRecordMessage(v.Message, 9)}
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v TargetActionDefinitionView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -6121,7 +6536,7 @@ func (v TargetActionDefinitionView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v TargetActionDefinitionView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x3fc, 0x1ec, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x7fc, 0x5ec, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return spill.SpillableView[TargetActionDefinitionView, list.ListView[btree.NodeView[starlark.ValueView, starlark.ValueListSummaryView]]]{Message: element}.HasUnknownFields()
@@ -6135,6 +6550,8 @@ func (v TargetActionDefinitionView) HasUnknownFields() bool {
 			return spill.SpillableView[TargetActionDefinitionView, list.ListView[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]]]{Message: element}.HasUnknownFields()
 		case 7:
 			return spill.SpillableView[TargetActionDefinitionView, list.ListView[btree.NodeView[command.EnvironmentVariableView, command.EnvironmentVariableListSummaryView]]]{Message: element}.HasUnknownFields()
+		case 9:
+			return wellknown.DurationView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -6212,6 +6629,10 @@ func (TargetOutputDefinitionView) validate(r protorecord.Region, maximumDepth, l
 			if err := protorecord.ValidateMessageField[TargetOutputDefinition_WriteView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.TargetOutputDefinition", "write", err)
 			}
+		case 7:
+			if err := protorecord.ValidateMessageField[TargetOutputDefinition_ComposeView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetOutputDefinition", "compose", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -6220,7 +6641,7 @@ func (TargetOutputDefinitionView) validate(r protorecord.Region, maximumDepth, l
 			}
 		}
 	}
-	if err := record.CheckOneof(0xf8); err != nil {
+	if err := record.CheckOneof(0x1f8); err != nil {
 		return protorecord.FieldError("bonanza.model.analysis.TargetOutputDefinition", "source", err)
 	}
 	return nil
@@ -6235,6 +6656,7 @@ const TargetOutputDefinition_ExpandTemplate_case case_TargetOutputDefinition_Sou
 const TargetOutputDefinition_StaticPackageDirectory_case case_TargetOutputDefinition_Source = 4
 const TargetOutputDefinition_Symlink_case case_TargetOutputDefinition_Source = 5
 const TargetOutputDefinition_Write_case case_TargetOutputDefinition_Source = 6
+const TargetOutputDefinition_Compose_case case_TargetOutputDefinition_Source = 7
 
 // String returns the name of the member of the oneof.
 func (x case_TargetOutputDefinition_Source) String() string {
@@ -6251,6 +6673,8 @@ func (x case_TargetOutputDefinition_Source) String() string {
 		return "symlink"
 	case TargetOutputDefinition_Write_case:
 		return "write"
+	case TargetOutputDefinition_Compose_case:
+		return "compose"
 	default:
 		return strconv.Itoa(int(x))
 	}
@@ -6258,7 +6682,7 @@ func (x case_TargetOutputDefinition_Source) String() string {
 
 // WhichSource returns which member of oneof source is set.
 func (v TargetOutputDefinitionView) WhichSource() case_TargetOutputDefinition_Source {
-	return case_TargetOutputDefinition_Source(protorecord.WhichRecordField(v.Region(), 0xf8))
+	return case_TargetOutputDefinition_Source(protorecord.WhichRecordField(v.Region(), 0x1f8))
 }
 
 // GetActionId returns the value of field action_id.
@@ -6287,6 +6711,11 @@ func (v TargetOutputDefinitionView) GetWrite() TargetOutputDefinition_WriteView 
 	return TargetOutputDefinition_WriteView{Message: protorecord.GetRecordMessage(v.Message, 6)}
 }
 
+// GetCompose returns the value of field compose.
+func (v TargetOutputDefinitionView) GetCompose() TargetOutputDefinition_ComposeView {
+	return TargetOutputDefinition_ComposeView{Message: protorecord.GetRecordMessage(v.Message, 7)}
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v TargetOutputDefinitionView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -6303,7 +6732,7 @@ func (v TargetOutputDefinitionView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v TargetOutputDefinitionView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xf8, 0xf0, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1f8, 0x1f0, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 3:
 			return TargetOutputDefinition_ExpandTemplateView{Message: element}.HasUnknownFields()
@@ -6313,6 +6742,8 @@ func (v TargetOutputDefinitionView) HasUnknownFields() bool {
 			return TargetOutputDefinition_SymlinkView{Message: element}.HasUnknownFields()
 		case 6:
 			return TargetOutputDefinition_WriteView{Message: element}.HasUnknownFields()
+		case 7:
+			return TargetOutputDefinition_ComposeView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -6740,6 +7171,134 @@ func (v TargetOutputDefinition_WriteView) HasUnknownFields() bool {
 		switch num {
 		case 1:
 			return ArgsView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// TargetOutputDefinition_ComposeView is a read-only view of message bonanza.model.analysis.TargetOutputDefinition.Compose.
+type TargetOutputDefinition_ComposeView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (TargetOutputDefinition_ComposeView) FromValidatedRegion(r protorecord.Region) TargetOutputDefinition_ComposeView {
+	return TargetOutputDefinition_ComposeView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.TargetOutputDefinition.Compose. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (TargetOutputDefinition_ComposeView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("TargetOutputDefinition").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Compose").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.TargetOutputDefinition.Compose
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v TargetOutputDefinition_ComposeView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (TargetOutputDefinition_ComposeView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return TargetOutputDefinition_ComposeView{}, err
+	}
+	return TargetOutputDefinition_ComposeView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.TargetOutputDefinition.Compose.
+func (TargetOutputDefinition_ComposeView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[starlark.FileView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetOutputDefinition.Compose", "segments", err)
+			}
+		case 2:
+			if err := protorecord.ValidateMessageField[btree.NodeView[starlark.ValueView, starlark.ValueListSummaryView]](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetOutputDefinition.Compose", "unique_sources", err)
+			}
+		case 3:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetOutputDefinition.Compose", "is_executable", err)
+			}
+		case 4:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetOutputDefinition.Compose", "source_indices", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetSegments returns the value of field segments.
+func (v TargetOutputDefinition_ComposeView) GetSegments() starlark.FileView {
+	return starlark.FileView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// GetUniqueSources returns the value of field unique_sources.
+func (v TargetOutputDefinition_ComposeView) GetUniqueSources() protorecord.RepeatedMessage[btree.NodeView[starlark.ValueView, starlark.ValueListSummaryView]] {
+	return protorecord.NewRepeatedMessageFromValidatedField[btree.NodeView[starlark.ValueView, starlark.ValueListSummaryView]](v.Message, 2)
+}
+
+// GetIsExecutable returns the value of field is_executable.
+func (v TargetOutputDefinition_ComposeView) GetIsExecutable() bool {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 3)
+	return protorecord.DecodeLastBool(payload)
+}
+
+// GetSourceIndices returns the value of field source_indices.
+func (v TargetOutputDefinition_ComposeView) GetSourceIndices() protorecord.RepeatedInt[uint32] {
+	return protorecord.NewRepeatedIntFromValidatedField[uint32](v.Message, 4)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v TargetOutputDefinition_ComposeView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v TargetOutputDefinition_ComposeView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v TargetOutputDefinition_ComposeView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0xc, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return starlark.FileView{Message: element}.HasUnknownFields()
+		case 2:
+			return btree.NodeView[starlark.ValueView, starlark.ValueListSummaryView]{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -9430,6 +9989,10 @@ func (ConfiguredRule_KeyView) validate(r protorecord.Region, maximumDepth, linkT
 			if err := protorecord.ValidateMessageField[core.DecodableReferenceView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.ConfiguredRule.Key", "configuration_reference", err)
 			}
+		case 3:
+			if err := protorecord.ValidateMessageField[ConstraintView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ConfiguredRule.Key", "exec_compatible_with", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -9452,6 +10015,11 @@ func (v ConfiguredRule_KeyView) GetConfigurationReference() core.DecodableRefere
 	return core.DecodableReferenceView{Message: protorecord.GetRecordMessage(v.Message, 2)}
 }
 
+// GetExecCompatibleWith returns the value of field exec_compatible_with.
+func (v ConfiguredRule_KeyView) GetExecCompatibleWith() protorecord.RepeatedMessage[ConstraintView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[ConstraintView](v.Message, 3)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ConfiguredRule_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -9468,10 +10036,12 @@ func (v ConfiguredRule_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ConfiguredRule_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x18, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
+		case 3:
+			return ConstraintView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -9737,6 +10307,10 @@ func (ConfiguredRuleUsage_KeyView) validate(r protorecord.Region, maximumDepth, 
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.ConfiguredRuleUsage.Key", "explicit_public_attr_indices", err)
 			}
+		case 4:
+			if err := protorecord.ValidateMessageField[ConstraintView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ConfiguredRuleUsage.Key", "exec_compatible_with", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -9764,6 +10338,11 @@ func (v ConfiguredRuleUsage_KeyView) GetExplicitPublicAttrIndices() protorecord.
 	return protorecord.NewRepeatedIntFromValidatedField[uint32](v.Message, 3)
 }
 
+// GetExecCompatibleWith returns the value of field exec_compatible_with.
+func (v ConfiguredRuleUsage_KeyView) GetExecCompatibleWith() protorecord.RepeatedMessage[ConstraintView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[ConstraintView](v.Message, 4)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ConfiguredRuleUsage_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -9780,10 +10359,12 @@ func (v ConfiguredRuleUsage_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ConfiguredRuleUsage_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0x28, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
+		case 4:
+			return ConstraintView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -13671,6 +14252,277 @@ func (v FileRoot_ValueView) HasUnknownFields() bool {
 	})
 }
 
+// FileTransitiveLoadsView is a read-only view of message bonanza.model.analysis.FileTransitiveLoads.
+type FileTransitiveLoadsView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (FileTransitiveLoadsView) FromValidatedRegion(r protorecord.Region) FileTransitiveLoadsView {
+	return FileTransitiveLoadsView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.FileTransitiveLoads. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (FileTransitiveLoadsView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("FileTransitiveLoads").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.FileTransitiveLoads
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v FileTransitiveLoadsView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (FileTransitiveLoadsView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return FileTransitiveLoadsView{}, err
+	}
+	return FileTransitiveLoadsView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.FileTransitiveLoads.
+func (FileTransitiveLoadsView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v FileTransitiveLoadsView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v FileTransitiveLoadsView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v FileTransitiveLoadsView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+}
+
+// FileTransitiveLoads_KeyView is a read-only view of message bonanza.model.analysis.FileTransitiveLoads.Key.
+type FileTransitiveLoads_KeyView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (FileTransitiveLoads_KeyView) FromValidatedRegion(r protorecord.Region) FileTransitiveLoads_KeyView {
+	return FileTransitiveLoads_KeyView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.FileTransitiveLoads.Key. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (FileTransitiveLoads_KeyView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("FileTransitiveLoads").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Key").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.FileTransitiveLoads.Key
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v FileTransitiveLoads_KeyView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (FileTransitiveLoads_KeyView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return FileTransitiveLoads_KeyView{}, err
+	}
+	return FileTransitiveLoads_KeyView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.FileTransitiveLoads.Key.
+func (FileTransitiveLoads_KeyView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.FileTransitiveLoads.Key", "label", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetLabel returns the value of field label.
+func (v FileTransitiveLoads_KeyView) GetLabel() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v FileTransitiveLoads_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v FileTransitiveLoads_KeyView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v FileTransitiveLoads_KeyView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
+}
+
+// FileTransitiveLoads_ValueView is a read-only view of message bonanza.model.analysis.FileTransitiveLoads.Value.
+type FileTransitiveLoads_ValueView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (FileTransitiveLoads_ValueView) FromValidatedRegion(r protorecord.Region) FileTransitiveLoads_ValueView {
+	return FileTransitiveLoads_ValueView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.FileTransitiveLoads.Value. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (FileTransitiveLoads_ValueView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("FileTransitiveLoads").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.FileTransitiveLoads.Value
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v FileTransitiveLoads_ValueView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (FileTransitiveLoads_ValueView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return FileTransitiveLoads_ValueView{}, err
+	}
+	return FileTransitiveLoads_ValueView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.FileTransitiveLoads.Value.
+func (FileTransitiveLoads_ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.FileTransitiveLoads.Value", "exists", err)
+			}
+		case 2:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.FileTransitiveLoads.Value", "transitive_loads", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetExists returns the value of field exists.
+func (v FileTransitiveLoads_ValueView) GetExists() bool {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.DecodeLastBool(payload)
+}
+
+// GetTransitiveLoads returns the value of field transitive_loads.
+func (v FileTransitiveLoads_ValueView) GetTransitiveLoads() protorecord.RepeatedString {
+	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 2)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v FileTransitiveLoads_ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v FileTransitiveLoads_ValueView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v FileTransitiveLoads_ValueView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0, nil)
+}
+
 // FilesInPackageView is a read-only view of message bonanza.model.analysis.FilesInPackage.
 type FilesInPackageView struct {
 	protorecord.Message
@@ -15196,6 +16048,10 @@ func (HttpFileContents_ProgressView) validate(r protorecord.Region, maximumDepth
 			if err := protorecord.ValidateMessageField[evaluation.ProgressCounterView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.HttpFileContents.Progress", "downloaded", err)
 			}
+		case 2:
+			if err := protorecord.ValidateMessageField[ExecutionProgressView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.HttpFileContents.Progress", "execution", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -15210,6 +16066,11 @@ func (HttpFileContents_ProgressView) validate(r protorecord.Region, maximumDepth
 // GetDownloaded returns the value of field downloaded.
 func (v HttpFileContents_ProgressView) GetDownloaded() evaluation.ProgressCounterView {
 	return evaluation.ProgressCounterView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// GetExecution returns the value of field execution.
+func (v HttpFileContents_ProgressView) GetExecution() ExecutionProgressView {
+	return ExecutionProgressView{Message: protorecord.GetRecordMessage(v.Message, 2)}
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -15228,10 +16089,12 @@ func (v HttpFileContents_ProgressView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v HttpFileContents_ProgressView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0xc, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return evaluation.ProgressCounterView{Message: element}.HasUnknownFields()
+		case 2:
+			return ExecutionProgressView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -22731,6 +23594,15 @@ func (QueryResult_KeyView) validate(r protorecord.Region, maximumDepth, linkTabl
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.QueryResult.Key", "definition_detail", err)
 			}
+		case 4:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateInt(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedInt(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.QueryResult.Key", "order", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -22760,6 +23632,12 @@ func (v QueryResult_KeyView) GetDefinitionDetail() QueryTarget_DefinitionDetail 
 	return QueryTarget_DefinitionDetail(protorecord.DecodeInt(payload))
 }
 
+// GetOrder returns the value of field order.
+func (v QueryResult_KeyView) GetOrder() QueryResult_Order {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 4)
+	return QueryResult_Order(protorecord.DecodeInt(payload))
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v QueryResult_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -22776,7 +23654,7 @@ func (v QueryResult_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v QueryResult_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0, nil)
+	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0, nil)
 }
 
 // QueryResult_ValueView is a read-only view of message bonanza.model.analysis.QueryResult.Value.
@@ -23485,13 +24363,8 @@ func (RawActionResult_ProgressView) validate(r protorecord.Region, maximumDepth,
 	for num, field := range record.Fields() {
 		switch num {
 		case 1:
-			payload := field.Region.Raw()
-			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
-				return protorecord.ValidateInt(value, 32)
-			}, func(value []byte) error {
-				return protorecord.ValidatePackedInt(value, 32)
-			}); err != nil {
-				return protorecord.FieldError("bonanza.model.analysis.RawActionResult.Progress", "stage", err)
+			if err := protorecord.ValidateMessageField[ExecutionProgressView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RawActionResult.Progress", "execution", err)
 			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
@@ -23504,10 +24377,9 @@ func (RawActionResult_ProgressView) validate(r protorecord.Region, maximumDepth,
 	return nil
 }
 
-// GetStage returns the value of field stage.
-func (v RawActionResult_ProgressView) GetStage() RawActionResult_Progress_Stage {
-	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
-	return RawActionResult_Progress_Stage(protorecord.DecodeInt(payload))
+// GetExecution returns the value of field execution.
+func (v RawActionResult_ProgressView) GetExecution() ExecutionProgressView {
+	return ExecutionProgressView{Message: protorecord.GetRecordMessage(v.Message, 1)}
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -23526,7 +24398,13 @@ func (v RawActionResult_ProgressView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v RawActionResult_ProgressView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return ExecutionProgressView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
 }
 
 // RawActionResult_ValueView is a read-only view of message bonanza.model.analysis.RawActionResult.Value.
@@ -31119,6 +31997,10 @@ func (TargetActionCommand_ValueView) validate(r protorecord.Region, maximumDepth
 			if err := protorecord.ValidateMessageField[core.DecodableReferenceView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.TargetActionCommand.Value", "command_reference", err)
 			}
+		case 2:
+			if err := protorecord.ValidateMessageField[TargetActionCommand_Value_ParamFileView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetActionCommand.Value", "param_files", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -31133,6 +32015,11 @@ func (TargetActionCommand_ValueView) validate(r protorecord.Region, maximumDepth
 // GetCommandReference returns the value of field command_reference.
 func (v TargetActionCommand_ValueView) GetCommandReference() core.DecodableReferenceView {
 	return core.DecodableReferenceView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// GetParamFiles returns the value of field param_files.
+func (v TargetActionCommand_ValueView) GetParamFiles() protorecord.RepeatedMessage[TargetActionCommand_Value_ParamFileView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[TargetActionCommand_Value_ParamFileView](v.Message, 2)
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -31151,10 +32038,119 @@ func (v TargetActionCommand_ValueView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v TargetActionCommand_ValueView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0xc, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
+		case 2:
+			return TargetActionCommand_Value_ParamFileView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// TargetActionCommand_Value_ParamFileView is a read-only view of message bonanza.model.analysis.TargetActionCommand.Value.ParamFile.
+type TargetActionCommand_Value_ParamFileView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (TargetActionCommand_Value_ParamFileView) FromValidatedRegion(r protorecord.Region) TargetActionCommand_Value_ParamFileView {
+	return TargetActionCommand_Value_ParamFileView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.TargetActionCommand.Value.ParamFile. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (TargetActionCommand_Value_ParamFileView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("TargetActionCommand").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build(), (&messagetype.Type_MessageBuilder{}).SetName("ParamFile").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.TargetActionCommand.Value.ParamFile
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v TargetActionCommand_Value_ParamFileView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (TargetActionCommand_Value_ParamFileView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return TargetActionCommand_Value_ParamFileView{}, err
+	}
+	return TargetActionCommand_Value_ParamFileView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.TargetActionCommand.Value.ParamFile.
+func (TargetActionCommand_Value_ParamFileView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetActionCommand.Value.ParamFile", "name", err)
+			}
+		case 2:
+			if err := protorecord.ValidateMessageField[filesystem.FilePropertiesView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetActionCommand.Value.ParamFile", "properties", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetName returns the value of field name.
+func (v TargetActionCommand_Value_ParamFileView) GetName() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// GetProperties returns the value of field properties.
+func (v TargetActionCommand_Value_ParamFileView) GetProperties() filesystem.FilePropertiesView {
+	return filesystem.FilePropertiesView{Message: protorecord.GetRecordMessage(v.Message, 2)}
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v TargetActionCommand_Value_ParamFileView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v TargetActionCommand_Value_ParamFileView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v TargetActionCommand_Value_ParamFileView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 2:
+			return filesystem.FilePropertiesView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
