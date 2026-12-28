@@ -26,6 +26,7 @@ import (
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
+	"github.com/buildbarn/bb-storage/pkg/eviction"
 	"github.com/buildbarn/bb-storage/pkg/program"
 	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
@@ -43,18 +44,39 @@ type cacheTestStorage struct {
 	lock    sync.Mutex
 	objects map[object.LocalReference]*object.Contents
 	tags    map[[sha256.Size]byte]object.LocalReference
+	// Timestamps of the claims in tags, and the timestamp with
+	// which the last claim was signed.
+	claimTimestamps    map[[sha256.Size]byte]time.Time
+	nextClaimTimestamp time.Time
 
 	// The number of times ResolveTag() was called.
 	resolvedTagsCount int
+	// The number of times ReadObject() was called, by reference.
+	readObjectsCounts map[object.LocalReference]int
+	// The number of times CaptureCreatedObject() was called, by
+	// reference.
+	capturedObjectsCounts map[object.LocalReference]int
 
 	// If set, called by UpdateTag() before the tag is written.
 	onUpdateTag func()
+
+	// If set, called by ClaimTag() before the claim is written.
+	onClaimTag func(keyHash [sha256.Size]byte, reference object.LocalReference)
+	// If set, claims are signed before onClaimTag is called, as
+	// opposed to when they arrive.
+	signBeforeOnClaimTag bool
+	// If set, called by ResolveTag() before the tag is resolved.
+	onResolveTag func(keyHash [sha256.Size]byte) error
 }
 
 func newCacheTestStorage() *cacheTestStorage {
 	return &cacheTestStorage{
-		objects: map[object.LocalReference]*object.Contents{},
-		tags:    map[[sha256.Size]byte]object.LocalReference{},
+		objects:               map[object.LocalReference]*object.Contents{},
+		readObjectsCounts:     map[object.LocalReference]int{},
+		capturedObjectsCounts: map[object.LocalReference]int{},
+		tags:                  map[[sha256.Size]byte]object.LocalReference{},
+		claimTimestamps:       map[[sha256.Size]byte]time.Time{},
+		nextClaimTimestamp:    time.Unix(1000, 0),
 	}
 }
 
@@ -65,6 +87,7 @@ func (cacheTestMetadata) Discard() {}
 func (s *cacheTestStorage) CaptureCreatedObject(ctx context.Context, createdObject model_core.CreatedObject[model_core.ReferenceMetadata]) (model_core.ReferenceMetadata, error) {
 	s.lock.Lock()
 	s.objects[createdObject.Contents.GetLocalReference()] = createdObject.Contents
+	s.capturedObjectsCounts[createdObject.Contents.GetLocalReference()]++
 	s.lock.Unlock()
 	return cacheTestMetadata{}, nil
 }
@@ -80,6 +103,7 @@ func (*cacheTestStorage) ReferenceObject(capturedObject model_core.MetadataEntry
 func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.LocalReference) (model_core.Message[[]byte, object.LocalReference], error) {
 	s.lock.Lock()
 	contents, ok := s.objects[reference]
+	s.readObjectsCounts[reference]++
 	s.lock.Unlock()
 	if !ok {
 		return model_core.Message[[]byte, object.LocalReference]{}, status.Error(codes.NotFound, "Object not found")
@@ -88,6 +112,11 @@ func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.Loca
 }
 
 func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]byte) (object.LocalReference, error) {
+	if s.onResolveTag != nil {
+		if err := s.onResolveTag(keyHash); err != nil {
+			return object.LocalReference{}, err
+		}
+	}
 	s.lock.Lock()
 	defer s.lock.Unlock()
 	s.resolvedTagsCount++
@@ -106,6 +135,36 @@ func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]b
 	s.tags[keyHash] = reference
 	s.lock.Unlock()
 	return nil
+}
+
+// ClaimTag keeps the claim that was signed first. Claims are signed in
+// the order in which they arrive. If claims were signed at the same
+// time, the stored claim stays.
+func (s *cacheTestStorage) ClaimTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) (object.LocalReference, error) {
+	var timestamp time.Time
+	sign := func() {
+		if timestamp.IsZero() {
+			s.nextClaimTimestamp = s.nextClaimTimestamp.Add(time.Second)
+			timestamp = s.nextClaimTimestamp
+		}
+	}
+	s.lock.Lock()
+	if s.signBeforeOnClaimTag {
+		sign()
+	}
+	s.lock.Unlock()
+	if s.onClaimTag != nil {
+		s.onClaimTag(keyHash, reference)
+	}
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	sign()
+	if kept, ok := s.tags[keyHash]; ok && !timestamp.Before(s.claimTimestamps[keyHash]) {
+		return kept, nil
+	}
+	s.tags[keyHash] = reference
+	s.claimTimestamps[keyHash] = timestamp
+	return reference, nil
 }
 
 // cacheTestClock is a clock whose time can be adjusted by tests.
@@ -132,6 +191,17 @@ type cacheTestComputer struct {
 	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool)
 	root      uint32
 	isLookup  func(key uint32) bool
+	isImpure  func(key uint32) bool
+	identity  func(key, value uint32) uint32
+	// Keys that are the identifying keys of impure keys.
+	identifiesImpure func(key uint32) bool
+	// Keys whose evaluation fails once their dependencies are
+	// available.
+	fails func(key uint32) bool
+	// Whether a key is a tree key, and if so, the key from which it
+	// is narrowed, if any.
+	narrowedFrom    func(key uint32) (parent uint32, isNarrowed, isTree bool)
+	isFootprintLeaf func(key uint32) bool
 
 	lock        sync.Mutex
 	evaluations map[uint32]int
@@ -176,6 +246,9 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 	if !ok {
 		return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, model_evaluation.ErrMissingDependency
 	}
+	if c.fails != nil && c.fails(n) {
+		return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, status.Errorf(codes.Internal, "Evaluation of key %d failed", n)
+	}
 	return protoValue(
 		&wrapperspb.UInt32Value{Value: v},
 	), nil
@@ -190,6 +263,57 @@ func (c *cacheTestComputer) IsLookup(key model_core.TopLevelMessage[model_core_p
 	return ok && c.isLookup != nil && c.isLookup(n.Value)
 }
 
+func (c *cacheTestComputer) IsImpure(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
+	n, ok := decodeTestKey(key).(*wrapperspb.UInt32Value)
+	return ok && c.isImpure != nil && c.isImpure(n.Value)
+}
+
+func (c *cacheTestComputer) IdentifiesImpure(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
+	n, ok := decodeTestKey(key).(*wrapperspb.UInt32Value)
+	return ok && c.identifiesImpure != nil && c.identifiesImpure(n.Value)
+}
+
+func (c *cacheTestComputer) IsTreeKey(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
+	n, ok := decodeTestKey(key).(*wrapperspb.UInt32Value)
+	if !ok || c.narrowedFrom == nil {
+		return false
+	}
+	_, _, isTree := c.narrowedFrom(n.Value)
+	return isTree
+}
+
+func (c *cacheTestComputer) NarrowedFrom(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) (model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], bool) {
+	n, ok := decodeTestKey(key).(*wrapperspb.UInt32Value)
+	if !ok || c.narrowedFrom == nil {
+		return model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]{}, false
+	}
+	parent, isNarrowed, _ := c.narrowedFrom(n.Value)
+	if !isNarrowed {
+		return model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]{}, false
+	}
+	return cacheTestKey(parent), true
+}
+
+func (c *cacheTestComputer) IsFootprintLeaf(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
+	n, ok := decodeTestKey(key).(*wrapperspb.UInt32Value)
+	return ok && c.isFootprintLeaf != nil && c.isFootprintLeaf(n.Value)
+}
+
+// GetIdentity returns that values of impure keys identify themselves,
+// unless a function is provided that computes their identity.
+func (c *cacheTestComputer) GetIdentity(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], value model_core.TopLevelMessage[[]byte, object.LocalReference], e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_evaluation.IdentityKind, model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {
+	if c.identity == nil {
+		return model_evaluation.IdentityIsValue, model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, nil
+	}
+	var v wrapperspb.UInt32Value
+	if err := unmarshalTestMessage(value.Message, &v); err != nil {
+		return model_evaluation.IdentityIsUnknown, model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, err
+	}
+	return model_evaluation.IdentityIsIdentifyingValue, protoValue(&wrapperspb.UInt32Value{
+		Value: c.identity(decodeTestKey(key).(*wrapperspb.UInt32Value).Value, v.Value),
+	}), nil
+}
+
 // cacheTestHarness can be used to perform successive builds that
 // share the same cache.
 type cacheTestHarness struct {
@@ -199,6 +323,10 @@ type cacheTestHarness struct {
 	lookupResultReader        model_parser.MessageObjectReader[object.LocalReference, model_evaluation_cache_pb.LookupResultView]
 	lookupResultInitialReader model_parser.MessageObjectReader[object.LocalReference, model_evaluation_cache_pb.LookupResult_InitialView]
 	keysReader                model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_pb.KeysView]]
+	impureEvaluationsReader   model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]]
+	evaluationReader          model_parser.MessageObjectReader[object.LocalReference, model_evaluation_pb.EvaluationView]
+	footprintHitReader        model_parser.MessageObjectReader[object.LocalReference, model_evaluation_cache_pb.LookupResult_FootprintHitView]
+	hoistedDependenciesReader model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_HoistedDependenciesView]]
 	cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder
 	cacheKeyedEncoder         model_encoding.KeyedBinaryEncoder
 	builds                    int
@@ -214,18 +342,56 @@ type cacheTestHarness struct {
 	// other keys are nested.
 	hoistedKeys []uint32
 
-	// If set, no set of hoisted keys is provided during the next
-	// build, causing all keys to be hoisted.
-	noHoistedKeys bool
-
 	// If set, called to determine whether computing the value of a
 	// key is trivial. This is never the case for the key that is used
 	// to obtain the value of the root key.
 	isLookup func(key uint32) bool
 
+	// If set, called to determine whether a key is impure.
+	isImpure func(key uint32) bool
+
+	// If set, called to compute the identity of a value of an
+	// impure key. Otherwise, values identify themselves.
+	identity func(key, value uint32) uint32
+
+	// If set, called to determine whether a key is the identifying
+	// key of an impure key.
+	identifiesImpure func(key uint32) bool
+
+	// If set, called to determine whether the evaluation of a key
+	// fails once its dependencies are available.
+	fails func(key uint32) bool
+
+	// If set, builds performed by build() bind impure keys to the
+	// claims that storage keeps.
+	verifyListedClaims bool
+
 	// Keys to request during the next build, in addition to the one
 	// that is used to obtain the value of the root key.
 	requestedKeys []uint32
+	// Keys to request during the next build in the same way as a
+	// build that uses footprints requests the source keys of a
+	// footprint.
+	narrowedKeys []uint32
+
+	// The maximum number of keys that may await upload during the
+	// next build before evaluation is paused.
+	maximumAwaitingUploadKeys uint64
+
+	// The maximum number of keys whose state is kept in memory
+	// during the next build, and whether that build evaluates keys
+	// newest requests first right away.
+	maximumResidentKeys         uint64
+	evaluateNewestRequestsFirst bool
+
+	// The limits on footprints of the next build. Footprints are
+	// computed if the maximum number of source keys is not zero.
+	footprintLimits model_evaluation.FootprintLimits
+	// If set, called to determine whether a key is a tree key, and
+	// if so, from which key it is narrowed.
+	narrowedFrom func(key uint32) (parent uint32, isNarrowed, isTree bool)
+	// If set, called to determine whether a key is a footprint leaf.
+	isFootprintLeaf func(key uint32) bool
 
 	// The RecursiveComputer of the current build. This allows
 	// functions to upload results while evaluation is in progress.
@@ -242,7 +408,32 @@ const (
 )
 
 func newCacheTestHarness(t *testing.T) *cacheTestHarness {
-	storage := newCacheTestStorage()
+	return newCacheTestHarnessWithStorage(newCacheTestStorage())
+}
+
+// cacheTestResidentKeys is the bound on resident keys with which the
+// harnesses of a suite of tests perform builds, so that suites can be
+// run with and without a bound.
+type cacheTestResidentKeys struct {
+	maximumResidentKeys         uint64
+	evaluateNewestRequestsFirst bool
+}
+
+func (rk cacheTestResidentKeys) newHarness(t *testing.T) *cacheTestHarness {
+	return rk.newHarnessWithStorage(newCacheTestStorage())
+}
+
+func (rk cacheTestResidentKeys) newHarnessWithStorage(storage *cacheTestStorage) *cacheTestHarness {
+	h := newCacheTestHarnessWithStorage(storage)
+	h.maximumResidentKeys = rk.maximumResidentKeys
+	h.evaluateNewestRequestsFirst = rk.evaluateNewestRequestsFirst
+	return h
+}
+
+// newCacheTestHarnessWithStorage creates a harness for performing
+// builds against existing storage. Harnesses sharing storage behave
+// like builders sharing a cluster.
+func newCacheTestHarnessWithStorage(storage *cacheTestStorage) *cacheTestHarness {
 	cacheDeterministicEncoder := util.Must(model_encoding.NewEncryptingDeterministicBinaryEncoder(
 		bytes.Repeat([]byte{0x42}, 32),
 		nil,
@@ -285,8 +476,70 @@ func newCacheTestHarness(t *testing.T) *cacheTestHarness {
 				model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_evaluation_pb.KeysView]](),
 			),
 		),
+		evaluationReader: model_parser.NewParsedObjectReader(
+			storage,
+			model_parser.NewChainedObjectParser(
+				model_parser.NewEncodedObjectParser[object.LocalReference](cacheDeterministicEncoder),
+				model_parser.NewProtoObjectParser[object.LocalReference, model_evaluation_pb.EvaluationView](),
+			),
+		),
+		impureEvaluationsReader: model_parser.NewParsedObjectReader(
+			storage,
+			model_parser.NewChainedObjectParser(
+				model_parser.NewEncodedObjectParser[object.LocalReference](cacheDeterministicEncoder),
+				model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]](),
+			),
+		),
+		footprintHitReader: model_parser.NewParsedObjectReader(
+			storage,
+			model_parser.NewChainedObjectParser(
+				model_parser.NewEncodedObjectParser[object.LocalReference](cacheDeterministicEncoder),
+				model_parser.NewProtoObjectParser[object.LocalReference, model_evaluation_cache_pb.LookupResult_FootprintHitView](),
+			),
+		),
+		hoistedDependenciesReader: model_parser.NewParsedObjectReader(
+			storage,
+			model_parser.NewChainedObjectParser(
+				model_parser.NewEncodedObjectParser[object.LocalReference](cacheDeterministicEncoder),
+				model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_HoistedDependenciesView]](),
+			),
+		),
 		cacheDeterministicEncoder: cacheDeterministicEncoder,
 		cacheKeyedEncoder:         cacheKeyedEncoder,
+	}
+}
+
+// poolImpureEvaluations makes the harness read lists of claims through
+// a parsed object pool, as builders do, so that it keeps the objects of
+// lists that it reads or writes across builds.
+func (h *cacheTestHarness) poolImpureEvaluations() {
+	h.impureEvaluationsReader = model_parser.LookupParsedObjectReader(
+		model_parser.NewParsedObjectPoolIngester[object.LocalReference](
+			model_parser.NewParsedObjectPool(eviction.NewLRUSet[model_parser.ParsedObjectEvictionKey](), 1000, 1<<20),
+			h.storage,
+		),
+		model_parser.NewChainedObjectParser(
+			model_parser.NewEncodedObjectParser[object.LocalReference](h.cacheDeterministicEncoder),
+			model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]](),
+		),
+	)
+}
+
+// failingImpureEvaluationsReader is a reader of lists of claims of
+// which every read fails.
+type failingImpureEvaluationsReader struct {
+	model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]]
+}
+
+func (failingImpureEvaluationsReader) ReadObject(ctx context.Context, reference model_core.Decodable[object.LocalReference]) (model_core.Message[list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView], object.LocalReference], error) {
+	return model_core.Message[list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView], object.LocalReference]{}, status.Error(codes.Unavailable, "Storage is unavailable")
+}
+
+// failImpureEvaluationsReads makes every read of a list of claims by
+// the harness fail.
+func (h *cacheTestHarness) failImpureEvaluationsReads() {
+	h.impureEvaluationsReader = failingImpureEvaluationsReader{
+		MessageObjectReader: h.impureEvaluationsReader,
 	}
 }
 
@@ -313,48 +566,35 @@ func cacheTestKeyReference(n uint32) object.LocalReference {
 // build performs a single build, using the provided values for keys
 // for which overrides are present. It returns the value of the root
 // key, and the number of times each key was evaluated.
-func (h *cacheTestHarness) build(
-	ctx context.Context,
-	t *testing.T,
-	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
-	overrides map[uint32]uint32,
-	root uint32,
-) (uint32, map[uint32]int) {
-	computer := &cacheTestComputer{
-		functions:   functions,
-		root:        root,
-		isLookup:    h.isLookup,
-		evaluations: map[uint32]int{},
-	}
+// newRecursiveComputer creates a RecursiveComputer for a build, and
+// registers the keys of the build. It returns the queues of the
+// RecursiveComputer, and the key state of the key that is used to
+// obtain the value of the root key.
+func (h *cacheTestHarness) newRecursiveComputer(t *testing.T, computer *cacheTestComputer, overrides map[uint32]uint32, verifyListedClaims bool) (*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata], *model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]) {
 	queues := h.queues
 	if queues == nil {
 		queues = model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](4).NewQueues()
 	}
-	var hoistedKeys *model_evaluation.HoistedKeys
-	var graphletGranularityTagKeyReference object.LocalReference
-	if !h.noHoistedKeys {
-		var erasedKeyReferences []uint64
-		for _, n := range h.hoistedKeys {
-			erasedKeyReference, err := model_evaluation.GetErasedKeyReference(cacheTestKey(n), object.SHA256V1ReferenceFormat)
-			require.NoError(t, err)
-			erasedKeyReferences = append(erasedKeyReferences, uint64(erasedKeyReference))
-		}
-		hoistedKeys = model_evaluation.NewHoistedKeys(map[model_evaluation_pb.KeyReferenceType][]uint64{
-			model_evaluation_pb.KeyReferenceType_ERASED_KEY: erasedKeyReferences,
-		})
-		// Derive the tag key reference of graphlets from the
-		// contents of the set, so that builds using different
-		// sets don't share graphlets. As an empty set marshals
-		// to an empty message and objects can't be empty,
-		// prepend a byte.
-		var err error
-		graphletGranularityTagKeyReference, err = object.NewLocalReferenceFromData(
-			object.SHA256V1ReferenceFormat,
-			object.OutgoingReferencesList[object.LocalReference]{},
-			append([]byte{0}, util.Must(protorecord.Marshal(hoistedKeys.ToBuilder().Build()))...),
-		)
+	var erasedKeyReferences []uint64
+	for _, n := range h.hoistedKeys {
+		erasedKeyReference, err := model_evaluation.GetErasedKeyReference(cacheTestKey(n), object.SHA256V1ReferenceFormat)
 		require.NoError(t, err)
+		erasedKeyReferences = append(erasedKeyReferences, uint64(erasedKeyReference))
 	}
+	hoistedKeys := model_evaluation.NewHoistedKeys(map[model_evaluation_pb.KeyReferenceType][]uint64{
+		model_evaluation_pb.KeyReferenceType_ERASED_KEY: erasedKeyReferences,
+	})
+	// Derive the tag key reference of graphlets from the
+	// contents of the set, so that builds using different
+	// sets don't share graphlets. As an empty set marshals
+	// to an empty message and objects can't be empty,
+	// prepend a byte.
+	graphletGranularityTagKeyReference, err := object.NewLocalReferenceFromData(
+		object.SHA256V1ReferenceFormat,
+		object.OutgoingReferencesList[object.LocalReference]{},
+		append([]byte{0}, util.Must(protorecord.Marshal(hoistedKeys.ToBuilder().Build()))...),
+	)
+	require.NoError(t, err)
 	recursiveComputer := model_evaluation.NewRecursiveComputer(
 		computer,
 		queues,
@@ -368,14 +608,24 @@ func (h *cacheTestHarness) build(
 		h.lookupResultReader,
 		h.lookupResultInitialReader,
 		h.keysReader,
+		h.impureEvaluationsReader,
+		h.evaluationReader,
+		h.footprintHitReader,
+		h.hoistedDependenciesReader,
 		h.cacheDeterministicEncoder,
 		h.cacheKeyedEncoder,
 		h.clock,
 		cacheTestIndirectionMaximumAge,
 		cacheTestMinimumCachedGraphletHeight,
+		h.maximumAwaitingUploadKeys,
+		h.maximumResidentKeys,
+		h.footprintLimits,
 		hoistedKeys,
+		verifyListedClaims,
 	)
-	h.recursiveComputer = recursiveComputer
+	if h.evaluateNewestRequestsFirst {
+		recursiveComputer.EvaluateNewestRequestsFirstForTesting()
+	}
 
 	for key, value := range overrides {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))
@@ -385,8 +635,11 @@ func (h *cacheTestHarness) build(
 		_, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(key))
 		require.NoError(t, err)
 	}
+	for _, key := range h.narrowedKeys {
+		_, err := recursiveComputer.GetOrCreateNarrowedKeyStateForTesting(cacheTestKey(key))
+		require.NoError(t, err)
+	}
 
-	h.builds++
 	probeKeyState, err := recursiveComputer.GetOrCreateKeyState(
 		util.Must(
 			marshalTestTopLevelAny(
@@ -398,10 +651,53 @@ func (h *cacheTestHarness) build(
 	)
 	require.NoError(t, err)
 
-	require.NoError(t, program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+	return recursiveComputer, queues, probeKeyState
+}
+
+func (h *cacheTestHarness) build(
+	ctx context.Context,
+	t *testing.T,
+	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
+	overrides map[uint32]uint32,
+	root uint32,
+) (uint32, map[uint32]int) {
+	value, evaluations, err := h.tryBuild(ctx, t, functions, overrides, root)
+	require.NoError(t, err)
+	return value, evaluations
+}
+
+// tryBuild performs a build in the same way as build(). If evaluation
+// of the root key fails, the error is returned, and no results are
+// uploaded.
+func (h *cacheTestHarness) tryBuild(
+	ctx context.Context,
+	t *testing.T,
+	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
+	overrides map[uint32]uint32,
+	root uint32,
+) (uint32, map[uint32]int, error) {
+	computer := &cacheTestComputer{
+		functions:        functions,
+		root:             root,
+		isLookup:         h.isLookup,
+		isImpure:         h.isImpure,
+		identity:         h.identity,
+		identifiesImpure: h.identifiesImpure,
+		fails:            h.fails,
+		narrowedFrom:     h.narrowedFrom,
+		isFootprintLeaf:  h.isFootprintLeaf,
+		evaluations:      map[uint32]int{},
+	}
+	h.builds++
+	recursiveComputer, queues, probeKeyState := h.newRecursiveComputer(t, computer, overrides, h.verifyListedClaims)
+	h.recursiveComputer = recursiveComputer
+
+	if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 		queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
 		return recursiveComputer.WaitForEvaluation(ctx, probeKeyState)
-	}))
+	}); err != nil {
+		return 0, computer.evaluations, err
+	}
 
 	if h.inspect != nil {
 		h.inspect(recursiveComputer)
@@ -428,10 +724,50 @@ func (h *cacheTestHarness) build(
 			evaluations.Patcher,
 		),
 	)
-	return computer.rootValue, computer.evaluations
+	return computer.rootValue, computer.evaluations, nil
+}
+
+// buildRestarting performs a build in the same way as the executor
+// does: evaluation and uploading happen concurrently, and the build is
+// performed once more if it is superseded. It returns the value of the
+// root key, the number of times each key was evaluated, and the number
+// of attempts.
+func (h *cacheTestHarness) buildRestarting(
+	ctx context.Context,
+	t *testing.T,
+	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
+	overrides map[uint32]uint32,
+	root uint32,
+) (uint32, map[uint32]int, int, error) {
+	computer := &cacheTestComputer{
+		functions:        functions,
+		root:             root,
+		isLookup:         h.isLookup,
+		isImpure:         h.isImpure,
+		identity:         h.identity,
+		identifiesImpure: h.identifiesImpure,
+		fails:            h.fails,
+		narrowedFrom:     h.narrowedFrom,
+		isFootprintLeaf:  h.isFootprintLeaf,
+		evaluations:      map[uint32]int{},
+	}
+	h.builds++
+	attempts, err := model_evaluation.EvaluateRestartingIfSupersededForTesting(
+		ctx,
+		func(verifyListedClaims bool) (*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata], []*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]) {
+			recursiveComputer, queues, probeKeyState := h.newRecursiveComputer(t, computer, overrides, verifyListedClaims)
+			h.recursiveComputer = recursiveComputer
+			return recursiveComputer, queues, []*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{probeKeyState}
+		},
+	)
+	return computer.rootValue, computer.evaluations, attempts, err
 }
 
 func TestRecursiveComputerCache(t *testing.T) {
+	testRecursiveComputerCache(t, cacheTestResidentKeys{})
+}
+
+func testRecursiveComputerCache(t *testing.T, residentKeys cacheTestResidentKeys) {
 	ctx := context.Background()
 
 	// Keys for which overrides are provided.
@@ -443,7 +779,7 @@ func TestRecursiveComputerCache(t *testing.T) {
 		// The root key always depends on the same set of keys.
 		// Results for different values of these keys may be
 		// stored in the cache simultaneously.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
 			keyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
 				a, okA := get(keyA)
@@ -477,7 +813,7 @@ func TestRecursiveComputerCache(t *testing.T) {
 		// of keys stored in the initial lookup result don't fit
 		// inline, causing them to be spilled. Subsequent builds
 		// should still be able to obtain cache hits.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		const firstDependency, dependenciesCount = 1000, 1000
 		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
 			keyRoot: func(get func(uint32) (uint32, bool)) (uint32, bool) {
@@ -524,7 +860,7 @@ func TestRecursiveComputerCache(t *testing.T) {
 		// Cache entries need to be merged, so that keys whose
 		// dependencies vary between evaluations can still be
 		// obtained from the cache.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		for i, step := range []struct {
 			a, b, c, value uint32
 			expectHit      bool
@@ -582,7 +918,7 @@ func TestRecursiveComputerCache(t *testing.T) {
 			},
 		}
 
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		for i, step := range []struct {
 			a, b, value uint32
 			expectHit   bool
@@ -628,7 +964,7 @@ func TestRecursiveComputerCache(t *testing.T) {
 			{name: "Expired", elapsed: cacheTestIndirectionMaximumAge * 2, expectFinalHit: false},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				h := newCacheTestHarness(t)
+				h := residentKeys.newHarness(t)
 				_, evaluations := h.build(ctx, t, varyingFunctions, map[uint32]uint32{keyA: 0, keyB: 5, keyC: 7}, keyRoot)
 				require.NotZero(t, evaluations[keyRoot])
 				_, evaluations = h.build(ctx, t, varyingFunctions, map[uint32]uint32{keyA: 1, keyB: 5, keyC: 7}, keyRoot)
@@ -676,7 +1012,7 @@ func TestRecursiveComputerCache(t *testing.T) {
 			},
 		}
 
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		value, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyX: 1, keyY: 4}, keyR)
 		require.Equal(t, uint32(4), value)
 		require.NotZero(t, evaluations[keyM])
@@ -753,6 +1089,10 @@ func (q *cacheLookupTestQueues) ProcessAllEvaluatableKeys(group program.Group, c
 }
 
 func TestRecursiveComputerCacheLookupQueue(t *testing.T) {
+	testRecursiveComputerCacheLookupQueue(t, cacheTestResidentKeys{})
+}
+
+func testRecursiveComputerCacheLookupQueue(t *testing.T, residentKeys cacheTestResidentKeys) {
 	// Cache lookups should be processed by the cache lookup queue,
 	// so that they don't occupy the queue that is used to evaluate
 	// keys. Only keys for which the lookup yields a miss should be
@@ -770,7 +1110,7 @@ func TestRecursiveComputerCacheLookupQueue(t *testing.T) {
 			return b + 1, ok
 		},
 	}
-	h := newCacheTestHarness(t)
+	h := residentKeys.newHarness(t)
 
 	// Populate the cache.
 	h.queues = newCacheLookupTestQueues(true)
@@ -821,6 +1161,10 @@ func cacheTestGetTopLevelKeys(ctx context.Context, t *testing.T, root uint32, ke
 }
 
 func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
+	testRecursiveComputerCacheHoistedKeys(t, cacheTestResidentKeys{})
+}
+
+func testRecursiveComputerCacheHoistedKeys(t *testing.T, residentKeys cacheTestResidentKeys) {
 	// Key D depends on key X, which returns the value of overridden
 	// key I. Whether D hoists or nests X depends on whether X is
 	// part of the set of hoisted keys. D also depends on Y and Z,
@@ -878,17 +1222,17 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 	t.Run("Empty", func(t *testing.T) {
 		// If the set is empty, all keys are nested, as their
 		// graphlets all have the same height.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		require.Equal(t, []uint32{keyD}, getTopLevelKeys(t, h))
 	})
 
 	t.Run("Hoisted", func(t *testing.T) {
 		// Keys that are part of the set are hoisted.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		h.hoistedKeys = []uint32{keyX}
 		require.Equal(t, []uint32{keyX, keyD}, getTopLevelKeys(t, h))
 
-		h = newCacheTestHarness(t)
+		h = residentKeys.newHarness(t)
 		h.hoistedKeys = []uint32{keyD, keyX}
 		require.Equal(t, []uint32{keyX, keyD}, getTopLevelKeys(t, h))
 	})
@@ -896,16 +1240,9 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 	t.Run("OnlyRootHoisted", func(t *testing.T) {
 		// Hoisting a key does not affect whether its own
 		// dependencies are nested.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		h.hoistedKeys = []uint32{keyD}
 		require.Equal(t, []uint32{keyD}, getTopLevelKeys(t, h))
-	})
-
-	t.Run("NoSet", func(t *testing.T) {
-		// If no set is provided, all keys are hoisted.
-		h := newCacheTestHarness(t)
-		h.noHoistedKeys = true
-		require.Equal(t, []uint32{keyX, keyD}, getTopLevelKeys(t, h))
 	})
 
 	t.Run("SetChanges", func(t *testing.T) {
@@ -914,7 +1251,7 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 		// inputs used to look them up. Builds using a different
 		// set should still be able to reuse existing values,
 		// laying out graphlets according to their own set.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		functions := map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool){
 			keyX: func(get func(uint32) (uint32, bool)) (uint32, bool) {
 				i, ok := get(keyI)
@@ -927,16 +1264,10 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 		for i, tc := range []struct {
 			input         uint32
 			hoistedKeys   []uint32
-			noHoistedKeys bool
 			topLevelKeys  []uint32
 			evaluatedKeys []uint32
 		}{
 			{input: 40, topLevelKeys: []uint32{keyD}, evaluatedKeys: []uint32{keyX, keyY, keyZ, keyD}},
-			{input: 40, hoistedKeys: []uint32{keyX}, topLevelKeys: []uint32{keyX, keyD}},
-
-			// If no set is provided, all keys are hoisted.
-			// Only lookups of values are performed.
-			{input: 40, noHoistedKeys: true, topLevelKeys: []uint32{keyX, keyD}},
 			{input: 40, hoistedKeys: []uint32{keyX}, topLevelKeys: []uint32{keyX, keyD}},
 
 			// Graphlets created using the same set should
@@ -952,7 +1283,6 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 			{input: 50, hoistedKeys: []uint32{keyX}, topLevelKeys: []uint32{keyX, keyD}},
 		} {
 			h.hoistedKeys = tc.hoistedKeys
-			h.noHoistedKeys = tc.noHoistedKeys
 			var topLevelKeys []uint32
 			h.inspect = cacheTestGetTopLevelKeys(ctx, t, keyD, []uint32{keyX, keyD}, &topLevelKeys)
 			value, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyI: tc.input, keyJ: 1}, keyD)
@@ -966,10 +1296,10 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 		// Keys that are requested should use the same layout as
 		// when they are a dependency of another key, so that
 		// their graphlets can be shared between both roles.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		h.hoistedKeys = []uint32{keyX}
 		require.Equal(t, []uint32{keyX, keyD}, getTopLevelKeys(t, h))
-		h = newCacheTestHarness(t)
+		h = residentKeys.newHarness(t)
 		h.hoistedKeys = []uint32{keyX}
 		h.requestedKeys = []uint32{keyD}
 		require.Equal(t, []uint32{keyX, keyD}, getTopLevelKeys(t, h))
@@ -998,7 +1328,7 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 				return k + p + z, okK && okP && okZ
 			},
 		}
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		for i, evaluatedKeys := range [][]uint32{
 			{keyX, keyY, keyZ, keyP, keyR},
 			{keyR},
@@ -1052,7 +1382,7 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 			return topLevelKeys
 		}
 
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		require.Equal(t, []uint32{keyP, keyR}, getTopLevelKeys(h, 0, []uint32{keyX, keyY, keyQ, keyW, keyP, keyR}))
 		require.Equal(t, []uint32{keyR}, getTopLevelKeys(h, 1, []uint32{keyP}))
 		// As the second build could not reuse the graphlet of P,
@@ -1067,23 +1397,7 @@ func TestRecursiveComputerCacheHoistedKeys(t *testing.T) {
 
 		// The layouts should be identical to the ones obtained
 		// when starting with an empty cache.
-		require.Equal(t, []uint32{keyR}, getTopLevelKeys(newCacheTestHarness(t), 1, []uint32{keyP, keyQ, keyW, keyR}))
-	})
-
-	t.Run("NoSetFirst", func(t *testing.T) {
-		// Values that are written by a build without a set
-		// should be usable by a build that has one.
-		h := newCacheTestHarness(t)
-		h.noHoistedKeys = true
-		overrides := map[uint32]uint32{keyI: 42, keyJ: 1}
-		value, _ := h.build(ctx, t, functions, overrides, keyD)
-		require.Equal(t, uint32(42), value)
-
-		h.noHoistedKeys = false
-		h.hoistedKeys = []uint32{keyX}
-		value, evaluations := h.build(ctx, t, functions, overrides, keyD)
-		require.Equal(t, uint32(42), value)
-		require.Empty(t, evaluations)
+		require.Equal(t, []uint32{keyR}, getTopLevelKeys(residentKeys.newHarness(t), 1, []uint32{keyP, keyQ, keyW, keyR}))
 	})
 }
 
@@ -1131,17 +1445,25 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		h.storage,
 		h.storage,
 		/* valueGranularityTagKeyReference = */ object.MustNewSHA256V1LocalReference("9aa6b4ec3b3a1b6c3c4d7b0b07dcb1f3ee5e2e2a59a4b2e5e1f4e0de8d0e5c1a", 100, 0, 0, 0),
-		/* graphletGranularityTagKeyReference = */ object.LocalReference{},
+		/* graphletGranularityTagKeyReference = */ object.MustNewSHA256V1LocalReference("6a3a2b8f9d0c4e5f1b2a3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081", 100, 0, 0, 0),
 		h.graphletReader,
 		h.lookupResultReader,
 		h.lookupResultInitialReader,
 		h.keysReader,
+		h.impureEvaluationsReader,
+		h.evaluationReader,
+		h.footprintHitReader,
+		h.hoistedDependenciesReader,
 		h.cacheDeterministicEncoder,
 		h.cacheKeyedEncoder,
 		h.clock,
 		cacheTestIndirectionMaximumAge,
 		cacheTestMinimumCachedGraphletHeight,
-		/* hoistedKeys = */ nil,
+		/* maximumAwaitingUploadKeys = */ 0,
+		/* maximumResidentKeys = */ 0,
+		model_evaluation.FootprintLimits{},
+		/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
+		h.verifyListedClaims,
 	)
 	for key := uint32(1); key <= overriddenKeys; key++ {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(key)))
@@ -1218,6 +1540,10 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 }
 
 func TestRecursiveComputerCacheEntries(t *testing.T) {
+	testRecursiveComputerCacheEntries(t, cacheTestResidentKeys{})
+}
+
+func testRecursiveComputerCacheEntries(t *testing.T, residentKeys cacheTestResidentKeys) {
 	ctx := context.Background()
 	const keyI, keyJ, keyX, keyY, keyZ, keyD = 1, 2, 1000, 1001, 1002, 1003
 
@@ -1284,7 +1610,7 @@ func TestRecursiveComputerCacheEntries(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := newCacheTestHarness(t)
+			h := residentKeys.newHarness(t)
 			h.isLookup = testCase.isLookup
 			h.hoistedKeys = testCase.hoistedKeys
 			value, _ := h.build(ctx, t, functions, map[uint32]uint32{keyI: 10, keyJ: 1}, keyD)
@@ -1304,21 +1630,6 @@ func TestRecursiveComputerCacheEntries(t *testing.T) {
 		})
 	}
 
-	t.Run("NoSetLookups", func(t *testing.T) {
-		// If no set of hoisted keys is provided, there are no
-		// entries for graphlets. Lookups should always be
-		// evaluated.
-		h := newCacheTestHarness(t)
-		h.isLookup = allLookups
-		h.noHoistedKeys = true
-		for i := 1; i <= 2; i++ {
-			value, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyI: 10, keyJ: 1}, keyD)
-			require.Equal(t, uint32(31), value)
-			require.ElementsMatch(t, []uint32{keyX, keyY, keyZ, keyD}, slices.Collect(maps.Keys(evaluations)))
-			require.Len(t, h.storage.tags, i*tagsPerEntry)
-		}
-	})
-
 	t.Run("TallGraphlets", func(t *testing.T) {
 		// Keys X and Y are both at the root of a binary tree of
 		// keys, giving their graphlets exactly the minimum height.
@@ -1327,7 +1638,7 @@ func TestRecursiveComputerCacheEntries(t *testing.T) {
 		// graphlets of the keys below them are not tall enough,
 		// and should not have any.
 		const height = cacheTestMinimumCachedGraphletHeight
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		h.isLookup = allLookups
 		functions := maps.Clone(functions)
 		nextKey := uint32(2000)
@@ -1366,7 +1677,6 @@ func TestRecursiveComputerCacheEntries(t *testing.T) {
 		isLookup      func(key uint32) bool
 		tagsPerKey    int
 		evaluatedKeys []uint32
-		uploadedEarly bool
 	}{
 		"FeedbackLookups": {
 			isLookup:      allLookups,
@@ -1376,33 +1686,31 @@ func TestRecursiveComputerCacheEntries(t *testing.T) {
 			tagsPerKey:    tagsPerEntry,
 			evaluatedKeys: []uint32{keyD},
 		},
-		// The dependencies of D may already have been uploaded by
-		// the time it is discovered that their graphlets are
-		// needed. They should be processed once more.
-		"FeedbackLookupsUploadedEarly": {
-			isLookup:      allLookups,
-			evaluatedKeys: []uint32{keyX, keyY, keyZ, keyD},
-			uploadedEarly: true,
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := newCacheTestHarness(t)
+			h := residentKeys.newHarness(t)
 			h.isLookup = testCase.isLookup
 			functions := maps.Clone(functions)
 			getD := functions[keyD]
-			uploadEarly := false
+			isAwaitingUpload := func(key uint32) bool {
+				ks, err := h.recursiveComputer.GetOrCreateKeyState(cacheTestKey(key))
+				require.NoError(t, err)
+				return h.recursiveComputer.IsAwaitingUploadForTesting(ks)
+			}
+			checkUploads := false
 			functions[keyD] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
 				value, ok := getD(get)
-				if ok && uploadEarly {
-					// X, Y and Z have been evaluated,
-					// but have not been uploaded.
-					tagsCount := len(h.storage.tags)
-					for range 3 {
-						shouldContinue, err := h.recursiveComputer.ProcessNextUploadableKey(ctx)
-						require.NoError(t, err)
-						require.True(t, shouldContinue)
+				if ok && checkUploads {
+					// X, Y and Z have been evaluated.
+					// As they are lookups or their
+					// values were obtained from the
+					// cache, and their graphlets are
+					// not tall enough, their uploads
+					// write nothing. They are not
+					// awaiting upload.
+					for _, key := range []uint32{keyX, keyY, keyZ} {
+						require.False(t, isAwaitingUpload(key))
 					}
-					require.Len(t, h.storage.tags, tagsCount)
 				}
 				return value, ok
 			}
@@ -1415,12 +1723,19 @@ func TestRecursiveComputerCacheEntries(t *testing.T) {
 			require.Len(t, h.storage.tags, tagsCount)
 
 			// The graphlet of D can't be reused. Graphlets of
-			// X, Y and Z should be written. The initial lookup
-			// results of D remain the same, meaning that only
-			// tags for hits are added.
-			uploadEarly = testCase.uploadedEarly
+			// X, Y and Z should be written, which causes them
+			// to await upload once D is evaluated. The initial
+			// lookup results of D remain the same, meaning that
+			// only tags for hits are added.
+			checkUploads = true
+			h.inspect = func(*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata]) {
+				for _, key := range []uint32{keyX, keyY, keyZ} {
+					require.True(t, isAwaitingUpload(key))
+				}
+			}
 			value, evaluations := h.build(ctx, t, functions, map[uint32]uint32{keyI: 10, keyJ: 2}, keyD)
-			uploadEarly = false
+			checkUploads = false
+			h.inspect = nil
 			require.Equal(t, uint32(32), value)
 			require.ElementsMatch(t, testCase.evaluatedKeys, slices.Collect(maps.Keys(evaluations)))
 			hitTagsOfD := 1 + testCase.tagsPerKey/tagsPerEntry
@@ -1441,7 +1756,7 @@ func TestRecursiveComputerCacheEntries(t *testing.T) {
 		// It may be discovered that the graphlet of a key is
 		// needed while its value is being uploaded. The key should
 		// be processed once more after that completes.
-		h := newCacheTestHarness(t)
+		h := residentKeys.newHarness(t)
 		functions := maps.Clone(functions)
 		getD := functions[keyD]
 		var startUpload func()

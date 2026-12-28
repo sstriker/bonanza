@@ -88,12 +88,13 @@ func NewRecording[TMetadata model_core.ReferenceMetadata](ctx context.Context, o
 	if err != nil {
 		return bad, err
 	}
-	return model_core.NewPatchedMessage(
-		(&model_graphanalysis_pb.RecordingBuilder{}).
-			SetKeyReferenceTypes(protorecord.BuildRepeatedInt(outcomes.KeyReferenceTypes...)).
-			SetKeys(btree.BuildAll(keys.Message)),
-		keys.Patcher,
-	), nil
+	recording := (&model_graphanalysis_pb.RecordingBuilder{}).
+		SetKeyReferenceTypes(protorecord.BuildRepeatedInt(outcomes.KeyReferenceTypes...)).
+		SetKeys(btree.BuildAll(keys.Message))
+	if h := outcomes.MinimumCachedGraphletHeight; h != nil {
+		recording.SetMinimumCachedGraphletHeight(*h)
+	}
+	return model_core.NewPatchedMessage(recording, keys.Patcher), nil
 }
 
 // RecordedKeysReader is capable of reading objects of the B-tree in
@@ -110,6 +111,9 @@ func NewOutcomesFromRecording[TReference object.BasicReference](ctx context.Cont
 	outcomes := &Outcomes{
 		KeyReferenceTypes: keyReferenceTypes,
 		Keys:              map[Key]Outcome{},
+	}
+	if recording.Message.HasMinimumCachedGraphletHeight() {
+		outcomes.MinimumCachedGraphletHeight = new(recording.Message.GetMinimumCachedGraphletHeight())
 	}
 
 	var previousKey Key

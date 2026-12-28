@@ -121,6 +121,7 @@ var Resolver_ServiceDesc = grpc.ServiceDesc{
 
 const (
 	Updater_UpdateTag_FullMethodName = "/bonanza.storage.tag.Updater/UpdateTag"
+	Updater_ClaimTag_FullMethodName  = "/bonanza.storage.tag.Updater/ClaimTag"
 )
 
 // UpdaterClient is the client API for Updater service.
@@ -128,6 +129,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type UpdaterClient interface {
 	UpdateTag(ctx context.Context, in *UpdateTagRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	ClaimTag(ctx context.Context, in *UpdateTagRequest, opts ...grpc.CallOption) (*ClaimTagResponse, error)
 }
 
 type updaterClient struct {
@@ -148,11 +150,22 @@ func (c *updaterClient) UpdateTag(ctx context.Context, in *UpdateTagRequest, opt
 	return out, nil
 }
 
+func (c *updaterClient) ClaimTag(ctx context.Context, in *UpdateTagRequest, opts ...grpc.CallOption) (*ClaimTagResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ClaimTagResponse)
+	err := c.cc.Invoke(ctx, Updater_ClaimTag_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // UpdaterServer is the server API for Updater service.
 // All implementations should embed UnimplementedUpdaterServer
 // for forward compatibility.
 type UpdaterServer interface {
 	UpdateTag(context.Context, *UpdateTagRequest) (*emptypb.Empty, error)
+	ClaimTag(context.Context, *UpdateTagRequest) (*ClaimTagResponse, error)
 }
 
 // UnimplementedUpdaterServer should be embedded to have
@@ -164,6 +177,9 @@ type UnimplementedUpdaterServer struct{}
 
 func (UnimplementedUpdaterServer) UpdateTag(context.Context, *UpdateTagRequest) (*emptypb.Empty, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateTag not implemented")
+}
+func (UnimplementedUpdaterServer) ClaimTag(context.Context, *UpdateTagRequest) (*ClaimTagResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ClaimTag not implemented")
 }
 func (UnimplementedUpdaterServer) testEmbeddedByValue() {}
 
@@ -203,6 +219,24 @@ func _Updater_UpdateTag_Handler(srv interface{}, ctx context.Context, dec func(i
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Updater_ClaimTag_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateTagRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(UpdaterServer).ClaimTag(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Updater_ClaimTag_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(UpdaterServer).ClaimTag(ctx, req.(*UpdateTagRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Updater_ServiceDesc is the grpc.ServiceDesc for Updater service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -213,6 +247,10 @@ var Updater_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpdateTag",
 			Handler:    _Updater_UpdateTag_Handler,
+		},
+		{
+			MethodName: "ClaimTag",
+			Handler:    _Updater_ClaimTag_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

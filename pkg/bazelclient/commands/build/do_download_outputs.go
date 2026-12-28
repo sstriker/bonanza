@@ -47,7 +47,7 @@ const outputsDownloadConcurrency = 16
 // downloads the output files of the top-level targets of a previous
 // build from storage, and writes them to a local directory.
 //
-// The build is identified by the references of its action and results,
+// The build is identified by the references of its action and result,
 // both of which are printed when performing a build. Only storage is
 // accessed, meaning that no workers need to be available.
 //
@@ -59,7 +59,7 @@ func DoDownloadOutputs(args *arguments.DownloadOutputsCommand) {
 	commonFlags := &args.CommonFlags
 	logger := logging.NewLoggerFromFlags(commonFlags)
 	if len(args.Arguments) != 2 {
-		logger.Fatal(formatted.Text("The \"download-outputs\" command requires a build in the form \"action:results\", followed by the path of the directory to create"))
+		logger.Fatal(formatted.Text("The \"download-outputs\" command requires a build in the form \"action:result\", followed by the path of the directory to create"))
 	}
 	if err := downloadOutputs(
 		context.Background(),
@@ -86,9 +86,20 @@ func downloadOutputs(ctx context.Context, logger logging.Logger, outcomesLoader 
 	if err != nil {
 		return util.StatusWrapf(err, "Failed to create gRPC client for --remote_cache=%#v", commonFlags.RemoteCache)
 	}
-	action, err := outcomesLoader.readAction(ctx, remoteCacheClient, build.actionReference)
+	action, err := readStoredMessage[model_evaluation_pb.ActionView](ctx, outcomesLoader, remoteCacheClient, build.actionReference)
 	if err != nil {
 		return util.StatusWrap(err, "Failed to read action")
+	}
+	result, err := readStoredMessage[model_evaluation_pb.ResultView](ctx, outcomesLoader, remoteCacheClient, build.resultReference)
+	if err != nil {
+		return util.StatusWrap(err, "Failed to read result")
+	}
+	if !result.Message.GetOutcomesReference().IsSet() {
+		return status.Error(codes.InvalidArgument, "Result does not contain any outcomes")
+	}
+	outcomesReference, err := model_core.FlattenDecodableReference(model_core.Nested(result, result.Message.GetOutcomesReference()))
+	if err != nil {
+		return util.StatusWrap(err, "Invalid outcomes reference")
 	}
 
 	parsedObjectPoolIngester := model_parser.NewParsedObjectPoolIngester[object.LocalReference](
@@ -146,9 +157,9 @@ func downloadOutputs(ctx context.Context, logger logging.Logger, outcomesLoader 
 		return util.StatusWrap(err, "Invalid file access parameters")
 	}
 
-	outcomesList, err := d.outcomesReaders.Evaluations.ReadObject(ctx, build.outcomesReference)
+	outcomesList, err := d.outcomesReaders.Evaluations.ReadObject(ctx, outcomesReference)
 	if err != nil {
-		return util.StatusWrap(err, "Failed to read results")
+		return util.StatusWrap(err, "Failed to read outcomes")
 	}
 	outputs, err := d.findOutputs(
 		ctx,

@@ -136,6 +136,17 @@ func (b *ValueBuilder) SetTimestamp(value protorecord.Built[wellknown.TimestampV
 	return b
 }
 
+// SetKeepFirst sets field keep_first.
+func (b *ValueBuilder) SetKeepFirst(value bool) *ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x10
+	} else {
+		b.state &^= 0x10
+	}
+	return b
+}
+
 // GetReference returns the value of field reference.
 func (b *ValueBuilder) GetReference() []byte {
 	return b.f1
@@ -144,6 +155,11 @@ func (b *ValueBuilder) GetReference() []byte {
 // HasTimestamp returns whether field timestamp is set.
 func (b *ValueBuilder) HasTimestamp() bool {
 	return b.f2.IsSet()
+}
+
+// GetKeepFirst returns the value of field keep_first.
+func (b *ValueBuilder) GetKeepFirst() bool {
+	return (b.state&0x10 != 0)
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -161,14 +177,18 @@ func (b *ValueBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		payloadsSize += uint64(b.f2.SizeBytes())
 		flags |= b.f2.Flags()
 	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x10 != 0)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [2]int
-	var layouts [2]protorecord.FieldLayout
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
@@ -183,6 +203,11 @@ func (b *ValueBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		sizes[n] = protorecord.SizeBool((b.state&0x10 != 0))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -192,6 +217,9 @@ func (b *ValueBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x8 != 0 {
 		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x10 != 0))
 	}
 	return dst
 }
@@ -220,6 +248,7 @@ func NewValueBuilderFromProto(m *Value) *ValueBuilder {
 	if value := m.GetTimestamp(); value != nil {
 		b.SetTimestamp(wellknown.NewTimestampBuilderFromProto(value).Build())
 	}
+	b.SetKeepFirst(m.GetKeepFirst())
 	return b
 }
 
@@ -964,6 +993,90 @@ func NewUpdateTagRequestBuilderFromProto(m *UpdateTagRequest) *UpdateTagRequestB
 	b.f4 = m.GetLease()
 	if value := m.GetLeaseValidationContext(); value != nil {
 		b.SetLeaseValidationContext(object.NewLeaseValidationContextBuilderFromProto(value).Build())
+	}
+	return b
+}
+
+// ClaimTagResponseBuilder constructs message bonanza.storage.tag.ClaimTagResponse.
+type ClaimTagResponseBuilder struct {
+	f1    protorecord.Built[SignedValueView]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*ClaimTagResponseBuilder)(nil)
+
+// SetSignedValue sets field signed_value. Providing an unset value clears the field.
+func (b *ClaimTagResponseBuilder) SetSignedValue(value protorecord.Built[SignedValueView]) *ClaimTagResponseBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// HasSignedValue returns whether field signed_value is set.
+func (b *ClaimTagResponseBuilder) HasSignedValue() bool {
+	return b.f1.IsSet()
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *ClaimTagResponseBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *ClaimTagResponseBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *ClaimTagResponseBuilder) Build() protorecord.Built[ClaimTagResponseView] {
+	if b == nil {
+		return protorecord.Built[ClaimTagResponseView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[ClaimTagResponseView](b)
+}
+
+// NewClaimTagResponseBuilderFromProto converts a regular message to a builder. If
+// the message is nil, nil is returned.
+func NewClaimTagResponseBuilderFromProto(m *ClaimTagResponse) *ClaimTagResponseBuilder {
+	if m == nil {
+		return nil
+	}
+	b := &ClaimTagResponseBuilder{}
+	if value := m.GetSignedValue(); value != nil {
+		b.SetSignedValue(NewSignedValueBuilderFromProto(value).Build())
 	}
 	return b
 }

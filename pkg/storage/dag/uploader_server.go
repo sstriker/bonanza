@@ -32,6 +32,7 @@ var (
 type uploaderServer[TLease any] struct {
 	objectUploader                 object.Uploader[object.GlobalReference, TLease]
 	objectStoreSemaphore           *semaphore.Weighted
+	tagResolver                    tag.Resolver[object.Namespace]
 	tagUpdater                     tag.Updater[object.Namespace, TLease]
 	maximumUnfinalizedDAGsCount    uint32
 	maximumUnfinalizedParentsLimit object.Limit
@@ -48,15 +49,22 @@ type uploaderServer[TLease any] struct {
 // in possession of these objects. Only if traversal yields that an
 // object underneath is absent, the client is requested to provide the
 // objects along the path to it.
+//
+// Before a claim is written, its tag is resolved through tagResolver.
+// This renews the lease of a claim that is stored and whose objects are
+// present, so that the claim that is written does not replace it as
+// having expired.
 func NewUploaderServer[TLease any](
 	objectUploader object.Uploader[object.GlobalReference, TLease],
 	objectStoreSemaphore *semaphore.Weighted,
+	tagResolver tag.Resolver[object.Namespace],
 	tagUpdater tag.Updater[object.Namespace, TLease],
 	maximumUnfinalizedDAGsCount uint32,
 	maximumUnfinalizedParentsLimit object.Limit,
 ) dag.UploaderServer {
 	return &uploaderServer[TLease]{
 		objectUploader:                 objectUploader,
+		tagResolver:                    tagResolver,
 		tagUpdater:                     tagUpdater,
 		objectStoreSemaphore:           objectStoreSemaphore,
 		maximumUnfinalizedDAGsCount:    maximumUnfinalizedDAGsCount,
@@ -448,6 +456,7 @@ func (r *dagReceiver[TLease]) processIncomingMessages() error {
 						Value: tag_pb.Value_builder{
 							Reference: rootReference.GetRawReference(),
 							Timestamp: rootTagMessage.GetTimestamp(),
+							KeepFirst: rootTagMessage.GetKeepFirst(),
 						}.Build(),
 						Signature: rootTagMessage.GetSignature(),
 					}.Build(),
@@ -660,11 +669,13 @@ func (r *dagReceiver[TLease]) queueFinalizeObjectLocked(o *objectState[TLease], 
 }
 
 // queueFinalizeTagLocked queues a FinalizeTag message for transmission
-// back to the client.
-func (r *dagReceiver[TLease]) queueFinalizeTagLocked(rootReferenceIndex uint64, status *statuspb.Status) {
+// back to the client. For claims that were written successfully, the
+// value that the tag holds is provided as well.
+func (r *dagReceiver[TLease]) queueFinalizeTagLocked(rootReferenceIndex uint64, status *statuspb.Status, signedValue *tag_pb.SignedValue) {
 	t := &finalizedTagState{}
 	t.finalization.SetRootReferenceIndex(rootReferenceIndex)
 	t.finalization.SetStatus(status)
+	t.finalization.SetSignedValue(signedValue)
 
 	*r.lastFinalizedTag = t
 	r.lastFinalizedTag = &t.nextFinalizedTag
@@ -908,7 +919,7 @@ func (r *dagReceiver[TLease]) finalizeObjectLocked(o *objectState[TLease], lease
 	// and send FinalizeTag messages back to the client.
 	for _, tag := range unfinalized.tags {
 		if hasFailure {
-			r.queueFinalizeTagLocked(tag.rootReferenceIndex, statusRootUploadFailure)
+			r.queueFinalizeTagLocked(tag.rootReferenceIndex, statusRootUploadFailure, nil)
 		} else {
 			r.updateAndFinalizeTag(o.reference, lease, tag)
 		}
@@ -936,19 +947,55 @@ func (r *dagReceiver[TLease]) finalizeParentLocked(o *objectState[TLease], hasUn
 // FinalizeTag messages back to the client.
 func (r *dagReceiver[TLease]) updateAndFinalizeTag(rootReference object.LocalReference, rootLease TLease, rootTag *unfinalizedTagState) {
 	r.group.Go(func() error {
-		err := r.server.tagUpdater.UpdateTag(
-			r.context,
-			r.namespace,
-			rootTag.key,
-			rootTag.signedValue,
-			rootLease,
-		)
+		var err error
+		var keptSignedValue *tag_pb.SignedValue
+		if rootTag.signedValue.Value.KeepFirst {
+			var kept tag.SignedValue
+			kept, err = r.claimTag(rootLease, rootTag)
+			if err == nil {
+				keptSignedValue = kept.ToProto()
+			}
+		} else {
+			err = r.server.tagUpdater.UpdateTag(
+				r.context,
+				r.namespace,
+				rootTag.key,
+				rootTag.signedValue,
+				rootLease,
+			)
+		}
 
 		r.lock.Lock()
-		r.queueFinalizeTagLocked(rootTag.rootReferenceIndex, status.Convert(err).Proto())
+		r.queueFinalizeTagLocked(rootTag.rootReferenceIndex, status.Convert(err).Proto(), keptSignedValue)
 		r.lock.Unlock()
 		return nil
 	})
+}
+
+// claimTag writes a claim into TagStore, returning the value that the
+// tag holds afterwards.
+//
+// The tag is resolved first. If a claim is stored whose lease is about
+// to expire, this renews its lease if its objects are still present.
+// The stored claim is then not replaced as having expired. Only
+// resolving renews leases, as storage shards can't check whether the
+// objects of a claim are present.
+//
+// TODO: This costs one resolve per claim that is written. If storage
+// shards reported that the stored claim is incomplete instead of
+// deciding, the tag would only need to be resolved in that case.
+func (r *dagReceiver[TLease]) claimTag(rootLease TLease, rootTag *unfinalizedTagState) (tag.SignedValue, error) {
+	if _, _, err := r.server.tagResolver.ResolveTag(r.context, r.namespace, rootTag.key, nil); err != nil && status.Code(err) != codes.NotFound {
+		var badSignedValue tag.SignedValue
+		return badSignedValue, util.StatusWrap(err, "Failed to resolve claim that is stored")
+	}
+	return r.server.tagUpdater.ClaimTag(
+		r.context,
+		r.namespace,
+		rootTag.key,
+		rootTag.signedValue,
+		rootLease,
+	)
 }
 
 // putObject writes an object into object.Uploader, after all of its

@@ -32,7 +32,7 @@ func TestRecordBuildGraphs(t *testing.T) {
 		},
 	)
 	directory := t.TempDir()
-	writeArchive := func(filename, name string, valueReference uint64) string {
+	writeArchive := func(filename, name string, valueReference uint64, minimumCachedGraphletHeight *uint32) string {
 		w := graphanalysis.NewRecordingArchiveWriter(
 			loader.referenceFormat,
 			loader.evaluationEncoder,
@@ -47,6 +47,7 @@ func TestRecordBuildGraphs(t *testing.T) {
 			Keys: map[graphanalysis.Key]graphanalysis.Outcome{
 				1: {KeyReferences: []uint64{1, 1, 789}, ValueReference: valueReference},
 			},
+			MinimumCachedGraphletHeight: minimumCachedGraphletHeight,
 		}))
 		archivePath := filepath.Join(directory, filename)
 		f, err := os.Create(archivePath)
@@ -55,8 +56,10 @@ func TestRecordBuildGraphs(t *testing.T) {
 		require.NoError(t, f.Close())
 		return archivePath
 	}
-	archive1 := writeArchive("1.bar", "build1", 123)
-	archive2 := writeArchive("2.bar", "build2", 456)
+	archive1 := writeArchive("1.bar", "build1", 123, new(uint32(6)))
+	// Recordings of builds whose results don't state the minimum
+	// height of cached graphlets should keep it absent.
+	archive2 := writeArchive("2.bar", "build2", 456, nil)
 
 	// Existing archives can be concatenated. The order in which they
 	// are provided should be respected.
@@ -64,13 +67,16 @@ func TestRecordBuildGraphs(t *testing.T) {
 	require.NoError(t, recordBuildGraphs(ctx, loader, output, []string{archive2, archive1}))
 	var names []string
 	var valueReferences []uint64
+	var minimumCachedGraphletHeights []*uint32
 	require.NoError(t, loader.load(ctx, []string{output}, func(name string, outcomes *graphanalysis.Outcomes) error {
 		names = append(names, name)
 		valueReferences = append(valueReferences, outcomes.Keys[1].ValueReference)
+		minimumCachedGraphletHeights = append(minimumCachedGraphletHeights, outcomes.MinimumCachedGraphletHeight)
 		return nil
 	}))
 	require.Equal(t, []string{"build2", "build1"}, names)
 	require.Equal(t, []uint64{456, 123}, valueReferences)
+	require.Equal(t, []*uint32{nil, new(uint32(6))}, minimumCachedGraphletHeights)
 
 	// Existing files should not be overwritten.
 	data, err := os.ReadFile(output)

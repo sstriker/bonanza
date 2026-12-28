@@ -17,6 +17,7 @@ import (
 	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
 	model_encoding "bonanza.build/pkg/model/encoding"
+	model_evaluation "bonanza.build/pkg/model/evaluation"
 	model_executewithstorage "bonanza.build/pkg/model/executewithstorage"
 	model_parser "bonanza.build/pkg/model/parser"
 	"bonanza.build/pkg/model/render"
@@ -81,8 +82,14 @@ type evaluationRequest struct {
 	// If set, keys for which the evaluation function should not be
 	// invoked, and the values that should be used instead.
 	createdOverrides *model_core.Decodable[model_core.CreatedObject[dag.ObjectContentsWalker]]
-	// If set, the keys that should be hoisted when storing results.
-	createdHoistedKeys *model_core.Decodable[model_core.CreatedObject[dag.ObjectContentsWalker]]
+	// The keys that should be hoisted when storing results. Unless
+	// it is empty, the set is uploaded together with the action, so
+	// that the worker uses it to determine how results are
+	// partitioned into graphlets.
+	hoistedKeys *model_evaluation.HoistedKeys
+	// The maximum number of source keys of the footprints that the
+	// worker uses, or zero if it should not use footprints.
+	maximumFootprintSourceKeys uint32
 	// The keys that should be evaluated, of which there must be at
 	// least one. Objects that are referenced by the keys are
 	// uploaded together with the action.
@@ -103,6 +110,24 @@ type evaluationRequest struct {
 	starlarkValueEncoder model_encoding.DeterministicBinaryEncoder
 }
 
+// createHoistedKeysObject creates the object containing a set of keys
+// that should be hoisted, which actions reference. An empty set is
+// stored as zero bytes, which is not a valid object. Actions thus leave
+// the reference unset if the set is empty, and nil is returned.
+func createHoistedKeysObject(hoistedKeys *model_evaluation.HoistedKeys, referenceFormat object.ReferenceFormat, encoder model_encoding.DeterministicBinaryEncoder) (*model_core.Decodable[model_core.CreatedObject[dag.ObjectContentsWalker]], error) {
+	if hoistedKeys.IsEmpty() {
+		return nil, nil
+	}
+	createdHoistedKeys, err := model_core.NewDeterministicMessageObjectCreator[dag.ObjectContentsWalker, model_evaluation_pb.HoistedKeysView](
+		referenceFormat,
+		encoder,
+	).CreateObject(model_core.NewSimplePatchedMessage[dag.ObjectContentsWalker](hoistedKeys.ToBuilder().Build()))
+	if err != nil {
+		return nil, err
+	}
+	return &createdHoistedKeys, nil
+}
+
 // performEvaluation uploads an evaluation action to storage, lets a
 // remote worker execute it while displaying its progress, and returns
 // its outcomes. If evaluation fails, the program is terminated.
@@ -114,7 +139,10 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 	evaluationEncoder := request.evaluationEncoder
 	chunkingParameters := request.chunkingParameters
 	createdOverrides := request.createdOverrides
-	createdHoistedKeys := request.createdHoistedKeys
+	createdHoistedKeys, err := createHoistedKeysObject(request.hoistedKeys, referenceFormat, evaluationEncoder)
+	if err != nil {
+		logger.Fatal(formatted.Textf("Failed to create set of hoisted keys: %s", err))
+	}
 
 	// Create marshaled copies of the requested keys, as we need to
 	// embed those into bonanza_browser URLs to link to the results.
@@ -166,7 +194,8 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 		// across evaluations.
 		action := (&model_evaluation_pb.ActionBuilder{}).
 			SetRequestedKeys(protorecord.BuildRepeatedMessage(requestedKeyNodes...)).
-			SetChunkingParameters(chunkingParameters.ToProto())
+			SetChunkingParameters(chunkingParameters.ToProto()).
+			SetMaximumFootprintSourceKeys(request.maximumFootprintSourceKeys)
 		if createdOverrides != nil {
 			overridesReference, err := patcher.CaptureAndAddDecodableReference(ctx, *createdOverrides, model_core.WalkableCreatedObjectCapturer)
 			if err != nil {
@@ -488,13 +517,14 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 		requestedKeys:            requestedKeys,
 		marshaledRequestedKeys:   marshaledRequestedKeys,
 		outcomesReference:        outcomesReference,
+		resultReference:          resultReference,
 	}
 
 	if f := result.Message.GetFailure(); f.IsSet() {
 		// Even if evaluation failed, there may be outcomes of
 		// keys that were evaluated. Allow these to be inspected.
-		if outcomesLink, ok := evaluation.GetOutcomesLink(0); ok {
-			logger.Info(formatted.Join(formatted.Text("Got partial results "), outcomesLink))
+		if resultsLink, ok := evaluation.GetResultsLink(0); ok {
+			logger.Info(formatted.Join(formatted.Text("Got partial results "), resultsLink))
 		}
 		printStackTrace(namespace, model_core.Nested(result, f.GetStackTraceKeys()), logger, &messageFormatter, browser, outcomesReference)
 		logger.Fatal(formatted.Textf("Failed to perform %s: %s", commandName, status.FromProto(f.GetStatus().ToProto())))

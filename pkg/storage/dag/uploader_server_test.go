@@ -35,6 +35,7 @@ func TestUploaderServer(t *testing.T) {
 	uploaderServer := dag.NewUploaderServer(
 		objectUploader,
 		/* objectStoreSemaphore = */ semaphore.NewWeighted(1),
+		NewMockTagResolver(ctrl),
 		tagUpdater,
 		/* maximumUnfinalizedDAGsCount = */ 5,
 		object.NewLimit(object_pb.Limit_builder{

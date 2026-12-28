@@ -49,7 +49,9 @@ results of a build ──► recording ──► archive
 - **Independent of caching.** Builds that have the same graph should have
   the same recording, regardless of which results were obtained from the
   cache, or how keys are grouped for caching. Analysis would otherwise be
-  influenced by decisions that were made based on previous analysis.
+  influenced by decisions that were made based on previous analysis. The
+  one exception is the builder's `minimum_cached_graphlet_height`, as the
+  tags that builds write depend on it.
 - **Confidential.** Recordings should be encrypted the same way as the
   results from which they are created.
 - **Not specific to a kind of build.** Recordings can be created for any
@@ -72,6 +74,11 @@ following is stored for every key:
 - `value_reference`: the reference of the value. Values are only compared
   for equality, so there is no need to store them.
 - `dependency_references`: the references of its direct dependencies.
+
+The recording also contains the `minimum_cached_graphlet_height` with
+which the builder performed the build, if the result states it. Results
+of builders that predate it don't. The tags that builds write depend on
+it (see [footprints](#footprints)).
 
 Recordings only contain keys that were evaluated successfully. If a build
 failed, its recording contains the part of the graph that succeeded. Keys
@@ -252,9 +259,10 @@ Because archives store every object once, recordings of successive builds
 can be stored efficiently. An archive containing recordings of 21 builds
 of bb-storage is 70 MB in size.
 
-Archives are created by providing the references of the action and results
-of builds, which are printed when a build starts and completes. The
-client obtains the requested keys from the action, lets
+Archives are created by providing the references of the action and the
+result of builds, which are printed when a build starts and completes.
+The client obtains the requested keys from the action, and the outcomes
+and `minimum_cached_graphlet_height` from the result. It lets
 `bonanza_graph_analyzer` create the recordings, and only downloads those.
 Merely copying recordings between archives does not require access to a
 cluster.
@@ -263,12 +271,12 @@ Files are never modified. A series is extended by creating a new archive
 that also contains the recordings of an existing one.
 
 Builds can be given a name that is stored in the manifest, such as the
-commit that was built. The results of a build don't contain this
-information. The reference of the results is used if no name is provided:
+commit that was built. The result of a build doesn't contain this
+information. The reference of the result is used if no name is provided:
 
 ```sh
-bonanza_bazel record-build-graphs recordings1.bar "${commit1}=${action1}:${results1}" "${commit2}=${action2}:${results2}"
-bonanza_bazel record-build-graphs recordings2.bar recordings1.bar "${commit3}=${action3}:${results3}"
+bonanza_bazel record-build-graphs recordings1.bar "${commit1}=${action1}:${result1}" "${commit2}=${action2}:${result2}"
+bonanza_bazel record-build-graphs recordings2.bar recordings1.bar "${commit3}=${action3}:${result3}"
 ```
 
 Backups created using `bonanza_bazel export-archive` use a different
@@ -395,6 +403,39 @@ storage. Actual builds also perform lookups for
 [constant keys, which recordings don't contain](#contents), and every
 lookup may request multiple objects.
 
+### Footprints
+
+Training also decides whether builds of the workspace use footprints. The
+footprint of a key consists of the paths in the sources of the workspace
+and the value leaves, such as the roots of repositories that are fetched,
+whose values determine the value of the key. If these have the same values
+as before, builds obtain the graphlet of the key without looking up its
+hoisted dependencies. This saves lookups after changes to large build
+graphs, but costs more lookups in small ones, as builds need to look up
+the value leaves.
+
+After training, the `FootprintsFromRecordings` evaluation function
+replays the builds once more against the keys that are hoisted, with and
+without footprints of at most 128 source keys, carrying the footprints
+that each build writes to the next. Builds use footprints only if this
+shows that they pay off: no build after the first looks up more keys or
+waits for more rounds of lookups with footprints, what footprints add to
+the tags that builds write is at most half of the lookups they save, both
+summed over all builds, and builds write at most 1.2 times as many bytes.
+In that case the file contains the line `footprint-source-keys 128`.
+
+The tags that builds write depend on the
+`minimum_cached_graphlet_height` configuration option of builders, which
+they state in the results of builds, and which recordings contain.
+Training therefore requires all recordings to have the same one, and
+rejects recordings that don't contain it, such as recordings created by
+clients or of builds by builders that predate it. Such builds need to be
+recorded again. The hoisted keys are written before the builds are
+replayed with footprints, so that they are kept without the line if
+replaying fails. The work of every build without and with footprints is
+printed, including the objects it reads and the number of keys it holds
+in memory, which don't affect the decision.
+
 ### Using the resulting keys
 
 Builds read the keys to hoist from the file that is provided through
@@ -405,19 +446,23 @@ all users of a project store graphlets in the same way.
 As the set determines how graphlets are laid out, graphlets are only
 reused by builds that use the same set. This ensures that identical
 results are always stored as identical objects. Replacing the file thus
-causes the next build to look up every key individually, as if the file
-did not exist. Values are still reused, so keys are only executed if
-their dependencies changed. The file is therefore best updated
-occasionally, such as when the kinds of changes that are made to a
-project change, as opposed to after every build. The
-[expected performance](#expected-performance) reported by training does
-not include this, as replaying assumes that the cache was created using
-the same set.
+causes the next build to look up every key individually. Values are
+still reused, so keys are only executed if their dependencies changed.
+The file is therefore best updated occasionally, such as when the kinds
+of changes that are made to a project change, as opposed to after every
+build. The [expected performance](#expected-performance) reported by
+training does not include this, as replaying assumes that the cache was
+created using the same set.
 
-If the file does not exist, all keys are hoisted. As every key then needs
-to be looked up individually, builds work, but are slow. The `.bonanza`
-directory is not uploaded as part of the workspace, as changes to the set
-would otherwise be changes to the sources.
+If the file does not exist, builds use an empty set, as they do for an
+empty file. This causes only keys that are overridden to be hoisted, in
+addition to keys whose graphlets are tall. If the file contains a
+`footprint-source-keys` line, builds ask the builder to use footprints
+with at most that number of source keys. Builders cap it at a fixed
+limit, so that clients can't let them compute arbitrarily large
+footprints. The `.bonanza` directory is not uploaded as part of the
+workspace, as changes to the set would otherwise be changes to the
+sources.
 
 ## Open questions
 

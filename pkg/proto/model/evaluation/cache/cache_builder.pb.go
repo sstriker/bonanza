@@ -583,7 +583,7 @@ func (b *LookupResultBuilder) SetInitial(value protorecord.Built[LookupResult_In
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofResultPayload = value.Untyped()
-		b.state = b.state&^0x3c | 0x4
+		b.state = b.state&^0x7c | 0x4
 	} else {
 		b.state &^= 0x4
 	}
@@ -595,7 +595,7 @@ func (b *LookupResultBuilder) SetMissingDependencies(value protorecord.Built[lis
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofResultPayload = value.Untyped()
-		b.state = b.state&^0x3c | 0x8
+		b.state = b.state&^0x7c | 0x8
 	} else {
 		b.state &^= 0x8
 	}
@@ -607,7 +607,7 @@ func (b *LookupResultBuilder) SetHitGraphlet(value protorecord.Built[LookupResul
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofResultPayload = value.Untyped()
-		b.state = b.state&^0x3c | 0x10
+		b.state = b.state&^0x7c | 0x10
 	} else {
 		b.state &^= 0x10
 	}
@@ -619,9 +619,21 @@ func (b *LookupResultBuilder) SetHitValue(value protorecord.Built[core.OpaqueVie
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofResultPayload = value.Untyped()
-		b.state = b.state&^0x3c | 0x20
+		b.state = b.state&^0x7c | 0x20
 	} else {
 		b.state &^= 0x20
+	}
+	return b
+}
+
+// SetHitImpureValue sets field hit_impure_value. Providing an unset value clears the field.
+func (b *LookupResultBuilder) SetHitImpureValue(value protorecord.Built[LookupResult_HitImpureValueView]) *LookupResultBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value.IsSet() {
+		b.oneofResultPayload = value.Untyped()
+		b.state = b.state&^0x7c | 0x40
+	} else {
+		b.state &^= 0x40
 	}
 	return b
 }
@@ -646,9 +658,14 @@ func (b *LookupResultBuilder) HasHitValue() bool {
 	return b.state&0x20 != 0
 }
 
+// HasHitImpureValue returns whether field hit_impure_value is set.
+func (b *LookupResultBuilder) HasHitImpureValue() bool {
+	return b.state&0x40 != 0
+}
+
 // WhichResult returns which member of oneof result is set.
 func (b *LookupResultBuilder) WhichResult() case_LookupResult_Result {
-	if members := uint64(b.state & 0x3c); members != 0 {
+	if members := uint64(b.state & 0x7c); members != 0 {
 		return case_LookupResult_Result(bits.TrailingZeros64(members) - 1)
 	}
 	return 0
@@ -660,7 +677,7 @@ func (b *LookupResultBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 	var mask uint64
 	var payloadsSize uint64
 	var flags protorecord.PayloadFlags
-	if members := b.state & 0x3c; members != 0 {
+	if members := b.state & 0x7c; members != 0 {
 		mask |= uint64(members)
 		payloadsSize += uint64(b.oneofResultPayload.SizeBytes())
 		flags |= b.oneofResultPayload.Flags()
@@ -674,7 +691,7 @@ func (b *LookupResultBuilder) AppendTo(dst []byte) []byte {
 	var sizes [1]int
 	var layouts [1]protorecord.FieldLayout
 	n := 0
-	if members := b.state & 0x3c; members != 0 {
+	if members := b.state & 0x7c; members != 0 {
 		mask |= uint64(members)
 		sizes[n] = int(b.oneofResultPayload.SizeBytes())
 		if b.oneofResultPayload.ContainsLinks() {
@@ -686,7 +703,7 @@ func (b *LookupResultBuilder) AppendTo(dst []byte) []byte {
 		return dst
 	}
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
-	if mask&0x3c != 0 {
+	if mask&0x7c != 0 {
 		dst = b.oneofResultPayload.AppendTo(dst)
 	}
 	return dst
@@ -709,6 +726,7 @@ func (b *LookupResultBuilder) Build() protorecord.Built[LookupResultView] {
 type LookupResult_InitialBuilder struct {
 	f1    protorecord.Built[spill.SpillableView[LookupResult_InitialView, list.ListView[btree.NodeView[core.AnyView, wellknown.EmptyView]]]]
 	f2    protorecord.Built[wellknown.TimestampView]
+	f3    protorecord.Built[LookupResult_FootprintEntryView]
 	state uint8
 }
 
@@ -728,6 +746,13 @@ func (b *LookupResult_InitialBuilder) SetContainsIndirectionSince(value protorec
 	return b
 }
 
+// SetFootprintEntry sets field footprint_entry. Providing an unset value clears the field.
+func (b *LookupResult_InitialBuilder) SetFootprintEntry(value protorecord.Built[LookupResult_FootprintEntryView]) *LookupResult_InitialBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	return b
+}
+
 // HasVariableDependencyKeys returns whether field variable_dependency_keys is set.
 func (b *LookupResult_InitialBuilder) HasVariableDependencyKeys() bool {
 	return b.f1.IsSet()
@@ -736,6 +761,11 @@ func (b *LookupResult_InitialBuilder) HasVariableDependencyKeys() bool {
 // HasContainsIndirectionSince returns whether field contains_indirection_since is set.
 func (b *LookupResult_InitialBuilder) HasContainsIndirectionSince() bool {
 	return b.f2.IsSet()
+}
+
+// HasFootprintEntry returns whether field footprint_entry is set.
+func (b *LookupResult_InitialBuilder) HasFootprintEntry() bool {
+	return b.f3.IsSet()
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -754,14 +784,19 @@ func (b *LookupResult_InitialBuilder) ComputeSize() (uint32, protorecord.Payload
 		payloadsSize += uint64(b.f2.SizeBytes())
 		flags |= b.f2.Flags()
 	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		payloadsSize += uint64(b.f3.SizeBytes())
+		flags |= b.f3.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *LookupResult_InitialBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [2]int
-	var layouts [2]protorecord.FieldLayout
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -779,6 +814,14 @@ func (b *LookupResult_InitialBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		sizes[n] = int(b.f3.SizeBytes())
+		if b.f3.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -788,6 +831,9 @@ func (b *LookupResult_InitialBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x8 != 0 {
 		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = b.f3.AppendTo(dst)
 	}
 	return dst
 }
@@ -805,9 +851,646 @@ func (b *LookupResult_InitialBuilder) Build() protorecord.Built[LookupResult_Ini
 	return protorecord.BuildPayload[LookupResult_InitialView](b)
 }
 
+// LookupResult_FootprintEntryBuilder constructs message bonanza.model.evaluation.cache.LookupResult.FootprintEntry.
+type LookupResult_FootprintEntryBuilder struct {
+	f1    protorecord.Built[core.DecodableReferenceView]
+	f2    protorecord.Built[core.DecodableReferenceView]
+	f3    protorecord.Built[core.DecodableReferenceView]
+	f4    []byte
+	f5    []byte
+	f6    protorecord.Built[core.DecodableReferenceView]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*LookupResult_FootprintEntryBuilder)(nil)
+
+// SetSourceKeysReference sets field source_keys_reference. Providing an unset value clears the field.
+func (b *LookupResult_FootprintEntryBuilder) SetSourceKeysReference(value protorecord.Built[core.DecodableReferenceView]) *LookupResult_FootprintEntryBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetTreeValueLeafKeysReference sets field tree_value_leaf_keys_reference. Providing an unset value clears the field.
+func (b *LookupResult_FootprintEntryBuilder) SetTreeValueLeafKeysReference(value protorecord.Built[core.DecodableReferenceView]) *LookupResult_FootprintEntryBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// SetOtherValueLeafKeysReference sets field other_value_leaf_keys_reference. Providing an unset value clears the field.
+func (b *LookupResult_FootprintEntryBuilder) SetOtherValueLeafKeysReference(value protorecord.Built[core.DecodableReferenceView]) *LookupResult_FootprintEntryBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	return b
+}
+
+// SetSourceValuesHash sets field source_values_hash.
+func (b *LookupResult_FootprintEntryBuilder) SetSourceValuesHash(value []byte) *LookupResult_FootprintEntryBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
+	return b
+}
+
+// SetValueLeafValuesHash sets field value_leaf_values_hash.
+func (b *LookupResult_FootprintEntryBuilder) SetValueLeafValuesHash(value []byte) *LookupResult_FootprintEntryBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f5 = value
+	return b
+}
+
+// SetHitReference sets field hit_reference. Providing an unset value clears the field.
+func (b *LookupResult_FootprintEntryBuilder) SetHitReference(value protorecord.Built[core.DecodableReferenceView]) *LookupResult_FootprintEntryBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f6 = value
+	return b
+}
+
+// HasSourceKeysReference returns whether field source_keys_reference is set.
+func (b *LookupResult_FootprintEntryBuilder) HasSourceKeysReference() bool {
+	return b.f1.IsSet()
+}
+
+// HasTreeValueLeafKeysReference returns whether field tree_value_leaf_keys_reference is set.
+func (b *LookupResult_FootprintEntryBuilder) HasTreeValueLeafKeysReference() bool {
+	return b.f2.IsSet()
+}
+
+// HasOtherValueLeafKeysReference returns whether field other_value_leaf_keys_reference is set.
+func (b *LookupResult_FootprintEntryBuilder) HasOtherValueLeafKeysReference() bool {
+	return b.f3.IsSet()
+}
+
+// GetSourceValuesHash returns the value of field source_values_hash.
+func (b *LookupResult_FootprintEntryBuilder) GetSourceValuesHash() []byte {
+	return b.f4
+}
+
+// GetValueLeafValuesHash returns the value of field value_leaf_values_hash.
+func (b *LookupResult_FootprintEntryBuilder) GetValueLeafValuesHash() []byte {
+	return b.f5
+}
+
+// HasHitReference returns whether field hit_reference is set.
+func (b *LookupResult_FootprintEntryBuilder) HasHitReference() bool {
+	return b.f6.IsSet()
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *LookupResult_FootprintEntryBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		payloadsSize += uint64(b.f2.SizeBytes())
+		flags |= b.f2.Flags()
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		payloadsSize += uint64(b.f3.SizeBytes())
+		flags |= b.f3.Flags()
+	}
+	if !(len(b.f4) == 0) {
+		mask |= 0x20
+		payloadsSize += uint64(len(b.f4))
+	}
+	if !(len(b.f5) == 0) {
+		mask |= 0x40
+		payloadsSize += uint64(len(b.f5))
+	}
+	if b.f6.IsSet() {
+		mask |= 0x80
+		payloadsSize += uint64(b.f6.SizeBytes())
+		flags |= b.f6.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *LookupResult_FootprintEntryBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [6]int
+	var layouts [6]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		sizes[n] = int(b.f2.SizeBytes())
+		if b.f2.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		sizes[n] = int(b.f3.SizeBytes())
+		if b.f3.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if !(len(b.f4) == 0) {
+		mask |= 0x20
+		sizes[n] = len(b.f4)
+		n++
+	}
+	if !(len(b.f5) == 0) {
+		mask |= 0x40
+		sizes[n] = len(b.f5)
+		n++
+	}
+	if b.f6.IsSet() {
+		mask |= 0x80
+		sizes[n] = int(b.f6.SizeBytes())
+		if b.f6.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = b.f3.AppendTo(dst)
+	}
+	if mask&0x20 != 0 {
+		dst = append(dst, b.f4...)
+	}
+	if mask&0x40 != 0 {
+		dst = append(dst, b.f5...)
+	}
+	if mask&0x80 != 0 {
+		dst = b.f6.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *LookupResult_FootprintEntryBuilder) Build() protorecord.Built[LookupResult_FootprintEntryView] {
+	if b == nil {
+		return protorecord.Built[LookupResult_FootprintEntryView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[LookupResult_FootprintEntryView](b)
+}
+
+// LookupResult_FootprintHitBuilder constructs message bonanza.model.evaluation.cache.LookupResult.FootprintHit.
+type LookupResult_FootprintHitBuilder struct {
+	f1    protorecord.Built[core.DecodableReferenceView]
+	f2    protorecord.Built[list.ListView[btree.NodeView[LookupResult_ImpureEvaluationView, wellknown.EmptyView]]]
+	f3    protorecord.Built[spill.SpillableView[LookupResult_FootprintHitView, list.ListView[btree.NodeView[LookupResult_HoistedDependencyView, wellknown.EmptyView]]]]
+	f4    protorecord.Built[protorecord.RepeatedBytes]
+	f5    protorecord.Built[spill.SpillableView[LookupResult_FootprintHitView, list.ListView[btree.NodeView[core.AnyView, wellknown.EmptyView]]]]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*LookupResult_FootprintHitBuilder)(nil)
+
+// SetGraphletLookupResultReference sets field graphlet_lookup_result_reference. Providing an unset value clears the field.
+func (b *LookupResult_FootprintHitBuilder) SetGraphletLookupResultReference(value protorecord.Built[core.DecodableReferenceView]) *LookupResult_FootprintHitBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetImpureEvaluations sets field impure_evaluations. Providing an unset value clears the field.
+func (b *LookupResult_FootprintHitBuilder) SetImpureEvaluations(value protorecord.Built[list.ListView[btree.NodeView[LookupResult_ImpureEvaluationView, wellknown.EmptyView]]]) *LookupResult_FootprintHitBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// SetHoistedDependencies sets field hoisted_dependencies. Providing an unset value clears the field.
+func (b *LookupResult_FootprintHitBuilder) SetHoistedDependencies(value protorecord.Built[spill.SpillableView[LookupResult_FootprintHitView, list.ListView[btree.NodeView[LookupResult_HoistedDependencyView, wellknown.EmptyView]]]]) *LookupResult_FootprintHitBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	return b
+}
+
+// SetOverriddenKeyReferences sets repeated field overridden_key_references. Providing an
+// unset value clears the field.
+func (b *LookupResult_FootprintHitBuilder) SetOverriddenKeyReferences(value protorecord.Built[protorecord.RepeatedBytes]) *LookupResult_FootprintHitBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
+	return b
+}
+
+// SetUnpinnedHoistedKeys sets field unpinned_hoisted_keys. Providing an unset value clears the field.
+func (b *LookupResult_FootprintHitBuilder) SetUnpinnedHoistedKeys(value protorecord.Built[spill.SpillableView[LookupResult_FootprintHitView, list.ListView[btree.NodeView[core.AnyView, wellknown.EmptyView]]]]) *LookupResult_FootprintHitBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f5 = value
+	return b
+}
+
+// HasGraphletLookupResultReference returns whether field graphlet_lookup_result_reference is set.
+func (b *LookupResult_FootprintHitBuilder) HasGraphletLookupResultReference() bool {
+	return b.f1.IsSet()
+}
+
+// HasImpureEvaluations returns whether field impure_evaluations is set.
+func (b *LookupResult_FootprintHitBuilder) HasImpureEvaluations() bool {
+	return b.f2.IsSet()
+}
+
+// HasHoistedDependencies returns whether field hoisted_dependencies is set.
+func (b *LookupResult_FootprintHitBuilder) HasHoistedDependencies() bool {
+	return b.f3.IsSet()
+}
+
+// HasUnpinnedHoistedKeys returns whether field unpinned_hoisted_keys is set.
+func (b *LookupResult_FootprintHitBuilder) HasUnpinnedHoistedKeys() bool {
+	return b.f5.IsSet()
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *LookupResult_FootprintHitBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		payloadsSize += uint64(b.f2.SizeBytes())
+		flags |= b.f2.Flags()
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		payloadsSize += uint64(b.f3.SizeBytes())
+		flags |= b.f3.Flags()
+	}
+	if b.f4.IsSet() {
+		mask |= 0x20
+		elementsSize, _ := b.f4.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f4.Flags()
+	}
+	if b.f5.IsSet() {
+		mask |= 0x40
+		payloadsSize += uint64(b.f5.SizeBytes())
+		flags |= b.f5.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *LookupResult_FootprintHitBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [5]int
+	var layouts [5]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		sizes[n] = int(b.f2.SizeBytes())
+		if b.f2.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		sizes[n] = int(b.f3.SizeBytes())
+		if b.f3.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if b.f4.IsSet() {
+		mask |= 0x20
+		size, layout := b.f4.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if b.f5.IsSet() {
+		mask |= 0x40
+		sizes[n] = int(b.f5.SizeBytes())
+		if b.f5.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = b.f3.AppendTo(dst)
+	}
+	if mask&0x20 != 0 {
+		dst = b.f4.AppendTo(dst)
+	}
+	if mask&0x40 != 0 {
+		dst = b.f5.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *LookupResult_FootprintHitBuilder) Build() protorecord.Built[LookupResult_FootprintHitView] {
+	if b == nil {
+		return protorecord.Built[LookupResult_FootprintHitView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[LookupResult_FootprintHitView](b)
+}
+
+// LookupResult_HoistedDependencyBuilder constructs message bonanza.model.evaluation.cache.LookupResult.HoistedDependency.
+type LookupResult_HoistedDependencyBuilder struct {
+	f1    protorecord.Built[core.AnyView]
+	f2    []byte
+	f3    protorecord.Built[core.DecodableReferenceView]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*LookupResult_HoistedDependencyBuilder)(nil)
+
+// SetKey sets field key. Providing an unset value clears the field.
+func (b *LookupResult_HoistedDependencyBuilder) SetKey(value protorecord.Built[core.AnyView]) *LookupResult_HoistedDependencyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetValueRecordReference sets field value_record_reference.
+func (b *LookupResult_HoistedDependencyBuilder) SetValueRecordReference(value []byte) *LookupResult_HoistedDependencyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// SetHitReference sets field hit_reference. Providing an unset value clears the field.
+func (b *LookupResult_HoistedDependencyBuilder) SetHitReference(value protorecord.Built[core.DecodableReferenceView]) *LookupResult_HoistedDependencyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	return b
+}
+
+// HasKey returns whether field key is set.
+func (b *LookupResult_HoistedDependencyBuilder) HasKey() bool {
+	return b.f1.IsSet()
+}
+
+// GetValueRecordReference returns the value of field value_record_reference.
+func (b *LookupResult_HoistedDependencyBuilder) GetValueRecordReference() []byte {
+	return b.f2
+}
+
+// HasHitReference returns whether field hit_reference is set.
+func (b *LookupResult_HoistedDependencyBuilder) HasHitReference() bool {
+	return b.f3.IsSet()
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *LookupResult_HoistedDependencyBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(len(b.f2))
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		payloadsSize += uint64(b.f3.SizeBytes())
+		flags |= b.f3.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *LookupResult_HoistedDependencyBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		sizes[n] = len(b.f2)
+		n++
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		sizes[n] = int(b.f3.SizeBytes())
+		if b.f3.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = append(dst, b.f2...)
+	}
+	if mask&0x10 != 0 {
+		dst = b.f3.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *LookupResult_HoistedDependencyBuilder) Build() protorecord.Built[LookupResult_HoistedDependencyView] {
+	if b == nil {
+		return protorecord.Built[LookupResult_HoistedDependencyView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[LookupResult_HoistedDependencyView](b)
+}
+
+// LookupResult_ImpureEvaluationBuilder constructs message bonanza.model.evaluation.cache.LookupResult.ImpureEvaluation.
+type LookupResult_ImpureEvaluationBuilder struct {
+	f1    []byte
+	f2    []byte
+	f3    protorecord.Built[core.DecodableReferenceView]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*LookupResult_ImpureEvaluationBuilder)(nil)
+
+// SetKeyReference sets field key_reference.
+func (b *LookupResult_ImpureEvaluationBuilder) SetKeyReference(value []byte) *LookupResult_ImpureEvaluationBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetClaimTagKeyHash sets field claim_tag_key_hash.
+func (b *LookupResult_ImpureEvaluationBuilder) SetClaimTagKeyHash(value []byte) *LookupResult_ImpureEvaluationBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// SetClaimReference sets field claim_reference. Providing an unset value clears the field.
+func (b *LookupResult_ImpureEvaluationBuilder) SetClaimReference(value protorecord.Built[core.DecodableReferenceView]) *LookupResult_ImpureEvaluationBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	return b
+}
+
+// GetKeyReference returns the value of field key_reference.
+func (b *LookupResult_ImpureEvaluationBuilder) GetKeyReference() []byte {
+	return b.f1
+}
+
+// GetClaimTagKeyHash returns the value of field claim_tag_key_hash.
+func (b *LookupResult_ImpureEvaluationBuilder) GetClaimTagKeyHash() []byte {
+	return b.f2
+}
+
+// HasClaimReference returns whether field claim_reference is set.
+func (b *LookupResult_ImpureEvaluationBuilder) HasClaimReference() bool {
+	return b.f3.IsSet()
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *LookupResult_ImpureEvaluationBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(len(b.f2))
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		payloadsSize += uint64(b.f3.SizeBytes())
+		flags |= b.f3.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *LookupResult_ImpureEvaluationBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		sizes[n] = len(b.f2)
+		n++
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		sizes[n] = int(b.f3.SizeBytes())
+		if b.f3.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = append(dst, b.f2...)
+	}
+	if mask&0x10 != 0 {
+		dst = b.f3.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *LookupResult_ImpureEvaluationBuilder) Build() protorecord.Built[LookupResult_ImpureEvaluationView] {
+	if b == nil {
+		return protorecord.Built[LookupResult_ImpureEvaluationView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[LookupResult_ImpureEvaluationView](b)
+}
+
 // LookupResult_HitGraphletBuilder constructs message bonanza.model.evaluation.cache.LookupResult.HitGraphlet.
 type LookupResult_HitGraphletBuilder struct {
 	f1    protorecord.Built[evaluation.GraphletView]
+	f3    protorecord.Built[list.ListView[btree.NodeView[LookupResult_ImpureEvaluationView, wellknown.EmptyView]]]
 	f2    uint32
 	state uint8
 }
@@ -828,6 +1511,13 @@ func (b *LookupResult_HitGraphletBuilder) SetHeight(value uint32) *LookupResult_
 	return b
 }
 
+// SetImpureEvaluations sets field impure_evaluations. Providing an unset value clears the field.
+func (b *LookupResult_HitGraphletBuilder) SetImpureEvaluations(value protorecord.Built[list.ListView[btree.NodeView[LookupResult_ImpureEvaluationView, wellknown.EmptyView]]]) *LookupResult_HitGraphletBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	return b
+}
+
 // HasGraphlet returns whether field graphlet is set.
 func (b *LookupResult_HitGraphletBuilder) HasGraphlet() bool {
 	return b.f1.IsSet()
@@ -836,6 +1526,11 @@ func (b *LookupResult_HitGraphletBuilder) HasGraphlet() bool {
 // GetHeight returns the value of field height.
 func (b *LookupResult_HitGraphletBuilder) GetHeight() uint32 {
 	return b.f2
+}
+
+// HasImpureEvaluations returns whether field impure_evaluations is set.
+func (b *LookupResult_HitGraphletBuilder) HasImpureEvaluations() bool {
+	return b.f3.IsSet()
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -853,14 +1548,19 @@ func (b *LookupResult_HitGraphletBuilder) ComputeSize() (uint32, protorecord.Pay
 		mask |= 0x8
 		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f2)))
 	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		payloadsSize += uint64(b.f3.SizeBytes())
+		flags |= b.f3.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *LookupResult_HitGraphletBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [2]int
-	var layouts [2]protorecord.FieldLayout
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -875,6 +1575,14 @@ func (b *LookupResult_HitGraphletBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = protorecord.SizeUint(uint64(b.f2))
 		n++
 	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		sizes[n] = int(b.f3.SizeBytes())
+		if b.f3.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -884,6 +1592,9 @@ func (b *LookupResult_HitGraphletBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x8 != 0 {
 		dst = protorecord.AppendUint(dst, uint64(b.f2))
+	}
+	if mask&0x10 != 0 {
+		dst = b.f3.AppendTo(dst)
 	}
 	return dst
 }
@@ -900,3 +1611,162 @@ func (b *LookupResult_HitGraphletBuilder) Build() protorecord.Built[LookupResult
 	b.state |= 0x1
 	return protorecord.BuildPayload[LookupResult_HitGraphletView](b)
 }
+
+// LookupResult_HitImpureValueBuilder constructs message bonanza.model.evaluation.cache.LookupResult.HitImpureValue.
+type LookupResult_HitImpureValueBuilder struct {
+	f1                   protorecord.Built[evaluation.EvaluationView]
+	oneofIdentityPayload protorecord.Built[[]byte]
+	state                uint8
+}
+
+var _ protorecord.PayloadBuilder = (*LookupResult_HitImpureValueBuilder)(nil)
+
+// SetEvaluation sets field evaluation. Providing an unset value clears the field.
+func (b *LookupResult_HitImpureValueBuilder) SetEvaluation(value protorecord.Built[evaluation.EvaluationView]) *LookupResult_HitImpureValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetOwnValue sets field own_value. Providing an unset value clears the field.
+func (b *LookupResult_HitImpureValueBuilder) SetOwnValue(value protorecord.Built[wellknown.EmptyView]) *LookupResult_HitImpureValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value.IsSet() {
+		b.oneofIdentityPayload = value.Untyped()
+		b.state = b.state&^0x38 | 0x8
+	} else {
+		b.state &^= 0x8
+	}
+	return b
+}
+
+// SetIdentifyingValue sets field identifying_value. Providing an unset value clears the field.
+func (b *LookupResult_HitImpureValueBuilder) SetIdentifyingValue(value protorecord.Built[core.OpaqueView]) *LookupResult_HitImpureValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value.IsSet() {
+		b.oneofIdentityPayload = value.Untyped()
+		b.state = b.state&^0x38 | 0x10
+	} else {
+		b.state &^= 0x10
+	}
+	return b
+}
+
+// SetUnknown sets field unknown. Providing an unset value clears the field.
+func (b *LookupResult_HitImpureValueBuilder) SetUnknown(value protorecord.Built[wellknown.EmptyView]) *LookupResult_HitImpureValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value.IsSet() {
+		b.oneofIdentityPayload = value.Untyped()
+		b.state = b.state&^0x38 | 0x20
+	} else {
+		b.state &^= 0x20
+	}
+	return b
+}
+
+// HasEvaluation returns whether field evaluation is set.
+func (b *LookupResult_HitImpureValueBuilder) HasEvaluation() bool {
+	return b.f1.IsSet()
+}
+
+// HasOwnValue returns whether field own_value is set.
+func (b *LookupResult_HitImpureValueBuilder) HasOwnValue() bool {
+	return b.state&0x8 != 0
+}
+
+// HasIdentifyingValue returns whether field identifying_value is set.
+func (b *LookupResult_HitImpureValueBuilder) HasIdentifyingValue() bool {
+	return b.state&0x10 != 0
+}
+
+// HasUnknown returns whether field unknown is set.
+func (b *LookupResult_HitImpureValueBuilder) HasUnknown() bool {
+	return b.state&0x20 != 0
+}
+
+// WhichIdentity returns which member of oneof identity is set.
+func (b *LookupResult_HitImpureValueBuilder) WhichIdentity() case_LookupResult_HitImpureValue_Identity {
+	if members := uint64(b.state & 0x38); members != 0 {
+		return case_LookupResult_HitImpureValue_Identity(bits.TrailingZeros64(members) - 1)
+	}
+	return 0
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *LookupResult_HitImpureValueBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	if members := b.state & 0x38; members != 0 {
+		mask |= uint64(members)
+		payloadsSize += uint64(b.oneofIdentityPayload.SizeBytes())
+		flags |= b.oneofIdentityPayload.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *LookupResult_HitImpureValueBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if members := b.state & 0x38; members != 0 {
+		mask |= uint64(members)
+		sizes[n] = int(b.oneofIdentityPayload.SizeBytes())
+		if b.oneofIdentityPayload.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x38 != 0 {
+		dst = b.oneofIdentityPayload.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *LookupResult_HitImpureValueBuilder) Build() protorecord.Built[LookupResult_HitImpureValueView] {
+	if b == nil {
+		return protorecord.Built[LookupResult_HitImpureValueView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[LookupResult_HitImpureValueView](b)
+}
+
+// LookupResult_HoistedDependenciesBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.evaluation.cache.LookupResult.HoistedDependency,google.protobuf.Empty>.
+type LookupResult_HoistedDependenciesBuilder = btree.NodeBuilder[LookupResult_HoistedDependencyView, wellknown.EmptyView]
+
+// LookupResult_HoistedDependencies_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.evaluation.cache.LookupResult.HoistedDependency,google.protobuf.Empty>.Parent.
+type LookupResult_HoistedDependencies_ParentBuilder = btree.Node_ParentBuilder[LookupResult_HoistedDependencyView, wellknown.EmptyView]
+
+// LookupResult_ImpureEvaluationsBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.evaluation.cache.LookupResult.ImpureEvaluation,google.protobuf.Empty>.
+type LookupResult_ImpureEvaluationsBuilder = btree.NodeBuilder[LookupResult_ImpureEvaluationView, wellknown.EmptyView]
+
+// LookupResult_ImpureEvaluations_ParentBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.evaluation.cache.LookupResult.ImpureEvaluation,google.protobuf.Empty>.Parent.
+type LookupResult_ImpureEvaluations_ParentBuilder = btree.Node_ParentBuilder[LookupResult_ImpureEvaluationView, wellknown.EmptyView]

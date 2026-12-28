@@ -27,6 +27,10 @@ message Manifest {
     // Cryptographic signature of the tag. The message that is signed is
     // bonanza.storage.tag.ValueSigningInput.
     bytes signature = 4;
+
+    // Whether the value of the tag is a claim. See
+    // bonanza.storage.tag.Value.keep_first.
+    bool keep_first = 5;
   }
 
   // Tags to create when restoring the backup, and the DAGs that are

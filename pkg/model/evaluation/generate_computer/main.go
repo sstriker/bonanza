@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"maps"
@@ -31,6 +32,30 @@ type functionDefinition struct {
 	// computer then needs to provide a method named
 	// Is${functionName}Lookup() that decides this.
 	IsLookup *bool `json:"isLookup"`
+	// Whether the value of a key can differ between evaluations
+	// whose dependencies have equal values (e.g., because it is the
+	// result of executing an action). Values of such keys are
+	// claimed in storage, so that all builds use the same one.
+	IsImpure bool `json:"isImpure"`
+	// For a function that is not pure, the function through which
+	// all readers observe its values. Two values are the same if
+	// the identifying function computes the same value for both.
+	// The computer needs to provide a method named
+	// Get${functionName}Identity() that computes it. If not set,
+	// a value identifies itself.
+	IdentifiedBy string `json:"identifiedBy"`
+	// Whether the keys of the function are paths in a tree, where
+	// the value of a path can be computed from the value of the
+	// path containing it. The computer needs to provide a method
+	// named Get${functionName}NarrowedFrom() that returns the key
+	// of the containing path, if any. Keys of such functions may
+	// not contain references.
+	IsTree bool `json:"isTree"`
+	// Whether the value of a key summarizes everything it read
+	// (e.g., the contents of a directory), so that comparing the
+	// value is cheaper than comparing what it read. Builds that use
+	// footprints compare such keys by value.
+	IsFootprintLeaf bool `json:"isFootprintLeaf"`
 }
 
 func getMessageName(s string) string {
@@ -139,14 +164,61 @@ func (fd functionDefinition) getObjectGetterTypeParameters(functionName string) 
 	return getTypeParameters(fd.getObjectGetterMethod(functionName), referenceConstraint)
 }
 
+// printKeyTypesPackage prints the body of a package that lists the
+// types of the keys of all functions, whether they are lookups or
+// impure, and whether they play a role in footprints. Tools that
+// analyze recordings of builds use it to identify keys and to determine
+// which values builds write without depending on the computer, as
+// recordings only contain the references of the types of keys.
+func printKeyTypesPackage(computerDefinition *computerDefinition, packageName string) {
+	fmt.Printf("package %s\n", packageName)
+	fmt.Printf("import pb %#v\n", computerDefinition.ProtoPackage)
+	fmt.Printf("// KeyTypes contains the types of the keys of all functions, sorted\n")
+	fmt.Printf("// by name.\n")
+	fmt.Printf("var KeyTypes = []KeyType{\n")
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		functionDefinition := computerDefinition.Functions[functionName]
+		lookupKind := "LookupPerKey"
+		if v := functionDefinition.IsLookup; v != nil {
+			lookupKind = "NotLookup"
+			if *v {
+				lookupKind = "Lookup"
+			}
+		}
+		fmt.Printf(
+			"\t{Name: %#v, Type: (pb.%s_KeyView{}).Type(), LookupKind: %s, IsImpure: %t, IsTree: %t, IsFootprintLeaf: %t},\n",
+			functionName,
+			getMessageName(functionName),
+			lookupKind,
+			functionDefinition.IsImpure,
+			functionDefinition.IsTree,
+			functionDefinition.IsFootprintLeaf,
+		)
+	}
+	fmt.Printf("}\n")
+}
+
 func main() {
-	computerDefinitionData, err := os.ReadFile(os.Args[1])
+	keyTypesPackage := flag.String("key_types_package", "", "Instead of a computer, print a package with this name that lists the types of the keys of all functions")
+	flag.Parse()
+	computerDefinitionData, err := os.ReadFile(flag.Arg(0))
 	if err != nil {
 		log.Fatal("Failed to read computer definition: ", err)
 	}
 	var computerDefinition computerDefinition
 	if err := json.Unmarshal(computerDefinitionData, &computerDefinition); err != nil {
 		log.Fatal("Failed to unmarshal computer definition: ", err)
+	}
+	if *keyTypesPackage != "" {
+		printKeyTypesPackage(&computerDefinition, *keyTypesPackage)
+		return
+	}
+
+	checkImpureFunctions(computerDefinition.Functions)
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		if functionDefinition := computerDefinition.Functions[functionName]; functionDefinition.IsTree && functionDefinition.KeyContainsReferences {
+			log.Fatalf("Function %s is a tree, meaning its keys may not contain references", functionName)
+		}
 	}
 
 	fmt.Printf("package %s\n", computerDefinition.GoPackage)
@@ -206,6 +278,30 @@ func main() {
 				functionName,
 				getMessageName(functionName),
 				objectType.Type,
+			)
+		}
+		if identifiedBy := functionDefinition.IdentifiedBy; identifiedBy != "" {
+			fmt.Printf("\t// Get%sIdentity computes the value of %s from a value\n", functionName, identifiedBy)
+			fmt.Printf("\t// of %s. If it cannot be computed, the identity is\n", functionName)
+			fmt.Printf("\t// unknown, and false is returned.\n")
+			fmt.Printf(
+				"\tGet%sIdentity(context.Context, %s, model_core.Message[pb.%s_ValueView, TReference], %sEnvironment[TReference, TMetadata]) (Patched%sValue[TMetadata], bool, error)\n",
+				functionName,
+				functionDefinition.getKeyType(functionName, false),
+				getMessageName(functionName),
+				functionName,
+				identifiedBy,
+			)
+		}
+		if functionDefinition.IsTree {
+			fmt.Printf("\t// Get%sNarrowedFrom returns the key of the path that\n", functionName)
+			fmt.Printf("\t// contains the path of a given key, if its value can be\n")
+			fmt.Printf("\t// computed from the value of that key.\n")
+			fmt.Printf(
+				"\tGet%sNarrowedFrom(%s) (%s, bool)\n",
+				functionName,
+				functionDefinition.getKeyType(functionName, false),
+				functionDefinition.getKeyType(functionName, true),
 			)
 		}
 		if functionDefinition.IsLookup == nil {
@@ -385,4 +481,164 @@ func main() {
 	fmt.Printf("\t\treturn false\n")
 	fmt.Printf("\t}\n")
 	fmt.Printf("}\n")
+
+	printFunctionPredicate(computerDefinition.Functions, "IsImpure", func(functionName string, functionDefinition functionDefinition) bool {
+		return functionDefinition.IsImpure
+	})
+	printFunctionPredicate(computerDefinition.Functions, "IsTreeKey", func(functionName string, functionDefinition functionDefinition) bool {
+		return functionDefinition.IsTree
+	})
+	printFunctionPredicate(computerDefinition.Functions, "IsFootprintLeaf", func(functionName string, functionDefinition functionDefinition) bool {
+		return functionDefinition.IsFootprintLeaf
+	})
+
+	fmt.Printf("func (c *typedComputer[TReference, TMetadata]) NarrowedFrom(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) (model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], bool) {\n")
+	fmt.Printf("\tswitch key.Message.GetType().String() {\n")
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		if !computerDefinition.Functions[functionName].IsTree {
+			continue
+		}
+		fmt.Printf("\tcase keyMessageName%s:\n", functionName)
+		fmt.Printf("\t\ttypedKey, err := model_core.NewViewUnmarshaler[pb.%s_KeyView]().Unmarshal(key.Message.GetValue(), key.OutgoingReferences.GetDegree())\n", getMessageName(functionName))
+		fmt.Printf("\t\tif err != nil {\n")
+		fmt.Printf("\t\t\treturn model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]{}, false\n")
+		fmt.Printf("\t\t}\n")
+		fmt.Printf("\t\tnarrowedFrom, ok := c.base.Get%sNarrowedFrom(typedKey)\n", functionName)
+		fmt.Printf("\t\tif !ok {\n")
+		fmt.Printf("\t\t\treturn model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]{}, false\n")
+		fmt.Printf("\t\t}\n")
+		fmt.Printf("\t\treturn model_core.NewSimpleTopLevelMessage[TReference](protorecord.ToView(model_core.NewTopLevelAny(keyMessageType%s, narrowedFrom))), true\n", functionName)
+	}
+	fmt.Printf("\tdefault:\n")
+	fmt.Printf("\t\treturn model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]{}, false\n")
+	fmt.Printf("\t}\n")
+	fmt.Printf("}\n")
+	identifyingFunctions := map[string]struct{}{}
+	for _, functionDefinition := range computerDefinition.Functions {
+		if identifiedBy := functionDefinition.IdentifiedBy; identifiedBy != "" {
+			identifyingFunctions[identifiedBy] = struct{}{}
+		}
+	}
+	printFunctionPredicate(computerDefinition.Functions, "IdentifiesImpure", func(functionName string, functionDefinition functionDefinition) bool {
+		_, ok := identifyingFunctions[functionName]
+		return ok
+	})
+
+	fmt.Printf("func (c *typedComputer[TReference, TMetadata]) GetIdentity(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], value model_core.TopLevelMessage[[]byte, TReference], e evaluation.Environment[TReference, TMetadata]) (evaluation.IdentityKind, model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata], error) {\n")
+	fmt.Printf("\tkeyTypeName := key.Message.GetType().String()\n")
+	fmt.Printf("\tswitch keyTypeName {\n")
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		functionDefinition := computerDefinition.Functions[functionName]
+		if !functionDefinition.IsImpure {
+			continue
+		}
+		fmt.Printf("\tcase keyMessageName%s:\n", functionName)
+		if functionDefinition.IdentifiedBy == "" {
+			fmt.Printf("\t\treturn evaluation.IdentityIsValue, model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata]{}, nil\n")
+			continue
+		}
+		fmt.Printf("\t\ttypedKey, err := model_core.NewViewUnmarshaler[pb.%s_KeyView]().Unmarshal(key.Message.GetValue(), key.OutgoingReferences.GetDegree())\n", getMessageName(functionName))
+		fmt.Printf("\t\tif err != nil {\n")
+		fmt.Printf("\t\t\treturn evaluation.IdentityIsUnknown, model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata]{}, fmt.Errorf(\"failed to decode key %%s: %%w\", keyTypeName, err)\n")
+		fmt.Printf("\t\t}\n")
+		fmt.Printf("\t\ttypedValue, err := model_core.NewViewUnmarshaler[pb.%s_ValueView]().Unmarshal(value.Message, value.OutgoingReferences.GetDegree())\n", getMessageName(functionName))
+		fmt.Printf("\t\tif err != nil {\n")
+		fmt.Printf("\t\t\treturn evaluation.IdentityIsUnknown, model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata]{}, fmt.Errorf(\"failed to decode value of key %%s: %%w\", keyTypeName, err)\n")
+		fmt.Printf("\t\t}\n")
+		fmt.Printf(
+			"\t\tm, known, err := c.base.Get%sIdentity(ctx, %s, model_core.Message[pb.%s_ValueView, TReference]{Message: typedValue, OutgoingReferences: value.OutgoingReferences}, &typedEnvironment[TReference, TMetadata]{Environment: e})\n",
+			functionName,
+			functionDefinition.typedKeyToArgument(functionName),
+			getMessageName(functionName),
+		)
+		fmt.Printf("\t\tif err != nil || !known {\n")
+		fmt.Printf("\t\t\treturn evaluation.IdentityIsUnknown, model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata]{}, err\n")
+		fmt.Printf("\t\t}\n")
+		fmt.Printf("\t\treturn evaluation.IdentityIsIdentifyingValue, model_core.NewPatchedMessage(protorecord.UntypedMessage(m.Message.Build()), m.Patcher), nil\n")
+	}
+	fmt.Printf("\tdefault:\n")
+	fmt.Printf("\t\tpanic(\"key type is not impure\")\n")
+	fmt.Printf("\t}\n")
+	fmt.Printf("}\n")
+}
+
+// printFunctionPredicate prints a method of typedComputer that
+// returns whether a key belongs to a function for which a predicate
+// holds.
+func printFunctionPredicate(functions map[string]functionDefinition, methodName string, predicate func(string, functionDefinition) bool) {
+	fmt.Printf("func (c *typedComputer[TReference, TMetadata]) %s(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) bool {\n", methodName)
+	fmt.Printf("\tswitch key.Message.GetType().String() {\n")
+	for _, functionName := range slices.Sorted(maps.Keys(functions)) {
+		if predicate(functionName, functions[functionName]) {
+			fmt.Printf("\tcase keyMessageName%s:\n", functionName)
+			fmt.Printf("\t\treturn true\n")
+		}
+	}
+	fmt.Printf("\tdefault:\n")
+	fmt.Printf("\t\treturn false\n")
+	fmt.Printf("\t}\n")
+	fmt.Printf("}\n")
+}
+
+// checkImpureFunctions validates the declarations of functions that
+// are not pure, and of the functions that identify their values.
+//
+// Values of an impure function are claimed by the builder that
+// computes them, and keys depending on them are cached under the
+// claim. This is only sound if:
+//
+//   - Values of impure functions are cached by value, meaning that they
+//     are not lookups, and have dependencies.
+//   - The claim of an impure key is a function of the key only, meaning
+//     that impure functions do not depend on impure functions.
+//   - All readers observe the values of an impure function through its
+//     identifying function, which is therefore its only reader. As it
+//     is computed from the value of the impure function, it is a
+//     lookup.
+func checkImpureFunctions(functions map[string]functionDefinition) {
+	for _, functionName := range slices.Sorted(maps.Keys(functions)) {
+		functionDefinition := functions[functionName]
+		if !functionDefinition.IsImpure {
+			if functionDefinition.IdentifiedBy != "" {
+				log.Fatalf("Function %s is pure, meaning it cannot be identified by another function", functionName)
+			}
+			continue
+		}
+		if isLookup := functionDefinition.IsLookup; isLookup == nil || *isLookup {
+			log.Fatalf("Function %s is not pure, meaning isLookup must be false", functionName)
+		}
+		if len(functionDefinition.DependsOn) == 0 {
+			log.Fatalf("Function %s is not pure, meaning it must have dependencies", functionName)
+		}
+
+		visited := map[string]struct{}{}
+		pending := slices.Clone(functionDefinition.DependsOn)
+		for len(pending) > 0 {
+			dependencyName := pending[len(pending)-1]
+			pending = pending[:len(pending)-1]
+			if _, ok := visited[dependencyName]; ok {
+				continue
+			}
+			visited[dependencyName] = struct{}{}
+			if functions[dependencyName].IsImpure {
+				log.Fatalf("Function %s is not pure, and depends on function %s, which is not pure either", functionName, dependencyName)
+			}
+			pending = append(pending, functions[dependencyName].DependsOn...)
+		}
+
+		if identifiedBy := functionDefinition.IdentifiedBy; identifiedBy != "" {
+			identifyingDefinition, ok := functions[identifiedBy]
+			if !ok {
+				log.Fatalf("Function %s is identified by function %s, which does not exist", functionName, identifiedBy)
+			}
+			if isLookup := identifyingDefinition.IsLookup; isLookup == nil || !*isLookup || identifyingDefinition.IsImpure {
+				log.Fatalf("Function %s is identified by function %s, which must be a pure lookup", functionName, identifiedBy)
+			}
+			for _, readerName := range slices.Sorted(maps.Keys(functions)) {
+				if slices.Contains(functions[readerName].DependsOn, functionName) != (readerName == identifiedBy) {
+					log.Fatalf("Function %s is identified by function %s, which must be the only function that depends on it", functionName, identifiedBy)
+				}
+			}
+		}
+	}
 }

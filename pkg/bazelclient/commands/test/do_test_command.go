@@ -67,11 +67,11 @@ func DoTest(args *arguments.TestCommand, workspacePath path.Parser) {
 		)
 		return keys
 	})
-	if outcomesLink, ok := evaluation.GetOutcomesLink(buildResultKeyIndex); ok {
-		logger.Info(formatted.Join(formatted.Text("Got build results "), outcomesLink))
+	if resultsLink, ok := evaluation.GetResultsLink(buildResultKeyIndex); ok {
+		logger.Info(formatted.Join(formatted.Text("Got build results "), resultsLink))
 	}
-	if outcomesLink, ok := evaluation.GetOutcomesLink(testSummaryKeyIndex); ok {
-		logger.Info(formatted.Join(formatted.Text("Got test results "), outcomesLink))
+	if resultsLink, ok := evaluation.GetResultsLink(testSummaryKeyIndex); ok {
+		logger.Info(formatted.Join(formatted.Text("Got test results "), resultsLink))
 	}
 
 	ctx := context.Background()

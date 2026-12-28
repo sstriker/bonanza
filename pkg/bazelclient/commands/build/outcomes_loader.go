@@ -17,6 +17,7 @@ import (
 	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
 	model_encoding "bonanza.build/pkg/model/encoding"
+	model_evaluation "bonanza.build/pkg/model/evaluation"
 	"bonanza.build/pkg/model/evaluation/graphanalysis"
 	model_parser "bonanza.build/pkg/model/parser"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
@@ -88,19 +89,19 @@ func newOutcomesLoader(logger logging.Logger, commonFlags *arguments.CommonFlags
 	}
 }
 
-// storedBuild refers to a build whose action and results are present in
+// storedBuild refers to a build whose action and result are present in
 // storage.
 type storedBuild struct {
-	name              string
-	actionReference   model_core.Decodable[object.LocalReference]
-	outcomesReference model_core.Decodable[object.LocalReference]
+	name            string
+	actionReference model_core.Decodable[object.LocalReference]
+	resultReference model_core.Decodable[object.LocalReference]
 }
 
 // parseStoredBuild parses an argument that refers to a build whose
-// action and results are present in storage, having the format
-// "${action}:${results}". It may be prefixed with a name by which the
+// action and result are present in storage, having the format
+// "${action}:${result}". It may be prefixed with a name by which the
 // build should be identified (e.g., the commit that was built), followed
-// by an equals sign. If absent, the reference of the results is used as
+// by an equals sign. If absent, the reference of the result is used as
 // the name.
 //
 // As references never contain an equals sign or colon, names may do so.
@@ -112,25 +113,25 @@ func (l *outcomesLoader) parseStoredBuild(argument string) (storedBuild, error) 
 	} else if separator > 0 {
 		name, references = argument[:separator], argument[separator+1:]
 	}
-	action, outcomes, ok := strings.Cut(references, ":")
+	action, result, ok := strings.Cut(references, ":")
 	if !ok {
-		return storedBuild{}, status.Error(codes.InvalidArgument, "Expected references of the action and results of the build, separated by \":\"")
+		return storedBuild{}, status.Error(codes.InvalidArgument, "Expected references of the action and result of the build, separated by \":\"")
 	}
 	actionReference, err := model_core.NewDecodableLocalReferenceFromString(l.referenceFormat, action)
 	if err != nil {
 		return storedBuild{}, util.StatusWrap(err, "Invalid reference of action")
 	}
-	outcomesReference, err := model_core.NewDecodableLocalReferenceFromString(l.referenceFormat, outcomes)
+	resultReference, err := model_core.NewDecodableLocalReferenceFromString(l.referenceFormat, result)
 	if err != nil {
-		return storedBuild{}, util.StatusWrap(err, "Invalid reference of results")
+		return storedBuild{}, util.StatusWrap(err, "Invalid reference of result")
 	}
 	if name == "" {
-		name = outcomes
+		name = result
 	}
 	return storedBuild{
-		name:              name,
-		actionReference:   actionReference,
-		outcomesReference: outcomesReference,
+		name:            name,
+		actionReference: actionReference,
+		resultReference: resultReference,
 	}, nil
 }
 
@@ -216,9 +217,10 @@ func (l *outcomesLoader) loadArchive(ctx context.Context, archivePath string, ca
 	return nil
 }
 
-// readAction downloads the action of a build from storage.
-func (l *outcomesLoader) readAction(ctx context.Context, remoteCacheClient grpc.ClientConnInterface, actionReference model_core.Decodable[object.LocalReference]) (model_core.Message[model_evaluation_pb.ActionView, object.LocalReference], error) {
-	var bad model_core.Message[model_evaluation_pb.ActionView, object.LocalReference]
+// readStoredMessage downloads the action or result of a build from
+// storage.
+func readStoredMessage[TMessage model_core.ViewParser[TMessage]](ctx context.Context, l *outcomesLoader, remoteCacheClient grpc.ClientConnInterface, reference model_core.Decodable[object.LocalReference]) (model_core.Message[TMessage, object.LocalReference], error) {
+	var bad model_core.Message[TMessage, object.LocalReference]
 	instanceName, err := object.NewInstanceName(l.commonFlags.RemoteInstanceName)
 	if err != nil {
 		return bad, util.StatusWrapf(err, "Invalid --remote_instance_name=%#v", l.commonFlags.RemoteInstanceName)
@@ -232,9 +234,9 @@ func (l *outcomesLoader) readAction(ctx context.Context, remoteCacheClient grpc.
 		),
 		model_parser.NewChainedObjectParser(
 			model_parser.NewEncodedObjectParser[object.LocalReference](l.evaluationEncoder),
-			model_parser.NewProtoObjectParser[object.LocalReference, model_evaluation_pb.ActionView](),
+			model_parser.NewProtoObjectParser[object.LocalReference, TMessage](),
 		),
-	).ReadObject(ctx, actionReference)
+	).ReadObject(ctx, reference)
 }
 
 // loadFromStorage loads the outcomes of a build that are present in
@@ -252,19 +254,33 @@ func (l *outcomesLoader) loadFromStorage(ctx context.Context, argument string, c
 	}
 
 	l.logger.Info(formatted.Textf("Recording build %s", build.name))
-	action, err := l.readAction(ctx, remoteCacheClient, build.actionReference)
+	action, err := readStoredMessage[model_evaluation_pb.ActionView](ctx, l, remoteCacheClient, build.actionReference)
 	if err != nil {
 		return util.StatusWrap(err, "Failed to read action")
 	}
 	if action.Message.GetRequestedKeys().Len() == 0 {
 		return status.Error(codes.InvalidArgument, "Action does not request any keys")
 	}
+	// The result states the outcomes, and the minimum height of
+	// graphlets that the builder wrote, which the recording
+	// contains.
+	result, err := readStoredMessage[model_evaluation_pb.ResultView](ctx, l, remoteCacheClient, build.resultReference)
+	if err != nil {
+		return util.StatusWrap(err, "Failed to read result")
+	}
+	if !result.Message.GetOutcomesReference().IsSet() {
+		return status.Error(codes.InvalidArgument, "Result does not contain any outcomes")
+	}
+	outcomesReference, err := model_core.FlattenDecodableReference(model_core.Nested(result, result.Message.GetOutcomesReference()))
+	if err != nil {
+		return util.StatusWrap(err, "Invalid outcomes reference")
+	}
 	evaluation := performEvaluation(ctx, l.logger, l.commonFlags, &evaluationRequest{
 		commandName:                 "recording of build graph",
 		uploadDescription:           "Uploading recording request",
 		workerPKIXPublicKey:         l.commonFlags.RemoteExecutorGraphAnalyzerPkixPublicKey,
 		workerPKIXPublicKeyFlagName: "remote_executor_graph_analyzer_pkix_public_key",
-		// The key references the results of a build, which may
+		// The key references the outcomes of a build, which may
 		// be a large and tall tree of objects. As these already
 		// exist in storage, the action is the only object that
 		// is uploaded. There is thus no need to restrict the
@@ -275,21 +291,28 @@ func (l *outcomesLoader) loadFromStorage(ctx context.Context, argument string, c
 		evaluationEncoders:             l.evaluationEncoders,
 		evaluationEncoder:              l.evaluationEncoder,
 		chunkingParameters:             l.chunkingParameters,
+		// Results of the graph analyzer are not partitioned
+		// based on a trained set of hoisted keys.
+		hoistedKeys: model_evaluation.NewHoistedKeys(nil),
 		requestedKeys: []model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], dag.ObjectContentsWalker]{
 			model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) protorecord.Built[model_core_pb.TopLevelAnyView] {
+				key := (&model_graphanalysis_pb.RecordingFromEvaluations_KeyBuilder{}).
+					SetEvaluationEncoders(protorecord.NewEmbedded(l.evaluationEncoders, noLinks)).
+					SetRequestedKeys(model_core.EmbedView(
+						patcher,
+						model_core.Nested(action, action.Message.GetRequestedKeys()),
+						func(index int) dag.ObjectContentsWalker { return dag.ExistingObjectContentsWalker },
+					)).
+					SetOutcomesReference(patcher.AddDecodableReference(model_core.CopyDecodable(outcomesReference, model_core.MetadataEntry[dag.ObjectContentsWalker]{
+						LocalReference: outcomesReference.Value,
+						Metadata:       dag.ExistingObjectContentsWalker,
+					})).Build())
+				if result.Message.HasMinimumCachedGraphletHeight() {
+					key.SetMinimumCachedGraphletHeight(result.Message.GetMinimumCachedGraphletHeight())
+				}
 				return model_core.NewTopLevelAny(
 					(model_graphanalysis_pb.RecordingFromEvaluations_KeyView{}).Type(),
-					(&model_graphanalysis_pb.RecordingFromEvaluations_KeyBuilder{}).
-						SetEvaluationEncoders(protorecord.NewEmbedded(l.evaluationEncoders, noLinks)).
-						SetRequestedKeys(model_core.EmbedView(
-							patcher,
-							model_core.Nested(action, action.Message.GetRequestedKeys()),
-							func(index int) dag.ObjectContentsWalker { return dag.ExistingObjectContentsWalker },
-						)).
-						SetOutcomesReference(patcher.AddDecodableReference(model_core.CopyDecodable(build.outcomesReference, model_core.MetadataEntry[dag.ObjectContentsWalker]{
-							LocalReference: build.outcomesReference.Value,
-							Metadata:       dag.ExistingObjectContentsWalker,
-						})).Build()),
+					key,
 				)
 			}),
 		},

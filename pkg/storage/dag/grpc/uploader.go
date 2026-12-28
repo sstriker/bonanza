@@ -348,6 +348,7 @@ func (u *uploader) UploadTaggedDAG(ctx context.Context, instanceName object.Inst
 			Key:       rootTagKeyMessage,
 			Timestamp: timestamppb.New(rootTagSignedValue.Value.Timestamp),
 			Signature: rootTagSignedValue.Signature[:],
+			KeepFirst: rootTagSignedValue.Value.KeepFirst,
 		}.Build(),
 	)
 }

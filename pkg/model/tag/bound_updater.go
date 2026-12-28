@@ -17,4 +17,11 @@ import (
 //     object.LocalReference as contained in tag.SignedValue.
 type BoundUpdater[TReference any] interface {
 	UpdateTag(ctx context.Context, keyHash [sha256.Size]byte, reference TReference) error
+
+	// ClaimTag writes a value that is a claim: storage keeps the
+	// claim that was signed first. It waits for storage to answer,
+	// and returns the reference that the tag holds afterwards. This
+	// is either the reference that was provided, or the one of a
+	// claim that was stored before.
+	ClaimTag(ctx context.Context, keyHash [sha256.Size]byte, reference TReference) (TReference, error)
 }

@@ -261,8 +261,8 @@ func DoBuild(args *arguments.BuildCommand, workspacePath path.Parser) {
 			),
 		}
 	})
-	if outcomesLink, ok := evaluation.GetOutcomesLink(0); ok {
-		logger.Info(formatted.Join(formatted.Text("Got build results "), outcomesLink))
+	if resultsLink, ok := evaluation.GetResultsLink(0); ok {
+		logger.Info(formatted.Join(formatted.Text("Got build results "), resultsLink))
 	}
 }
 
@@ -450,7 +450,7 @@ const (
 // Commands that don't build any targets can provide
 // DefaultWorkspaceStatus.
 func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspacePath path.Parser, commandName string, workspaceStatus WorkspaceStatus, getRequestedKeys func(currentPackage label.CanonicalPackage) []model_core_pb.TopLevelAnyView) *Evaluation {
-	hoistedKeys, err := readHoistedKeysFile(commonFlags.RemoteHoistedKeysFile)
+	hoistedKeysFile, err := readHoistedKeysFile(commonFlags.RemoteHoistedKeysFile)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to read --remote_hoisted_keys_file=%#v: %s", commonFlags.RemoteHoistedKeysFile, err))
 	}
@@ -960,21 +960,6 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		logger.Fatal(formatted.Textf("Failed to create overrides list object: %s", err))
 	}
 
-	// If a set of keys to hoist is available, upload it together
-	// with the action, so that the builder uses it to determine how
-	// results are partitioned into graphlets.
-	var createdHoistedKeys *model_core.Decodable[model_core.CreatedObject[dag.ObjectContentsWalker]]
-	if hoistedKeys != nil {
-		created, err := model_core.NewDeterministicMessageObjectCreator[dag.ObjectContentsWalker, model_evaluation_pb.HoistedKeysView](
-			referenceFormat,
-			evaluationEncoder,
-		).CreateObject(model_core.NewSimplePatchedMessage[dag.ObjectContentsWalker](hoistedKeys.ToBuilder().Build()))
-		if err != nil {
-			logger.Fatal(formatted.Textf("Failed to create set of hoisted keys: %s", err))
-		}
-		createdHoistedKeys = &created
-	}
-
 	var requestedKeys []model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], dag.ObjectContentsWalker]
 	for _, requestedKey := range getRequestedKeys(currentPackage) {
 		requestedKeys = append(requestedKeys, model_core.NewSimplePatchedMessage[dag.ObjectContentsWalker](protorecord.NewEmbedded(requestedKey, noLinks)))
@@ -992,14 +977,15 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 			Count:     1000,
 			SizeBytes: 1 << 20,
 		}.Build()),
-		remoteCacheClient:  remoteCacheClient,
-		referenceFormat:    referenceFormat,
-		evaluationEncoders: evaluationEncoders,
-		evaluationEncoder:  evaluationEncoder,
-		chunkingParameters: chunkingParameters,
-		createdOverrides:   &createdOverrides,
-		createdHoistedKeys: createdHoistedKeys,
-		requestedKeys:      requestedKeys,
+		remoteCacheClient:          remoteCacheClient,
+		referenceFormat:            referenceFormat,
+		evaluationEncoders:         evaluationEncoders,
+		evaluationEncoder:          evaluationEncoder,
+		chunkingParameters:         chunkingParameters,
+		createdOverrides:           &createdOverrides,
+		hoistedKeys:                hoistedKeysFile.hoistedKeys,
+		maximumFootprintSourceKeys: hoistedKeysFile.maximumFootprintSourceKeys,
+		requestedKeys:              requestedKeys,
 		linkedEncoders: []protorecord.Built[browser_pb.RecentlyObservedEncoderView]{
 			newLinkedEncoder("DirectoryAccessParameters", "encoders", directoryEncoders),
 			newLinkedEncoder("FileAccessParameters", "chunk_encoders", chunkEncoders),

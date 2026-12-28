@@ -1,6 +1,7 @@
 package tag
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"time"
@@ -20,9 +21,13 @@ import (
 // keep track of a timestamp at which the tag's value was created. The
 // timestamp is used to support overwriting tags reliably, as it may be
 // used to determine which value is the newest.
+//
+// If KeepFirst is set, the value is a claim: of the values that are
+// written for the tag, storage keeps the one that was created first.
 type Value struct {
 	Reference object.LocalReference
 	Timestamp time.Time
+	KeepFirst bool
 }
 
 // NewValueFromProto converts the value of a tag stored in a Protobuf
@@ -45,13 +50,15 @@ func NewValueFromProto(m *tag_pb.Value, referenceFormat object.ReferenceFormat) 
 	return Value{
 		Reference: reference,
 		Timestamp: timestamp.AsTime(),
+		KeepFirst: m.GetKeepFirst(),
 	}, nil
 }
 
 // Equal returns whether two tag values are equal, namely if they refer
-// to the same object and were created at the same point in time.
+// to the same object, were created at the same point in time, and are
+// either both claims or both not.
 func (v *Value) Equal(other Value) bool {
-	return v.Reference == other.Reference && v.Timestamp.Equal(other.Timestamp)
+	return v.Reference == other.Reference && v.Timestamp.Equal(other.Timestamp) && v.KeepFirst == other.KeepFirst
 }
 
 // ToProto converts the value of a tag from the native type to a
@@ -60,6 +67,7 @@ func (v *Value) ToProto() *tag_pb.Value {
 	return tag_pb.Value_builder{
 		Reference: v.Reference.GetRawReference(),
 		Timestamp: timestamppb.New(v.Timestamp),
+		KeepFirst: v.KeepFirst,
 	}.Build()
 }
 
@@ -127,4 +135,24 @@ func (sv *SignedValue) ToProto() *tag_pb.SignedValue {
 		Value:     sv.Value.ToProto(),
 		Signature: sv.Signature[:],
 	}.Build()
+}
+
+// CompareClaims compares two claims of the same tag, whose leases are
+// both valid. It returns a negative value if a is preferred over b, a
+// positive value if b is preferred over a, and zero if they are equal.
+//
+// The claim that was signed first is preferred. Claims that were
+// signed at the same time are ordered by reference, so that the order
+// is total and only depends on the values. Storage shards keep the
+// preferred claim, and the mirrored layer uses it to choose between
+// claims that replicas hold, so that the same one is chosen regardless
+// of the order in which claims arrive.
+func CompareClaims(a, b *SignedValue) int {
+	if c := a.Value.Timestamp.Compare(b.Value.Timestamp); c != 0 {
+		return c
+	}
+	if c := bytes.Compare(a.Value.Reference.GetRawReference(), b.Value.Reference.GetRawReference()); c != 0 {
+		return c
+	}
+	return bytes.Compare(a.Signature[:], b.Signature[:])
 }

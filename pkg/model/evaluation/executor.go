@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
+	"sync"
 	"time"
 
 	"bonanza.build/pkg/crypto"
@@ -38,9 +39,23 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/program"
 	eviction_pb "github.com/buildbarn/bb-storage/pkg/proto/configuration/eviction"
 	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+)
+
+var (
+	executorPrometheusMetrics sync.Once
+
+	evaluationRestartsTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Namespace: "bonanza",
+			Subsystem: "evaluation",
+			Name:      "executor_restarts_total",
+			Help:      "Number of builds that were performed once more, as they were superseded",
+		},
+	)
 )
 
 // ComputerFactory is called into by the executor to obtain an instance
@@ -65,6 +80,8 @@ type executor struct {
 	tagResolver                            tag.Resolver[object.Namespace]
 	cacheTagSignaturePrivateKey            ed25519.PrivateKey
 	uploadConcurrency                      uint32
+	maximumAwaitingUploadKeys              uint64
+	maximumResidentKeys                    uint64
 	cacheLookupResultIndirectionMaximumAge time.Duration
 	minimumCachedGraphletHeight            uint32
 	binaryEncoderFactory                   model_encoding.BinaryEncoderFactory
@@ -86,6 +103,8 @@ func NewExecutor(
 	tagResolver tag.Resolver[object.Namespace],
 	cacheTagSignaturePrivateKey ed25519.PrivateKey,
 	uploadConcurrency uint32,
+	maximumAwaitingUploadKeys uint64,
+	maximumResidentKeys uint64,
 	cacheLookupResultIndirectionMaximumAge time.Duration,
 	minimumCachedGraphletHeight uint32,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
@@ -93,6 +112,10 @@ func NewExecutor(
 	registry *reflection.Registry,
 	captureMetadataStackTraces bool,
 ) remoteworker.Executor[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]] {
+	executorPrometheusMetrics.Do(func() {
+		prometheus.MustRegister(evaluationRestartsTotal)
+	})
+
 	return &executor{
 		objectDownloader:                       objectDownloader,
 		computerFactory:                        computerFactory,
@@ -104,6 +127,8 @@ func NewExecutor(
 		tagResolver:                            tagResolver,
 		cacheTagSignaturePrivateKey:            cacheTagSignaturePrivateKey,
 		uploadConcurrency:                      uploadConcurrency,
+		maximumAwaitingUploadKeys:              maximumAwaitingUploadKeys,
+		maximumResidentKeys:                    maximumResidentKeys,
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
 		minimumCachedGraphletHeight:            minimumCachedGraphletHeight,
 		binaryEncoderFactory:                   binaryEncoderFactory,
@@ -176,7 +201,8 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 	objectManager := buffered.NewObjectManager(objectPool)
 	objectExporter := buffered.ObjectExporter
 	resultMessage := model_core.MustBuildPatchedMessage(func(resultPatcher *model_core.ReferencePatcher[buffered.ReferenceMetadata]) *model_evaluation_pb.ResultBuilder {
-		result := &model_evaluation_pb.ResultBuilder{}
+		result := (&model_evaluation_pb.ResultBuilder{}).
+			SetMinimumCachedGraphletHeight(e.minimumCachedGraphletHeight)
 		setFailure := func(s *status.Status) {
 			result.SetFailure((&model_evaluation_pb.Result_FailureBuilder{}).
 				SetStatus(wellknown.NewStatusBuilderFromProto(s.Proto()).Build()).Build())
@@ -264,9 +290,9 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			return result
 		}
 
-		// Load the set of keys that should be hoisted. If none
-		// is provided, all keys are hoisted.
-		var hoistedKeys *HoistedKeys
+		// Load the set of keys that should be hoisted. Actions
+		// leave the reference unset if the set is empty.
+		hoistedKeys := NewHoistedKeys(nil)
 		if hoistedKeysReference := actionMessage.Message.GetHoistedKeysReference(); hoistedKeysReference.IsSet() {
 			hoistedKeysMessage, err := model_parser.Dereference(
 				ctx,
@@ -290,6 +316,16 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			}
 		}
 
+		// Footprints are used if the client asks for them, with
+		// at most the number of source keys that builders
+		// permit. They are not part of any tag key, so that
+		// builds share graphlets and values regardless.
+		footprintLimits := FootprintLimits{
+			MaximumSourceKeys:  min(actionMessage.Message.GetMaximumFootprintSourceKeys(), MaximumFootprintSourceKeys),
+			MaximumValueLeaves: MaximumFootprintValueLeaves,
+			MaximumImpureKeys:  MaximumFootprintImpureKeys,
+		}
+
 		cacheTagSignaturePublicKey := e.cacheTagSignaturePrivateKey.Public().(ed25519.PublicKey)
 		commonTagKeyData := (&model_tag_pb.CommonKeyDataBuilder{}).
 			SetSignaturePublicKey(crypto.MarshalPKIXEd25519PublicKey(cacheTagSignaturePublicKey)).
@@ -302,10 +338,9 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 
 		// Compute the references of the GranularityTagKeyData messages
 		// from which tag key hashes of lookups of values and
-		// graphlets are derived. Graphlets are only looked up if
-		// a set of hoisted keys is provided. The set is rebuilt
-		// from its parsed form, so that different encodings of
-		// the same set yield the same tag keys.
+		// graphlets are derived. The set of hoisted keys is
+		// rebuilt from its parsed form, so that different
+		// encodings of the same set yield the same tag keys.
 		computeGranularityTagKeyReference := func(granularityTagKeyData *model_evaluation_cache_pb.GranularityTagKeyDataBuilder) (object.LocalReference, error) {
 			return object.NewLocalReferenceFromData(
 				referenceFormat,
@@ -321,19 +356,15 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			setFailure(status.Convert(err))
 			return result
 		}
-		var graphletGranularityTagKeyReference object.LocalReference
-		if hoistedKeys != nil {
-			graphletGranularityTagKeyReference, err = computeGranularityTagKeyReference(
-				(&model_evaluation_cache_pb.GranularityTagKeyDataBuilder{}).
-					SetGraphlet(hoistedKeys.ToBuilder().Build()),
-			)
-			if err != nil {
-				setFailure(status.Convert(err))
-				return result
-			}
+		graphletGranularityTagKeyReference, err := computeGranularityTagKeyReference(
+			(&model_evaluation_cache_pb.GranularityTagKeyDataBuilder{}).
+				SetGraphlet(hoistedKeys.ToBuilder().Build()),
+		)
+		if err != nil {
+			setFailure(status.Convert(err))
+			return result
 		}
 
-		queues := e.evaluationQueuesFactory.NewQueues()
 		keysReader := model_parser.LookupParsedObjectReader(
 			parsedObjectPoolIngester,
 			model_parser.NewChainedObjectParser(
@@ -348,69 +379,12 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_pb.GraphletView](),
 			),
 		)
-		recursiveComputer := NewRecursiveComputer(
-			NewLeakCheckingComputer(
-				e.computerFactory.NewComputer(
-					action.Namespace,
-					parsedObjectPoolIngester,
-					objectExporter,
-					chunkingParameters,
-				),
-				e.registry,
-				referenceFormat,
-				e.captureMetadataStackTraces,
-			),
-			queues,
-			referenceFormat,
-			chunkingParameters,
-			objectManager,
-			model_tag.NewBoundStore(
-				model_tag.NewObjectImportingBoundResolver(
-					model_tag.NewStorageBackedBoundResolver(
-						tag_namespacemapping.NewNamespaceAddingResolver(
-							e.tagResolver,
-							object.Namespace{
-								InstanceName:    instanceName,
-								ReferenceFormat: referenceFormat,
-							},
-						),
-						*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
-					),
-					objectExporter,
-				),
-				buffered.NewTagBoundUpdater(
-					objectPool,
-					e.cacheTagSignaturePrivateKey,
-					e.clock,
-				),
-			),
-			valueGranularityTagKeyReference,
-			graphletGranularityTagKeyReference,
-			graphletReader,
-			model_parser.LookupParsedObjectReader(
-				parsedObjectPoolIngester,
-				model_parser.NewChainedObjectParser(
-					model_parser.NewEncodedObjectParser[buffered.Reference](keyedActionEncoder),
-					model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResultView](),
-				),
-			),
-			model_parser.LookupParsedObjectReader(
-				parsedObjectPoolIngester,
-				model_parser.NewChainedObjectParser(
-					model_parser.NewEncodedObjectParser[buffered.Reference](deterministicActionEncoder),
-					model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResult_InitialView](),
-				),
-			),
-			keysReader,
-			deterministicActionEncoder,
-			keyedActionEncoder,
-			e.clock,
-			e.cacheLookupResultIndirectionMaximumAge,
-			e.minimumCachedGraphletHeight,
-			hoistedKeys,
-		)
-
-		// Create KeyState for keys for which overrides are present.
+		// Obtain the values of keys for which overrides are present.
+		type overrideValue struct {
+			keyReference object.LocalReference
+			value        model_core.TopLevelMessage[[]byte, buffered.Reference]
+		}
+		var overrideValues []overrideValue
 		var errIterRegisterOverrides error
 		for override := range btree.AllLeaves(ctx, evaluationsReader, overrides, &errIterRegisterOverrides) {
 			keyReference, err := referenceFormat.NewLocalReference(override.Message.GetKeyReference())
@@ -428,18 +402,17 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				setFailure(status.Convert(err))
 				return result
 			}
-			if err := recursiveComputer.OverrideKeyState(keyReference, value); err != nil {
-				setFailure(status.Convert(err))
-				return result
-			}
+			overrideValues = append(overrideValues, overrideValue{
+				keyReference: keyReference,
+				value:        value,
+			})
 		}
 		if errIterRegisterOverrides != nil {
 			setFailure(status.Convert(errIterRegisterOverrides))
 			return result
 		}
 
-		// Determine which keys are requested. For each of them
-		// create a KeyState so that its value will be computed.
+		// Determine which keys are requested.
 		var errIterRequestedKeys error
 		var requestedKeys []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, buffered.Reference]
 		var requestedKeyReferences []object.LocalReference
@@ -464,117 +437,197 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			return result
 		}
 
-		var requestedKeyStates []*KeyState[buffered.Reference, buffered.ReferenceMetadata]
-		for _, requestedKey := range requestedKeys {
-			keyState, err := recursiveComputer.GetOrCreateKeyState(requestedKey)
-			if err != nil {
-				setFailure(status.Convert(err))
-				return result
+		// Create a RecursiveComputer for every attempt to perform
+		// the build. Register the keys for which overrides are
+		// present and the ones that are requested, so that the
+		// values of the latter will be computed.
+		newEvaluationAttempt := func(verifyListedClaims bool) (evaluationAttempt[buffered.Reference, buffered.ReferenceMetadata], error) {
+			queues := e.evaluationQueuesFactory.NewQueues()
+			recursiveComputer := NewRecursiveComputer(
+				NewLeakCheckingComputer(
+					e.computerFactory.NewComputer(
+						action.Namespace,
+						parsedObjectPoolIngester,
+						objectExporter,
+						chunkingParameters,
+					),
+					e.registry,
+					referenceFormat,
+					e.captureMetadataStackTraces,
+				),
+				queues,
+				referenceFormat,
+				chunkingParameters,
+				objectManager,
+				model_tag.NewBoundStore(
+					// Tags that this build updated resolve
+					// to their new values, even if storage
+					// has not finalized them yet.
+					buffered.NewTagBoundResolver(
+						model_tag.NewObjectImportingBoundResolver(
+							model_tag.NewStorageBackedBoundResolver(
+								tag_namespacemapping.NewNamespaceAddingResolver(
+									e.tagResolver,
+									object.Namespace{
+										InstanceName:    instanceName,
+										ReferenceFormat: referenceFormat,
+									},
+								),
+								*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
+							),
+							objectExporter,
+						),
+						objectPool,
+					),
+					buffered.NewTagBoundUpdater(
+						objectPool,
+						e.cacheTagSignaturePrivateKey,
+						e.clock,
+					),
+				),
+				valueGranularityTagKeyReference,
+				graphletGranularityTagKeyReference,
+				graphletReader,
+				model_parser.LookupParsedObjectReader(
+					parsedObjectPoolIngester,
+					model_parser.NewChainedObjectParser(
+						model_parser.NewEncodedObjectParser[buffered.Reference](keyedActionEncoder),
+						model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResultView](),
+					),
+				),
+				model_parser.LookupParsedObjectReader(
+					parsedObjectPoolIngester,
+					model_parser.NewChainedObjectParser(
+						model_parser.NewEncodedObjectParser[buffered.Reference](deterministicActionEncoder),
+						model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResult_InitialView](),
+					),
+				),
+				keysReader,
+				model_parser.LookupParsedObjectReader(
+					parsedObjectPoolIngester,
+					model_parser.NewChainedObjectParser(
+						model_parser.NewEncodedObjectParser[buffered.Reference](deterministicActionEncoder),
+						model_parser.NewProtoObjectParser[buffered.Reference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]](),
+					),
+				),
+				model_parser.LookupParsedObjectReader(
+					parsedObjectPoolIngester,
+					model_parser.NewChainedObjectParser(
+						model_parser.NewEncodedObjectParser[buffered.Reference](deterministicActionEncoder),
+						model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_pb.EvaluationView](),
+					),
+				),
+				model_parser.LookupParsedObjectReader(
+					parsedObjectPoolIngester,
+					model_parser.NewChainedObjectParser(
+						model_parser.NewEncodedObjectParser[buffered.Reference](deterministicActionEncoder),
+						model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResult_FootprintHitView](),
+					),
+				),
+				model_parser.LookupParsedObjectReader(
+					parsedObjectPoolIngester,
+					model_parser.NewChainedObjectParser(
+						model_parser.NewEncodedObjectParser[buffered.Reference](deterministicActionEncoder),
+						model_parser.NewProtoObjectParser[buffered.Reference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_HoistedDependenciesView]](),
+					),
+				),
+				deterministicActionEncoder,
+				keyedActionEncoder,
+				e.clock,
+				e.cacheLookupResultIndirectionMaximumAge,
+				e.minimumCachedGraphletHeight,
+				e.maximumAwaitingUploadKeys,
+				e.maximumResidentKeys,
+				footprintLimits,
+				hoistedKeys,
+				verifyListedClaims,
+			)
+			for _, override := range overrideValues {
+				if err := recursiveComputer.OverrideKeyState(override.keyReference, override.value); err != nil {
+					return evaluationAttempt[buffered.Reference, buffered.ReferenceMetadata]{}, err
+				}
 			}
-			requestedKeyStates = append(requestedKeyStates, keyState)
+			requestedKeyStates := make([]*KeyState[buffered.Reference, buffered.ReferenceMetadata], 0, len(requestedKeys))
+			for _, requestedKey := range requestedKeys {
+				keyState, err := recursiveComputer.GetOrCreateKeyState(requestedKey)
+				if err != nil {
+					return evaluationAttempt[buffered.Reference, buffered.ReferenceMetadata]{}, err
+				}
+				requestedKeyStates = append(requestedKeyStates, keyState)
+			}
+			return evaluationAttempt[buffered.Reference, buffered.ReferenceMetadata]{
+				recursiveComputer:  recursiveComputer,
+				queues:             queues,
+				requestedKeyStates: requestedKeyStates,
+			}, nil
 		}
 
-		// Perform the build.
-		errComputeAndUpload := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-			// Launch a goroutine for reporting progress.
-			dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-				for {
-					t, tChan := e.clock.NewTimer(2 * time.Second)
-					select {
-					case <-ctx.Done():
-						t.Stop()
-						return nil
-					case <-tChan:
-					}
-
-					progress, err := recursiveComputer.GetProgress(ctx)
-					if err != nil {
-						return err
-					}
-
-					// Store the progress in an object. As
-					// objects cannot be empty, don't provide
-					// a reference if the progress message is
-					// empty (e.g., if all counters are zero).
-					var progressReference *model_core.Decodable[object.LocalReference]
-					if builtProgress := model_core.BuildPatched(progress); builtProgress.Message.SizeBytes() > 0 {
-						capturedProgress, err := progressCreator.WriteObject(ctx, objectManager, builtProgress)
-						if err != nil {
-							if ctx.Err() != nil {
+		// Perform the build, reporting progress periodically. If
+		// the build is superseded, perform it once more.
+		attempt, errComputeAndUpload, err := evaluateRestartingIfSuperseded(
+			ctx,
+			newEvaluationAttempt,
+			func(ctx context.Context, attempt evaluationAttempt[buffered.Reference, buffered.ReferenceMetadata]) error {
+				return evaluateAndUpload(
+					ctx,
+					attempt,
+					e.uploadConcurrency,
+					func(ctx context.Context) error {
+						for {
+							t, tChan := e.clock.NewTimer(2 * time.Second)
+							select {
+							case <-ctx.Done():
+								t.Stop()
 								return nil
+							case <-tChan:
 							}
-							return err
-						}
-						exportedProgressReference, err := objectExporter.ExportReference(ctx, objectManager.ReferenceObject(capturedProgress.Value))
-						if err != nil {
-							if ctx.Err() != nil {
-								return nil
+
+							progress, err := attempt.recursiveComputer.GetProgress(ctx)
+							if err != nil {
+								return err
 							}
-							return err
-						}
-						decodableProgressReference := model_core.CopyDecodable(capturedProgress, exportedProgressReference)
-						progressReference = &decodableProgressReference
-					}
 
-					select {
-					case <-ctx.Done():
-					case executionEvents <- progressReference:
-					}
-				}
-			})
+							// Store the progress in an object. As
+							// objects cannot be empty, don't provide
+							// a reference if the progress message is
+							// empty (e.g., if all counters are zero).
+							var progressReference *model_core.Decodable[object.LocalReference]
+							if builtProgress := model_core.BuildPatched(progress); builtProgress.Message.SizeBytes() > 0 {
+								capturedProgress, err := progressCreator.WriteObject(ctx, objectManager, builtProgress)
+								if err != nil {
+									if ctx.Err() != nil {
+										return nil
+									}
+									return err
+								}
+								exportedProgressReference, err := objectExporter.ExportReference(ctx, objectManager.ReferenceObject(capturedProgress.Value))
+								if err != nil {
+									if ctx.Err() != nil {
+										return nil
+									}
+									return err
+								}
+								decodableProgressReference := model_core.CopyDecodable(capturedProgress, exportedProgressReference)
+								progressReference = &decodableProgressReference
+							}
 
-			// Launch goroutines for uploading evaluation
-			// results, so that subsequent builds can skip
-			// evaluation.
-			for i := uint32(0); i < e.uploadConcurrency; i++ {
-				siblingsGroup.Go(func(ctx context.Context, siblingsGroup, group program.Group) error {
-					for {
-						if shouldContinue, err := recursiveComputer.ProcessNextUploadableKey(ctx); err != nil {
-							return err
-						} else if !shouldContinue {
-							return nil
-						}
-					}
-				})
-			}
-
-			return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-				// Launch goroutines for performing evaluation.
-				queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
-
-				// Launch goroutines for waiting for build completion.
-				for i, requestedKeyState := range requestedKeyStates {
-					siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-						if err := recursiveComputer.WaitForEvaluation(ctx, requestedKeyState); err != nil {
-							return NestedError[buffered.Reference, buffered.ReferenceMetadata]{
-								KeyState: requestedKeyStates[i],
-								Err:      err,
+							select {
+							case <-ctx.Done():
+							case executionEvents <- progressReference:
 							}
 						}
-						return nil
-					})
-				}
+					},
+				)
+			},
+			objectPool.FlushTags,
+		)
+		if err != nil {
+			setFailure(status.Convert(err))
+			return result
+		}
 
-				// Once we've gathered all of the values we
-				// are waiting for, we may also stop
-				// uploading evaluation results. This
-				// causes graphlets of all keys that are
-				// part of the outcomes to be uploaded.
-				//
-				// TODO: This nesting of program.RunLocal()
-				// feels and calling this method against
-				// recursiveComputer feels a bit convoluted.
-				// Is there a way to simplify?
-				dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-					<-ctx.Done()
-					recursiveComputer.GracefullyStopUploading(requestedKeyStates)
-					return nil
-				})
-				return nil
-			})
-		})
-
-		outcomes, err := recursiveComputer.GetEvaluations(ctx, requestedKeyStates)
+		recursiveComputer := attempt.recursiveComputer
+		outcomes, err := recursiveComputer.GetEvaluations(ctx, attempt.requestedKeyStates)
 		if err != nil {
 			setFailure(status.Convert(err))
 			return result
@@ -653,4 +706,140 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 		resultCode = remoteworker_pb.CurrentState_Completed_FAILED
 	}
 	return resultReference, resultCode, nil
+}
+
+// evaluationAttempt is a RecursiveComputer that performs a build,
+// together with the queues that evaluate its keys and the states of
+// the keys that are requested.
+type evaluationAttempt[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	recursiveComputer  *RecursiveComputer[TReference, TMetadata]
+	queues             RecursiveComputerEvaluationQueues[TReference, TMetadata]
+	requestedKeyStates []*KeyState[TReference, TMetadata]
+}
+
+// evaluateAndUpload evaluates a set of requested keys using a
+// RecursiveComputer. While evaluation is in progress, the results of
+// keys that have been evaluated are uploaded by uploadConcurrency
+// goroutines, so that subsequent builds can skip evaluation. Once all
+// requested keys have been evaluated, the remaining keys are uploaded
+// before returning.
+//
+// reportProgress is run in the background while evaluation is in
+// progress. Its context is cancelled when evaluation completes.
+func evaluateAndUpload[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	attempt evaluationAttempt[TReference, TMetadata],
+	uploadConcurrency uint32,
+	reportProgress func(ctx context.Context) error,
+) error {
+	superseded := false
+	if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+		dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			return reportProgress(ctx)
+		})
+
+		// Launch goroutines for uploading evaluation results,
+		// so that subsequent builds can skip evaluation.
+		for i := uint32(0); i < uploadConcurrency; i++ {
+			siblingsGroup.Go(func(ctx context.Context, siblingsGroup, group program.Group) error {
+				for {
+					if shouldContinue, err := attempt.recursiveComputer.ProcessNextUploadableKey(ctx); err != nil {
+						return err
+					} else if !shouldContinue {
+						return nil
+					}
+				}
+			})
+		}
+
+		if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			// Launch goroutines for performing evaluation.
+			attempt.queues.ProcessAllEvaluatableKeys(dependenciesGroup, attempt.recursiveComputer)
+
+			// Launch goroutines for waiting for build completion.
+			for i, requestedKeyState := range attempt.requestedKeyStates {
+				siblingsGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+					if err := attempt.recursiveComputer.WaitForEvaluation(ctx, requestedKeyState); errors.Is(err, errSuperseded) {
+						return err
+					} else if err != nil {
+						return NestedError[TReference, TMetadata]{
+							KeyState: attempt.requestedKeyStates[i],
+							Err:      err,
+						}
+					}
+					return nil
+				})
+			}
+
+			// Once we've gathered all of the values we are
+			// waiting for, we may also stop uploading
+			// evaluation results. This causes graphlets of
+			// all keys that are part of the outcomes to be
+			// uploaded.
+			//
+			// TODO: This nesting of program.RunLocal() feels
+			// and calling this method against
+			// recursiveComputer feels a bit convoluted. Is
+			// there a way to simplify?
+			dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+				<-ctx.Done()
+				attempt.recursiveComputer.GracefullyStopUploading(attempt.requestedKeyStates)
+				return nil
+			})
+			return nil
+		}); !errors.Is(err, errSuperseded) {
+			return err
+		}
+		// Don't let this function fail, as that would interrupt
+		// the uploading of keys that have been evaluated.
+		superseded = true
+		return nil
+	}); err != nil {
+		return err
+	}
+	if superseded {
+		return errSuperseded
+	}
+	return nil
+}
+
+// evaluateRestartingIfSuperseded performs a build in a new attempt, by
+// calling run. If the build is superseded, because storage keeps a
+// claim of an impure key with another identity than a listed claim
+// that the build used, it is performed once more in another attempt,
+// after the tags it wrote have been flushed. Everything that does not
+// depend on the claim that superseded it is then a cache hit.
+//
+// The second attempt binds impure keys to the claims that storage
+// keeps, instead of the ones named by lists of graphlets that are hit.
+// As only listed claims can supersede a build, it can't be superseded.
+//
+// The attempt that was performed last is returned, so that the
+// outcomes of the build can be obtained, together with the error with
+// which it failed, if any. If no attempt can provide outcomes, because
+// creating one failed or because the tags of a superseded attempt
+// could not be flushed, only err is set.
+func evaluateRestartingIfSuperseded[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	newAttempt func(verifyListedClaims bool) (evaluationAttempt[TReference, TMetadata], error),
+	run func(ctx context.Context, attempt evaluationAttempt[TReference, TMetadata]) error,
+	flushTags func(ctx context.Context) error,
+) (attempt evaluationAttempt[TReference, TMetadata], errAttempt, err error) {
+	attempt, err = newAttempt(false)
+	if err != nil {
+		return attempt, nil, err
+	}
+	if errAttempt = run(ctx, attempt); !errors.Is(errAttempt, errSuperseded) {
+		return attempt, errAttempt, nil
+	}
+	if err := flushTags(ctx); err != nil {
+		return evaluationAttempt[TReference, TMetadata]{}, nil, util.StatusWrap(err, "Failed to write cached evaluation results")
+	}
+	evaluationRestartsTotal.Inc()
+
+	attempt, err = newAttempt(true)
+	if err != nil {
+		return attempt, nil, err
+	}
+	return attempt, run(ctx, attempt), nil
 }

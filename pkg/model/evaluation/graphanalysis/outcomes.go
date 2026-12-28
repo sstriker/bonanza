@@ -62,6 +62,12 @@ type Outcomes struct {
 
 	// The outcomes of the evaluation of each of the keys.
 	Keys map[Key]Outcome
+
+	// The minimum height that graphlets needed to have to be
+	// written into the cache during the build (see
+	// bonanza.model.evaluation.Result.minimum_cached_graphlet_height),
+	// or nil if the result of the build did not state it.
+	MinimumCachedGraphletHeight *uint32
 }
 
 // GetRoots returns the keys on which no other keys depend, sorted. All

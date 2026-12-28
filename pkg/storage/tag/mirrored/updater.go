@@ -43,3 +43,38 @@ func (u *updater[TNamespace, TLeaseA, TLeaseB]) UpdateTag(ctx context.Context, n
 	})
 	return group.Wait()
 }
+
+func (u *updater[TNamespace, TLeaseA, TLeaseB]) ClaimTag(ctx context.Context, namespace TNamespace, key tag.Key, value tag.SignedValue, lease mirrored.Lease[TLeaseA, TLeaseB]) (tag.SignedValue, error) {
+	// Forward the request to both replicas in parallel.
+	var keptA, keptB tag.SignedValue
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.Go(func() error {
+		var err error
+		keptA, err = u.replicaA.ClaimTag(groupCtx, namespace, key, value, lease.LeaseA)
+		if err != nil {
+			return util.StatusWrap(err, "Replica A")
+		}
+		return nil
+	})
+	group.Go(func() error {
+		var err error
+		keptB, err = u.replicaB.ClaimTag(groupCtx, namespace, key, value, lease.LeaseB)
+		if err != nil {
+			return util.StatusWrap(err, "Replica B")
+		}
+		return nil
+	})
+	if err := group.Wait(); err != nil {
+		var badSignedValue tag.SignedValue
+		return badSignedValue, err
+	}
+
+	// If the replicas kept different claims, return the one that
+	// they would both keep if they received each other's claim.
+	// The replicas are not repaired here. That is done when the tag
+	// is resolved.
+	if tag.CompareClaims(&keptA, &keptB) <= 0 {
+		return keptA, nil
+	}
+	return keptB, nil
+}

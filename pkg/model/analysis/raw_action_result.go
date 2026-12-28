@@ -106,6 +106,36 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 	}), nil
 }
 
+// GetRawActionResultIdentity computes the value of ActionResult from a
+// value of RawActionResult. Values that differ in how the action was
+// executed (e.g., the worker on which it ran and how long it took) but
+// not in its exit code and outputs have the same identity.
+//
+// If the action timed out, the identity is the value that ActionResult
+// yields for tests, which has timed_out set. ActionResult fails for
+// all other failure declarations, and failures are never cached, so
+// this is still the only value that any ActionResult key can yield.
+// This allows graphlets and footprints of timed out tests to be hit.
+// If the action did not complete successfully for any other reason,
+// the identity is unknown.
+func (*baseComputer[TReference, TMetadata]) GetRawActionResultIdentity(ctx context.Context, key model_core.Message[model_analysis_pb.RawActionResult_KeyView, TReference], value model_core.Message[model_analysis_pb.RawActionResult_ValueView, TReference], e RawActionResultEnvironment[TReference, TMetadata]) (PatchedActionResultValue[TMetadata], bool, error) {
+	actionEncoders, gotActionEncoders := e.GetActionEncodersObject(&model_analysis_pb.ActionEncoders_KeyBuilder{})
+	if !gotActionEncoders {
+		return PatchedActionResultValue[TMetadata]{}, false, evaluation.ErrMissingDependency
+	}
+	actionResultValue, failure, err := getActionResultValue(
+		ctx,
+		actionEncoders,
+		value,
+		e,
+		/* reportTimeoutAsValue = */ true,
+	)
+	if err != nil || failure != nil {
+		return PatchedActionResultValue[TMetadata]{}, false, err
+	}
+	return actionResultValue, true, nil
+}
+
 // convertDictToEnvironmentVariableList converts a map of environment
 // variables to a B-tree that can be embedded into a Command.
 func convertDictToEnvironmentVariableList[TMetadata model_core.ReferenceMetadata](

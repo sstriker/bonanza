@@ -9,6 +9,8 @@ genrule(
     tools = ["//pkg/model/evaluation/generate_computer"],
 )
 
+exports_files(["computer.json"])
+
 go_library(
     name = "analysis",
     srcs = [
@@ -242,6 +244,7 @@ go_test(
         "module_or_repository_context_internal_test.go",
         "module_repo_mapping_internal_test.go",
         "module_rough_build_list_internal_test.go",
+        "narrowed_from_test.go",
         "package_dependencies_test.go",
         "package_group_contains_test.go",
         "package_targets_test.go",
@@ -251,6 +254,7 @@ go_test(
         "query_expansion_test.go",
         "query_result_test.go",
         "query_targets_test.go",
+        "raw_action_result_test.go",
         "registered_execution_platforms_test.go",
         "registered_repo_platform_test.go",
         "registered_toolchain_patterns_test.go",
@@ -318,6 +322,7 @@ go_test(
         "//pkg/proto/model/core",
         "//pkg/proto/model/core/btree",
         "//pkg/proto/model/core/spill",
+        "//pkg/proto/model/encoding",
         "//pkg/proto/model/evaluation",
         "//pkg/proto/model/fetch",
         "//pkg/proto/model/filesystem",
@@ -342,6 +347,7 @@ go_test(
         "@com_github_ulikunitz_xz//:xz",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
+        "@org_golang_google_protobuf//types/known/durationpb",
         "@org_golang_x_sync//semaphore",
         "@org_uber_go_mock//gomock",
     ],

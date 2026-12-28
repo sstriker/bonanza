@@ -180,6 +180,11 @@ func (Manifest_TagView) validate(r protorecord.Region, maximumDepth, linkTableSi
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.archive.Manifest.Tag", "signature", err)
 			}
+		case 5:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
+				return protorecord.FieldError("bonanza.model.archive.Manifest.Tag", "keep_first", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -213,6 +218,12 @@ func (v Manifest_TagView) GetSignature() []byte {
 	return payload
 }
 
+// GetKeepFirst returns the value of field keep_first.
+func (v Manifest_TagView) GetKeepFirst() bool {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 5)
+	return protorecord.DecodeLastBool(payload)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v Manifest_TagView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -229,7 +240,7 @@ func (v Manifest_TagView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v Manifest_TagView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0x14, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x7c, 0x14, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return tag.KeyView{Message: element}.HasUnknownFields()
