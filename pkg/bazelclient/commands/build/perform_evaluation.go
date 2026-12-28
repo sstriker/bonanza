@@ -37,12 +37,14 @@ import (
 	object_grpc "bonanza.build/pkg/storage/object/grpc"
 	object_namespacemapping "bonanza.build/pkg/storage/object/namespacemapping"
 
+	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/eviction"
 	"github.com/buildbarn/bb-storage/pkg/util"
 
 	"golang.org/x/sync/semaphore"
 	"golang.org/x/term"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
@@ -226,6 +228,7 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 					remoteexecution_pb.NewExecutionClient(remoteExecutorClient),
 					clientPrivateKey,
 					clientCertificateChain,
+					clock.SystemClock,
 				),
 				(model_executewithstorage_pb.ActionView{}).Type(),
 			),
@@ -320,6 +323,13 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 		&resultReference,
 		&errEvaluation,
 	) {
+		if update.Stage == remoteexecution.ExecutionStageSchedulerUnavailable {
+			// Report this above the progress lines, as
+			// those are replaced on every update.
+			logger.RemovePreviousLines(progressLinesWritten)
+			progressLinesWritten = 0
+			logger.Info(formatted.Text("Scheduler is unavailable, retrying"))
+		}
 		if !update.HasEvent {
 			continue
 		}
@@ -332,6 +342,13 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 			var err error
 			progress, err = progressReader.ReadObject(context.Background(), *progressReference)
 			if err != nil {
+				if status.Code(err) == codes.Unavailable {
+					// Storage may be unavailable
+					// for the same reason as the
+					// scheduler. Display the next
+					// progress message instead.
+					continue
+				}
 				logger.Fatal(formatted.Textf("Failed to read progress message: %s", err))
 			}
 		}

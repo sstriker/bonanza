@@ -24,7 +24,6 @@ import (
 	model_command_pb "bonanza.build/pkg/proto/model/command"
 	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
-	"bonanza.build/pkg/remoteexecution"
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
@@ -71,8 +70,9 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 
 	var resultReference *model_core.Decodable[TReference]
 	var errExecution error
-	for update := range c.executionClient.RunAction(
+	for attempt, update := range runActionWithRetries(
 		ctx,
+		c.executionClient,
 		platformECDHPublicKey,
 		&model_executewithstorage.Action[TReference]{
 			Reference: &actionReference,
@@ -86,11 +86,8 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 		&resultReference,
 		&errExecution,
 	) {
-		stage := model_analysis_pb.RawActionResult_Progress_QUEUED
-		if update.Stage == remoteexecution.ExecutionStageExecuting {
-			stage = model_analysis_pb.RawActionResult_Progress_EXECUTING
-		}
-		e.ReportRawActionResultProgress((&model_analysis_pb.RawActionResult_ProgressBuilder{}).SetStage(stage))
+		e.ReportRawActionResultProgress((&model_analysis_pb.RawActionResult_ProgressBuilder{}).
+			SetExecution(newExecutionProgress(attempt, update).Build()))
 	}
 	if errExecution != nil {
 		return PatchedRawActionResultValue[TMetadata]{}, errExecution

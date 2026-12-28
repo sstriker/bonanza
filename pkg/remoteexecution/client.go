@@ -18,6 +18,11 @@ const (
 	// ExecutionStageExecuting indicates that the action is
 	// currently executing on a worker.
 	ExecutionStageExecuting
+	// ExecutionStageSchedulerUnavailable indicates that the
+	// scheduler could not be reached, or that it reported being
+	// unavailable. The client is attempting to submit the action, or
+	// to reattach to it.
+	ExecutionStageSchedulerUnavailable
 )
 
 // ExecutionUpdate is yielded by Client.RunAction() whenever the
@@ -25,9 +30,10 @@ const (
 type ExecutionUpdate[TEvent any] struct {
 	Stage ExecutionStage
 
-	// If HasEvent is set, Event contains an execution event that
-	// was posted by the worker since the previous update. Execution
-	// events are only provided if the action is executing.
+	// If HasEvent is set, Event contains the most recent execution
+	// event that was posted by the worker. The same event may be
+	// provided more than once. Execution events are only provided
+	// if the action is executing.
 	Event    TEvent
 	HasEvent bool
 }

@@ -93,6 +93,12 @@ func main() {
 			return util.StatusWrap(err, "Failed to create file pool")
 		}
 
+		// TODO: Actions can only be reattached to if the
+		// connection with the scheduler is restored before the
+		// scheduler discards their operations. Otherwise they
+		// are executed once more. gRPC's default backoff may
+		// wait longer than that, and bb-storage's gRPC client
+		// configuration provides no way to change it.
 		executionGRPCClient, err := grpcClientFactory.NewClientFromConfiguration(configuration.GetExecutionGrpcClient(), dependenciesGroup)
 		if err != nil {
 			return util.StatusWrap(err, "Failed to create execution gRPC client")
@@ -160,6 +166,7 @@ func main() {
 										remoteexecution_pb.NewExecutionClient(executionGRPCClient),
 										executionClientPrivateKey,
 										executionClientCertificateChain,
+										clock.SystemClock,
 									),
 									(model_executewithstorage_pb.ActionView{}).Type(),
 								),

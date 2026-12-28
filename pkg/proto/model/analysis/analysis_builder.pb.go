@@ -274,6 +274,98 @@ func (b *ExecuteRequestBuilder) Build() protorecord.Built[ExecuteRequestView] {
 	return protorecord.BuildPayload[ExecuteRequestView](b)
 }
 
+// ExecutionProgressBuilder constructs message bonanza.model.analysis.ExecutionProgress.
+type ExecutionProgressBuilder struct {
+	f1    ExecutionProgress_Stage
+	f2    uint32
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*ExecutionProgressBuilder)(nil)
+
+// SetStage sets field stage.
+func (b *ExecutionProgressBuilder) SetStage(value ExecutionProgress_Stage) *ExecutionProgressBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetAttempt sets field attempt.
+func (b *ExecutionProgressBuilder) SetAttempt(value uint32) *ExecutionProgressBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// GetStage returns the value of field stage.
+func (b *ExecutionProgressBuilder) GetStage() ExecutionProgress_Stage {
+	return b.f1
+}
+
+// GetAttempt returns the value of field attempt.
+func (b *ExecutionProgressBuilder) GetAttempt() uint32 {
+	return b.f2
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *ExecutionProgressBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(b.f1 == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(protorecord.SizeInt(int64(b.f1)))
+	}
+	if !(b.f2 == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f2)))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *ExecutionProgressBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if !(b.f1 == 0) {
+		mask |= 0x4
+		sizes[n] = protorecord.SizeInt(int64(b.f1))
+		n++
+	}
+	if !(b.f2 == 0) {
+		mask |= 0x8
+		sizes[n] = protorecord.SizeUint(uint64(b.f2))
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = protorecord.AppendInt(dst, int64(b.f1))
+	}
+	if mask&0x8 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f2))
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *ExecutionProgressBuilder) Build() protorecord.Built[ExecutionProgressView] {
+	if b == nil {
+		return protorecord.Built[ExecutionProgressView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[ExecutionProgressView](b)
+}
+
 // AnalysisEncodersBuilder constructs message bonanza.model.analysis.AnalysisEncoders.
 type AnalysisEncodersBuilder struct {
 }
@@ -11840,6 +11932,7 @@ func (b *HttpFileContents_KeyBuilder) Build() protorecord.Built[HttpFileContents
 // HttpFileContents_ProgressBuilder constructs message bonanza.model.analysis.HttpFileContents.Progress.
 type HttpFileContents_ProgressBuilder struct {
 	f1    protorecord.Built[evaluation.ProgressCounterView]
+	f2    protorecord.Built[ExecutionProgressView]
 	state uint8
 }
 
@@ -11852,9 +11945,21 @@ func (b *HttpFileContents_ProgressBuilder) SetDownloaded(value protorecord.Built
 	return b
 }
 
+// SetExecution sets field execution. Providing an unset value clears the field.
+func (b *HttpFileContents_ProgressBuilder) SetExecution(value protorecord.Built[ExecutionProgressView]) *HttpFileContents_ProgressBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
 // HasDownloaded returns whether field downloaded is set.
 func (b *HttpFileContents_ProgressBuilder) HasDownloaded() bool {
 	return b.f1.IsSet()
+}
+
+// HasExecution returns whether field execution is set.
+func (b *HttpFileContents_ProgressBuilder) HasExecution() bool {
+	return b.f2.IsSet()
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -11868,19 +11973,32 @@ func (b *HttpFileContents_ProgressBuilder) ComputeSize() (uint32, protorecord.Pa
 		payloadsSize += uint64(b.f1.SizeBytes())
 		flags |= b.f1.Flags()
 	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		payloadsSize += uint64(b.f2.SizeBytes())
+		flags |= b.f2.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *HttpFileContents_ProgressBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [1]int
-	var layouts [1]protorecord.FieldLayout
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
 		sizes[n] = int(b.f1.SizeBytes())
 		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		sizes[n] = int(b.f2.SizeBytes())
+		if b.f2.ContainsLinks() {
 			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
 		}
 		n++
@@ -11891,6 +12009,9 @@ func (b *HttpFileContents_ProgressBuilder) AppendTo(dst []byte) []byte {
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
 	if mask&0x4 != 0 {
 		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
 	}
 	return dst
 }
@@ -17548,22 +17669,22 @@ func (b *RawActionResult_KeyBuilder) Build() protorecord.Built[RawActionResult_K
 
 // RawActionResult_ProgressBuilder constructs message bonanza.model.analysis.RawActionResult.Progress.
 type RawActionResult_ProgressBuilder struct {
-	f1    RawActionResult_Progress_Stage
+	f1    protorecord.Built[ExecutionProgressView]
 	state uint8
 }
 
 var _ protorecord.PayloadBuilder = (*RawActionResult_ProgressBuilder)(nil)
 
-// SetStage sets field stage.
-func (b *RawActionResult_ProgressBuilder) SetStage(value RawActionResult_Progress_Stage) *RawActionResult_ProgressBuilder {
+// SetExecution sets field execution. Providing an unset value clears the field.
+func (b *RawActionResult_ProgressBuilder) SetExecution(value protorecord.Built[ExecutionProgressView]) *RawActionResult_ProgressBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f1 = value
 	return b
 }
 
-// GetStage returns the value of field stage.
-func (b *RawActionResult_ProgressBuilder) GetStage() RawActionResult_Progress_Stage {
-	return b.f1
+// HasExecution returns whether field execution is set.
+func (b *RawActionResult_ProgressBuilder) HasExecution() bool {
+	return b.f1.IsSet()
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -17572,9 +17693,10 @@ func (b *RawActionResult_ProgressBuilder) ComputeSize() (uint32, protorecord.Pay
 	var mask uint64
 	var payloadsSize uint64
 	var flags protorecord.PayloadFlags
-	if !(b.f1 == 0) {
+	if b.f1.IsSet() {
 		mask |= 0x4
-		payloadsSize += uint64(protorecord.SizeInt(int64(b.f1)))
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
 	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
@@ -17585,9 +17707,12 @@ func (b *RawActionResult_ProgressBuilder) AppendTo(dst []byte) []byte {
 	var sizes [1]int
 	var layouts [1]protorecord.FieldLayout
 	n := 0
-	if !(b.f1 == 0) {
+	if b.f1.IsSet() {
 		mask |= 0x4
-		sizes[n] = protorecord.SizeInt(int64(b.f1))
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
 		n++
 	}
 	if mask == 0 {
@@ -17595,7 +17720,7 @@ func (b *RawActionResult_ProgressBuilder) AppendTo(dst []byte) []byte {
 	}
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
 	if mask&0x4 != 0 {
-		dst = protorecord.AppendInt(dst, int64(b.f1))
+		dst = b.f1.AppendTo(dst)
 	}
 	return dst
 }
