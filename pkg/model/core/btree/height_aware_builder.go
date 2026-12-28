@@ -48,7 +48,7 @@ func (b *heightAwareBuilder[TNode, TMetadata]) drainUpToLevel(height int) error 
 		upperChunker := b.levels[lowerLevel+1]
 		for {
 			lowerNodes := lowerChunker.PopMultiple(PopLargeEnough)
-			if len(lowerNodes) == 0 {
+			if len(lowerNodes.Messages) == 0 {
 				break
 			}
 			upperNode, err := b.nodeMerger(lowerNodes.Merge())
@@ -65,11 +65,11 @@ func (b *heightAwareBuilder[TNode, TMetadata]) drainUpToLevel(height int) error 
 		// level above.
 		for {
 			lowerNodes := lowerChunker.PopMultiple(PopAll)
-			if len(lowerNodes) == 0 {
+			if len(lowerNodes.Messages) == 0 {
 				break
 			}
-			for index := range lowerNodes {
-				if err := upperChunker.PushSingle(lowerNodes[index].Move()); err != nil {
+			for index := range lowerNodes.Messages {
+				if err := upperChunker.PushSingle(lowerNodes.Move(index)); err != nil {
 					lowerNodes.Discard()
 					return err
 				}
@@ -101,7 +101,7 @@ func (b *heightAwareBuilder[TNode, TMetadata]) PushChild(node model_core.Patched
 	// level. Yield those and add a parent node in the level above.
 	for childLevel := nodeLevel; childLevel < len(b.levels); childLevel++ {
 		children := b.levels[childLevel].PopMultiple(PopDefinitive)
-		if len(children) == 0 {
+		if len(children.Messages) == 0 {
 			return nil
 		}
 		parentLevel := childLevel + 1
@@ -110,7 +110,7 @@ func (b *heightAwareBuilder[TNode, TMetadata]) PushChild(node model_core.Patched
 				return err
 			}
 			children = b.levels[childLevel].PopMultiple(PopDefinitive)
-			if len(children) == 0 {
+			if len(children.Messages) == 0 {
 				break
 			}
 		}
@@ -151,7 +151,7 @@ func (b *heightAwareBuilder[TNode, TMetadata]) FinalizeList() (model_core.Patche
 				threshold = PopLargeEnough
 			}
 			children := b.levels[childLevel].PopMultiple(threshold)
-			if len(children) == 0 {
+			if len(children.Messages) == 0 {
 				break
 			}
 			if err := b.pushChildrenToParent(parentLevel, children); err != nil {

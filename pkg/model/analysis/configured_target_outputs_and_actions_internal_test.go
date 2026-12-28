@@ -95,7 +95,7 @@ func TestEncodeTargetOutputsAndActions(t *testing.T) {
 				SetPlatformPkixPublicKey([]byte{byte(i)}).Build()))
 	}
 	for _, i := range rand.New(rand.NewSource(1)).Perm(count) {
-		tc.actions = append(tc.actions, model_core.NewSimplePatchedMessage[model_core.CreatedObjectTree](
+		tc.actions.Append(model_core.NewSimplePatchedMessage[model_core.CreatedObjectTree](
 			(&model_analysis_pb.ConfiguredTarget_Value_ActionBuilder{}).
 				SetId(expectedActions[i].GetId()).
 				SetDefinition((&model_analysis_pb.TargetActionDefinitionBuilder{}).SetPlatformPkixPublicKey([]byte{byte(i)}).Build()),

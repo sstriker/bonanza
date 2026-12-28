@@ -34,6 +34,11 @@ const (
 // same level.
 type Chunker[TNode builderNode, TMetadata model_core.ReferenceMetadata] interface {
 	PushSingle(node model_core.PatchedMessage[TNode, TMetadata]) error
+	// PopMultiple returns the nodes of the next chunk, or an empty
+	// list if there are none that satisfy the threshold. The
+	// caller becomes the owner of the nodes. However, the list
+	// shares its storage with the Chunker, meaning that it may only
+	// be accessed until the next call to PushSingle().
 	PopMultiple(threshold PopThreshold) model_core.PatchedMessageList[TNode, TMetadata]
 	Discard()
 }

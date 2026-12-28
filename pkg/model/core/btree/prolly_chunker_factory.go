@@ -2,6 +2,7 @@ package btree
 
 import (
 	"hash/fnv"
+	"slices"
 	"sort"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -82,8 +83,15 @@ func (cf *prollyChunkerFactory[TNode, TMetadata]) NewChunker() Chunker[TNode, TM
 type prollyChunker[TNode builderNode, TMetadata model_core.ReferenceMetadata] struct {
 	factory *prollyChunkerFactory[TNode, TMetadata]
 
-	// Nodes that have been pushed, but not popped yet.
+	// Nodes that have been pushed, but not removed yet.
 	nodes model_core.PatchedMessageList[TNode, TMetadata]
+
+	// The number of leading nodes that have been returned by
+	// PopMultiple(). They are only removed by the next call to
+	// PushSingle(). This allows them to be returned without copying
+	// them, and their storage to be reused for nodes that are
+	// pushed afterwards.
+	poppedCount int
 
 	// The total size of nodes[:i] is stored at index i. This list
 	// is thus one element longer than the list of nodes.
@@ -113,7 +121,7 @@ func (c *prollyChunker[TNode, TMetadata]) isLargeEnough(start, end int) bool {
 	cf := c.factory
 	count := end - start
 	return c.cumulativeSizesBytes[end]-c.cumulativeSizesBytes[start] >= cf.minimumSizeBytes &&
-		(count >= 2 || (count == 1 && !c.nodes[start].Message.IsParent()))
+		(count >= 2 || (count == 1 && !c.nodes.Messages[start].IsParent()))
 }
 
 // getFirstCutPoint returns the first position at which a cut may be
@@ -121,14 +129,15 @@ func (c *prollyChunker[TNode, TMetadata]) isLargeEnough(start, end int) bool {
 // stored in an object.
 func (c *prollyChunker[TNode, TMetadata]) getFirstCutPoint() (int, bool) {
 	cf := c.factory
-	firstCutPoint := max(
-		sort.SearchInts(c.cumulativeSizesBytes, cf.minimumSizeBytes),
+	start := c.poppedCount
+	firstCutPoint := start + max(
+		sort.SearchInts(c.cumulativeSizesBytes[start:], c.cumulativeSizesBytes[start]+cf.minimumSizeBytes),
 		1,
 	)
-	if firstCutPoint == 1 && len(c.nodes) > 0 && c.nodes[0].Message.IsParent() {
-		firstCutPoint = 2
+	if firstCutPoint == start+1 && len(c.nodes.Messages) > start && c.nodes.Messages[start].IsParent() {
+		firstCutPoint++
 	}
-	return firstCutPoint, firstCutPoint <= len(c.nodes)
+	return firstCutPoint, firstCutPoint <= len(c.nodes.Messages)
 }
 
 // getLastCutPointInHorizon returns the last position at which a cut
@@ -141,6 +150,19 @@ func (c *prollyChunker[TNode, TMetadata]) getLastCutPointInHorizon(firstCutPoint
 }
 
 func (c *prollyChunker[TNode, TMetadata]) PushSingle(node model_core.PatchedMessage[TNode, TMetadata]) error {
+	// Remove nodes that were returned by PopMultiple().
+	if c.poppedCount > 0 {
+		c.nodes.DeleteFront(c.poppedCount)
+		c.cumulativeSizesBytes = slices.Delete(c.cumulativeSizesBytes, 0, c.poppedCount)
+		poppedSizeBytes := c.cumulativeSizesBytes[0]
+		for i := range c.cumulativeSizesBytes {
+			c.cumulativeSizesBytes[i] -= poppedSizeBytes
+		}
+		c.hashes = slices.Delete(c.hashes, 0, c.poppedCount)
+		c.hashesComputed = max(c.hashesComputed-c.poppedCount, 0)
+		c.poppedCount = 0
+	}
+
 	// Schedule the nodes for insertion into objects. Don't insert
 	// them immediately, as we need to keep some at hand to ensure
 	// cuts are placed at the most optimal position, and the final
@@ -149,7 +171,7 @@ func (c *prollyChunker[TNode, TMetadata]) PushSingle(node model_core.PatchedMess
 	messageSizeBytes32, _ := node.Message.ComputeSize()
 	messageSizeBytes := int(messageSizeBytes32)
 	sizeBytes := node.Patcher.GetReferencesSizeBytes() + c.factory.elementOverheadBytes + messageSizeBytes
-	c.nodes = append(c.nodes, node)
+	c.nodes.Append(node)
 	c.cumulativeSizesBytes = append(c.cumulativeSizesBytes, c.cumulativeSizesBytes[len(c.cumulativeSizesBytes)-1]+sizeBytes)
 	c.hashes = append(c.hashes, 0)
 
@@ -159,18 +181,17 @@ func (c *prollyChunker[TNode, TMetadata]) PushSingle(node model_core.PatchedMess
 	// computing hashes for levels of the B-tree that only consist
 	// of a single object.
 	firstCutPoint, ok := c.getFirstCutPoint()
-	if !ok || !c.isLargeEnough(firstCutPoint, len(c.nodes)) {
+	if !ok || !c.isLargeEnough(firstCutPoint, len(c.nodes.Messages)) {
 		return nil
 	}
-	for ; c.hashesComputed < len(c.nodes); c.hashesComputed++ {
+	for ; c.hashesComputed < len(c.nodes.Messages); c.hashesComputed++ {
 		if c.hashesComputed >= firstCutPoint-1 {
 			hasher := fnv.New64a()
-			node := &c.nodes[c.hashesComputed]
-			references, _ := node.Patcher.SortAndSetReferences()
+			references, _ := c.nodes.Patchers[c.hashesComputed].SortAndSetReferences()
 			for _, reference := range references {
 				hasher.Write(reference.GetRawReference())
 			}
-			c.marshaledNode = node.Message.AppendTo(c.marshaledNode[:0])
+			c.marshaledNode = c.nodes.Messages[c.hashesComputed].AppendTo(c.marshaledNode[:0])
 			hasher.Write(c.marshaledNode)
 			c.hashes[c.hashesComputed] = hasher.Sum64()
 		}
@@ -241,10 +262,10 @@ func getLexicographicMaximum(hashes []uint64, cumulativeSizesBytes []int, window
 // this level should end, assuming that no more nodes are pushed.
 func (c *prollyChunker[TNode, TMetadata]) findCutPoint() int {
 	firstCutPoint, ok := c.getFirstCutPoint()
-	if !ok || !c.isLargeEnough(firstCutPoint, len(c.nodes)) {
+	if !ok || !c.isLargeEnough(firstCutPoint, len(c.nodes.Messages)) {
 		// The remaining nodes cannot be split into multiple
 		// objects that are large enough.
-		return len(c.nodes)
+		return len(c.nodes.Messages)
 	}
 
 	// Find the position within the horizon whose sequence of
@@ -253,7 +274,7 @@ func (c *prollyChunker[TNode, TMetadata]) findCutPoint() int {
 	// search with a smaller horizon, so that the position can still
 	// be considered for the next object.
 	lastCutPoint := c.getLastCutPointInHorizon(firstCutPoint)
-	nextObjectEnd := len(c.nodes)
+	nextObjectEnd := len(c.nodes.Messages)
 	for {
 		for !c.isLargeEnough(lastCutPoint, nextObjectEnd) {
 			lastCutPoint--
@@ -283,35 +304,28 @@ func (c *prollyChunker[TNode, TMetadata]) PopMultiple(threshold PopThreshold) mo
 		// nodes can then no longer affect where the cut is
 		// placed.
 		firstCutPoint, ok := c.getFirstCutPoint()
-		if !ok || !c.isLargeEnough(c.getLastCutPointInHorizon(firstCutPoint), len(c.nodes)) {
-			return nil
+		if !ok || !c.isLargeEnough(c.getLastCutPointInHorizon(firstCutPoint), len(c.nodes.Messages)) {
+			return model_core.PatchedMessageList[TNode, TMetadata]{}
 		}
 	case PopLargeEnough:
-		if !c.isLargeEnough(0, len(c.nodes)) {
-			return nil
+		if !c.isLargeEnough(c.poppedCount, len(c.nodes.Messages)) {
+			return model_core.PatchedMessageList[TNode, TMetadata]{}
 		}
 	case PopAll:
-		if len(c.nodes) == 0 {
-			return nil
+		if len(c.nodes.Messages) == c.poppedCount {
+			return model_core.PatchedMessageList[TNode, TMetadata]{}
 		}
 	default:
 		panic("unknown pop threshold")
 	}
 
-	// Remove nodes that are placed in the object.
-	cutPoint := c.findCutPoint()
-	nodes := c.nodes[:cutPoint]
-	c.nodes = c.nodes[cutPoint:]
-	c.cumulativeSizesBytes = c.cumulativeSizesBytes[cutPoint:]
-	cutSizeBytes := c.cumulativeSizesBytes[0]
-	for i := range c.cumulativeSizesBytes {
-		c.cumulativeSizesBytes[i] -= cutSizeBytes
-	}
-	c.hashes = c.hashes[cutPoint:]
-	c.hashesComputed = max(c.hashesComputed-cutPoint, 0)
-	return nodes
+	start := c.poppedCount
+	c.poppedCount = c.findCutPoint()
+	return c.nodes.Slice(start, c.poppedCount)
 }
 
 func (c *prollyChunker[TNode, TMetadata]) Discard() {
-	c.nodes.Discard()
+	// Nodes that were returned by PopMultiple() are owned by the
+	// caller.
+	c.nodes.Slice(c.poppedCount, len(c.nodes.Messages)).Discard()
 }

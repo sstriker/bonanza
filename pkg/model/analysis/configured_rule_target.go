@@ -1261,11 +1261,16 @@ func (c *baseComputer[TReference, TMetadata]) encodeTargetOutputsAndActions(
 	)
 	defer actionsTreeBuilder.Discard()
 
-	slices.SortFunc(tc.actions, func(a, b model_core.PatchedMessage[*model_analysis_pb.ConfiguredTarget_Value_ActionBuilder, TMetadata]) int {
-		return bytes.Compare(a.Message.GetId(), b.Message.GetId())
+	// Insert the actions in the order of their IDs.
+	sortedActionIndices := make([]int, 0, len(tc.actions.Messages))
+	for i := range tc.actions.Messages {
+		sortedActionIndices = append(sortedActionIndices, i)
+	}
+	slices.SortFunc(sortedActionIndices, func(a, b int) int {
+		return bytes.Compare(tc.actions.Messages[a].GetId(), tc.actions.Messages[b].GetId())
 	})
-	for i := range tc.actions {
-		action := tc.actions[i].Move()
+	for _, i := range sortedActionIndices {
+		action := tc.actions.Move(i)
 		actionID := action.Message.GetId()
 		if err := actionsTreeBuilder.PushLeaf(
 			model_core.NewPatchedMessage(action.Message.Build(), action.Patcher),
@@ -2478,7 +2483,7 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 	if err != nil {
 		return nil, err
 	}
-	rc.actions = append(rc.actions, model_core.NewPatchedMessage(
+	rc.actions.Append(model_core.NewPatchedMessage(
 		(&model_analysis_pb.ConfiguredTarget_Value_ActionBuilder{}).
 			SetId(actionID).
 			SetDefinition(actionDefinition.Message.Build()),

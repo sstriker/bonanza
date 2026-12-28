@@ -131,15 +131,15 @@ func TestProllyChunkerFactoryTiny(t *testing.T) {
 		chunkerFactory := &prollyChunkerFactory[NodeForTesting, model_core.NoopReferenceMetadata]{}
 		chunker := chunkerFactory.NewChunker()
 
-		expectedNodes := make(model_core.PatchedMessageList[NodeForTesting, model_core.NoopReferenceMetadata], 0, 10)
+		var expectedNodes model_core.PatchedMessageList[NodeForTesting, model_core.NoopReferenceMetadata]
 		for i := 1000; i < 1010; i++ {
 			node := newTinyTestNode(i, false)
 			require.NoError(t, chunker.PushSingle(node))
-			expectedNodes = append(expectedNodes, node)
+			expectedNodes.Append(node)
 		}
 
-		for i := range expectedNodes {
-			require.Equal(t, expectedNodes[i:i+1], chunker.PopMultiple(PopAll))
+		for i := range 10 {
+			require.Equal(t, expectedNodes.Slice(i, i+1), chunker.PopMultiple(PopAll))
 		}
 		require.Empty(t, chunker.PopMultiple(PopAll))
 	})
@@ -151,16 +151,32 @@ func TestProllyChunkerFactoryTiny(t *testing.T) {
 		chunkerFactory := &prollyChunkerFactory[NodeForTesting, model_core.NoopReferenceMetadata]{}
 		chunker := chunkerFactory.NewChunker()
 
-		expectedNodes := make(model_core.PatchedMessageList[NodeForTesting, model_core.NoopReferenceMetadata], 0, 10)
+		var expectedNodes model_core.PatchedMessageList[NodeForTesting, model_core.NoopReferenceMetadata]
 		for i := 1000; i < 1010; i++ {
 			node := newTinyTestNode(i, true)
 			require.NoError(t, chunker.PushSingle(node))
-			expectedNodes = append(expectedNodes, node)
+			expectedNodes.Append(node)
 		}
 
-		for i := 0; i < len(expectedNodes); i += 2 {
-			require.Equal(t, expectedNodes[i:i+2], chunker.PopMultiple(PopAll))
+		for i := range 5 {
+			require.Equal(t, expectedNodes.Slice(2*i, 2*(i+1)), chunker.PopMultiple(PopAll))
 		}
 		require.Empty(t, chunker.PopMultiple(PopAll))
+	})
+
+	t.Run("StorageReuse", func(t *testing.T) {
+		// Nodes that are pushed after popping others should be
+		// stored at the location of the ones that were popped.
+		chunkerFactory := &prollyChunkerFactory[NodeForTesting, model_core.NoopReferenceMetadata]{}
+		chunker := chunkerFactory.NewChunker()
+
+		require.NoError(t, chunker.PushSingle(newTinyTestNode(1000, false)))
+		nodes1 := chunker.PopMultiple(PopAll)
+		require.Len(t, nodes1.Messages, 1)
+		require.NoError(t, chunker.PushSingle(newTinyTestNode(1001, false)))
+		nodes2 := chunker.PopMultiple(PopAll)
+		require.Len(t, nodes2.Messages, 1)
+		require.Same(t, &nodes1.Messages[0], &nodes2.Messages[0])
+		require.Same(t, &nodes1.Patchers[0], &nodes2.Patchers[0])
 	})
 }

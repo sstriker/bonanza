@@ -70,7 +70,8 @@ func TestHeightAwareBuilder(t *testing.T) {
 		chunker1.EXPECT().PopMultiple(btree.PopLargeEnough)
 		chunker1.EXPECT().PopMultiple(btree.PopAll).
 			Return(model_core.PatchedMessageList[btree.NodeForTesting, model_core.ReferenceMetadata]{
-				node,
+				Messages: []btree.NodeForTesting{node.Message},
+				Patchers: []*model_core.ReferencePatcher[model_core.ReferenceMetadata]{node.Patcher},
 			})
 
 		rootNode, err := builder.FinalizeSingle()
@@ -119,8 +120,8 @@ func TestHeightAwareBuilder(t *testing.T) {
 		chunker1.EXPECT().PopMultiple(btree.PopLargeEnough)
 		chunker1.EXPECT().PopMultiple(btree.PopAll).
 			Return(model_core.PatchedMessageList[btree.NodeForTesting, model_core.ReferenceMetadata]{
-				node1,
-				node2,
+				Messages: []btree.NodeForTesting{node1.Message, node2.Message},
+				Patchers: []*model_core.ReferencePatcher[model_core.ReferenceMetadata]{node1.Patcher, node2.Patcher},
 			})
 		metadata3 := NewMockReferenceMetadata(ctrl)
 		node3 := newTestNode[model_core.ReferenceMetadata](object.MustNewSHA256V1LocalReference("4a552ba6f6bbd650497185ec68791ba2749364f493b17cbd318d6a53a2fd48eb", 100, 1, 2, 0), metadata3, 93)

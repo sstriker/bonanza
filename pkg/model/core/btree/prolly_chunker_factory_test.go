@@ -34,6 +34,39 @@ func TestProllyChunkerFactory(t *testing.T) {
 		require.Empty(t, chunker.PopMultiple(btree.PopAll))
 	})
 
+	t.Run("Discard", func(t *testing.T) {
+		// Nodes that are returned by PopMultiple() are owned by
+		// the caller. Discarding the chunker should only
+		// discard the nodes that remain.
+		chunkerFactory := btree.NewProllyChunkerFactory[btree.NodeForTesting, *MockReferenceMetadata](
+			util.Must(chunking.NewParameters(1024, 8*1024, util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1)))),
+		)
+		chunker := chunkerFactory.NewChunker()
+		var metadata []*MockReferenceMetadata
+		for i := range 100 {
+			m := NewMockReferenceMetadata(ctrl)
+			metadata = append(metadata, m)
+			require.NoError(t, chunker.PushSingle(newTestNode(
+				object.MustNewSHA256V1LocalReference("5b2484693d5051be0fae63f4f862ce606cdc30ffbcd8a8a44b5b1b226b459262", uint32(i+1), 0, 0, 0),
+				m,
+				uint64(i),
+			)))
+		}
+
+		nodes := chunker.PopMultiple(btree.PopLargeEnough)
+		require.NotEmpty(t, nodes.Messages)
+		require.Less(t, len(nodes.Messages), len(metadata))
+		for _, m := range metadata[len(nodes.Messages):] {
+			m.EXPECT().Discard()
+		}
+		chunker.Discard()
+
+		for _, m := range metadata[:len(nodes.Messages)] {
+			m.EXPECT().Discard()
+		}
+		nodes.Discard()
+	})
+
 	t.Run("Streaming", func(t *testing.T) {
 		// Popping objects while nodes are being pushed should
 		// yield the same results as popping objects after all
@@ -81,13 +114,13 @@ func TestProllyChunkerFactory(t *testing.T) {
 					appendObjects := func(threshold btree.PopThreshold) {
 						for {
 							nodes := chunker.PopMultiple(threshold)
-							if len(nodes) == 0 {
+							if len(nodes.Messages) == 0 {
 								return
 							}
-							nodeSizes := make([]int, 0, len(nodes))
-							for _, node := range nodes {
-								messageSizeBytes, _ := node.Message.ComputeSize()
-								nodeSizes = append(nodeSizes, node.Patcher.GetReferencesSizeBytes()+protorecord.ListWidthBytes(2*minimumSizeBytes)+int(messageSizeBytes))
+							nodeSizes := make([]int, 0, len(nodes.Messages))
+							for i, node := range nodes.Messages {
+								messageSizeBytes, _ := node.ComputeSize()
+								nodeSizes = append(nodeSizes, nodes.Patchers[i].GetReferencesSizeBytes()+protorecord.ListWidthBytes(2*minimumSizeBytes)+int(messageSizeBytes))
 							}
 							objectSizes = append(objectSizes, nodeSizes)
 						}
