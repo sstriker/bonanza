@@ -82,8 +82,10 @@ func (cf *prollyChunkerFactory[TNode, TMetadata]) NewChunker() Chunker[TNode, TM
 type prollyChunker[TNode builderNode, TMetadata model_core.ReferenceMetadata] struct {
 	factory *prollyChunkerFactory[TNode, TMetadata]
 
-	// Nodes that have been pushed, but not popped yet.
-	nodes model_core.PatchedMessageList[TNode, TMetadata]
+	// Nodes that have been pushed, but not popped yet, and their
+	// reference patchers.
+	nodes    []TNode
+	patchers []*model_core.ReferencePatcher[TMetadata]
 
 	// The total size of nodes[:i] is stored at index i. This list
 	// is thus one element longer than the list of nodes.
@@ -92,13 +94,13 @@ type prollyChunker[TNode builderNode, TMetadata model_core.ReferenceMetadata] st
 	// The hash of the node at index i, which is used to determine
 	// the suitability of placing a cut after it, and the ones
 	// before it. Hashes are only computed if the nodes are going to
-	// be stored in at least two objects.
+	// be stored in at least two objects. Nodes after which no cut
+	// can be placed have a hash of zero. As hashes are computed in
+	// order, this list may be shorter than the list of nodes. It
+	// is only shorter if findCutPoint() does not need any hashes,
+	// as PushSingle() computes hashes under the same condition as
+	// the one under which findCutPoint() uses them.
 	hashes []uint64
-
-	// The number of leading nodes for which there is no need to
-	// compute a hash anymore, either because the hash has already
-	// been computed, or because no cut can be placed after them.
-	hashesComputed int
 
 	// Buffer for marshaling nodes when computing their hashes,
 	// which is reused to prevent allocating memory for every node.
@@ -113,7 +115,7 @@ func (c *prollyChunker[TNode, TMetadata]) isLargeEnough(start, end int) bool {
 	cf := c.factory
 	count := end - start
 	return c.cumulativeSizesBytes[end]-c.cumulativeSizesBytes[start] >= cf.minimumSizeBytes &&
-		(count >= 2 || (count == 1 && !c.nodes[start].Message.IsParent()))
+		(count >= 2 || (count == 1 && !c.nodes[start].IsParent()))
 }
 
 // getFirstCutPoint returns the first position at which a cut may be
@@ -125,7 +127,7 @@ func (c *prollyChunker[TNode, TMetadata]) getFirstCutPoint() (int, bool) {
 		sort.SearchInts(c.cumulativeSizesBytes, cf.minimumSizeBytes),
 		1,
 	)
-	if firstCutPoint == 1 && len(c.nodes) > 0 && c.nodes[0].Message.IsParent() {
+	if firstCutPoint == 1 && len(c.nodes) > 0 && c.nodes[0].IsParent() {
 		firstCutPoint = 2
 	}
 	return firstCutPoint, firstCutPoint <= len(c.nodes)
@@ -149,9 +151,9 @@ func (c *prollyChunker[TNode, TMetadata]) PushSingle(node model_core.PatchedMess
 	messageSizeBytes32, _ := node.Message.ComputeSize()
 	messageSizeBytes := int(messageSizeBytes32)
 	sizeBytes := node.Patcher.GetReferencesSizeBytes() + c.factory.elementOverheadBytes + messageSizeBytes
-	c.nodes = append(c.nodes, node)
+	c.nodes = append(c.nodes, node.Message)
+	c.patchers = append(c.patchers, node.Patcher)
 	c.cumulativeSizesBytes = append(c.cumulativeSizesBytes, c.cumulativeSizesBytes[len(c.cumulativeSizesBytes)-1]+sizeBytes)
-	c.hashes = append(c.hashes, 0)
 
 	// Compute hashes of nodes that may need to be compared to
 	// determine where cuts are placed. Only do this if the nodes
@@ -162,18 +164,19 @@ func (c *prollyChunker[TNode, TMetadata]) PushSingle(node model_core.PatchedMess
 	if !ok || !c.isLargeEnough(firstCutPoint, len(c.nodes)) {
 		return nil
 	}
-	for ; c.hashesComputed < len(c.nodes); c.hashesComputed++ {
-		if c.hashesComputed >= firstCutPoint-1 {
+	for i := len(c.hashes); i < len(c.nodes); i++ {
+		hash := uint64(0)
+		if i >= firstCutPoint-1 {
 			hasher := fnv.New64a()
-			node := &c.nodes[c.hashesComputed]
-			references, _ := node.Patcher.SortAndSetReferences()
+			references, _ := c.patchers[i].SortAndSetReferences()
 			for _, reference := range references {
 				hasher.Write(reference.GetRawReference())
 			}
-			c.marshaledNode = node.Message.AppendTo(c.marshaledNode[:0])
+			c.marshaledNode = c.nodes[i].AppendTo(c.marshaledNode[:0])
 			hasher.Write(c.marshaledNode)
-			c.hashes[c.hashesComputed] = hasher.Sum64()
+			hash = hasher.Sum64()
 		}
+		c.hashes = append(c.hashes, hash)
 	}
 	return nil
 }
@@ -272,7 +275,7 @@ func (c *prollyChunker[TNode, TMetadata]) findCutPoint() int {
 	}
 }
 
-func (c *prollyChunker[TNode, TMetadata]) PopMultiple(threshold PopThreshold) model_core.PatchedMessageList[TNode, TMetadata] {
+func (c *prollyChunker[TNode, TMetadata]) PopMultiple(threshold PopThreshold) PoppedNodes[TNode, TMetadata] {
 	// Determine whether we've collected enough nodes to be able to
 	// create a new object.
 	switch threshold {
@@ -284,34 +287,42 @@ func (c *prollyChunker[TNode, TMetadata]) PopMultiple(threshold PopThreshold) mo
 		// placed.
 		firstCutPoint, ok := c.getFirstCutPoint()
 		if !ok || !c.isLargeEnough(c.getLastCutPointInHorizon(firstCutPoint), len(c.nodes)) {
-			return nil
+			return PoppedNodes[TNode, TMetadata]{}
 		}
 	case PopLargeEnough:
 		if !c.isLargeEnough(0, len(c.nodes)) {
-			return nil
+			return PoppedNodes[TNode, TMetadata]{}
 		}
 	case PopAll:
 		if len(c.nodes) == 0 {
-			return nil
+			return PoppedNodes[TNode, TMetadata]{}
 		}
 	default:
 		panic("unknown pop threshold")
 	}
 
-	// Remove nodes that are placed in the object.
+	// Remove nodes that are placed in the object. The nodes are
+	// returned without copying them. Limit the capacity of the
+	// lists that are returned, so that appending to them does not
+	// overwrite the nodes that remain.
 	cutPoint := c.findCutPoint()
-	nodes := c.nodes[:cutPoint]
+	poppedNodes := PoppedNodes[TNode, TMetadata]{
+		Nodes:    c.nodes[:cutPoint:cutPoint],
+		Patchers: c.patchers[:cutPoint:cutPoint],
+	}
 	c.nodes = c.nodes[cutPoint:]
+	c.patchers = c.patchers[cutPoint:]
 	c.cumulativeSizesBytes = c.cumulativeSizesBytes[cutPoint:]
 	cutSizeBytes := c.cumulativeSizesBytes[0]
 	for i := range c.cumulativeSizesBytes {
 		c.cumulativeSizesBytes[i] -= cutSizeBytes
 	}
-	c.hashes = c.hashes[cutPoint:]
-	c.hashesComputed = max(c.hashesComputed-cutPoint, 0)
-	return nodes
+	c.hashes = c.hashes[min(cutPoint, len(c.hashes)):]
+	return poppedNodes
 }
 
 func (c *prollyChunker[TNode, TMetadata]) Discard() {
-	c.nodes.Discard()
+	for _, patcher := range c.patchers {
+		patcher.Discard()
+	}
 }

@@ -81,13 +81,13 @@ func TestProllyChunkerFactory(t *testing.T) {
 					appendObjects := func(threshold btree.PopThreshold) {
 						for {
 							nodes := chunker.PopMultiple(threshold)
-							if len(nodes) == 0 {
+							if len(nodes.Nodes) == 0 {
 								return
 							}
-							nodeSizes := make([]int, 0, len(nodes))
-							for _, node := range nodes {
-								messageSizeBytes, _ := node.Message.ComputeSize()
-								nodeSizes = append(nodeSizes, node.Patcher.GetReferencesSizeBytes()+protorecord.ListWidthBytes(2*minimumSizeBytes)+int(messageSizeBytes))
+							nodeSizes := make([]int, 0, len(nodes.Nodes))
+							for i, node := range nodes.Nodes {
+								messageSizeBytes, _ := node.ComputeSize()
+								nodeSizes = append(nodeSizes, nodes.Patchers[i].GetReferencesSizeBytes()+protorecord.ListWidthBytes(2*minimumSizeBytes)+int(messageSizeBytes))
 							}
 							objectSizes = append(objectSizes, nodeSizes)
 						}
