@@ -81,6 +81,7 @@ go_library(
         "package_targets.go",
         "packages_at_and_below.go",
         "parse_forward_path.go",
+        "path_tree.go",
         "query_expansion.go",
         "query_result.go",
         "query_targets.go",
