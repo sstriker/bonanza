@@ -34,6 +34,12 @@ var enumTypes = map[string][]string{
 		"pretty",
 		"json",
 	},
+	"OrderOutput": {
+		"auto",
+		"deps",
+		"full",
+		"no",
+	},
 	"QueryOutput": {
 		"build",
 		"label",
@@ -392,6 +398,14 @@ var commands = map[string]command{
 				description: "If enabled, implicit dependencies will be included in the dependency graph over which the query operates. An implicit dependency is one that is not explicitly specified in the BUILD file but added by Bazel.",
 				flagType: boolFlagType{
 					defaultValue: true,
+				},
+			},
+			{
+				longName:    "order_output",
+				description: "Output the results unordered (no), dependency-ordered (deps), or fully ordered (full). The default is 'auto', meaning that results are output in lexicographical order, except for somepath(), whose results are output dependency-ordered. Unlike Bazel, 'deps' yields the same order as 'full'.",
+				flagType: enumFlagType{
+					enumType:     "OrderOutput",
+					defaultValue: "auto",
 				},
 			},
 			{
