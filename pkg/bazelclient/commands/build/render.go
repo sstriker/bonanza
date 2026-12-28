@@ -114,21 +114,29 @@ func (mf *messageFormatter) formatSegments(segments []render.Segment) formatted.
 			node = formatted.Text(segment.Text)
 		}
 
-		if link := segment.Link; link != nil {
-			pathComponents := slices.Concat(
-				mf.objectPathPrefix,
-				[]string{
-					model_core.DecodableLocalReferenceToString(link.Reference),
-					link.ObjectType,
-				},
-			)
-			if linkURL, ok := mf.browser.getURL(pathComponents...); ok {
-				node = formatted.Link(linkURL, node)
-			}
+		if segment.Link != nil {
+			node = mf.formatLink(segment.Link, node)
 		}
 		parts = append(parts, node)
 	}
 	return formatted.Join(parts...)
+}
+
+// formatLink lets text link to the page of an object in the Bonanza
+// Browser. If the location of the Bonanza Browser is not known, the text
+// is returned as is.
+func (mf *messageFormatter) formatLink(link *render.LinkTarget, node formatted.Node) formatted.Node {
+	pathComponents := slices.Concat(
+		mf.objectPathPrefix,
+		[]string{
+			model_core.DecodableLocalReferenceToString(link.Reference),
+			link.ObjectType,
+		},
+	)
+	if linkURL, ok := mf.browser.getURL(pathComponents...); ok {
+		return formatted.Link(linkURL, node)
+	}
+	return node
 }
 
 // abbreviateReference shortens a quoted reference to an object. As
