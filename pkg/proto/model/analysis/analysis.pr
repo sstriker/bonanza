@@ -385,30 +385,32 @@ message OutputSelection {
   repeated string output_groups = 2;
 }
 
+// CommandLineConfiguration is a configuration that is specified on the
+// command line, in terms of overrides of build settings.
+message CommandLineConfiguration {
+  message BuildSettingOverride {
+    // The apparent label of the build setting target.
+    string label = 1;
+
+    // The value to assign to the build setting.
+    string value = 2;
+  }
+
+  // Build settings for which overrides are provided on the command
+  // line. The client SHOULD NOT attempt to perform any normalization
+  // (e.g., sorting or collapsing overrides using the same label), as
+  // labels may be aliases and build settings may accept lists of
+  // values.
+  repeated BuildSettingOverride build_setting_overrides = 1;
+}
+
 message BuildResult {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
       template: "Building {query}"
     };
-    message BuildSettingOverride {
-      // The apparent label of the build setting target.
-      string label = 1;
-
-      // The value to assign to the build setting.
-      string value = 2;
-    }
-
-    message Configuration {
-      // Build settings for which overrides are provided on the command
-      // line. The client SHOULD NOT attempt to perform any normalization
-      // (e.g., sorting or collapsing overrides using the same label), as
-      // labels may be aliases and build settings may accept lists of
-      // values.
-      repeated BuildSettingOverride build_setting_overrides = 1;
-    }
-
     // Configurations for which builds should take place.
-    repeated Configuration configurations = 1;
+    repeated CommandLineConfiguration configurations = 1;
 
     // Query expression yielding the targets that should be built.
     // Target patterns contained in the query expression MUST either be
