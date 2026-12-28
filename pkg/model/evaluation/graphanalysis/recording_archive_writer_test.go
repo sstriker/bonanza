@@ -58,6 +58,7 @@ func openArchive(t *testing.T, archivePath string) *bar.Reader {
 func requireEqualOutcomes(t *testing.T, expected, actual *graphanalysis.Outcomes) {
 	require.Equal(t, expected.KeyReferenceTypes, actual.KeyReferenceTypes)
 	require.Equal(t, expected.Keys, actual.Keys)
+	require.Equal(t, expected.MinimumCachedGraphletHeight, actual.MinimumCachedGraphletHeight)
 }
 
 func TestRecordingArchiveWriter(t *testing.T) {
@@ -65,6 +66,7 @@ func TestRecordingArchiveWriter(t *testing.T) {
 	outcomes1 := newTestOutcomes(10000)
 	outcomes2 := newTestOutcomes(10000)
 	outcomes2.Keys[5000] = graphanalysis.Outcome{KeyReferences: outcomes2.Keys[5000].KeyReferences, ValueReference: 2}
+	outcomes2.MinimumCachedGraphletHeight = new(uint32(4))
 
 	// Recordings should be returned in the order in which they were
 	// added, even if some of them are identical.

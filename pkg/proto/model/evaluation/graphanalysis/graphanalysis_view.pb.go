@@ -73,6 +73,15 @@ func (RecordingView) validate(r protorecord.Region, maximumDepth, linkTableSize 
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.Recording", "key_reference_types", err)
 			}
+		case 3:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.Recording", "minimum_cached_graphlet_height", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -94,6 +103,17 @@ func (v RecordingView) GetKeyReferenceTypes() protorecord.RepeatedInt[evaluation
 	return protorecord.NewRepeatedIntFromValidatedField[evaluation.KeyReferenceType](v.Message, 2)
 }
 
+// GetMinimumCachedGraphletHeight returns the value of field minimum_cached_graphlet_height.
+func (v RecordingView) GetMinimumCachedGraphletHeight() uint32 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 3)
+	return uint32(protorecord.DecodeUint(payload))
+}
+
+// HasMinimumCachedGraphletHeight returns whether field minimum_cached_graphlet_height is set.
+func (v RecordingView) HasMinimumCachedGraphletHeight() bool {
+	return protorecord.HasRecordField(v.Region(), 3)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v RecordingView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -110,7 +130,7 @@ func (v RecordingView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v RecordingView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return btree.NodeView[RecordedKeyView, wellknown.EmptyView]{Message: element}.HasUnknownFields()
@@ -574,6 +594,15 @@ func (RecordingFromEvaluations_KeyView) validate(r protorecord.Region, maximumDe
 			if err := protorecord.ValidateMessageField[core.DecodableReferenceView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.RecordingFromEvaluations.Key", "outcomes_reference", err)
 			}
+		case 4:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.graphanalysis.RecordingFromEvaluations.Key", "minimum_cached_graphlet_height", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -600,6 +629,17 @@ func (v RecordingFromEvaluations_KeyView) GetOutcomesReference() core.DecodableR
 	return core.DecodableReferenceView{Message: protorecord.GetRecordMessage(v.Message, 3)}
 }
 
+// GetMinimumCachedGraphletHeight returns the value of field minimum_cached_graphlet_height.
+func (v RecordingFromEvaluations_KeyView) GetMinimumCachedGraphletHeight() uint32 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 4)
+	return uint32(protorecord.DecodeUint(payload))
+}
+
+// HasMinimumCachedGraphletHeight returns whether field minimum_cached_graphlet_height is set.
+func (v RecordingFromEvaluations_KeyView) HasMinimumCachedGraphletHeight() bool {
+	return protorecord.HasRecordField(v.Region(), 4)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v RecordingFromEvaluations_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -616,7 +656,7 @@ func (v RecordingFromEvaluations_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v RecordingFromEvaluations_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x1c, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0x1c, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return encoding.BinaryEncoderView{Message: element}.HasUnknownFields()

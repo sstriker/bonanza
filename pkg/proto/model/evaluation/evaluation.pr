@@ -321,6 +321,16 @@ message Result {
   // they depend on keys for which overrides are provided).
   bonanza.model.core.DecodableReference outcomes_reference = 2
       [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.evaluation.Evaluations>];
+
+  // The minimum height that graphlets needed to have to be written
+  // into the cache, as configured on the executor that performed the
+  // evaluation (e.g., the minimum_cached_graphlet_height configuration
+  // option of bonanza_builder). Recordings of the evaluation contain
+  // it, as the tags that evaluations write depend on it. Presence is
+  // tracked, as zero causes all graphlets to be written, and results
+  // of executors that don't state it should not be taken to mean that.
+  uint32 minimum_cached_graphlet_height = 3
+      [features.field_presence = EXPLICIT];
 }
 
 // HoistedKeys describes the keys that should be hoisted when storing the

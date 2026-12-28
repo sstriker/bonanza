@@ -16,6 +16,7 @@ import (
 type RecordingBuilder struct {
 	f1    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[RecordedKeyView, wellknown.EmptyView]]]
 	f2    protorecord.Built[protorecord.RepeatedInt[evaluation.KeyReferenceType]]
+	f3    uint32
 	state uint8
 }
 
@@ -37,6 +38,19 @@ func (b *RecordingBuilder) SetKeyReferenceTypes(value protorecord.Built[protorec
 	return b
 }
 
+// SetMinimumCachedGraphletHeight sets field minimum_cached_graphlet_height.
+func (b *RecordingBuilder) SetMinimumCachedGraphletHeight(value uint32) *RecordingBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	b.state |= 0x10
+	return b
+}
+
+// GetMinimumCachedGraphletHeight returns the value of field minimum_cached_graphlet_height.
+func (b *RecordingBuilder) GetMinimumCachedGraphletHeight() uint32 {
+	return b.f3
+}
+
 // ComputeSize returns the size of the marshaled message, and its
 // flags.
 func (b *RecordingBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
@@ -55,14 +69,18 @@ func (b *RecordingBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		payloadsSize += uint64(elementsSize)
 		flags |= b.f2.Flags()
 	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f3)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *RecordingBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [2]int
-	var layouts [2]protorecord.FieldLayout
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -76,6 +94,11 @@ func (b *RecordingBuilder) AppendTo(dst []byte) []byte {
 		sizes[n], layouts[n] = int(size), layout
 		n++
 	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		sizes[n] = protorecord.SizeUint(uint64(b.f3))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -85,6 +108,9 @@ func (b *RecordingBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x8 != 0 {
 		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f3))
 	}
 	return dst
 }
@@ -416,6 +442,7 @@ type RecordingFromEvaluations_KeyBuilder struct {
 	f1    protorecord.Built[protorecord.RepeatedMessage[encoding.BinaryEncoderView]]
 	f2    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[core.AnyView, wellknown.EmptyView]]]
 	f3    protorecord.Built[core.DecodableReferenceView]
+	f4    uint32
 	state uint8
 }
 
@@ -444,9 +471,22 @@ func (b *RecordingFromEvaluations_KeyBuilder) SetOutcomesReference(value protore
 	return b
 }
 
+// SetMinimumCachedGraphletHeight sets field minimum_cached_graphlet_height.
+func (b *RecordingFromEvaluations_KeyBuilder) SetMinimumCachedGraphletHeight(value uint32) *RecordingFromEvaluations_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
+	b.state |= 0x20
+	return b
+}
+
 // HasOutcomesReference returns whether field outcomes_reference is set.
 func (b *RecordingFromEvaluations_KeyBuilder) HasOutcomesReference() bool {
 	return b.f3.IsSet()
+}
+
+// GetMinimumCachedGraphletHeight returns the value of field minimum_cached_graphlet_height.
+func (b *RecordingFromEvaluations_KeyBuilder) GetMinimumCachedGraphletHeight() uint32 {
+	return b.f4
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -472,14 +512,18 @@ func (b *RecordingFromEvaluations_KeyBuilder) ComputeSize() (uint32, protorecord
 		payloadsSize += uint64(b.f3.SizeBytes())
 		flags |= b.f3.Flags()
 	}
+	if b.state&0x20 != 0 {
+		mask |= 0x20
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f4)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *RecordingFromEvaluations_KeyBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [3]int
-	var layouts [3]protorecord.FieldLayout
+	var sizes [4]int
+	var layouts [4]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -501,6 +545,11 @@ func (b *RecordingFromEvaluations_KeyBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if b.state&0x20 != 0 {
+		mask |= 0x20
+		sizes[n] = protorecord.SizeUint(uint64(b.f4))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -513,6 +562,9 @@ func (b *RecordingFromEvaluations_KeyBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x10 != 0 {
 		dst = b.f3.AppendTo(dst)
+	}
+	if mask&0x20 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f4))
 	}
 	return dst
 }

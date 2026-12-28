@@ -201,7 +201,8 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 	objectManager := buffered.NewObjectManager(objectPool)
 	objectExporter := buffered.ObjectExporter
 	resultMessage := model_core.MustBuildPatchedMessage(func(resultPatcher *model_core.ReferencePatcher[buffered.ReferenceMetadata]) *model_evaluation_pb.ResultBuilder {
-		result := &model_evaluation_pb.ResultBuilder{}
+		result := (&model_evaluation_pb.ResultBuilder{}).
+			SetMinimumCachedGraphletHeight(e.minimumCachedGraphletHeight)
 		setFailure := func(s *status.Status) {
 			result.SetFailure((&model_evaluation_pb.Result_FailureBuilder{}).
 				SetStatus(wellknown.NewStatusBuilderFromProto(s.Proto()).Build()).Build())

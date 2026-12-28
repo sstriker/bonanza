@@ -60,6 +60,14 @@ message Recording {
   // they encounter. Recordings can only be compared with each other if
   // their types are the same.
   repeated bonanza.model.evaluation.KeyReferenceType key_reference_types = 2;
+
+  // The minimum height that graphlets needed to have to be written
+  // into the cache during the evaluation (see
+  // bonanza.model.evaluation.Result.minimum_cached_graphlet_height).
+  // Analysis of which tags evaluations write depends on it. It is
+  // absent if the result of the evaluation did not state it.
+  uint32 minimum_cached_graphlet_height = 3
+      [features.field_presence = EXPLICIT];
 }
 
 // RecordedKeys is a list of keys that are part of a recording, stored as
@@ -161,6 +169,14 @@ message RecordingFromEvaluations {
     // bonanza.model.evaluation.Result.outcomes_reference).
     bonanza.model.core.DecodableReference outcomes_reference = 3
         [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.evaluation.Evaluations>];
+
+    // The minimum height that graphlets needed to have to be written
+    // into the cache during the evaluation (see
+    // bonanza.model.evaluation.Result.minimum_cached_graphlet_height),
+    // which is copied into the recording. It is absent if the result
+    // did not state it.
+    uint32 minimum_cached_graphlet_height = 4
+        [features.field_presence = EXPLICIT];
   }
 
   message Value {

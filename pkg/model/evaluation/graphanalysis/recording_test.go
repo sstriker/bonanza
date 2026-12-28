@@ -103,7 +103,8 @@ func newTestOutcomes(count graphanalysis.Key) *graphanalysis.Outcomes {
 			model_evaluation_pb.KeyReferenceType_ERASED_KEY,
 			model_evaluation_pb.KeyReferenceType_KEY_TYPE,
 		},
-		Keys: map[graphanalysis.Key]graphanalysis.Outcome{},
+		Keys:                        map[graphanalysis.Key]graphanalysis.Outcome{},
+		MinimumCachedGraphletHeight: new(uint32(6)),
 	}
 	keyTypeReferences := [...]uint64{
 		uint64(util.Must(model_evaluation.NewKeyTypeReference(protorecord.ToView((model_evaluation_pb.ProgressCounterView{}).Type()), object.SHA256V1ReferenceFormat))),
@@ -253,6 +254,7 @@ func TestComputeRecordingFromEvaluationsValue(t *testing.T) {
 					outcomesReference,
 					model_core.CaptureExistingObject(e, outcomesReference.Value),
 				)).Build()).
+				SetMinimumCachedGraphletHeight(4).
 				Build(), nil
 		})))
 		return computer.ComputeRecordingFromEvaluationsValue(ctx, key.Decay(), e)
@@ -328,6 +330,7 @@ func TestComputeRecordingFromEvaluationsValue(t *testing.T) {
 	require.Empty(t, outcomes.Keys[key2].Dependencies)
 	require.NotEqual(t, outcomes.Keys[key1].ValueReference, outcomes.Keys[key2].ValueReference)
 	require.Equal(t, []graphanalysis.Key{key1}, outcomes.GetRoots())
+	require.Equal(t, new(uint32(4)), outcomes.MinimumCachedGraphletHeight)
 	keyTypeReference := util.Must(model_evaluation.NewKeyTypeReference(protorecord.ToView((model_evaluation_pb.ProgressCounterView{}).Type()), object.SHA256V1ReferenceFormat))
 	require.Equal(t, []uint64{uint64(key1), uint64(key1), uint64(keyTypeReference)}, outcomes.Keys[key1].KeyReferences)
 	require.Equal(t, []uint64{uint64(key2), uint64(key2), uint64(keyTypeReference)}, outcomes.Keys[key2].KeyReferences)

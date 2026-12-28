@@ -356,8 +356,8 @@ func DoBuild(args *arguments.BuildCommand, workspacePath path.Parser) {
 			SetRequiredOutputGroups(protorecord.BuildRepeatedString(requiredOutputGroups...))
 		return model_core.PackAny((model_analysis_pb.BuildResult_KeyView{}).Type(), key)
 	})
-	if outcomesLink, ok := evaluation.GetOutcomesLink(); ok {
-		logger.Info(formatted.Join(formatted.Text("Got build results "), outcomesLink))
+	if resultsLink, ok := evaluation.GetResultsLink(); ok {
+		logger.Info(formatted.Join(formatted.Text("Got build results "), resultsLink))
 	}
 }
 
