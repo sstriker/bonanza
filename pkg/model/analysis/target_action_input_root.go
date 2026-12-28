@@ -86,6 +86,7 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetActionInputRootValue(ct
 	if err != nil {
 		return PatchedTargetActionInputRootValue[TMetadata]{}, fmt.Errorf("failed to get input files: %w", err)
 	}
+	missingDependencies := false
 	if err := addFilesToMergedDirectory(
 		ctx,
 		e,
@@ -94,7 +95,10 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetActionInputRootValue(ct
 		&rootDirectory,
 		model_analysis_pb.DirectoryLayout_INPUT_ROOT,
 	); err != nil {
-		return PatchedTargetActionInputRootValue[TMetadata]{}, fmt.Errorf("failed to add input files to input root: %w", err)
+		if !errors.Is(err, evaluation.ErrMissingDependency) {
+			return PatchedTargetActionInputRootValue[TMetadata]{}, fmt.Errorf("failed to add input files to input root: %w", err)
+		}
+		missingDependencies = true
 	}
 
 	// Add tools.
@@ -105,11 +109,17 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetActionInputRootValue(ct
 	var errIter error
 	for tool := range btree.AllLeaves(ctx, analysisReaders.FilesToRunProviderList, tools, &errIter) {
 		if _, err := addFilesToRunToMergedDirectory(ctx, e, analysisReaders, directoryReaders.DirectoryEntries, tool, &rootDirectory); err != nil {
-			return PatchedTargetActionInputRootValue[TMetadata]{}, fmt.Errorf("failed to add tool to input root: %w", err)
+			if !errors.Is(err, evaluation.ErrMissingDependency) {
+				return PatchedTargetActionInputRootValue[TMetadata]{}, fmt.Errorf("failed to add tool to input root: %w", err)
+			}
+			missingDependencies = true
 		}
 	}
 	if errIter != nil {
 		return PatchedTargetActionInputRootValue[TMetadata]{}, errIter
+	}
+	if missingDependencies {
+		return PatchedTargetActionInputRootValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
 	createdRootDirectory, err := model_filesystem.CreateMergedDirectory(
@@ -147,6 +157,7 @@ func addFilesToRunToMergedDirectory[TReference object.BasicReference, TMetadata 
 	rootDirectory *model_filesystem.MergedDirectory[TReference],
 ) (path.ComponentPath, error) {
 	// Add the executable to the input root.
+	missingDependencies := false
 	executable := model_core.Nested(filesToRun, filesToRun.Message.GetExecutable())
 	if err := addFileToMergedDirectory(
 		ctx,
@@ -156,7 +167,10 @@ func addFilesToRunToMergedDirectory[TReference object.BasicReference, TMetadata 
 		rootDirectory,
 		model_analysis_pb.DirectoryLayout_INPUT_ROOT,
 	); err != nil {
-		return nil, fmt.Errorf("failed to add executable to input root: %w", err)
+		if !errors.Is(err, evaluation.ErrMissingDependency) {
+			return nil, fmt.Errorf("failed to add executable to input root: %w", err)
+		}
+		missingDependencies = true
 	}
 
 	// Create the runfiles directory next to the executable.
@@ -185,7 +199,10 @@ func addFilesToRunToMergedDirectory[TReference object.BasicReference, TMetadata 
 		runfilesDirectory,
 		model_analysis_pb.DirectoryLayout_RUNFILES,
 	); err != nil {
-		return nil, fmt.Errorf("failed to add runfiles files of executable with path %#v to input root: %w", executablePath.GetUNIXString(), err)
+		if !errors.Is(err, evaluation.ErrMissingDependency) {
+			return nil, fmt.Errorf("failed to add runfiles files of executable with path %#v to input root: %w", executablePath.GetUNIXString(), err)
+		}
+		missingDependencies = true
 	}
 
 	// Create a ctx.workspace_name == "_main" directory.
@@ -199,6 +216,9 @@ func addFilesToRunToMergedDirectory[TReference object.BasicReference, TMetadata 
 	}
 	if filesToRun.Message.GetRunfilesRootSymlinks().IsSet() {
 		return nil, errors.New("TODO: add runfiles root symlinks to the input root")
+	}
+	if missingDependencies {
+		return nil, evaluation.ErrMissingDependency
 	}
 	return runfilesDirectoryPath, nil
 }
