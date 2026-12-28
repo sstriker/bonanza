@@ -32,13 +32,15 @@ type Evaluation struct {
 	requestedKey             model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]
 	marshaledRequestedKey    []byte
 	outcomesReference        *model_core.Decodable[object.LocalReference]
+	resultReference          *model_core.Decodable[object.LocalReference]
 }
 
-// GetOutcomesLink returns a reference to the outcomes of the
-// evaluation. If the URL of the Bonanza Browser is known, the
-// reference links to the page displaying the value of the requested
-// key.
-func (e *Evaluation) GetOutcomesLink() (formatted.Node, bool) {
+// GetResultsLink returns the reference of the outcomes of the
+// evaluation, followed by that of its result, if it has outcomes. If the
+// URL of the Bonanza Browser is known, the reference of the outcomes
+// links to the page displaying the value of the requested key.
+// "record-build-graphs" takes the reference of the result.
+func (e *Evaluation) GetResultsLink() (formatted.Node, bool) {
 	if e.outcomesReference == nil {
 		return nil, false
 	}
@@ -53,7 +55,10 @@ func (e *Evaluation) GetOutcomesLink() (formatted.Node, bool) {
 	); ok {
 		node = formatted.Link(evaluationURL, node)
 	}
-	return node, true
+	return formatted.Join(
+		node,
+		formatted.Textf(" (result %s)", model_core.DecodableLocalReferenceToString(*e.resultReference)),
+	), true
 }
 
 // GetAnalysisEncoder returns the encoder that was used by analysis

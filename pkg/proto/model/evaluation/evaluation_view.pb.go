@@ -1141,6 +1141,15 @@ func (ResultView) validate(r protorecord.Region, maximumDepth, linkTableSize int
 			if err := protorecord.ValidateMessageField[core.DecodableReferenceView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.evaluation.Result", "outcomes_reference", err)
 			}
+		case 3:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.evaluation.Result", "minimum_cached_graphlet_height", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -1162,6 +1171,17 @@ func (v ResultView) GetOutcomesReference() core.DecodableReferenceView {
 	return core.DecodableReferenceView{Message: protorecord.GetRecordMessage(v.Message, 2)}
 }
 
+// GetMinimumCachedGraphletHeight returns the value of field minimum_cached_graphlet_height.
+func (v ResultView) GetMinimumCachedGraphletHeight() uint32 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 3)
+	return uint32(protorecord.DecodeUint(payload))
+}
+
+// HasMinimumCachedGraphletHeight returns whether field minimum_cached_graphlet_height is set.
+func (v ResultView) HasMinimumCachedGraphletHeight() bool {
+	return protorecord.HasRecordField(v.Region(), 3)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ResultView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -1178,7 +1198,7 @@ func (v ResultView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ResultView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0xc, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0xc, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return Result_FailureView{Message: element}.HasUnknownFields()

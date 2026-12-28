@@ -485,13 +485,14 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 		requestedKey:             requestedKeyAny,
 		marshaledRequestedKey:    marshaledRequestedKey,
 		outcomesReference:        outcomesReference,
+		resultReference:          resultReference,
 	}
 
 	if f := result.Message.GetFailure(); f.IsSet() {
 		// Even if evaluation failed, there may be outcomes of
 		// keys that were evaluated. Allow these to be inspected.
-		if outcomesLink, ok := evaluation.GetOutcomesLink(); ok {
-			logger.Info(formatted.Join(formatted.Text("Got partial results "), outcomesLink))
+		if resultsLink, ok := evaluation.GetResultsLink(); ok {
+			logger.Info(formatted.Join(formatted.Text("Got partial results "), resultsLink))
 		}
 		printStackTrace(namespace, model_core.Nested(result, f.GetStackTraceKeys()), logger, &messageFormatter, browser, outcomesReference)
 		logger.Fatal(formatted.Textf("Failed to perform %s: %s", commandName, status.FromProto(f.GetStatus().ToProto())))

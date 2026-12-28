@@ -22,9 +22,9 @@ import (
 // these builds are no longer present in storage. Recordings are created
 // by bonanza_graph_analyzer.
 //
-// Builds are identified by the references of their action and results,
+// Builds are identified by the references of their action and result,
 // both of which are printed when performing a build. They can be
-// prefixed with a name (e.g., "${commit}=${action}:${results}"), which
+// prefixed with a name (e.g., "${commit}=${action}:${result}"), which
 // is stored in the archive to identify the recording.
 //
 // Recordings can be copied from existing archives. This makes it
@@ -33,7 +33,7 @@ func DoRecordBuildGraphs(args *arguments.RecordBuildGraphsCommand) {
 	commonFlags := &args.CommonFlags
 	logger := logging.NewLoggerFromFlags(commonFlags)
 	if len(args.Arguments) < 2 {
-		logger.Fatal(formatted.Text("The \"record-build-graphs\" command requires the path of the archive to create, followed by one or more builds in the form \"[name=]action:results\", or paths of existing archives, in the order in which the builds were performed"))
+		logger.Fatal(formatted.Text("The \"record-build-graphs\" command requires the path of the archive to create, followed by one or more builds in the form \"[name=]action:result\", or paths of existing archives, in the order in which the builds were performed"))
 	}
 	archivePath := args.Arguments[0]
 	if err := recordBuildGraphs(

@@ -15,12 +15,13 @@ import (
 )
 
 const rawGraphanalysisFileDescriptor = "" +
-	"\x16T\x1e\x14\x00\xc8\x00\xbc\x01b\x02\xf6\x03v\x04\x10\b\x8a\t\f\n\xfc\f\xde\r" +
-	"\f\xc2\x00bonanza.model.evaluation.graphanalysis.Recording\x02*" +
+	"\x16`\x1f\x14\x00\n\x01\xfe\x01\xa4\x028\x04\xb8\x04\x96\b\x10\n\x92\n\x82\rd\x0e" +
+	"\f\xc2\x00bonanza.model.evaluation.graphanalysis.Recording\x04*^" +
 	"\xfc\b\x10\x14\x18\x1c\"keys\x01\r\x01\x02\x02\x04" +
 	"\b\x01" +
 	"\x04\a" +
 	"|DHLPkeyReferenceTypes\x02\f\x01\x06" +
+	"\x1clpminimumCachedGraphletHeight\x03\x06" +
 	"\f\xca\x00bonanza.model.evaluation.graphanalysis.RecordedKey\x04(N" +
 	"<48<keyReferences\x01\a\x01" +
 	"\x1c8<valueReference\x02\a" +
@@ -35,8 +36,8 @@ const rawGraphanalysisFileDescriptor = "" +
 	"\fx\x00bonanza.model.core.object_type\f\x98bonanza.model.evaluation.grap" +
 	"hanalysis\x04Recording" +
 	"\x04bonanza.model.evaluation.graphanalysis.RecordingFromEvaluations" +
-	",\x0e\x01\xb0\x05bonanza.model.evaluation.graphanalysis.RecordingFromEvaluat" +
-	"ions.Key\x04\x00<\x00|\x00" +
+	",\x0e\x018\x06bonanza.model.evaluation.graphanalysis.RecordingFromEvaluat" +
+	"ions.Key\x06\x00<\x00|\x00F\x02" +
 	"\xfc\x01HLPTXevaluationEncoders\x01\r\x01\x04\x02" +
 	"\xfc\b48<@FrequestedKeys\x02\r\x01\x02\x02\b" +
 	"\f\x04\x03\x04" +
@@ -46,6 +47,7 @@ const rawGraphanalysisFileDescriptor = "" +
 	".list\f\x10\x00List\f`\x00bonanza.model.core.btree\f\x12\x00Node\x02N\f`bonanza.model." +
 	"evaluation\x04EvaluatedKey\f`bonanza.model.evaluation\x04EvaluationsSum" +
 	"mary" +
+	"\x1clpminimumCachedGraphletHeight\x04\x06" +
 	"\f\xd0\x00bonanza.model.evaluation.description.key_description\x04Recordin" +
 	"g the shape of a build graph" +
 	"\f\x14\x01bonanza.model.evaluation.graphanalysis.RecordingFromEvaluatio" +

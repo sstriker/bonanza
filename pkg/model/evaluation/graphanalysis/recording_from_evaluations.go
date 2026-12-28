@@ -35,6 +35,9 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRecordingFromEvaluationsVal
 	if err != nil {
 		return PatchedRecordingFromEvaluationsValue[TMetadata]{}, fmt.Errorf("failed to read outcomes: %w", err)
 	}
+	if key.Message.HasMinimumCachedGraphletHeight() {
+		outcomes.MinimumCachedGraphletHeight = new(key.Message.GetMinimumCachedGraphletHeight())
+	}
 
 	recording, err := NewRecording(
 		ctx,

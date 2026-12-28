@@ -49,7 +49,9 @@ results of a build ──► recording ──► archive
 - **Independent of caching.** Builds that have the same graph should have
   the same recording, regardless of which results were obtained from the
   cache, or how keys are grouped for caching. Analysis would otherwise be
-  influenced by decisions that were made based on previous analysis.
+  influenced by decisions that were made based on previous analysis. The
+  one exception is the builder's `minimum_cached_graphlet_height`, as the
+  tags that builds write depend on it.
 - **Confidential.** Recordings should be encrypted the same way as the
   results from which they are created.
 - **Not specific to a kind of build.** Recordings can be created for any
@@ -72,6 +74,11 @@ following is stored for every key:
 - `value_reference`: the reference of the value. Values are only compared
   for equality, so there is no need to store them.
 - `dependency_references`: the references of its direct dependencies.
+
+The recording also contains the `minimum_cached_graphlet_height` with
+which the builder performed the build, if the result states it. Results
+of builders that predate it don't. The tags that builds write depend on
+it.
 
 Recordings only contain keys that were evaluated successfully. If a build
 failed, its recording contains the part of the graph that succeeded. Keys
@@ -252,9 +259,10 @@ Because archives store every object once, recordings of successive builds
 can be stored efficiently. An archive containing recordings of 21 builds
 of bb-storage is 70 MB in size.
 
-Archives are created by providing the references of the action and results
-of builds, which are printed when a build starts and completes. The
-client obtains the requested keys from the action, lets
+Archives are created by providing the references of the action and the
+result of builds, which are printed when a build starts and completes.
+The client obtains the requested keys from the action, and the outcomes
+and `minimum_cached_graphlet_height` from the result. It lets
 `bonanza_graph_analyzer` create the recordings, and only downloads those.
 Merely copying recordings between archives does not require access to a
 cluster.
@@ -263,12 +271,12 @@ Files are never modified. A series is extended by creating a new archive
 that also contains the recordings of an existing one.
 
 Builds can be given a name that is stored in the manifest, such as the
-commit that was built. The results of a build don't contain this
-information. The reference of the results is used if no name is provided:
+commit that was built. The result of a build doesn't contain this
+information. The reference of the result is used if no name is provided:
 
 ```sh
-bonanza_bazel record-build-graphs recordings1.bar "${commit1}=${action1}:${results1}" "${commit2}=${action2}:${results2}"
-bonanza_bazel record-build-graphs recordings2.bar recordings1.bar "${commit3}=${action3}:${results3}"
+bonanza_bazel record-build-graphs recordings1.bar "${commit1}=${action1}:${result1}" "${commit2}=${action2}:${result2}"
+bonanza_bazel record-build-graphs recordings2.bar recordings1.bar "${commit3}=${action3}:${result3}"
 ```
 
 Backups created using `bonanza_bazel export-archive` use a different
