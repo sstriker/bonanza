@@ -649,6 +649,15 @@ func (ExecuteRequestView) validate(r protorecord.Region, maximumDepth, linkTable
 			if err := protorecord.ValidateMessageField[wellknown.DurationView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.ExecuteRequest", "execution_timeout", err)
 			}
+		case 4:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ExecuteRequest", "credential_hosts", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -676,6 +685,11 @@ func (v ExecuteRequestView) GetExecutionTimeout() wellknown.DurationView {
 	return wellknown.DurationView{Message: protorecord.GetRecordMessage(v.Message, 3)}
 }
 
+// GetCredentialHosts returns the value of field credential_hosts.
+func (v ExecuteRequestView) GetCredentialHosts() protorecord.RepeatedString {
+	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 4)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ExecuteRequestView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -692,7 +706,7 @@ func (v ExecuteRequestView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ExecuteRequestView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x18, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0x18, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
@@ -1051,6 +1065,252 @@ func (v AnalysisEncoders_ValueView) HasUnknownFields() bool {
 		switch num {
 		case 1:
 			return encoding.BinaryEncoderView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// ActionCredentialHostsView is a read-only view of message bonanza.model.analysis.ActionCredentialHosts.
+type ActionCredentialHostsView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (ActionCredentialHostsView) FromValidatedRegion(r protorecord.Region) ActionCredentialHostsView {
+	return ActionCredentialHostsView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.ActionCredentialHosts. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (ActionCredentialHostsView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("ActionCredentialHosts").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.ActionCredentialHosts
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v ActionCredentialHostsView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (ActionCredentialHostsView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return ActionCredentialHostsView{}, err
+	}
+	return ActionCredentialHostsView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.ActionCredentialHosts.
+func (ActionCredentialHostsView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v ActionCredentialHostsView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v ActionCredentialHostsView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v ActionCredentialHostsView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+}
+
+// ActionCredentialHosts_KeyView is a read-only view of message bonanza.model.analysis.ActionCredentialHosts.Key.
+type ActionCredentialHosts_KeyView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (ActionCredentialHosts_KeyView) FromValidatedRegion(r protorecord.Region) ActionCredentialHosts_KeyView {
+	return ActionCredentialHosts_KeyView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.ActionCredentialHosts.Key. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (ActionCredentialHosts_KeyView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("ActionCredentialHosts").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Key").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.ActionCredentialHosts.Key
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v ActionCredentialHosts_KeyView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (ActionCredentialHosts_KeyView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return ActionCredentialHosts_KeyView{}, err
+	}
+	return ActionCredentialHosts_KeyView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.ActionCredentialHosts.Key.
+func (ActionCredentialHosts_KeyView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v ActionCredentialHosts_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v ActionCredentialHosts_KeyView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v ActionCredentialHosts_KeyView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+}
+
+// ActionCredentialHosts_ValueView is a read-only view of message bonanza.model.analysis.ActionCredentialHosts.Value.
+type ActionCredentialHosts_ValueView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (ActionCredentialHosts_ValueView) FromValidatedRegion(r protorecord.Region) ActionCredentialHosts_ValueView {
+	return ActionCredentialHosts_ValueView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.ActionCredentialHosts.Value. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (ActionCredentialHosts_ValueView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("ActionCredentialHosts").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.ActionCredentialHosts.Value
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v ActionCredentialHosts_ValueView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (ActionCredentialHosts_ValueView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return ActionCredentialHosts_ValueView{}, err
+	}
+	return ActionCredentialHosts_ValueView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.ActionCredentialHosts.Value.
+func (ActionCredentialHosts_ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[BuildSpecification_Value_ActionCredentialHostsView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ActionCredentialHosts.Value", "action_credential_hosts", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetActionCredentialHosts returns the value of field action_credential_hosts.
+func (v ActionCredentialHosts_ValueView) GetActionCredentialHosts() BuildSpecification_Value_ActionCredentialHostsView {
+	return BuildSpecification_Value_ActionCredentialHostsView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v ActionCredentialHosts_ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v ActionCredentialHosts_ValueView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v ActionCredentialHosts_ValueView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return BuildSpecification_Value_ActionCredentialHostsView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -2493,6 +2753,14 @@ func (BuildSpecification_ValueView) validate(r protorecord.Region, maximumDepth,
 			if err := protorecord.ValidateMessageField[BuildSpecification_Value_RepoStrategyView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value", "repo_strategies", err)
 			}
+		case 21:
+			if err := protorecord.ValidateMessageField[BuildSpecification_Value_RepoCredentialHostsView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value", "repo_credential_hosts", err)
+			}
+		case 22:
+			if err := protorecord.ValidateMessageField[BuildSpecification_Value_ActionCredentialHostsView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value", "action_credential_hosts", err)
+			}
 		case 11:
 			if err := protorecord.ValidateMessageField[encoding.BinaryEncoderView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value", "action_encoders", err)
@@ -2610,6 +2878,16 @@ func (v BuildSpecification_ValueView) GetRepoStrategies() protorecord.RepeatedMe
 	return protorecord.NewRepeatedMessageFromValidatedField[BuildSpecification_Value_RepoStrategyView](v.Message, 20)
 }
 
+// GetRepoCredentialHosts returns the value of field repo_credential_hosts.
+func (v BuildSpecification_ValueView) GetRepoCredentialHosts() BuildSpecification_Value_RepoCredentialHostsView {
+	return BuildSpecification_Value_RepoCredentialHostsView{Message: protorecord.GetRecordMessage(v.Message, 21)}
+}
+
+// GetActionCredentialHosts returns the value of field action_credential_hosts.
+func (v BuildSpecification_ValueView) GetActionCredentialHosts() BuildSpecification_Value_ActionCredentialHostsView {
+	return BuildSpecification_Value_ActionCredentialHostsView{Message: protorecord.GetRecordMessage(v.Message, 22)}
+}
+
 // GetActionEncoders returns the value of field action_encoders.
 func (v BuildSpecification_ValueView) GetActionEncoders() protorecord.RepeatedMessage[encoding.BinaryEncoderView] {
 	return protorecord.NewRepeatedMessageFromValidatedField[encoding.BinaryEncoderView](v.Message, 11)
@@ -2665,7 +2943,7 @@ func (v BuildSpecification_ValueView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v BuildSpecification_ValueView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x3fdfec, 0x2618e4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xffdfec, 0xe618e4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return BuildSpecification_Value_ModuleView{Message: element}.HasUnknownFields()
@@ -2679,6 +2957,10 @@ func (v BuildSpecification_ValueView) HasUnknownFields() bool {
 			return NamedRepoPlatformView{Message: element}.HasUnknownFields()
 		case 20:
 			return BuildSpecification_Value_RepoStrategyView{Message: element}.HasUnknownFields()
+		case 21:
+			return BuildSpecification_Value_RepoCredentialHostsView{Message: element}.HasUnknownFields()
+		case 22:
+			return BuildSpecification_Value_ActionCredentialHostsView{Message: element}.HasUnknownFields()
 		case 11:
 			return encoding.BinaryEncoderView{Message: element}.HasUnknownFields()
 		case 16:
@@ -2688,6 +2970,416 @@ func (v BuildSpecification_ValueView) HasUnknownFields() bool {
 		}
 		return false
 	})
+}
+
+// BuildSpecification_Value_ActionCredentialHostsView is a read-only view of message bonanza.model.analysis.BuildSpecification.Value.ActionCredentialHosts.
+type BuildSpecification_Value_ActionCredentialHostsView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (BuildSpecification_Value_ActionCredentialHostsView) FromValidatedRegion(r protorecord.Region) BuildSpecification_Value_ActionCredentialHostsView {
+	return BuildSpecification_Value_ActionCredentialHostsView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.BuildSpecification.Value.ActionCredentialHosts. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (BuildSpecification_Value_ActionCredentialHostsView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("BuildSpecification").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build(), (&messagetype.Type_MessageBuilder{}).SetName("ActionCredentialHosts").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.BuildSpecification.Value.ActionCredentialHosts
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v BuildSpecification_Value_ActionCredentialHostsView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (BuildSpecification_Value_ActionCredentialHostsView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return BuildSpecification_Value_ActionCredentialHostsView{}, err
+	}
+	return BuildSpecification_Value_ActionCredentialHostsView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.BuildSpecification.Value.ActionCredentialHosts.
+func (BuildSpecification_Value_ActionCredentialHostsView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[BuildSpecification_Value_ActionCredentialHosts_EntryView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value.ActionCredentialHosts", "entries", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetEntries returns the value of field entries.
+func (v BuildSpecification_Value_ActionCredentialHostsView) GetEntries() protorecord.RepeatedMessage[BuildSpecification_Value_ActionCredentialHosts_EntryView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[BuildSpecification_Value_ActionCredentialHosts_EntryView](v.Message, 1)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v BuildSpecification_Value_ActionCredentialHostsView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v BuildSpecification_Value_ActionCredentialHostsView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v BuildSpecification_Value_ActionCredentialHostsView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return BuildSpecification_Value_ActionCredentialHosts_EntryView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// BuildSpecification_Value_ActionCredentialHosts_EntryView is a read-only view of message bonanza.model.analysis.BuildSpecification.Value.ActionCredentialHosts.Entry.
+type BuildSpecification_Value_ActionCredentialHosts_EntryView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (BuildSpecification_Value_ActionCredentialHosts_EntryView) FromValidatedRegion(r protorecord.Region) BuildSpecification_Value_ActionCredentialHosts_EntryView {
+	return BuildSpecification_Value_ActionCredentialHosts_EntryView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.BuildSpecification.Value.ActionCredentialHosts.Entry. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (BuildSpecification_Value_ActionCredentialHosts_EntryView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("BuildSpecification").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build(), (&messagetype.Type_MessageBuilder{}).SetName("ActionCredentialHosts").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Entry").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.BuildSpecification.Value.ActionCredentialHosts.Entry
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v BuildSpecification_Value_ActionCredentialHosts_EntryView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (BuildSpecification_Value_ActionCredentialHosts_EntryView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return BuildSpecification_Value_ActionCredentialHosts_EntryView{}, err
+	}
+	return BuildSpecification_Value_ActionCredentialHosts_EntryView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.BuildSpecification.Value.ActionCredentialHosts.Entry.
+func (BuildSpecification_Value_ActionCredentialHosts_EntryView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value.ActionCredentialHosts.Entry", "mnemonic", err)
+			}
+		case 2:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value.ActionCredentialHosts.Entry", "hosts", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetMnemonic returns the value of field mnemonic.
+func (v BuildSpecification_Value_ActionCredentialHosts_EntryView) GetMnemonic() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// GetHosts returns the value of field hosts.
+func (v BuildSpecification_Value_ActionCredentialHosts_EntryView) GetHosts() protorecord.RepeatedString {
+	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 2)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v BuildSpecification_Value_ActionCredentialHosts_EntryView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v BuildSpecification_Value_ActionCredentialHosts_EntryView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v BuildSpecification_Value_ActionCredentialHosts_EntryView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0, nil)
+}
+
+// BuildSpecification_Value_RepoCredentialHostsView is a read-only view of message bonanza.model.analysis.BuildSpecification.Value.RepoCredentialHosts.
+type BuildSpecification_Value_RepoCredentialHostsView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (BuildSpecification_Value_RepoCredentialHostsView) FromValidatedRegion(r protorecord.Region) BuildSpecification_Value_RepoCredentialHostsView {
+	return BuildSpecification_Value_RepoCredentialHostsView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.BuildSpecification.Value.RepoCredentialHosts. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (BuildSpecification_Value_RepoCredentialHostsView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("BuildSpecification").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build(), (&messagetype.Type_MessageBuilder{}).SetName("RepoCredentialHosts").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.BuildSpecification.Value.RepoCredentialHosts
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v BuildSpecification_Value_RepoCredentialHostsView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (BuildSpecification_Value_RepoCredentialHostsView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return BuildSpecification_Value_RepoCredentialHostsView{}, err
+	}
+	return BuildSpecification_Value_RepoCredentialHostsView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.BuildSpecification.Value.RepoCredentialHosts.
+func (BuildSpecification_Value_RepoCredentialHostsView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value.RepoCredentialHosts", "default_hosts", err)
+			}
+		case 2:
+			if err := protorecord.ValidateMessageField[BuildSpecification_Value_RepoCredentialHosts_EntryView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value.RepoCredentialHosts", "entries", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetDefaultHosts returns the value of field default_hosts.
+func (v BuildSpecification_Value_RepoCredentialHostsView) GetDefaultHosts() protorecord.RepeatedString {
+	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 1)
+}
+
+// GetEntries returns the value of field entries.
+func (v BuildSpecification_Value_RepoCredentialHostsView) GetEntries() protorecord.RepeatedMessage[BuildSpecification_Value_RepoCredentialHosts_EntryView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[BuildSpecification_Value_RepoCredentialHosts_EntryView](v.Message, 2)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v BuildSpecification_Value_RepoCredentialHostsView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v BuildSpecification_Value_RepoCredentialHostsView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v BuildSpecification_Value_RepoCredentialHostsView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 2:
+			return BuildSpecification_Value_RepoCredentialHosts_EntryView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// BuildSpecification_Value_RepoCredentialHosts_EntryView is a read-only view of message bonanza.model.analysis.BuildSpecification.Value.RepoCredentialHosts.Entry.
+type BuildSpecification_Value_RepoCredentialHosts_EntryView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (BuildSpecification_Value_RepoCredentialHosts_EntryView) FromValidatedRegion(r protorecord.Region) BuildSpecification_Value_RepoCredentialHosts_EntryView {
+	return BuildSpecification_Value_RepoCredentialHosts_EntryView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.BuildSpecification.Value.RepoCredentialHosts.Entry. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (BuildSpecification_Value_RepoCredentialHosts_EntryView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("BuildSpecification").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build(), (&messagetype.Type_MessageBuilder{}).SetName("RepoCredentialHosts").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Entry").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.BuildSpecification.Value.RepoCredentialHosts.Entry
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v BuildSpecification_Value_RepoCredentialHosts_EntryView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (BuildSpecification_Value_RepoCredentialHosts_EntryView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return BuildSpecification_Value_RepoCredentialHosts_EntryView{}, err
+	}
+	return BuildSpecification_Value_RepoCredentialHosts_EntryView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.BuildSpecification.Value.RepoCredentialHosts.Entry.
+func (BuildSpecification_Value_RepoCredentialHosts_EntryView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value.RepoCredentialHosts.Entry", "rule", err)
+			}
+		case 2:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value.RepoCredentialHosts.Entry", "hosts", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetRule returns the value of field rule.
+func (v BuildSpecification_Value_RepoCredentialHosts_EntryView) GetRule() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// GetHosts returns the value of field hosts.
+func (v BuildSpecification_Value_RepoCredentialHosts_EntryView) GetHosts() protorecord.RepeatedString {
+	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 2)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v BuildSpecification_Value_RepoCredentialHosts_EntryView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v BuildSpecification_Value_RepoCredentialHosts_EntryView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v BuildSpecification_Value_RepoCredentialHosts_EntryView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0, nil)
 }
 
 // BuildSpecification_Value_RepoStrategyView is a read-only view of message bonanza.model.analysis.BuildSpecification.Value.RepoStrategy.
@@ -6462,6 +7154,15 @@ func (TargetActionDefinitionView) validate(r protorecord.Region, maximumDepth, l
 			if err := protorecord.ValidateMessageField[wellknown.DurationView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.TargetActionDefinition", "execution_timeout", err)
 			}
+		case 10:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetActionDefinition", "mnemonic", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -6520,6 +7221,12 @@ func (v TargetActionDefinitionView) GetExecutionTimeout() wellknown.DurationView
 	return wellknown.DurationView{Message: protorecord.GetRecordMessage(v.Message, 9)}
 }
 
+// GetMnemonic returns the value of field mnemonic.
+func (v TargetActionDefinitionView) GetMnemonic() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 10)
+	return protorecord.StringFromBytes(payload)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v TargetActionDefinitionView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -6536,7 +7243,7 @@ func (v TargetActionDefinitionView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v TargetActionDefinitionView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x7fc, 0x5ec, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xffc, 0x5ec, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return spill.SpillableView[TargetActionDefinitionView, list.ListView[btree.NodeView[starlark.ValueView, starlark.ValueListSummaryView]]]{Message: element}.HasUnknownFields()
@@ -15402,6 +16109,15 @@ func (HttpFetchOptionsView) validate(r protorecord.Region, maximumDepth, linkTab
 			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.HttpFetchOptions", "allow_fail", err)
 			}
+		case 3:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.HttpFetchOptions", "unused_credential_hosts", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -15424,6 +16140,11 @@ func (v HttpFetchOptionsView) GetAllowFail() bool {
 	return protorecord.DecodeLastBool(payload)
 }
 
+// GetUnusedCredentialHosts returns the value of field unused_credential_hosts.
+func (v HttpFetchOptionsView) GetUnusedCredentialHosts() protorecord.RepeatedString {
+	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 3)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v HttpFetchOptionsView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -15440,7 +16161,7 @@ func (v HttpFetchOptionsView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v HttpFetchOptionsView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return fetch.TargetView{Message: element}.HasUnknownFields()
@@ -15826,6 +16547,524 @@ func (v HttpArchiveContents_Value_ExistsView) HasUnknownFields() bool {
 		}
 		return false
 	})
+}
+
+// CredentialAuthorizationView is a read-only view of message bonanza.model.analysis.CredentialAuthorization.
+type CredentialAuthorizationView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (CredentialAuthorizationView) FromValidatedRegion(r protorecord.Region) CredentialAuthorizationView {
+	return CredentialAuthorizationView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.CredentialAuthorization. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (CredentialAuthorizationView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("CredentialAuthorization").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.CredentialAuthorization
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v CredentialAuthorizationView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (CredentialAuthorizationView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return CredentialAuthorizationView{}, err
+	}
+	return CredentialAuthorizationView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.CredentialAuthorization.
+func (CredentialAuthorizationView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v CredentialAuthorizationView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v CredentialAuthorizationView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v CredentialAuthorizationView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+}
+
+// CredentialAuthorization_KeyView is a read-only view of message bonanza.model.analysis.CredentialAuthorization.Key.
+type CredentialAuthorization_KeyView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (CredentialAuthorization_KeyView) FromValidatedRegion(r protorecord.Region) CredentialAuthorization_KeyView {
+	return CredentialAuthorization_KeyView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.CredentialAuthorization.Key. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (CredentialAuthorization_KeyView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("CredentialAuthorization").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Key").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.CredentialAuthorization.Key
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v CredentialAuthorization_KeyView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (CredentialAuthorization_KeyView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return CredentialAuthorization_KeyView{}, err
+	}
+	return CredentialAuthorization_KeyView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.CredentialAuthorization.Key.
+func (CredentialAuthorization_KeyView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v CredentialAuthorization_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v CredentialAuthorization_KeyView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v CredentialAuthorization_KeyView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+}
+
+// CredentialAuthorization_ValueView is a read-only view of message bonanza.model.analysis.CredentialAuthorization.Value.
+type CredentialAuthorization_ValueView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (CredentialAuthorization_ValueView) FromValidatedRegion(r protorecord.Region) CredentialAuthorization_ValueView {
+	return CredentialAuthorization_ValueView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.CredentialAuthorization.Value. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (CredentialAuthorization_ValueView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("CredentialAuthorization").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.CredentialAuthorization.Value
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v CredentialAuthorization_ValueView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (CredentialAuthorization_ValueView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return CredentialAuthorization_ValueView{}, err
+	}
+	return CredentialAuthorization_ValueView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.CredentialAuthorization.Value.
+func (CredentialAuthorization_ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return nil
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.CredentialAuthorization.Value", "authorization", err)
+			}
+		case 2:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return nil
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.CredentialAuthorization.Value", "signature", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetAuthorization returns the value of field authorization.
+func (v CredentialAuthorization_ValueView) GetAuthorization() []byte {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return payload
+}
+
+// GetSignature returns the value of field signature.
+func (v CredentialAuthorization_ValueView) GetSignature() []byte {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 2)
+	return payload
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v CredentialAuthorization_ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v CredentialAuthorization_ValueView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v CredentialAuthorization_ValueView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0, nil)
+}
+
+// CredentialHostAccessView is a read-only view of message bonanza.model.analysis.CredentialHostAccess.
+type CredentialHostAccessView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (CredentialHostAccessView) FromValidatedRegion(r protorecord.Region) CredentialHostAccessView {
+	return CredentialHostAccessView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.CredentialHostAccess. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (CredentialHostAccessView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("CredentialHostAccess").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.CredentialHostAccess
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v CredentialHostAccessView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (CredentialHostAccessView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return CredentialHostAccessView{}, err
+	}
+	return CredentialHostAccessView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.CredentialHostAccess.
+func (CredentialHostAccessView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v CredentialHostAccessView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v CredentialHostAccessView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v CredentialHostAccessView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+}
+
+// CredentialHostAccess_KeyView is a read-only view of message bonanza.model.analysis.CredentialHostAccess.Key.
+type CredentialHostAccess_KeyView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (CredentialHostAccess_KeyView) FromValidatedRegion(r protorecord.Region) CredentialHostAccess_KeyView {
+	return CredentialHostAccess_KeyView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.CredentialHostAccess.Key. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (CredentialHostAccess_KeyView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("CredentialHostAccess").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Key").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.CredentialHostAccess.Key
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v CredentialHostAccess_KeyView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (CredentialHostAccess_KeyView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return CredentialHostAccess_KeyView{}, err
+	}
+	return CredentialHostAccess_KeyView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.CredentialHostAccess.Key.
+func (CredentialHostAccess_KeyView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.CredentialHostAccess.Key", "host", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetHost returns the value of field host.
+func (v CredentialHostAccess_KeyView) GetHost() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v CredentialHostAccess_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v CredentialHostAccess_KeyView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v CredentialHostAccess_KeyView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
+}
+
+// CredentialHostAccess_ValueView is a read-only view of message bonanza.model.analysis.CredentialHostAccess.Value.
+type CredentialHostAccess_ValueView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (CredentialHostAccess_ValueView) FromValidatedRegion(r protorecord.Region) CredentialHostAccess_ValueView {
+	return CredentialHostAccess_ValueView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.CredentialHostAccess.Value. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (CredentialHostAccess_ValueView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("CredentialHostAccess").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.CredentialHostAccess.Value
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v CredentialHostAccess_ValueView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (CredentialHostAccess_ValueView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return CredentialHostAccess_ValueView{}, err
+	}
+	return CredentialHostAccess_ValueView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.CredentialHostAccess.Value.
+func (CredentialHostAccess_ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.CredentialHostAccess.Value", "authorized", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetAuthorized returns the value of field authorized.
+func (v CredentialHostAccess_ValueView) GetAuthorized() bool {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.DecodeLastBool(payload)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v CredentialHostAccess_ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v CredentialHostAccess_ValueView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v CredentialHostAccess_ValueView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
 }
 
 // HttpFileContentsView is a read-only view of message bonanza.model.analysis.HttpFileContents.
@@ -26761,6 +28000,266 @@ func (v RepoMappingView) ContainsLinks() bool {
 // it.
 func (v RepoMappingView) HasUnknownFields() bool {
 	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0, nil)
+}
+
+// RepoCredentialHostsView is a read-only view of message bonanza.model.analysis.RepoCredentialHosts.
+type RepoCredentialHostsView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (RepoCredentialHostsView) FromValidatedRegion(r protorecord.Region) RepoCredentialHostsView {
+	return RepoCredentialHostsView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.RepoCredentialHosts. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (RepoCredentialHostsView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("RepoCredentialHosts").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.RepoCredentialHosts
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v RepoCredentialHostsView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (RepoCredentialHostsView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return RepoCredentialHostsView{}, err
+	}
+	return RepoCredentialHostsView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.RepoCredentialHosts.
+func (RepoCredentialHostsView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v RepoCredentialHostsView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v RepoCredentialHostsView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v RepoCredentialHostsView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+}
+
+// RepoCredentialHosts_KeyView is a read-only view of message bonanza.model.analysis.RepoCredentialHosts.Key.
+type RepoCredentialHosts_KeyView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (RepoCredentialHosts_KeyView) FromValidatedRegion(r protorecord.Region) RepoCredentialHosts_KeyView {
+	return RepoCredentialHosts_KeyView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.RepoCredentialHosts.Key. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (RepoCredentialHosts_KeyView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("RepoCredentialHosts").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Key").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.RepoCredentialHosts.Key
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v RepoCredentialHosts_KeyView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (RepoCredentialHosts_KeyView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return RepoCredentialHosts_KeyView{}, err
+	}
+	return RepoCredentialHosts_KeyView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.RepoCredentialHosts.Key.
+func (RepoCredentialHosts_KeyView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RepoCredentialHosts.Key", "canonical_starlark_identifier", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetCanonicalStarlarkIdentifier returns the value of field canonical_starlark_identifier.
+func (v RepoCredentialHosts_KeyView) GetCanonicalStarlarkIdentifier() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v RepoCredentialHosts_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v RepoCredentialHosts_KeyView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v RepoCredentialHosts_KeyView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
+}
+
+// RepoCredentialHosts_ValueView is a read-only view of message bonanza.model.analysis.RepoCredentialHosts.Value.
+type RepoCredentialHosts_ValueView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (RepoCredentialHosts_ValueView) FromValidatedRegion(r protorecord.Region) RepoCredentialHosts_ValueView {
+	return RepoCredentialHosts_ValueView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.RepoCredentialHosts.Value. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (RepoCredentialHosts_ValueView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("RepoCredentialHosts").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.RepoCredentialHosts.Value
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v RepoCredentialHosts_ValueView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (RepoCredentialHosts_ValueView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return RepoCredentialHosts_ValueView{}, err
+	}
+	return RepoCredentialHosts_ValueView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.RepoCredentialHosts.Value.
+func (RepoCredentialHosts_ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RepoCredentialHosts.Value", "hosts", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetHosts returns the value of field hosts.
+func (v RepoCredentialHosts_ValueView) GetHosts() protorecord.RepeatedString {
+	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 1)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v RepoCredentialHosts_ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v RepoCredentialHosts_ValueView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v RepoCredentialHosts_ValueView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
 }
 
 // RepoDefaultAttrsView is a read-only view of message bonanza.model.analysis.RepoDefaultAttrs.

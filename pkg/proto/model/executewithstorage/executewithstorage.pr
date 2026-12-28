@@ -41,6 +41,26 @@ message Action {
   // be used by workers to reject actions that they are unable to
   // process.
   bonanza.encoding.protorecord.messagetype.Type action_type = 4;
+
+  // Grant of the build that the action belongs to, which the worker
+  // presents to a credential service to obtain credentials needed to
+  // run the action. Workers that cannot obtain credentials reject
+  // actions that carry a grant, and fail the execution if they cannot
+  // obtain the credentials the action needs, so that no result is
+  // produced without them. It is only sent to the worker as part of
+  // the request. It is not stored, nor part of the key of any cached
+  // result.
+  bytes credential_grant = 5;
+
+  // Names of hosts for which a command run by the worker may obtain
+  // credentials using the grant, in lower case. Workers refuse to
+  // obtain credentials for any other host on behalf of the command,
+  // even if the credential service would hand them out.
+  //
+  // Like the grant, this is only sent to the worker as part of the
+  // request. It is not stored, nor part of the key of any cached
+  // result.
+  repeated string credential_hosts = 6;
 }
 
 // Execution event that is emitted by a worker while an action is being

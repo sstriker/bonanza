@@ -1,6 +1,7 @@
 package build
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"bonanza.build/pkg/bazelclient/arguments"
@@ -35,6 +37,7 @@ import (
 	model_parser "bonanza.build/pkg/model/parser"
 	browser_pb "bonanza.build/pkg/proto/browser"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
+	messagetype_pb "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_chunking_pb "bonanza.build/pkg/proto/model/chunking"
 	model_command_pb "bonanza.build/pkg/proto/model/command"
@@ -455,7 +458,8 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		logger.Fatal(formatted.Textf("Failed to read --remote_hoisted_keys_file=%#v: %s", commonFlags.RemoteHoistedKeysFile, err))
 	}
 
-	remoteCacheClient, err := commands.NewGRPCClient(commonFlags.RemoteCache, commonFlags)
+	credentialHelpers := commands.NewCredentialHelperProviderFromFlags(logger, commonFlags, workspacePath)
+	remoteCacheClient, err := commands.NewGRPCClient(commonFlags.RemoteCache, credentialHelpers)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create gRPC client for --remote_cache=%#v: %s", commonFlags.RemoteCache, err))
 	}
@@ -742,6 +746,13 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	if err != nil {
 		logger.Fatal(formatted.Textf("Invalid repo platforms: %s", err))
 	}
+	secretVariables, err := getSecretVariables(repoEnvironment, repoPlatforms, commonFlags.RepoPlatformEnv, os.LookupEnv)
+	if err != nil {
+		logger.Fatal(formatted.Textf("Invalid --repo_platform_env: %s", err))
+	}
+	for _, secretVariable := range secretVariables {
+		logger.Warning(formatted.Textf("%s variable %#v looks like it holds credentials, while its value is stored with the build, readable by anyone with the encryption seed. Provide credentials for a host through --credential_host instead", secretVariable.flag, secretVariable.name))
+	}
 	actionEncoder, err := binaryEncoderFactory.NewDeterministicBinaryEncoder(
 		actionEncoders,
 		uint32(referenceFormat.GetMaximumObjectSizeBytes()),
@@ -815,6 +826,95 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		)
 	}
 	buildSpecification.SetRepoStrategies(protorecord.BuildRepeatedMessage(repoStrategies...))
+
+	// Only provide hosts for which commands of module extensions
+	// and repository rules may obtain credentials if the build has
+	// a grant, so that the build specification of builds that can't
+	// use credentials remains unchanged. Validate the flags before
+	// creating the grant.
+	var setCredentialHosts []func()
+	if len(commonFlags.RepoCredentialHosts) > 0 && commonFlags.CredentialService == "" {
+		logger.Fatal(formatted.Text("--repo_credential_hosts requires --credential_service to be set"))
+	}
+	if len(commonFlags.RepoCredentialHosts) > 0 {
+		repoCredentialHosts, err := getRepoCredentialHosts(commonFlags.RepoCredentialHosts)
+		if err != nil {
+			logger.Fatal(formatted.Textf("Invalid repo credential hosts: %s", err))
+		}
+		repoCredentialHostsEntries := make([]protorecord.Built[model_analysis_pb.BuildSpecification_Value_RepoCredentialHosts_EntryView], 0, len(repoCredentialHosts.entries))
+		for _, entry := range repoCredentialHosts.entries {
+			repoCredentialHostsEntries = append(
+				repoCredentialHostsEntries,
+				(&model_analysis_pb.BuildSpecification_Value_RepoCredentialHosts_EntryBuilder{}).
+					SetRule(entry.rule).
+					SetHosts(protorecord.BuildRepeatedString(entry.hosts...)).
+					Build(),
+			)
+		}
+		setCredentialHosts = append(setCredentialHosts, func() {
+			buildSpecification.SetRepoCredentialHosts(
+				(&model_analysis_pb.BuildSpecification_Value_RepoCredentialHostsBuilder{}).
+					SetDefaultHosts(protorecord.BuildRepeatedString(repoCredentialHosts.defaultHosts...)).
+					SetEntries(protorecord.BuildRepeatedMessage(repoCredentialHostsEntries...)).
+					Build(),
+			)
+		})
+	}
+
+	// Likewise for the hosts for which commands of build actions
+	// may obtain credentials.
+	if len(commonFlags.ActionCredentialHosts) > 0 && commonFlags.CredentialService == "" {
+		logger.Fatal(formatted.Text("--action_credential_hosts requires --credential_service to be set"))
+	}
+	if len(commonFlags.ActionCredentialHosts) > 0 {
+		actionCredentialHosts, err := getActionCredentialHosts(commonFlags.ActionCredentialHosts)
+		if err != nil {
+			logger.Fatal(formatted.Textf("Invalid action credential hosts: %s", err))
+		}
+		actionCredentialHostsEntries := make([]protorecord.Built[model_analysis_pb.BuildSpecification_Value_ActionCredentialHosts_EntryView], 0, len(actionCredentialHosts))
+		for _, entry := range actionCredentialHosts {
+			actionCredentialHostsEntries = append(
+				actionCredentialHostsEntries,
+				(&model_analysis_pb.BuildSpecification_Value_ActionCredentialHosts_EntryBuilder{}).
+					SetMnemonic(entry.mnemonic).
+					SetHosts(protorecord.BuildRepeatedString(entry.hosts...)).
+					Build(),
+			)
+		}
+		setCredentialHosts = append(setCredentialHosts, func() {
+			buildSpecification.SetActionCredentialHosts(
+				(&model_analysis_pb.BuildSpecification_Value_ActionCredentialHostsBuilder{}).
+					SetEntries(protorecord.BuildRepeatedMessage(actionCredentialHostsEntries...)).
+					Build(),
+			)
+		})
+	}
+
+	// Obtain a grant for the build. The credential service's
+	// statement of which hosts the build may obtain credentials for
+	// is provided as an override of CredentialAuthorization.
+	//
+	// The override is provided by every build, and is empty if the
+	// build has no grant. All builds thus override the same keys,
+	// which are part of every cache tag, so that builds with and
+	// without a grant share all values that don't depend on the
+	// access to a host.
+	buildExecutionTimeout := 24 * time.Hour
+	credentialGrant := createCredentialGrant(context.Background(), logger, commonFlags, credentialHelpers, buildExecutionTimeout)
+	if grant := credentialGrant.GetGrant(); len(grant) > 0 {
+		defer revokeCredentialGrantOnInterrupt(logger, commonFlags, credentialHelpers, grant)()
+		logger = grantRevokingLogger{
+			Logger: logger,
+			revoke: func() {
+				if err := revokeCredentialGrant(context.Background(), commonFlags, credentialHelpers, grant); err != nil {
+					logger.Error(formatted.Textf("Failed to revoke the credential grant of the build: %s", err))
+				}
+			},
+		}
+		for _, set := range setCredentialHosts {
+			set()
+		}
+	}
 
 	modules := make([]protorecord.Built[model_analysis_pb.BuildSpecification_Value_ModuleView], 0, len(moduleNames))
 	rootDirectoryCreator := model_core.DeterministicMessageObjectCreator[model_core.CreatedObjectTree, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](directoryParameters.GetDirectoryEntriesCreator())
@@ -925,29 +1025,61 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	*/
 
 	overrides, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) (*list_pb.ListBuilder[model_evaluation_pb.EvaluationsView], error) {
-		buildSpecificationKey := model_core.NewSimpleTopLevelMessage[object.LocalReference](model_core.PackAny(
+		newOverride := func(keyType protorecord.Built[messagetype_pb.TypeView], key protorecord.PayloadBuilder, value model_core.PatchedMessage[*model_core_pb.OpaqueBuilder, dag.ObjectContentsWalker]) (*model_evaluation_pb.EvaluationsBuilder, []byte, error) {
+			keyReference, err := model_core.ComputeTopLevelMessageReference(
+				model_core.NewSimpleTopLevelMessage[object.LocalReference](model_core.PackAny(keyType, key)),
+				referenceFormat,
+			)
+			if err != nil {
+				return nil, nil, err
+			}
+			rawKeyReference := keyReference.GetRawReference()
+			return (&model_evaluation_pb.EvaluationsBuilder{}).
+				SetLeaf((&model_evaluation_pb.EvaluatedKeyBuilder{}).
+					SetKeyReference(rawKeyReference).
+					SetGraphlet((&model_evaluation_pb.GraphletBuilder{}).
+						SetEvaluation((&model_core_spill_pb.SpillableBuilder[model_evaluation_pb.GraphletView, model_evaluation_pb.EvaluationView]{}).
+							SetInline((&model_evaluation_pb.EvaluationBuilder{}).
+								SetValue(value.Merge(patcher).Build()).Build()).
+							Build()).Build()).Build()), rawKeyReference, nil
+		}
+
+		buildSpecificationOverride, buildSpecificationKeyReference, err := newOverride(
 			(model_analysis_pb.BuildSpecification_KeyView{}).Type(),
 			&model_analysis_pb.BuildSpecification_KeyBuilder{},
-		))
-		buildSpecificationKeyReference, err := model_core.ComputeTopLevelMessageReference(buildSpecificationKey, referenceFormat)
+			model_core.MarshalOpaque(
+				model_core.NewPatchedMessage(protorecord.UntypedMessage(buildSpecification.Build()), buildSpecificationPatcher),
+			),
+		)
+		if err != nil {
+			return nil, err
+		}
+		credentialAuthorizationOverride, credentialAuthorizationKeyReference, err := newOverride(
+			(model_analysis_pb.CredentialAuthorization_KeyView{}).Type(),
+			&model_analysis_pb.CredentialAuthorization_KeyBuilder{},
+			model_core.MarshalOpaque(
+				model_core.NewSimplePatchedMessage[dag.ObjectContentsWalker](protorecord.UntypedMessage(
+					(&model_analysis_pb.CredentialAuthorization_ValueBuilder{}).
+						SetAuthorization(credentialGrant.GetAuthorization()).
+						SetSignature(credentialGrant.GetAuthorizationSignature()).
+						Build(),
+				)),
+			),
+		)
 		if err != nil {
 			return nil, err
 		}
 
-		buildSpecificationValue := model_core.MarshalOpaque(
-			model_core.NewPatchedMessage(protorecord.UntypedMessage(buildSpecification.Build()), buildSpecificationPatcher),
-		)
-
-		override := (&model_evaluation_pb.EvaluationsBuilder{}).
-			SetLeaf((&model_evaluation_pb.EvaluatedKeyBuilder{}).
-				SetKeyReference(buildSpecificationKeyReference.GetRawReference()).
-				SetGraphlet((&model_evaluation_pb.GraphletBuilder{}).
-					SetEvaluation((&model_core_spill_pb.SpillableBuilder[model_evaluation_pb.GraphletView, model_evaluation_pb.EvaluationView]{}).
-						SetInline((&model_evaluation_pb.EvaluationBuilder{}).
-							SetValue(buildSpecificationValue.Merge(patcher).Build()).Build()).
-						Build()).Build()).Build())
+		// Overrides must be sorted by key reference.
+		sortedOverrides := []protorecord.Built[model_evaluation_pb.EvaluationsView]{
+			buildSpecificationOverride.Build(),
+			credentialAuthorizationOverride.Build(),
+		}
+		if bytes.Compare(buildSpecificationKeyReference, credentialAuthorizationKeyReference) > 0 {
+			slices.Reverse(sortedOverrides)
+		}
 		return (&list_pb.ListBuilder[model_evaluation_pb.EvaluationsView]{}).
-			SetElements(protorecord.BuildRepeatedMessage(override.Build())), nil
+			SetElements(protorecord.BuildRepeatedMessage(sortedOverrides...)), nil
 	})
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create overrides list message: %s", err))
@@ -993,6 +1125,7 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 			SizeBytes: 1 << 20,
 		}.Build()),
 		remoteCacheClient:  remoteCacheClient,
+		credentialHelpers:  credentialHelpers,
 		referenceFormat:    referenceFormat,
 		evaluationEncoders: evaluationEncoders,
 		evaluationEncoder:  evaluationEncoder,
@@ -1008,6 +1141,8 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 			newLinkedEncoder("BuildSpecification", "analysis_encoders", analysisEncoders),
 			newLinkedEncoder("BuildSpecification", "starlark_value_encoders", starlarkValueEncoders),
 		},
+		executionTimeout:     buildExecutionTimeout,
+		credentialGrant:      credentialGrant.GetGrant(),
 		keyFileDescriptors:   []*reflection.FileDescriptor{model_analysis_pb.AnalysisFileDescriptor},
 		analysisEncoder:      analysisEncoder,
 		starlarkValueEncoder: starlarkValueEncoder,

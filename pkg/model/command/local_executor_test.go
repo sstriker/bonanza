@@ -197,6 +197,7 @@ func newLocalExecutorTester(t *testing.T) *localExecutorTester {
 			model_encoding.NewBinaryEncoderFactory(true),
 			/* jobserverPool = */ nil,
 			/* mountPath = */ "",
+			/* credentialEndpointFactory = */ nil,
 		),
 	}
 }

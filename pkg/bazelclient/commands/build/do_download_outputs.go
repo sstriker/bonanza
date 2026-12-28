@@ -9,6 +9,7 @@ import (
 	go_path "path"
 
 	"bonanza.build/pkg/bazelclient/arguments"
+	"bonanza.build/pkg/bazelclient/commands"
 	"bonanza.build/pkg/bazelclient/formatted"
 	"bonanza.build/pkg/bazelclient/logging"
 	"bonanza.build/pkg/encoding/protorecord"
@@ -55,7 +56,7 @@ const outputsDownloadConcurrency = 16
 // (i.e., bazel-out/${configuration}/bin/external/${repo}/${path}). This
 // ensures that relative symbolic links between outputs remain valid,
 // and that outputs of different configurations don't collide.
-func DoDownloadOutputs(args *arguments.DownloadOutputsCommand) {
+func DoDownloadOutputs(args *arguments.DownloadOutputsCommand, workspacePath path.Parser) {
 	commonFlags := &args.CommonFlags
 	logger := logging.NewLoggerFromFlags(commonFlags)
 	if len(args.Arguments) != 2 {
@@ -64,7 +65,7 @@ func DoDownloadOutputs(args *arguments.DownloadOutputsCommand) {
 	if err := downloadOutputs(
 		context.Background(),
 		logger,
-		newOutcomesLoader(logger, commonFlags),
+		newOutcomesLoader(logger, commonFlags, commands.NewCredentialHelperProviderFromFlags(logger, commonFlags, workspacePath)),
 		args.Arguments[0],
 		args.Arguments[1],
 	); err != nil {

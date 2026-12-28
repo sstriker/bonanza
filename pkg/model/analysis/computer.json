@@ -1,5 +1,11 @@
 {
    "functions": {
+      "ActionCredentialHosts": {
+         "dependsOn": [
+            "BuildSpecification"
+         ],
+         "isLookup": true
+      },
       "ActionEncoders": {
          "dependsOn": [
             "BuildSpecification"
@@ -233,6 +239,15 @@
          "isLookup": false,
          "keyContainsReferences": true
       },
+      "CredentialAuthorization": {
+         "isLookup": false
+      },
+      "CredentialHostAccess": {
+         "dependsOn": [
+            "CredentialAuthorization"
+         ],
+         "isLookup": true
+      },
       "DeclaredToolchain": {
          "dependsOn": [
             "Select",
@@ -410,6 +425,7 @@
       "HTTPFileContents": {
          "dependsOn": [
             "ActionEncoders",
+            "CredentialHostAccess",
             "FileCreationParameters",
             "RegisteredFetchPlatform"
          ],
@@ -481,6 +497,7 @@
             "HTTPFileContents",
             "ModuleDotBazelContents",
             "RegisteredRepoPlatform",
+            "RepoCredentialHosts",
             "RepoEnvironmentVariable",
             "RepoPlatformExecPkixPublicKey",
             "RepoPlatformHostPath",
@@ -681,7 +698,8 @@
       },
       "RawActionResult": {
          "dependsOn": [
-            "ActionEncoders"
+            "ActionEncoders",
+            "CredentialHostAccess"
          ],
          "hasProgress": true,
          "isLookup": false,
@@ -736,6 +754,12 @@
          "dependsOn": [
             "AnalysisEncoders",
             "RegisteredToolchains"
+         ],
+         "isLookup": true
+      },
+      "RepoCredentialHosts": {
+         "dependsOn": [
+            "BuildSpecification"
          ],
          "isLookup": true
       },
@@ -894,6 +918,7 @@
             "ModuleOverrideDefinition",
             "ModuleWithLocalOverride",
             "RegisteredRepoPlatform",
+            "RepoCredentialHosts",
             "RepoEnvironmentVariable",
             "RepoPlatformExecPkixPublicKey",
             "RepoPlatformHostPath",
@@ -999,6 +1024,7 @@
       },
       "TargetActionResult": {
          "dependsOn": [
+            "ActionCredentialHosts",
             "ActionEncoders",
             "DirectoryAccessParameters",
             "SuccessfulActionResult",
