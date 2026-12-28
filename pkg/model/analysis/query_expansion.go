@@ -739,6 +739,47 @@ func (c *baseComputer[TReference, TMetadata]) queryDeps(ctx context.Context, e q
 	return seen, nil
 }
 
+// queryReverseDeps computes the targets in the transitive closure of
+// a universe that depend on a set of targets, optionally limiting the
+// search depth. Targets that are not in the closure of the universe are
+// not yielded. This implements rdeps().
+func (c *baseComputer[TReference, TMetadata]) queryReverseDeps(ctx context.Context, e queryTargetDependenciesEnvironment[TReference], analysisReaders *Readers[TReference], universe, targets []label.CanonicalLabel, maximumDepth *uint32, includeImplicitDeps bool) (labelSet, error) {
+	// The search visits every target in the universe once,
+	// meaning that the reverse dependencies can be collected while
+	// searching.
+	reverseDependencies := map[label.CanonicalLabel][]label.CanonicalLabel{}
+	universeSet, err := c.queryDeps(ctx, e, analysisReaders, universe, nil, includeImplicitDeps, func(l label.CanonicalLabel, dependencies []label.CanonicalLabel) {
+		for _, dependency := range dependencies {
+			reverseDependencies[dependency] = append(reverseDependencies[dependency], l)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	seen := labelSet{}
+	var frontier []label.CanonicalLabel
+	for _, l := range targets {
+		if _, ok := universeSet[l]; ok {
+			seen[l] = struct{}{}
+			frontier = append(frontier, l)
+		}
+	}
+	for depth := uint32(0); len(frontier) > 0 && (maximumDepth == nil || depth < *maximumDepth); depth++ {
+		var newFrontier []label.CanonicalLabel
+		for _, l := range frontier {
+			for _, reverseDependency := range reverseDependencies[l] {
+				if _, ok := seen[reverseDependency]; !ok {
+					seen[reverseDependency] = struct{}{}
+					newFrontier = append(newFrontier, reverseDependency)
+				}
+			}
+		}
+		frontier = newFrontier
+	}
+	return seen, nil
+}
+
 // isQueryRuleTarget returns whether a target is matched by rules(),
 // and by target patterns like "//foo:all". In addition to rule targets,
 // this includes targets declared using built-in functions that behave
@@ -1400,47 +1441,11 @@ func (c *baseComputer[TReference, TMetadata]) evaluateQuery(ctx context.Context,
 		return c.queryDeps(ctx, e, analysisReaders, labels, expression.MaximumDepth, includeImplicitDeps, nil)
 
 	case *label.QueryReverseDeps[label.CanonicalTargetPattern]:
-		// Compute the transitive closure of the universe, and
-		// invert the dependency graph within it.
 		operands, err := c.getQueryLabelsOfOperands(ctx, e, analysisReaders, query, includeImplicitDeps, expression.Universe, expression.Expression)
 		if err != nil {
 			return nil, err
 		}
-		// The search visits every target in the universe once,
-		// meaning that the reverse dependencies can be
-		// collected while searching.
-		reverseDependencies := map[label.CanonicalLabel][]label.CanonicalLabel{}
-		universeSet, err := c.queryDeps(ctx, e, analysisReaders, operands[0], nil, includeImplicitDeps, func(l label.CanonicalLabel, dependencies []label.CanonicalLabel) {
-			for _, dependency := range dependencies {
-				reverseDependencies[dependency] = append(reverseDependencies[dependency], l)
-			}
-		})
-		if err != nil {
-			return nil, err
-		}
-
-		seen := labelSet{}
-		var frontier []label.CanonicalLabel
-		for _, l := range operands[1] {
-			if _, ok := universeSet[l]; ok {
-				seen[l] = struct{}{}
-				frontier = append(frontier, l)
-			}
-		}
-		maximumDepth := expression.MaximumDepth
-		for depth := uint32(0); len(frontier) > 0 && (maximumDepth == nil || depth < *maximumDepth); depth++ {
-			var newFrontier []label.CanonicalLabel
-			for _, l := range frontier {
-				for _, reverseDependency := range reverseDependencies[l] {
-					if _, ok := seen[reverseDependency]; !ok {
-						seen[reverseDependency] = struct{}{}
-						newFrontier = append(newFrontier, reverseDependency)
-					}
-				}
-			}
-			frontier = newFrontier
-		}
-		return seen, nil
+		return c.queryReverseDeps(ctx, e, analysisReaders, operands[0], operands[1], expression.MaximumDepth, includeImplicitDeps)
 
 	case *label.QueryLabels[label.CanonicalTargetPattern]:
 		labels, err := getOperand(expression.Expression)
