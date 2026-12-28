@@ -44,6 +44,7 @@ func TestTestSuite(t *testing.T) {
 		targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
 			ctx,
 			model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
+			newTestSuiteTestCreator[model_core.CreatedObjectTree](referenceFormat, encoder),
 			util.Must(chunking.NewParameters(16*1024, 8*(16*1024), referenceFormat)),
 			objectManager,
 			&model_starlark.ValueReaders[object.LocalReference]{},

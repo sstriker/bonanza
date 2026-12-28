@@ -283,26 +283,24 @@ func TestSuiteMatchesTest[TTestSuite interface {
 // construction.
 type StringListEntry = btree.Node[wellknown.StringValueView, wellknown.EmptyView, struct{}]
 
-// NewStringListBuilder creates a B-tree builder for lists of strings.
-func NewStringListBuilder[TReference any, TMetadata model_core.ReferenceMetadata](options *ValueEncodingOptions[TReference, TMetadata]) btree.Builder[wellknown.StringValueView, wellknown.EmptyView, struct{}, TMetadata] {
-	return btree.NewBuilder(
-		options.Context,
-		options.btreeOptions(),
-		options.ObjectCreators.StringList,
-		btree.Summarizer[wellknown.StringValueView, wellknown.EmptyView, struct{}](btree.NoSummarizer[wellknown.StringValueView]{}),
-	)
-}
-
 // buildTestSuiteTests creates a B-tree containing the labels of the
 // tests that are part of a test suite. As the list of tests may be
 // large, it is spread out across multiple objects if needed. Labels
 // are sorted alphabetically and deduplicated.
-func buildTestSuiteTests[TReference any, TMetadata model_core.ReferenceMetadata](tests []string, options *ValueEncodingOptions[TReference, TMetadata]) (model_core.PatchedMessage[[]StringListEntry, TMetadata], error) {
+func (tr *TargetRegistrar[TReference, TMetadata]) buildTestSuiteTests(tests []string) (model_core.PatchedMessage[[]StringListEntry, TMetadata], error) {
 	sortedTests := slices.Clone(tests)
 	slices.Sort(sortedTests)
 	sortedTests = slices.Compact(sortedTests)
 
-	treeBuilder := NewStringListBuilder(options)
+	treeBuilder := btree.NewBuilder(
+		tr.context,
+		btree.Options[TMetadata]{
+			Capturer:           tr.objectManager,
+			ChunkingParameters: tr.chunkingParameters,
+		},
+		tr.testSuiteTestCreator,
+		btree.Summarizer[wellknown.StringValueView, wellknown.EmptyView, struct{}](btree.NoSummarizer[wellknown.StringValueView]{}),
+	)
 	defer treeBuilder.Discard()
 	for _, test := range sortedTests {
 		if err := treeBuilder.PushLeaf(model_core.NewSimplePatchedMessage[TMetadata](wellknown.NewStringValue(test)), struct{}{}); err != nil {

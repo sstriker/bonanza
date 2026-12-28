@@ -296,6 +296,7 @@ func TestRuleCallTest(t *testing.T) {
 		targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
 			ctx,
 			model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
+			newTestSuiteTestCreator[model_core.CreatedObjectTree](referenceFormat, encoder),
 			util.Must(chunking.NewParameters(16*1024, 8*(16*1024), referenceFormat)),
 			objectManager,
 			&model_starlark.ValueReaders[object.LocalReference]{},
@@ -449,6 +450,7 @@ func TestRuleCallOutputAttr(t *testing.T) {
 		targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
 			ctx,
 			model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
+			newTestSuiteTestCreator[model_core.CreatedObjectTree](referenceFormat, encoder),
 			util.Must(chunking.NewParameters(16*1024, 8*(16*1024), referenceFormat)),
 			objectManager,
 			&model_starlark.ValueReaders[object.LocalReference]{},
@@ -506,6 +508,7 @@ func TestRuleCallBuildSetting(t *testing.T) {
 		targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
 			ctx,
 			model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
+			newTestSuiteTestCreator[model_core.CreatedObjectTree](referenceFormat, encoder),
 			util.Must(chunking.NewParameters(16*1024, 8*(16*1024), referenceFormat)),
 			objectManager,
 			&model_starlark.ValueReaders[object.LocalReference]{},
@@ -608,6 +611,7 @@ func TestRuleCallInitializerNoneAttrs(t *testing.T) {
 	targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
 		ctx,
 		model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
+		newTestSuiteTestCreator[model_core.CreatedObjectTree](referenceFormat, encoder),
 		util.Must(chunking.NewParameters(16*1024, 8*(16*1024), referenceFormat)),
 		NewMockObjectManagerForTesting(ctrl),
 		&model_starlark.ValueReaders[object.LocalReference]{},
@@ -667,6 +671,7 @@ func TestRuleCallInitializerPrivateAttrs(t *testing.T) {
 		targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
 			ctx,
 			model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
+			newTestSuiteTestCreator[model_core.CreatedObjectTree](referenceFormat, encoder),
 			util.Must(chunking.NewParameters(16*1024, 8*(16*1024), referenceFormat)),
 			objectManager,
 			&model_starlark.ValueReaders[object.LocalReference]{},
@@ -793,6 +798,7 @@ func TestRuleCallDiscardsEncodedAttrsOnError(t *testing.T) {
 	targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, metadata](
 		ctx,
 		model_starlark.NewValueCreators[metadata](chunkingParameters.GetReferenceFormat(), encoder),
+		newTestSuiteTestCreator[metadata](chunkingParameters.GetReferenceFormat(), encoder),
 		chunkingParameters,
 		objectManager,
 		&model_starlark.ValueReaders[object.LocalReference]{},

@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"fmt"
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -9,6 +10,7 @@ import (
 	"bonanza.build/pkg/label"
 	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/core/btree"
 	model_encoding "bonanza.build/pkg/model/encoding"
 	"bonanza.build/pkg/model/evaluation"
 	model_starlark "bonanza.build/pkg/model/starlark"
@@ -206,6 +208,55 @@ def _impl(name, visibility, actual, _private):
 						SetTestSuite((&model_starlark_pb.TestSuiteBuilder{}).
 							SetSizes(protorecord.BuildRepeatedInt[model_starlark_pb.TestSize](model_starlark_pb.TestSize_SMALL, model_starlark_pb.TestSize_MEDIUM, model_starlark_pb.TestSize_LARGE, model_starlark_pb.TestSize_ENORMOUS)).
 							SetVisibility(newVisibility("@@rules+//:__pkg__").Build()).Build()).Build()).Build()).Build())), value)
+	})
+
+	t.Run("TestSuiteTestsInOtherObjects", func(t *testing.T) {
+		// Lists of tests that are larger than the minimum
+		// object size are stored in separate objects. These
+		// should be created using the analysis encoders, as
+		// that is what they are read with. Use encoders that
+		// differ from the Starlark value encoders, so that
+		// using the wrong ones causes decryption to fail.
+		analysisEncoders := bct.newEncryptingAnalysisEncoders("0123456789abcdef")
+		e := NewMockPackageEnvironmentForTesting(ctrl)
+		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(analysisEncoders, true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newEncryptingStarlarkValueEncoders("fedcba9876543210"), true).AnyTimes()
+		e.EXPECT().GetFileCreationParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+		e.EXPECT().CaptureCreatedObject(gomock.Any(), gomock.Any()).DoAndReturn(createdObjectTreeCapturer{}.CaptureCreatedObject).MinTimes(1)
+		expectMacro(
+			e,
+			`
+def _impl(name, visibility):
+    native.test_suite(
+        name = name,
+        tests = ["@@main+//tests:test_%d" % i for i in range(10000, 15000)],
+    )
+`,
+			nil,
+		)
+
+		value, err := bct.computer.ComputePackageValue(ctx, testBuilderView[model_analysis_pb.Package_KeyView]((&model_analysis_pb.Package_KeyBuilder{}).SetLabel("@@main+//foo").SetMacroInstanceName(protorecord.BuildRepeatedString("m"))), e)
+		require.NoError(t, err)
+		topLevel, metadata := model_core.SortAndSetReferences(model_core.BuildPatched(value))
+		require.NotEmpty(t, metadata)
+		m := model_core.NewMessage(topLevel.Message, object.OutgoingReferencesList[model_core.CreatedObjectTree](metadata))
+
+		var tests []string
+		var errIter error
+		for test := range btree.AllLeaves(
+			ctx,
+			analysisEncoders.Readers.TestSuiteTest,
+			model_core.Nested(m, m.Message.GetTargets().At(0).GetLeaf().GetDefinition().GetTestSuite().GetTests()),
+			&errIter,
+		) {
+			tests = append(tests, test.Message.GetValue())
+		}
+		require.NoError(t, errIter)
+		require.Len(t, tests, 5000)
+		for i, test := range tests {
+			require.Equal(t, fmt.Sprintf("@@main+//tests:test_%d", 10000+i), test)
+		}
 	})
 
 	t.Run("NoneUsesDefault", func(t *testing.T) {

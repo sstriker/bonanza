@@ -1834,7 +1834,6 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 						implicit = &implicitTestSuite{filter: filter}
 					}
 
-					valueEncodingOptions := thread.Local(ValueEncodingOptionsKey).(*ValueEncodingOptions[TReference, TMetadata])
 					return eval.None, targetRegistrar.registerTarget(name, registeredTarget[TMetadata]{
 						buildDefinition: func() (model_core.PatchedMessage[*model_starlark_pb.Target_DefinitionBuilder, TMetadata], error) {
 							return model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (*model_starlark_pb.Target_DefinitionBuilder, error) {
@@ -1842,7 +1841,7 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 								if implicit != nil {
 									allTests = implicit.tests
 								}
-								testsList, err := buildTestSuiteTests(allTests, valueEncodingOptions)
+								testsList, err := targetRegistrar.buildTestSuiteTests(allTests)
 								if err != nil {
 									return nil, fmt.Errorf("attribute \"tests\": %w", err)
 								}

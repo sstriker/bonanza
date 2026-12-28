@@ -37,6 +37,7 @@ func TestVisibility(t *testing.T) {
 		targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
 			ctx,
 			model_starlark.NewValueCreators[model_core.CreatedObjectTree](chunkingParameters.GetReferenceFormat(), encoder),
+			newTestSuiteTestCreator[model_core.CreatedObjectTree](chunkingParameters.GetReferenceFormat(), encoder),
 			chunkingParameters,
 			objectManager,
 			&model_starlark.ValueReaders[object.LocalReference]{},

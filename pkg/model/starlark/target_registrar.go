@@ -11,6 +11,7 @@ import (
 	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
+	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/starlark/unpack"
 	"bonanza.build/pkg/storage/object"
@@ -39,12 +40,13 @@ type registeredMacroExpansionContext[TMetadata model_core.ReferenceMetadata] str
 // instance.
 type TargetRegistrar[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	// Immutable fields.
-	context            context.Context
-	creators           *ValueCreators[TMetadata]
-	chunkingParameters chunking.Parameters
-	objectManager      model_core.ObjectManager[TReference, TMetadata]
-	valueReaders       *ValueReaders[TReference]
-	macro              *registrarMacro[TReference]
+	context              context.Context
+	creators             *ValueCreators[TMetadata]
+	testSuiteTestCreator model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]]
+	chunkingParameters   chunking.Parameters
+	objectManager        model_core.ObjectManager[TReference, TMetadata]
+	valueReaders         *ValueReaders[TReference]
+	macro                *registrarMacro[TReference]
 
 	// Mutable fields.
 	defaultInheritableAttrs    model_core.Message[model_starlark_pb.InheritableAttrsView, TReference]
@@ -81,10 +83,15 @@ type registrarMacro[TReference any] struct {
 // creation contains no targets. The caller needs to provide default
 // values for attributes that are provided to calls to repo() in
 // REPO.bazel, so that they can be inherited by registered targets.
-func NewTargetRegistrar[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ctx context.Context, creators *ValueCreators[TMetadata], chunkingParameters chunking.Parameters, objectManager model_core.ObjectManager[TReference, TMetadata], valueReaders *ValueReaders[TReference], defaultInheritableAttrs model_core.Message[model_starlark_pb.InheritableAttrsView, TReference]) *TargetRegistrar[TReference, TMetadata] {
+//
+// The tests of test suites are not stored as Starlark values, but as
+// part of the package. The objects in which they are stored are
+// therefore created using a separate creator.
+func NewTargetRegistrar[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ctx context.Context, creators *ValueCreators[TMetadata], testSuiteTestCreator model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]], chunkingParameters chunking.Parameters, objectManager model_core.ObjectManager[TReference, TMetadata], valueReaders *ValueReaders[TReference], defaultInheritableAttrs model_core.Message[model_starlark_pb.InheritableAttrsView, TReference]) *TargetRegistrar[TReference, TMetadata] {
 	return &TargetRegistrar[TReference, TMetadata]{
 		context:                 ctx,
 		creators:                creators,
+		testSuiteTestCreator:    testSuiteTestCreator,
 		chunkingParameters:      chunkingParameters,
 		objectManager:           objectManager,
 		valueReaders:            valueReaders,
@@ -114,9 +121,9 @@ func NewTargetRegistrar[TReference object.BasicReference, TMetadata model_core.R
 // whose namespace is contained in the namespace of the macro instance,
 // are provided by the macro expansion context. These need to be
 // registered by calling RegisterNestedMacroInstance().
-func NewMacroTargetRegistrar[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ctx context.Context, creators *ValueCreators[TMetadata], chunkingParameters chunking.Parameters, objectManager model_core.ObjectManager[TReference, TMetadata], valueReaders *ValueReaders[TReference], macroName string, macroDefinitionPackage pg_label.CanonicalPackage, macroExpansionContextDefinition model_core.Message[model_starlark_pb.MacroExpansionContext_DefinitionView, TReference]) *TargetRegistrar[TReference, TMetadata] {
+func NewMacroTargetRegistrar[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](ctx context.Context, creators *ValueCreators[TMetadata], testSuiteTestCreator model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]], chunkingParameters chunking.Parameters, objectManager model_core.ObjectManager[TReference, TMetadata], valueReaders *ValueReaders[TReference], macroName string, macroDefinitionPackage pg_label.CanonicalPackage, macroExpansionContextDefinition model_core.Message[model_starlark_pb.MacroExpansionContext_DefinitionView, TReference]) *TargetRegistrar[TReference, TMetadata] {
 	inheritableAttrs := model_core.Nested(macroExpansionContextDefinition, macroExpansionContextDefinition.Message.GetRootMacroInstanceDefinition().GetInheritableAttrs())
-	tr := NewTargetRegistrar(ctx, creators, chunkingParameters, objectManager, valueReaders, inheritableAttrs)
+	tr := NewTargetRegistrar(ctx, creators, testSuiteTestCreator, chunkingParameters, objectManager, valueReaders, inheritableAttrs)
 	tr.macro = &registrarMacro[TReference]{
 		name:                        macroName,
 		definitionPackage:           macroDefinitionPackage,

@@ -64,6 +64,12 @@ func newViewListReader[TView messagetype_pb.TemplateArgument[TView]](store *inMe
 	)
 }
 
+// newTestSuiteTestCreator creates a creator for objects containing the
+// tests of test suites, as it is provided to TargetRegistrar.
+func newTestSuiteTestCreator[TMetadata model_core.ReferenceMetadata](referenceFormat object.ReferenceFormat, encoder model_encoding.DeterministicBinaryEncoder) model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]] {
+	return model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]](referenceFormat, encoder)
+}
+
 // getTargetDefinition extracts a target from a TargetRegistrar, and
 // returns its definition.
 func getTargetDefinition[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](t *testing.T, targetRegistrar *model_starlark.TargetRegistrar[TReference, TMetadata], name string) model_starlark_pb.Target_DefinitionView {

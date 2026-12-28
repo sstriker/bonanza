@@ -45,7 +45,6 @@ type ValueCreators[TMetadata model_core.ReferenceMetadata] struct {
 	MacroInstance            model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_starlark_pb.MacroExpansionContext_Definition_MacroInstanceNodeView]]
 	PackageGroupPackage      model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_starlark_pb.PackageGroup_PackageNodeView]]
 	PackageGroupSubpackages  model_core.DeterministicMessageObjectCreator[TMetadata, model_starlark_pb.PackageGroup_SubpackagesView]
-	StringList               model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]]
 }
 
 // NewValueCreators creates ValueCreators that create objects using the
@@ -60,7 +59,6 @@ func NewValueCreators[TMetadata model_core.ReferenceMetadata](referenceFormat ob
 		MacroInstance:            model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_starlark_pb.MacroExpansionContext_Definition_MacroInstanceNodeView]](referenceFormat, encoder),
 		PackageGroupPackage:      model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_starlark_pb.PackageGroup_PackageNodeView]](referenceFormat, encoder),
 		PackageGroupSubpackages:  model_core.NewDeterministicMessageObjectCreator[TMetadata, model_starlark_pb.PackageGroup_SubpackagesView](referenceFormat, encoder),
-		StringList:               model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]](referenceFormat, encoder),
 	}
 }
 

@@ -64,6 +64,7 @@ func TestPackageFunction(t *testing.T) {
 		targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
 			ctx,
 			model_starlark.NewValueCreators[model_core.CreatedObjectTree](object.SHA256V1ReferenceFormat, encoder),
+			newTestSuiteTestCreator[model_core.CreatedObjectTree](object.SHA256V1ReferenceFormat, encoder),
 			util.Must(chunking.NewParameters(16*1024, 8*(16*1024), object.SHA256V1ReferenceFormat)),
 			objectManager,
 			&model_starlark.ValueReaders[object.LocalReference]{},

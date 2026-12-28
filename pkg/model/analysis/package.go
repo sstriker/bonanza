@@ -144,6 +144,7 @@ func (c *baseComputer[TReference, TMetadata]) computeTopLevelPackageValue(ctx co
 		targetRegistrar := model_starlark.NewTargetRegistrar(
 			ctx,
 			&starlarkValueEncoders.Creators,
+			analysisEncoders.Creators.TestSuiteTest,
 			c.chunkingParameters,
 			e,
 			&starlarkValueEncoders.Readers,
@@ -505,6 +506,7 @@ func (c *baseComputer[TReference, TMetadata]) computeMacroInstancePackageValue(c
 	targetRegistrar := model_starlark.NewMacroTargetRegistrar(
 		ctx,
 		&starlarkValueEncoders.Creators,
+		analysisEncoders.Creators.TestSuiteTest,
 		c.chunkingParameters,
 		e,
 		valueReaders,

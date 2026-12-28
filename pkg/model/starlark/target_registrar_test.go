@@ -222,6 +222,7 @@ func TestTargetRegistrarLeaks(t *testing.T) {
 		targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, metadata](
 			ctx,
 			model_starlark.NewValueCreators[metadata](chunkingParameters.GetReferenceFormat(), encoder),
+			newTestSuiteTestCreator[metadata](chunkingParameters.GetReferenceFormat(), encoder),
 			chunkingParameters,
 			objectManager,
 			valueReaders,
