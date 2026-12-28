@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"archive/tar"
 	"context"
 	"testing"
 
@@ -280,6 +281,13 @@ func TestSourceTreeRepoPlatform(t *testing.T) {
 				model_parser.NewProtoObjectParser[model_core.CreatedObjectTree, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](),
 			),
 		}, true).AnyTimes()
+		// Files are captured from the workers of the repo
+		// platform.
+		e.EXPECT().GetRepoPlatformExecPkixPublicKeyValue(
+			eqKey((&model_analysis_pb.RepoPlatformExecPkixPublicKey_KeyBuilder{}).SetRepoPlatformName(repoPlatformName)),
+		).Return(newBuilderView[model_analysis_pb.RepoPlatformExecPkixPublicKey_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RepoPlatformExecPkixPublicKey_ValueBuilder {
+			return (&model_analysis_pb.RepoPlatformExecPkixPublicKey_ValueBuilder{}).SetExecPkixPublicKey([]byte("key"))
+		})).AnyTimes()
 		for hostPath, value := range hostPaths {
 			// Each path should only be requested once, even
 			// if symbolic links form a cycle.
@@ -790,5 +798,142 @@ func TestSourceTreeRepoPlatform(t *testing.T) {
 			"/missing": {rootDirectory: newTestDirectory(emptyLeaves)},
 		})
 		requireValue(t, value, err, newTestDirectory(emptyLeaves))
+	})
+}
+
+func TestSourceTreeRepoPlatformImage(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(t.Context(), t)
+	bct := newBaseComputerTester(ctrl)
+
+	// An image containing a JDK, in which symbolic links point to
+	// files of the JDK, of other packages and to unrelated files.
+	// The image also contains files in directories that the sandbox
+	// mounts, which commands can't observe.
+	root := bct.newTestRepoPlatformRootValue(t, ctrl, []testArchiveEntry{
+		{name: "usr/lib/jvm/default-java", typeflag: tar.TypeSymlink, linkname: "java-21"},
+		{name: "usr/lib/jvm/absolute-java", typeflag: tar.TypeSymlink, linkname: "/usr/lib/jvm/java-21"},
+		{name: "usr/lib/jvm/java-21/bin/java", typeflag: tar.TypeReg, mode: 0o755, body: "ELF"},
+		{name: "usr/lib/jvm/java-21/release", typeflag: tar.TypeReg, mode: 0o644, body: "JAVA_VERSION=21"},
+		{name: "usr/lib/jvm/java-21/conf", typeflag: tar.TypeSymlink, linkname: "/etc/java-21"},
+		{name: "usr/lib/jvm/java-21/legal", typeflag: tar.TypeSymlink, linkname: "../../../share/doc/java"},
+		{name: "usr/lib/jvm/java-21/lib/missing", typeflag: tar.TypeSymlink, linkname: "/opt/missing"},
+		{name: "usr/lib/jvm/java-21/lib/mounts", typeflag: tar.TypeSymlink, linkname: "/proc/self/mounts"},
+		{name: "usr/lib/jvm/java-21/lib/null", typeflag: tar.TypeSymlink, linkname: "/dev/null"},
+		{name: "usr/lib/jvm/java-21/lib/scratch", typeflag: tar.TypeSymlink, linkname: "../../../../../tmp/scratch"},
+		{name: "proc/self/mounts", typeflag: tar.TypeReg, mode: 0o644, body: "image"},
+		{name: "tmp/scratch", typeflag: tar.TypeReg, mode: 0o644, body: "image"},
+		{name: "usr/share/doc/java/LICENSE", typeflag: tar.TypeReg, mode: 0o644, body: "GPL"},
+		{name: "usr/share/doc/other/README", typeflag: tar.TypeReg, mode: 0o644, body: "unrelated"},
+		{name: "etc/java-21/security/java.security", typeflag: tar.TypeReg, mode: 0o644, body: "security"},
+		{name: "usr/bin/gcc", typeflag: tar.TypeReg, mode: 0o755, body: "unrelated"},
+	})
+
+	compute := func(t *testing.T, keyPath string) map[string]string {
+		e := NewMockSourceTreeEnvironmentForTesting(ctrl)
+		e.EXPECT().GetDirectoryCreationParametersObject(gomock.Any()).
+			Return(bct.newDirectoryCreationParameters(), true).AnyTimes()
+		e.EXPECT().GetDirectoryAccessParametersObject(gomock.Any()).
+			Return(&model_analysis.DirectoryReaders[model_core.CreatedObjectTree]{
+				DirectoryEntries: newTestDirectoryEntriesReader(bct),
+			}, true).AnyTimes()
+		// The repo platform has no workers, meaning no
+		// RepoPlatformHostPath may be requested.
+		e.EXPECT().GetRepoPlatformExecPkixPublicKeyValue(gomock.Any()).
+			Return(newBuilderView[model_analysis_pb.RepoPlatformExecPkixPublicKey_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RepoPlatformExecPkixPublicKey_ValueBuilder {
+				return &model_analysis_pb.RepoPlatformExecPkixPublicKey_ValueBuilder{}
+			}))
+		e.EXPECT().GetRepoPlatformHasImageValue(eqKey((&model_analysis_pb.RepoPlatformHasImage_KeyBuilder{}).SetRepoPlatformName("linux"))).
+			Return(newBuilderView[model_analysis_pb.RepoPlatformHasImage_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RepoPlatformHasImage_ValueBuilder {
+				return (&model_analysis_pb.RepoPlatformHasImage_ValueBuilder{}).SetHasImage(true)
+			}))
+		e.EXPECT().GetRepoPlatformRootValue(eqKey((&model_analysis_pb.RepoPlatformRoot_KeyBuilder{}).SetRepoPlatformName("linux"))).
+			Return(root)
+		capturer := createdObjectTreeCapturer{}
+		e.EXPECT().CaptureCreatedObject(gomock.Any(), gomock.Any()).
+			DoAndReturn(capturer.CaptureCreatedObject).AnyTimes()
+		e.EXPECT().CaptureExistingObject(gomock.Any()).
+			DoAndReturn(capturer.CaptureExistingObject).AnyTimes()
+		e.EXPECT().ReferenceObject(gomock.Any()).
+			DoAndReturn(capturer.ReferenceObject).AnyTimes()
+		value, err := bct.computer.ComputeSourceTreeValue(
+			ctx,
+			testBuilderView[model_analysis_pb.SourceTree_KeyView]((&model_analysis_pb.SourceTree_KeyBuilder{}).SetPath(keyPath)),
+			e,
+		)
+		require.NoError(t, err)
+		m := model_core.Unpatch(capturer, model_core.BuildPatched(value)).Decay()
+
+		// Symbolic links should not escape the captured files.
+		rootDirectory := m.Message.GetRootDirectory()
+		levels, err := model_filesystem.GetDirectoryMaximumSymlinkEscapementLevels(rootDirectory)
+		require.NoError(t, err)
+		require.NotNil(t, levels)
+		require.Equal(t, uint32(0), *levels)
+		return bct.readDirectoryContents(ctx, t, model_core.Nested(m, rootDirectory))
+	}
+
+	t.Run("Closure", func(t *testing.T) {
+		// Capturing a symbolic link with an absolute target
+		// should capture the JDK it points to, and everything
+		// that symbolic links contained in the JDK can reach.
+		// Absolute targets are made relative. Files that are
+		// not reachable are left out.
+		const prefix = "copied_from_repo_platform/linux/"
+		require.Equal(t, map[string]string{
+			"copied_from_repo_platform/":                  "directory",
+			prefix[:len(prefix)-1] + "/":                  "directory",
+			prefix + "etc/":                               "directory",
+			prefix + "etc/java-21/":                       "directory",
+			prefix + "etc/java-21/security/":              "directory",
+			prefix + "etc/java-21/security/java.security": "file:security",
+			prefix + "usr/":                               "directory",
+			prefix + "usr/lib/":                           "directory",
+			prefix + "usr/lib/jvm/":                       "directory",
+			prefix + "usr/lib/jvm/absolute-java":          "symlink:java-21",
+			prefix + "usr/lib/jvm/java-21/":               "directory",
+			prefix + "usr/lib/jvm/java-21/bin/":           "directory",
+			prefix + "usr/lib/jvm/java-21/bin/java":       "executable:ELF",
+			prefix + "usr/lib/jvm/java-21/conf":           "symlink:../../../../etc/java-21",
+			prefix + "usr/lib/jvm/java-21/legal":          "symlink:../../../share/doc/java",
+			prefix + "usr/lib/jvm/java-21/lib/":           "directory",
+			prefix + "usr/lib/jvm/java-21/lib/missing":    "symlink:missing",
+			prefix + "usr/lib/jvm/java-21/lib/mounts":     "symlink:mounts",
+			prefix + "usr/lib/jvm/java-21/lib/null":       "symlink:null",
+			prefix + "usr/lib/jvm/java-21/lib/scratch":    "symlink:scratch",
+			prefix + "usr/lib/jvm/java-21/release":        "file:JAVA_VERSION=21",
+			prefix + "usr/share/":                         "directory",
+			prefix + "usr/share/doc/":                     "directory",
+			prefix + "usr/share/doc/java/":                "directory",
+			prefix + "usr/share/doc/java/LICENSE":         "file:GPL",
+		}, compute(t, "copied_from_repo_platform/linux/usr/lib/jvm/absolute-java"))
+	})
+
+	t.Run("RelativeChain", func(t *testing.T) {
+		// A chain of symbolic links with relative targets is
+		// kept as is.
+		contents := compute(t, "copied_from_repo_platform/linux/usr/lib/jvm/default-java")
+		require.Equal(t, "symlink:java-21", contents["copied_from_repo_platform/linux/usr/lib/jvm/default-java"])
+		require.Equal(t, "executable:ELF", contents["copied_from_repo_platform/linux/usr/lib/jvm/java-21/bin/java"])
+		require.NotContains(t, contents, "copied_from_repo_platform/linux/usr/lib/jvm/absolute-java")
+	})
+
+	t.Run("NonExistent", func(t *testing.T) {
+		require.Empty(t, compute(t, "copied_from_repo_platform/linux/opt/missing"))
+	})
+
+	t.Run("SandboxDirectories", func(t *testing.T) {
+		// The directories that the sandbox mounts take the
+		// place of the ones of the image, like they do for
+		// path.readdir() and path.exists, meaning the files
+		// that the image contains in them are not captured.
+		require.Equal(t, map[string]string{
+			"copied_from_repo_platform/":           "directory",
+			"copied_from_repo_platform/linux/":     "directory",
+			"copied_from_repo_platform/linux/tmp/": "directory",
+		}, compute(t, "copied_from_repo_platform/linux/tmp"))
+		require.Empty(t, compute(t, "copied_from_repo_platform/linux/proc/self/mounts"))
+
+		// Devices can't be captured.
+		require.Empty(t, compute(t, "copied_from_repo_platform/linux/dev/null"))
 	})
 }

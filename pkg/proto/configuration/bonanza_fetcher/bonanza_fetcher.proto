@@ -79,4 +79,44 @@ message ApplicationConfiguration {
   // certificate.
   buildbarn.configuration.grpc.ClientConfiguration
       credential_service_grpc_client = 14;
+
+  // Options for fetching manifests and blobs from OCI registries,
+  // through URLs with scheme "oci". These are only available if
+  // 'http_client' is set. Without this option, registries are
+  // accessed directly through 'http_client'.
+  OciClientConfiguration oci_client = 15;
+}
+
+message OciClientConfiguration {
+  message Registry {
+    message Mirror {
+      // Host name of the mirror, optionally followed by a port
+      // number.
+      string host = 1;
+
+      // Path that is inserted before the name of the repository, for
+      // pull-through caches that serve a registry under a project.
+      // For example, "proxy-dockerhub" causes "library/ubuntu" to be
+      // fetched from "/v2/proxy-dockerhub/library/ubuntu/...". Empty
+      // if none.
+      string repository_prefix = 2;
+    }
+
+    // Mirrors of the registry, which are tried in order before the
+    // registry itself. As manifests and blobs are fetched by digest,
+    // and contents not matching it are rejected, a mirror can't
+    // affect the contents that are fetched. Clients don't need to be
+    // aware of mirrors, meaning that changing them does not affect
+    // any cached results.
+    //
+    // Mirrors are accessed without credentials, as builds only
+    // provide credentials for the registries named in the URLs that
+    // they fetch.
+    repeated Mirror mirrors = 1;
+  }
+
+  // Options for individual registries, keyed by host name of the
+  // registry as it appears in "oci://" URLs (e.g.,
+  // "registry-1.docker.io", "ghcr.io").
+  map<string, Registry> registries = 1;
 }

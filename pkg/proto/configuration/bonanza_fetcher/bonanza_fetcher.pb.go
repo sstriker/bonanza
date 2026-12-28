@@ -42,6 +42,7 @@ type ApplicationConfiguration struct {
 	xxx_hidden_ParsedObjectPool                *parser.ParsedObjectPool                     `protobuf:"bytes,11,opt,name=parsed_object_pool,json=parsedObjectPool"`
 	xxx_hidden_PermitUnencryptedBinaryEncoders bool                                         `protobuf:"varint,13,opt,name=permit_unencrypted_binary_encoders,json=permitUnencryptedBinaryEncoders"`
 	xxx_hidden_CredentialServiceGrpcClient     *grpc.ClientConfiguration                    `protobuf:"bytes,14,opt,name=credential_service_grpc_client,json=credentialServiceGrpcClient"`
+	xxx_hidden_OciClient                       *OciClientConfiguration                      `protobuf:"bytes,15,opt,name=oci_client,json=ociClient"`
 	unknownFields                              protoimpl.UnknownFields
 	sizeCache                                  protoimpl.SizeCache
 }
@@ -162,6 +163,13 @@ func (x *ApplicationConfiguration) GetCredentialServiceGrpcClient() *grpc.Client
 	return nil
 }
 
+func (x *ApplicationConfiguration) GetOciClient() *OciClientConfiguration {
+	if x != nil {
+		return x.xxx_hidden_OciClient
+	}
+	return nil
+}
+
 func (x *ApplicationConfiguration) SetGlobal(v *global.Configuration) {
 	x.xxx_hidden_Global = v
 }
@@ -212,6 +220,10 @@ func (x *ApplicationConfiguration) SetPermitUnencryptedBinaryEncoders(v bool) {
 
 func (x *ApplicationConfiguration) SetCredentialServiceGrpcClient(v *grpc.ClientConfiguration) {
 	x.xxx_hidden_CredentialServiceGrpcClient = v
+}
+
+func (x *ApplicationConfiguration) SetOciClient(v *OciClientConfiguration) {
+	x.xxx_hidden_OciClient = v
 }
 
 func (x *ApplicationConfiguration) HasGlobal() bool {
@@ -277,6 +289,13 @@ func (x *ApplicationConfiguration) HasCredentialServiceGrpcClient() bool {
 	return x.xxx_hidden_CredentialServiceGrpcClient != nil
 }
 
+func (x *ApplicationConfiguration) HasOciClient() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_OciClient != nil
+}
+
 func (x *ApplicationConfiguration) ClearGlobal() {
 	x.xxx_hidden_Global = nil
 }
@@ -313,6 +332,10 @@ func (x *ApplicationConfiguration) ClearCredentialServiceGrpcClient() {
 	x.xxx_hidden_CredentialServiceGrpcClient = nil
 }
 
+func (x *ApplicationConfiguration) ClearOciClient() {
+	x.xxx_hidden_OciClient = nil
+}
+
 type ApplicationConfiguration_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -329,6 +352,7 @@ type ApplicationConfiguration_builder struct {
 	ParsedObjectPool                *parser.ParsedObjectPool
 	PermitUnencryptedBinaryEncoders bool
 	CredentialServiceGrpcClient     *grpc.ClientConfiguration
+	OciClient                       *OciClientConfiguration
 }
 
 func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
@@ -348,6 +372,194 @@ func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
 	x.xxx_hidden_ParsedObjectPool = b.ParsedObjectPool
 	x.xxx_hidden_PermitUnencryptedBinaryEncoders = b.PermitUnencryptedBinaryEncoders
 	x.xxx_hidden_CredentialServiceGrpcClient = b.CredentialServiceGrpcClient
+	x.xxx_hidden_OciClient = b.OciClient
+	return m0
+}
+
+type OciClientConfiguration struct {
+	state                 protoimpl.MessageState                      `protogen:"opaque.v1"`
+	xxx_hidden_Registries map[string]*OciClientConfiguration_Registry `protobuf:"bytes,1,rep,name=registries" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *OciClientConfiguration) Reset() {
+	*x = OciClientConfiguration{}
+	mi := &file_bonanza_build_pkg_proto_configuration_bonanza_fetcher_bonanza_fetcher_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OciClientConfiguration) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OciClientConfiguration) ProtoMessage() {}
+
+func (x *OciClientConfiguration) ProtoReflect() protoreflect.Message {
+	mi := &file_bonanza_build_pkg_proto_configuration_bonanza_fetcher_bonanza_fetcher_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *OciClientConfiguration) GetRegistries() map[string]*OciClientConfiguration_Registry {
+	if x != nil {
+		return x.xxx_hidden_Registries
+	}
+	return nil
+}
+
+func (x *OciClientConfiguration) SetRegistries(v map[string]*OciClientConfiguration_Registry) {
+	x.xxx_hidden_Registries = v
+}
+
+type OciClientConfiguration_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Registries map[string]*OciClientConfiguration_Registry
+}
+
+func (b0 OciClientConfiguration_builder) Build() *OciClientConfiguration {
+	m0 := &OciClientConfiguration{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Registries = b.Registries
+	return m0
+}
+
+type OciClientConfiguration_Registry struct {
+	state              protoimpl.MessageState                     `protogen:"opaque.v1"`
+	xxx_hidden_Mirrors *[]*OciClientConfiguration_Registry_Mirror `protobuf:"bytes,1,rep,name=mirrors"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *OciClientConfiguration_Registry) Reset() {
+	*x = OciClientConfiguration_Registry{}
+	mi := &file_bonanza_build_pkg_proto_configuration_bonanza_fetcher_bonanza_fetcher_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OciClientConfiguration_Registry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OciClientConfiguration_Registry) ProtoMessage() {}
+
+func (x *OciClientConfiguration_Registry) ProtoReflect() protoreflect.Message {
+	mi := &file_bonanza_build_pkg_proto_configuration_bonanza_fetcher_bonanza_fetcher_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *OciClientConfiguration_Registry) GetMirrors() []*OciClientConfiguration_Registry_Mirror {
+	if x != nil {
+		if x.xxx_hidden_Mirrors != nil {
+			return *x.xxx_hidden_Mirrors
+		}
+	}
+	return nil
+}
+
+func (x *OciClientConfiguration_Registry) SetMirrors(v []*OciClientConfiguration_Registry_Mirror) {
+	x.xxx_hidden_Mirrors = &v
+}
+
+type OciClientConfiguration_Registry_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Mirrors []*OciClientConfiguration_Registry_Mirror
+}
+
+func (b0 OciClientConfiguration_Registry_builder) Build() *OciClientConfiguration_Registry {
+	m0 := &OciClientConfiguration_Registry{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Mirrors = &b.Mirrors
+	return m0
+}
+
+type OciClientConfiguration_Registry_Mirror struct {
+	state                       protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Host             string                 `protobuf:"bytes,1,opt,name=host"`
+	xxx_hidden_RepositoryPrefix string                 `protobuf:"bytes,2,opt,name=repository_prefix,json=repositoryPrefix"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
+}
+
+func (x *OciClientConfiguration_Registry_Mirror) Reset() {
+	*x = OciClientConfiguration_Registry_Mirror{}
+	mi := &file_bonanza_build_pkg_proto_configuration_bonanza_fetcher_bonanza_fetcher_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OciClientConfiguration_Registry_Mirror) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OciClientConfiguration_Registry_Mirror) ProtoMessage() {}
+
+func (x *OciClientConfiguration_Registry_Mirror) ProtoReflect() protoreflect.Message {
+	mi := &file_bonanza_build_pkg_proto_configuration_bonanza_fetcher_bonanza_fetcher_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *OciClientConfiguration_Registry_Mirror) GetHost() string {
+	if x != nil {
+		return x.xxx_hidden_Host
+	}
+	return ""
+}
+
+func (x *OciClientConfiguration_Registry_Mirror) GetRepositoryPrefix() string {
+	if x != nil {
+		return x.xxx_hidden_RepositoryPrefix
+	}
+	return ""
+}
+
+func (x *OciClientConfiguration_Registry_Mirror) SetHost(v string) {
+	x.xxx_hidden_Host = v
+}
+
+func (x *OciClientConfiguration_Registry_Mirror) SetRepositoryPrefix(v string) {
+	x.xxx_hidden_RepositoryPrefix = v
+}
+
+type OciClientConfiguration_Registry_Mirror_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Host             string
+	RepositoryPrefix string
+}
+
+func (b0 OciClientConfiguration_Registry_Mirror_builder) Build() *OciClientConfiguration_Registry_Mirror {
+	m0 := &OciClientConfiguration_Registry_Mirror{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Host = b.Host
+	x.xxx_hidden_RepositoryPrefix = b.RepositoryPrefix
 	return m0
 }
 
@@ -355,7 +567,7 @@ var File_bonanza_build_pkg_proto_configuration_bonanza_fetcher_bonanza_fetcher_p
 
 const file_bonanza_build_pkg_proto_configuration_bonanza_fetcher_bonanza_fetcher_proto_rawDesc = "" +
 	"\n" +
-	"Kbonanza.build/pkg/proto/configuration/bonanza_fetcher/bonanza_fetcher.proto\x12%bonanza.configuration.bonanza_fetcher\x1a?bonanza.build/pkg/proto/configuration/model/parser/parser.proto\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1a\\github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/filesystem.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aPgithub.com/buildbarn/bb-storage/pkg/proto/configuration/http/client/client.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/x509/x509.proto\"\x81\n" +
+	"Kbonanza.build/pkg/proto/configuration/bonanza_fetcher/bonanza_fetcher.proto\x12%bonanza.configuration.bonanza_fetcher\x1a?bonanza.build/pkg/proto/configuration/model/parser/parser.proto\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1a\\github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/filesystem.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aPgithub.com/buildbarn/bb-storage/pkg/proto/configuration/http/client/client.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/x509/x509.proto\"\xdf\n" +
 	"\n" +
 	"\x18ApplicationConfiguration\x12E\n" +
 	"\x06global\x18\x01 \x01(\v2-.buildbarn.configuration.global.ConfigurationR\x06global\x12a\n" +
@@ -372,39 +584,61 @@ const file_bonanza_build_pkg_proto_configuration_bonanza_fetcher_bonanza_fetcher
 	"\x12local_object_store\x18\f \x01(\v2>.bonanza.configuration.storage.object.local.StoreConfigurationR\x10localObjectStore\x12b\n" +
 	"\x12parsed_object_pool\x18\v \x01(\v24.bonanza.configuration.model.parser.ParsedObjectPoolR\x10parsedObjectPool\x12K\n" +
 	"\"permit_unencrypted_binary_encoders\x18\r \x01(\bR\x1fpermitUnencryptedBinaryEncoders\x12v\n" +
-	"\x1ecredential_service_grpc_client\x18\x0e \x01(\v21.buildbarn.configuration.grpc.ClientConfigurationR\x1bcredentialServiceGrpcClient\x1a;\n" +
+	"\x1ecredential_service_grpc_client\x18\x0e \x01(\v21.buildbarn.configuration.grpc.ClientConfigurationR\x1bcredentialServiceGrpcClient\x12\\\n" +
+	"\n" +
+	"oci_client\x18\x0f \x01(\v2=.bonanza.configuration.bonanza_fetcher.OciClientConfigurationR\tociClient\x1a;\n" +
 	"\rWorkerIdEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B<Z5bonanza.build/pkg/proto/configuration/bonanza_fetcher\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xd0\x03\n" +
+	"\x16OciClientConfiguration\x12m\n" +
+	"\n" +
+	"registries\x18\x01 \x03(\v2M.bonanza.configuration.bonanza_fetcher.OciClientConfiguration.RegistriesEntryR\n" +
+	"registries\x1a\xbe\x01\n" +
+	"\bRegistry\x12g\n" +
+	"\amirrors\x18\x01 \x03(\v2M.bonanza.configuration.bonanza_fetcher.OciClientConfiguration.Registry.MirrorR\amirrors\x1aI\n" +
+	"\x06Mirror\x12\x12\n" +
+	"\x04host\x18\x01 \x01(\tR\x04host\x12+\n" +
+	"\x11repository_prefix\x18\x02 \x01(\tR\x10repositoryPrefix\x1a\x85\x01\n" +
+	"\x0fRegistriesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\\\n" +
+	"\x05value\x18\x02 \x01(\v2F.bonanza.configuration.bonanza_fetcher.OciClientConfiguration.RegistryR\x05value:\x028\x01B<Z5bonanza.build/pkg/proto/configuration/bonanza_fetcher\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
-var file_bonanza_build_pkg_proto_configuration_bonanza_fetcher_bonanza_fetcher_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_bonanza_build_pkg_proto_configuration_bonanza_fetcher_bonanza_fetcher_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_bonanza_build_pkg_proto_configuration_bonanza_fetcher_bonanza_fetcher_proto_goTypes = []any{
-	(*ApplicationConfiguration)(nil),                    // 0: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration
-	nil,                                                 // 1: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.WorkerIdEntry
-	(*global.Configuration)(nil),                        // 2: buildbarn.configuration.global.Configuration
-	(*grpc.ClientConfiguration)(nil),                    // 3: buildbarn.configuration.grpc.ClientConfiguration
-	(*client.Configuration)(nil),                        // 4: buildbarn.configuration.http.client.Configuration
-	(*filesystem.FilePoolConfiguration)(nil),            // 5: buildbarn.configuration.filesystem.FilePoolConfiguration
-	(*x509.ClientCertificateVerifierConfiguration)(nil), // 6: buildbarn.configuration.x509.ClientCertificateVerifierConfiguration
-	(*local.StoreConfiguration)(nil),                    // 7: bonanza.configuration.storage.object.local.StoreConfiguration
-	(*parser.ParsedObjectPool)(nil),                     // 8: bonanza.configuration.model.parser.ParsedObjectPool
+	(*ApplicationConfiguration)(nil),        // 0: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration
+	(*OciClientConfiguration)(nil),          // 1: bonanza.configuration.bonanza_fetcher.OciClientConfiguration
+	nil,                                     // 2: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.WorkerIdEntry
+	(*OciClientConfiguration_Registry)(nil), // 3: bonanza.configuration.bonanza_fetcher.OciClientConfiguration.Registry
+	nil,                                     // 4: bonanza.configuration.bonanza_fetcher.OciClientConfiguration.RegistriesEntry
+	(*OciClientConfiguration_Registry_Mirror)(nil),      // 5: bonanza.configuration.bonanza_fetcher.OciClientConfiguration.Registry.Mirror
+	(*global.Configuration)(nil),                        // 6: buildbarn.configuration.global.Configuration
+	(*grpc.ClientConfiguration)(nil),                    // 7: buildbarn.configuration.grpc.ClientConfiguration
+	(*client.Configuration)(nil),                        // 8: buildbarn.configuration.http.client.Configuration
+	(*filesystem.FilePoolConfiguration)(nil),            // 9: buildbarn.configuration.filesystem.FilePoolConfiguration
+	(*x509.ClientCertificateVerifierConfiguration)(nil), // 10: buildbarn.configuration.x509.ClientCertificateVerifierConfiguration
+	(*local.StoreConfiguration)(nil),                    // 11: bonanza.configuration.storage.object.local.StoreConfiguration
+	(*parser.ParsedObjectPool)(nil),                     // 12: bonanza.configuration.model.parser.ParsedObjectPool
 }
 var file_bonanza_build_pkg_proto_configuration_bonanza_fetcher_bonanza_fetcher_proto_depIdxs = []int32{
-	2,  // 0: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.global:type_name -> buildbarn.configuration.global.Configuration
-	3,  // 1: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.storage_grpc_client:type_name -> buildbarn.configuration.grpc.ClientConfiguration
-	4,  // 2: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.http_client:type_name -> buildbarn.configuration.http.client.Configuration
-	5,  // 3: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.file_pool:type_name -> buildbarn.configuration.filesystem.FilePoolConfiguration
-	3,  // 4: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.remote_worker_grpc_client:type_name -> buildbarn.configuration.grpc.ClientConfiguration
-	6,  // 5: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.client_certificate_verifier:type_name -> buildbarn.configuration.x509.ClientCertificateVerifierConfiguration
-	1,  // 6: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.worker_id:type_name -> bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.WorkerIdEntry
-	7,  // 7: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.local_object_store:type_name -> bonanza.configuration.storage.object.local.StoreConfiguration
-	8,  // 8: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.parsed_object_pool:type_name -> bonanza.configuration.model.parser.ParsedObjectPool
-	3,  // 9: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.credential_service_grpc_client:type_name -> buildbarn.configuration.grpc.ClientConfiguration
-	10, // [10:10] is the sub-list for method output_type
-	10, // [10:10] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	6,  // 0: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.global:type_name -> buildbarn.configuration.global.Configuration
+	7,  // 1: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.storage_grpc_client:type_name -> buildbarn.configuration.grpc.ClientConfiguration
+	8,  // 2: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.http_client:type_name -> buildbarn.configuration.http.client.Configuration
+	9,  // 3: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.file_pool:type_name -> buildbarn.configuration.filesystem.FilePoolConfiguration
+	7,  // 4: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.remote_worker_grpc_client:type_name -> buildbarn.configuration.grpc.ClientConfiguration
+	10, // 5: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.client_certificate_verifier:type_name -> buildbarn.configuration.x509.ClientCertificateVerifierConfiguration
+	2,  // 6: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.worker_id:type_name -> bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.WorkerIdEntry
+	11, // 7: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.local_object_store:type_name -> bonanza.configuration.storage.object.local.StoreConfiguration
+	12, // 8: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.parsed_object_pool:type_name -> bonanza.configuration.model.parser.ParsedObjectPool
+	7,  // 9: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.credential_service_grpc_client:type_name -> buildbarn.configuration.grpc.ClientConfiguration
+	1,  // 10: bonanza.configuration.bonanza_fetcher.ApplicationConfiguration.oci_client:type_name -> bonanza.configuration.bonanza_fetcher.OciClientConfiguration
+	4,  // 11: bonanza.configuration.bonanza_fetcher.OciClientConfiguration.registries:type_name -> bonanza.configuration.bonanza_fetcher.OciClientConfiguration.RegistriesEntry
+	5,  // 12: bonanza.configuration.bonanza_fetcher.OciClientConfiguration.Registry.mirrors:type_name -> bonanza.configuration.bonanza_fetcher.OciClientConfiguration.Registry.Mirror
+	3,  // 13: bonanza.configuration.bonanza_fetcher.OciClientConfiguration.RegistriesEntry.value:type_name -> bonanza.configuration.bonanza_fetcher.OciClientConfiguration.Registry
+	14, // [14:14] is the sub-list for method output_type
+	14, // [14:14] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_bonanza_build_pkg_proto_configuration_bonanza_fetcher_bonanza_fetcher_proto_init() }
@@ -418,7 +652,7 @@ func file_bonanza_build_pkg_proto_configuration_bonanza_fetcher_bonanza_fetcher_
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bonanza_build_pkg_proto_configuration_bonanza_fetcher_bonanza_fetcher_proto_rawDesc), len(file_bonanza_build_pkg_proto_configuration_bonanza_fetcher_bonanza_fetcher_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

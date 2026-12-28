@@ -109,6 +109,10 @@ type symlinkFollowingResolver[TDirectory, TFile any] struct {
 	// to fail. This is how "/.." is resolved by operating systems.
 	clampAboveRoot bool
 
+	// If set, the real paths of the symbolic links that are
+	// followed during resolution are appended to it.
+	followedSymlinks *[]path.ComponentPath
+
 	// Mutable fields.
 	stack         []symlinkFollowingResolverDirectory[TDirectory]
 	terminalName  *path.Component
@@ -269,6 +273,14 @@ func (r *symlinkFollowingResolver[TDirectory, TFile]) onComponent(name path.Comp
 		r.gotFile = true
 		return nil, nil
 	case symlinkFollowingResolverNodeKindSymlink:
+		if r.followedSymlinks != nil {
+			symlinkPath := make(path.ComponentPath, 0, len(r.stack))
+			for _, d := range r.stack[1:] {
+				symlinkPath = append(symlinkPath, d.name)
+			}
+			*r.followedSymlinks = append(*r.followedSymlinks, append(symlinkPath, name))
+		}
+
 		// Resolution of the symbolic link's target calls into
 		// OnAbsolute() or OnRelative() if it continues within
 		// the directory hierarchy.

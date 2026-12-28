@@ -35,7 +35,77 @@ const (
 	// by retaining the file, symbolic link or directory that was
 	// merged first.
 	MergeConflictPolicyKeepFirst
+
+	// MergeConflictPolicyOverlay merges directories like the layers
+	// of an OCI image, the one merged first being the top layer.
+	// For every name, the entry of the topmost layer is retained.
+	// If it is a directory, it is merged with the directories of
+	// lower layers having the same name, up to the first layer in
+	// which the name is not a directory.
+	MergeConflictPolicyOverlay
 )
+
+// OverlayWhiteouts contains the whiteouts of a layer that is merged
+// using MergeConflictPolicyOverlay, which delete entries of the layers
+// below it, and the directories of the layer for which it contains no
+// entry. They are stored in the shape of the directory hierarchy of the
+// layer.
+type OverlayWhiteouts struct {
+	isOpaque    bool
+	isImplicit  bool
+	names       map[path.Component]struct{}
+	directories map[path.Component]*OverlayWhiteouts
+}
+
+func (w *OverlayWhiteouts) getOrCreateDirectory(directoryPath path.ComponentPath) *OverlayWhiteouts {
+	for _, component := range directoryPath {
+		wChild, ok := w.directories[component]
+		if !ok {
+			if w.directories == nil {
+				w.directories = map[path.Component]*OverlayWhiteouts{}
+			}
+			wChild = &OverlayWhiteouts{}
+			w.directories[component] = wChild
+		}
+		w = wChild
+	}
+	return w
+}
+
+// AddWhiteout deletes the file, symbolic link or directory at a given
+// path, relative to the root of the layer, from the layers below it.
+func (w *OverlayWhiteouts) AddWhiteout(directoryPath path.ComponentPath, name path.Component) {
+	wDirectory := w.getOrCreateDirectory(directoryPath)
+	if wDirectory.names == nil {
+		wDirectory.names = map[path.Component]struct{}{}
+	}
+	wDirectory.names[name] = struct{}{}
+}
+
+// AddOpaqueDirectory deletes all entries contained in a directory at a
+// given path, relative to the root of the layer, from the layers below
+// it.
+func (w *OverlayWhiteouts) AddOpaqueDirectory(directoryPath path.ComponentPath) {
+	w.getOrCreateDirectory(directoryPath).isOpaque = true
+}
+
+// AddImplicitDirectory records that the layer contains no entry for the
+// directory at a given path, relative to the root of the layer, as it
+// was only created to hold other entries. Container runtimes write the
+// contents of such a directory through a symbolic link that a lower
+// layer contains at the same path, as opposed to replacing it.
+func (w *OverlayWhiteouts) AddImplicitDirectory(directoryPath path.ComponentPath) {
+	w.getOrCreateDirectory(directoryPath).isImplicit = true
+}
+
+// getDirectory returns the whiteouts of a child directory. As
+// whiteouts are optional, nil is accepted and returned.
+func (w *OverlayWhiteouts) getDirectory(name path.Component) *OverlayWhiteouts {
+	if w == nil {
+		return nil
+	}
+	return w.directories[name]
+}
 
 type mergedDirectorySourceKind int
 
@@ -71,6 +141,10 @@ type mergedDirectorySource[TReference object.BasicReference] struct {
 	name      path.Component
 	directory *MergedDirectory[TReference]
 	leaf      model_core.Message[model_filesystem_pb.DirectoryLeaf_NodeView, TReference]
+
+	// For sources that are stored and merged as a layer, the
+	// whiteouts applying to the directory, if any.
+	whiteouts *OverlayWhiteouts
 }
 
 // mergedDirectorySourceIdentity is used to deduplicate sources of a
@@ -79,11 +153,17 @@ type mergedDirectorySource[TReference object.BasicReference] struct {
 // are identified by the location of their entries in memory, as
 // identical views obtained from the same object share the same
 // underlying data.
+//
+// Sources that are layers with whiteouts are only identical if their
+// whiteouts are, as the whiteouts of a layer apply to the layers below
+// it. For layers without whiteouts, only the topmost one is retained,
+// as all of its entries take precedence over the identical ones below.
 type mergedDirectorySourceIdentity struct {
 	reference  object.LocalReference
 	entries    protorecord.RepeatedIdentity
 	isChild    bool
 	childIndex uint64
+	whiteouts  *OverlayWhiteouts
 }
 
 // MergedDirectory is a directory hierarchy that is formed by merging
@@ -118,9 +198,27 @@ func (d *MergedDirectory[TReference]) addSource(source mergedDirectorySource[TRe
 // MergeDirectoryReference merges the contents of a directory referenced
 // by a DirectoryReference into the directory.
 func (d *MergedDirectory[TReference]) MergeDirectoryReference(directoryReference model_core.Message[model_filesystem_pb.DirectoryReferenceView, TReference]) error {
+	return d.MergeOverlayLayer(directoryReference, nil)
+}
+
+// MergeOverlayLayer merges the contents of a directory referenced by a
+// DirectoryReference into the directory, as the layer below the ones
+// that were merged before. Its whiteouts delete entries of the layers
+// that are merged after it, regardless of the policy with which the
+// directory is created.
+func (d *MergedDirectory[TReference]) MergeOverlayLayer(directoryReference model_core.Message[model_filesystem_pb.DirectoryReferenceView, TReference], whiteouts *OverlayWhiteouts) error {
 	reference := directoryReference.Message.GetReference()
 	if !reference.IsSet() {
-		// Empty directory.
+		// Empty directory. Its whiteouts still apply to the
+		// layers below it.
+		if whiteouts != nil {
+			d.addSource(mergedDirectorySource[TReference]{
+				kind:      mergedDirectorySourceContents,
+				whiteouts: whiteouts,
+			}, &mergedDirectorySourceIdentity{
+				whiteouts: whiteouts,
+			})
+		}
 		return nil
 	}
 	flattenedReference, err := model_core.FlattenDecodableReference(model_core.Nested(directoryReference, reference))
@@ -130,8 +228,10 @@ func (d *MergedDirectory[TReference]) MergeDirectoryReference(directoryReference
 	d.addSource(mergedDirectorySource[TReference]{
 		kind:      mergedDirectorySourceReference,
 		reference: directoryReference,
+		whiteouts: whiteouts,
 	}, &mergedDirectorySourceIdentity{
 		reference: flattenedReference.Value.GetLocalReference(),
+		whiteouts: whiteouts,
 	})
 	return nil
 }
@@ -151,15 +251,17 @@ func (d *MergedDirectory[TReference]) MergeDirectoryContents(contents model_core
 	})
 }
 
-func (d *MergedDirectory[TReference]) mergeChild(parent model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference], childIndex uint64) {
+func (d *MergedDirectory[TReference]) mergeChild(parent model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], TReference], childIndex uint64, whiteouts *OverlayWhiteouts) {
 	d.addSource(mergedDirectorySource[TReference]{
 		kind:       mergedDirectorySourceChild,
 		contents:   parent,
 		childIndex: childIndex,
+		whiteouts:  whiteouts,
 	}, &mergedDirectorySourceIdentity{
 		entries:    parent.Message.Identity(),
 		isChild:    true,
 		childIndex: childIndex,
+		whiteouts:  whiteouts,
 	})
 }
 
@@ -233,6 +335,10 @@ type mergedDirectoryOccurrence[TReference object.BasicReference] struct {
 
 	// For directories that are created explicitly.
 	explicitDirectory *MergedDirectory[TReference]
+
+	// For directories contained in layers, the whiteouts of the
+	// layer that apply to the directory.
+	whiteouts *OverlayWhiteouts
 }
 
 func (o *mergedDirectoryOccurrence[TReference]) isDirectory() bool {
@@ -317,8 +423,15 @@ func (c *mergedDirectoryCreator[TReference, TMetadata]) create(d *MergedDirector
 	}
 
 	// Gather the entries of all sources, grouped by name and in
-	// the order in which the sources were provided.
+	// the order in which the sources were provided. Skip the
+	// entries that whiteouts of higher layers delete.
 	occurrences := map[path.Component][]mergedDirectoryOccurrence[TReference]{}
+	var whiteoutNames map[path.Component]struct{}
+	isWhiteout := func(name path.Component) bool {
+		_, ok := whiteoutNames[name]
+		return ok
+	}
+GatherSources:
 	for i := range d.sources {
 		switch source := &d.sources[i]; source.kind {
 		case mergedDirectorySourceReference, mergedDirectorySourceContents, mergedDirectorySourceChild:
@@ -337,23 +450,41 @@ func (c *mergedDirectoryCreator[TReference, TMetadata]) create(d *MergedDirector
 				if node.Message.WhichKind() == model_filesystem_pb.DirectoryLeaf_Node_Directory_case {
 					occurrence.parent = contents
 					occurrence.childIndex = childIndex
+					occurrence.whiteouts = source.whiteouts.getDirectory(name)
 					childIndex++
 				} else {
 					occurrence.leaf = node
 				}
-				occurrences[name] = append(occurrences[name], occurrence)
+				if !isWhiteout(name) {
+					occurrences[name] = append(occurrences[name], occurrence)
+				}
 			}
 			if errIter != nil {
 				return CreatedDirectory[TMetadata]{}, util.StatusWrapf(errIter, "Failed to load directory %#v", dPath.GetUNIXString())
 			}
+			if source.whiteouts != nil {
+				if source.whiteouts.isOpaque {
+					break GatherSources
+				}
+				for name := range source.whiteouts.names {
+					if whiteoutNames == nil {
+						whiteoutNames = map[path.Component]struct{}{}
+					}
+					whiteoutNames[name] = struct{}{}
+				}
+			}
 		case mergedDirectorySourceExplicitDirectory:
-			occurrences[source.name] = append(occurrences[source.name], mergedDirectoryOccurrence[TReference]{
-				explicitDirectory: source.directory,
-			})
+			if !isWhiteout(source.name) {
+				occurrences[source.name] = append(occurrences[source.name], mergedDirectoryOccurrence[TReference]{
+					explicitDirectory: source.directory,
+				})
+			}
 		case mergedDirectorySourceExplicitLeaf:
-			occurrences[source.name] = append(occurrences[source.name], mergedDirectoryOccurrence[TReference]{
-				leaf: source.leaf,
-			})
+			if !isWhiteout(source.name) {
+				occurrences[source.name] = append(occurrences[source.name], mergedDirectoryOccurrence[TReference]{
+					leaf: source.leaf,
+				})
+			}
 		}
 	}
 
@@ -377,17 +508,46 @@ func (c *mergedDirectoryCreator[TReference, TMetadata]) create(d *MergedDirector
 		nameOccurrences := occurrences[name]
 		childPath := dPath.Append(name)
 		if nameOccurrences[0].isDirectory() {
-			// Merge all directories having this name.
+			// Merge all directories having this name. When
+			// merging layers, a file or symbolic link hides
+			// the directories in the layers below it.
 			var child MergedDirectory[TReference]
+			onlyImplicitDirectories := true
+		MergeOccurrences:
 			for _, occurrence := range nameOccurrences {
 				if occurrence.explicitDirectory != nil {
+					onlyImplicitDirectories = false
 					for _, source := range occurrence.explicitDirectory.sources {
 						child.addExistingSource(source)
 					}
 				} else if occurrence.parent.IsSet() {
-					child.mergeChild(occurrence.parent, occurrence.childIndex)
-				} else if c.policy == MergeConflictPolicyError {
-					return CreatedDirectory[TMetadata]{}, status.Errorf(codes.InvalidArgument, "Directory %#v conflicts with a file or symbolic link", childPath.GetUNIXString())
+					if occurrence.whiteouts == nil || !occurrence.whiteouts.isImplicit {
+						onlyImplicitDirectories = false
+					}
+					child.mergeChild(occurrence.parent, occurrence.childIndex, occurrence.whiteouts)
+				} else {
+					switch c.policy {
+					case MergeConflictPolicyError:
+						return CreatedDirectory[TMetadata]{}, status.Errorf(codes.InvalidArgument, "Directory %#v conflicts with a file or symbolic link", childPath.GetUNIXString())
+					case MergeConflictPolicyKeepFirst:
+						// Skip the file or symbolic
+						// link, and merge the
+						// directories on either side
+						// of it.
+					case MergeConflictPolicyOverlay:
+						// TODO: Merge the contents of
+						// directories for which the
+						// layers above contain no entry
+						// into the target of the
+						// symbolic link, as container
+						// runtimes do.
+						if onlyImplicitDirectories && occurrence.leaf.Message.WhichKind() == model_filesystem_pb.DirectoryLeaf_Node_Symlink_case {
+							return CreatedDirectory[TMetadata]{}, status.Errorf(codes.Unimplemented, "Directory %#v has no entry of its own in the layers containing it, meaning its contents need to be placed in the target of the symbolic link of a lower layer, which is not supported", childPath.GetUNIXString())
+						}
+						break MergeOccurrences
+					default:
+						panic("unknown merge conflict policy")
+					}
 				}
 			}
 			createdDirectory, err := c.create(&child, childPath)
@@ -434,11 +594,14 @@ func (d *MergedDirectory[TReference]) addExistingSource(source mergedDirectorySo
 	case mergedDirectorySourceReference:
 		// Errors were already reported when the source was
 		// added originally.
-		_ = d.MergeDirectoryReference(source.reference)
+		_ = d.MergeOverlayLayer(source.reference, source.whiteouts)
 	case mergedDirectorySourceContents:
-		d.MergeDirectoryContents(source.contents)
+		d.addSource(source, &mergedDirectorySourceIdentity{
+			entries:   source.contents.Message.Identity(),
+			whiteouts: source.whiteouts,
+		})
 	case mergedDirectorySourceChild:
-		d.mergeChild(source.contents, source.childIndex)
+		d.mergeChild(source.contents, source.childIndex, source.whiteouts)
 	case mergedDirectorySourceExplicitDirectory:
 		// Explicit directories having the same name are merged
 		// when the directory is created.

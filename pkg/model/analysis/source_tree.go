@@ -219,12 +219,25 @@ func copySourceTreePath[TReference object.BasicReference, TMetadata model_core.R
 func (c *baseComputer[TReference, TMetadata]) captureRepoPlatformSourceTree(ctx context.Context, repoPlatformName path.Component, hostPath path.ComponentPath, e SourceTreeEnvironment[TReference, TMetadata]) (PatchedSourceTreeValue[TMetadata], error) {
 	directoryCreationParameters, gotDirectoryCreationParameters := e.GetDirectoryCreationParametersObject(&model_analysis_pb.DirectoryCreationParameters_KeyBuilder{})
 	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
-	if !gotDirectoryCreationParameters || !gotDirectoryReaders {
+	execPKIXPublicKey, gotExecPKIXPublicKey := getRepoPlatformExecPKIXPublicKey(e, repoPlatformName.String())
+	if !gotDirectoryCreationParameters || !gotDirectoryReaders || !gotExecPKIXPublicKey {
 		return PatchedSourceTreeValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 	loadOptions := &changeTrackingDirectoryLoadOptions[TReference]{
 		context:                ctx,
 		directoryEntriesReader: directoryReaders.DirectoryEntries,
+	}
+
+	// A repo platform with workers has no image, as
+	// RegisteredRepoPlatform refuses the combination.
+	if execPKIXPublicKey == nil {
+		hasImage := e.GetRepoPlatformHasImageValue((&model_analysis_pb.RepoPlatformHasImage_KeyBuilder{}).SetRepoPlatformName(repoPlatformName.String()))
+		if !hasImage.IsSet() {
+			return PatchedSourceTreeValue[TMetadata]{}, evaluation.ErrMissingDependency
+		}
+		if hasImage.Message.GetHasImage() {
+			return c.captureRepoPlatformImageSourceTree(ctx, repoPlatformName, hostPath, e, directoryCreationParameters, directoryReaders, loadOptions)
+		}
 	}
 
 	var capturedRootDirectory changeTrackingDirectory[TReference, TMetadata]
@@ -313,6 +326,142 @@ func (c *baseComputer[TReference, TMetadata]) captureRepoPlatformSourceTree(ctx 
 	)
 }
 
+// captureRepoPlatformImageSourceTree computes the SourceTree value of a
+// path on a repo platform with a container image. The image stands in
+// for everything a worker could capture: the path is copied out of it,
+// together with everything its symbolic links can reach.
+//
+// Files and directories that contain no symbolic links that need to be
+// rewritten are taken from the image by reference. Symbolic links that
+// are followed to resolve the path, and the ones contained in it whose
+// targets may lie outside of it, are rewritten to relative targets, so
+// that they resolve within copied_from_repo_platform. Their targets are
+// resolved against the root directory of the image, as they are by
+// processes in the sandbox.
+//
+// Like for RepoPlatformImagePath, the directories that the sandbox
+// mounts at the top level take the place of those of the image, with
+// the contents they have when a command starts. As devices can't be
+// captured, they are left out, meaning that symbolic links pointing to
+// them are left dangling.
+func (c *baseComputer[TReference, TMetadata]) captureRepoPlatformImageSourceTree(
+	ctx context.Context,
+	repoPlatformName path.Component,
+	hostPath path.ComponentPath,
+	e SourceTreeEnvironment[TReference, TMetadata],
+	directoryCreationParameters *model_filesystem.DirectoryCreationParameters,
+	directoryReaders *DirectoryReaders[TReference],
+	loadOptions *changeTrackingDirectoryLoadOptions[TReference],
+) (PatchedSourceTreeValue[TMetadata], error) {
+	root := e.GetRepoPlatformRootValue((&model_analysis_pb.RepoPlatformRoot_KeyBuilder{}).SetRepoPlatformName(repoPlatformName.String()))
+	if !root.IsSet() {
+		return PatchedSourceTreeValue[TMetadata]{}, evaluation.ErrMissingDependency
+	}
+	rootContents, err := model_filesystem.DirectoryDereference(ctx, directoryReaders.DirectoryEntries, model_core.Nested(root, root.Message.GetRoot()))
+	if err != nil {
+		return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("failed to load root directory of the image: %w", err)
+	}
+	imageRootDirectory := changeTrackingDirectory[TReference, TMetadata]{
+		unmodifiedDirectory: newUnmodifiedDirectoryFromContents(rootContents),
+	}
+	for name, sandboxDirectory := range repoPlatformSandboxDirectories {
+		if err := imageRootDirectory.setDirectory(loadOptions, name, newRepoPlatformSandboxChangeTrackingDirectory[TReference, TMetadata](sandboxDirectory)); err != nil {
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("failed to load root directory of the image: %w", err)
+		}
+	}
+
+	// Resolve the path and the targets of all symbolic links that
+	// leave the directories that are captured, until the closure
+	// of the path is obtained. Paths that have been resolved are
+	// tracked, so that cycles of symbolic links terminate.
+	symlinkPaths := map[string]path.ComponentPath{}
+	pendingPaths := []path.ComponentPath{hostPath}
+	resolvedPaths := map[string]struct{}{hostPath.GetUNIXString(): {}}
+	for len(pendingPaths) > 0 {
+		currentPath := pendingPaths[0]
+		pendingPaths = pendingPaths[1:]
+
+		r := newChangeTrackingDirectoryResolver(loadOptions, &imageRootDirectory)
+		r.allowAbsolutePaths = true
+		r.clampAboveRoot = true
+		var followedSymlinks []path.ComponentPath
+		r.followedSymlinks = &followedSymlinks
+		errResolve := r.resolve(currentPath)
+		for _, symlinkPath := range followedSymlinks {
+			symlinkPaths[symlinkPath.GetUNIXString()] = symlinkPath
+		}
+		if errResolve != nil {
+			if isDanglingSymlinkError(errResolve) {
+				continue
+			}
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("failed to resolve %#v: %w", getRepoPlatformAbsolutePath(currentPath), errResolve)
+		}
+		if _, ok := r.getFile(); ok {
+			continue
+		}
+
+		var leavingSymlinkPaths []path.ComponentPath
+		if err := findUncapturedRepoPlatformSymlinks(r.getCurrentDirectory(), loadOptions, r.getRealPath().ToComponentPath(), 0, &leavingSymlinkPaths); err != nil {
+			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("failed to find symbolic links in %#v: %w", getRepoPlatformAbsolutePath(currentPath), err)
+		}
+		slices.SortFunc(leavingSymlinkPaths, func(a, b path.ComponentPath) int {
+			return strings.Compare(a.GetUNIXString(), b.GetUNIXString())
+		})
+		for _, symlinkPath := range leavingSymlinkPaths {
+			key := symlinkPath.GetUNIXString()
+			symlinkPaths[key] = symlinkPath
+			if _, ok := resolvedPaths[key]; !ok {
+				resolvedPaths[key] = struct{}{}
+				pendingPaths = append(pendingPaths, symlinkPath)
+			}
+		}
+	}
+	if err := containRepoPlatformSymlinks(&imageRootDirectory, loadOptions, symlinkPaths); err != nil {
+		return PatchedSourceTreeValue[TMetadata]{}, err
+	}
+
+	reposRootDirectory, err := copySourceTreePath(
+		&changeTrackingDirectory[TReference, TMetadata]{
+			directories: map[path.Component]*changeTrackingDirectory[TReference, TMetadata]{
+				componentCopiedFromRepoPlatform: {
+					directories: map[path.Component]*changeTrackingDirectory[TReference, TMetadata]{
+						repoPlatformName: &imageRootDirectory,
+					},
+				},
+			},
+		},
+		loadOptions,
+		getRepoPlatformSourceTreeKeyPath(repoPlatformName, hostPath),
+	)
+	if err != nil {
+		return PatchedSourceTreeValue[TMetadata]{}, err
+	}
+	return c.returnSourceTree(
+		ctx,
+		e,
+		reposRootDirectory,
+		directoryCreationParameters,
+		directoryReaders,
+		/* fileCreationParameters = */ nil,
+		/* patchedFiles = */ nil,
+	)
+}
+
+// newRepoPlatformSandboxChangeTrackingDirectory creates a directory
+// hierarchy containing the directories and symbolic links of a
+// directory that the sandbox of a repo platform with a container image
+// mounts. Devices are left out, as they can't be captured.
+func newRepoPlatformSandboxChangeTrackingDirectory[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](d *repoPlatformSandboxDirectory) *changeTrackingDirectory[TReference, TMetadata] {
+	var dCaptured changeTrackingDirectory[TReference, TMetadata]
+	for name, child := range d.directories {
+		dCaptured.setDirectorySimple(name, newRepoPlatformSandboxChangeTrackingDirectory[TReference, TMetadata](child))
+	}
+	for name, target := range d.symlinks {
+		dCaptured.setSymlinkSimple(name, path.UNIXFormat.NewParser(target))
+	}
+	return &dCaptured
+}
+
 // containRepoPlatformSymlinks rewrites the targets of symbolic links
 // captured from the repo platform whose targets may point to locations
 // outside the directory that was captured, including those that
@@ -351,7 +500,12 @@ func containRepoPlatformSymlinks[TReference object.BasicReference, TMetadata mod
 		directoryPath := symlinkPath[:len(symlinkPath)-1]
 		name := symlinkPath[len(symlinkPath)-1]
 
+		// Absolute targets are resolved against the root
+		// directory of the repo platform. These only occur in
+		// images, as RepoPlatformHostPath already makes them
+		// relative.
 		r := newChangeTrackingDirectoryResolver(loadOptions, rootDirectory)
+		r.allowAbsolutePaths = true
 		r.clampAboveRoot = true
 		r.noFollowTerminal = true
 		d := rootDirectory
@@ -379,7 +533,7 @@ func containRepoPlatformSymlinks[TReference object.BasicReference, TMetadata mod
 		}
 
 		exists := false
-		if err := r.resolve(target); err == nil {
+		if err := path.Resolve(target, path.NewLoopDetectingScopeWalker(r)); err == nil {
 			if exists, err = r.terminalExists(); err != nil {
 				return fmt.Errorf("failed to resolve symbolic link %#v: %w", "/"+symlinkPathStr, err)
 			}

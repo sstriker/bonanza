@@ -433,3 +433,309 @@ func TestMergedDirectory(t *testing.T) {
 		require.Equal(t, expected, tree)
 	})
 }
+
+// testLayer describes a layer that is merged using
+// MergeConflictPolicyOverlay.
+type testLayer struct {
+	tree                testTree
+	whiteouts           []string
+	opaqueDirectories   []string
+	implicitDirectories []string
+}
+
+// mergeLayers merges layers using MergeConflictPolicyOverlay, the first
+// one being the top layer.
+func (mt *mergedDirectoryTester) mergeLayers(layers ...testLayer) testTree {
+	tree, err := mt.tryMergeLayers(layers...)
+	require.NoError(mt.t, err)
+	return tree
+}
+
+// parsePath parses a relative UNIX pathname of a whiteout, such as
+// "a/b", into its components.
+func (mt *mergedDirectoryTester) parsePath(p string) bb_path.ComponentPath {
+	forwardPath, componentWalker := bb_path.ForwardPath{}.Join(bb_path.VoidComponentWalker)
+	require.NoError(mt.t, bb_path.Resolve(bb_path.UNIXFormat.NewParser(p), bb_path.NewRelativeScopeWalker(componentWalker)))
+	return forwardPath.ToComponentPath()
+}
+
+// tryMergeLayers is identical to mergeLayers, except that it returns
+// any error that occurs while creating the merged directory.
+func (mt *mergedDirectoryTester) tryMergeLayers(layers ...testLayer) (testTree, error) {
+	var d model_filesystem.MergedDirectory[model_core.CreatedObjectTree]
+	for _, layer := range layers {
+		var whiteouts *model_filesystem.OverlayWhiteouts
+		if len(layer.whiteouts) > 0 || len(layer.opaqueDirectories) > 0 || len(layer.implicitDirectories) > 0 {
+			whiteouts = &model_filesystem.OverlayWhiteouts{}
+			for _, whiteout := range layer.whiteouts {
+				whiteoutPath := mt.parsePath(whiteout)
+				whiteouts.AddWhiteout(whiteoutPath[:len(whiteoutPath)-1], whiteoutPath[len(whiteoutPath)-1])
+			}
+			for _, opaqueDirectory := range layer.opaqueDirectories {
+				whiteouts.AddOpaqueDirectory(mt.parsePath(opaqueDirectory))
+			}
+			for _, implicitDirectory := range layer.implicitDirectories {
+				whiteouts.AddImplicitDirectory(mt.parsePath(implicitDirectory))
+			}
+		}
+		require.NoError(mt.t, d.MergeOverlayLayer(mt.reference(layer.tree), whiteouts))
+	}
+	return mt.merge(model_filesystem.MergeConflictPolicyOverlay, &d)
+}
+
+func TestMergedDirectoryOverlay(t *testing.T) {
+	t.Run("TopmostWins", func(t *testing.T) {
+		// Files and symbolic links of higher layers take
+		// precedence. Directories are merged.
+		mt := newMergedDirectoryTester(t)
+		require.Equal(t, testTree{
+			"etc": testTree{"hostname": "executable", "passwd": "file", "group": "file"},
+			"bin": "-> usr/bin",
+		}, mt.mergeLayers(
+			testLayer{tree: testTree{"etc": testTree{"hostname": "executable"}, "bin": "-> usr/bin"}},
+			testLayer{tree: testTree{"etc": testTree{"hostname": "file", "passwd": "file"}, "bin": testTree{"sh": "file"}}},
+			testLayer{tree: testTree{"etc": testTree{"group": "file"}}},
+		))
+	})
+
+	t.Run("Whiteout", func(t *testing.T) {
+		// A whiteout deletes the entry from all lower layers,
+		// but not from its own layer.
+		mt := newMergedDirectoryTester(t)
+		require.Equal(t, testTree{
+			"etc": testTree{"shadow": "file"},
+			"opt": "file",
+		}, mt.mergeLayers(
+			testLayer{tree: testTree{"etc": testTree{}}},
+			testLayer{tree: testTree{"etc": testTree{}, "opt": "file"}, whiteouts: []string{"etc/passwd", "opt"}},
+			testLayer{tree: testTree{"etc": testTree{"passwd": "file", "shadow": "file"}}},
+			testLayer{tree: testTree{"etc": testTree{"passwd": "executable"}, "opt": testTree{"x": "file"}}},
+		))
+	})
+
+	t.Run("WhiteoutOfDirectory", func(t *testing.T) {
+		// A whiteout of a directory deletes all of its
+		// contents, including those of lower layers.
+		mt := newMergedDirectoryTester(t)
+		require.Equal(t, testTree{
+			"usr": testTree{"share": testTree{"doc": testTree{"new": "file"}}},
+		}, mt.mergeLayers(
+			testLayer{tree: testTree{"usr": testTree{"share": testTree{"doc": testTree{"new": "file"}}}}},
+			testLayer{tree: testTree{"usr": testTree{"share": testTree{}}}, whiteouts: []string{"usr/share/doc"}},
+			testLayer{tree: testTree{"usr": testTree{"share": testTree{"doc": testTree{"old": "file"}}}}},
+		))
+	})
+
+	t.Run("OpaqueDirectory", func(t *testing.T) {
+		// An opaque directory hides the contents of the same
+		// directory in all lower layers, but not its own.
+		mt := newMergedDirectoryTester(t)
+		require.Equal(t, testTree{
+			"var": testTree{
+				"cache": testTree{"b": "file", "c": "file"},
+				"log":   testTree{"x": "file", "y": "file"},
+			},
+		}, mt.mergeLayers(
+			testLayer{tree: testTree{"var": testTree{"cache": testTree{"c": "file"}}}},
+			testLayer{tree: testTree{"var": testTree{"cache": testTree{"b": "file"}, "log": testTree{"y": "file"}}}, opaqueDirectories: []string{"var/cache"}},
+			testLayer{tree: testTree{"var": testTree{"cache": testTree{"a": "file"}, "log": testTree{"x": "file"}}}},
+		))
+	})
+
+	t.Run("OpaqueRootDirectory", func(t *testing.T) {
+		mt := newMergedDirectoryTester(t)
+		require.Equal(t, testTree{
+			"a": "file",
+			"b": "file",
+		}, mt.mergeLayers(
+			testLayer{tree: testTree{"a": "file"}},
+			testLayer{tree: testTree{"b": "file"}, opaqueDirectories: []string{""}},
+			testLayer{tree: testTree{"c": "file"}},
+		))
+	})
+
+	t.Run("FileReplacingDirectory", func(t *testing.T) {
+		mt := newMergedDirectoryTester(t)
+		require.Equal(t, testTree{
+			"lib": "-> usr/lib",
+		}, mt.mergeLayers(
+			testLayer{tree: testTree{"lib": "-> usr/lib"}},
+			testLayer{tree: testTree{"lib": testTree{"libc.so": "file"}}},
+		))
+	})
+
+	t.Run("DirectoryReplacingSymlink", func(t *testing.T) {
+		// A directory for which the layer contains an entry
+		// replaces a symbolic link of a lower layer.
+		mt := newMergedDirectoryTester(t)
+		require.Equal(t, testTree{
+			"lib": testTree{"foo.so": "file"},
+			"usr": testTree{"lib": testTree{"libc.so": "file"}},
+		}, mt.mergeLayers(
+			testLayer{tree: testTree{"lib": testTree{"foo.so": "file"}}},
+			testLayer{tree: testTree{"lib": "-> usr/lib", "usr": testTree{"lib": testTree{"libc.so": "file"}}}},
+		))
+	})
+
+	t.Run("ImplicitDirectoryOverSymlink", func(t *testing.T) {
+		// Container runtimes write the contents of a directory
+		// for which the layer contains no entry through the
+		// symbolic link of a lower layer (e.g., "lib" pointing
+		// to "usr/lib" in images with a merged /usr). As this
+		// is not supported, merging should fail, as opposed to
+		// hiding the contents of the target.
+		mt := newMergedDirectoryTester(t)
+		for _, upperLayers := range [][]testLayer{
+			{{tree: testTree{"lib": testTree{"foo.so": "file"}}, implicitDirectories: []string{"lib"}}},
+			{{tree: testTree{"lib": testTree{}}, whiteouts: []string{"lib/libc.so"}, implicitDirectories: []string{"lib"}}},
+			{
+				{tree: testTree{"lib": testTree{"foo.so": "file"}}, implicitDirectories: []string{"lib"}},
+				{tree: testTree{"lib": testTree{"bar.so": "file"}}, implicitDirectories: []string{"lib"}},
+			},
+		} {
+			_, err := mt.tryMergeLayers(append(upperLayers, testLayer{tree: testTree{"lib": "-> usr/lib", "usr": testTree{"lib": testTree{"libc.so": "file"}}}})...)
+			testutil.RequireEqualStatus(t, status.Error(codes.Unimplemented, "Directory \"lib\" has no entry of its own in the layers containing it, meaning its contents need to be placed in the target of the symbolic link of a lower layer, which is not supported"), err)
+		}
+
+		// If a layer contains an entry for the directory, the
+		// layers above it are merged into it.
+		require.Equal(t, testTree{
+			"lib": testTree{"foo.so": "file", "bar.so": "file"},
+		}, mt.mergeLayers(
+			testLayer{tree: testTree{"lib": testTree{"foo.so": "file"}}, implicitDirectories: []string{"lib"}},
+			testLayer{tree: testTree{"lib": testTree{"bar.so": "file"}}},
+			testLayer{tree: testTree{"lib": "-> usr/lib"}},
+		))
+
+		// Implicit directories are merged with directories of
+		// lower layers like any other.
+		require.Equal(t, testTree{
+			"lib": testTree{"foo.so": "file", "libc.so": "file"},
+		}, mt.mergeLayers(
+			testLayer{tree: testTree{"lib": testTree{"foo.so": "file"}}, implicitDirectories: []string{"lib"}},
+			testLayer{tree: testTree{"lib": testTree{"libc.so": "file"}}},
+		))
+	})
+
+	t.Run("DirectoryOverFileOverDirectory", func(t *testing.T) {
+		// A file in a middle layer hides the directory of the
+		// bottom layer. Unlike MergeConflictPolicyKeepFirst,
+		// its contents must not reappear.
+		mt := newMergedDirectoryTester(t)
+		layers := []testLayer{
+			{tree: testTree{"x": testTree{"top": "file"}}},
+			{tree: testTree{"x": "file"}},
+			{tree: testTree{"x": testTree{"bottom": "file"}}},
+		}
+		require.Equal(t, testTree{
+			"x": testTree{"top": "file"},
+		}, mt.mergeLayers(layers...))
+	})
+
+	t.Run("WhiteoutInEmptyLayer", func(t *testing.T) {
+		// A layer whose only entry is a whiteout has an empty
+		// root directory. Its whiteouts still apply.
+		mt := newMergedDirectoryTester(t)
+		require.Equal(t, testTree{
+			"b": "file",
+		}, mt.mergeLayers(
+			testLayer{tree: testTree{}, whiteouts: []string{"a"}},
+			testLayer{tree: testTree{"a": "file", "b": "file"}},
+		))
+	})
+
+	t.Run("WhiteoutDeepInDirectory", func(t *testing.T) {
+		// A layer whose only entry is a whiteout deep inside a
+		// directory only contains that directory and its
+		// parents, which ArchiveContents creates for it. The
+		// whiteout must be applied in the directory of the
+		// lower layer.
+		mt := newMergedDirectoryTester(t)
+		require.Equal(t, testTree{
+			"usr": testTree{
+				"include": testTree{"stdio.h": "file"},
+				"lib":     testTree{"libc.so": "file"},
+			},
+		}, mt.mergeLayers(
+			testLayer{tree: testTree{"usr": testTree{"include": testTree{}}}, whiteouts: []string{"usr/include/stdint.h"}},
+			testLayer{tree: testTree{"usr": testTree{
+				"include": testTree{"stdint.h": "file", "stdio.h": "file"},
+				"lib":     testTree{"libc.so": "file"},
+			}}},
+		))
+		require.Equal(t, testTree{
+			"usr": testTree{
+				"include": testTree{},
+				"lib":     testTree{"libc.so": "file"},
+			},
+		}, mt.mergeLayers(
+			testLayer{tree: testTree{"usr": testTree{"include": testTree{}}}, opaqueDirectories: []string{"usr/include"}},
+			testLayer{tree: testTree{"usr": testTree{
+				"include": testTree{"stdint.h": "file", "stdio.h": "file"},
+				"lib":     testTree{"libc.so": "file"},
+			}}},
+		))
+	})
+
+	t.Run("IdenticalLayersWithWhiteouts", func(t *testing.T) {
+		// Identical directories are deduplicated, except if
+		// they have different whiteouts, which apply to the
+		// layers below them.
+		mt := newMergedDirectoryTester(t)
+		require.Equal(t, testTree{
+			"a": "file",
+		}, mt.mergeLayers(
+			testLayer{tree: testTree{"a": "file"}},
+			testLayer{tree: testTree{"a": "file"}, whiteouts: []string{"b"}},
+			testLayer{tree: testTree{"b": "file"}},
+		))
+	})
+
+	t.Run("UntouchedSubtreeIsNotLoaded", func(t *testing.T) {
+		// Directories that only a single layer contains are
+		// embedded without loading their children, as they
+		// are when merging without whiteouts.
+		large := testTree{}
+		for i := 0; i < 500; i++ {
+			large[fmt.Sprintf("dir%04d", i)] = testTree{"one": "file"}
+		}
+		readsForPolicy := func(policy model_filesystem.MergeConflictPolicy, whiteouts *model_filesystem.OverlayWhiteouts) int {
+			mt := newMergedDirectoryTester(t)
+			top := mt.reference(testTree{"etc": testTree{"hostname": "file"}})
+			bottom := mt.reference(testTree{"etc": testTree{"passwd": "file"}, "usr": large})
+			reads := mt.objects.reads
+			var d model_filesystem.MergedDirectory[model_core.CreatedObjectTree]
+			require.NoError(t, d.MergeOverlayLayer(top, whiteouts))
+			require.NoError(t, d.MergeOverlayLayer(bottom, nil))
+			_, err := model_filesystem.CreateMergedDirectory(mt.ctx, mt.reader, mt.parameters, createdObjectTreeCapturer{}, policy, &d)
+			require.NoError(t, err)
+			return mt.objects.reads - reads
+		}
+		whiteouts := &model_filesystem.OverlayWhiteouts{}
+		whiteouts.AddWhiteout(bb_path.ComponentPath{bb_path.MustNewComponent("etc")}, bb_path.MustNewComponent("passwd"))
+		keepFirstReads := readsForPolicy(model_filesystem.MergeConflictPolicyKeepFirst, nil)
+		require.Less(t, keepFirstReads, 10)
+		require.Equal(t, keepFirstReads, readsForPolicy(model_filesystem.MergeConflictPolicyOverlay, whiteouts))
+	})
+
+	t.Run("WhiteoutsApplyUnderEveryPolicy", func(t *testing.T) {
+		// Whiteouts are applied whenever they are provided.
+		// The policy only decides how the remaining entries
+		// are merged.
+		for _, policy := range []model_filesystem.MergeConflictPolicy{
+			model_filesystem.MergeConflictPolicyError,
+			model_filesystem.MergeConflictPolicyKeepFirst,
+			model_filesystem.MergeConflictPolicyOverlay,
+		} {
+			mt := newMergedDirectoryTester(t)
+			whiteouts := &model_filesystem.OverlayWhiteouts{}
+			whiteouts.AddWhiteout(nil, bb_path.MustNewComponent("b"))
+			var d model_filesystem.MergedDirectory[model_core.CreatedObjectTree]
+			require.NoError(t, d.MergeOverlayLayer(mt.reference(testTree{"a": "file"}), whiteouts))
+			require.NoError(t, d.MergeOverlayLayer(mt.reference(testTree{"b": "file"}), nil))
+			tree, err := mt.merge(policy, &d)
+			require.NoError(t, err)
+			require.Equal(t, testTree{"a": "file"}, tree)
+		}
+	})
+}

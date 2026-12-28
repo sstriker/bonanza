@@ -119,4 +119,40 @@ func TestRegisteredRepoPlatform(t *testing.T) {
 		_, err := compute(e, "default")
 		require.EqualError(t, err, "repo platform \"default\" is not declared; use --repo_platform=default to declare it")
 	})
+
+	t.Run("ContainerImage", func(t *testing.T) {
+		// A repo platform may have a container image, as long
+		// as it has no workers.
+		image := (&model_analysis_pb.OciImageReferenceBuilder{}).
+			SetRegistry("registry-1.docker.io").
+			SetRepository("library/alpine").
+			SetManifestSha256(make([]byte, 32))
+		newBuildSpecificationValue := func(repoPlatform *model_analysis_pb.RepoPlatformBuilder) model_core.Message[model_analysis_pb.BuildSpecification_ValueView, model_core.CreatedObjectTree] {
+			return newBuilderView[model_analysis_pb.BuildSpecification_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.BuildSpecification_ValueBuilder {
+				return (&model_analysis_pb.BuildSpecification_ValueBuilder{}).SetRepoPlatforms(
+					protorecord.BuildRepeatedMessage(
+						(&model_analysis_pb.NamedRepoPlatformBuilder{}).
+							SetName("linux").
+							SetRepoPlatform(repoPlatform.Build()).
+							Build(),
+					),
+				)
+			})
+		}
+
+		e := NewMockRegisteredRepoPlatformEnvironmentForTesting(ctrl)
+		expectGetBuildSpecificationValue(e).Return(newBuildSpecificationValue((&model_analysis_pb.RepoPlatformBuilder{}).SetContainerImage(image.Build())))
+		value, err := compute(e, "linux")
+		require.NoError(t, err)
+		requireRepoPlatform(t, (&model_analysis_pb.RepoPlatformBuilder{}).SetContainerImage(image.Build()), value)
+
+		// Commands can't be run in the image, meaning that the
+		// combination with workers is refused.
+		e = NewMockRegisteredRepoPlatformEnvironmentForTesting(ctrl)
+		expectGetBuildSpecificationValue(e).Return(newBuildSpecificationValue((&model_analysis_pb.RepoPlatformBuilder{}).
+			SetContainerImage(image.Build()).
+			SetExecPkixPublicKey([]byte("linux key"))))
+		_, err = compute(e, "linux")
+		require.EqualError(t, err, "repo platform \"linux\" has a container image and a PKIX public key; running commands in the image of a repo platform is not supported yet, remove --repo_platform_exec_pkix_public_key=linux to resolve paths in the image without running commands")
+	})
 }

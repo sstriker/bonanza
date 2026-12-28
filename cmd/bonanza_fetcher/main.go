@@ -118,9 +118,21 @@ func main() {
 			if err != nil {
 				return util.StatusWrap(err, "Failed to create HTTP client")
 			}
-			httpFetcher := model_fetch.NewHTTPFetcher(&http.Client{Transport: roundTripper})
+			httpClient := &http.Client{Transport: roundTripper}
+			httpFetcher := model_fetch.NewHTTPFetcher(httpClient)
 			fetchersByScheme["http"] = httpFetcher
 			fetchersByScheme["https"] = httpFetcher
+
+			ociMirrors := map[string][]model_fetch.OCIRegistryMirror{}
+			for host, registryConfiguration := range configuration.GetOciClient().GetRegistries() {
+				for _, mirror := range registryConfiguration.GetMirrors() {
+					ociMirrors[host] = append(ociMirrors[host], model_fetch.OCIRegistryMirror{
+						Host:             mirror.GetHost(),
+						RepositoryPrefix: mirror.GetRepositoryPrefix(),
+					})
+				}
+			}
+			fetchersByScheme["oci"] = model_fetch.NewOCIFetcher(ociMirrors, httpClient)
 		}
 
 		var credentialsClient credentials_pb.CredentialsClient

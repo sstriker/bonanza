@@ -243,6 +243,22 @@ message ArchiveContents {
 
     // How the archive should be extracted.
     ExtractOptions extract_options = 2;
+
+    // If set, the archive is a layer of an OCI image, which deletes
+    // files of the layers below it using whiteouts: entries named
+    // ".wh.${name}" delete the entry named ${name} in the same
+    // directory, and an entry named ".wh..wh..opq" deletes all
+    // entries of lower layers in its directory. These marker entries
+    // are not extracted, but reported in Value. Other entries whose
+    // names start with ".wh..wh." are metadata of the AUFS file
+    // system, and are ignored.
+    //
+    // The directories containing marker entries are created, even if
+    // the archive contains no entries for them. This ensures that a
+    // merge of the layers encounters them.
+    //
+    // https://github.com/opencontainers/image-spec/blob/main/layer.md#whiteouts
+    bool oci_whiteouts = 3;
   }
 
   message Progress {
@@ -260,6 +276,33 @@ message ArchiveContents {
   message Value {
     // The contents of the archive.
     bonanza.model.filesystem.DirectoryReference contents = 1;
+
+    // If Key.oci_whiteouts is set, the paths of entries of lower
+    // layers that are deleted, relative to the root of the archive.
+    // Symbolic links in the names of marker entries are followed as
+    // for any other entry, so that these paths refer to directories
+    // of contents. Paths are in UNIX format, without "." or ".."
+    // components and without leading, trailing or redundant slashes.
+    // They are sorted and unique.
+    repeated string oci_whiteouts = 2;
+
+    // If Key.oci_whiteouts is set, the paths of directories in which
+    // all entries of lower layers are deleted, in the same format as
+    // oci_whiteouts. The root directory of the archive is ".". Paths
+    // are sorted and unique.
+    repeated string oci_opaque_directories = 3;
+
+    // If Key.oci_whiteouts is set, the paths of directories for which
+    // the layer contains no entry of its own, as they were only
+    // created to hold other entries, in the same format as
+    // oci_whiteouts. The root directory is never reported. Paths are
+    // sorted and unique.
+    //
+    // Unlike a directory for which the layer contains an entry, such
+    // a directory does not replace a symbolic link that a lower layer
+    // contains at the same path: container runtimes write the entries
+    // it holds through the symbolic link.
+    repeated string oci_implicit_directories = 4;
   }
 }
 
@@ -2572,6 +2615,124 @@ message ModuleOverrideDefinition {
   }
 }
 
+// A reference to an image manifest or image index stored in an OCI
+// registry, pinned by its digest. It is obtained by parsing a string of
+// shape "docker://${registry}/${repository}@sha256:${hex}" using
+// oci.ParseImageReference(), so that equivalent spellings of the same
+// image yield the same reference. Tags are not part of it, as they are
+// mutable.
+message OciImageReference {
+  // The host name of the registry in lower case, optionally followed
+  // by a port number (e.g., "registry-1.docker.io", "ghcr.io").
+  string registry = 1;
+
+  // The name of the repository within the registry (e.g.,
+  // "library/ubuntu").
+  string repository = 2;
+
+  // The SHA-256 hash of the manifest.
+  bytes manifest_sha256 = 3;
+}
+
+// The platform of an OCI image, using the values of the "platform"
+// fields of the OCI Image Index Specification (e.g., "linux", "arm64"
+// and "v8").
+//
+// https://github.com/opencontainers/image-spec/blob/main/image-index.md
+message OciPlatform {
+  // The operating system (e.g., "linux").
+  string os = 1;
+
+  // The architecture of the CPU (e.g., "arm64").
+  string architecture = 2;
+
+  // The variant of the CPU (e.g., "v8"). Empty if not provided.
+  string variant = 3;
+}
+
+message OciImageConfig {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining configuration of OCI image {imageManifest.registry}/{imageManifest.repository}"
+    };
+    // The image manifest of the image. It MUST NOT refer to an image
+    // index.
+    OciImageReference image_manifest = 1;
+  }
+
+  message Value {
+    // The platform of the image, as stored in its configuration.
+    OciPlatform platform = 1;
+
+    // The environment variables stored in the configuration of the
+    // image ("Env"). If a name is listed multiple times, the last
+    // value is retained. Values contain no directives, meaning that
+    // they expand to themselves.
+    //
+    // Entries are sorted by name, and names are unique. Objects of
+    // the B-tree are encoded using the action encoders, like
+    // RepoPlatform.environment_variables.
+    repeated bonanza.model.command.EnvironmentVariableList environment_variables = 2;
+  }
+}
+
+message OciImageContents {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining contents of OCI image {imageManifest.registry}/{imageManifest.repository}"
+    };
+    // The image manifest of the image. It MUST NOT refer to an image
+    // index.
+    OciImageReference image_manifest = 1;
+  }
+
+  message Value {
+    // The root directory of the image, obtained by extracting its
+    // layers and merging them, applying the whiteouts of each layer
+    // to the layers below it. Only the file system is provided, not
+    // the configuration of the image (e.g., its environment variables
+    // and entry point).
+    bonanza.model.filesystem.DirectoryReference contents = 1;
+  }
+}
+
+message OciImageManifest {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining manifest of OCI image {image.registry}/{image.repository}"
+    };
+    // The image that is pinned, which may refer to an image index or
+    // an image manifest.
+    OciImageReference image = 1;
+
+    // The platform for which an entry of an image index is chosen.
+    // Entries whose variant is not set match any variant. If not set,
+    // no entry is chosen.
+    OciPlatform platform = 2;
+  }
+
+  message Value {
+    message IndexPlatforms {
+      // The platforms of the entries of the image index, in the order
+      // in which they appear in it. They are only used in error
+      // messages.
+      repeated OciPlatform platforms = 1;
+    }
+
+    oneof manifest {
+      // The image manifest of the image: the pinned one if it refers
+      // to an image manifest, or the entry of the image index that is
+      // chosen otherwise.
+      OciImageReference image_manifest = 1;
+
+      // Set if the image refers to an image index of which no entry
+      // is chosen, because Key.platform is not set or matches none of
+      // its entries.
+      IndexPlatforms index_platforms = 2;
+    }
+  }
+}
+
 // Summary of the targets contained in parent nodes of TargetList.
 message TargetListSummary {
   // The name of the first target contained in this B-tree. This field
@@ -3205,11 +3366,18 @@ message RepoEnvironmentVariable {
   }
 
   message Value {
-    // The value of the environment variable. If not set, the repo
+    // The value of the environment variable: the one provided through
+    // RepoPlatform.environment_variables if any. Otherwise, if the
+    // repo platform has a container image, the one stored in the
+    // configuration of the image, or else the one provided through
+    // RepoPlatform.default_environment_variables. If not set, the repo
     // platform has no environment variable with this name.
     //
     // This is provided on a per-variable basis, so that getenv() only
-    // depends on the environment variable it reads.
+    // depends on the environment variable it reads. The configuration
+    // of the image is only requested if the repo platform has an
+    // image and the variable is not provided through
+    // RepoPlatform.environment_variables.
     bonanza.model.command.StringTemplate value = 1;
   }
 }
@@ -3223,8 +3391,9 @@ message RepoPlatform {
   // If empty, the repo platform has no workers. Unlike Bazel, in which
   // module extensions and repository rules always observe the host on
   // which Bazel runs, the results of the ones evaluated on such a
-  // platform don't depend on the contents of any host. They observe it
-  // as a host that contains nothing but the input root, which is
+  // platform don't depend on the contents of any host. Unless the repo
+  // platform has a container image (see container_image), they observe
+  // it as a host that contains nothing but the input root, which is
   // exposed at "/input_root":
   //
   // - Paths outside the input root don't exist: path.exists and
@@ -3253,7 +3422,10 @@ message RepoPlatform {
   }
 
   // The operating system of the repo platform, as announced via
-  // repository_os. If not set, reading repository_os.arch or
+  // repository_os. If not set and the repo platform has a container
+  // image that is not an image index, the operating system and
+  // architecture stored in the configuration of the image are
+  // announced. Otherwise, reading repository_os.arch or
   // repository_os.name fails.
   OperatingSystem operating_system = 2;
 
@@ -3265,10 +3437,47 @@ message RepoPlatform {
   // Bazel, which only has --repo_env, repo platforms can thus differ in
   // values such as PATH.
   //
+  // If the repo platform has a container image, the environment
+  // variables stored in the configuration of the image are part of
+  // the environment of the repo platform. They take precedence over
+  // --repo_env, and --repo_platform_env takes precedence over them,
+  // one variable at a time. This field then only contains the ones
+  // provided through --repo_platform_env. The ones provided through
+  // --repo_env are stored in default_environment_variables instead
+  // (see RepoPlatformEnvironmentVariables).
+  //
   // Entries MUST be sorted by name, and names MUST be unique. Objects
   // of the B-tree are encoded using the action encoders, so that the
   // B-tree can be embedded into commands.
   repeated bonanza.model.command.EnvironmentVariableList environment_variables = 3;
+
+  // If set, the container image that provides the file system of the
+  // repo platform. Paths outside the input root are then resolved in
+  // the directory hierarchy of the image, without running commands on
+  // any worker, and module extensions and repository rules depend on
+  // the parts of the image they look at, as opposed to the image as a
+  // whole. The input root is exposed at "/input_root", where the
+  // image MUST NOT contain anything. The environment variables stored
+  // in the configuration of the image are provided as well, taking
+  // precedence over default_environment_variables, while
+  // environment_variables takes precedence over them. If the image is
+  // an image index, the entry is chosen using operating_system.
+  //
+  // Commands can't be run in the image yet, meaning that a repo
+  // platform with a container image MUST NOT have workers.
+  OciImageReference container_image = 4;
+
+  // The environment variables provided through --repo_env that
+  // environment_variables does not contain, if the repo platform has
+  // a container image. These are only provided if the configuration
+  // of the image does not set them either. Empty if the repo platform
+  // has no container image, as environment_variables contains them
+  // then.
+  //
+  // Entries MUST be sorted by name, and names MUST be unique and MUST
+  // NOT be present in environment_variables. Objects of the B-tree are
+  // encoded using the action encoders, like environment_variables.
+  repeated bonanza.model.command.EnvironmentVariableList default_environment_variables = 5;
 }
 
 message NamedRepoPlatform {
@@ -3279,6 +3488,33 @@ message NamedRepoPlatform {
 
   // The properties of the repo platform.
   RepoPlatform repo_platform = 2;
+}
+
+message RepoPlatformEnvironmentVariables {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining environment variables of repo platform {repoPlatformName}"
+    };
+    // The name of the repo platform.
+    string repo_platform_name = 1;
+  }
+
+  message Value {
+    // The environment variables of module extensions and repository
+    // rules evaluated on the repo platform, in the same form as
+    // RepoPlatform.environment_variables. If the repo platform has a
+    // container image, these are the ones of
+    // RepoPlatform.environment_variables, the ones stored in the
+    // configuration of the image and the ones of
+    // RepoPlatform.default_environment_variables merged, in decreasing
+    // order of precedence.
+    //
+    // This is provided separately from RegisteredRepoPlatform, so that
+    // module extensions and repository rules that enumerate
+    // repository_os.environ don't depend on other properties of the
+    // repo platform.
+    repeated bonanza.model.command.EnvironmentVariableList environment_variables = 1;
+  }
 }
 
 message RepoPlatformExecPkixPublicKey {
@@ -3300,6 +3536,26 @@ message RepoPlatformExecPkixPublicKey {
     // files on a repo platform without workers don't depend on all of
     // its environment variables.
     bytes exec_pkix_public_key = 1;
+  }
+}
+
+message RepoPlatformHasImage {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining whether repo platform {repoPlatformName} has a container image"
+    };
+    // The name of the repo platform.
+    string repo_platform_name = 1;
+  }
+
+  message Value {
+    // Whether the repo platform has a container image that provides
+    // its file system.
+    //
+    // This is provided separately from RepoPlatformRoot, so that
+    // module extensions and repository rules can choose how to
+    // resolve paths without depending on the contents of the image.
+    bool has_image = 1;
   }
 }
 
@@ -3339,6 +3595,122 @@ message RepoPlatformHostPath {
   }
 }
 
+message RepoPlatformImagePath {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Resolving path {path} in the image of repo platform {repoPlatformName}"
+    };
+    // The name of the repo platform, which MUST have a container
+    // image.
+    string repo_platform_name = 1;
+
+    // Path relative to the root directory of the image (e.g.,
+    // "usr/bin/gcc"). It MUST NOT contain "." or ".." components, or
+    // leading, trailing or redundant slashes. The empty string refers
+    // to the root directory.
+    string path = 2;
+  }
+
+  message Value {
+    // The path with all symbolic links resolved, in the same form as
+    // Key.path.
+    string real_path = 1;
+
+    // What the path resolves to, as seen by commands that are run in
+    // the sandbox. Symbolic links are resolved against the root
+    // directory of the image, and ".." in the root directory yields
+    // the root directory. At the top level of the root directory, the
+    // directories that the sandbox mounts ("dev", "proc", "sys" and
+    // "tmp") take the place of the ones of the image, with the
+    // contents they have when a command starts.
+    oneof node {
+      // The path does not exist: a component is missing, a file is
+      // used as a directory, more than 40 symbolic links are
+      // followed, or the path lies below /proc or /sys, as these hold
+      // the kernel's state of the worker.
+      google.protobuf.Empty nonexistent = 2;
+
+      // A directory of the image. Only the top level of its B-tree is
+      // provided, as the directories contained in the image are not
+      // stored in separate objects.
+      bonanza.encoding.protorecord.list.List<bonanza.model.filesystem.DirectoryEntry> directory = 3;
+
+      // A file of the image.
+      bonanza.model.filesystem.FileProperties file = 4;
+
+      // A directory that the sandbox mounts, or one contained in it
+      // (e.g., "dev/pts"). Its entries are fixed.
+      google.protobuf.Empty sandbox_directory = 5;
+
+      // A device that the sandbox provides (e.g., "dev/null").
+      google.protobuf.Empty sandbox_device = 6;
+    }
+  }
+}
+
+message RepoPlatformImagePathType {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining type of path {path} in the image of repo platform {repoPlatformName}"
+    };
+    // The name of the repo platform, which MUST have a container
+    // image.
+    string repo_platform_name = 1;
+
+    // Path relative to the root directory of the image, using the
+    // same format as RepoPlatformImagePath.Key.path.
+    string path = 2;
+  }
+
+  message Value {
+    enum Type {
+      // The path does not exist.
+      NONEXISTENT = 0;
+
+      // The path resolves to a directory.
+      DIRECTORY = 1;
+
+      // The path resolves to a file that is not executable, or to a
+      // device.
+      FILE = 2;
+
+      // The path resolves to an executable file.
+      EXECUTABLE_FILE = 3;
+    }
+
+    // The type of what the path resolves to.
+    //
+    // This is provided separately from RepoPlatformImagePath, so that
+    // functions like path.exists only depend on the type, and not on
+    // the contents of files or directories.
+    Type type = 1;
+  }
+}
+
+message RepoPlatformImageWhich {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Searching for program {program} in the image of repo platform {repoPlatformName}"
+    };
+    // The name of the repo platform, which MUST have a container
+    // image.
+    string repo_platform_name = 1;
+
+    // The name of the program to search for, which MUST be a valid
+    // pathname component.
+    string program = 2;
+  }
+
+  message Value {
+    // The path of the program in the first entry of the PATH
+    // environment variable of the repo platform that contains an
+    // executable file with that name, in the same form as
+    // RepoPlatformImagePath.Key.path. Empty and relative entries are
+    // skipped. Empty if no entry contains it.
+    string path = 1;
+  }
+}
+
 message RepoPlatformOperatingSystem {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
@@ -3349,9 +3721,39 @@ message RepoPlatformOperatingSystem {
   }
 
   message Value {
-    // The operating system of the repo platform. If not set, the repo
-    // platform does not announce one.
-    RepoPlatform.OperatingSystem operating_system = 1;
+    // The operating system of the repo platform, as announced via
+    // repository_os.
+    oneof os {
+      // The operating system that the repo platform announces.
+      RepoPlatform.OperatingSystem operating_system = 1;
+
+      // The repo platform announces no operating system, and has no
+      // container image.
+      google.protobuf.Empty not_announced = 2;
+
+      // The repo platform announces no operating system, and the
+      // configuration of its container image names this platform, for
+      // which repository_os.name and repository_os.arch have no
+      // values. It is only used in error messages.
+      OciPlatform unsupported_image_platform = 3;
+    }
+  }
+}
+
+message RepoPlatformRoot {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining root directory of the container image of repo platform {repoPlatformName}"
+    };
+    // The name of the repo platform, which MUST have a container
+    // image.
+    string repo_platform_name = 1;
+  }
+
+  message Value {
+    // The root directory of the container image of the repo platform.
+    // It does not contain "input_root".
+    bonanza.model.filesystem.DirectoryReference root = 1;
   }
 }
 

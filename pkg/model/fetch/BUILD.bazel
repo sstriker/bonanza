@@ -7,6 +7,7 @@ go_library(
         "fetcher.go",
         "http_fetcher.go",
         "local_executor.go",
+        "oci_fetcher.go",
         "scheme_demultiplexing_fetcher.go",
     ],
     importpath = "bonanza.build/pkg/model/fetch",
@@ -40,6 +41,7 @@ go_test(
         "credential_source_test.go",
         "http_fetcher_test.go",
         "local_executor_test.go",
+        "oci_fetcher_test.go",
     ],
     deps = [
         ":fetch",

@@ -39,7 +39,13 @@ func (f *httpFetcher) Fetch(ctx context.Context, url string, headers protorecord
 	for entry := range headers.Values() {
 		req.Header.Set(entry.GetName(), entry.GetValue())
 	}
+	return f.fetchRequest(req, credentials)
+}
 
+// fetchRequest sends an HTTP request, answering a token challenge of a
+// registry if one is received, and returns the body of the response.
+func (f *httpFetcher) fetchRequest(req *http.Request, credentials CredentialSource) (io.ReadCloser, int64, error) {
+	ctx := req.Context()
 	client := f.client
 	if credentials != nil {
 		// Obtain credentials for each request that is sent,
