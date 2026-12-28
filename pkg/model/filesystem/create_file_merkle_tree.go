@@ -1,9 +1,11 @@
 package filesystem
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"math"
+	"sync"
 
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
@@ -84,6 +86,9 @@ func maybeWriteHole[T model_core.ReferenceMetadata](treeBuilder btree.Builder[mo
 
 // CreateFileMerkleTree constructs file contents with their outgoing
 // references. If the file is empty, the file contents are left unset.
+// Data returned by the Peeker is copied into the objects that are
+// created, meaning that callers may reuse its buffer once this function
+// returns.
 func CreateFileMerkleTree[T model_core.ReferenceMetadata](ctx context.Context, parameters *FileCreationParameters, f cdc.Peeker, capturer FileMerkleTreeCapturer[T]) (model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], T], error) {
 	chunkReader := parameters.contentDefinedChunker.NewChunkReader(f)
 	chunkCreator := model_core.DeterministicMessageObjectCreator[T, wellknown.BytesValueView](parameters.chunkCreator)
@@ -148,6 +153,35 @@ func CreateFileMerkleTree[T model_core.ReferenceMetadata](ctx context.Context, p
 	}
 }
 
+// chunkingReaderPool contains readers created by NewChunkingReader()
+// that are not in use. CreateFileMerkleTreeFromReader() reuses them,
+// as allocating their buffers is expensive.
+var chunkingReaderPool sync.Pool
+
+// CreateFileMerkleTreeFromReader is identical to CreateFileMerkleTree(),
+// except that it reads the contents of a file through a chunking reader
+// that is reused across calls.
+func CreateFileMerkleTreeFromReader[T model_core.ReferenceMetadata](ctx context.Context, parameters *FileCreationParameters, f io.Reader, capturer FileMerkleTreeCapturer[T]) (model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], T], error) {
+	r, ok := chunkingReaderPool.Get().(*bufio.Reader)
+	if !ok || r.Size() < parameters.getChunkingBufferSizeBytes() {
+		r = parameters.NewChunkingReader(nil)
+	}
+	r.Reset(f)
+	fileContents, err := CreateFileMerkleTree(ctx, parameters, r, capturer)
+
+	// Prevent the pool from keeping the file alive.
+	r.Reset(nil)
+	chunkingReaderPool.Put(r)
+	return fileContents, err
+}
+
+// CreateFileMerkleTreeFromFile is identical to
+// CreateFileMerkleTreeFromReader(), except that it reads the contents
+// of a file through its io.ReaderAt interface.
+func CreateFileMerkleTreeFromFile[T model_core.ReferenceMetadata](ctx context.Context, parameters *FileCreationParameters, f io.ReaderAt, capturer FileMerkleTreeCapturer[T]) (model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], T], error) {
+	return CreateFileMerkleTreeFromReader(ctx, parameters, io.NewSectionReader(f, 0, math.MaxInt64), capturer)
+}
+
 // CreateChunkDiscardingFileMerkleTree is a helper function for creating
 // a Merkle tree of a file and immediately constructing an
 // ObjectContentsWalker for it. This function takes ownership of the
@@ -155,10 +189,10 @@ func CreateFileMerkleTree[T model_core.ReferenceMetadata](ctx context.Context, p
 // ObjectContentsWalker is accessed, and it will be released when no
 // more ObjectContentsWalkers for the file exist.
 func CreateChunkDiscardingFileMerkleTree(ctx context.Context, parameters *FileCreationParameters, f filesystem.FileReader) (model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], dag.ObjectContentsWalker], error) {
-	fileContents, err := CreateFileMerkleTree(
+	fileContents, err := CreateFileMerkleTreeFromFile(
 		ctx,
 		parameters,
-		parameters.NewChunkingReader(io.NewSectionReader(f, 0, math.MaxInt64)),
+		f,
 		ChunkDiscardingFileMerkleTreeCapturer,
 	)
 	if err != nil {
