@@ -2395,7 +2395,7 @@ func (c *baseComputer[TReference, TMetadata]) expandQueryPerPackage(ctx context.
 	// base package precede the ones of subpackages, which are
 	// sorted by their components. This means that the resulting
 	// labels remain sorted.
-	packageQueries := make([]label.Query[label.CanonicalTargetPattern], 0, 1+packagesAtAndBelow.Message.GetPackagesBelowBasePackage().Len())
+	var packageQueries []label.Query[label.CanonicalTargetPattern]
 	if packagesAtAndBelow.Message.GetPackageAtBasePackage() {
 		packageQuery, err := label.ReplaceQuerySets(query, func([]label.CanonicalTargetPattern) (label.Query[label.CanonicalTargetPattern], bool) {
 			return basePackage.ToTargetsQuery(includeFileTargets), true
@@ -2405,7 +2405,9 @@ func (c *baseComputer[TReference, TMetadata]) expandQueryPerPackage(ctx context.
 		}
 		packageQueries = append(packageQueries, packageQuery)
 	}
-	for packagePath := range packagesAtAndBelow.Message.GetPackagesBelowBasePackage().Values() {
+	var errIter error
+	for entry := range btree.AllLeaves(ctx, analysisEncoders.Readers.Path, model_core.Nested(packagesAtAndBelow, packagesAtAndBelow.Message.GetPackagesBelowBasePackage()), &errIter) {
+		packagePath := entry.Message.GetValue()
 		childPackage, err := basePackage.AppendPackagePath(packagePath)
 		if err != nil {
 			return model_core.PatchedMessage[[]targetLabelNode, TMetadata]{}, fmt.Errorf("invalid package path %#v: %w", packagePath, err)
@@ -2432,6 +2434,9 @@ func (c *baseComputer[TReference, TMetadata]) expandQueryPerPackage(ctx context.
 			}
 		}
 		packageQueries = append(packageQueries, childQuery)
+	}
+	if errIter != nil {
+		return model_core.PatchedMessage[[]targetLabelNode, TMetadata]{}, fmt.Errorf("failed to read packages below base package: %w", errIter)
 	}
 
 	treeBuilder := c.newTargetLabelTreeBuilder(ctx, analysisEncoders, e)
@@ -2669,7 +2674,9 @@ func (c *baseComputer[TReference, TMetadata]) expandTargetPattern(ctx context.Co
 	// components. We don't recurse into the results, meaning that
 	// the resulting B-tree doesn't have a uniform height. This is
 	// likely acceptable, as it prevents duplication of data.
-	for packagePath := range packagesAtAndBelow.Message.GetPackagesBelowBasePackage().Values() {
+	var errIter error
+	for entry := range btree.AllLeaves(ctx, analysisReaders.Path, model_core.Nested(packagesAtAndBelow, packagesAtAndBelow.Message.GetPackagesBelowBasePackage()), &errIter) {
+		packagePath := entry.Message.GetValue()
 		childPackage, err := basePackage.AppendPackagePath(packagePath)
 		if err != nil {
 			return fmt.Errorf("invalid package path %#v: %w", packagePath, err)
@@ -2684,6 +2691,9 @@ func (c *baseComputer[TReference, TMetadata]) expandTargetPattern(ctx context.Co
 		if err := pushTargetLabelNodes(treeBuilder, e, model_core.Nested(childQueryExpansion, childQueryExpansion.Message.GetTargetLabels())); err != nil {
 			return err
 		}
+	}
+	if errIter != nil {
+		return fmt.Errorf("failed to read packages below base package: %w", errIter)
 	}
 	if missingDependencies {
 		return evaluation.ErrMissingDependency

@@ -14,6 +14,7 @@ import (
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	"bonanza.build/pkg/glob"
 	"bonanza.build/pkg/label"
+	model_analysis "bonanza.build/pkg/model/analysis"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/evaluation"
 	model_parser "bonanza.build/pkg/model/parser"
@@ -63,6 +64,24 @@ func getTargetLabels(t *testing.T, targetLabels protorecord.RepeatedMessage[mode
 
 func newQueryExpansionValue(labels ...string) model_core.Message[*model_analysis_pb.QueryExpansion_ValueBuilder, model_core.CreatedObjectTree] {
 	return model_core.NewSimpleMessage[model_core.CreatedObjectTree](setTestMessages(&model_analysis_pb.QueryExpansion_ValueBuilder{}, newTargetLabels(labels...), (*model_analysis_pb.QueryExpansion_ValueBuilder).SetTargetLabels))
+}
+
+// newPackagesInOtherObjectValue returns a value of PackagesAtAndBelow
+// whose paths of packages below the base package are stored in a
+// separate object. There is no package at the base package.
+func newPackagesInOtherObjectValue(analysisEncoders *model_analysis.Encoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree], paths ...string) model_core.Message[model_analysis_pb.PackagesAtAndBelow_ValueView, model_core.CreatedObjectTree] {
+	return newBuilderView[model_analysis_pb.PackagesAtAndBelow_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.PackagesAtAndBelow_ValueBuilder {
+		return (&model_analysis_pb.PackagesAtAndBelow_ValueBuilder{}).
+			SetPackagesBelowBasePackage(protorecord.BuildRepeatedMessage(
+				(&model_analysis_pb.PathNodeBuilder{}).
+					SetParent((&model_analysis_pb.PathNode_ParentBuilder{}).
+						SetReference(attachObject(patcher, util.Must(analysisEncoders.Creators.Path.CreateObject(
+							model_core.NewSimplePatchedMessage[model_core.CreatedObjectTree](
+								setTestPathNodes(&list_pb.ListBuilder[model_analysis_pb.PathNodeView]{}, paths, (*list_pb.ListBuilder[model_analysis_pb.PathNodeView]).SetElements).Build(),
+							),
+						))).Build()).Build()).Build(),
+			))
+	})
 }
 
 func newSourceFileTargetDefinition() *model_starlark_pb.Target_DefinitionBuilder {
@@ -335,7 +354,7 @@ func TestQueryExpansion(t *testing.T) {
 		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
 		e.EXPECT().GetPackagesAtAndBelowValue(
 			eqKey((&model_analysis_pb.PackagesAtAndBelow_KeyBuilder{}).SetBasePackage("@@main+//foo").SetPattern(allPackagesPattern)),
-		).Return(testMessageBuilderView[model_analysis_pb.PackagesAtAndBelow_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](setTestStrings((&model_analysis_pb.PackagesAtAndBelow_ValueBuilder{}).
+		).Return(testMessageBuilderView[model_analysis_pb.PackagesAtAndBelow_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](setTestPathNodes((&model_analysis_pb.PackagesAtAndBelow_ValueBuilder{}).
 			SetPackageAtBasePackage(true), []string{"bar", "bar2"}, (*model_analysis_pb.PackagesAtAndBelow_ValueBuilder).SetPackagesBelowBasePackage))))
 		expectPackage(e, "@@main+//foo", ruleTarget("x"))
 		expectQueryExpansion(e, "@@main+//foo/bar/...", newQueryExpansionValue("@@main+//foo/bar:y"))
@@ -344,6 +363,25 @@ func TestQueryExpansion(t *testing.T) {
 		labels, err := computeQueryExpansion(e, "@@main+//foo/...")
 		require.NoError(t, err)
 		require.Equal(t, []string{"@@main+//foo:x", "@@main+//foo/bar:y", "@@main+//foo/bar2:z"}, labels)
+	})
+
+	t.Run("RecursiveTargetPatternPackagesInOtherObjects", func(t *testing.T) {
+		// The list of packages below the base package may be
+		// spread out across multiple objects.
+		analysisEncoders := bct.newAnalysisEncoders()
+		e := NewMockQueryExpansionEnvironmentForTesting(ctrl)
+		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(analysisEncoders, true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+		e.EXPECT().GetPackagesAtAndBelowValue(
+			eqKey((&model_analysis_pb.PackagesAtAndBelow_KeyBuilder{}).SetBasePackage("@@main+//foo").SetPattern(allPackagesPattern)),
+		).Return(newPackagesInOtherObjectValue(analysisEncoders, "bar", "bar2"))
+		expectQueryExpansion(e, "@@main+//foo/bar/...", newQueryExpansionValue("@@main+//foo/bar:y"))
+		expectQueryExpansion(e, "@@main+//foo/bar2/...", newQueryExpansionValue("@@main+//foo/bar2:z"))
+
+		labels, err := computeQueryExpansion(e, "@@main+//foo/...")
+		require.NoError(t, err)
+		require.Equal(t, []string{"@@main+//foo/bar:y", "@@main+//foo/bar2:z"}, labels)
 	})
 
 	t.Run("MultipleTargetPatterns", func(t *testing.T) {
@@ -389,7 +427,7 @@ func TestQueryExpansion(t *testing.T) {
 		expectPackagesAtAndBelow := func(e *MockQueryExpansionEnvironmentForTesting, packageAtBasePackage bool) {
 			e.EXPECT().GetPackagesAtAndBelowValue(
 				eqKey((&model_analysis_pb.PackagesAtAndBelow_KeyBuilder{}).SetBasePackage("@@main+//foo").SetPattern(allPackagesPattern)),
-			).Return(testMessageBuilderView[model_analysis_pb.PackagesAtAndBelow_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](setTestStrings((&model_analysis_pb.PackagesAtAndBelow_ValueBuilder{}).
+			).Return(testMessageBuilderView[model_analysis_pb.PackagesAtAndBelow_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](setTestPathNodes((&model_analysis_pb.PackagesAtAndBelow_ValueBuilder{}).
 				SetPackageAtBasePackage(packageAtBasePackage), []string{"bar"}, (*model_analysis_pb.PackagesAtAndBelow_ValueBuilder).SetPackagesBelowBasePackage))))
 		}
 
@@ -451,6 +489,25 @@ func TestQueryExpansion(t *testing.T) {
 			labels, err := computeQueryExpansion(e, "kind(rule, @@main+//foo/...)")
 			require.NoError(t, err)
 			require.Equal(t, []string{"@@main+//foo/bar:z"}, labels)
+		})
+
+		t.Run("PackagesInOtherObjects", func(t *testing.T) {
+			// The list of packages below the base package
+			// may be spread out across multiple objects.
+			analysisEncoders := bct.newAnalysisEncoders()
+			e := NewMockQueryExpansionEnvironmentForTesting(ctrl)
+			e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(analysisEncoders, true).AnyTimes()
+			e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+			e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+			e.EXPECT().GetPackagesAtAndBelowValue(
+				eqKey((&model_analysis_pb.PackagesAtAndBelow_KeyBuilder{}).SetBasePackage("@@main+//foo").SetPattern(allPackagesPattern)),
+			).Return(newPackagesInOtherObjectValue(analysisEncoders, "bar", "bar2"))
+			expectQueryExpansion(e, "kind(rule, @@main+//foo/bar/...)", newQueryExpansionValue("@@main+//foo/bar:y"))
+			expectQueryExpansion(e, "kind(rule, @@main+//foo/bar2/...)", newQueryExpansionValue("@@main+//foo/bar2:z"))
+
+			labels, err := computeQueryExpansion(e, "kind(rule, @@main+//foo/...)")
+			require.NoError(t, err)
+			require.Equal(t, []string{"@@main+//foo/bar:y", "@@main+//foo/bar2:z"}, labels)
 		})
 
 		t.Run("MissingDependencies", func(t *testing.T) {
@@ -1109,7 +1166,7 @@ func TestQueryExpansion(t *testing.T) {
 		expectPackagesAtAndBelow := func(e *MockQueryExpansionEnvironmentForTesting, basePackage string, packageAtBasePackage bool, packagesBelowBasePackage ...string) {
 			e.EXPECT().GetPackagesAtAndBelowValue(
 				eqKey((&model_analysis_pb.PackagesAtAndBelow_KeyBuilder{}).SetBasePackage(basePackage).SetPattern(allPackagesPattern)),
-			).Return(testMessageBuilderView[model_analysis_pb.PackagesAtAndBelow_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](setTestStrings((&model_analysis_pb.PackagesAtAndBelow_ValueBuilder{}).
+			).Return(testMessageBuilderView[model_analysis_pb.PackagesAtAndBelow_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](setTestPathNodes((&model_analysis_pb.PackagesAtAndBelow_ValueBuilder{}).
 				SetPackageAtBasePackage(packageAtBasePackage), packagesBelowBasePackage, (*model_analysis_pb.PackagesAtAndBelow_ValueBuilder).SetPackagesBelowBasePackage))))
 		}
 
