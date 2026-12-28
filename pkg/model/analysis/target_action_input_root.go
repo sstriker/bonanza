@@ -39,10 +39,19 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetActionInputRootValue(ct
 			patchedID.Patcher,
 		),
 	)
+	patchedID = model_core.Patch(e, id)
+	command := e.GetTargetActionCommandValue(
+		model_core.NewPatchedMessage(
+			(&model_analysis_pb.TargetActionCommand_KeyBuilder{}).
+				SetId(patchedID.Message),
+			patchedID.Patcher,
+		),
+	)
 	directoryCreationParameters, gotDirectoryCreationParameters := e.GetDirectoryCreationParametersObject(&model_analysis_pb.DirectoryCreationParameters_KeyBuilder{})
 	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
 	fileCreationParametersMessage := e.GetFileCreationParametersValue(&model_analysis_pb.FileCreationParameters_KeyBuilder{})
 	if !action.IsSet() ||
+		!command.IsSet() ||
 		!gotAnalysisReaders ||
 		!gotDirectoryCreationParameters ||
 		!gotDirectoryReaders ||
@@ -76,6 +85,16 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetActionInputRootValue(ct
 		return PatchedTargetActionInputRootValue[TMetadata]{}, fmt.Errorf("failed to get initial output directory: %w", err)
 	}
 	outputDirectory.MergeDirectoryContents(initialOutputDirectory)
+
+	// Add param files to which arguments of the command have been
+	// spilled.
+	for _, paramFile := range command.Message.GetParamFiles().All() {
+		name, ok := path.NewComponent(paramFile.GetName())
+		if !ok {
+			return PatchedTargetActionInputRootValue[TMetadata]{}, fmt.Errorf("invalid param file name %#v", paramFile.GetName())
+		}
+		outputDirectory.AddFile(name, model_core.Nested(command, paramFile.GetProperties()))
+	}
 
 	// Add input files.
 	inputs, err := spill.GetList(ctx, analysisReaders.TargetActionDefinition, actionDefinition, model_analysis_pb.TargetActionDefinitionView.GetInputs)
