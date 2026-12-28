@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modification times of files created by actions</title>
+<style>
+:root{--fg:#1b1f24;--mut:#5b6570;--line:#c9d1d9;--acc:#0b5cad;--bad:#b42318;--ok:#1a7f37;--bg:#fff;--soft:#f5f7f9}
+body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:var(--fg);background:var(--bg);max-width:920px;margin:2rem auto;padding:0 1.2rem}
+h1{font-size:1.7rem;margin:.2rem 0 .6rem}h2{font-size:1.2rem;margin:2rem 0 .5rem;border-bottom:1px solid var(--line);padding-bottom:.2rem}h3{font-size:1rem;margin:1.2rem 0 .3rem}
+p,li{margin:.35rem 0}code,pre{font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}code{background:var(--soft);padding:.05rem .25rem;border-radius:3px}
+pre{background:var(--soft);padding:.7rem .9rem;border-radius:5px;overflow:auto}pre code{background:none;padding:0}
+table{border-collapse:collapse;width:100%;margin:.6rem 0;font-size:14px}th,td{border:1px solid var(--line);padding:.3rem .5rem;text-align:left;vertical-align:top}th{background:var(--soft)}
+.decision{border-left:4px solid var(--acc);background:var(--soft);padding:.6rem .9rem;margin:.8rem 0}
+figure{margin:1rem 0;border:1px solid var(--line);border-radius:5px;padding:.6rem}figcaption{font-size:13.5px;color:var(--mut);margin-top:.4rem}
+svg{max-width:100%;height:auto;display:block;margin:0 auto}svg text{font:12px -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1b1f24}
+.tag{font-size:12px;border:1px solid var(--line);border-radius:3px;padding:0 .3rem;white-space:nowrap}.m{color:var(--ok)}.s{color:var(--acc)}.e{color:#8a5a00}.r{color:var(--mut)}
+.meta{color:var(--mut);font-size:13.5px}
+</style>
+</head>
+<body>
+
+<p class="meta">Design note · Bonanza worker / bb-remote-execution virtual file system · upstream main <code>ca19b7e7</code>, bb-remote-execution <code>b8de922b</code></p>
+<h1>Modification times of files created by actions</h1>
+<div class="decision"><strong>Decision.</strong>
+The virtual file system keeps the modification time that its front end (FUSE, NFSv4, WinFSP) sets on every regular file and directory a command creates or modifies, for the lifetime of the build directory. Regular input files report the fixed time 2000-01-01 until they are modified.
+Nothing is added to the storage format: outputs are captured without times, so identical outputs remain identical objects.
+The change is made in bb-remote-execution's <code>pkg/filesystem/virtual</code> and carried as a patch until it lands; Bonanza changes two file factories and two constructor calls.</div>
+
+<h2>1. Problem</h2>
+<p><code>bonanza_worker</code> mounts build directories through bb-remote-execution's FUSE server, which enables <code>CAP_WRITEBACK_CACHE</code>. In that mode the kernel maintains the modification time of regular files itself, ignores the server's value while the inode is cached, and hands the time to the server through <code>SETATTR</code> with <code>FATTR_MTIME</code> when it writes the inode back. A newly instantiated inode takes the server's value.</p>
+<p>The server side does not hold up its end:</p>
+<ul>
+<li><code>simpleRawFileSystem.SetAttr()</code> forwards <code>FATTR_SIZE</code>, <code>FATTR_MODE</code>, <code>FATTR_UID</code> and <code>FATTR_GID</code>, and drops <code>FATTR_MTIME</code>. The NFSv4 and WinFSP front ends do forward it (<code>Attributes.SetLastDataModificationTime()</code>).</li>
+<li>Pool-backed files (<code>fileBackedFile</code>) have no modification time. They report the mount-wide default, 2000-01-01. In-memory directories do track one, set on every mutation.</li>
+</ul>
+<p>A file a command writes therefore has the right time until the kernel evicts its inode, and 2000-01-01 afterwards. A file created without writing data (<code>: &gt; stamp</code>) has 2000-01-01 from the start, as does every file on NFSv4 mounts, where the server's value is always used.</p>
+<figure><svg viewBox="0 0 860 380" width="860" role="img"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1b1f24"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#b42318"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1a7f37"/></marker></defs><text x="430.0" y="20" text-anchor="middle" font-weight="600">Before: the modification time changes when the kernel evicts the inode</text><rect x="10.0" y="34" width="120" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="70.0" y="50" text-anchor="middle" font-weight="600">command</text><rect x="233.6" y="34" width="152.8" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="310.0" y="50" text-anchor="middle" font-weight="600">Linux kernel (FUSE)</text><rect x="477.2" y="34" width="145.6" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="550.0" y="50" text-anchor="middle" font-weight="600">bonanza_worker VFS</text><rect x="730.0" y="34" width="120" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="790.0" y="50" text-anchor="middle" font-weight="600">storage</text><line x1="70.0" y1="58" x2="70.0" y2="372" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="310.0" y1="58" x2="310.0" y2="372" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="550.0" y1="58" x2="550.0" y2="372" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="790.0" y1="58" x2="790.0" y2="372" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="70.0" y1="80" x2="307.0" y2="80" stroke="#1b1f24" marker-end="url(#a)"/><text x="190.0" y="75" text-anchor="middle" style="fill:#1b1f24">write(out.o); close</text><rect x="165.5" y="96" width="289.0" height="21" rx="3" fill="#fffbe6" stroke="#1b1f24" stroke-opacity=".5"/><text x="310.0" y="111" text-anchor="middle" style="fill:#1b1f24">writeback cache: kernel owns mtime = T1</text><line x1="310.0" y1="140" x2="547.0" y2="140" stroke="#1b1f24" marker-end="url(#a)"/><text x="430.0" y="135" text-anchor="middle" style="fill:#1b1f24">WRITE …; SETATTR(FATTR_MTIME = T1)</text><rect x="377.5" y="156" width="345.0" height="21" rx="3" fill="#fdecea" stroke="#b42318" stroke-opacity=".5"/><text x="550.0" y="171" text-anchor="middle" style="fill:#b42318">FATTR_MTIME is dropped; file has no mtime field</text><line x1="70.0" y1="200" x2="307.0" y2="200" stroke="#1b1f24" marker-end="url(#a)"/><text x="190.0" y="195" text-anchor="middle" style="fill:#1b1f24">stat(out.o) → T1</text><rect x="197.0" y="216" width="226.0" height="21" rx="3" fill="#fffbe6" stroke="#1b1f24" stroke-opacity=".5"/><text x="310.0" y="231" text-anchor="middle" style="fill:#1b1f24">memory pressure: inode evicted</text><line x1="70.0" y1="260" x2="307.0" y2="260" stroke="#1b1f24" marker-end="url(#a)"/><text x="190.0" y="255" text-anchor="middle" style="fill:#1b1f24">stat(out.o)</text><line x1="310.0" y1="290" x2="547.0" y2="290" stroke="#1b1f24" marker-end="url(#a)"/><text x="430.0" y="285" text-anchor="middle" style="fill:#1b1f24">LOOKUP / GETATTR</text><line x1="550.0" y1="320" x2="313.0" y2="320" stroke="#b42318" stroke-dasharray="5 3" marker-end="url(#ab)"/><text x="430.0" y="315" text-anchor="middle" style="fill:#b42318">mtime = 2000-01-01 (mount default)</text><line x1="310.0" y1="350" x2="73.0" y2="350" stroke="#b42318" stroke-dasharray="5 3" marker-end="url(#ab)"/><text x="190.0" y="345" text-anchor="middle" style="fill:#b42318">2000-01-01: out.o is now older than its sources</text></svg><figcaption>Figure 1. On main the modification time of a file an action created is only correct while the kernel happens to cache its inode.</figcaption></figure>
+<p>Tools that compare times within one action are affected: <code>make</code> (targets against prerequisites; Automake's rebuild rules for <code>configure</code>, <code>Makefile.in</code>, <code>aclocal.m4</code>), <code>ninja</code> (outputs against inputs and <code>.ninja_log</code>), CMake's regeneration check, and Python (<code>.pyc</code> files record the source's time). A long or memory-hungry action sees files that were up to date become stale, or the reverse. freedesktop-sdk builds every package as one such action.</p>
+
+<h2>2. Supporting a Bazel feature: status, reach, decision</h2>
+<table>
+<tr><th>Status</th><td>Modification times that advance on write are POSIX file system behaviour, not a Bazel feature. Bazel runs local actions on a real file system, where this holds. REv2 has optional <code>NodeProperties.mtime</code> and <code>Command.output_node_properties</code> for carrying times <em>between</em> actions; Bazel neither sends nor requests them (its only <code>NodeProperties</code> use is the <code>bazel_tool_input</code> marker), and bb-remote-execution does not implement them.</td></tr>
+<tr><th>Reach</th><td>Within an action: actions that run make, ninja or an Autotools/CMake/Meson build, which includes rules_foreign_cc and the elements of freedesktop-sdk; no repository count was taken, as this is file system behaviour rather than an API. Between actions: no user found. BuildStream itself stages all files with one fixed time (<code>BST_ARBITRARY_TIMESTAMP</code>, 2011-11-11 11:11:11 UTC).</td></tr>
+<tr><th>Decision</th><td>Implement times within an action. Do not store times. <strong>Unlike REv2</strong>, there is no way to request that output times are captured, and <strong>unlike Bazel's local execution</strong>, a consuming action does not see the time at which an input was produced, because that would make its result depend on when its inputs were built. A build that needs a time sets it itself (<code>touch -d</code>) in the consuming action.</td></tr>
+</table>
+
+<h2>3. Design</h2>
+<h3>3.1 State</h3>
+<pre><code>// bb-remote-execution, pkg/filesystem/virtual/pool_backed_file_allocator.go
+type fileBackedFile struct {
+    ...
+    lastDataModificationTime time.Time   // guarded by lock; 24 bytes
+}</code></pre>
+<p>No new interface, attribute or message. <code>virtual.Attributes</code> already carries <code>LastDataModificationTime</code> in both directions, with the zero <code>time.Time</code> meaning "the server's current time" (the convention the NFSv4 front end uses for <code>SET_TO_SERVER_TIME4</code>).</p>
+
+<h3>3.2 One writer per mount</h3>
+<p>A node stores the time it is given through <code>VirtualSetAttributes()</code> and nothing else changes it. Who gives it depends on who owns times on that kind of mount:</p>
+<table>
+<tr><th>Front end</th><th>Owner of times of regular files</th><th>What the front end does</th></tr>
+<tr><td>FUSE, writeback cache</td><td>kernel</td><td><code>SetAttr()</code> forwards <code>FATTR_MTIME</code> as <code>SetLastDataModificationTime(t)</code>, and <code>FATTR_MTIME_NOW</code> as the zero time.</td></tr>
+<tr><td>NFSv4</td><td>server</td><td>Forwards <code>time_modify_set</code> (present). In addition, <code>WRITE</code> and a size-changing <code>SETATTR</code> set the zero time.</td></tr>
+<tr><td>WinFSP</td><td>server</td><td>Sets the time on cleanup when <code>FspCleanupSetLastWriteTime</code> is given (present).</td></tr>
+</table>
+<p>Because <code>VirtualWrite()</code> itself does not touch the time, a FUSE <code>WRITE</code> that reaches the server after the <code>SETATTR</code> carrying the kernel's time (background writeback does not order them) cannot replace that time with a later one.</p>
+
+<h3>3.3 Nodes (bb-remote-execution, <code>pkg/filesystem/virtual</code>)</h3>
+<ol>
+<li><strong>Pool-backed files.</strong> <code>NewFile()</code> sets the time to the clock's current time, which is what the kernel receives in the reply to <code>CREATE</code>. <code>VirtualSetAttributes()</code> stores a provided time, substituting the current time for zero, and increments <code>changeID</code>. <code>VirtualGetAttributes()</code> reports it. <code>NewPoolBackedFileAllocator()</code> takes a <code>clock.Clock</code>, as <code>NewInMemoryPrepopulatedDirectory()</code> does; its callers in <code>bb_worker</code> are updated in the same change.</li>
+<li><strong>In-memory directories.</strong> <code>VirtualSetAttributes()</code> stores a provided time in the existing <code>contents.lastDataModificationTime</code>. Directories keep setting it from the clock when they are instantiated and on every mutation, as the kernel does not own directory times.</li>
+<li><strong>FUSE attributes.</strong> <code>populateAttr()</code> encodes times before 1970 correctly (seconds from <code>Unix()</code>, nanoseconds from <code>Nanosecond()</code>).</li>
+<li><strong>Symlinks and special files</strong> report the mount default and ignore the attribute.</li>
+</ol>
+<h3>3.4 Bonanza (<code>pkg/model/filesystem/virtual</code>, <code>pkg/model/command</code>)</h3>
+<ol start="5">
+<li><strong>Writable input files</strong> are pool-backed files created when first looked up; their contents are provided lazily by a hole source, not written. <code>objectInitializedFileFactory.LookupFile()</code> sets their time to <code>filesystem.DeterministicFileModificationTimestamp</code> (the value the mounts use as default) through <code>VirtualSetAttributes()</code> before returning the file, so that it does not depend on when, or whether, a command first touches the file.</li>
+<li><strong>Read-only input files.</strong> <code>objectBackedFile.VirtualSetAttributes()</code> returns <code>StatusErrPerm</code> for a time, as it does for permissions and ownership. Accepting it would let the kernel show the new time until it evicts the inode and 2000-01-01 afterwards.</li>
+<li><code>localExecutor</code> passes its clock to the two <code>NewPoolBackedFileAllocator()</code> calls.</li>
+</ol>
+<figure><svg viewBox="0 0 860 290" width="860" role="img"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1b1f24"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#b42318"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1a7f37"/></marker></defs><text x="20" y="22" text-anchor="start" font-weight="600">Which modification time does a node report?</text><rect x="20" y="40" width="250" height="50" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/><text x="145.0" y="62.0" text-anchor="middle">input file, read-only</text><text x="145.0" y="78.0" text-anchor="middle" style="fill:#5b6570">object-backed, stateless handle</text><rect x="20" y="100" width="250" height="50" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/><text x="145.0" y="122.0" text-anchor="middle">input file, writable</text><text x="145.0" y="138.0" text-anchor="middle" style="fill:#5b6570">needs_writable_input_files</text><rect x="20" y="160" width="250" height="50" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/><text x="145.0" y="182.0" text-anchor="middle">regular file created by the command</text><text x="145.0" y="198.0" text-anchor="middle" style="fill:#5b6570">pool-backed file</text><rect x="20" y="220" width="250" height="50" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/><text x="145.0" y="242.0" text-anchor="middle">directory (input or created)</text><text x="145.0" y="258.0" text-anchor="middle" style="fill:#5b6570">in-memory directory</text><rect x="330" y="40" width="230" height="50" rx="5" fill="#e9f6ec" stroke="#1a7f37"/><text x="445.0" y="69.0" text-anchor="middle">2000-01-01; setting it fails</text><rect x="330" y="100" width="230" height="50" rx="5" fill="#e9f6ec" stroke="#1a7f37"/><text x="445.0" y="129.0" text-anchor="middle">2000-01-01 until the kernel sets it</text><rect x="330" y="160" width="230" height="50" rx="5" fill="#fffbe6" stroke="#d4b106"/><text x="445.0" y="189.0" text-anchor="middle">creation, then what the kernel sets</text><rect x="330" y="220" width="230" height="50" rx="5" fill="#fffbe6" stroke="#d4b106"/><text x="445.0" y="242.0" text-anchor="middle">worker clock at last mutation</text><text x="445.0" y="258.0" text-anchor="middle" style="fill:#5b6570">or the time set through utimensat()</text><rect x="630" y="130" width="210" height="50" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/><text x="735.0" y="152.0" text-anchor="middle" font-weight="600">captured outputs: no time</text><text x="735.0" y="168.0" text-anchor="middle" style="fill:#5b6570">identical contents → identical object</text><line x1="270" y1="65" x2="330" y2="65" stroke="#1b1f24" marker-end="url(#a)"/><line x1="270" y1="125" x2="330" y2="125" stroke="#1b1f24" marker-end="url(#a)"/><line x1="270" y1="185" x2="330" y2="185" stroke="#1b1f24" marker-end="url(#a)"/><line x1="270" y1="245" x2="330" y2="245" stroke="#1b1f24" marker-end="url(#a)"/><line x1="560" y1="65" x2="630" y2="140" stroke="#1b1f24" marker-end="url(#a)"/><line x1="560" y1="125" x2="630" y2="150" stroke="#1b1f24" marker-end="url(#a)"/><line x1="560" y1="185" x2="630" y2="160" stroke="#1b1f24" marker-end="url(#a)"/><line x1="560" y1="245" x2="630" y2="172" stroke="#1b1f24" marker-end="url(#a)"/></svg><figcaption>Figure 2. Regular input files report one fixed time until the command modifies them, files the command creates carry a real one, directories follow the worker clock, and no time reaches storage.</figcaption></figure>
+<figure><svg viewBox="0 0 860 360" width="860" role="img"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1b1f24"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#b42318"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1a7f37"/></marker></defs><text x="430.0" y="20" text-anchor="middle" font-weight="600">After: the virtual file system keeps what the kernel reports; storage is unaffected</text><rect x="10.0" y="34" width="120" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="70.0" y="50" text-anchor="middle" font-weight="600">command</text><rect x="233.6" y="34" width="152.8" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="310.0" y="50" text-anchor="middle" font-weight="600">Linux kernel (FUSE)</text><rect x="477.2" y="34" width="145.6" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="550.0" y="50" text-anchor="middle" font-weight="600">bonanza_worker VFS</text><rect x="730.0" y="34" width="120" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="790.0" y="50" text-anchor="middle" font-weight="600">storage</text><line x1="70.0" y1="58" x2="70.0" y2="352" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="310.0" y1="58" x2="310.0" y2="352" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="550.0" y1="58" x2="550.0" y2="352" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="790.0" y1="58" x2="790.0" y2="352" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="70.0" y1="80" x2="307.0" y2="80" stroke="#1b1f24" marker-end="url(#a)"/><text x="190.0" y="75" text-anchor="middle" style="fill:#1b1f24">write(out.o); close</text><line x1="310.0" y1="110" x2="547.0" y2="110" stroke="#1b1f24" marker-end="url(#a)"/><text x="430.0" y="105" text-anchor="middle" style="fill:#1b1f24">WRITE …; SETATTR(FATTR_MTIME = T1)</text><rect x="342.5" y="126" width="415.0" height="21" rx="3" fill="#e9f6ec" stroke="#1a7f37" stroke-opacity=".5"/><text x="550.0" y="141" text-anchor="middle" style="fill:#1a7f37">file.lastDataModificationTime = T1 (only writer: SETATTR)</text><rect x="197.0" y="156" width="226.0" height="21" rx="3" fill="#fffbe6" stroke="#1b1f24" stroke-opacity=".5"/><text x="310.0" y="171" text-anchor="middle" style="fill:#1b1f24">memory pressure: inode evicted</text><line x1="70.0" y1="200" x2="307.0" y2="200" stroke="#1b1f24" marker-end="url(#a)"/><text x="190.0" y="195" text-anchor="middle" style="fill:#1b1f24">stat(out.o)</text><line x1="310.0" y1="230" x2="547.0" y2="230" stroke="#1b1f24" marker-end="url(#a)"/><text x="430.0" y="225" text-anchor="middle" style="fill:#1b1f24">LOOKUP / GETATTR</text><line x1="550.0" y1="260" x2="313.0" y2="260" stroke="#1a7f37" stroke-dasharray="5 3" marker-end="url(#ag)"/><text x="430.0" y="255" text-anchor="middle" style="fill:#1a7f37">mtime = T1</text><rect x="419.5" y="286" width="261.0" height="21" rx="3" fill="#fffbe6" stroke="#1b1f24" stroke-opacity=".5"/><text x="550.0" y="301" text-anchor="middle" style="fill:#1b1f24">command exits; outputs are captured</text><line x1="550.0" y1="330" x2="787.0" y2="330" stroke="#1b1f24" marker-end="url(#a)"/><text x="670.0" y="325" text-anchor="middle" style="fill:#1b1f24">FileProperties{contents, is_executable}  (no mtime)</text></svg><figcaption>Figure 3. On FUSE the time the kernel hands over on writeback is kept by the virtual file system and returned after eviction, while the captured output carries no time.</figcaption></figure>
+
+<h3>3.5 Invariants</h3>
+<ul>
+<li><strong>I1.</strong> Within one build directory, <code>stat()</code> of a regular file returns the same modification time before and after the kernel evicts it.</li>
+<li><strong>I2.</strong> A regular input file that the command did not modify reports 2000-01-01, in every execution. Regular inputs are therefore never newer than a file the command produces.</li>
+<li><strong>I3.</strong> No object written to storage depends on a modification time. <code>FileProperties</code> stays <code>{contents, is_executable}</code>; <code>DirectoryProperties</code> is unchanged. Action keys, result objects and the evaluation cache are unaffected, and no schema changes.</li>
+</ul>
+
+<h3>3.6 Cost</h3>
+<table>
+<tr><th>Resource</th><th>Cost</th></tr>
+<tr><td>Storage, per file</td><td>0 bytes; format unchanged</td></tr>
+<tr><td>Worker memory, per file created or made writable</td><td>24 bytes (<code>time.Time</code>) next to a file pool entry</td></tr>
+<tr><td>FUSE requests</td><td>none added: the kernel already sends these <code>SETATTR</code> requests</td></tr>
+<tr><td>FUSE write path</td><td>unchanged</td></tr>
+<tr><td>NFSv4 write path</td><td>one <code>VirtualSetAttributes()</code> call (one lock acquisition, one clock read) per <code>WRITE</code></td></tr>
+</table>
+
+<h2>4. Determinism and caching</h2>
+<ul>
+<li>Outputs: by I3, two executions that produce the same bytes at different times produce the same objects.</li>
+<li>Commands can observe wall-clock time through <code>stat()</code> of regular files they created. On FUSE that is already the case while the inode is cached. On NFSv4, and for files created without writing, it is new: a command that copies such a time into an output (<code>tar</code>, <code>ar</code>, <code>.pyc</code>) produces 2000-01-01 there today and a wall-clock time with this change, as it does on any other file system. That is for the command to fix (<code>SOURCE_DATE_EPOCH</code>, <code>ar D</code>).</li>
+<li>Directories report worker wall-clock times, input directories included, with or without this change. <code>TODO</code>: give directories that are instantiated from the input root the fixed time.</li>
+<li>The time a file gets at creation comes from the worker's clock and later times from the kernel's coarse clock, which lags by up to one tick (4 ms at 250 Hz). A file written within a tick after another was created can appear older than it. <code>TODO</code>.</li>
+</ul>
+
+<h2>5. Where the change goes</h2>
+<table>
+<tr><th>Repository</th><th>Change</th></tr>
+<tr><td>buildbarn/bb-remote-execution</td><td>3.2 and 3.3, with tests for the FUSE and NFSv4 front ends, pool-backed files and in-memory directories. It also fixes <code>bb_worker</code> on virtual build directories. Sent upstream as one pull request.</td></tr>
+<tr><td>bonanzabuild/bonanza</td><td>3.4, plus <code>patches/com_github_buildbarn_bb_remote_execution/file-modification-times.diff</code> in <code>MODULE.bazel</code> until the dependency is bumped. The pull request stays open as the tracking issue until then.</td></tr>
+<tr><td>bb-storage, Bonanza storage, <code>.pr</code> files</td><td>none</td></tr>
+</table>
+
+<h2>6. Existing mechanisms and overlap</h2>
+<table>
+<tr><th>Where</th><th>What</th><th>Relation</th></tr>
+<tr><td>bb-remote-execution <code>526ba77</code> "Make the VFS API more complete"</td><td>NFSv4 and WinFSP forward set-time requests; zero time means "now"</td><td>Reused. The FUSE front end follows the same convention; pool-backed files honour it.</td></tr>
+<tr><td>bb-remote-execution #242</td><td>Enables the FUSE writeback cache through go-fuse's <code>ExtraCapabilities</code></td><td>Makes the kernel the owner of times of regular files, which requires the server side described here.</td></tr>
+<tr><td>bb-remote-execution #55 (closed unmerged), bb-storage #60</td><td>Fixed 2011-11-11 times on hardlinked input files for BuildStream</td><td>About native build directories and inputs. Inputs here stay fixed too.</td></tr>
+<tr><td>bonanzabuild/bonanza issues and PRs</td><td>Searched "modification time", "mtime": no hits</td><td>No overlap.</td></tr>
+</table>
+
+<h2>7. Evidence</h2>
+<table>
+<tr><th>Claim</th><th>Value</th><th>Kind</th></tr>
+<tr><td>An action creates files, calls <code>sync</code>, writes 2 to <code>/proc/sys/vm/drop_caches</code> and calls <code>stat</code></td><td>times read 2000-01-01</td><td><span class="tag m">measured</span> by prototype <code>70513154</code> on its parent commit; the code involved is unchanged on <code>ca19b7e7</code>; not re-run</td></tr>
+<tr><td>Memory per file</td><td>24 bytes</td><td><span class="tag e">estimated</span> from the layout of <code>time.Time</code> on 64-bit</td></tr>
+<tr><td>Kernel clock lag behind the worker clock</td><td>≤ 4 ms</td><td><span class="tag e">estimated</span> from <code>CONFIG_HZ=250</code></td></tr>
+<tr><td>Size of the prototype's dependency patch</td><td>233 added lines, most of them tests</td><td><span class="tag m">measured</span></td></tr>
+</table>
+<p>Not measured: this design after eviction on FUSE and NFSv4, the number of spurious rebuilds in a freedesktop-sdk build before and after, and the cost of running without the writeback cache (the mount code states it speeds up workloads with many small writes). By inspection of sources: the kernel keeps mtime, ctime and size of regular files under the writeback cache and flushes times with <code>SETATTR</code> (<code>fuse_get_cache_mask()</code>, <code>fuse_flush_times()</code>, <code>fuse-io.rst</code>); the FUSE front end drops <code>FATTR_MTIME</code> while NFSv4 and WinFSP forward set-time requests; BuildStream stages files with one fixed time (<code>BST_ARBITRARY_TIMESTAMP</code>).</p>
+
+<h2>8. Open questions</h2>
+<ol>
+<li><strong>Should the change time (ctime) be kept as well?</strong> The kernel sends <code>FATTR_CTIME</code> in the same request. Recommendation: no; no tool that needs it has been identified. Leave a <code>TODO</code> in <code>SetAttr()</code>.</li>
+<li><strong>Should directories instantiated from the input root report the fixed time?</strong> Recommendation: yes, as a follow-up in bb-remote-execution (<code>InitialContentsFetcher</code> directories start at the mount default instead of the clock). It is independent of this change and alters behaviour that exists today.</li>
+<li><strong>Should times be carried between actions (REv2 <code>node_properties</code>)?</strong> Recommendation: no. Nothing found needs it, BuildStream does not do it either, and it would put a time into every <code>FileProperties</code> and break I3.</li>
+</ol>
+
+</body>
+</html>

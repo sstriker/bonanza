@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A jobserver for actions that run their own parallel builds</title>
+<style>
+:root{--fg:#1b1f24;--mut:#5b6570;--line:#c9d1d9;--acc:#0b5cad;--bad:#b42318;--ok:#1a7f37;--bg:#fff;--soft:#f5f7f9}
+body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:var(--fg);background:var(--bg);max-width:920px;margin:2rem auto;padding:0 1.2rem}
+h1{font-size:1.7rem;margin:.2rem 0 .6rem}h2{font-size:1.2rem;margin:2rem 0 .5rem;border-bottom:1px solid var(--line);padding-bottom:.2rem}h3{font-size:1rem;margin:1.2rem 0 .3rem}
+p,li{margin:.35rem 0}code,pre{font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}code{background:var(--soft);padding:.05rem .25rem;border-radius:3px}
+pre{background:var(--soft);padding:.7rem .9rem;border-radius:5px;overflow:auto}pre code{background:none;padding:0}
+table{border-collapse:collapse;width:100%;margin:.6rem 0;font-size:14px}th,td{border:1px solid var(--line);padding:.3rem .5rem;text-align:left;vertical-align:top}th{background:var(--soft)}
+.decision{border-left:4px solid var(--acc);background:var(--soft);padding:.6rem .9rem;margin:.8rem 0}
+figure{margin:1rem 0;border:1px solid var(--line);border-radius:5px;padding:.6rem}figcaption{font-size:13.5px;color:var(--mut);margin-top:.4rem}
+svg{max-width:100%;height:auto;display:block;margin:0 auto}svg text{font:12px -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1b1f24}
+.tag{font-size:12px;border:1px solid var(--line);border-radius:3px;padding:0 .3rem;white-space:nowrap}.m{color:var(--ok)}.s{color:var(--acc)}.e{color:#8a5a00}.r{color:var(--mut)}
+.meta{color:var(--mut);font-size:13.5px}
+</style>
+</head>
+<body>
+
+<p class="meta">Design note · Bonanza worker · upstream main <code>ca19b7e7</code>, bb-remote-execution <code>b8de922b</code></p>
+<h1>A jobserver for actions that run their own parallel builds</h1>
+<div class="decision"><strong>Decision.</strong>
+<code>bonanza_worker</code> serves the GNU make jobserver protocol (named-FIFO style) to actions that ask for it. An action asks by using a new <code>StringTemplate</code> directive that expands to the path of a FIFO of its own; the number of jobs is never part of the action.
+One pool per worker process holds <code>max(P − running actions, 0)</code> tokens and divides them over those FIFOs according to what each action can use. The scheduler, the runner and bb-remote-execution do not change.</div>
+
+<h2>1. Problem</h2>
+<p>Some actions are builds in themselves: a freedesktop-sdk element runs <code>configure &amp;&amp; make</code> or <code>meson &amp;&amp; ninja</code> for a whole package, and rules_foreign_cc does the same for a library. Such a command chooses its own number of jobs, <code>-jN</code>. A worker runs up to <code>concurrency</code> actions at a time on <em>P</em> processors, and neither side knows about the other:</p>
+<ul>
+<li><code>N = 1</code>: a worker that runs one such action leaves <em>P</em> − 1 processors idle.</li>
+<li><code>N = P</code>: a worker that runs <em>C</em> of them has up to <em>C</em> · <em>P</em> runnable jobs, each with its own memory.</li>
+<li><code>N</code> is in the arguments or environment of the command, so it is part of the action. Tuning it re-executes every action. <code>-j$(nproc)</code> avoids that by making the result depend on the worker instead.</li>
+</ul>
+<figure><svg viewBox="0 0 860 250" width="860" role="img"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1b1f24"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#b42318"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1a7f37"/></marker></defs><text x="215" y="20" text-anchor="middle" font-weight="600">Before: -j is fixed in the action</text><text x="645" y="20" text-anchor="middle" font-weight="600">After: tokens follow the load</text><line x1="40" y1="200" x2="400" y2="200" stroke="#1b1f24"/><line x1="40" y1="200" x2="40" y2="36" stroke="#1b1f24"/><line x1="40" y1="186" x2="400" y2="186" stroke="#1a7f37" stroke-dasharray="4 3"/><text x="402" y="190" text-anchor="start" style="fill:#1a7f37">16</text><rect x="70" y="199" width="50" height="1" fill="#0b5cad"/><text x="95" y="216" text-anchor="middle">1 action, -j1</text><text x="95" y="194" text-anchor="middle">1</text><rect x="150" y="186" width="50" height="14" fill="#0b5cad"/><text x="175" y="216" text-anchor="middle">1, -j16</text><text x="175" y="180" text-anchor="middle">16</text><rect x="240" y="186" width="50" height="14" fill="#0b5cad"/><text x="265" y="216" text-anchor="middle">16, -j1</text><text x="265" y="180" text-anchor="middle">16</text><rect x="320" y="52" width="50" height="148" fill="#b42318"/><text x="345" y="216" text-anchor="middle">16, -j16</text><text x="345" y="46" text-anchor="middle" style="fill:#b42318">169 (up to 256)</text><text x="40" y="234" text-anchor="start" style="fill:#5b6570">peak runnable jobs on a 16-processor worker</text><line x1="470" y1="200" x2="830" y2="200" stroke="#1b1f24"/><line x1="470" y1="200" x2="470" y2="36" stroke="#1b1f24"/><line x1="470" y1="186" x2="830" y2="186" stroke="#1a7f37" stroke-dasharray="4 3"/><text x="832" y="190" text-anchor="start" style="fill:#1a7f37">16</text><rect x="510" y="186" width="50" height="14" fill="#1a7f37"/><text x="535" y="216" text-anchor="middle">1 action</text><text x="535" y="180" text-anchor="middle">1 + 15</text><rect x="610" y="186" width="50" height="14" fill="#1a7f37"/><text x="635" y="216" text-anchor="middle">4 actions</text><text x="635" y="180" text-anchor="middle">4 × (1 + 3)</text><rect x="710" y="186" width="50" height="14" fill="#1a7f37"/><text x="735" y="216" text-anchor="middle">16 actions</text><text x="735" y="180" text-anchor="middle">16 × (1 + 0)</text><text x="470" y="234" text-anchor="start" style="fill:#5b6570">implicit slot + tokens per action; the action is the same in all three</text></svg><figcaption>Figure 1. A fixed -j is either idle or oversubscribed depending on what else the worker runs, whereas tokens keep the number of runnable jobs at the number of processors without changing the action.</figcaption></figure>
+
+<h2>2. Supporting a Bazel feature: status, reach, decision</h2>
+<table>
+<tr><th>Status</th><td>Bazel has no jobserver. bazelbuild/bazel #10443 "Cooperative Parallelism" has been open since 2019. Bazel's mechanisms are static reservations: <code>resource_set</code>, <code>cpu:N</code> tags, <code>--local_resources</code>. Bonanza parses <code>resource_set</code> and <code>execution_requirements</code> and uses neither for scheduling. rules_foreign_cc sets <code>GNUMAKEFLAGS=-jN</code> and <code>CMAKE_BUILD_PARALLEL_LEVEL</code> from such a reservation (its #329 "Parallel build support" is open). BuildStream passes <code>-j%{max-jobs}</code> through <code>MAKEFLAGS</code>, keeps both out of cache keys (<code>environment-nocache</code>), and has no coordination between elements that build at the same time.</td></tr>
+<tr><th>Reach</th><td>No ruleset uses the declaration yet; the callers are rules_foreign_cc-style rules and the rules generated for freedesktop-sdk elements (not counted). The protocol is implemented by GNU make (FIFO style since 4.4, 2022), Ninja (client since 1.13, FIFO style only on POSIX), Cargo and rustc (<code>jobserver</code> crate 0.1.26, Rust 1.69), GCC LTO (12.3, 13.1), and through them CMake, Meson and Autotools builds. freedesktop-sdk 25.08 ships make 4.4.1 and Ninja 1.13.2.</td></tr>
+<tr><th>Decision</th><td>Implement it as a Bonanza extension. <strong>Unlike Bazel</strong>, an action can declare that its tools speak the jobserver protocol, and the worker then lets it use idle processors. Bazel ignores the declaration; a rule that relies on it and passes no <code>-jN</code> runs one job per action there.</td></tr>
+</table>
+
+<h2>3. Design</h2>
+<h3>3.1 Protocol</h3>
+<p>GNU make ≥ 4.4 named-FIFO style: <code>MAKEFLAGS</code> contains <code>--jobserver-auth=fifo:PATH</code>. A client owns one implicit job slot; for every further job it reads one byte from the FIFO and writes it back when the job ends.</p>
+<ul>
+<li>The pipe style (<code>--jobserver-auth=R,W</code>) needs file descriptors inherited from the process that owns the pool. Worker and runner are separate processes connected by gRPC, so it would force the pool into each runner. Ninja does not support it on POSIX.</li>
+<li>A path survives shells, wrappers and sandboxes that the action sets up itself, as long as they bind the FIFO's directory.</li>
+</ul>
+
+<h3>3.2 Opting in: schema change in <code>command.pr</code></h3>
+<pre><code>message StringTemplate {
+  message Part {
+    oneof directive {
+      google.protobuf.Empty input_root_absolute_path = 2;
+
+      // The absolute path of a FIFO through which the command can
+      // obtain job slots, using the protocol of GNU make 4.4 and
+      // later ("--jobserver-auth=fifo:"). The command MAY always run
+      // a single job. For every additional job it MUST read one byte
+      // from the FIFO, which it MUST write back when the job ends.
+      // The number of bytes that can be read depends on how many
+      // processors of the worker are idle. It may be zero.
+      google.protobuf.Empty jobserver_fifo_absolute_path = 3;
+    }
+    string suffix = 1;
+  }
+  ...
+}</code></pre>
+<ul>
+<li>The action states exactly which variable or argument receives the path. The worker sets no environment variable on its own, so everything the command is given is in the <code>Command</code> message and in its key. What is <em>not</em> in the key is the number of tokens.</li>
+<li>Whether to provide a FIFO is derived from the presence of the directive. There is no flag on the action and no switch on the worker.</li>
+<li>Workers that predate the directive fail the expansion ("part … does not contain a known directive"), so they do not run the command with a truncated <code>MAKEFLAGS</code>.</li>
+</ul>
+<p><strong>Why opt-in.</strong> GNU make 4.2 and 4.3 abort when they find a FIFO-style value in <code>MAKEFLAGS</code>: <code>*** internal error: invalid --jobserver-auth string 'fifo:…'. Stop.</code> A worker that added the variable to every action would break actions whose input root contains such a make, by a setting that is outside the action and its key. Only the author of the action knows its tools.</p>
+
+<h3>3.3 Opting in from Starlark</h3>
+<p>3.2 is what a worker sees. Rules cannot write templates, so they declare the capability instead: an action whose <code>execution_requirements</code> contain <code>"supports-jobserver"</code> gets <code>" --jobserver-auth=fifo:" + ⟨jobserver_fifo_absolute_path⟩</code> appended to its <code>MAKEFLAGS</code> environment variable (created if absent) when its <code>Command</code> is built. This follows the shape of Bazel's <code>supports-workers</code>: the rule declares a capability of its tool, the executor supplies the mechanism. <code>MAKEFLAGS</code> is the one variable that make, Ninja and the <code>jobserver</code> crate all read.</p>
+<ul>
+<li>No <code>-j</code> is added. A client that finds a jobserver takes its limit from the FIFO; a bare <code>-j</code> means "unlimited" to a tool that honours <code>-j</code> but not the jobserver.</li>
+<li>Tools only use the FIFO if no explicit <code>-jN</code> is given on their command line (make resets the jobserver with a warning, Ninja ignores it). Callers remove it: for freedesktop-sdk that is <code>MAKEFLAGS: -j%{max-jobs}</code> and <code>ninja -j ${JOBS}</code> in the buildstream-plugins defaults.</li>
+<li><code>TODO</code>: a way for rules to place the path in an argument, for tools that do not read <code>MAKEFLAGS</code>.</li>
+</ul>
+
+<h3>3.4 Worker state</h3>
+<pre><code>// bonanza_worker.proto, ApplicationConfiguration
+// Number of jobs that commands on this system should run in total.
+// Commands that use the jobserver share the processors that are not
+// used by other actions. Zero means that every command runs one job.
+uint32 jobserver_slots = 10;
+
+// pkg/jobserver
+type Pool struct {
+    slots   int                    // P
+    lock    sync.Mutex
+    running int                    // actions between Add() and release, with or without FIFO
+    members map[*member]struct{}   // actions that have a FIFO
+}
+type member struct {
+    fifo    *os.File  // O_RDWR|O_NONBLOCK, opened through the mount
+    given   int       // tokens written to the FIFO minus tokens the worker read back
+    target  int
+    reading bool      // a goroutine is blocked in fifo.Read()
+}</code></pre>
+<p>There is one <code>Pool</code> per <code>bonanza_worker</code> process, shared by all build directories and runners. A worker that uses several build directories, each with a runner in a mount namespace of its own, to run stable-path commands in parallel still has <em>P</em> processors. Several <code>bonanza_worker</code> processes on one machine each get a share of its processors through their own <code>jobserver_slots</code>.</p>
+
+<h3>3.5 Algorithm</h3>
+<p><code>localExecutor.Execute()</code>, for every action:</p>
+<ol>
+<li>While converting arguments and environment variables to runner templates, expand <code>jobserver_fifo_absolute_path</code> to the runner directive <code>build_directory_absolute_path</code> followed by <code>/&lt;build directory&gt;/jobserver/fifo</code>, and remember that the directive occurred.</li>
+<li>If it occurred, create directory <code>jobserver</code> containing FIFO <code>fifo</code> in the build directory, next to <code>root</code>, <code>tmp</code> and <code>server_logs</code>, by calling <code>VirtualMkdir()</code> and <code>VirtualMknod()</code> on the in-memory build directory before it is attached. bb-remote-execution's virtual file system has both; nothing is added to it. The FIFO is outside the input root, so it is not captured and does not collide with inputs. A directory of its own lets a sandboxing wrapper bind it.</li>
+<li>After <code>AddChild()</code>: open the FIFO through the mount path of the build directory (the kernel implements FIFOs, so the worker has to go through the mount as well), then <code>release := pool.Add(fifo)</code>, with <code>nil</code> for actions without the directive. <code>Add()</code> increments <code>running</code>, registers the member and rebalances.</li>
+<li>Run the command.</li>
+<li>After <code>Run</code> has returned: <code>release()</code> decrements <code>running</code>, removes the member, rebalances and closes the FIFO, which ends its reading goroutine.</li>
+</ol>
+<p><code>rebalance</code> runs with the lock held, whenever <code>running</code>, the set of members or any <code>given</code> changes, and every 50 ms while there are at least two members:</p>
+<ol>
+<li><code>spare = max(slots − running, 0)</code>.</li>
+<li>For each member, <code>unread</code> = number of bytes in its FIFO (<code>FIONREAD</code>). Its demand is unbounded if <code>unread = 0</code> (it uses everything it has), and <code>given − unread + 1</code> otherwise (what it uses, plus one token that shows when it wants more).</li>
+<li>Targets: hand out <code>spare</code> tokens one at a time to the member with the lowest target that is below its demand, preferring members that hold more; when all demands are met, hand out the rest the same way regardless of demand.</li>
+<li>For each member with <code>given &gt; target</code>: read up to <code>given − target</code> bytes without blocking and subtract what was read. If it is still above target and not <code>reading</code>, start its reading goroutine.</li>
+<li>For each member with <code>given &lt; target</code>: write <code>min(target − given, spare − Σ given)</code> bytes if that is positive, and add what was written.</li>
+</ol>
+<p>The reading goroutine of a member blocks in <code>fifo.Read()</code> of one byte without the lock (Go parks it in the poller; closing the file ends it). After each byte it takes the lock and decrements <code>given</code>; if <code>given &lt; target</code> by then, it writes the byte back and increments again. It rebalances, and exits when <code>given ≤ target</code>.</p>
+<p>With a single member, step 3 gives it all spare tokens and no timer runs.</p>
+<figure><svg viewBox="0 0 900 426" width="900" role="img"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1b1f24"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#b42318"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1a7f37"/></marker></defs><rect x="50.0" y="20" width="120" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="110.0" y="36" text-anchor="middle" font-weight="600">builder</text><rect x="220.0" y="20" width="120" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="280.0" y="36" text-anchor="middle" font-weight="600">bonanza_worker</text><rect x="390.0" y="20" width="120" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="450.0" y="36" text-anchor="middle" font-weight="600">jobserver pool</text><rect x="560.0" y="20" width="120" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="620.0" y="36" text-anchor="middle" font-weight="600">bb_runner</text><rect x="710.0" y="20" width="160.0" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="790.0" y="36" text-anchor="middle" font-weight="600">make / ninja / cargo</text><line x1="110.0" y1="44" x2="110.0" y2="418" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="280.0" y1="44" x2="280.0" y2="418" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="450.0" y1="44" x2="450.0" y2="418" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="620.0" y1="44" x2="620.0" y2="418" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="790.0" y1="44" x2="790.0" y2="418" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="110.0" y1="66" x2="277.0" y2="66" stroke="#1b1f24" marker-end="url(#a)"/><text x="195.0" y="61" text-anchor="middle" style="fill:#1b1f24">Action; MAKEFLAGS uses ⟨jobserver_fifo_absolute_path⟩</text><path d="M280.0,90 h34 v14 h-28" fill="none" stroke="#1b1f24" marker-end="url(#a)"/><text x="320.0" y="101" fill="#1b1f24" style="fill:#1b1f24">mknod &lt;build dir&gt;/jobserver/fifo</text><line x1="280.0" y1="126" x2="447.0" y2="126" stroke="#1b1f24" marker-end="url(#a)"/><text x="365.0" y="121" text-anchor="middle" style="fill:#1b1f24">Add(fifo): running++, member added</text><line x1="450.0" y1="156" x2="787.0" y2="156" stroke="#1b1f24" marker-end="url(#a)"/><text x="620.0" y="151" text-anchor="middle" style="fill:#1b1f24">rebalance: write tokens into the FIFO</text><line x1="280.0" y1="186" x2="617.0" y2="186" stroke="#1b1f24" marker-end="url(#a)"/><text x="450.0" y="181" text-anchor="middle" style="fill:#1b1f24">Run(env MAKEFLAGS = … fifo:/mnt/&lt;build dir&gt;/jobserver/fifo)</text><line x1="620.0" y1="216" x2="787.0" y2="216" stroke="#1b1f24" marker-end="url(#a)"/><text x="705.0" y="211" text-anchor="middle" style="fill:#1b1f24">exec</text><line x1="790.0" y1="246" x2="453.0" y2="246" stroke="#1b1f24" marker-end="url(#a)"/><text x="620.0" y="241" text-anchor="middle" style="fill:#1b1f24">read 1 byte per extra job; write it back when the job ends</text><rect x="218.0" y="262" width="464.0" height="21" rx="3" fill="#fffbe6" stroke="#1b1f24" stroke-opacity=".5"/><text x="450.0" y="277" text-anchor="middle" style="fill:#1b1f24">an action starts or ends, a token comes back, or the timer fires</text><line x1="450.0" y1="306" x2="787.0" y2="306" stroke="#1a7f37" marker-end="url(#ag)"/><text x="620.0" y="301" text-anchor="middle" style="fill:#1a7f37">rebalance: take unread tokens back, or add tokens</text><line x1="620.0" y1="336" x2="283.0" y2="336" stroke="#1b1f24" stroke-dasharray="5 3" marker-end="url(#a)"/><text x="450.0" y="331" text-anchor="middle" style="fill:#1b1f24">RunResponse (command and process group gone)</text><line x1="280.0" y1="366" x2="447.0" y2="366" stroke="#1a7f37" marker-end="url(#ag)"/><text x="365.0" y="361" text-anchor="middle" style="fill:#1a7f37">release: running--, member removed, its tokens forgotten</text><path d="M450.0,390 h34 v14 h-28" fill="none" stroke="#1b1f24" marker-end="url(#a)"/><text x="490.0" y="401" fill="#1b1f24" style="fill:#1b1f24">rebalance: tokens go to the remaining members</text></svg><figcaption>Figure 2. Tokens only move between the worker and the FIFO of one action, so the worker always knows how many each action can hold, and takes them back when the runner reports that the command has ended.</figcaption></figure>
+
+<h3>3.6 Invariants</h3>
+<ul>
+<li><strong>I1.</strong> The worker writes a token only while <code>Σ given &lt; max(slots − running, 0)</code>. With tools that follow the protocol, runnable jobs ≤ <code>running + Σ given</code>, which converges to <code>max(slots, running)</code>. It is exceeded only after a new action starts, by at most the tokens that jobs still hold, until those jobs end.</li>
+<li><strong>I2.</strong> A token is counted in exactly one <code>given</code>, and an action has no access to the FIFO of another. What an action does with its own FIFO, including not following the protocol, changes neither the number of tokens other actions are given nor the worker's accounting of them.</li>
+<li><strong>I3.</strong> When an action ends, its <code>given</code> is dropped. Tokens held by processes that crashed or were killed are back in the pool at that moment.</li>
+<li><strong>I4.</strong> An action can always run one job. <code>slots = 0</code>, or more running actions than slots, degrade to one job per action.</li>
+</ul>
+<figure><svg viewBox="0 0 860 210" width="860" role="img"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1b1f24"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#b42318"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1a7f37"/></marker></defs><rect x="20" y="80" width="130" height="44" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/><text x="85.0" y="99.0" text-anchor="middle" font-weight="600">in the pool</text><text x="85.0" y="115.0" text-anchor="middle" style="fill:#5b6570">unassigned</text><rect x="250" y="80" width="150" height="44" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/><text x="325.0" y="99.0" text-anchor="middle" font-weight="600">in FIFO of action i</text><text x="325.0" y="115.0" text-anchor="middle" style="fill:#5b6570">counted in given[i]</text><rect x="520" y="80" width="150" height="44" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/><text x="595.0" y="99.0" text-anchor="middle" font-weight="600">held by a job</text><text x="595.0" y="115.0" text-anchor="middle" style="fill:#5b6570">counted in given[i]</text><rect x="720" y="80" width="120" height="44" rx="5" fill="#fffbe6" stroke="#d4b106"/><text x="780.0" y="99.0" text-anchor="middle" font-weight="600">forgotten</text><text x="780.0" y="115.0" text-anchor="middle" style="fill:#5b6570">given[i] dropped</text><line x1="150" y1="94" x2="250" y2="94" stroke="#1b1f24" marker-end="url(#a)"/><text x="200.0" y="86" text-anchor="middle" style="fill:#1b1f24">worker writes</text><line x1="250" y1="112" x2="150" y2="112" stroke="#1b1f24" marker-end="url(#a)"/><text x="200.0" y="128" text-anchor="middle" style="fill:#1b1f24">worker reads</text><line x1="400" y1="94" x2="520" y2="94" stroke="#1b1f24" marker-end="url(#a)"/><text x="460.0" y="86" text-anchor="middle" style="fill:#1b1f24">tool reads</text><line x1="520" y1="112" x2="400" y2="112" stroke="#1b1f24" marker-end="url(#a)"/><text x="460.0" y="128" text-anchor="middle" style="fill:#1b1f24">tool writes back</text><line x1="670" y1="102" x2="720" y2="102" stroke="#1b1f24" marker-end="url(#a)"/><text x="695" y="72" text-anchor="middle">action ends</text><path d="M325,80 V40 H780 V80" fill="none" stroke="#1b1f24" marker-end="url(#a)"/><text x="552" y="34" text-anchor="middle" style="fill:#1b1f24">action ends</text><path d="M780,124 V180 H85 V124" fill="none" stroke="#1a7f37" marker-end="url(#ag)"/><text x="430" y="174" text-anchor="middle" style="fill:#1a7f37">rebalance: the tokens are assigned again</text></svg><figcaption>Figure 3. A token is always attributed to the pool or to one action, so ending an action returns every token it had, whatever its processes did with them.</figcaption></figure>
+
+<h3>3.7 Relation to the scheduler and to resource requests</h3>
+<ul>
+<li>The scheduler's unit of capacity stays the worker thread. A thread that executes an action is that action's implicit slot. Tokens are processors that no thread is using right now; they never make a worker accept more or fewer actions.</li>
+<li>Size classes are unaffected: <code>jobserver_slots</code> is a property of the worker, like <code>size_class</code>.</li>
+<li>Results keep the worker ID and the runner's resource usage, whose processor time reflects the parallelism an action obtained. Tokens given are not recorded. <code>TODO</code>.</li>
+<li>Actions carry no processor or memory requests today. The jobserver is not a reservation: an action is never promised more than one job, and its duration depends on the load of the worker. Execution timeouts and the initial size class analysis see that variance. <code>TODO</code>: the jobserver does not limit memory.</li>
+</ul>
+
+<h3>3.8 Failure modes</h3>
+<table>
+<tr><th>Event</th><th>Effect</th></tr>
+<tr><td>A job is killed or crashes while holding tokens</td><td>Tokens are missing for that action until it ends (I3). Other actions are unaffected (I2).</td></tr>
+<tr><td>Action is canceled or times out</td><td><code>release()</code> runs after <code>Run</code> returns. Until the runner confirms termination ("Canceling actions" note), jobs that outlive the call can overlap with the tokens' next holders.</td></tr>
+<tr><td>Tool holds tokens and never returns them</td><td>It keeps what it was given before its target dropped, for as long as its jobs run (the transient of I1); the reading goroutine ends with the action.</td></tr>
+<tr><td>FIFO cannot be created or opened (WinFSP mount; runner on another host)</td><td>The action fails with <code>FAILED_PRECONDITION</code> in its result, which keeps the worker ID. With bonanza #118 such results are not cached.</td></tr>
+<tr><td>Runner chroots into the input root</td><td>The FIFO is not reachable, as for every use of <code>build_directory_absolute_path</code>. <code>TODO</code>.</td></tr>
+<tr><td>Tool predates the FIFO style</td><td>Not the worker's concern: the action does not opt in.</td></tr>
+</table>
+
+<h3>3.9 Cost</h3>
+<table>
+<tr><th>Resource</th><th>Cost</th></tr>
+<tr><td>Action without the directive</td><td>one rebalance over the <em>m</em> members at start and end</td></tr>
+<tr><td>Action with the directive</td><td>one directory, one FIFO inode, one file descriptor; <code>mknod</code>, <code>open</code>, <code>close</code></td></tr>
+<tr><td>Rebalance</td><td>O(<em>m</em>) non-blocking system calls, <em>m</em> ≤ worker concurrency; 20 times a second while <em>m</em> ≥ 2, otherwise only when an action starts or ends</td></tr>
+<tr><td>Token traffic</td><td>between the tool and the kernel's pipe; FUSE does not see FIFO reads and writes</td></tr>
+<tr><td>Storage, scheduler, runner protocol</td><td>none</td></tr>
+</table>
+
+<h2>4. Where it lives</h2>
+<table>
+<tr><th>Candidate</th><th>Assessment</th></tr>
+<tr><td>Scheduler</td><td>Knows threads, not processors, and is not on the path of a token.</td></tr>
+<tr><td><code>bb_runner</code></td><td>Starts the command and could pass descriptors. But there can be several runners per worker and per machine, each of which would have a pool of its own (16 runners × 16 slots). bb-remote-execution has no jobserver or per-action processor accounting to extend.</td></tr>
+<tr><td>One FIFO for the whole worker</td><td>Simplest: no balancing. Tokens held by killed processes are lost until the worker is idle, any action can drain or inflate the pool of others, and build directories on different mounts cannot share one FIFO inode.</td></tr>
+<tr><td><strong><code>bonanza_worker</code>, one FIFO per action</strong></td><td>Owns the build directory, sees every action start and end on every runner, and already writes the runner's templates. Chosen.</td></tr>
+</table>
+
+<h2>5. Existing mechanisms and overlap</h2>
+<table>
+<tr><th>Where</th><th>What</th><th>Relation</th></tr>
+<tr><td>bonanza #64 (merged)</td><td><code>StringTemplate</code> for arguments and environment variables; runner <code>build_directory_absolute_path</code></td><td>Extended by one directive. The runner needs nothing new.</td></tr>
+<tr><td>bonanza #93 (closed)</td><td>Worker-served credentials through a socket next to the input root</td><td>Same placement of worker-provided endpoints in the build directory.</td></tr>
+<tr><td>bonanza #118 (open)</td><td>Non-OK results are not cached</td><td>Covers failures to provide the FIFO; no special handling here.</td></tr>
+<tr><td>bonanzabuild/bonanza, buildbarn/* issues and PRs</td><td>Searched "jobserver": no hits</td><td>No overlap.</td></tr>
+</table>
+
+<h2>6. Evidence</h2>
+<p>Simulation: 16 processors; actions with a serial phase of 20–120 s, 100–3000 CPU-seconds of work of width 4–256, and a serial phase of 5–30 s. Oversubscription is modelled as time-sharing without a cost for context switches or memory, which favours <code>-j16</code>. "Equal split" gives every member <code>spare / m</code> tokens; "demand-aware" is 3.5 with ideal knowledge of demand.</p>
+<table>
+<tr><th>Scenario</th><th>-j1</th><th>-j16</th><th>equal split</th><th>demand-aware (3.5)</th><th>Kind</th></tr>
+<tr><td>4 actions at once, makespan</td><td>2360 s</td><td>746 s</td><td>671 s</td><td>671 s</td><td><span class="tag s">simulated</span></td></tr>
+<tr><td>16 actions at once, makespan</td><td>3009 s</td><td>2032 s</td><td>1629 s</td><td>1609 s</td><td><span class="tag s">simulated</span></td></tr>
+<tr><td>16 actions at once, peak runnable jobs</td><td>16</td><td>169</td><td>16</td><td>16</td><td><span class="tag s">simulated</span></td></tr>
+<tr><td>200 actions on 16 threads, makespan</td><td>20672 s</td><td>19926 s</td><td>19839 s</td><td>19821 s</td><td><span class="tag s">simulated</span></td></tr>
+<tr><td>200 actions on 16 threads, time oversubscribed</td><td>0 %</td><td>98.7 %</td><td>0 %</td><td>0 %</td><td><span class="tag s">simulated</span></td></tr>
+<tr><td>200 actions on 4 threads, makespan</td><td>79642 s</td><td>21215 s</td><td>23243 s</td><td>20311 s</td><td><span class="tag s">simulated</span></td></tr>
+<tr><td>200 actions on 4 threads, processor utilisation</td><td>24.9 %</td><td>93.4 %</td><td>85.2 %</td><td>97.5 %</td><td><span class="tag s">simulated</span></td></tr>
+</table>
+<table>
+<tr><th>Claim</th><th>Value</th><th>Kind</th></tr>
+<tr><td>make 4.3 with <code>--jobserver-auth=fifo:…</code> in <code>MAKEFLAGS</code></td><td>fatal, exit status 2</td><td><span class="tag m">measured</span></td></tr>
+<tr><td>make 4.3, pipe style, 3 tokens, no <code>-j</code> in <code>MAKEFLAGS</code>: four 1 s jobs</td><td>1.0 s (4.0 s with 0 tokens)</td><td><span class="tag m">measured</span></td></tr>
+<tr><td>make 4.3 with <code>MAKEFLAGS=-j</code> and no jobserver: four 1 s jobs</td><td>1.0 s, unlimited</td><td><span class="tag m">measured</span></td></tr>
+<tr><td>Worker-side system calls per rebalance</td><td>≤ 3 per member</td><td><span class="tag e">estimated</span></td></tr>
+</table>
+<p>Not measured: make 4.4, Ninja 1.13 and Cargo against a FIFO served by the worker, and any build on a cluster. By inspection of sources: make 4.4 becomes a jobserver client whenever <code>MAKEFLAGS</code> names one and no <code>-jN</code> is on its command line, whether or not a parent make started it (<code>main.c</code>); make 4.2.1 has the same fatal error as 4.3 (<code>posixos.c</code>); Ninja 1.13 supports only the FIFO style on POSIX and ignores it with an explicit <code>-j</code> (<code>src/jobserver.cc</code>); freedesktop-sdk 25.08 ships make 4.4.1 and Ninja 1.13.2.</p>
+
+<h2>7. Open questions</h2>
+<ol>
+<li><strong>Is demand-aware balancing needed from the start?</strong> Recommendation: yes. An equal split needs no timer, but with concurrency at a quarter of the processors it is 9.6 % slower than a fixed <code>-j16</code> (23243 s against 21215 s, simulated), while demand-aware is 4.3 % faster. With concurrency equal to the processors the three are within 0.6 %. The 50 ms interval is a starting value, to be set from measurements on a cluster.</li>
+<li><strong>Should <code>jobserver_slots</code> be derived from the number of processors?</strong> Recommendation: keep it explicit. The commands run under the runner, which may have a different processor set or limit than the worker, and neither process can see the other's.</li>
+<li><strong>Is <code>supports-jobserver</code> the right Starlark surface?</strong> Recommendation: yes, for rules. Repository rule commands (<code>repository_ctx.execute()</code>) get no opt-in until one is needed.</li>
+</ol>
+
+</body>
+</html>

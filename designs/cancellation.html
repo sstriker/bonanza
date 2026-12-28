@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Canceling actions: the runner confirms that the command has terminated</title>
+<style>
+:root{--fg:#1b1f24;--mut:#5b6570;--line:#c9d1d9;--acc:#0b5cad;--bad:#b42318;--ok:#1a7f37;--bg:#fff;--soft:#f5f7f9}
+body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:var(--fg);background:var(--bg);max-width:920px;margin:2rem auto;padding:0 1.2rem}
+h1{font-size:1.7rem;margin:.2rem 0 .6rem}h2{font-size:1.2rem;margin:2rem 0 .5rem;border-bottom:1px solid var(--line);padding-bottom:.2rem}h3{font-size:1rem;margin:1.2rem 0 .3rem}
+p,li{margin:.35rem 0}code,pre{font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}code{background:var(--soft);padding:.05rem .25rem;border-radius:3px}
+pre{background:var(--soft);padding:.7rem .9rem;border-radius:5px;overflow:auto}pre code{background:none;padding:0}
+table{border-collapse:collapse;width:100%;margin:.6rem 0;font-size:14px}th,td{border:1px solid var(--line);padding:.3rem .5rem;text-align:left;vertical-align:top}th{background:var(--soft)}
+.decision{border-left:4px solid var(--acc);background:var(--soft);padding:.6rem .9rem;margin:.8rem 0}
+figure{margin:1rem 0;border:1px solid var(--line);border-radius:5px;padding:.6rem}figcaption{font-size:13.5px;color:var(--mut);margin-top:.4rem}
+svg{max-width:100%;height:auto;display:block;margin:0 auto}svg text{font:12px -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1b1f24}
+.tag{font-size:12px;border:1px solid var(--line);border-radius:3px;padding:0 .3rem;white-space:nowrap}.m{color:var(--ok)}.s{color:var(--acc)}.e{color:#8a5a00}.r{color:var(--mut)}
+.meta{color:var(--mut);font-size:13.5px}
+</style>
+</head>
+<body>
+
+<p class="meta">Design note · Bonanza worker / bb-remote-execution runner · upstream main <code>ca19b7e7</code>, bb-remote-execution <code>b8de922b</code></p>
+<h1>Canceling actions: the runner confirms that the command has terminated</h1>
+<div class="decision"><strong>Decision.</strong>
+<code>Runner.Run</code> returns, on the client side as well, only after the runner has stopped working on the request: the command was never started, or it and its process group have terminated. The worker asks for termination by closing the request stream instead of canceling the call, and keeps the build directory attached until <code>Run</code> returns.
+The guarantee is part of the runner's contract in bb-remote-execution; <code>bonanza_worker</code> only relies on it. No timeouts, log watching or retries are added.</div>
+
+<h2>1. Problem</h2>
+<p>Commands of module extensions and repository rules set <code>Command.stable_input_root_path_uuid</code>. Their build directory is attached to <code>WorkerTopLevelDirectory</code> under that UUID, so the name is reused by consecutive actions. <code>WorkerTopLevelDirectory.AddChild()</code> serializes them: it waits until the previous holder called <code>RemoveChild()</code>.</p>
+<p><code>localExecutor.Execute()</code> calls <code>RemoveChild()</code> as soon as <code>runner.Run()</code> returns. <code>Run</code> is a unary gRPC call. When its context is canceled (the action is canceled, the execution timeout expires, or an I/O error cancels <code>ctxWithIOError</code>), the client returns <code>CANCELLED</code>/<code>DEADLINE_EXCEEDED</code> immediately; the handler in <code>bb_runner</code> learns about it later and keeps running. Two things then happen under the reused name:</p>
+<ol>
+<li>The handler has not opened the logs yet (<code>cleanRunner</code>, the temporary directory installer and scheduling all sit in front of <code>localRunner.openLog()</code>). It creates <code>U/server_logs/stdout</code> with <code>O_EXCL</code> in the build directory of the <em>next</em> action. The next action's own <code>Run</code> fails with <code>Failed to open stdout path "U/server_logs/stdout": file exists</code>. If the cancelation has not reached the handler by then, the canceled command is started inside the next action's input root.</li>
+<li>The command is running. <code>exec.CommandContext</code> sends <code>SIGKILL</code> to the direct child only. Descendants (<code>sh</code> → <code>make</code> → <code>cc</code>) keep running and address files through the stable absolute path, which now resolves to the next action's input root.</li>
+</ol>
+<figure><svg viewBox="0 0 860 540" width="860" role="img"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1b1f24"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#b42318"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1a7f37"/></marker></defs><text x="430.0" y="20" text-anchor="middle" font-weight="600">Before: the name U is reused while the runner still works on X</text><rect x="10.0" y="34" width="120" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="70.0" y="50" text-anchor="middle" font-weight="600">bonanza_worker</text><rect x="219.2" y="34" width="181.6" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="310.0" y="50" text-anchor="middle" font-weight="600">WorkerTopLevelDirectory</text><rect x="490.0" y="34" width="120" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="550.0" y="50" text-anchor="middle" font-weight="600">bb_runner</text><rect x="730.0" y="34" width="120" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="790.0" y="50" text-anchor="middle" font-weight="600">command</text><line x1="70.0" y1="58" x2="70.0" y2="532" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="310.0" y1="58" x2="310.0" y2="532" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="550.0" y1="58" x2="550.0" y2="532" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="790.0" y1="58" x2="790.0" y2="532" stroke="#c9d1d9" stroke-dasharray="3 3"/><rect x="4" y="66" width="338.0" height="21" rx="3" fill="#fffbe6" stroke="#1b1f24" stroke-opacity=".5"/><text x="173.0" y="81" text-anchor="middle" style="fill:#1b1f24">thread A: action X, build directory U (stable)</text><line x1="70.0" y1="110" x2="307.0" y2="110" stroke="#1b1f24" marker-end="url(#a)"/><text x="190.0" y="105" text-anchor="middle" style="fill:#1b1f24">AddChild(U, X)</text><line x1="70.0" y1="140" x2="547.0" y2="140" stroke="#1b1f24" marker-end="url(#a)"/><text x="310.0" y="135" text-anchor="middle" style="fill:#1b1f24">Run(X)</text><rect x="381.0" y="156" width="338.0" height="21" rx="3" fill="#fffbe6" stroke="#1b1f24" stroke-opacity=".5"/><text x="550.0" y="171" text-anchor="middle" style="fill:#1b1f24">queued: IdleInvoker, tmp installer, scheduling</text><rect x="16.5" y="186" width="107.0" height="21" rx="3" fill="#fffbe6" stroke="#1b1f24" stroke-opacity=".5"/><text x="70.0" y="201" text-anchor="middle" style="fill:#1b1f24">X is canceled</text><line x1="550.0" y1="230" x2="73.0" y2="230" stroke="#b42318" stroke-dasharray="5 3" marker-end="url(#ab)"/><text x="310.0" y="225" text-anchor="middle" style="fill:#b42318">gRPC client returns CANCELLED at once</text><line x1="70.0" y1="260" x2="307.0" y2="260" stroke="#1b1f24" marker-end="url(#a)"/><text x="190.0" y="255" text-anchor="middle" style="fill:#1b1f24">RemoveChild(U)</text><rect x="4" y="276" width="198.0" height="21" rx="3" fill="#fffbe6" stroke="#1b1f24" stroke-opacity=".5"/><text x="103.0" y="291" text-anchor="middle" style="fill:#1b1f24">thread B: action Y, same U</text><line x1="70.0" y1="320" x2="307.0" y2="320" stroke="#1b1f24" marker-end="url(#a)"/><text x="190.0" y="315" text-anchor="middle" style="fill:#1b1f24">AddChild(U, Y)</text><line x1="70.0" y1="350" x2="547.0" y2="350" stroke="#1b1f24" marker-end="url(#a)"/><text x="310.0" y="345" text-anchor="middle" style="fill:#1b1f24">Run(Y)</text><line x1="550.0" y1="380" x2="313.0" y2="380" stroke="#b42318" marker-end="url(#ab)"/><text x="430.0" y="375" text-anchor="middle" style="fill:#b42318">X: create U/server_logs/stdout  (lands in Y)</text><line x1="550.0" y1="410" x2="313.0" y2="410" stroke="#b42318" marker-end="url(#ab)"/><text x="430.0" y="405" text-anchor="middle" style="fill:#b42318">Y: create U/server_logs/stdout  → EEXIST</text><line x1="550.0" y1="440" x2="73.0" y2="440" stroke="#b42318" stroke-dasharray="5 3" marker-end="url(#ab)"/><text x="310.0" y="435" text-anchor="middle" style="fill:#b42318">Y fails: "Failed to open stdout path …: file exists"</text><rect x="399.0" y="466" width="457.0" height="21" rx="3" fill="#fdecea" stroke="#b42318" stroke-opacity=".5"/><text x="627.5" y="481" text-anchor="middle" style="fill:#b42318">or: X already running; make → cc … survive SIGKILL of the child</text><line x1="790.0" y1="510" x2="313.0" y2="510" stroke="#b42318" marker-end="url(#ab)"/><text x="550.0" y="505" text-anchor="middle" style="fill:#b42318">descendants of X write to /…/U/root/… of Y</text></svg><figcaption>Figure 1. On main, cancelation releases the stable name before the runner has stopped working on the canceled action, so the canceled action creates files in, or runs inside, the next action's build directory.</figcaption></figure>
+<p>Actions without a stable path are unaffected by (1), because their build directory name is a fresh UUID and the late <code>openLog()</code> fails with <code>ENOENT</code>. They share (2) in a weaker form: surviving descendants keep the processors busy and hold files of a detached directory.</p>
+
+<h2>2. Design</h2>
+<h3>2.1 Invariant</h3>
+<p><strong>I1.</strong> When <code>Run</code> returns anything but a transport error, the runner is not processing the request any more: it will not create logs or start a process for it, and no member of the command's process group exists.</p>
+<p><strong>I2.</strong> <code>WorkerTopLevelDirectory.RemoveChild(U)</code> is only called after <code>Run</code> for <code>U</code> has returned.</p>
+<p>I1 does not cover processes that left the process group, nor a stream that failed (2.5). I1 is established in one place, the runner. Every caller that sequences work after <code>Run</code> (detaching the directory, capturing outputs, returning jobserver tokens) inherits it.</p>
+
+<h3>2.2 Runner protocol (bb-remote-execution, <code>pkg/proto/runner/runner.proto</code>)</h3>
+<pre><code>service Runner {
+  rpc CheckReadiness(CheckReadinessRequest) returns (google.protobuf.Empty);
+
+  // Runs a command. The client sends exactly one RunRequest and keeps
+  // the request stream open for as long as the command may run.
+  // Closing the request stream asks the runner to terminate the
+  // command. The call completes in one of two ways:
+  //
+  // - With a RunResponse, if the command was started. It is sent
+  //   after the command, and all processes that are still part of
+  //   its process group, have terminated.
+  // - With an error, if the command was not started. CANCELLED is
+  //   used if termination was requested before that point. The
+  //   runner will not start the command afterwards.
+  rpc Run(stream RunRequest) returns (RunResponse);
+}
+
+message RunRequest {
+  reserved 1, 2, 9;
+  repeated StringTemplate arguments = 11;
+  ...
+}</code></pre>
+<ul>
+<li><strong>Schema change.</strong> <code>Run</code> becomes client-streaming. No message or field is added: half-closing the stream is the only encoding of "terminate". <code>arguments</code> moves from 9 to 11. A runner without this change ignores the half-close, and a client without it half-closes right after its request; with the field renumbered both combinations are rejected ("Insufficient number of command arguments") before anything is started. Hand-written clients must keep the stream open.</li>
+<li><strong>Deployment.</strong> <code>bonanza_worker</code> requires a <code>bb_runner</code> that includes the change. A stock <code>bb_runner</code> rejects its requests. The demo deployment builds <code>bb_runner</code> from the same Bazel module, so the carried patch covers both ends.</li>
+<li><code>RunResponse</code> is unchanged. A terminated command reports the exit code Go derives for a signaled process (−1) and its resource usage. The worker knows why it asked for termination and sets the status of the result itself.</li>
+<li>The client never cancels the call. <code>CANCELLED</code> therefore always originates from the runner and satisfies I1; <code>UNAVAILABLE</code> and other transport errors do not.</li>
+<li>If the stream breaks (worker crash, connection loss) the handler's context is canceled and the command is terminated the same way; there is nobody to answer.</li>
+</ul>
+
+<h3>2.3 Runner (bb-remote-execution, <code>pkg/runner</code>)</h3>
+<p><strong>Server adapter.</strong> One adapter implements the streaming method on top of the existing Go interface <code>Run(ctx, *RunRequest) (*RunResponse, error)</code>: receive the request, derive a context that is canceled when the next <code>Recv()</code> returns (EOF or error), call the wrapped runner, send its response or error. Decorators (<code>cleanRunner</code>, temporary directory runners, <code>appleXcodeResolvingRunner</code>) are unchanged.</p>
+<p><strong>Client.</strong> <code>NewRemoteRunner(grpc.ClientConnInterface)</code> implements the same Go interface for callers. It opens the stream on a context of its own, sends the request, and waits for the answer; when the caller's context is done it calls <code>CloseSend()</code> and keeps waiting. Its <code>Run()</code> therefore returns a response or runner-originated error even if the caller's context is done. <code>bonanza_worker</code> and <code>bb_worker</code> both use it; the half-close logic exists once.</p>
+<p><strong><code>localRunner.Run()</code>:</strong></p>
+<ol>
+<li>If the context is done, return <code>CANCELLED</code> before opening logs.</li>
+<li>Start the command in a process group of its own (<code>SysProcAttr.Setpgid</code>). <code>cmd.Cancel</code> sends <code>SIGKILL</code> to the group (<code>kill(−pgid)</code>).</li>
+<li>Wait for the leader to exit without reaping it (<code>waitid(P_PID, WEXITED|WNOWAIT)</code>). While the leader is unreaped its PID, and thus the process group ID, cannot be reused.</li>
+<li>Send <code>SIGKILL</code> to the group, on every path, normal exit included.</li>
+<li>Reap the leader (<code>cmd.Wait()</code>), then wait until <code>kill(−pgid, 0)</code> returns <code>ESRCH</code>. No signal is sent after this point.</li>
+<li>Return the response that is returned today for a command that exited, by signal or otherwise.</li>
+</ol>
+<p>Cost: three system calls per command (<code>setpgid</code>, <code>waitid</code>, <code>kill</code>) plus one <code>kill</code> per poll while descendants are still exiting.</p>
+<p>Limits, each with a <code>TODO</code> in the code:</p>
+<ul>
+<li>Processes that move to another process group or session escape steps 4 and 5. <code>clean_process_table</code> remains the mechanism for those. Containing commands in a PID namespace or cgroup, where the platform has one, closes this.</li>
+<li>Exited members count as group members until they are reaped. Orphans are reaped by the init process; a <code>bb_runner</code> that is PID 1 of a container needs an init in front of it (<code>tini</code>, <code>docker --init</code>), or step 5 does not finish. Becoming a child subreaper and reaping the group itself removes this requirement.</li>
+</ul>
+
+<h3>2.4 Worker (Bonanza, <code>pkg/model/command/local_executor.go</code>)</h3>
+<ol>
+<li><code>bonanza_worker</code> constructs its runner client with <code>NewRemoteRunner()</code>, on the context of the program. <code>Execute()</code> keeps calling <code>e.runner.Run(ctxWithTimeout, …)</code>.</li>
+<li>When <code>Run</code> returns a response, record exit code and resource usage, also if <code>ctxWithTimeout</code> is done. The status of the result is derived from the context as before: <code>DEADLINE_EXCEEDED</code>, the captured I/O error, or <code>CANCELLED</code>.</li>
+<li>For a timeout or I/O error, capture logs and outputs. For a canceled action, skip capturing: nobody reads the result.</li>
+<li>Call <code>RemoveChild()</code> (already deferred; I2).</li>
+</ol>
+<p><code>WorkerTopLevelDirectory.AddChild()</code> selects on <code>ctx.Done()</code> while it waits for a name, so that a canceled action that is still waiting for a stable name frees its worker thread. It already receives the context.</p>
+<p>Waiting for the runner has no timeout. A timeout would turn I1 into "usually". A runner that cannot terminate a command keeps the worker thread and the name occupied, which is the correct visible state. When the worker process shuts down, its program context ends the streams and the runner terminates the commands.</p>
+<h3>2.5 Failed streams</h3>
+<p>If <code>Run</code> returns a transport error, the state of the command is unknown; a crashed runner does not terminate its children. The result carries <code>UNAVAILABLE</code> with the worker ID, the name is released, and the readiness check that follows every non-successful completion (<code>prefer_being_idle</code>) runs before the thread takes more work. I1 does not hold on this path (open question 2).</p>
+<figure><svg viewBox="0 0 860 500" width="860" role="img"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1b1f24"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#b42318"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1a7f37"/></marker></defs><text x="430.0" y="20" text-anchor="middle" font-weight="600">After: Run returns only once the runner has stopped working on X</text><rect x="10.0" y="34" width="120" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="70.0" y="50" text-anchor="middle" font-weight="600">bonanza_worker</text><rect x="219.2" y="34" width="181.6" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="310.0" y="50" text-anchor="middle" font-weight="600">WorkerTopLevelDirectory</text><rect x="490.0" y="34" width="120" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="550.0" y="50" text-anchor="middle" font-weight="600">bb_runner</text><rect x="730.0" y="34" width="120" height="24" rx="4" fill="#f5f7f9" stroke="#c9d1d9"/><text x="790.0" y="50" text-anchor="middle" font-weight="600">command</text><line x1="70.0" y1="58" x2="70.0" y2="492" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="310.0" y1="58" x2="310.0" y2="492" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="550.0" y1="58" x2="550.0" y2="492" stroke="#c9d1d9" stroke-dasharray="3 3"/><line x1="790.0" y1="58" x2="790.0" y2="492" stroke="#c9d1d9" stroke-dasharray="3 3"/><rect x="4" y="66" width="338.0" height="21" rx="3" fill="#fffbe6" stroke="#1b1f24" stroke-opacity=".5"/><text x="173.0" y="81" text-anchor="middle" style="fill:#1b1f24">thread A: action X, build directory U (stable)</text><line x1="70.0" y1="110" x2="307.0" y2="110" stroke="#1b1f24" marker-end="url(#a)"/><text x="190.0" y="105" text-anchor="middle" style="fill:#1b1f24">AddChild(U, X)</text><line x1="70.0" y1="140" x2="547.0" y2="140" stroke="#1b1f24" marker-end="url(#a)"/><text x="310.0" y="135" text-anchor="middle" style="fill:#1b1f24">Run: send RunRequest(X)</text><rect x="4" y="156" width="198.0" height="21" rx="3" fill="#fffbe6" stroke="#1b1f24" stroke-opacity=".5"/><text x="103.0" y="171" text-anchor="middle" style="fill:#1b1f24">X is canceled or times out</text><line x1="70.0" y1="200" x2="547.0" y2="200" stroke="#1a7f37" marker-end="url(#ag)"/><text x="310.0" y="195" text-anchor="middle" style="fill:#1a7f37">close request stream (half-close)</text><rect x="377.5" y="216" width="345.0" height="21" rx="3" fill="#e9f6ec" stroke="#1a7f37" stroke-opacity=".5"/><text x="550.0" y="231" text-anchor="middle" style="fill:#1a7f37">not started yet: do not open logs, do not start</text><line x1="550.0" y1="260" x2="73.0" y2="260" stroke="#1a7f37" stroke-dasharray="5 3" marker-end="url(#ag)"/><text x="310.0" y="255" text-anchor="middle" style="fill:#1a7f37">status CANCELLED (sent by the runner)</text><rect x="384.5" y="276" width="331.0" height="21" rx="3" fill="#fffbe6" stroke="#1b1f24" stroke-opacity=".5"/><text x="550.0" y="291" text-anchor="middle" style="fill:#1b1f24">or, already started in its own process group:</text><line x1="550.0" y1="320" x2="787.0" y2="320" stroke="#1a7f37" marker-end="url(#ag)"/><text x="670.0" y="315" text-anchor="middle" style="fill:#1a7f37">kill(−pgid, SIGKILL); wait until group is empty</text><line x1="550.0" y1="350" x2="73.0" y2="350" stroke="#1a7f37" stroke-dasharray="5 3" marker-end="url(#ag)"/><text x="310.0" y="345" text-anchor="middle" style="fill:#1a7f37">RunResponse(exit code, resource usage)</text><line x1="70.0" y1="380" x2="307.0" y2="380" stroke="#1b1f24" marker-end="url(#a)"/><text x="190.0" y="375" text-anchor="middle" style="fill:#1b1f24">RemoveChild(U)</text><rect x="4" y="396" width="198.0" height="21" rx="3" fill="#fffbe6" stroke="#1b1f24" stroke-opacity=".5"/><text x="103.0" y="411" text-anchor="middle" style="fill:#1b1f24">thread B: action Y, same U</text><line x1="70.0" y1="440" x2="307.0" y2="440" stroke="#1b1f24" marker-end="url(#a)"/><text x="190.0" y="435" text-anchor="middle" style="fill:#1b1f24">AddChild(U, Y)</text><line x1="70.0" y1="470" x2="547.0" y2="470" stroke="#1b1f24" marker-end="url(#a)"/><text x="310.0" y="465" text-anchor="middle" style="fill:#1b1f24">Run: send RunRequest(Y)</text></svg><figcaption>Figure 2. With termination requested by half-closing the stream, the worker observes the runner's answer before it releases the stable name, whether the command was still queued or already running.</figcaption></figure>
+<figure><svg viewBox="0 0 860 250" width="860" role="img"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1b1f24"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#b42318"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1a7f37"/></marker></defs><rect x="20" y="90" width="120" height="44" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/><text x="80.0" y="116.0" text-anchor="middle" font-weight="600">free</text><rect x="210" y="90" width="150" height="44" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/><text x="285.0" y="109.0" text-anchor="middle" font-weight="600">attached</text><text x="285.0" y="125.0" text-anchor="middle" style="fill:#5b6570">children[U] set</text><rect x="440" y="20" width="170" height="44" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/><text x="525.0" y="39.0" text-anchor="middle" font-weight="600">running</text><text x="525.0" y="55.0" text-anchor="middle" style="fill:#5b6570">Run in flight</text><rect x="440" y="160" width="170" height="44" rx="5" fill="#fffbe6" stroke="#d4b106"/><text x="525.0" y="179.0" text-anchor="middle" font-weight="600">terminating</text><text x="525.0" y="195.0" text-anchor="middle" style="fill:#5b6570">stream half-closed</text><rect x="690" y="90" width="150" height="44" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/><text x="765.0" y="109.0" text-anchor="middle" font-weight="600">detaching</text><text x="765.0" y="125.0" text-anchor="middle" style="fill:#5b6570">removing[U] set</text><line x1="140" y1="112" x2="210" y2="112" stroke="#1b1f24" marker-end="url(#a)"/><text x="175.0" y="104" text-anchor="middle" style="fill:#1b1f24">AddChild</text><line x1="360" y1="100" x2="440" y2="48" stroke="#1b1f24" marker-end="url(#a)"/><text x="372" y="64" text-anchor="end" style="fill:#1b1f24">send RunRequest</text><line x1="525" y1="64" x2="525" y2="160" stroke="#1b1f24" marker-end="url(#a)"/><text x="532" y="116" text-anchor="start" style="fill:#1b1f24">cancel / timeout / I/O error</text><line x1="610" y1="42" x2="740" y2="90" stroke="#1b1f24" marker-end="url(#a)"/><text x="690" y="52" text-anchor="start" style="fill:#1b1f24">runner answers</text><line x1="610" y1="182" x2="740" y2="134" stroke="#1a7f37" marker-end="url(#ag)"/><text x="650" y="150" text-anchor="start" style="fill:#1a7f37">group empty: runner answers</text><path d="M765,134 V232 H80 V134" fill="none" stroke="#1b1f24" marker-end="url(#a)"/><text x="420" y="226" text-anchor="middle" style="fill:#1b1f24">RemoveChild: kernel notified, waiters woken</text><path d="M610,196 H800 V134" fill="none" stroke="#b42318" stroke-dasharray="5 3" marker-end="url(#ab)"/><text x="700" y="212" text-anchor="middle" style="fill:#b42318">stream fails: state unknown</text></svg><figcaption>Figure 3. A build directory name becomes free when the runner has answered; the only other way out is a failed stream, after which the state of the command is unknown.</figcaption></figure>
+
+<h3>2.6 Consequences</h3>
+<ul>
+<li><strong>Provenance.</strong> Results of timed-out actions carry the resource usage of the command. With a unary <code>Run</code> it is lost together with the response.</li>
+<li><strong>Output capture.</strong> After a timeout, outputs are captured from a quiescent directory. <code>maximumWritableFileUploadDelay</code> remains for files kept open by processes that escaped the process group.</li>
+<li><strong>bb_worker.</strong> <code>LocalBuildExecutor</code> has the same early return (<code>pkg/builder/local_build_executor.go</code>, <code>runner.Run(ctxWithTimeout, …)</code>) and gains the same guarantee through <code>NewRemoteRunner()</code>.</li>
+<li><strong>Performance.</strong> No change for actions that are not canceled. A canceled action occupies its worker thread until the kill completes.</li>
+</ul>
+
+<h2>3. Which layer</h2>
+<table>
+<tr><th>Layer</th><th>Can it establish I1?</th></tr>
+<tr><td>Scheduler / <code>remoteworker.Client</code></td><td>No. They see task states, not processes.</td></tr>
+<tr><td><code>bonanza_worker</code>, by giving logs a directory with a unique name and waiting until no log is open for writing</td><td>Only by inference: a command that closes or redirects its standard streams looks terminated, and the wait needs a timeout after which the name is reused regardless. It also makes the virtual file system a signaling channel between worker and runner.</td></tr>
+<tr><td><code>bb_runner</code></td><td>Yes. It owns the process and already waits for it; only the report of that wait is lost on the client side.</td></tr>
+</table>
+<p>The change therefore belongs in the Runner contract of bb-remote-execution, as two commits: the streaming <code>Run</code> with its adapter and client, and process group termination in <code>localRunner</code>. It is carried as <code>patches/com_github_buildbarn_bb_remote_execution/run-termination.diff</code> until it lands there, with the Bonanza pull request kept open as the tracking issue.</p>
+
+<h2>4. Existing mechanisms and overlap</h2>
+<table>
+<tr><th>Where</th><th>What</th><th>Relation</th></tr>
+<tr><td>bonanza #76</td><td>Invalidate build directory names in the kernel before reuse</td><td>Removes another cause of the same <code>EEXIST</code> symptom (stale dentries). Orthogonal.</td></tr>
+<tr><td>bonanza #83 (open PR)</td><td>Worker abandons in-flight actions on shutdown; discards stale cancelation state</td><td>Adds one more path that cancels <code>Execute()</code>; it goes through the same half-close.</td></tr>
+<tr><td>bonanza #118, #153 (open PRs)</td><td>Non-OK results are not cached; disappeared workers are retried</td><td>Keep the failure out of the cache. They do not prevent it.</td></tr>
+<tr><td>bb-remote-execution <code>cleanRunner</code> / <code>clean_process_table</code></td><td>Kills leftover processes of the build user</td><td>Runs only when the runner goes from idle to busy or back. With concurrency &gt; 1 that may be never.</td></tr>
+<tr><td>bb-remote-execution, bb-storage issues and PRs</td><td>Searched "runner cancel terminate", "process group": no hits</td><td>No overlap.</td></tr>
+</table>
+
+<h2>5. Evidence</h2>
+<table>
+<tr><th>Claim</th><th>Value</th><th>Kind</th></tr>
+<tr><td>Commands run against <code>bb_runner</code> through FUSE with a stable name, half of them canceled, that fail with "file exists" (problem 1)</td><td>185 of 12 785 (1.4 %)</td><td><span class="tag m">measured</span> by prototype <code>5db26660</code> on its parent commit</td></tr>
+<tr><td>Same test when a stable name is not reused before the runner is done with it, enforced from the worker side</td><td>0 of 63 058</td><td><span class="tag m">measured</span> by the prototype; confirms the cause, does not test this design</td></tr>
+<tr><td>Exit code Go reports for a child killed by <code>SIGKILL</code></td><td>−1, as <code>*exec.ExitError</code></td><td><span class="tag m">measured</span></td></tr>
+<tr><td>A process group ID is not reissued while a member, zombies included, exists; it is once the group is empty</td><td><code>clone3(set_tid)</code>: <code>EEXIST</code>, then success</td><td><span class="tag m">measured</span> Linux 6.18</td></tr>
+<tr><td><code>kill(−pgid, 0)</code> with only an unreaped zombie in the group</td><td>returns 0</td><td><span class="tag m">measured</span> Linux 6.18</td></tr>
+<tr><td>Extra cost per command that is not canceled</td><td>3 system calls</td><td><span class="tag e">estimated</span></td></tr>
+</table>
+<p>Not measured: this design under the prototype's stress test, and how often descendants survive a canceled command (problem 2), which follows from <code>exec.CommandContext</code> signaling the direct child only. By inspection: grpc-go returns from a unary call when its context is done without waiting for the handler; <code>cleanRunner</code> only cleans on transitions between idle and busy.</p>
+
+<h2>6. Open questions</h2>
+<ol>
+<li><strong>Should <code>bb_runner</code> reap the process group itself?</strong> Recommendation: not in the first change. Polling <code>kill(−pgid, 0)</code> works on every platform when an init process reaps orphans, which is the case in the demo deployment. A child subreaper (Linux, FreeBSD) is the follow-up, together with PID namespace or cgroup containment.</li>
+<li><strong>Should a stable name stay reserved after a failed stream?</strong> Recommendation: not yet. It needs the runner to report that nothing is in flight, which a restarted runner cannot know about its predecessor's children. Runner crashes were not seen during the freedesktop-sdk builds; leave a <code>TODO</code> at 2.5.</li>
+<li><strong>Is a client-streaming <code>Run</code> acceptable to other runner implementations?</strong> Recommendation: yes. The alternative, a second <code>Terminate</code> RPC, needs a request identifier and leaves two ways to end a command.</li>
+</ol>
+
+</body>
+</html>
