@@ -329,10 +329,7 @@ func (c *baseComputer[TReference, TMetadata]) computeAspectTargetValue(
 		toolchainTargets: ruleToolchainTargets,
 	}
 	var ruleToolchains eval.Value = eval.None
-	if defaultExecGroupIndex, ok := sort.Find(
-		ruleExecGroupsValue.namedExecGroups.Len(),
-		func(i int) int { return strings.Compare("", ruleExecGroupsValue.namedExecGroups.At(i).GetName()) },
-	); ok {
+	if defaultExecGroupIndex, ok := findNamedExecGroup(ruleExecGroupsValue.namedExecGroups, ""); ok {
 		ruleToolchains = ruleExecGroupsValue.getToolchains(defaultExecGroupIndex)
 	}
 	rule := model_starlark.NewStructFromDict[TReference, TMetadata](nil, map[string]any{
@@ -832,10 +829,7 @@ func (eg *aspectRuleExecGroups[TReference, TMetadata]) Get(thread *eval.Thread, 
 	if err := unpack.String.UnpackInto(thread, key, &execGroupName); err != nil {
 		return nil, false, err
 	}
-	execGroupIndex, ok := sort.Find(
-		eg.namedExecGroups.Len(),
-		func(i int) int { return strings.Compare(execGroupName, eg.namedExecGroups.At(i).GetName()) },
-	)
+	execGroupIndex, ok := findNamedExecGroup(eg.namedExecGroups, execGroupName)
 	if !ok {
 		return nil, false, nil
 	}

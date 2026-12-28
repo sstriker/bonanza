@@ -2327,11 +2327,7 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 	}
 	defer envList.Discard()
 
-	execGroups := rc.namedExecGroups.Message
-	execGroupIndex, ok := sort.Find(
-		execGroups.Len(),
-		func(i int) int { return strings.Compare(execGroup, execGroups.At(i).GetName()) },
-	)
+	execGroupIndex, ok := findNamedExecGroup(rc.namedExecGroups.Message, execGroup)
 	if !ok {
 		return nil, fmt.Errorf("rule does not have an exec group with name %#v", execGroup)
 	}
@@ -2751,11 +2747,7 @@ func (rca *targetContextExecGroups[TReference, TMetadata]) Get(thread *eval.Thre
 	}
 
 	rc := rca.targetContext
-	execGroups := rc.namedExecGroups.Message
-	execGroupIndex, ok := sort.Find(
-		execGroups.Len(),
-		func(i int) int { return strings.Compare(execGroupName, execGroups.At(i).GetName()) },
-	)
+	execGroupIndex, ok := findNamedExecGroup(rc.namedExecGroups.Message, execGroupName)
 	if !ok {
 		return nil, false, nil
 	}
