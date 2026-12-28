@@ -42,6 +42,19 @@ message ExecuteRequest {
   // The timeout that the worker needs to enforce when executing the
   // action.
   google.protobuf.Duration execution_timeout = 3;
+
+  // Names of hosts for which the command may obtain credentials
+  // through the worker, in lower case, sorted and unique. Results of
+  // commands that list hosts depend on whether the build may obtain
+  // credentials for each of them, even if the command never requests
+  // any. The worker is only sent the hosts that the build may obtain
+  // credentials for, and the grant of the build if there is at least
+  // one such host.
+  //
+  // Only set if hosts are listed for the command, which clients only
+  // do for builds that carry a grant, so that the commands of other
+  // builds keep their keys.
+  repeated string credential_hosts = 4;
 }
 
 message AnalysisEncoders {
@@ -320,6 +333,22 @@ message BuildSpecification {
     // repository rules are evaluated. Entries MUST be sorted by Starlark
     // identifier, and Starlark identifiers MUST be unique.
     repeated RepoStrategy repo_strategies = 20;
+
+    // Names of hosts for which the commands of module extensions and
+    // repository rules that have no entry in repo_credential_hosts may
+    // obtain credentials, as provided through --repo_credential_hosts,
+    // in lower case, sorted and unique. Clients only set this for
+    // builds that carry a credential grant.
+    repeated string default_repo_credential_hosts = 21;
+
+    // Hosts for which the commands of individual module extensions and
+    // repository rules may obtain credentials, as provided through
+    // --repo_credential_hosts. Clients only set this for builds that
+    // carry a credential grant. Entries MUST be sorted by the canonical
+    // Starlark identifier or name that they contain, and these MUST be
+    // unique. Canonical Starlark identifiers and names never coincide,
+    // as only the former contain "%".
+    repeated RepoCredentialHostsEntry repo_credential_hosts = 22;
 
     // Encoders that should be used when creating Action and Result
     // messages that are processed and created by workers.
@@ -2844,6 +2873,58 @@ message RepoMapping {
   // message in which this message is embedded. As canonical repo names
   // are never empty, this is unambiguous.
   string to_canonical_repo = 2;
+}
+
+message RepoCredentialHosts {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining hosts for which commands of {canonicalStarlarkIdentifier} may obtain credentials"
+    };
+    // The canonical Starlark identifier of the module extension as
+    // provided to use_extension(), or of the global holding the
+    // definition of the repository rule (e.g.,
+    // "@@bazel_tools+//tools/build_defs/repo:git.bzl%git_repository").
+    string canonical_starlark_identifier = 1;
+  }
+
+  message Value {
+    // Names of hosts for which the commands that the module extension
+    // or repository rule runs may obtain credentials, in lower case,
+    // sorted and unique.
+    //
+    // This is provided on a per-rule basis, so that changing the
+    // hosts of one module extension or repository rule doesn't affect
+    // the others.
+    repeated string hosts = 1;
+  }
+}
+
+// Hosts for which the commands of module extensions and repository
+// rules matching a rule may obtain credentials.
+message RepoCredentialHostsEntry {
+  // The module extensions and repository rules that the entry applies
+  // to.
+  oneof rule {
+    // The canonical Starlark identifier of a module extension as
+    // provided to use_extension(), or of the global to which the
+    // result of repository_rule() was assigned (e.g.,
+    // "@@bazel_tools+//tools/build_defs/repo:git.bzl%git_repository").
+    // The entry only applies to that module extension or repository
+    // rule, and takes precedence over one for its name. Other modules
+    // can't match it by declaring a rule having the same name.
+    string canonical_starlark_identifier = 1;
+
+    // The name of module extensions and repository rules (e.g.,
+    // "git_repository"). The entry applies to all module extensions
+    // and repository rules having this name, regardless of the repo
+    // and file declaring them.
+    string name = 2;
+  }
+
+  // Names of hosts, in lower case, sorted and unique. If empty,
+  // commands of the module extension or repository rule may not obtain
+  // credentials for any host.
+  repeated string hosts = 3;
 }
 
 message RepoDefaultAttrs {

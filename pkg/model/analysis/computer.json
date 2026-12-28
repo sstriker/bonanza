@@ -465,6 +465,7 @@
             "HTTPFileContents",
             "ModuleDotBazelContents",
             "RegisteredRepoPlatform",
+            "RepoCredentialHosts",
             "RepoEnvironmentVariable",
             "RepoPlatformExecPkixPublicKey",
             "RepoPlatformHostPath",
@@ -663,7 +664,8 @@
       },
       "RawActionResult": {
          "dependsOn": [
-            "ActionEncoders"
+            "ActionEncoders",
+            "CredentialHostAccess"
          ],
          "hasProgress": true,
          "isLookup": false,
@@ -718,6 +720,12 @@
          "dependsOn": [
             "AnalysisEncoders",
             "RegisteredToolchains"
+         ],
+         "isLookup": true
+      },
+      "RepoCredentialHosts": {
+         "dependsOn": [
+            "BuildSpecification"
          ],
          "isLookup": true
       },
@@ -875,6 +883,7 @@
             "ModuleOverrideDefinition",
             "ModuleWithLocalOverride",
             "RegisteredRepoPlatform",
+            "RepoCredentialHosts",
             "RepoEnvironmentVariable",
             "RepoPlatformExecPkixPublicKey",
             "RepoPlatformHostPath",
