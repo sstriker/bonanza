@@ -134,6 +134,21 @@ func NewPackagesQuery[
 		fmt.Stringer
 	},
 ](query Query[TTargetPattern]) Query[TTargetPattern] {
+	return wrapQuery(query, func(addExpression func(QueryExpression[TTargetPattern]) int, operand int) int {
+		return addExpression(&QueryPackages[TTargetPattern]{Expression: operand})
+	})
+}
+
+// wrapQuery returns a query in normal form whose top-level expression
+// is added by a callback, which takes the top-level expression of
+// another query as its operand. The callback returns the index of the
+// top-level expression.
+func wrapQuery[
+	TTargetPattern interface {
+		comparable
+		fmt.Stringer
+	},
+](query Query[TTargetPattern], addRoot func(addExpression func(QueryExpression[TTargetPattern]) int, operand int) int) Query[TTargetPattern] {
 	b := newQueryBuilder[TTargetPattern]()
 	identity := func(targetPattern TTargetPattern) (TTargetPattern, error) {
 		return targetPattern, nil
@@ -142,12 +157,70 @@ func NewPackagesQuery[
 	if err != nil {
 		panic(err)
 	}
-	root := b.add(&QueryPackages[TTargetPattern]{Expression: operand})
-	packagesQuery, err := buildQuery(b.expressions, root, identity, compareQueryTargetPatterns[TTargetPattern], nil)
+	root := addRoot(b.add, operand)
+	wrappedQuery, err := buildQuery(b.expressions, root, identity, compareQueryTargetPatterns[TTargetPattern], nil)
 	if err != nil {
 		panic(err)
 	}
-	return packagesQuery
+	return wrappedQuery
+}
+
+// parseTagFilters splits a list of tag filters into the tags that
+// targets need to have one of, and the tags that targets may not have.
+// Both lists are sorted and deduplicated. Empty tag filters are
+// ignored.
+func parseTagFilters(tagFilters []string) (includedTags, excludedTags []string) {
+	for _, tagFilter := range tagFilters {
+		if tag, ok := strings.CutPrefix(tagFilter, "-"); ok {
+			if tag != "" {
+				excludedTags = append(excludedTags, tag)
+			}
+		} else if tagFilter != "" {
+			includedTags = append(includedTags, tagFilter)
+		}
+	}
+	slices.Sort(includedTags)
+	includedTags = slices.Compact(includedTags)
+	slices.Sort(excludedTags)
+	excludedTags = slices.Compact(excludedTags)
+	return includedTags, excludedTags
+}
+
+// addTagFilterExpressions adds query expressions that filter the
+// targets yielded by an operand, so that only targets having at least
+// one of the included tags (if any) and none of the excluded tags
+// remain. It returns the index of the resulting expression.
+func addTagFilterExpressions[TTargetPattern any](addExpression func(QueryExpression[TTargetPattern]) int, operand int, includedTags, excludedTags []string) int {
+	expression := -1
+	for _, tag := range includedTags {
+		tagExpression := addExpression(&QueryTag[TTargetPattern]{
+			Tag:        tag,
+			Expression: operand,
+		})
+		if expression < 0 {
+			expression = tagExpression
+		} else {
+			expression = addExpression(&QuerySetOperation[TTargetPattern]{
+				Operator: QuerySetOperatorUnion,
+				Left:     expression,
+				Right:    tagExpression,
+			})
+		}
+	}
+	if expression < 0 {
+		expression = operand
+	}
+	for _, tag := range excludedTags {
+		expression = addExpression(&QuerySetOperation[TTargetPattern]{
+			Operator: QuerySetOperatorExcept,
+			Left:     expression,
+			Right: addExpression(&QueryTag[TTargetPattern]{
+				Tag:        tag,
+				Expression: operand,
+			}),
+		})
+	}
+	return expression
 }
 
 // ReplaceQuerySets replaces sets of target patterns contained in a
@@ -207,20 +280,7 @@ func NewQueryFromTargetPatternArguments[
 		fmt.Stringer
 	},
 ](arguments, tagFilters []string, parseTargetPattern func(string) (TTargetPattern, error)) (Query[TTargetPattern], error) {
-	var includedTags, excludedTags []string
-	for _, tagFilter := range tagFilters {
-		if tag, ok := strings.CutPrefix(tagFilter, "-"); ok {
-			if tag != "" {
-				excludedTags = append(excludedTags, tag)
-			}
-		} else if tagFilter != "" {
-			includedTags = append(includedTags, tagFilter)
-		}
-	}
-	slices.Sort(includedTags)
-	includedTags = slices.Compact(includedTags)
-	slices.Sort(excludedTags)
-	excludedTags = slices.Compact(excludedTags)
+	includedTags, excludedTags := parseTagFilters(tagFilters)
 
 	// Target patterns containing wildcards should also exclude
 	// targets having tag "manual".
@@ -260,39 +320,11 @@ func NewQueryFromTargetPatternArguments[
 		}
 
 		// Apply tag filters to the target pattern.
-		expression := -1
-		for _, tag := range includedTags {
-			tagExpression := addExpression(&QueryTag[TTargetPattern]{
-				Tag:        tag,
-				Expression: set,
-			})
-			if expression < 0 {
-				expression = tagExpression
-			} else {
-				expression = addExpression(&QuerySetOperation[TTargetPattern]{
-					Operator: QuerySetOperatorUnion,
-					Left:     expression,
-					Right:    tagExpression,
-				})
-			}
-		}
-		if expression < 0 {
-			expression = set
-		}
 		currentExcludedTags := excludedTags
 		if targetPatternHasWildcard(targetPattern.String()) {
 			currentExcludedTags = excludedTagsWithManual
 		}
-		for _, tag := range currentExcludedTags {
-			expression = addExpression(&QuerySetOperation[TTargetPattern]{
-				Operator: QuerySetOperatorExcept,
-				Left:     expression,
-				Right: addExpression(&QueryTag[TTargetPattern]{
-					Tag:        tag,
-					Expression: set,
-				}),
-			})
-		}
+		expression := addTagFilterExpressions(addExpression, set, includedTags, currentExcludedTags)
 
 		if result < 0 {
 			result = expression
