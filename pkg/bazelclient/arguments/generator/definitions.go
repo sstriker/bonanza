@@ -80,6 +80,11 @@ var startupFlags = []flag{
 
 var commonFlags = []flag{
 	{
+		longName:    "action_credential_hosts",
+		description: "Names hosts for which the commands of build actions having a given mnemonic may obtain credentials from the worker, in the form of <mnemonic>=<host>[,<host>...]. Like Bazel's --strategy, the mnemonic is the only thing that identifies the actions, and any rule may create actions with any mnemonic. Unlike --strategy, the mnemonic is required, and there is no counterpart of --strategy_regexp. If a mnemonic is provided multiple times, the last value wins. The results of actions depend on whether the build may obtain credentials for each of the hosts listed, and so do the outputs built from them. Requires --credential_service.",
+		flagType:    stringListFlagType{},
+	},
+	{
 		longName:    "browser_url",
 		description: "URL at which the Bonanza Browser service is hosted. This causes command line output to contain clickable links to the Bonanza Browser service.",
 		flagType:    stringFlagType{},

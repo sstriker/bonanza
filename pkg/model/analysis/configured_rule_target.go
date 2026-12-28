@@ -2493,6 +2493,11 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 	if err != nil {
 		return nil, err
 	}
+	// The mnemonic is used to look up the hosts for which the
+	// command may obtain credentials.
+	if mnemonic != "" {
+		actionDefinition.Message.SetMnemonic(mnemonic)
+	}
 	rc.actions = append(rc.actions, model_core.NewPatchedMessage(
 		(&model_analysis_pb.ConfiguredTarget_Value_ActionBuilder{}).
 			SetId(actionID).
