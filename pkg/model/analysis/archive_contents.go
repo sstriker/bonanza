@@ -87,19 +87,94 @@ type archiveDirectory[TReference any] struct {
 	directories map[path.Component]*archiveDirectory[TReference]
 	files       map[path.Component]archiveFile[TReference]
 	symlinks    map[path.Component]path.Parser
+
+	// Whether the archive contains an entry for the directory, as
+	// opposed to the directory only being created to hold other
+	// entries.
+	isExplicit bool
+
+	// Whiteouts of OCI image layers: the names of entries of lower
+	// layers that are deleted, and whether all of them are.
+	ociWhiteouts map[path.Component]struct{}
+	ociIsOpaque  bool
+}
+
+const (
+	// ociWhiteoutPrefix is the prefix of the names of entries in
+	// OCI image layers that delete entries of lower layers.
+	ociWhiteoutPrefix = ".wh."
+	// ociWhiteoutMetaPrefix is the prefix of the names of entries
+	// in OCI image layers that don't delete a single entry.
+	ociWhiteoutMetaPrefix = ociWhiteoutPrefix + ociWhiteoutPrefix
+	// ociWhiteoutOpaqueDirectory is the name of entries in OCI
+	// image layers that delete all entries of lower layers in the
+	// directory containing it.
+	ociWhiteoutOpaqueDirectory = ociWhiteoutMetaPrefix + ".opq"
+)
+
+// maybeAddOCIWhiteout records the whiteout of an OCI image layer if
+// an entry with the provided name in this directory is a marker
+// entry. It returns true if it is, in which case the entry itself is
+// not extracted.
+func (d *archiveDirectory[TReference]) maybeAddOCIWhiteout(name path.Component) (bool, error) {
+	nameStr := name.String()
+	if nameStr == ociWhiteoutOpaqueDirectory {
+		d.ociIsOpaque = true
+		return true, nil
+	}
+	if strings.HasPrefix(nameStr, ociWhiteoutMetaPrefix) {
+		// Metadata of the AUFS file system, which is ignored.
+		return true, nil
+	}
+	whiteoutNameStr, ok := strings.CutPrefix(nameStr, ociWhiteoutPrefix)
+	if !ok {
+		return false, nil
+	}
+	whiteoutName, ok := path.NewComponent(whiteoutNameStr)
+	if !ok {
+		return true, errors.New("whiteout does not refer to a valid filename")
+	}
+	if d.ociWhiteouts == nil {
+		d.ociWhiteouts = map[path.Component]struct{}{}
+	}
+	d.ociWhiteouts[whiteoutName] = struct{}{}
+	return true, nil
+}
+
+// appendOCIWhiteouts appends the paths of the whiteouts and opaque
+// directories of an OCI image layer contained in a directory and its
+// children, and the paths of the directories for which the layer
+// contains no entry. The latter are not reported for the root
+// directory.
+func (d *archiveDirectory[TReference]) appendOCIWhiteouts(dPath *path.Trace, whiteouts, opaqueDirectories, implicitDirectories *[]string) {
+	if d.ociIsOpaque {
+		*opaqueDirectories = append(*opaqueDirectories, dPath.GetUNIXString())
+	}
+	if !d.isExplicit && dPath != nil {
+		*implicitDirectories = append(*implicitDirectories, dPath.GetUNIXString())
+	}
+	for name := range d.ociWhiteouts {
+		*whiteouts = append(*whiteouts, dPath.Append(name).GetUNIXString())
+	}
+	for name, dChild := range d.directories {
+		dChild.appendOCIWhiteouts(dPath.Append(name), whiteouts, opaqueDirectories, implicitDirectories)
+	}
 }
 
 func (d *archiveDirectory[TReference]) resolveNewDirectory(filePath string) error {
-	return path.Resolve(
+	r := archiveDirectoryCreatingResolver[TReference]{
+		baseArchiveDirectoryCreatingResolver: baseArchiveDirectoryCreatingResolver[TReference]{
+			stack: util.NewNonEmptyStack(d),
+		},
+	}
+	if err := path.Resolve(
 		path.UNIXFormat.NewParser(filePath),
-		path.NewLoopDetectingScopeWalker(
-			path.NewRelativeScopeWalker(&archiveDirectoryCreatingResolver[TReference]{
-				baseArchiveDirectoryCreatingResolver: baseArchiveDirectoryCreatingResolver[TReference]{
-					stack: util.NewNonEmptyStack(d),
-				},
-			}),
-		),
-	)
+		path.NewLoopDetectingScopeWalker(path.NewRelativeScopeWalker(&r)),
+	); err != nil {
+		return err
+	}
+	r.stack.Peek().isExplicit = true
+	return nil
 }
 
 // resolveFile resolves the parent directory and name of a file.
@@ -354,6 +429,7 @@ func (*baseComputer[TReference, TMetadata]) ComputeArchiveContentsValue(ctx cont
 	}
 
 	renameFiles := key.Message.GetExtractOptions().GetRenameFiles()
+	ociWhiteouts := key.Message.GetOciWhiteouts()
 	var rootDirectory archiveDirectory[TReference]
 	switch format := key.Message.GetExtractOptions().GetFormat(); format {
 	case model_analysis_pb.ExtractOptions_TAR,
@@ -412,6 +488,16 @@ func (*baseComputer[TReference, TMetadata]) ComputeArchiveContentsValue(ctx cont
 				if err != nil {
 					return PatchedArchiveContentsValue[TMetadata]{}, fmt.Errorf("invalid path %#v: %w", header.Name, err)
 				}
+				if ociWhiteouts {
+					// Marker entries may also be hard
+					// links to other marker entries,
+					// which are not extracted.
+					if isWhiteout, err := d.maybeAddOCIWhiteout(name); err != nil {
+						return PatchedArchiveContentsValue[TMetadata]{}, fmt.Errorf("invalid path %#v: %w", header.Name, err)
+					} else if isWhiteout {
+						continue
+					}
+				}
 
 				switch header.Typeflag {
 				case tar.TypeReg:
@@ -460,6 +546,14 @@ func (*baseComputer[TReference, TMetadata]) ComputeArchiveContentsValue(ctx cont
 				if err != nil {
 					return PatchedArchiveContentsValue[TMetadata]{}, fmt.Errorf("invalid path %#v: %w", file.Name, err)
 				}
+				if ociWhiteouts {
+					if isWhiteout, err := d.maybeAddOCIWhiteout(name); err != nil {
+						return PatchedArchiveContentsValue[TMetadata]{}, fmt.Errorf("invalid path %#v: %w", file.Name, err)
+					} else if isWhiteout {
+						progressReporter.add(file.CompressedSize64)
+						continue
+					}
+				}
 
 				f, err := file.Open()
 				if err != nil {
@@ -504,9 +598,19 @@ func (*baseComputer[TReference, TMetadata]) ComputeArchiveContentsValue(ctx cont
 	if err != nil {
 		return PatchedArchiveContentsValue[TMetadata]{}, err
 	}
+	var whiteouts, opaqueDirectories, implicitDirectories []string
+	if ociWhiteouts {
+		rootDirectory.appendOCIWhiteouts(nil, &whiteouts, &opaqueDirectories, &implicitDirectories)
+		sort.Strings(whiteouts)
+		sort.Strings(opaqueDirectories)
+		sort.Strings(implicitDirectories)
+	}
 	return model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_analysis_pb.ArchiveContents_ValueBuilder {
 		return (&model_analysis_pb.ArchiveContents_ValueBuilder{}).
-			SetContents(contentsReference.Merge(patcher).Build())
+			SetContents(contentsReference.Merge(patcher).Build()).
+			SetOciWhiteouts(protorecord.BuildRepeatedString(whiteouts...)).
+			SetOciOpaqueDirectories(protorecord.BuildRepeatedString(opaqueDirectories...)).
+			SetOciImplicitDirectories(protorecord.BuildRepeatedString(implicitDirectories...))
 	}), nil
 }
 

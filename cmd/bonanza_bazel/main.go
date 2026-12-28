@@ -81,13 +81,13 @@ func main() {
 		logger := logging.NewLoggerFromFlags(&typedCmd.CommonFlags)
 		logger.Info(formatted.Text("Nothing to clean, as Bonanza does not store any build outputs locally"))
 	case *arguments.DownloadOutputsCommand:
-		commands_build.DoDownloadOutputs(typedCmd)
+		commands_build.DoDownloadOutputs(typedCmd, workspacePath)
 	case *arguments.ExportArchiveCommand:
-		commands_archive.DoExportArchive(typedCmd)
+		commands_archive.DoExportArchive(typedCmd, workspacePath)
 	case *arguments.HelpCommand:
 		commands_help.DoHelp(typedCmd)
 	case *arguments.ImportArchiveCommand:
-		commands_archive.DoImportArchive(typedCmd)
+		commands_archive.DoImportArchive(typedCmd, workspacePath)
 	case *arguments.InfoCommand:
 		commands_info.DoInfo(typedCmd, workspacePath)
 	case *arguments.LicenseCommand:
@@ -95,14 +95,14 @@ func main() {
 	case *arguments.QueryCommand:
 		commands_query.DoQuery(typedCmd, workspacePath)
 	case *arguments.RecordBuildGraphsCommand:
-		commands_build.DoRecordBuildGraphs(typedCmd)
+		commands_build.DoRecordBuildGraphs(typedCmd, workspacePath)
 	case *arguments.RunCommand:
 		logger := logging.NewLoggerFromFlags(&typedCmd.CommonFlags)
 		logger.Fatal(formatted.Text("The \"run\" command is not supported yet, as Bonanza does not download build outputs"))
 	case *arguments.TestCommand:
 		commands_test.DoTest(typedCmd, workspacePath)
 	case *arguments.TrainHoistedKeysCommand:
-		commands_build.DoTrainHoistedKeys(typedCmd)
+		commands_build.DoTrainHoistedKeys(typedCmd, workspacePath)
 	case *arguments.VersionCommand:
 		commands_version.DoVersion(typedCmd)
 	default:

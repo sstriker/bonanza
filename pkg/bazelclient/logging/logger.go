@@ -15,6 +15,7 @@ type Logger interface {
 	Fatal(message formatted.Node)
 	Info(message formatted.Node)
 	RemovePreviousLines(int)
+	Warning(message formatted.Node)
 }
 
 // NewLoggerFromFlags creates a Logger, respecting arguments that were

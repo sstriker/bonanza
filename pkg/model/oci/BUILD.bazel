@@ -1,0 +1,22 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "oci",
+    srcs = ["image_reference.go"],
+    importpath = "bonanza.build/pkg/model/oci",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkg/encoding/protorecord",
+        "//pkg/proto/model/analysis",
+    ],
+)
+
+go_test(
+    name = "oci_test",
+    srcs = ["image_reference_test.go"],
+    deps = [
+        ":oci",
+        "//pkg/encoding/protorecord",
+        "@com_github_stretchr_testify//require",
+    ],
+)

@@ -60,14 +60,31 @@ var (
 
 // ComputerFactory is called into by the executor to obtain an instance
 // of Computer whenever an evaluation request is received.
+//
+// The values of the keys that the client overrides are provided by
+// key reference, so that the factory can validate those that the build
+// relies on before any of them are used. Values that depend on
+// overrides are reused based on the values of the overrides alone.
 type ComputerFactory[TReference any, TMetadata model_core.ReferenceMetadata] interface {
 	NewComputer(
+		ctx context.Context,
 		namespace object.Namespace,
 		parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[TReference],
 		objectExporter model_core.ObjectExporter[TReference, object.LocalReference],
 		chunkingParameters chunking.Parameters,
-	) Computer[TReference, TMetadata]
+		credentialGrant []byte,
+		overrides map[object.LocalReference]model_core.TopLevelMessage[[]byte, TReference],
+	) (Computer[TReference, TMetadata], BackgroundTask, error)
 }
+
+// BackgroundTask is returned by ComputerFactory.NewComputer() for work
+// that needs to be performed in the background for as long as the
+// build runs, such as renewing the build's access to credentials. If
+// it returns an error, the build fails with that error. It must return
+// once its context is done. If the build fails before it starts, the
+// task is called with a context that is already done, so that it can
+// release what it holds.
+type BackgroundTask func(ctx context.Context) error
 
 type executor struct {
 	objectDownloader                       object.Downloader[object.GlobalReference]
@@ -379,14 +396,11 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_pb.GraphletView](),
 			),
 		)
-		// Obtain the values of keys for which overrides are present.
-		type overrideValue struct {
-			keyReference object.LocalReference
-			value        model_core.TopLevelMessage[[]byte, buffered.Reference]
-		}
-		var overrideValues []overrideValue
-		var errIterRegisterOverrides error
-		for override := range btree.AllLeaves(ctx, evaluationsReader, overrides, &errIterRegisterOverrides) {
+		// Obtain the values of the keys for which overrides are
+		// present.
+		overrideValues := map[object.LocalReference]model_core.TopLevelMessage[[]byte, buffered.Reference]{}
+		var errIterOverrideValues error
+		for override := range btree.AllLeaves(ctx, evaluationsReader, overrides, &errIterOverrideValues) {
 			keyReference, err := referenceFormat.NewLocalReference(override.Message.GetKeyReference())
 			if err != nil {
 				setFailure(status.Convert(err))
@@ -402,15 +416,34 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				setFailure(status.Convert(err))
 				return result
 			}
-			overrideValues = append(overrideValues, overrideValue{
-				keyReference: keyReference,
-				value:        value,
-			})
+			overrideValues[keyReference] = value
 		}
-		if errIterRegisterOverrides != nil {
-			setFailure(status.Convert(errIterRegisterOverrides))
+		if errIterOverrideValues != nil {
+			setFailure(status.Convert(errIterOverrideValues))
 			return result
 		}
+
+		computer, backgroundTask, err := e.computerFactory.NewComputer(
+			ctx,
+			action.Namespace,
+			parsedObjectPoolIngester,
+			objectExporter,
+			chunkingParameters,
+			action.CredentialGrant,
+			overrideValues,
+		)
+		if err != nil {
+			setFailure(status.Convert(err))
+			return result
+		}
+		backgroundTaskStarted := false
+		defer func() {
+			if backgroundTask != nil && !backgroundTaskStarted {
+				ctxDone, cancel := context.WithCancel(ctx)
+				cancel()
+				backgroundTask(ctxDone)
+			}
+		}()
 
 		// Determine which keys are requested.
 		var errIterRequestedKeys error
@@ -438,19 +471,15 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 		}
 
 		// Create a RecursiveComputer for every attempt to perform
-		// the build. Register the keys for which overrides are
-		// present and the ones that are requested, so that the
-		// values of the latter will be computed.
+		// the build, all using the same computer. Register the
+		// keys for which overrides are present and the ones that
+		// are requested, so that the values of the latter will
+		// be computed.
 		newEvaluationAttempt := func(verifyListedClaims bool) (evaluationAttempt[buffered.Reference, buffered.ReferenceMetadata], error) {
 			queues := e.evaluationQueuesFactory.NewQueues()
 			recursiveComputer := NewRecursiveComputer(
 				NewLeakCheckingComputer(
-					e.computerFactory.NewComputer(
-						action.Namespace,
-						parsedObjectPoolIngester,
-						objectExporter,
-						chunkingParameters,
-					),
+					computer,
 					e.registry,
 					referenceFormat,
 					e.captureMetadataStackTraces,
@@ -542,8 +571,8 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				hoistedKeys,
 				verifyListedClaims,
 			)
-			for _, override := range overrideValues {
-				if err := recursiveComputer.OverrideKeyState(override.keyReference, override.value); err != nil {
+			for keyReference, value := range overrideValues {
+				if err := recursiveComputer.OverrideKeyState(keyReference, value); err != nil {
 					return evaluationAttempt[buffered.Reference, buffered.ReferenceMetadata]{}, err
 				}
 			}
@@ -563,66 +592,87 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 		}
 
 		// Perform the build, reporting progress periodically. If
-		// the build is superseded, perform it once more.
-		attempt, errComputeAndUpload, err := evaluateRestartingIfSuperseded(
-			ctx,
-			newEvaluationAttempt,
-			func(ctx context.Context, attempt evaluationAttempt[buffered.Reference, buffered.ReferenceMetadata]) error {
-				return evaluateAndUpload(
-					ctx,
-					attempt,
-					e.uploadConcurrency,
-					func(ctx context.Context) error {
-						for {
-							t, tChan := e.clock.NewTimer(2 * time.Second)
-							select {
-							case <-ctx.Done():
-								t.Stop()
-								return nil
-							case <-tChan:
-							}
+		// the build is superseded, perform it once more. Work that
+		// the computer needs to perform for as long as the build
+		// runs is performed across attempts.
+		var attempt evaluationAttempt[buffered.Reference, buffered.ReferenceMetadata]
+		var errNoAttempt error
+		errComputeAndUpload := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			if backgroundTask != nil {
+				backgroundTaskStarted = true
+				dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+					return backgroundTask(ctx)
+				})
+			}
 
-							progress, err := attempt.recursiveComputer.GetProgress(ctx)
-							if err != nil {
-								return err
-							}
+			var errAttempt error
+			attempt, errAttempt, errNoAttempt = evaluateRestartingIfSuperseded(
+				ctx,
+				newEvaluationAttempt,
+				func(ctx context.Context, attempt evaluationAttempt[buffered.Reference, buffered.ReferenceMetadata]) error {
+					return evaluateAndUpload(
+						ctx,
+						attempt,
+						e.uploadConcurrency,
+						func(ctx context.Context) error {
+							for {
+								t, tChan := e.clock.NewTimer(2 * time.Second)
+								select {
+								case <-ctx.Done():
+									t.Stop()
+									return nil
+								case <-tChan:
+								}
 
-							// Store the progress in an object. As
-							// objects cannot be empty, don't provide
-							// a reference if the progress message is
-							// empty (e.g., if all counters are zero).
-							var progressReference *model_core.Decodable[object.LocalReference]
-							if builtProgress := model_core.BuildPatched(progress); builtProgress.Message.SizeBytes() > 0 {
-								capturedProgress, err := progressCreator.WriteObject(ctx, objectManager, builtProgress)
+								progress, err := attempt.recursiveComputer.GetProgress(ctx)
 								if err != nil {
-									if ctx.Err() != nil {
-										return nil
-									}
 									return err
 								}
-								exportedProgressReference, err := objectExporter.ExportReference(ctx, objectManager.ReferenceObject(capturedProgress.Value))
-								if err != nil {
-									if ctx.Err() != nil {
-										return nil
-									}
-									return err
-								}
-								decodableProgressReference := model_core.CopyDecodable(capturedProgress, exportedProgressReference)
-								progressReference = &decodableProgressReference
-							}
 
-							select {
-							case <-ctx.Done():
-							case executionEvents <- progressReference:
+								// Store the progress in an object. As
+								// objects cannot be empty, don't provide
+								// a reference if the progress message is
+								// empty (e.g., if all counters are zero).
+								var progressReference *model_core.Decodable[object.LocalReference]
+								if builtProgress := model_core.BuildPatched(progress); builtProgress.Message.SizeBytes() > 0 {
+									capturedProgress, err := progressCreator.WriteObject(ctx, objectManager, builtProgress)
+									if err != nil {
+										if ctx.Err() != nil {
+											return nil
+										}
+										return err
+									}
+									exportedProgressReference, err := objectExporter.ExportReference(ctx, objectManager.ReferenceObject(capturedProgress.Value))
+									if err != nil {
+										if ctx.Err() != nil {
+											return nil
+										}
+										return err
+									}
+									decodableProgressReference := model_core.CopyDecodable(capturedProgress, exportedProgressReference)
+									progressReference = &decodableProgressReference
+								}
+
+								select {
+								case <-ctx.Done():
+								case executionEvents <- progressReference:
+								}
 							}
-						}
-					},
-				)
-			},
-			objectPool.FlushTags,
-		)
-		if err != nil {
-			setFailure(status.Convert(err))
+						},
+					)
+				},
+				objectPool.FlushTags,
+			)
+			if errNoAttempt != nil {
+				return errNoAttempt
+			}
+			return errAttempt
+		})
+		if errNoAttempt != nil {
+			// No attempt can provide outcomes. Report the
+			// first error, which is that of the background
+			// work if it caused the attempt to fail.
+			setFailure(status.Convert(errComputeAndUpload))
 			return result
 		}
 

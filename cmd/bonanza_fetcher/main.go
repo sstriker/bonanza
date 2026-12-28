@@ -15,6 +15,7 @@ import (
 	model_fetch "bonanza.build/pkg/model/fetch"
 	model_parser "bonanza.build/pkg/model/parser"
 	"bonanza.build/pkg/proto/configuration/bonanza_fetcher"
+	credentials_pb "bonanza.build/pkg/proto/credentials"
 	remoteworker_pb "bonanza.build/pkg/proto/remoteworker"
 	dag_pb "bonanza.build/pkg/proto/storage/dag"
 	object_pb "bonanza.build/pkg/proto/storage/object"
@@ -117,9 +118,30 @@ func main() {
 			if err != nil {
 				return util.StatusWrap(err, "Failed to create HTTP client")
 			}
-			httpFetcher := model_fetch.NewHTTPFetcher(&http.Client{Transport: roundTripper})
+			httpClient := &http.Client{Transport: roundTripper}
+			httpFetcher := model_fetch.NewHTTPFetcher(httpClient)
 			fetchersByScheme["http"] = httpFetcher
 			fetchersByScheme["https"] = httpFetcher
+
+			ociMirrors := map[string][]model_fetch.OCIRegistryMirror{}
+			for host, registryConfiguration := range configuration.GetOciClient().GetRegistries() {
+				for _, mirror := range registryConfiguration.GetMirrors() {
+					ociMirrors[host] = append(ociMirrors[host], model_fetch.OCIRegistryMirror{
+						Host:             mirror.GetHost(),
+						RepositoryPrefix: mirror.GetRepositoryPrefix(),
+					})
+				}
+			}
+			fetchersByScheme["oci"] = model_fetch.NewOCIFetcher(ociMirrors, httpClient)
+		}
+
+		var credentialsClient credentials_pb.CredentialsClient
+		if credentialServiceGRPCClient := configuration.GetCredentialServiceGrpcClient(); credentialServiceGRPCClient != nil {
+			credentialServiceConnection, err := grpcClientFactory.NewClientFromConfiguration(credentialServiceGRPCClient, dependenciesGroup)
+			if err != nil {
+				return util.StatusWrap(err, "Failed to create credential service gRPC client")
+			}
+			credentialsClient = credentials_pb.NewCredentialsClient(credentialServiceConnection)
 		}
 
 		concurrencyLength := len(strconv.FormatUint(configuration.GetConcurrency()-1, 10))
@@ -144,6 +166,7 @@ func main() {
 							dagUploader,
 							model_fetch.NewSchemeDemultiplexingFetcher(fetchersByScheme),
 							filePool,
+							credentialsClient,
 							model_encoding.NewBinaryEncoderFactory(configuration.GetPermitUnencryptedBinaryEncoders()),
 							clock.SystemClock,
 						),

@@ -31,7 +31,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeStableInputRootPathValue(ct
 		// don't depend on any worker.
 		return model_core.NewSimplePatchedMessage[TMetadata](
 			(&model_analysis_pb.StableInputRootPath_ValueBuilder{}).
-				SetInputRootPath(repoPlatformWithoutWorkersInputRootPath),
+				SetInputRootPath(fixedInputRootPath.GetUNIXString()),
 		), nil
 	}
 
@@ -135,10 +135,15 @@ func (c *baseComputer[TReference, TMetadata]) ComputeStableInputRootPathValue(ct
 	), nil
 }
 
-// repoPlatformWithoutWorkersInputRootPath is the path at which module
-// extensions and repository rules observe the input root if they are
-// evaluated on a repo platform that has no workers.
-const repoPlatformWithoutWorkersInputRootPath = "/input_root"
+// fixedInputRootComponent is the name of the directory in the root
+// directory at which module extensions and repository rules observe
+// the input root if there is no worker to ask for its path: on a repo
+// platform without workers, whether its root directory is empty or that
+// of its container image.
+var fixedInputRootComponent = path.MustNewComponent("input_root")
+
+// fixedInputRootPath is the absolute path of fixedInputRootComponent.
+var fixedInputRootPath = (*model_starlark.BarePath)(nil).Append(fixedInputRootComponent)
 
 // StableInputRootPathEnvironmentForTesting is used to generate mocks
 // for testing ComputeStableInputRootPathValue().

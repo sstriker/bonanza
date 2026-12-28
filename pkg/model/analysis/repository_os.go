@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"errors"
 	"fmt"
 	"iter"
 	"maps"
@@ -56,20 +57,31 @@ func (ro *repositoryOS[TReference, TMetadata]) Attr(thread *eval.Thread, name st
 		// system, in which case reading these fails, so that
 		// module extensions and repository rules don't silently
 		// select files for the wrong one.
-		operatingSystem := v.Message.GetOperatingSystem()
-		if !operatingSystem.IsSet() {
-			return nil, fmt.Errorf(
-				"repo platform %#[1]v does not announce repository_os.%[2]s; provide --repo_platform_os_arch=%[1]s=<value> and --repo_platform_os_name=%[1]s=<value>, or use --repo_strategy=%[3]s=<platform> to run the %[4]s on a platform announcing repository_os.%[2]s",
-				mrc.repoPlatformName.String(),
-				name,
-				mrc.identifier.GetStarlarkIdentifier().String(),
-				mrc.kind,
-			)
+		repoPlatformName := mrc.repoPlatformName.String()
+		var problem string
+		switch v.Message.WhichOs() {
+		case model_analysis_pb.RepoPlatformOperatingSystem_Value_OperatingSystem_case:
+			operatingSystem := v.Message.GetOperatingSystem()
+			if name == "arch" {
+				return eval.String(operatingSystem.GetArch()), nil
+			}
+			return eval.String(operatingSystem.GetName()), nil
+		case model_analysis_pb.RepoPlatformOperatingSystem_Value_NotAnnounced_case:
+			problem = fmt.Sprintf("repo platform %#v does not announce repository_os.%s", repoPlatformName, name)
+		case model_analysis_pb.RepoPlatformOperatingSystem_Value_UnsupportedImagePlatform_case:
+			platform := newOCIPlatform(v.Message.GetUnsupportedImagePlatform())
+			problem = fmt.Sprintf("the container image of repo platform %#v is for platform %#v, for which repository_os.name and repository_os.arch have no values", repoPlatformName, platform.String())
+		default:
+			return nil, errors.New("unknown operating system type")
 		}
-		if name == "arch" {
-			return eval.String(operatingSystem.GetArch()), nil
-		}
-		return eval.String(operatingSystem.GetName()), nil
+		return nil, fmt.Errorf(
+			"%[1]s; provide --repo_platform_os_arch=%[2]s=<value> and --repo_platform_os_name=%[2]s=<value>, or use --repo_strategy=%[4]s=<platform> to run the %[5]s on a platform announcing repository_os.%[3]s",
+			problem,
+			repoPlatformName,
+			name,
+			mrc.identifier.GetStarlarkIdentifier().String(),
+			mrc.kind,
+		)
 	case "environ":
 		return &repositoryOSEnviron[TReference, TMetadata]{moduleOrRepositoryContext: mrc}, nil
 	default:

@@ -178,6 +178,25 @@ message ApplicationConfiguration {
   // have been reported.
   bool capture_metadata_stack_traces = 26;
 
+  // Ed25519 public keys of credential services in PKIX, ASN.1 DER
+  // form. Statements of which hosts a build may obtain credentials for
+  // are only accepted if they are signed with one of these keys.
+  // Without them, no build is considered to have credentials for any
+  // host.
+  repeated bytes credential_authorization_pkix_public_keys = 27;
+
+  // gRPC client for the credential service. Statements of which hosts
+  // a build may obtain credentials for are short-lived. While a
+  // build that carries a grant runs, the builder renews its statement
+  // using this client, identifying itself as a builder. When the build
+  // ends, the builder revokes the grant. Required if
+  // credential_authorization_pkix_public_keys is set, and vice versa.
+  //
+  // The credential service should not permit the builder to receive
+  // credentials itself.
+  buildbarn.configuration.grpc.ClientConfiguration
+      credential_service_grpc_client = 28;
+
   // The maximum number of keys whose results may await being uploaded
   // before evaluation of further keys is paused. Keys whose upload
   // writes nothing into the cache don't await upload. When set to
@@ -190,7 +209,7 @@ message ApplicationConfiguration {
   // that are being evaluated when it is reached. Setting this option
   // requires upload_concurrency to be nonzero, as evaluation would
   // otherwise wait forever.
-  uint64 maximum_awaiting_upload_keys = 27;
+  uint64 maximum_awaiting_upload_keys = 29;
 
   // The maximum number of keys whose state is kept in memory during a
   // build. When set to zero, the states of all keys are kept until the
@@ -211,5 +230,5 @@ message ApplicationConfiguration {
   // Once half as many keys as this have been created, keys are
   // evaluated newest requests first, which keeps the number of keys
   // that are unevaluated low.
-  uint64 maximum_resident_keys = 28;
+  uint64 maximum_resident_keys = 30;
 }

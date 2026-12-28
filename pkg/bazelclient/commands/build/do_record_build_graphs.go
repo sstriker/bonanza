@@ -6,10 +6,12 @@ import (
 	"strings"
 
 	"bonanza.build/pkg/bazelclient/arguments"
+	"bonanza.build/pkg/bazelclient/commands"
 	"bonanza.build/pkg/bazelclient/formatted"
 	"bonanza.build/pkg/bazelclient/logging"
 	"bonanza.build/pkg/model/evaluation/graphanalysis"
 
+	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 	"github.com/buildbarn/bb-storage/pkg/util"
 
 	"google.golang.org/grpc/codes"
@@ -29,7 +31,7 @@ import (
 //
 // Recordings can be copied from existing archives. This makes it
 // possible to extend a series of recordings with those of later builds.
-func DoRecordBuildGraphs(args *arguments.RecordBuildGraphsCommand) {
+func DoRecordBuildGraphs(args *arguments.RecordBuildGraphsCommand, workspacePath path.Parser) {
 	commonFlags := &args.CommonFlags
 	logger := logging.NewLoggerFromFlags(commonFlags)
 	if len(args.Arguments) < 2 {
@@ -38,7 +40,7 @@ func DoRecordBuildGraphs(args *arguments.RecordBuildGraphsCommand) {
 	archivePath := args.Arguments[0]
 	if err := recordBuildGraphs(
 		context.Background(),
-		newOutcomesLoader(logger, commonFlags),
+		newOutcomesLoader(logger, commonFlags, commands.NewCredentialHelperProviderFromFlags(logger, commonFlags, workspacePath)),
 		archivePath,
 		args.Arguments[1:],
 	); err != nil {

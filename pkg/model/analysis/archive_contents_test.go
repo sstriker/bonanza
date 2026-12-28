@@ -125,7 +125,7 @@ type archiveContentsResult struct {
 
 // computeArchiveContents calls ComputeArchiveContentsValue() for the
 // provided archive.
-func (bct *baseComputerTester) computeArchiveContents(ctx context.Context, t *testing.T, ctrl *gomock.Controller, format model_analysis_pb.ExtractOptions_Format, archive []byte, renamedFiles ...protorecord.Built[model_analysis_pb.ExtractOptions_RenamedFileView]) archiveContentsResult {
+func (bct *baseComputerTester) computeArchiveContents(ctx context.Context, t *testing.T, ctrl *gomock.Controller, format model_analysis_pb.ExtractOptions_Format, archive []byte, ociWhiteouts bool, renamedFiles ...protorecord.Built[model_analysis_pb.ExtractOptions_RenamedFileView]) archiveContentsResult {
 	capturer := createdObjectTreeCapturer{}
 	fileCreationParameters := bct.newFileCreationParameters()
 	archiveContents, err := model_filesystem.CreateFileMerkleTree(
@@ -170,7 +170,8 @@ func (bct *baseComputerTester) computeArchiveContents(ctx context.Context, t *te
 			SetExtractOptions((&model_analysis_pb.ExtractOptionsBuilder{}).
 				SetFormat(format).
 				SetRenameFiles(protorecord.BuildRepeatedMessage(renamedFiles...)).
-				Build()))),
+				Build()).
+			SetOciWhiteouts(ociWhiteouts))),
 		e,
 	)
 	return result
@@ -183,11 +184,31 @@ func (bct *baseComputerTester) computeArchiveContents(ctx context.Context, t *te
 // map to "symlink:", followed by their target.
 func (bct *baseComputerTester) readArchiveContents(ctx context.Context, t *testing.T, value model_analysis.PatchedArchiveContentsValue[model_core.CreatedObjectTree]) map[string]string {
 	m := model_core.Unpatch(createdObjectTreeCapturer{}, model_core.BuildPatched(value)).Decay()
+	return bct.readDirectoryReference(ctx, t, model_core.Nested(m, m.Message.GetContents()))
+}
 
-	directoryReader := model_parser.LookupParsedObjectReader(
+// newTestDirectoryEntriesReader returns a reader of directories that
+// the computer under test created.
+func newTestDirectoryEntriesReader(bct *baseComputerTester) model_parser.MessageObjectReader[model_core.CreatedObjectTree, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]] {
+	return model_parser.LookupParsedObjectReader(
 		bct.parsedObjectPoolIngester,
 		model_parser.NewProtoObjectParser[model_core.CreatedObjectTree, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](),
 	)
+}
+
+// readDirectoryReference flattens a directory hierarchy in the same
+// way as readArchiveContents().
+func (bct *baseComputerTester) readDirectoryReference(ctx context.Context, t *testing.T, directoryReference model_core.Message[model_filesystem_pb.DirectoryReferenceView, model_core.CreatedObjectTree]) map[string]string {
+	rootDirectory, err := model_filesystem.DirectoryDereference(ctx, newTestDirectoryEntriesReader(bct), directoryReference)
+	require.NoError(t, err)
+	return bct.readDirectoryContents(ctx, t, rootDirectory)
+}
+
+// readDirectoryContents flattens a directory hierarchy in the same way
+// as readArchiveContents(), given the top level of the B-tree of its
+// root directory.
+func (bct *baseComputerTester) readDirectoryContents(ctx context.Context, t *testing.T, rootDirectory model_core.Message[protorecord.RepeatedMessage[model_filesystem_pb.DirectoryEntryView], model_core.CreatedObjectTree]) map[string]string {
+	directoryReader := newTestDirectoryEntriesReader(bct)
 	fileReader := bct.newFileReader()
 	contents := map[string]string{}
 
@@ -224,8 +245,6 @@ func (bct *baseComputerTester) readArchiveContents(ctx context.Context, t *testi
 		require.NoError(t, errIter)
 	}
 
-	rootDirectory, err := model_filesystem.DirectoryDereference(ctx, directoryReader, model_core.Nested(m, m.Message.GetContents()))
-	require.NoError(t, err)
 	walk("", rootDirectory)
 	return contents
 }
@@ -270,7 +289,7 @@ func TestHTTPArchiveContents(t *testing.T) {
 	// return an archive and ArchiveContents return the result of
 	// extracting it.
 	computeHTTPArchiveContents := func(t *testing.T, archive []byte) (model_analysis.PatchedHTTPArchiveContentsValue[model_core.CreatedObjectTree], error) {
-		archiveContents := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_GZ, archive)
+		archiveContents := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_GZ, archive, false)
 		require.NoError(t, archiveContents.err)
 		archiveContentsValue := model_core.Unpatch(createdObjectTreeCapturer{}, model_core.BuildPatched(archiveContents.value)).Decay()
 
@@ -321,7 +340,7 @@ func TestArchiveContents(t *testing.T) {
 	bct := newBaseComputerTester(ctrl)
 
 	t.Run("UnknownFormat", func(t *testing.T) {
-		result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_UNKNOWN, []byte("Hello"))
+		result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_UNKNOWN, []byte("Hello"), false)
 		require.EqualError(t, result.err, "unknown archive format")
 	})
 
@@ -353,21 +372,21 @@ func TestArchiveContents(t *testing.T) {
 
 	t.Run("TarGz", func(t *testing.T) {
 		archive := newTestTarball(t, newGzipCompressor, tarballEntries)
-		result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_GZ, archive)
+		result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_GZ, archive, false)
 		require.NoError(t, result.err)
 		require.Equal(t, expectedTarballContents, bct.readArchiveContents(ctx, t, result.value))
 	})
 
 	t.Run("TarXz", func(t *testing.T) {
 		archive := newTestTarball(t, newXZCompressor, tarballEntries)
-		result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_XZ, archive)
+		result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_XZ, archive, false)
 		require.NoError(t, result.err)
 		require.Equal(t, expectedTarballContents, bct.readArchiveContents(ctx, t, result.value))
 	})
 
 	t.Run("Tar", func(t *testing.T) {
 		archive := newTestTarball(t, newNopCompressor, tarballEntries)
-		result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR, archive)
+		result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR, archive, false)
 		require.NoError(t, result.err)
 		require.Equal(t, expectedTarballContents, bct.readArchiveContents(ctx, t, result.value))
 	})
@@ -385,14 +404,14 @@ func TestArchiveContents(t *testing.T) {
 				"K3GG9AO4u5IpwoSFvznjQA==",
 		)
 		require.NoError(t, err)
-		result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_BZ2, archive)
+		result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_BZ2, archive, false)
 		require.NoError(t, result.err)
 		require.Equal(t, expectedTarballContents, bct.readArchiveContents(ctx, t, result.value))
 	})
 
 	t.Run("TarZst", func(t *testing.T) {
 		archive := newTestTarball(t, newZstdCompressor, tarballEntries)
-		result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_ZST, archive)
+		result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_ZST, archive, false)
 		require.NoError(t, result.err)
 		require.Equal(t, expectedTarballContents, bct.readArchiveContents(ctx, t, result.value))
 	})
@@ -406,7 +425,7 @@ func TestArchiveContents(t *testing.T) {
 			{name: "dir/empty"},
 			{name: "implicit/nested/file.txt", body: "Nested"},
 		})
-		result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_ZIP, archive)
+		result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_ZIP, archive, false)
 		require.NoError(t, result.err)
 		require.Equal(t, map[string]string{
 			"dir/":                     "directory",
@@ -424,7 +443,7 @@ func TestArchiveContents(t *testing.T) {
 			{name: "a/file.txt", typeflag: tar.TypeReg, body: "Lower"},
 		})
 		result := bct.computeArchiveContents(
-			ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_GZ, archive,
+			ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_GZ, archive, false,
 			(&model_analysis_pb.ExtractOptions_RenamedFileBuilder{}).SetFrom("a/File.txt").SetTo("b/upper.txt").Build(),
 		)
 		require.NoError(t, result.err)
@@ -444,7 +463,7 @@ func TestArchiveContents(t *testing.T) {
 			{name: "./a/file.txt", typeflag: tar.TypeReg, body: "Lower"},
 		})
 		result := bct.computeArchiveContents(
-			ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_GZ, archive,
+			ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_GZ, archive, false,
 			(&model_analysis_pb.ExtractOptions_RenamedFileBuilder{}).SetFrom("a/File.txt").SetTo("b/upper.txt").Build(),
 		)
 		require.NoError(t, result.err)
@@ -454,6 +473,100 @@ func TestArchiveContents(t *testing.T) {
 			"b/":          "directory",
 			"b/upper.txt": "file:Upper",
 		}, bct.readArchiveContents(ctx, t, result.value))
+	})
+
+	t.Run("OCIWhiteouts", func(t *testing.T) {
+		// readWhiteouts returns the whiteouts, opaque
+		// directories and implicit directories reported by
+		// ComputeArchiveContentsValue().
+		readWhiteouts := func(value model_analysis.PatchedArchiveContentsValue[model_core.CreatedObjectTree]) ([]string, []string, []string) {
+			m := model_core.Unpatch(createdObjectTreeCapturer{}, model_core.BuildPatched(value)).Decay()
+			return m.Message.GetOciWhiteouts().ToSlice(), m.Message.GetOciOpaqueDirectories().ToSlice(), m.Message.GetOciImplicitDirectories().ToSlice()
+		}
+
+		t.Run("Disabled", func(t *testing.T) {
+			// Without the option, marker entries are
+			// ordinary files.
+			archive := newTestTarball(t, newGzipCompressor, []testArchiveEntry{
+				{name: "dir/.wh.file.txt", typeflag: tar.TypeReg},
+				{name: ".wh..wh..opq", typeflag: tar.TypeReg},
+			})
+			result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_GZ, archive, false)
+			require.NoError(t, result.err)
+			require.Equal(t, map[string]string{
+				".wh..wh..opq":     "file:",
+				"dir/":             "directory",
+				"dir/.wh.file.txt": "file:",
+			}, bct.readArchiveContents(ctx, t, result.value))
+			whiteouts, opaqueDirectories, implicitDirectories := readWhiteouts(result.value)
+			require.Empty(t, whiteouts)
+			require.Empty(t, opaqueDirectories)
+			require.Empty(t, implicitDirectories)
+		})
+
+		t.Run("WhiteoutsAndOpaqueDirectories", func(t *testing.T) {
+			// Marker entries are not extracted, but
+			// reported. Metadata of AUFS is ignored. Hard
+			// links may refer to markers. Directories for
+			// which the archive has no entry are reported
+			// as well.
+			archive := newTestTarball(t, newGzipCompressor, []testArchiveEntry{
+				{name: "./etc/", typeflag: tar.TypeDir},
+				{name: "./etc/hostname", typeflag: tar.TypeReg, body: "host"},
+				{name: "./etc/.wh.passwd", typeflag: tar.TypeReg},
+				{name: "./etc/.wh.group", typeflag: tar.TypeLink, linkname: "./etc/.wh.passwd"},
+				{name: "./var/cache/.wh..wh..opq", typeflag: tar.TypeReg},
+				{name: "./var/cache/apt/pkgcache.bin", typeflag: tar.TypeReg, body: "cache"},
+				{name: "./.wh..wh..opq", typeflag: tar.TypeReg},
+				{name: "./.wh..wh.aufs", typeflag: tar.TypeReg},
+				{name: "./.wh.opt", typeflag: tar.TypeReg},
+			})
+			result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_GZ, archive, true)
+			require.NoError(t, result.err)
+			require.Equal(t, map[string]string{
+				"etc/":                       "directory",
+				"etc/hostname":               "file:host",
+				"var/":                       "directory",
+				"var/cache/":                 "directory",
+				"var/cache/apt/":             "directory",
+				"var/cache/apt/pkgcache.bin": "file:cache",
+			}, bct.readArchiveContents(ctx, t, result.value))
+			whiteouts, opaqueDirectories, implicitDirectories := readWhiteouts(result.value)
+			require.Equal(t, []string{"etc/group", "etc/passwd", "opt"}, whiteouts)
+			require.Equal(t, []string{".", "var/cache"}, opaqueDirectories)
+			require.Equal(t, []string{"var", "var/cache", "var/cache/apt"}, implicitDirectories)
+		})
+
+		t.Run("ImplicitParentDirectories", func(t *testing.T) {
+			// Directories containing marker entries are
+			// created, even if the archive has no entries
+			// for them and they would otherwise be empty.
+			// Merging the layers depends on it.
+			archive := newTestTarball(t, newNopCompressor, []testArchiveEntry{
+				{name: "usr/include/.wh.stdint.h", typeflag: tar.TypeReg},
+				{name: "usr/share/doc/.wh..wh..opq", typeflag: tar.TypeReg},
+			})
+			result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR, archive, true)
+			require.NoError(t, result.err)
+			require.Equal(t, map[string]string{
+				"usr/":           "directory",
+				"usr/include/":   "directory",
+				"usr/share/":     "directory",
+				"usr/share/doc/": "directory",
+			}, bct.readArchiveContents(ctx, t, result.value))
+			whiteouts, opaqueDirectories, implicitDirectories := readWhiteouts(result.value)
+			require.Equal(t, []string{"usr/include/stdint.h"}, whiteouts)
+			require.Equal(t, []string{"usr/share/doc"}, opaqueDirectories)
+			require.Equal(t, []string{"usr", "usr/include", "usr/share", "usr/share/doc"}, implicitDirectories)
+		})
+
+		t.Run("InvalidWhiteout", func(t *testing.T) {
+			archive := newTestTarball(t, newGzipCompressor, []testArchiveEntry{
+				{name: "dir/.wh.", typeflag: tar.TypeReg},
+			})
+			result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_GZ, archive, true)
+			require.EqualError(t, result.err, "invalid path \"dir/.wh.\": whiteout does not refer to a valid filename")
+		})
 	})
 
 	t.Run("InvalidArchives", func(t *testing.T) {
@@ -495,7 +608,7 @@ func TestArchiveContents(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				archive := newTestTarball(t, newGzipCompressor, tc.entries)
-				result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_GZ, archive)
+				result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_GZ, archive, false)
 				require.EqualError(t, result.err, tc.err)
 			})
 		}
@@ -526,7 +639,7 @@ func TestArchiveContents(t *testing.T) {
 			archive := newTestTarball(t, newGzipCompressor, []testArchiveEntry{
 				{name: "random", typeflag: tar.TypeReg, body: testRandomData(3 << 20)},
 			})
-			result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_GZ, archive)
+			result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_TAR_GZ, archive, false)
 			require.NoError(t, result.err)
 
 			current := requireProgress(t, result.progress, uint64(len(archive)))
@@ -541,7 +654,7 @@ func TestArchiveContents(t *testing.T) {
 				{name: "small", body: "Hello"},
 				{name: "random", body: testRandomData(2 << 20)},
 			})
-			result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_ZIP, archive)
+			result := bct.computeArchiveContents(ctx, t, ctrl, model_analysis_pb.ExtractOptions_ZIP, archive, false)
 			require.NoError(t, result.err)
 
 			zipReader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))

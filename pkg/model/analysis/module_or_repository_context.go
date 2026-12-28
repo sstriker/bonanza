@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -60,9 +62,15 @@ type moduleOrRepositoryContextEnvironment[TReference object.BasicReference, TMet
 	HTTPArchiveContentsValueGetter[TReference]
 	HTTPFileContentsValueGetter[TReference]
 	RegisteredRepoPlatformValueGetter[TReference]
+	RepoCredentialHostsValueGetter[TReference]
 	RepoEnvironmentVariableValueGetter[TReference]
+	RepoPlatformEnvironmentVariablesValueGetter[TReference]
 	RepoPlatformExecPkixPublicKeyValueGetter[TReference]
+	RepoPlatformHasImageValueGetter[TReference]
 	RepoPlatformHostPathValueGetter[TReference]
+	RepoPlatformImagePathTypeValueGetter[TReference]
+	RepoPlatformImagePathValueGetter[TReference]
+	RepoPlatformImageWhichValueGetter[TReference]
 	RepoPlatformOperatingSystemValueGetter[TReference]
 	SourceTreeValueGetter[TReference]
 	RootModuleValueGetter[TReference]
@@ -85,6 +93,11 @@ type moduleOrRepositoryContext[TReference object.BasicReference, TMetadata model
 	// or repository rule is evaluated.
 	repoPlatformName path.Component
 
+	// Hosts for which commands run by execute() may obtain
+	// credentials.
+	credentialHosts    []string
+	gotCredentialHosts bool
+
 	actionCreators                     *ActionCreators[TMetadata]
 	actionReaders                      *ActionReaders[TReference]
 	defaultWorkingDirectoryPath        *model_starlark.BarePath
@@ -99,6 +112,7 @@ type moduleOrRepositoryContext[TReference object.BasicReference, TMetadata model
 	pathUnpackerInto                   unpack.UnpackerInto[*model_starlark.BarePath]
 	repoEnvironmentVariables           map[string]string
 	repoPlatform                       model_core.Message[model_analysis_pb.RegisteredRepoPlatform_ValueView, TReference]
+	repoPlatformHasImage               model_core.Message[model_analysis_pb.RepoPlatformHasImage_ValueView, TReference]
 	repoPlatformOperatingSystem        model_core.Message[model_analysis_pb.RepoPlatformOperatingSystem_ValueView, TReference]
 	stableInputRootPath                *model_starlark.BarePath
 	virtualRootScopeWalkerFactory      *path.VirtualRootScopeWalkerFactory
@@ -240,15 +254,21 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeInitializePatc
 
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeGetRepoEnvironmentVariables() error {
 	if mrc.repoEnvironmentVariables == nil {
+		// Only request the environment variables, so that
+		// changes to other properties of the repo platform
+		// don't affect module extensions and repository rules
+		// that enumerate them.
 		mrc.maybeGetActionEncoders()
-		mrc.maybeGetRepoPlatform()
-		if mrc.actionReaders == nil || !mrc.repoPlatform.IsSet() {
+		environmentVariables := mrc.environment.GetRepoPlatformEnvironmentVariablesValue(
+			(&model_analysis_pb.RepoPlatformEnvironmentVariables_KeyBuilder{}).SetRepoPlatformName(mrc.repoPlatformName.String()),
+		)
+		if mrc.actionReaders == nil || !environmentVariables.IsSet() {
 			return evaluation.ErrMissingDependency
 		}
 		environment, err := getRepoEnvironmentVariables(
 			mrc.context,
 			mrc.actionReaders.CommandEnvironmentVariableList,
-			mrc.repoPlatform,
+			environmentVariables,
 			mrc.getStableInputRootPathString,
 		)
 		if err != nil {
@@ -259,19 +279,120 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeGetRepoEnviron
 	return nil
 }
 
+// maybeGetCredentialHosts obtains the names of the hosts for which
+// commands run by execute() may obtain credentials. Commands of rules
+// for which no hosts are listed don't depend on the access to any
+// host, so that their keys are the same for every build.
+func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeGetCredentialHosts() error {
+	if !mrc.gotCredentialHosts {
+		repoCredentialHosts := mrc.environment.GetRepoCredentialHostsValue(
+			(&model_analysis_pb.RepoCredentialHosts_KeyBuilder{}).SetCanonicalStarlarkIdentifier(mrc.identifier.String()),
+		)
+		if !repoCredentialHosts.IsSet() {
+			return evaluation.ErrMissingDependency
+		}
+		mrc.credentialHosts = repoCredentialHosts.Message.GetHosts().ToSlice()
+		mrc.gotCredentialHosts = true
+	}
+	return nil
+}
+
 // newNoWorkersError returns the error to report if the module extension
 // or repository rule needs a host, but is evaluated on a repo platform
-// that has no workers. It states how to place it on one that does.
+// that has no workers. It states how to place it on one that does. On a
+// repo platform that has a container image, files are captured from the
+// image, meaning that only commands need workers.
 //
 // This cannot occur in Bazel, as a host is always present there.
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) newNoWorkersError() error {
+	hasImage, err := mrc.getRepoPlatformHasImage()
+	if err != nil {
+		return err
+	}
+	missing := "run commands on or to capture files from"
+	if hasImage {
+		missing = "run commands on"
+	}
 	return fmt.Errorf(
-		"%s %#v is evaluated on repo platform %#v, which has no workers to run commands on or to capture files from; use --repo_strategy=%s=<platform> to evaluate it on a repo platform that has workers",
+		"%s %#v is evaluated on repo platform %#v, which has no workers to %s; use --repo_strategy=%s=<platform> to evaluate it on a repo platform that has workers",
 		mrc.kind,
 		mrc.identifier.String(),
 		mrc.repoPlatformName.String(),
+		missing,
 		mrc.identifier.GetStarlarkIdentifier().String(),
 	)
+}
+
+// getRepoPlatformHasImage returns whether the repo platform on which
+// the module extension or repository rule is evaluated has a container
+// image.
+func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) getRepoPlatformHasImage() (bool, error) {
+	if !mrc.repoPlatformHasImage.IsSet() {
+		mrc.repoPlatformHasImage = mrc.environment.GetRepoPlatformHasImageValue((&model_analysis_pb.RepoPlatformHasImage_KeyBuilder{}).SetRepoPlatformName(mrc.repoPlatformName.String()))
+		if !mrc.repoPlatformHasImage.IsSet() {
+			return false, evaluation.ErrMissingDependency
+		}
+	}
+	return mrc.repoPlatformHasImage.Message.GetHasImage(), nil
+}
+
+// getRepoPlatformWorkersOrImage returns the PKIX public key of the
+// workers of the repo platform, or nil if it has none, and whether
+// paths outside the input root need to be resolved in its container
+// image. A repo platform with workers has no image, as
+// RegisteredRepoPlatform refuses the combination, meaning that
+// RepoPlatformHasImage is only requested for ones without workers.
+func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) getRepoPlatformWorkersOrImage() ([]byte, bool, error) {
+	execPKIXPublicKey, gotExecPKIXPublicKey := getRepoPlatformExecPKIXPublicKey(mrc.environment, mrc.repoPlatformName.String())
+	if !gotExecPKIXPublicKey {
+		return nil, false, evaluation.ErrMissingDependency
+	}
+	if execPKIXPublicKey != nil {
+		return execPKIXPublicKey, false, nil
+	}
+	hasImage, err := mrc.getRepoPlatformHasImage()
+	return nil, hasImage, err
+}
+
+// getRepoPlatformImagePath resolves a path outside the input root in
+// the container image of the repo platform. Only what the path resolves
+// to is requested, so that the module extension or repository rule
+// does not depend on the image as a whole. If the path does not exist,
+// false is returned.
+func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) getRepoPlatformImagePath(repoPlatformPath *path.Builder) (model_core.Message[model_analysis_pb.RepoPlatformImagePath_ValueView, TReference], bool, error) {
+	imagePath, exists, err := cleanRepoPlatformImagePath(mrc.environment, mrc.repoPlatformName.String(), repoPlatformPath)
+	if err != nil || !exists {
+		return model_core.Message[model_analysis_pb.RepoPlatformImagePath_ValueView, TReference]{}, false, err
+	}
+	v := mrc.environment.GetRepoPlatformImagePathValue(
+		(&model_analysis_pb.RepoPlatformImagePath_KeyBuilder{}).
+			SetRepoPlatformName(mrc.repoPlatformName.String()).
+			SetPath(getRepoPlatformImagePathString(imagePath)),
+	)
+	if !v.IsSet() {
+		return model_core.Message[model_analysis_pb.RepoPlatformImagePath_ValueView, TReference]{}, false, evaluation.ErrMissingDependency
+	}
+	return v, v.Message.WhichNode() != model_analysis_pb.RepoPlatformImagePath_Value_Nonexistent_case, nil
+}
+
+// getRepoPlatformImagePathType returns the type of a path outside the
+// input root in the container image of the repo platform. Unlike
+// getRepoPlatformImagePath(), the caller does not depend on the
+// contents of the file or directory to which the path resolves.
+func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) getRepoPlatformImagePathType(repoPlatformPath *path.Builder) (model_analysis_pb.RepoPlatformImagePathType_Value_Type, error) {
+	imagePath, exists, err := cleanRepoPlatformImagePath(mrc.environment, mrc.repoPlatformName.String(), repoPlatformPath)
+	if err != nil || !exists {
+		return model_analysis_pb.RepoPlatformImagePathType_Value_NONEXISTENT, err
+	}
+	v := mrc.environment.GetRepoPlatformImagePathTypeValue(
+		(&model_analysis_pb.RepoPlatformImagePathType_KeyBuilder{}).
+			SetRepoPlatformName(mrc.repoPlatformName.String()).
+			SetPath(getRepoPlatformImagePathString(imagePath)),
+	)
+	if !v.IsSet() {
+		return model_analysis_pb.RepoPlatformImagePathType_Value_NONEXISTENT, evaluation.ErrMissingDependency
+	}
+	return v.Message.GetType(), nil
 }
 
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeGetRepoPlatform() {
@@ -686,11 +807,11 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybeAddRepoPlatfor
 // resolveRepoPlatformPath removes ".." components from an absolute path
 // on the repo platform, so that SourceTree can be requested for it. As
 // components preceding ".." components may be symbolic links, these are
-// resolved physically: the path is captured using RepoPlatformHostPath,
-// which records the symbolic links that are followed at their original
-// locations, and is then resolved within the captured files. Like on
-// the repo platform, "/.." resolves to "/". The final component of the
-// path is not followed.
+// resolved physically. The final component of the path is not
+// followed. Like on the repo platform, "/.." resolves to "/". On a repo
+// platform with a container image, the path is resolved within the
+// image (cleanRepoPlatformImagePath); otherwise within the files
+// captured by RepoPlatformHostPath.
 //
 // If the path does not exist on the repo platform, false is returned.
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) resolveRepoPlatformPath(hostPath *path.Builder) (path.ForwardPath, bool, error) {
@@ -698,6 +819,12 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) resolveRepoPlatform
 	if forwardPath, err := parseForwardPath(absolutePath, path.NewAbsoluteScopeWalker); err == nil {
 		// Path does not contain any ".." components.
 		return forwardPath, true, nil
+	}
+	if _, useImage, err := mrc.getRepoPlatformWorkersOrImage(); err != nil {
+		return path.ForwardPath{}, false, err
+	} else if useImage {
+		imagePath, exists, err := cleanRepoPlatformImagePath(mrc.environment, mrc.repoPlatformName.String(), hostPath)
+		return imagePath.ToForwardPath(), exists, err
 	}
 
 	mrc.maybeGetDirectoryReaders()
@@ -791,22 +918,22 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doDownload(thread *
 		return nil, err
 	}
 
-	sortedHeaders := make([]protorecord.Built[model_fetch_pb.Target_HeaderView], 0, len(headers))
-	for _, name := range slices.Sorted(maps.Keys(headers)) {
-		sortedHeaders = append(sortedHeaders, (&model_fetch_pb.Target_HeaderBuilder{}).
-			SetName(name).
-			SetValue(headers[name]).Build())
+	targetHeaders, err := getDownloadHeaders(headers)
+	if err != nil {
+		return nil, err
 	}
+	unusedCredentialHosts := getUnusedCredentialHosts(urls, auth, headers)
+	urls = stripURLCredentials(urls)
 	target := (&model_fetch_pb.TargetBuilder{}).
 		SetUrls(protorecord.BuildRepeatedString(urls...)).
 		SetIntegrity(integrityMessage.Build()).
-		SetHeaders(protorecord.BuildRepeatedMessage(sortedHeaders...))
-	// TODO: Set auth!
+		SetHeaders(targetHeaders)
 
 	fileContentsValue := mrc.environment.GetHTTPFileContentsValue((&model_analysis_pb.HttpFileContents_KeyBuilder{}).
 		SetFetchOptions((&model_analysis_pb.HttpFetchOptionsBuilder{}).
 			SetTarget(target.Build()).
-			SetAllowFail(allowFail).Build()))
+			SetAllowFail(allowFail).
+			SetUnusedCredentialHosts(protorecord.BuildRepeatedString(unusedCredentialHosts...)).Build()))
 
 	// Depending on whether "block" is set to true or not,
 	// immediately attempt to insert the downloaded file into the
@@ -932,12 +1059,20 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doDownloadAndExtrac
 		return nil, fmt.Errorf("cannot derive archive format from file extension of %#v", typeToMatch)
 	}
 
+	targetHeaders, err := getDownloadHeaders(headers)
+	if err != nil {
+		return nil, err
+	}
+	unusedCredentialHosts := getUnusedCredentialHosts(urls, auth, headers)
+	urls = stripURLCredentials(urls)
 	archiveContentsValue := mrc.environment.GetHTTPArchiveContentsValue((&model_analysis_pb.HttpArchiveContents_KeyBuilder{}).
 		SetFetchOptions((&model_analysis_pb.HttpFetchOptionsBuilder{}).
 			SetTarget((&model_fetch_pb.TargetBuilder{}).
 				SetIntegrity(integrityMessage.Build()).
-				SetUrls(protorecord.BuildRepeatedString(urls...)).Build()).
-			SetAllowFail(allowFail).Build()).
+				SetUrls(protorecord.BuildRepeatedString(urls...)).
+				SetHeaders(targetHeaders).Build()).
+			SetAllowFail(allowFail).
+			SetUnusedCredentialHosts(protorecord.BuildRepeatedString(unusedCredentialHosts...)).Build()).
 		SetExtractOptions((&model_analysis_pb.ExtractOptionsBuilder{}).
 			SetFormat(archiveFormat).
 			SetRenameFiles(renamedFiles).
@@ -1091,6 +1226,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 	mrc.maybeGetFileReader()
 	mrc.maybeGetRepoPlatform()
 	stableInputRootPathError := mrc.maybeGetStableInputRootPath()
+	credentialHostsError := mrc.maybeGetCredentialHosts()
 	if mrc.actionCreators == nil ||
 		mrc.directoryCreationParameters == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
@@ -1103,6 +1239,9 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 	}
 	if stableInputRootPathError != nil {
 		return nil, stableInputRootPathError
+	}
+	if credentialHostsError != nil {
+		return nil, credentialHostsError
 	}
 
 	var arguments []any
@@ -1245,11 +1384,15 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 		if err != nil {
 			return nil, err
 		}
+		executeRequest := (&model_analysis_pb.ExecuteRequestBuilder{}).
+			SetPlatformPkixPublicKey(execPKIXPublicKey).
+			SetActionReference(actionReference.Build()).
+			SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(timeout).Build())
+		if len(mrc.credentialHosts) > 0 {
+			executeRequest.SetCredentialHosts(protorecord.BuildRepeatedString(mrc.credentialHosts...))
+		}
 		return (&model_analysis_pb.ActionResult_KeyBuilder{}).
-			SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
-				SetPlatformPkixPublicKey(execPKIXPublicKey).
-				SetActionReference(actionReference.Build()).
-				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(timeout).Build()).Build()).
+			SetExecuteRequest(executeRequest.Build()).
 			SetFailureDeclaration(model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA), nil
 	})
 	actionResult := mrc.environment.GetActionResultValue(actionResultKey)
@@ -1643,10 +1786,40 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doRead(thread *eval
 	// Path resolves to a location that is not part of the input
 	// root (e.g., a file provided by the operating system or stored
 	// in the home directory). Invoke "cat" to read the file's
-	// contents.
-	execPKIXPublicKey, gotExecPKIXPublicKey := getRepoPlatformExecPKIXPublicKey(mrc.environment, mrc.repoPlatformName.String())
-	if !gotExecPKIXPublicKey {
-		return nil, evaluation.ErrMissingDependency
+	// contents, or read it from the image of the repo platform.
+	execPKIXPublicKey, useImage, err := mrc.getRepoPlatformWorkersOrImage()
+	if err != nil {
+		return nil, err
+	}
+	if useImage {
+		v, exists, err := mrc.getRepoPlatformImagePath(repoPlatformPath)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, fmt.Errorf("cannot resolve %#v: path does not exist", filePath.GetUNIXString())
+		}
+		switch v.Message.WhichNode() {
+		case model_analysis_pb.RepoPlatformImagePath_Value_File_case:
+			fileContentsEntry, err := model_filesystem.NewFileContentsEntry(model_core.Nested(v, v.Message.GetFile().GetContents()))
+			if err != nil {
+				return nil, fmt.Errorf("invalid contents of file %#v: %w", filePath.GetUNIXString(), err)
+			}
+			if sizeBytes := fileContentsEntry.GetEndBytes(); sizeBytes > maximumLargeStringSizeBytes {
+				return nil, fmt.Errorf("file %#v exceeds the permitted maximum size of %d bytes", filePath.GetUNIXString(), maximumLargeStringSizeBytes)
+			}
+			data, err := mrc.fileReader.FileReadAll(mrc.context, fileContentsEntry)
+			if err != nil {
+				return nil, fmt.Errorf("failed to read file %#v: %w", filePath.GetUNIXString(), err)
+			}
+			return eval.String(string(data)), nil
+		case model_analysis_pb.RepoPlatformImagePath_Value_SandboxDevice_case:
+			// Devices provide data that differs between
+			// workers, or none at all.
+			return nil, fmt.Errorf("%#v resolves to a device, which cannot be read", filePath.GetUNIXString())
+		default:
+			return nil, fmt.Errorf("%#v does not resolve to a file", filePath.GetUNIXString())
+		}
 	}
 	if execPKIXPublicKey == nil {
 		return nil, mrc.newNoWorkersError()
@@ -1784,9 +1957,34 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doWhich(thread *eva
 		return nil, err
 	}
 
-	execPKIXPublicKey, gotExecPKIXPublicKey := getRepoPlatformExecPKIXPublicKey(mrc.environment, mrc.repoPlatformName.String())
-	if !gotExecPKIXPublicKey {
-		return nil, evaluation.ErrMissingDependency
+	execPKIXPublicKey, useImage, err := mrc.getRepoPlatformWorkersOrImage()
+	if err != nil {
+		return nil, err
+	}
+	if useImage {
+		// Search the image of the repo platform, without
+		// running any commands. Like in Bazel, the name of
+		// the program can't contain slashes.
+		if _, ok := path.NewComponent(program); !ok {
+			return nil, fmt.Errorf("program name %#v is not a valid filename", program)
+		}
+		v := mrc.environment.GetRepoPlatformImageWhichValue(
+			(&model_analysis_pb.RepoPlatformImageWhich_KeyBuilder{}).
+				SetRepoPlatformName(mrc.repoPlatformName.String()).
+				SetProgram(program),
+		)
+		if !v.IsSet() {
+			return nil, evaluation.ErrMissingDependency
+		}
+		programPath := v.Message.GetPath()
+		if programPath == "" {
+			return eval.None, nil
+		}
+		barePath, err := parseRepoPlatformImageBarePath(programPath)
+		if err != nil {
+			return nil, fmt.Errorf("invalid path %#v: %w", programPath, err)
+		}
+		return model_starlark.NewPath(barePath, mrc), nil
 	}
 	if execPKIXPublicKey == nil {
 		// Unlike Bazel, in which a host is always present, a
@@ -1938,12 +2136,16 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) Exists(p *model_sta
 	// existence.
 	//
 	// Unlike Bazel, in which a host is always present, a repo
-	// platform without workers has no such locations. This doesn't
-	// fail, as rules such as http_archive() probe for optional
-	// files like $HOME/.netrc.
-	execPKIXPublicKey, gotExecPKIXPublicKey := getRepoPlatformExecPKIXPublicKey(mrc.environment, mrc.repoPlatformName.String())
-	if !gotExecPKIXPublicKey {
-		return false, evaluation.ErrMissingDependency
+	// platform without workers has no such locations, unless it has
+	// a container image. This doesn't fail, as rules such as
+	// http_archive() probe for optional files like $HOME/.netrc.
+	execPKIXPublicKey, useImage, err := mrc.getRepoPlatformWorkersOrImage()
+	if err != nil {
+		return false, err
+	}
+	if useImage {
+		pathType, err := mrc.getRepoPlatformImagePathType(repoPlatformPath)
+		return pathType != model_analysis_pb.RepoPlatformImagePathType_Value_NONEXISTENT, err
 	}
 	if execPKIXPublicKey == nil {
 		return false, nil
@@ -2090,12 +2292,16 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) IsDir(p *model_star
 	// whether it is a directory.
 	//
 	// Unlike Bazel, in which a host is always present, a repo
-	// platform without workers has no such locations. This doesn't
-	// fail for the same reason as path.exists: rules probe for
-	// optional files and directories.
-	execPKIXPublicKey, gotExecPKIXPublicKey := getRepoPlatformExecPKIXPublicKey(mrc.environment, mrc.repoPlatformName.String())
-	if !gotExecPKIXPublicKey {
-		return false, evaluation.ErrMissingDependency
+	// platform without workers has no such locations, unless it has
+	// a container image. This doesn't fail for the same reason as
+	// path.exists: rules probe for optional files and directories.
+	execPKIXPublicKey, useImage, err := mrc.getRepoPlatformWorkersOrImage()
+	if err != nil {
+		return false, err
+	}
+	if useImage {
+		pathType, err := mrc.getRepoPlatformImagePathType(repoPlatformPath)
+		return pathType == model_analysis_pb.RepoPlatformImagePathType_Value_DIRECTORY, err
 	}
 	if execPKIXPublicKey == nil {
 		return false, nil
@@ -2165,9 +2371,39 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) Readdir(p *model_st
 
 	// Path resolves to a location that is not part of the input
 	// root (e.g., a directory provided by the operating system or
-	// stored in the home directory). Invoke "ls -A" to obtain a
-	// directory listing.
-	//
+	// stored in the home directory). List it in the image of the
+	// repo platform, or invoke "ls -A" to obtain a directory
+	// listing.
+	if _, useImage, err := mrc.getRepoPlatformWorkersOrImage(); err != nil {
+		return nil, err
+	} else if useImage {
+		v, exists, err := mrc.getRepoPlatformImagePath(repoPlatformPath)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, fmt.Errorf("cannot resolve %#v: path does not exist", p.GetUNIXString())
+		}
+		filenames, err := readRepoPlatformImageDirectoryNames(mrc.context, mrc.directoryReaders.DirectoryEntries, v)
+		if err != nil {
+			return nil, fmt.Errorf("cannot list %#v: %w", p.GetUNIXString(), err)
+		}
+		if v.Message.GetRealPath() == "" {
+			// The root directory also contains the
+			// directories that the sandbox mounts, and
+			// the input root.
+			filenames = append(filenames, fixedInputRootComponent)
+			for name := range repoPlatformSandboxDirectories {
+				filenames = append(filenames, name)
+			}
+			slices.SortFunc(filenames, func(a, b path.Component) int {
+				return strings.Compare(a.String(), b.String())
+			})
+			filenames = slices.Compact(filenames)
+		}
+		return filenames, nil
+	}
+
 	// Ideally we'd run "find . -depth 1 -print0", but that does not
 	// return paths in sorted order. Sorting on our end leads to
 	// unnecessary cache invalidation.
@@ -2245,7 +2481,25 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) Realpath(p *model_s
 
 	// Path resolves to a location that is not part of the input
 	// root (e.g., a file provided by the operating system or stored
-	// in the home directory). Invoke "realpath" to resolve it.
+	// in the home directory). Resolve it in the image of the repo
+	// platform, or invoke "realpath" to resolve it.
+	if _, useImage, err := mrc.getRepoPlatformWorkersOrImage(); err != nil {
+		return nil, err
+	} else if useImage {
+		v, exists, err := mrc.getRepoPlatformImagePath(repoPlatformPath)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, fmt.Errorf("cannot resolve %#v: path does not exist", p.GetUNIXString())
+		}
+		realPath, err := parseRepoPlatformImageBarePath(v.Message.GetRealPath())
+		if err != nil {
+			return nil, fmt.Errorf("invalid real path %#v: %w", v.Message.GetRealPath(), err)
+		}
+		return realPath, nil
+	}
+
 	mrc.maybeGetFileReader()
 	if mrc.fileReader == nil {
 		return nil, evaluation.ErrMissingDependency
@@ -2430,14 +2684,18 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) relativizeSymlinksR
 			// files it refers to are captured.
 			//
 			// Only capture files once the repo platform is
-			// known to have workers. On one that has none,
-			// capturing fails without saying what to do.
-			execPKIXPublicKey, gotExecPKIXPublicKey := getRepoPlatformExecPKIXPublicKey(mrc.environment, mrc.repoPlatformName.String())
-			if !gotExecPKIXPublicKey {
+			// known to have workers or a container image. On
+			// one that has neither, capturing fails without
+			// saying what to do.
+			execPKIXPublicKey, useImage, err := mrc.getRepoPlatformWorkersOrImage()
+			if err != nil {
+				if !errors.Is(err, evaluation.ErrMissingDependency) {
+					return err
+				}
 				*missingDependencies = true
 				continue
 			}
-			if execPKIXPublicKey == nil {
+			if execPKIXPublicKey == nil && !useImage {
 				return fmt.Errorf("symlink %#v with target %#v: %w", dPath.Append(name).GetUNIXString(), normalizedPath.GetUNIXString(), mrc.newNoWorkersError())
 			}
 
@@ -2505,4 +2763,108 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) relativizeSymlinksR
 		}
 	}
 	return nil
+}
+
+// isCredentialHeader returns true if an HTTP header provided to
+// download() carries credentials. Such headers are not sent, as they
+// would otherwise end up in keys that are stored. The fetcher obtains
+// credentials from the credential service instead.
+func isCredentialHeader(name string) bool {
+	switch http.CanonicalHeaderKey(name) {
+	case "Authorization", "Cookie", "Proxy-Authorization":
+		return true
+	default:
+		return false
+	}
+}
+
+// sentDownloadHeaders are the names of the HTTP headers provided to
+// download() and download_and_extract() that are sent, in canonical
+// form. These are the ones rules use that can't carry credentials.
+// Headers are placed in keys that are stored, while any other header
+// may carry credentials, such as GitLab's PRIVATE-TOKEN.
+var sentDownloadHeaders = map[string]struct{}{
+	"Accept":               {},
+	"Accept-Encoding":      {},
+	"Accept-Language":      {},
+	"Cache-Control":        {},
+	"If-Modified-Since":    {},
+	"If-None-Match":        {},
+	"Range":                {},
+	"User-Agent":           {},
+	"X-Github-Api-Version": {},
+}
+
+// getDownloadHeaders returns the HTTP headers provided to download()
+// or download_and_extract() that are placed in the fetch target, in
+// sorted order. Credential headers are left out, as they would be
+// stored. getUnusedCredentialHosts() reports them. Unlike Bazel, which sends
+// any header, other headers cause the call to fail, as they may carry
+// credentials that would be stored.
+func getDownloadHeaders(headers map[string]string) (protorecord.Built[protorecord.RepeatedMessage[model_fetch_pb.Target_HeaderView]], error) {
+	// Canonicalize header names, so that the spelling of names
+	// doesn't affect keys.
+	canonicalHeaders := make(map[string]string, len(headers))
+	for name, value := range headers {
+		if isCredentialHeader(name) {
+			continue
+		}
+		canonicalName := http.CanonicalHeaderKey(name)
+		if _, ok := sentDownloadHeaders[canonicalName]; !ok {
+			return protorecord.Built[protorecord.RepeatedMessage[model_fetch_pb.Target_HeaderView]]{}, fmt.Errorf("header %#v is not sent, as it may carry credentials that would be stored. Only %s are sent; provide credentials through --credential_host", name, strings.Join(slices.Sorted(maps.Keys(sentDownloadHeaders)), ", "))
+		}
+		if _, ok := canonicalHeaders[canonicalName]; ok {
+			return protorecord.Built[protorecord.RepeatedMessage[model_fetch_pb.Target_HeaderView]]{}, fmt.Errorf("header %#v is provided multiple times", canonicalName)
+		}
+		canonicalHeaders[canonicalName] = value
+	}
+	sortedHeaders := make([]protorecord.Built[model_fetch_pb.Target_HeaderView], 0, len(canonicalHeaders))
+	for _, name := range slices.Sorted(maps.Keys(canonicalHeaders)) {
+		sortedHeaders = append(sortedHeaders, (&model_fetch_pb.Target_HeaderBuilder{}).
+			SetName(name).
+			SetValue(canonicalHeaders[name]).Build())
+	}
+	return protorecord.BuildRepeatedMessage(sortedHeaders...), nil
+}
+
+// hasURLCredentials returns true if a URL provided to download()
+// contains user information, such as "https://user:token@host/file".
+func hasURLCredentials(rawURL string) bool {
+	parsedURL, err := url.Parse(rawURL)
+	return err == nil && parsedURL.User != nil
+}
+
+// stripURLCredentials removes user information from URLs provided to
+// download(), as the URLs are part of keys that are stored.
+func stripURLCredentials(rawURLs []string) []string {
+	strippedURLs := make([]string, 0, len(rawURLs))
+	for _, rawURL := range rawURLs {
+		if parsedURL, err := url.Parse(rawURL); err == nil && parsedURL.User != nil {
+			parsedURL.User = nil
+			rawURL = parsedURL.String()
+		}
+		strippedURLs = append(strippedURLs, rawURL)
+	}
+	return strippedURLs
+}
+
+// getUnusedCredentialHosts returns the hosts of URLs for which
+// Starlark code provided credentials to download() or
+// download_and_extract(), through "auth", credential headers or the
+// user information of URLs, in sorted order. These are not used, as
+// they would end up in keys that are stored. Many rules send tokens
+// that grant no access, such as anonymous tokens of registries, which
+// the fetcher obtains itself. Others pass tokens that the user
+// configured. Unlike Bazel, which sends these credentials, failures
+// that may be caused by their absence are reported with a hint how to
+// provide them, unless the build may obtain credentials for each of
+// these hosts.
+func getUnusedCredentialHosts(urls []string, auth map[string]map[string]string, headers map[string]string) []string {
+	urlsWithCredentials := urls
+	if !slices.ContainsFunc(slices.Collect(maps.Keys(headers)), isCredentialHeader) {
+		urlsWithCredentials = slices.DeleteFunc(slices.Clone(urls), func(url string) bool {
+			return len(auth[url]) == 0 && !hasURLCredentials(url)
+		})
+	}
+	return slices.Sorted(getURLHosts(slices.Values(urlsWithCredentials)))
 }

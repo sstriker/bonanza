@@ -1,8 +1,10 @@
 package analysis_test
 
 import (
+	"crypto/sha256"
 	"testing"
 
+	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	model_analysis "bonanza.build/pkg/model/analysis"
 	model_command "bonanza.build/pkg/model/command"
 	model_core "bonanza.build/pkg/model/core"
@@ -111,7 +113,7 @@ func TestRepoPlatformOperatingSystem(t *testing.T) {
 		value, err := computeOperatingSystem(e)
 		require.NoError(t, err)
 		requireEqualPatchedBuilders(t, func(*model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RepoPlatformOperatingSystem_ValueBuilder {
-			return &model_analysis_pb.RepoPlatformOperatingSystem_ValueBuilder{}
+			return (&model_analysis_pb.RepoPlatformOperatingSystem_ValueBuilder{}).SetNotAnnounced((&wellknown.EmptyBuilder{}).Build())
 		}, value)
 	})
 
@@ -142,5 +144,118 @@ func TestRepoPlatformOperatingSystem(t *testing.T) {
 			require.NoError(t, err)
 			requireOperatingSystem(t, "amd64", "linux", value)
 		}
+	})
+
+	t.Run("ContainerImage", func(t *testing.T) {
+		// Without flags, the operating system is taken from
+		// the configuration of the container image.
+		indexHash := sha256.Sum256([]byte("index"))
+		manifestHash := sha256.Sum256([]byte("manifest"))
+		newImageRepoPlatformValue := func() model_core.Message[model_analysis_pb.RegisteredRepoPlatform_ValueView, model_core.CreatedObjectTree] {
+			return newBuilderView[model_analysis_pb.RegisteredRepoPlatform_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RegisteredRepoPlatform_ValueBuilder {
+				return (&model_analysis_pb.RegisteredRepoPlatform_ValueBuilder{}).SetRepoPlatform(
+					(&model_analysis_pb.RepoPlatformBuilder{}).SetContainerImage(testOCIImageReference(indexHash[:]).Build()).Build(),
+				)
+			})
+		}
+		computeFromImage := func(os, architecture, variant string) (model_analysis.PatchedRepoPlatformOperatingSystemValue[model_core.CreatedObjectTree], error) {
+			e := NewMockRepoPlatformOperatingSystemEnvironmentForTesting(ctrl)
+			expectGetRegisteredRepoPlatformValue(e).Return(newImageRepoPlatformValue())
+			e.EXPECT().GetOciImageManifestValue(eqKey((&model_analysis_pb.OciImageManifest_KeyBuilder{}).SetImage(testOCIImageReference(indexHash[:]).Build()))).
+				Return(newBuilderView[model_analysis_pb.OciImageManifest_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.OciImageManifest_ValueBuilder {
+					return (&model_analysis_pb.OciImageManifest_ValueBuilder{}).SetImageManifest(testOCIImageReference(manifestHash[:]).Build())
+				}))
+			e.EXPECT().GetOciImageConfigValue(eqKey((&model_analysis_pb.OciImageConfig_KeyBuilder{}).SetImageManifest(testOCIImageReference(manifestHash[:]).Build()))).
+				Return(newBuilderView[model_analysis_pb.OciImageConfig_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.OciImageConfig_ValueBuilder {
+					return (&model_analysis_pb.OciImageConfig_ValueBuilder{}).SetPlatform(
+						(&model_analysis_pb.OciPlatformBuilder{}).
+							SetOs(os).
+							SetArchitecture(architecture).
+							SetVariant(variant).
+							Build(),
+					)
+				}))
+			return computeOperatingSystem(e)
+		}
+
+		for _, testCase := range []struct {
+			architecture, variant, arch string
+		}{
+			{"amd64", "", "amd64"},
+			{"arm64", "", "aarch64"},
+			{"arm64", "v8", "aarch64"},
+			{"386", "", "x86"},
+			// ARM without a variant is ARMv7, as it is
+			// for container runtimes.
+			{"arm", "", "arm"},
+			{"arm", "v7", "arm"},
+			// Variants without a name of their own are
+			// announced using the name of their
+			// architecture.
+			{"amd64", "v3", "amd64"},
+			{"arm", "v6", "arm"},
+			{"ppc64le", "", "ppc64le"},
+			{"s390x", "", "s390x"},
+			{"riscv64", "", "riscv64"},
+		} {
+			value, err := computeFromImage("linux", testCase.architecture, testCase.variant)
+			require.NoError(t, err)
+			requireOperatingSystem(t, testCase.arch, "linux", value)
+		}
+
+		// Platforms without corresponding values of
+		// repository_os are reported, so that reading
+		// repository_os fails naming them, including their
+		// variant.
+		for _, testCase := range []struct {
+			os, architecture, variant string
+		}{
+			{"linux", "mips64le", ""},
+			{"windows", "amd64", ""},
+			{"windows", "arm64", "v8"},
+		} {
+			value, err := computeFromImage(testCase.os, testCase.architecture, testCase.variant)
+			require.NoError(t, err)
+			requireEqualPatchedBuilders(t, func(*model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RepoPlatformOperatingSystem_ValueBuilder {
+				return (&model_analysis_pb.RepoPlatformOperatingSystem_ValueBuilder{}).SetUnsupportedImagePlatform(
+					(&model_analysis_pb.OciPlatformBuilder{}).
+						SetOs(testCase.os).
+						SetArchitecture(testCase.architecture).
+						SetVariant(testCase.variant).
+						Build(),
+				)
+			}, value)
+		}
+
+		t.Run("ImageIndex", func(t *testing.T) {
+			// An entry of an image index can only be chosen
+			// using the flags, which the error should name.
+			e := NewMockRepoPlatformOperatingSystemEnvironmentForTesting(ctrl)
+			expectGetRegisteredRepoPlatformValue(e).Return(newImageRepoPlatformValue())
+			e.EXPECT().GetOciImageManifestValue(eqKey((&model_analysis_pb.OciImageManifest_KeyBuilder{}).SetImage(testOCIImageReference(indexHash[:]).Build()))).
+				Return(newBuilderView[model_analysis_pb.OciImageManifest_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.OciImageManifest_ValueBuilder {
+					return (&model_analysis_pb.OciImageManifest_ValueBuilder{}).SetIndexPlatforms(newTestIndexPlatforms(
+						[3]string{"linux", "amd64", ""},
+						[3]string{"linux", "arm64", "v8"},
+					))
+				}))
+			_, err := computeOperatingSystem(e)
+			require.EqualError(t, err, "the container image of repo platform \"macos\" is an image index, whose entry can only be chosen by providing --repo_platform_os_name=macos=<value> and --repo_platform_os_arch=macos=<value>, which take the names of Java's \"os.name\" and \"os.arch\" properties; values for its entries: linux/amd64 (linux, amd64 or x86_64), linux/arm64/v8 (linux, aarch64)")
+		})
+
+		// Flags take precedence over the configuration of the
+		// image, which is then not requested.
+		e := NewMockRepoPlatformOperatingSystemEnvironmentForTesting(ctrl)
+		expectGetRegisteredRepoPlatformValue(e).Return(newBuilderView[model_analysis_pb.RegisteredRepoPlatform_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RegisteredRepoPlatform_ValueBuilder {
+			return (&model_analysis_pb.RegisteredRepoPlatform_ValueBuilder{}).SetRepoPlatform(
+				(&model_analysis_pb.RepoPlatformBuilder{}).
+					SetContainerImage(testOCIImageReference(indexHash[:]).Build()).
+					SetOperatingSystem((&model_analysis_pb.RepoPlatform_OperatingSystemBuilder{}).SetArch("riscv64").SetName("linux").Build()).
+					Build(),
+			)
+		}))
+		value, err := computeOperatingSystem(e)
+		require.NoError(t, err)
+		requireOperatingSystem(t, "riscv64", "linux", value)
 	})
 }

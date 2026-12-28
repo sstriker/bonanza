@@ -40,6 +40,7 @@ type ApplicationConfiguration struct {
 	xxx_hidden_ObjectStoreConcurrency          int64                             `protobuf:"varint,8,opt,name=object_store_concurrency,json=objectStoreConcurrency"`
 	xxx_hidden_PermitUnencryptedBinaryEncoders bool                              `protobuf:"varint,9,opt,name=permit_unencrypted_binary_encoders,json=permitUnencryptedBinaryEncoders"`
 	xxx_hidden_JobserverSlots                  uint32                            `protobuf:"varint,10,opt,name=jobserver_slots,json=jobserverSlots"`
+	xxx_hidden_CredentialServiceGrpcClient     *grpc.ClientConfiguration         `protobuf:"bytes,11,opt,name=credential_service_grpc_client,json=credentialServiceGrpcClient"`
 	unknownFields                              protoimpl.UnknownFields
 	sizeCache                                  protoimpl.SizeCache
 }
@@ -141,6 +142,13 @@ func (x *ApplicationConfiguration) GetJobserverSlots() uint32 {
 	return 0
 }
 
+func (x *ApplicationConfiguration) GetCredentialServiceGrpcClient() *grpc.ClientConfiguration {
+	if x != nil {
+		return x.xxx_hidden_CredentialServiceGrpcClient
+	}
+	return nil
+}
+
 func (x *ApplicationConfiguration) SetGlobal(v *global.Configuration) {
 	x.xxx_hidden_Global = v
 }
@@ -179,6 +187,10 @@ func (x *ApplicationConfiguration) SetPermitUnencryptedBinaryEncoders(v bool) {
 
 func (x *ApplicationConfiguration) SetJobserverSlots(v uint32) {
 	x.xxx_hidden_JobserverSlots = v
+}
+
+func (x *ApplicationConfiguration) SetCredentialServiceGrpcClient(v *grpc.ClientConfiguration) {
+	x.xxx_hidden_CredentialServiceGrpcClient = v
 }
 
 func (x *ApplicationConfiguration) HasGlobal() bool {
@@ -223,6 +235,13 @@ func (x *ApplicationConfiguration) HasParsedObjectPool() bool {
 	return x.xxx_hidden_ParsedObjectPool != nil
 }
 
+func (x *ApplicationConfiguration) HasCredentialServiceGrpcClient() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_CredentialServiceGrpcClient != nil
+}
+
 func (x *ApplicationConfiguration) ClearGlobal() {
 	x.xxx_hidden_Global = nil
 }
@@ -247,6 +266,10 @@ func (x *ApplicationConfiguration) ClearParsedObjectPool() {
 	x.xxx_hidden_ParsedObjectPool = nil
 }
 
+func (x *ApplicationConfiguration) ClearCredentialServiceGrpcClient() {
+	x.xxx_hidden_CredentialServiceGrpcClient = nil
+}
+
 type ApplicationConfiguration_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -260,6 +283,7 @@ type ApplicationConfiguration_builder struct {
 	ObjectStoreConcurrency          int64
 	PermitUnencryptedBinaryEncoders bool
 	JobserverSlots                  uint32
+	CredentialServiceGrpcClient     *grpc.ClientConfiguration
 }
 
 func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
@@ -276,6 +300,7 @@ func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
 	x.xxx_hidden_ObjectStoreConcurrency = b.ObjectStoreConcurrency
 	x.xxx_hidden_PermitUnencryptedBinaryEncoders = b.PermitUnencryptedBinaryEncoders
 	x.xxx_hidden_JobserverSlots = b.JobserverSlots
+	x.xxx_hidden_CredentialServiceGrpcClient = b.CredentialServiceGrpcClient
 	return m0
 }
 
@@ -381,6 +406,7 @@ type RunnerConfiguration struct {
 	xxx_hidden_EnvironmentVariables                map[string]string                            `protobuf:"bytes,14,rep,name=environment_variables,json=environmentVariables" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	xxx_hidden_BuildDirectoryOwnerUserId           uint32                                       `protobuf:"varint,15,opt,name=build_directory_owner_user_id,json=buildDirectoryOwnerUserId"`
 	xxx_hidden_BuildDirectoryOwnerGroupId          uint32                                       `protobuf:"varint,16,opt,name=build_directory_owner_group_id,json=buildDirectoryOwnerGroupId"`
+	xxx_hidden_CredentialHelperPath                string                                       `protobuf:"bytes,18,opt,name=credential_helper_path,json=credentialHelperPath"`
 	unknownFields                                  protoimpl.UnknownFields
 	sizeCache                                      protoimpl.SizeCache
 }
@@ -522,6 +548,13 @@ func (x *RunnerConfiguration) GetBuildDirectoryOwnerGroupId() uint32 {
 	return 0
 }
 
+func (x *RunnerConfiguration) GetCredentialHelperPath() string {
+	if x != nil {
+		return x.xxx_hidden_CredentialHelperPath
+	}
+	return ""
+}
+
 func (x *RunnerConfiguration) SetEndpoint(v *grpc.ClientConfiguration) {
 	x.xxx_hidden_Endpoint = v
 }
@@ -584,6 +617,10 @@ func (x *RunnerConfiguration) SetBuildDirectoryOwnerUserId(v uint32) {
 
 func (x *RunnerConfiguration) SetBuildDirectoryOwnerGroupId(v uint32) {
 	x.xxx_hidden_BuildDirectoryOwnerGroupId = v
+}
+
+func (x *RunnerConfiguration) SetCredentialHelperPath(v string) {
+	x.xxx_hidden_CredentialHelperPath = v
 }
 
 func (x *RunnerConfiguration) HasEndpoint() bool {
@@ -649,6 +686,7 @@ type RunnerConfiguration_builder struct {
 	EnvironmentVariables                map[string]string
 	BuildDirectoryOwnerUserId           uint32
 	BuildDirectoryOwnerGroupId          uint32
+	CredentialHelperPath                string
 }
 
 func (b0 RunnerConfiguration_builder) Build() *RunnerConfiguration {
@@ -671,6 +709,7 @@ func (b0 RunnerConfiguration_builder) Build() *RunnerConfiguration {
 	x.xxx_hidden_EnvironmentVariables = b.EnvironmentVariables
 	x.xxx_hidden_BuildDirectoryOwnerUserId = b.BuildDirectoryOwnerUserId
 	x.xxx_hidden_BuildDirectoryOwnerGroupId = b.BuildDirectoryOwnerGroupId
+	x.xxx_hidden_CredentialHelperPath = b.CredentialHelperPath
 	return m0
 }
 
@@ -678,7 +717,7 @@ var File_bonanza_build_pkg_proto_configuration_bonanza_worker_bonanza_worker_pro
 
 const file_bonanza_build_pkg_proto_configuration_bonanza_worker_bonanza_worker_proto_rawDesc = "" +
 	"\n" +
-	"Ibonanza.build/pkg/proto/configuration/bonanza_worker/bonanza_worker.proto\x12$bonanza.configuration.bonanza_worker\x1a?bonanza.build/pkg/proto/configuration/model/parser/parser.proto\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1a\\github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/filesystem.proto\x1aagithub.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/virtual/virtual.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/x509/x509.proto\x1a\x1egoogle/protobuf/duration.proto\"\xf5\x06\n" +
+	"Ibonanza.build/pkg/proto/configuration/bonanza_worker/bonanza_worker.proto\x12$bonanza.configuration.bonanza_worker\x1a?bonanza.build/pkg/proto/configuration/model/parser/parser.proto\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1a\\github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/filesystem.proto\x1aagithub.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/virtual/virtual.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/x509/x509.proto\x1a\x1egoogle/protobuf/duration.proto\"\xed\a\n" +
 	"\x18ApplicationConfiguration\x12E\n" +
 	"\x06global\x18\x01 \x01(\v2-.buildbarn.configuration.global.ConfigurationR\x06global\x12a\n" +
 	"\x13storage_grpc_client\x18\x02 \x01(\v21.buildbarn.configuration.grpc.ClientConfigurationR\x11storageGrpcClient\x12e\n" +
@@ -690,11 +729,11 @@ const file_bonanza_build_pkg_proto_configuration_bonanza_worker_bonanza_worker_p
 	"\x18object_store_concurrency\x18\b \x01(\x03R\x16objectStoreConcurrency\x12K\n" +
 	"\"permit_unencrypted_binary_encoders\x18\t \x01(\bR\x1fpermitUnencryptedBinaryEncoders\x12'\n" +
 	"\x0fjobserver_slots\x18\n" +
-	" \x01(\rR\x0ejobserverSlots\"\xc8\x01\n" +
+	" \x01(\rR\x0ejobserverSlots\x12v\n" +
+	"\x1ecredential_service_grpc_client\x18\v \x01(\v21.buildbarn.configuration.grpc.ClientConfigurationR\x1bcredentialServiceGrpcClient\"\xc8\x01\n" +
 	"\x1bBuildDirectoryConfiguration\x12S\n" +
 	"\arunners\x18\x01 \x03(\v29.bonanza.configuration.bonanza_worker.RunnerConfigurationR\arunners\x12T\n" +
-	"\x05mount\x18\x02 \x01(\v2>.buildbarn.configuration.filesystem.virtual.MountConfigurationR\x05mount\"\xe2\n" +
-	"\n" +
+	"\x05mount\x18\x02 \x01(\v2>.buildbarn.configuration.filesystem.virtual.MountConfigurationR\x05mount\"\x98\v\n" +
 	"\x13RunnerConfiguration\x12M\n" +
 	"\bendpoint\x18\x01 \x01(\v21.buildbarn.configuration.grpc.ClientConfigurationR\bendpoint\x12 \n" +
 	"\vconcurrency\x18\x02 \x01(\x04R\vconcurrency\x127\n" +
@@ -713,7 +752,8 @@ const file_bonanza_build_pkg_proto_configuration_bonanza_worker_bonanza_worker_p
 	"\tworker_id\x18\r \x03(\v2G.bonanza.configuration.bonanza_worker.RunnerConfiguration.WorkerIdEntryR\bworkerId\x12\x88\x01\n" +
 	"\x15environment_variables\x18\x0e \x03(\v2S.bonanza.configuration.bonanza_worker.RunnerConfiguration.EnvironmentVariablesEntryR\x14environmentVariables\x12@\n" +
 	"\x1dbuild_directory_owner_user_id\x18\x0f \x01(\rR\x19buildDirectoryOwnerUserId\x12B\n" +
-	"\x1ebuild_directory_owner_group_id\x18\x10 \x01(\rR\x1abuildDirectoryOwnerGroupId\x1a;\n" +
+	"\x1ebuild_directory_owner_group_id\x18\x10 \x01(\rR\x1abuildDirectoryOwnerGroupId\x124\n" +
+	"\x16credential_helper_path\x18\x12 \x01(\tR\x14credentialHelperPath\x1a;\n" +
 	"\rWorkerIdEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aG\n" +
@@ -745,19 +785,20 @@ var file_bonanza_build_pkg_proto_configuration_bonanza_worker_bonanza_worker_pro
 	7,  // 4: bonanza.configuration.bonanza_worker.ApplicationConfiguration.file_pool:type_name -> buildbarn.configuration.filesystem.FilePoolConfiguration
 	8,  // 5: bonanza.configuration.bonanza_worker.ApplicationConfiguration.local_object_store:type_name -> bonanza.configuration.storage.object.local.StoreConfiguration
 	9,  // 6: bonanza.configuration.bonanza_worker.ApplicationConfiguration.parsed_object_pool:type_name -> bonanza.configuration.model.parser.ParsedObjectPool
-	2,  // 7: bonanza.configuration.bonanza_worker.BuildDirectoryConfiguration.runners:type_name -> bonanza.configuration.bonanza_worker.RunnerConfiguration
-	10, // 8: bonanza.configuration.bonanza_worker.BuildDirectoryConfiguration.mount:type_name -> buildbarn.configuration.filesystem.virtual.MountConfiguration
-	6,  // 9: bonanza.configuration.bonanza_worker.RunnerConfiguration.endpoint:type_name -> buildbarn.configuration.grpc.ClientConfiguration
-	11, // 10: bonanza.configuration.bonanza_worker.RunnerConfiguration.client_certificate_verifier:type_name -> buildbarn.configuration.x509.ClientCertificateVerifierConfiguration
-	12, // 11: bonanza.configuration.bonanza_worker.RunnerConfiguration.maximum_execution_timeout_compensation:type_name -> google.protobuf.Duration
-	12, // 12: bonanza.configuration.bonanza_worker.RunnerConfiguration.maximum_writable_file_upload_delay:type_name -> google.protobuf.Duration
-	3,  // 13: bonanza.configuration.bonanza_worker.RunnerConfiguration.worker_id:type_name -> bonanza.configuration.bonanza_worker.RunnerConfiguration.WorkerIdEntry
-	4,  // 14: bonanza.configuration.bonanza_worker.RunnerConfiguration.environment_variables:type_name -> bonanza.configuration.bonanza_worker.RunnerConfiguration.EnvironmentVariablesEntry
-	15, // [15:15] is the sub-list for method output_type
-	15, // [15:15] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	6,  // 7: bonanza.configuration.bonanza_worker.ApplicationConfiguration.credential_service_grpc_client:type_name -> buildbarn.configuration.grpc.ClientConfiguration
+	2,  // 8: bonanza.configuration.bonanza_worker.BuildDirectoryConfiguration.runners:type_name -> bonanza.configuration.bonanza_worker.RunnerConfiguration
+	10, // 9: bonanza.configuration.bonanza_worker.BuildDirectoryConfiguration.mount:type_name -> buildbarn.configuration.filesystem.virtual.MountConfiguration
+	6,  // 10: bonanza.configuration.bonanza_worker.RunnerConfiguration.endpoint:type_name -> buildbarn.configuration.grpc.ClientConfiguration
+	11, // 11: bonanza.configuration.bonanza_worker.RunnerConfiguration.client_certificate_verifier:type_name -> buildbarn.configuration.x509.ClientCertificateVerifierConfiguration
+	12, // 12: bonanza.configuration.bonanza_worker.RunnerConfiguration.maximum_execution_timeout_compensation:type_name -> google.protobuf.Duration
+	12, // 13: bonanza.configuration.bonanza_worker.RunnerConfiguration.maximum_writable_file_upload_delay:type_name -> google.protobuf.Duration
+	3,  // 14: bonanza.configuration.bonanza_worker.RunnerConfiguration.worker_id:type_name -> bonanza.configuration.bonanza_worker.RunnerConfiguration.WorkerIdEntry
+	4,  // 15: bonanza.configuration.bonanza_worker.RunnerConfiguration.environment_variables:type_name -> bonanza.configuration.bonanza_worker.RunnerConfiguration.EnvironmentVariablesEntry
+	16, // [16:16] is the sub-list for method output_type
+	16, // [16:16] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_bonanza_build_pkg_proto_configuration_bonanza_worker_bonanza_worker_proto_init() }

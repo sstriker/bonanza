@@ -2,9 +2,13 @@ package build
 
 import (
 	"encoding/base64"
+	"strings"
 	"testing"
 
+	"bonanza.build/pkg/model/oci"
+
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
+	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
 )
 
@@ -60,6 +64,23 @@ func TestGetRepoPlatforms(t *testing.T) {
 		}, platforms)
 	})
 
+	t.Run("ContainerImage", func(t *testing.T) {
+		// Container images are parsed by the client, so that
+		// different spellings of the same image are equal.
+		digest := strings.Repeat("0123456789abcdef", 4)
+		platforms, err := getRepoPlatforms(repoPlatformFlags{
+			names:           []string{"alpine", "debian"},
+			containerImages: []string{"debian=docker://debian:13@sha256:" + digest, "alpine=docker://public.ecr.aws/docker/library/alpine@sha256:" + digest},
+		}, noVariables, lookupEnv)
+		require.NoError(t, err)
+		alpine := util.Must(oci.ParseImageReference("docker://public.ecr.aws/docker/library/alpine@sha256:" + digest))
+		debian := util.Must(oci.ParseImageReference("docker://registry-1.docker.io/library/debian@sha256:" + digest))
+		require.Equal(t, []repoPlatform{
+			{name: path.MustNewComponent("alpine"), containerImage: &alpine, environment: noVariables, defaultEnvironment: noVariables},
+			{name: path.MustNewComponent("debian"), containerImage: &debian, environment: noVariables, defaultEnvironment: noVariables},
+		}, platforms)
+	})
+
 	t.Run("Environment", func(t *testing.T) {
 		// Variables of --repo_env should be propagated to all
 		// repo platforms. The ones of --repo_platform_env only
@@ -100,6 +121,32 @@ func TestGetRepoPlatforms(t *testing.T) {
 		require.Equal(t, map[string]string{"PATH": "/usr/bin", "UNSET": "global", "CLIENT": "global"}, repoEnvironment)
 	})
 
+	t.Run("EnvironmentWithContainerImage", func(t *testing.T) {
+		// On a repo platform with a container image, the
+		// environment of the image takes precedence over
+		// --repo_env. The variables of --repo_env are thus kept
+		// apart from the ones of --repo_platform_env, leaving out
+		// the ones that --repo_platform_env overrides.
+		digest := strings.Repeat("0123456789abcdef", 4)
+		repoEnvironment := map[string]string{"PATH": "/usr/bin", "HOME": "/home/user"}
+		platforms, err := getRepoPlatforms(repoPlatformFlags{
+			names:           []string{"linux"},
+			containerImages: []string{"linux=docker://debian@sha256:" + digest},
+			environment:     []string{"linux=HOME=/root", "linux=LANG=C"},
+		}, repoEnvironment, lookupEnv)
+		require.NoError(t, err)
+		debian := util.Must(oci.ParseImageReference("docker://debian@sha256:" + digest))
+		require.Equal(t, []repoPlatform{
+			{
+				name:               path.MustNewComponent("linux"),
+				containerImage:     &debian,
+				environment:        map[string]string{"HOME": "/root", "LANG": "C"},
+				defaultEnvironment: map[string]string{"PATH": "/usr/bin"},
+			},
+		}, platforms)
+		require.Equal(t, map[string]string{"PATH": "/usr/bin", "HOME": "/home/user"}, repoEnvironment)
+	})
+
 	t.Run("Invalid", func(t *testing.T) {
 		for _, testCase := range []struct {
 			flags repoPlatformFlags
@@ -136,6 +183,20 @@ func TestGetRepoPlatforms(t *testing.T) {
 			},
 			{repoPlatformFlags{osName: []string{"=linux"}}, "--repo_platform_os_name==linux: repo platform name \"\" is not a valid pathname component"},
 			{repoPlatformFlags{osArch: []string{".=amd64"}}, "--repo_platform_os_arch=.=amd64: repo platform name \".\" is not a valid pathname component"},
+			// Container images are pinned by digest, and come
+			// from a registry.
+			{
+				repoPlatformFlags{names: []string{"linux"}, containerImages: []string{"linux=docker://gcr.io/p/img:latest"}},
+				"--repo_platform_container_image=linux=docker://gcr.io/p/img:latest: the image names tag \"latest\" without a digest; write docker://gcr.io/p/img@sha256:<hex>",
+			},
+			{
+				repoPlatformFlags{names: []string{"linux"}, containerImages: []string{"linux=gcr.io/p/img@sha256:" + strings.Repeat("0", 64)}},
+				"--repo_platform_container_image=linux=gcr.io/p/img@sha256:" + strings.Repeat("0", 64) + ": the image does not start with \"docker://\"",
+			},
+			{
+				repoPlatformFlags{containerImages: []string{"linux=docker://ubuntu@sha256:" + strings.Repeat("0", 64)}},
+				"--repo_platform_container_image=linux=docker://ubuntu@sha256:" + strings.Repeat("0", 64) + ": repo platform \"linux\" is not declared; use --repo_platform=linux to declare it",
+			},
 		} {
 			_, err := getRepoPlatforms(testCase.flags, noVariables, lookupEnv)
 			require.EqualError(t, err, testCase.err)

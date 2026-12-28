@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"time"
 
-	"bonanza.build/pkg/bazelclient/arguments"
+	"bonanza.build/pkg/bazelclient/credentialhelper"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
@@ -17,8 +17,9 @@ import (
 
 // NewGRPCClient creates a gRPC client for an endpoint that was provided
 // on the command line using flags such as --remote_cache and
-// --remote_executor.
-func NewGRPCClient(endpoint string, commonFlags *arguments.CommonFlags) (*grpc.ClientConn, error) {
+// --remote_executor. The headers returned by the credential helper
+// configured for the endpoint are attached to every call.
+func NewGRPCClient(endpoint string, credentialHelpers *credentialhelper.Provider) (*grpc.ClientConn, error) {
 	endpointURL, err := url.Parse(endpoint)
 	if err != nil {
 		return nil, fmt.Errorf("invalid URL: %w", err)
@@ -52,6 +53,7 @@ func NewGRPCClient(endpoint string, commonFlags *arguments.CommonFlags) (*grpc.C
 	return grpc.NewClient(
 		target,
 		grpc.WithTransportCredentials(clientCredentials),
+		grpc.WithPerRPCCredentials(credentialhelper.NewGRPCCredentials(credentialHelpers, endpointURL)),
 		grpc.WithConnectParams(grpc.ConnectParams{
 			Backoff: backoffConfig,
 			// gRPC's default, which would otherwise be
