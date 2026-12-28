@@ -1738,8 +1738,10 @@ func (computingValueState[TReference, TMetadata]) disableCacheLookup() valueStat
 
 func (vs *computingValueState[TReference, TMetadata]) gotFailedDependency(err NestedError[TReference, TMetadata]) valueState[TReference, TMetadata] {
 	return &evaluationFailedValueState[TReference, TMetadata]{
-		err:                        err,
-		directVariableDependencies: vs.previousDirectVariableDependencies,
+		hoistingValueState: hoistingValueState[TReference, TMetadata]{
+			directVariableDependencies: vs.previousDirectVariableDependencies,
+		},
+		err: err,
 	}
 }
 
@@ -1813,9 +1815,9 @@ func (earlyFailedValueState[TReference, TMetadata]) getHoistedDependencies() []*
 
 type evaluationFailedValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	evaluatedValueState[TReference, TMetadata]
+	hoistingValueState[TReference, TMetadata]
 
-	err                        error
-	directVariableDependencies []*KeyState[TReference, TMetadata]
+	err error
 }
 
 func (vs *evaluationFailedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) (valueState[TReference, TMetadata], error) {
@@ -1843,6 +1845,21 @@ func (evaluationFailedValueState[TReference, TMetadata]) isVariableDependency() 
 }
 
 func (vs *evaluationFailedValueState[TReference, TMetadata]) getGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
+	graphlet, err := vs.buildHoistingGraphlet(ctx, rc)
+	return vs, graphlet, err
+}
+
+// hoistingValueState is embedded into value states of keys whose value
+// is never stored in the cache. As there is no point in giving the
+// graphlets of such keys nested dependencies, all dependencies are
+// hoisted.
+type hoistingValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	directVariableDependencies []*KeyState[TReference, TMetadata]
+}
+
+// buildHoistingGraphlet builds a graphlet without a value, in which
+// all dependencies are hoisted.
+func (vs *hoistingValueState[TReference, TMetadata]) buildHoistingGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata]) (model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
 	patchedGraphlet, err := rc.buildGraphlet(
 		ctx,
 		model_core.TopLevelMessage[[]byte, TReference]{},
@@ -1850,15 +1867,12 @@ func (vs *evaluationFailedValueState[TReference, TMetadata]) getGraphlet(ctx con
 		model_core.PatchedMessage[[]evaluationsNode, TMetadata]{},
 	)
 	if err != nil {
-		return vs, model_core.Message[model_evaluation_pb.GraphletView, TReference]{}, err
+		return model_core.Message[model_evaluation_pb.GraphletView, TReference]{}, err
 	}
-	return vs, model_core.Unpatch(rc.objectManager, model_core.BuildPatched(patchedGraphlet)).Decay(), nil
+	return model_core.Unpatch(rc.objectManager, model_core.BuildPatched(patchedGraphlet)).Decay(), nil
 }
 
-func (vs *evaluationFailedValueState[TReference, TMetadata]) getHoistedDependencies() []*KeyState[TReference, TMetadata] {
-	// Given that errors are never stored in the cache, there is no
-	// point in giving these nodes nested dependencies. Hoist
-	// everything.
+func (vs *hoistingValueState[TReference, TMetadata]) getHoistedDependencies() []*KeyState[TReference, TMetadata] {
 	return vs.directVariableDependencies
 }
 
@@ -2273,16 +2287,20 @@ func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			missingDependencies, err := e.getMissingDependenciesOrError()
 			if err != nil {
 				return &evaluationFailedValueState[TReference, TMetadata]{
-					err:                        err,
-					directVariableDependencies: sortedKeyStates(e.directVariableDependencies),
+					hoistingValueState: hoistingValueState[TReference, TMetadata]{
+						directVariableDependencies: sortedKeyStates(e.directVariableDependencies),
+					},
+					err: err,
 				}, nil
 			}
 			vs.previousDirectVariableDependencies = sortedKeyStates(e.directVariableDependencies)
 			return vs, missingDependencies
 		}
 		return &evaluationFailedValueState[TReference, TMetadata]{
-			err:                        err,
-			directVariableDependencies: sortedKeyStates(e.directVariableDependencies),
+			hoistingValueState: hoistingValueState[TReference, TMetadata]{
+				directVariableDependencies: sortedKeyStates(e.directVariableDependencies),
+			},
+			err: err,
 		}, nil
 	}
 	if e.err != nil || len(e.missingDependencies) != 0 {
