@@ -2,6 +2,7 @@ package btree_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -72,4 +73,28 @@ func TestAllLeaves(t *testing.T) {
 		}
 		require.EqualError(t, errIter, "error raised by caller")
 	})
+}
+
+func BenchmarkAllLeaves(b *testing.B) {
+	// Iterate B-trees that only consist of leaves stored inline,
+	// which is how small lists are stored.
+	for _, leavesCount := range []int{10, 100, 1000} {
+		values := make([]string, 0, leavesCount)
+		for i := range leavesCount {
+			values = append(values, fmt.Sprintf("value_%d", i))
+		}
+		nodes := newStringNodes(values...)
+		b.Run(fmt.Sprintf("Leaves/%d", leavesCount), func(b *testing.B) {
+			for b.Loop() {
+				var errIter error
+				leavesSeen := 0
+				for range btree.AllLeaves(b.Context(), nil, nodes, &errIter) {
+					leavesSeen++
+				}
+				if errIter != nil || leavesSeen != leavesCount {
+					b.Fatalf("Saw %d leaves with error %v", leavesSeen, errIter)
+				}
+			}
+		})
+	}
 }
