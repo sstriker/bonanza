@@ -66,6 +66,7 @@ type Creators[TMetadata model_core.ReferenceMetadata] struct {
 	TargetActionDefinition                 model_core.DeterministicMessageObjectCreator[TMetadata, model_analysis_pb.TargetActionDefinitionView]
 	TargetDependencies                     model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.TargetDependenciesListView]]
 	TargetLabel                            model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.TargetLabelListView]]
+	TestSummaryValueTest                   model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.TestSummary_Value_TestNodeView]]
 }
 
 // Encoders contains readers and creators for accessing and creating
@@ -238,6 +239,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeAnalysisEncodersObject(valu
 			TargetActionDefinition:                 model_core.NewDeterministicMessageObjectCreator[TMetadata, model_analysis_pb.TargetActionDefinitionView](c.referenceFormat, encoder),
 			TargetDependencies:                     model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.TargetDependenciesListView]](c.referenceFormat, encoder),
 			TargetLabel:                            model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.TargetLabelListView]](c.referenceFormat, encoder),
+			TestSummaryValueTest:                   model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.TestSummary_Value_TestNodeView]](c.referenceFormat, encoder),
 		},
 	}, nil
 }
