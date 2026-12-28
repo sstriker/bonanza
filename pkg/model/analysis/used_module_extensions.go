@@ -18,31 +18,26 @@ import (
 	"bonanza.build/pkg/storage/object"
 )
 
-type usedModuleExtension struct {
+type usedModuleExtension[TMetadata model_core.ReferenceMetadata] struct {
 	identifier string
 	message    *model_analysis_pb.ModuleExtensionBuilder
-	users      map[label.ModuleInstance]*moduleExtensionUser
+	users      map[label.ModuleInstance]*moduleExtensionUser[TMetadata]
 	// Users in the order in which they were first encountered.
 	// They are only added to the message once their tag classes
 	// are known.
-	orderedUsers []*moduleExtensionUser
+	orderedUsers []*moduleExtensionUser[TMetadata]
 }
 
-type moduleExtensionUser struct {
+type moduleExtensionUser[TMetadata model_core.ReferenceMetadata] struct {
 	message *model_analysis_pb.ModuleExtension_UserBuilder
 	// Tags of each tag class, in the order in which they were
 	// declared.
-	tagClasses map[string][]protorecord.Built[model_analysis_pb.ModuleExtension_TagView]
-}
-
-type usedModuleExtensionOptions[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
-	labelResolver label.Resolver
-	patcher       *model_core.ReferencePatcher[TMetadata]
+	tagClasses map[string][]model_core.PatchedMessage[protorecord.Built[model_analysis_pb.ModuleExtension_TagView], TMetadata]
 }
 
 type usedModuleExtensionProxy[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	handler       *usedModuleExtensionExtractingModuleDotBazelHandler[TReference, TMetadata]
-	user          *moduleExtensionUser
+	user          *moduleExtensionUser[TMetadata]
 	devDependency bool
 }
 
@@ -54,9 +49,12 @@ func (p *usedModuleExtensionProxy[TReference, TMetadata]) Tag(thread *eval.Threa
 	meu := p.user
 	meu.tagClasses[className] = append(
 		meu.tagClasses[className],
-		(&model_analysis_pb.ModuleExtension_TagBuilder{}).
-			SetIsDevDependency(p.devDependency).
-			SetAttrs(fieldsBuilder.Merge(p.handler.options.patcher).Build()).Build(),
+		model_core.NewPatchedMessage(
+			(&model_analysis_pb.ModuleExtension_TagBuilder{}).
+				SetIsDevDependency(p.devDependency).
+				SetAttrs(fieldsBuilder.Message.Build()).Build(),
+			fieldsBuilder.Patcher,
+		),
 	)
 	return nil
 }
@@ -80,11 +78,11 @@ func (usedModuleExtensionProxy[TReference, TMetadata]) InjectRepo(repos map[labe
 }
 
 type usedModuleExtensionExtractingModuleDotBazelHandler[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
-	options               *usedModuleExtensionOptions[TReference, TMetadata]
+	labelResolver         label.Resolver
 	moduleInstance        label.ModuleInstance
 	isRoot                bool
 	ignoreDevDependencies bool
-	usedModuleExtensions  map[label.ModuleExtension]*usedModuleExtension
+	usedModuleExtensions  map[label.ModuleExtension]*usedModuleExtension[TMetadata]
 	valueEncodingOptions  *model_starlark.ValueEncodingOptions[TReference, TMetadata]
 }
 
@@ -116,7 +114,7 @@ func (h *usedModuleExtensionExtractingModuleDotBazelHandler[TReference, TMetadat
 	// Look up the module extension properties, so that we obtain
 	// the canonical identifier of the Starlark module_extension
 	// declaration.
-	canonicalExtensionBzlFile, err := label.Canonicalize(h.options.labelResolver, h.moduleInstance.GetBareCanonicalRepo(), extensionBzlFile)
+	canonicalExtensionBzlFile, err := label.Canonicalize(h.labelResolver, h.moduleInstance.GetBareCanonicalRepo(), extensionBzlFile)
 	if err != nil {
 		return nil, err
 	}
@@ -139,10 +137,10 @@ func (h *usedModuleExtensionExtractingModuleDotBazelHandler[TReference, TMetadat
 			)
 		}
 	} else {
-		ume = &usedModuleExtension{
+		ume = &usedModuleExtension[TMetadata]{
 			identifier: moduleExtensionIdentifierStr,
 			message:    (&model_analysis_pb.ModuleExtensionBuilder{}).SetIdentifier(moduleExtensionIdentifierStr),
-			users:      map[label.ModuleInstance]*moduleExtensionUser{},
+			users:      map[label.ModuleInstance]*moduleExtensionUser[TMetadata]{},
 		}
 		h.usedModuleExtensions[moduleExtensionName] = ume
 	}
@@ -152,11 +150,11 @@ func (h *usedModuleExtensionExtractingModuleDotBazelHandler[TReference, TMetadat
 
 	meu, ok := ume.users[h.moduleInstance]
 	if !ok {
-		meu = &moduleExtensionUser{
+		meu = &moduleExtensionUser[TMetadata]{
 			message: (&model_analysis_pb.ModuleExtension_UserBuilder{}).
 				SetModuleInstance(h.moduleInstance.String()).
 				SetIsRoot(h.isRoot),
-			tagClasses: map[string][]protorecord.Built[model_analysis_pb.ModuleExtension_TagView]{},
+			tagClasses: map[string][]model_core.PatchedMessage[protorecord.Built[model_analysis_pb.ModuleExtension_TagView], TMetadata]{},
 		}
 		ume.users[h.moduleInstance] = meu
 		ume.orderedUsers = append(ume.orderedUsers, meu)
@@ -186,15 +184,12 @@ func (c *baseComputer[TReference, TMetadata]) ComputeUsedModuleExtensionsValue(c
 		return PatchedUsedModuleExtensionsValue[TMetadata]{}, err
 	}
 
-	options := usedModuleExtensionOptions[TReference, TMetadata]{
-		labelResolver: newLabelResolver(e),
-		patcher:       model_core.NewReferencePatcher[TMetadata](),
-	}
-	usedModuleExtensions := map[label.ModuleExtension]*usedModuleExtension{}
+	labelResolver := newLabelResolver(e)
+	usedModuleExtensions := map[label.ModuleExtension]*usedModuleExtension[TMetadata]{}
 	isRoot := true
 	if err := c.visitModuleDotBazelFilesBreadthFirst(ctx, e, func(moduleInstance label.ModuleInstance, ignoreDevDependencies bool) dotbazel.ChildHandler {
 		h := &usedModuleExtensionExtractingModuleDotBazelHandler[TReference, TMetadata]{
-			options:               &options,
+			labelResolver:         labelResolver,
 			moduleInstance:        moduleInstance,
 			isRoot:                isRoot,
 			ignoreDevDependencies: ignoreDevDependencies,
@@ -209,14 +204,19 @@ func (c *baseComputer[TReference, TMetadata]) ComputeUsedModuleExtensionsValue(c
 
 	// Sort and populate tag classes of each module extension user,
 	// and add the users to the module extension.
+	patcher := model_core.NewReferencePatcher[TMetadata]()
 	for _, ume := range usedModuleExtensions {
 		users := make([]protorecord.Built[model_analysis_pb.ModuleExtension_UserView], 0, len(ume.orderedUsers))
 		for _, meu := range ume.orderedUsers {
 			tagClasses := make([]protorecord.Built[model_analysis_pb.ModuleExtension_TagClassView], 0, len(meu.tagClasses))
 			for _, name := range slices.Sorted(maps.Keys(meu.tagClasses)) {
+				tags := make([]protorecord.Built[model_analysis_pb.ModuleExtension_TagView], 0, len(meu.tagClasses[name]))
+				for _, tag := range meu.tagClasses[name] {
+					tags = append(tags, tag.Merge(patcher))
+				}
 				tagClasses = append(tagClasses, (&model_analysis_pb.ModuleExtension_TagClassBuilder{}).
 					SetName(name).
-					SetTags(protorecord.BuildRepeatedMessage(meu.tagClasses[name]...)).
+					SetTags(protorecord.BuildRepeatedMessage(tags...)).
 					Build())
 			}
 			users = append(users, meu.message.SetTagClasses(protorecord.BuildRepeatedMessage(tagClasses...)).Build())
@@ -234,6 +234,10 @@ func (c *baseComputer[TReference, TMetadata]) ComputeUsedModuleExtensionsValue(c
 	}
 	return model_core.NewPatchedMessage(
 		(&model_analysis_pb.UsedModuleExtensions_ValueBuilder{}).SetModuleExtensions(protorecord.BuildRepeatedMessage(moduleExtensions...)),
-		options.patcher,
+		patcher,
 	), nil
 }
+
+// UsedModuleExtensionsEnvironmentForTesting is used to generate mocks
+// for testing ComputeUsedModuleExtensionsValue().
+type UsedModuleExtensionsEnvironmentForTesting UsedModuleExtensionsEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
