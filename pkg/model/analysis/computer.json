@@ -369,6 +369,7 @@
       },
       "Glob": {
          "dependsOn": [
+            "AnalysisEncoders",
             "DirectoryAccessParameters",
             "FilesInPackage"
          ],

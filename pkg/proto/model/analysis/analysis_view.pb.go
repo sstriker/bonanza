@@ -14184,12 +14184,7 @@ func (Glob_ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize
 	for num, field := range record.Fields() {
 		switch num {
 		case 1:
-			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
-				if flagged {
-					return protorecord.ErrLinkFlagMismatch
-				}
-				return protorecord.ValidateUTF8(element.Raw())
-			}); err != nil {
+			if err := protorecord.ValidateMessageField[btree.NodeView[wellknown.StringValueView, wellknown.EmptyView]](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.Glob.Value", "matched_paths", err)
 			}
 		default:
@@ -14204,8 +14199,8 @@ func (Glob_ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize
 }
 
 // GetMatchedPaths returns the value of field matched_paths.
-func (v Glob_ValueView) GetMatchedPaths() protorecord.RepeatedString {
-	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 1)
+func (v Glob_ValueView) GetMatchedPaths() protorecord.RepeatedMessage[btree.NodeView[wellknown.StringValueView, wellknown.EmptyView]] {
+	return protorecord.NewRepeatedMessageFromValidatedField[btree.NodeView[wellknown.StringValueView, wellknown.EmptyView]](v.Message, 1)
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -14224,7 +14219,13 @@ func (v Glob_ValueView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v Glob_ValueView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return btree.NodeView[wellknown.StringValueView, wellknown.EmptyView]{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
 }
 
 // HttpFetchOptionsView is a read-only view of message bonanza.model.analysis.HttpFetchOptions.
@@ -34665,6 +34666,12 @@ func (v VisibleTarget_ValueView) ContainsLinks() bool {
 func (v VisibleTarget_ValueView) HasUnknownFields() bool {
 	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
 }
+
+// PathNodeView is an alias of bonanza.model.core.btree.Node<google.protobuf.StringValue,google.protobuf.Empty>.
+type PathNodeView = btree.NodeView[wellknown.StringValueView, wellknown.EmptyView]
+
+// PathNode_ParentView is an alias of bonanza.model.core.btree.Node<google.protobuf.StringValue,google.protobuf.Empty>.Parent.
+type PathNode_ParentView = btree.Node_ParentView[wellknown.StringValueView, wellknown.EmptyView]
 
 // TargetListView is an alias of bonanza.model.core.btree.Node<bonanza.model.starlark.Target,bonanza.model.analysis.TargetListSummary>.
 type TargetListView = btree.NodeView[starlark.TargetView, TargetListSummaryView]

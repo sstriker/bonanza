@@ -38,6 +38,7 @@ type Readers[TReference any] struct {
 	ModuleExtensionRepoMappingValueMapping model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.ModuleExtensionRepoMapping_Value_RepoMappingNodeView]]
 	ModuleExtensionReposValueRepo          model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.ModuleExtensionRepos_Value_RepoNodeView]]
 	PackageValueTarget                     model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.TargetListView]]
+	Path                                   model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.PathNodeView]]
 	RegisteredToolchain                    model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.RegisteredToolchainNodeView]]
 	RegisteredToolchainType                model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.RegisteredToolchainTypeNodeView]]
 	TargetActionDefinition                 model_parser.MessageObjectReader[TReference, model_analysis_pb.TargetActionDefinitionView]
@@ -59,6 +60,7 @@ type Creators[TMetadata model_core.ReferenceMetadata] struct {
 	ModuleExtensionRepoMappingValueMapping model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.ModuleExtensionRepoMapping_Value_RepoMappingNodeView]]
 	ModuleExtensionReposValueRepo          model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.ModuleExtensionRepos_Value_RepoNodeView]]
 	PackageValueTarget                     model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.TargetListView]]
+	Path                                   model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.PathNodeView]]
 	QueryTarget                            model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.QueryTargetListView]]
 	RegisteredToolchain                    model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.RegisteredToolchainNodeView]]
 	RegisteredToolchainType                model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.RegisteredToolchainTypeNodeView]]
@@ -176,6 +178,13 @@ func (c *baseComputer[TReference, TMetadata]) ComputeAnalysisEncodersObject(valu
 					model_parser.NewProtoObjectParser[TReference, list_pb.ListView[model_analysis_pb.TargetListView]](),
 				),
 			),
+			Path: model_parser.LookupParsedObjectReader(
+				c.parsedObjectPoolIngester,
+				model_parser.NewChainedObjectParser(
+					encodedObjectParser,
+					model_parser.NewProtoObjectParser[TReference, list_pb.ListView[model_analysis_pb.PathNodeView]](),
+				),
+			),
 			RegisteredToolchain: model_parser.LookupParsedObjectReader(
 				c.parsedObjectPoolIngester,
 				model_parser.NewChainedObjectParser(
@@ -224,6 +233,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeAnalysisEncodersObject(valu
 			ModuleExtensionRepoMappingValueMapping: model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.ModuleExtensionRepoMapping_Value_RepoMappingNodeView]](c.referenceFormat, encoder),
 			ModuleExtensionReposValueRepo:          model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.ModuleExtensionRepos_Value_RepoNodeView]](c.referenceFormat, encoder),
 			PackageValueTarget:                     model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.TargetListView]](c.referenceFormat, encoder),
+			Path:                                   model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.PathNodeView]](c.referenceFormat, encoder),
 			QueryTarget:                            model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.QueryTargetListView]](c.referenceFormat, encoder),
 			RegisteredToolchain:                    model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.RegisteredToolchainNodeView]](c.referenceFormat, encoder),
 			RegisteredToolchainType:                model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.RegisteredToolchainTypeNodeView]](c.referenceFormat, encoder),
