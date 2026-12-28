@@ -102,29 +102,31 @@ func trainHoistedKeys(ctx context.Context, outcomesLoader *outcomesLoader, maxim
 		evaluationEncoders:             outcomesLoader.evaluationEncoders,
 		evaluationEncoder:              outcomesLoader.evaluationEncoder,
 		chunkingParameters:             outcomesLoader.chunkingParameters,
-		requestedKey: model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) protorecord.Built[model_core_pb.TopLevelAnyView] {
-			recordingReferenceMessages := make([]protorecord.Built[model_core_pb.DecodableReferenceView], 0, len(recordingReferences))
-			for _, recordingReference := range recordingReferences {
-				recordingReferenceMessages = append(recordingReferenceMessages, patcher.AddDecodableReference(recordingReference).Build())
-			}
-			return model_core.NewTopLevelAny(
-				(model_graphanalysis_pb.HoistedKeysFromRecordings_KeyView{}).Type(),
-				(&model_graphanalysis_pb.HoistedKeysFromRecordings_KeyBuilder{}).
-					SetEvaluationEncoders(protorecord.NewEmbedded(outcomesLoader.evaluationEncoders, noLinks)).
-					SetRecordingReferences(protorecord.BuildRepeatedMessage(recordingReferenceMessages...)).
-					// Most keys refer to objects
-					// that change whenever the
-					// source code does. Ignore these
-					// references, so that the
-					// results remain usable.
-					SetKeyReferenceType(model_evaluation_pb.KeyReferenceType_ERASED_KEY).
-					SetMaximumHoistedKeysCount(maximumHoistedKeysCount),
-			)
-		}),
+		requestedKeys: []model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], dag.ObjectContentsWalker]{
+			model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) protorecord.Built[model_core_pb.TopLevelAnyView] {
+				recordingReferenceMessages := make([]protorecord.Built[model_core_pb.DecodableReferenceView], 0, len(recordingReferences))
+				for _, recordingReference := range recordingReferences {
+					recordingReferenceMessages = append(recordingReferenceMessages, patcher.AddDecodableReference(recordingReference).Build())
+				}
+				return model_core.NewTopLevelAny(
+					(model_graphanalysis_pb.HoistedKeysFromRecordings_KeyView{}).Type(),
+					(&model_graphanalysis_pb.HoistedKeysFromRecordings_KeyBuilder{}).
+						SetEvaluationEncoders(protorecord.NewEmbedded(outcomesLoader.evaluationEncoders, noLinks)).
+						SetRecordingReferences(protorecord.BuildRepeatedMessage(recordingReferenceMessages...)).
+						// Most keys refer to objects
+						// that change whenever the
+						// source code does. Ignore these
+						// references, so that the
+						// results remain usable.
+						SetKeyReferenceType(model_evaluation_pb.KeyReferenceType_ERASED_KEY).
+						SetMaximumHoistedKeysCount(maximumHoistedKeysCount),
+				)
+			}),
+		},
 		keyFileDescriptors: []*reflection.FileDescriptor{model_graphanalysis_pb.GraphanalysisFileDescriptor},
 	})
 
-	opaqueValue, err := evaluation.GetRequestedValue(ctx)
+	opaqueValue, err := evaluation.GetRequestedValue(ctx, 0)
 	if err != nil {
 		return util.StatusWrap(err, "Failed to obtain hoisted keys")
 	}

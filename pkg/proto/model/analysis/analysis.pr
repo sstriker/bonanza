@@ -83,12 +83,44 @@ message AnalysisEncoders {
   }
 }
 
+// How the requester of an action result treats the action failing,
+// either by completing with a non-zero exit code or by not completing
+// within its execution timeout. Failures to execute the action for any
+// other reason always yield an error.
+//
+// Results of all declarations are currently cached alike.
+enum FailureDeclaration {
+  // No declaration was provided. Requests for action results without
+  // a declaration are rejected.
+  FAILURE_DECLARATION_UNSPECIFIED = 0;
+
+  // The requester needs the action to succeed, as is the case for
+  // SuccessfulActionResult. A timeout yields an error.
+  FAILURE_IS_ERROR = 1;
+
+  // The requester reads the exit code of the action as data, as is
+  // the case for repository_ctx.execute(), repository_ctx.which(), and
+  // probes of paths that are not part of the input root. A timeout
+  // yields an error.
+  EXIT_CODE_IS_DATA = 2;
+
+  // The action executes a test. The exit code is read as data, and a
+  // timeout is reported through the timed_out field of the value, as
+  // opposed to yielding an error. This gives access to the logs and
+  // outputs that were captured up to that point.
+  TEST = 3;
+}
+
 message ActionResult {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
       template: "Executing action"
     };
     ExecuteRequest execute_request = 1;
+
+    // How the requester treats the action failing. This field MUST
+    // be set to a value other than FAILURE_DECLARATION_UNSPECIFIED.
+    FailureDeclaration failure_declaration = 2;
   }
 
   message Value {
@@ -96,6 +128,10 @@ message ActionResult {
 
     bonanza.model.core.DecodableReference outputs_reference = 2
         [(bonanza.model.core.object_type) = .bonanza.model.command.Outputs];
+
+    // Set if the action did not complete within its execution
+    // timeout. Only set if the failure declaration is TEST.
+    bool timed_out = 3;
   }
 }
 
@@ -1177,6 +1213,31 @@ message ConfiguredTarget {
     // are not checked against the providers specified in
     // attr.label(providers = ...).
     bool is_file_target = 4;
+
+    message Test {
+      // The executable of the test and its runfiles, as provided by
+      // the rule through DefaultInfo. Unset if the rule did not
+      // provide an executable.
+      FilesToRunProvider files_to_run = 1;
+
+      // The public key of the platform on which the test needs to be
+      // executed, being the execution platform of the "test"
+      // execution group.
+      bytes platform_pkix_public_key = 2;
+
+      // Environment variables that need to be set when executing the
+      // test, as provided by the rule through RunEnvironmentInfo,
+      // sorted by name.
+      repeated bonanza.model.command.EnvironmentVariable environment = 3;
+
+      // The size and timeout of the test.
+      bonanza.model.starlark.TestSize size = 4;
+      bonanza.model.starlark.TestTimeout timeout = 5;
+    }
+
+    // If the target is a test rule, the properties that are needed to
+    // execute the test.
+    Test test = 5;
   }
 }
 
@@ -3636,6 +3697,54 @@ message TargetProviders {
   }
 }
 
+// TestResult executes a test rule target, and returns its result.
+message TestResult {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Testing {label}"
+    };
+    // The canonical label of the test rule target.
+    string label = 1;
+
+    // The configuration in which the test is executed, being the
+    // configuration yielded by the target's incoming edge transition.
+    // Callers are responsible for applying the incoming edge
+    // transition, so that a test reached through different
+    // configurations that transition to the same configuration is
+    // only executed once.
+    bonanza.model.core.DecodableReference configuration_reference = 2
+        [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.starlark.BuildSettingOverrideList>];
+  }
+
+  message Value {
+    enum Status {
+      // The status of the test is unknown.
+      UNKNOWN = 0;
+
+      // The test exited with exit code zero.
+      PASSED = 1;
+
+      // The test exited with a non-zero exit code.
+      FAILED = 2;
+
+      // The test did not complete within its timeout.
+      TIMEOUT = 3;
+    }
+
+    // The outcome of executing the test.
+    Status status = 1;
+
+    // The exit code of the test, as returned by ActionResult.
+    int64 exit_code = 2;
+
+    // The outputs of the action that executed the test, as returned
+    // by ActionResult. These contain the full standard output and
+    // standard error of the test.
+    bonanza.model.core.DecodableReference outputs_reference = 3
+        [(bonanza.model.core.object_type) = .bonanza.model.command.Outputs];
+  }
+}
+
 // TestSuiteTests returns the labels of the tests that are part of a
 // test suite, after recursively expanding any test suites contained
 // within, and applying the test suite's filters on tags and sizes.
@@ -3651,6 +3760,59 @@ message TestSuiteTests {
   message Value {
     // Canonical labels of the tests that are part of the test suite.
     repeated TargetLabelList target_labels = 1;
+  }
+}
+
+// TestSummary executes the tests among the targets yielded by a query,
+// and returns their results. This is used to implement "bazel test".
+// Each test is executed by its own TestResult. The targets are not
+// built as part of TestSummary, though building them is a prerequisite
+// for executing the tests. Clients wanting to build the targets as well
+// can request the BuildResult with the same query and configurations
+// as part of the same evaluation.
+message TestSummary {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Testing {query}"
+    };
+
+    // Configurations in which tests should be executed.
+    repeated BuildResult.Key.Configuration configurations = 1;
+
+    // Query expression yielding the targets whose tests should be
+    // executed. The tests are obtained by evaluating tests(query),
+    // meaning that test suites are expanded, and targets that are not
+    // tests are ignored. The requirements on the query expression are
+    // the same as for BuildResult.Key.query.
+    string query = 2;
+
+    // Tag filters that the tests need to match, using the syntax of
+    // Bazel's --test_tag_filters. Each tag filter consists of a tag,
+    // optionally prefixed with "-" to exclude tests having that tag.
+    // If any tags are not prefixed with "-", tests need to have at
+    // least one of them. The tag filters are applied to the results
+    // of tests(query), meaning that they apply to the tests contained
+    // in test suites, as opposed to the test suites themselves.
+    repeated string test_tag_filters = 3;
+  }
+
+  message Value {
+    message Test {
+      // The canonical label of the test.
+      string label = 1;
+
+      // The result of executing the test.
+      TestResult.Value result = 2;
+    }
+
+    // A node of a B-tree containing the results of tests, sorted by
+    // label in the order defined by label.CanonicalLabel.Compare(),
+    // and subsequently by the order of the configurations in which
+    // they were executed.
+    alias TestNode = bonanza.model.core.btree.Node<Test, google.protobuf.Empty>;
+
+    // The results of the tests that were executed.
+    repeated TestNode tests = 1;
   }
 }
 

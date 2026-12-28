@@ -131,7 +131,9 @@ go_library(
         "target_providers.go",
         "target_variant.go",
         "template_dict.go",
+        "test_result.go",
         "test_suite_tests.go",
+        "test_summary.go",
         "unmodified_directory.go",
         "used_module_extension.go",
         "used_module_extensions.go",
@@ -201,6 +203,7 @@ go_library(
 go_test(
     name = "analysis_test",
     srcs = [
+        "action_result_test.go",
         "archive_contents_test.go",
         "archive_format_internal_test.go",
         "archive_renamed_files_internal_test.go",
@@ -282,7 +285,9 @@ go_test(
         "target_providers_test.go",
         "target_test.go",
         "template_dict_internal_test.go",
+        "test_result_internal_test.go",
         "test_suite_tests_test.go",
+        "test_summary_internal_test.go",
         "user_defined_transition_internal_test.go",
         "visible_target_test.go",
     ],
@@ -346,6 +351,7 @@ gomock(
     name = "mocks_analysis",
     out = "mocks_analysis_test.go",
     interfaces = [
+        "ActionResultEnvironmentForTesting",
         "ArchiveContentsEnvironmentForTesting",
         "AspectChainEnvironmentForTesting",
         "BuildSettingValueEnvironmentForTesting",

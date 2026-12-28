@@ -1056,11 +1056,46 @@
          ],
          "keyContainsReferences": true
       },
+      "TestResult": {
+         "dependsOn": [
+            "ActionEncoders",
+            "ActionResult",
+            "AnalysisEncoders",
+            "ConfiguredTarget",
+            "DirectoryAccessParameters",
+            "DirectoryCreationParameters",
+            "FileCreationParameters",
+            "FileRoot",
+            "FilesRoot",
+            "SourceTree"
+         ],
+         "isLookup": false,
+         "keyContainsReferences": true
+      },
       "TestSuiteTests": {
          "dependsOn": [
             "AnalysisEncoders",
             "Target",
             "TestSuiteTests"
+         ],
+         "isLookup": false
+      },
+      "TestSummary": {
+         "dependsOn": [
+            "AnalysisEncoders",
+            "BuiltinsModuleNames",
+            "CanonicalRepoName",
+            "CompiledBzlFile",
+            "CompiledBzlFileGlobal",
+            "FileAccessParameters",
+            "FileCreationParameters",
+            "QueryExpansion",
+            "RootModule",
+            "StarlarkValueEncoders",
+            "Target",
+            "TargetIncomingEdgeTransition",
+            "TestResult",
+            "VisibleTarget"
          ],
          "isLookup": false
       },

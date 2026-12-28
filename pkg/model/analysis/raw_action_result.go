@@ -106,9 +106,28 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 	}), nil
 }
 
+// convertDictToEnvironmentVariableList converts a map of environment
+// variables to a B-tree that can be embedded into a Command.
 func convertDictToEnvironmentVariableList[TMetadata model_core.ReferenceMetadata](
 	ctx context.Context,
 	environment map[string]string,
+	actionCreators *ActionCreators[TMetadata],
+	referenceFormat object.ReferenceFormat,
+	capturer model_core.CreatedObjectCapturer[TMetadata],
+) (model_core.PatchedMessage[protorecord.Built[protorecord.RepeatedMessage[model_command_pb.EnvironmentVariableListView]], TMetadata], error) {
+	templates := make(map[string]protorecord.Built[model_command_pb.StringTemplateView], len(environment))
+	for name, value := range environment {
+		templates[name] = model_command.NewPlainStringTemplate(value)
+	}
+	return convertTemplateDictToEnvironmentVariableList(ctx, templates, actionCreators, referenceFormat, capturer)
+}
+
+// convertTemplateDictToEnvironmentVariableList is identical to
+// convertDictToEnvironmentVariableList, except that the values of the
+// environment variables are StringTemplates.
+func convertTemplateDictToEnvironmentVariableList[TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	environment map[string]protorecord.Built[model_command_pb.StringTemplateView],
 	actionCreators *ActionCreators[TMetadata],
 	referenceFormat object.ReferenceFormat,
 	capturer model_core.CreatedObjectCapturer[TMetadata],
@@ -125,7 +144,7 @@ func convertDictToEnvironmentVariableList[TMetadata model_core.ReferenceMetadata
 			model_core.NewSimplePatchedMessage[TMetadata](
 				(&model_command_pb.EnvironmentVariableBuilder{}).
 					SetName(name).
-					SetValue(model_command.NewPlainStringTemplate(environment[name])).
+					SetValue(environment[name]).
 					Build(),
 			),
 			name,
