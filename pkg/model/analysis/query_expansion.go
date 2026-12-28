@@ -372,10 +372,10 @@ func getQueryRuleTarget[TReference any](
 // As the list of tests of a test suite is stored as a B-tree, it needs
 // to be loaded into memory to provide it as the value of the "tests"
 // attribute.
-func (*baseComputer[TReference, TMetadata]) getQueryTestSuiteTarget(ctx context.Context, analysisReaders *Readers[TReference], valueReaders *model_starlark.ValueReaders[TReference], targetLabel label.CanonicalLabel, testSuite model_core.Message[model_starlark_pb.TestSuiteView, TReference]) (*queryRuleTarget[TReference], error) {
+func (*baseComputer[TReference, TMetadata]) getQueryTestSuiteTarget(ctx context.Context, valueReaders *model_starlark.ValueReaders[TReference], targetLabel label.CanonicalLabel, testSuite model_core.Message[model_starlark_pb.TestSuiteView, TReference]) (*queryRuleTarget[TReference], error) {
 	var tests []string
 	var errIter error
-	for test := range allTestSuiteTests(ctx, analysisReaders, model_core.Nested(testSuite, testSuite.Message.GetTests()), &errIter) {
+	for test := range allTestSuiteTests(ctx, valueReaders, model_core.Nested(testSuite, testSuite.Message.GetTests()), &errIter) {
 		tests = append(tests, test)
 	}
 	if errIter != nil {
@@ -1542,7 +1542,7 @@ func (c *baseComputer[TReference, TMetadata]) forEachQueryRuleTargetAttr(ctx con
 		case model_starlark_pb.Target_Definition_RuleTarget_case:
 			t, err = getQueryRuleTarget(e, labels[i], model_core.Nested(definition, definition.Message.GetRuleTarget()))
 		case model_starlark_pb.Target_Definition_TestSuite_case:
-			t, err = c.getQueryTestSuiteTarget(ctx, analysisReaders, valueReaders, labels[i], model_core.Nested(definition, definition.Message.GetTestSuite()))
+			t, err = c.getQueryTestSuiteTarget(ctx, valueReaders, labels[i], model_core.Nested(definition, definition.Message.GetTestSuite()))
 		default:
 			continue
 		}

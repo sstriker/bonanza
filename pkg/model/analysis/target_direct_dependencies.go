@@ -30,7 +30,6 @@ type targetDirectDependencyVisitor func(dependency label.ResolvedLabel, isExplic
 func visitTargetDirectDependencies[TReference object.BasicReference](
 	ctx context.Context,
 	e CompiledBzlFileGlobalValueGetter[TReference],
-	analysisReaders *Readers[TReference],
 	valueReaders *model_starlark.ValueReaders[TReference],
 	targetLabel label.CanonicalLabel,
 	definition model_core.Message[model_starlark_pb.Target_DefinitionView, TReference],
@@ -110,7 +109,7 @@ func visitTargetDirectDependencies[TReference object.BasicReference](
 		return nil
 	case model_starlark_pb.Target_Definition_TestSuite_case:
 		var errIter error
-		for l := range allTestSuiteTests(ctx, analysisReaders, model_core.Nested(definition, definition.Message.GetTestSuite().GetTests()), &errIter) {
+		for l := range allTestSuiteTests(ctx, valueReaders, model_core.Nested(definition, definition.Message.GetTestSuite().GetTests()), &errIter) {
 			if err := visitDependencyString(l); err != nil {
 				return err
 			}

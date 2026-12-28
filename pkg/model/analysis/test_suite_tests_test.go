@@ -11,6 +11,7 @@ import (
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 
+	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
 
 	"go.uber.org/mock/gomock"
@@ -69,6 +70,7 @@ func TestTestSuiteTests(t *testing.T) {
 	t.Run("NotATestSuite", func(t *testing.T) {
 		e := NewMockTestSuiteTestsEnvironmentForTesting(ctrl)
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
 		expectTarget(e, "@@main+//foo:t", ruleTargetDefinition(testOfSize(model_starlark_pb.TestSize_SMALL)))
 
 		_, err := computeTestSuiteTests(e, "@@main+//foo:t")
@@ -80,6 +82,7 @@ func TestTestSuiteTests(t *testing.T) {
 		// to exist.
 		e := NewMockTestSuiteTestsEnvironmentForTesting(ctrl)
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
 		expectTarget(e, "@@main+//foo:suite", nil)
 
 		_, err := computeTestSuiteTests(e, "@@main+//foo:suite")
@@ -87,6 +90,7 @@ func TestTestSuiteTests(t *testing.T) {
 
 		e = NewMockTestSuiteTestsEnvironmentForTesting(ctrl)
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
 		expectTarget(e, "@@main+//foo:suite", testSuiteDefinition((&model_starlark_pb.TestSuiteBuilder{}).
 			SetTests(protorecord.BuildAll(newTestSuiteTests("@@main+//foo:missing"))).
 			SetSizes(protorecord.BuildRepeatedInt[model_starlark_pb.TestSize](allSizes...))))
@@ -103,6 +107,7 @@ func TestTestSuiteTests(t *testing.T) {
 		// empty. The package should not be inspected again.
 		e := NewMockTestSuiteTestsEnvironmentForTesting(ctrl)
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
 		expectTarget(e, "@@main+//foo:suite", testSuiteDefinition((&model_starlark_pb.TestSuiteBuilder{}).
 			SetSizes(protorecord.BuildRepeatedInt[model_starlark_pb.TestSize](allSizes...))))
 
@@ -118,6 +123,7 @@ func TestTestSuiteTests(t *testing.T) {
 		// applying these filters.
 		e := NewMockTestSuiteTestsEnvironmentForTesting(ctrl)
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
 		expectTarget(e, "@@main+//foo:suite", testSuiteDefinition((&model_starlark_pb.TestSuiteBuilder{}).
 			SetTests(protorecord.BuildAll(newTestSuiteTests(
 				"@@main+//bar:nested",
@@ -146,9 +152,14 @@ func TestTestSuiteTests(t *testing.T) {
 
 	t.Run("TestsInOtherObjects", func(t *testing.T) {
 		// Lists of tests that are too large to store in a
-		// single object are stored as B-trees.
+		// single object are stored as B-trees. Their objects
+		// are created using the Starlark value encoders. Use
+		// encoders that differ from the analysis encoders, so
+		// that reading them using the analysis readers fails.
+		starlarkValueEncoders := bct.newEncryptingStarlarkValueEncoders("0123456789abcdef")
 		e := NewMockTestSuiteTestsEnvironmentForTesting(ctrl)
-		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newEncryptingAnalysisEncoders("fedcba9876543210"), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(starlarkValueEncoders, true).AnyTimes()
 		e.EXPECT().GetTargetValue(
 			eqKey((&model_analysis_pb.Target_KeyBuilder{}).SetLabel("@@main+//foo:suite")),
 		).Return(testMessageBuilderView[model_analysis_pb.Target_ValueView](newMessage(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.Target_ValueBuilder {
@@ -156,9 +167,9 @@ func TestTestSuiteTests(t *testing.T) {
 				SetDefinition(testSuiteDefinition((&model_starlark_pb.TestSuiteBuilder{}).
 					SetTests(protorecord.BuildRepeatedMessage((&model_starlark_pb.TestSuite_TestNodeBuilder{}).
 						SetParent((&model_starlark_pb.TestSuite_TestNode_ParentBuilder{}).
-							SetReference(attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]] {
+							SetReference(attachObject(patcher, util.Must(starlarkValueEncoders.Creators.StringList.CreateObject(model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]] {
 								return (&list_pb.ListBuilder[model_starlark_pb.TestSuite_TestNodeView]{}).SetElements(protorecord.BuildAll[model_starlark_pb.TestSuite_TestNodeView](newTestSuiteTests("@@main+//foo:a", "@@main+//foo:b"))).Build()
-							})).Build()).Build()).Build(), (&model_starlark_pb.TestSuite_TestNodeBuilder{}).
+							})))).Build()).Build()).Build(), (&model_starlark_pb.TestSuite_TestNodeBuilder{}).
 						SetLeaf(wellknown.NewStringValue("@@main+//foo:c")).Build())).
 					SetSizes(protorecord.BuildRepeatedInt[model_starlark_pb.TestSize](allSizes...))).Build())
 		})))
@@ -178,6 +189,7 @@ func TestTestSuiteTests(t *testing.T) {
 		// when the test suite is expanded.
 		e := NewMockTestSuiteTestsEnvironmentForTesting(ctrl)
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
 		expectTarget(e, "@@main+//foo:suite", testSuiteDefinition((&model_starlark_pb.TestSuiteBuilder{}).
 			SetTests(protorecord.BuildAll(newTestSuiteTests("@@[unknown repo 'dev' requested from main+]//:t"))).
 			SetSizes(protorecord.BuildRepeatedInt[model_starlark_pb.TestSize](allSizes...))))
@@ -192,6 +204,7 @@ func TestTestSuiteTests(t *testing.T) {
 		// parallel.
 		e := NewMockTestSuiteTestsEnvironmentForTesting(ctrl)
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
 		expectTarget(e, "@@main+//foo:suite", testSuiteDefinition((&model_starlark_pb.TestSuiteBuilder{}).
 			SetTests(protorecord.BuildAll(newTestSuiteTests("@@main+//foo:a", "@@main+//foo:b", "@@main+//foo:nested"))).
 			SetSizes(protorecord.BuildRepeatedInt[model_starlark_pb.TestSize](allSizes...))))
@@ -212,6 +225,7 @@ func TestTestSuiteTests(t *testing.T) {
 	t.Run("NeitherTestNorTestSuite", func(t *testing.T) {
 		e := NewMockTestSuiteTestsEnvironmentForTesting(ctrl)
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
 		expectTarget(e, "@@main+//foo:suite", testSuiteDefinition((&model_starlark_pb.TestSuiteBuilder{}).
 			SetTests(protorecord.BuildAll(newTestSuiteTests("@@main+//foo:lib"))).
 			SetSizes(protorecord.BuildRepeatedInt[model_starlark_pb.TestSize](allSizes...))))
