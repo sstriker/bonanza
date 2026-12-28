@@ -6,8 +6,10 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"bonanza.build/pkg/bazelclient/arguments"
@@ -148,12 +150,19 @@ func createCredentialGrant(ctx context.Context, logger logging.Logger, commonFla
 		logger.Fatal(formatted.Textf("Failed to create credential grant: %s", err))
 	}
 
+	// The build can't use a grant whose statement is invalid, so
+	// don't let it linger. Failures to revoke are ignored, as the
+	// grant expires regardless.
+	failWithGrant := func(message formatted.Node) {
+		revokeCredentialGrant(ctx, commonFlags, credentialHelpers, response.GetGrant())
+		logger.Fatal(message)
+	}
 	if len(response.GetAuthorization()) == 0 {
-		logger.Fatal(formatted.Text("Credential service returned a grant without a statement of the hosts the build may access"))
+		failWithGrant(formatted.Text("Credential service returned a grant without a statement of the hosts the build may access"))
 	}
 	var authorization credentials_pb.Authorization
 	if err := proto.Unmarshal(response.GetAuthorization(), &authorization); err != nil {
-		logger.Fatal(formatted.Textf("Credential service returned an invalid authorization: %s", err))
+		failWithGrant(formatted.Textf("Credential service returned an invalid authorization: %s", err))
 	}
 
 	// The service leaves out hosts for which the policy doesn't
@@ -166,6 +175,10 @@ func createCredentialGrant(ctx context.Context, logger logging.Logger, commonFla
 		}
 	}
 	if len(authorization.GetHosts()) == 0 {
+		// The grant is of no use, so don't let it linger.
+		if err := revokeCredentialGrant(ctx, commonFlags, credentialHelpers, response.GetGrant()); err != nil {
+			logger.Error(formatted.Textf("Failed to revoke unused credential grant: %s", err))
+		}
 		return &credentials_pb.CreateGrantResponse{}
 	}
 	return response
@@ -187,6 +200,49 @@ func parseCredentialHosts(flagName, flag, value string) ([]string, error) {
 		hosts[canonicalHost] = struct{}{}
 	}
 	return slices.Sorted(maps.Keys(hosts)), nil
+}
+
+// revokeCredentialGrant revokes a grant at the credential service, so
+// that it can no longer be used to obtain credentials.
+func revokeCredentialGrant(ctx context.Context, commonFlags *arguments.CommonFlags, credentialHelpers *credentialhelper.Provider, grant []byte) error {
+	credentialServiceConnection, err := commands.NewGRPCClient(commonFlags.CredentialService, credentialHelpers)
+	if err != nil {
+		return err
+	}
+	defer credentialServiceConnection.Close()
+	ctx, cancel := context.WithTimeout(ctx, credentialServiceTimeout(credentialHelpers))
+	defer cancel()
+	_, err = credentials_pb.NewCredentialsClient(credentialServiceConnection).RevokeGrant(ctx, credentials_pb.RevokeGrantRequest_builder{
+		Grant: grant,
+	}.Build())
+	return err
+}
+
+// revokeCredentialGrantOnInterrupt revokes the grant of the build if
+// the user interrupts the client while the build runs. The returned
+// function stops watching for interrupts.
+func revokeCredentialGrantOnInterrupt(logger logging.Logger, commonFlags *arguments.CommonFlags, credentialHelpers *credentialhelper.Provider, grant []byte) func() {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-done:
+		case <-signals:
+			// Let another interrupt terminate the client
+			// right away, without waiting for the grant to
+			// be revoked.
+			signal.Stop(signals)
+			if err := revokeCredentialGrant(context.Background(), commonFlags, credentialHelpers, grant); err != nil {
+				logger.Fatal(formatted.Textf("Interrupted, and failed to revoke the credential grant of the build: %s", err))
+			}
+			logger.Fatal(formatted.Text("Interrupted, and revoked the credential grant of the build"))
+		}
+	}()
+	return func() {
+		signal.Stop(signals)
+		close(done)
+	}
 }
 
 var netrcFilename = path.UNIXFormat.NewParser(".netrc")
@@ -222,4 +278,18 @@ func readNetrc(logger logging.Logger) (string, *credentials.Netrc) {
 		logger.Fatal(formatted.Textf("Failed to parse %#v: %s", netrcPath, err))
 	}
 	return netrcPath, netrc
+}
+
+// grantRevokingLogger is a decorator for Logger that revokes the grant
+// of the build before exiting with a fatal error, as exiting skips any
+// deferred cleanup. A grant that a build never uses would otherwise
+// remain valid until it expires.
+type grantRevokingLogger struct {
+	logging.Logger
+	revoke func()
+}
+
+func (l grantRevokingLogger) Fatal(message formatted.Node) {
+	l.revoke()
+	l.Logger.Fatal(message)
 }

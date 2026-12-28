@@ -900,8 +900,34 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	// which are part of every cache tag, so that builds with and
 	// without a grant share all values that don't depend on the
 	// access to a host.
+	//
+	// TODO: The grant is created before the sources are uploaded and
+	// the build is queued, so it may expire before the execution
+	// timeout of the build does, failing the build when its statement
+	// is renewed.
 	buildExecutionTimeout := 24 * time.Hour
 	credentialGrant := createCredentialGrant(context.Background(), logger, commonFlags, credentialHelpers, buildExecutionTimeout)
+
+	// Only the client knows when the build has ended. The builder
+	// does not revoke the grant, as the scheduler hands the
+	// evaluation to it again if it restarts before reporting its
+	// completion. Revoke the grant once the build has ended,
+	// whatever its outcome, and when the user interrupts it.
+	if grant := credentialGrant.GetGrant(); len(grant) > 0 {
+		revoke := func() {
+			if err := revokeCredentialGrant(context.Background(), commonFlags, credentialHelpers, grant); err != nil {
+				logger.Error(formatted.Textf("Failed to revoke the credential grant of the build: %s", err))
+			}
+		}
+		// Keep watching for interrupts until the grant has
+		// been revoked.
+		defer revokeCredentialGrantOnInterrupt(logger, commonFlags, credentialHelpers, grant)()
+		defer revoke()
+		logger = grantRevokingLogger{
+			Logger: logger,
+			revoke: revoke,
+		}
+	}
 
 	overrides, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) (*list_pb.ListBuilder[model_evaluation_pb.EvaluationsView], error) {
 		newOverride := func(keyType protorecord.Built[messagetype_pb.TypeView], key protorecord.PayloadBuilder, value model_core.PatchedMessage[*model_core_pb.OpaqueBuilder, dag.ObjectContentsWalker]) (*model_evaluation_pb.EvaluationsBuilder, []byte, error) {
