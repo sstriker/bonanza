@@ -1025,6 +1025,7 @@
       "TestSuiteTests": {
          "dependsOn": [
             "AnalysisEncoders",
+            "StarlarkValueEncoders",
             "Target",
             "TestSuiteTests"
          ],

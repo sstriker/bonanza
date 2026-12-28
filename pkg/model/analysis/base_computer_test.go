@@ -25,6 +25,7 @@ import (
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_chunking_pb "bonanza.build/pkg/proto/model/chunking"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
+	model_encoding_pb "bonanza.build/pkg/proto/model/encoding"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	object_pb "bonanza.build/pkg/proto/storage/object"
@@ -215,6 +216,50 @@ func (bct *baseComputerTester) newStarlarkValueEncoders() *model_analysis.Starla
 		model_core.NewSimpleMessage[model_core.CreatedObjectTree](
 			testBuilderView[model_analysis_pb.StarlarkValueEncoders_ValueView](
 				(&model_analysis_pb.StarlarkValueEncoders_ValueBuilder{}).SetFileAccessParameters((&model_filesystem_pb.FileAccessParametersBuilder{}).Build()),
+			),
+		),
+	))
+}
+
+// newEncryptingBinaryEncoders returns a list of binary encoders that
+// encrypt objects with a given key.
+func newEncryptingBinaryEncoders(encryptionKey string) protorecord.Built[protorecord.RepeatedMessage[model_encoding_pb.BinaryEncoderView]] {
+	return protorecord.BuildRepeatedMessage(
+		(&model_encoding_pb.BinaryEncoderBuilder{}).
+			SetEncrypting(
+				(&model_encoding_pb.EncryptingBinaryEncoderBuilder{}).
+					SetEncryptionKey([]byte(encryptionKey)).
+					Build(),
+			).
+			Build(),
+	)
+}
+
+// newEncryptingAnalysisEncoders is identical to newAnalysisEncoders(),
+// except that objects are encrypted with a given key. Tests can use it
+// to check that objects are read using the encoders with which they
+// were created.
+func (bct *baseComputerTester) newEncryptingAnalysisEncoders(encryptionKey string) *model_analysis.Encoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree] {
+	return util.Must(bct.computer.ComputeAnalysisEncodersObject(
+		model_core.NewSimpleMessage[model_core.CreatedObjectTree](
+			testBuilderView[model_analysis_pb.AnalysisEncoders_ValueView](
+				(&model_analysis_pb.AnalysisEncoders_ValueBuilder{}).SetAnalysisEncoders(newEncryptingBinaryEncoders(encryptionKey)),
+			),
+		),
+	))
+}
+
+// newEncryptingStarlarkValueEncoders is identical to
+// newStarlarkValueEncoders(), except that objects are encrypted with a
+// given key. Tests can use it to check that objects are read using the
+// encoders with which they were created.
+func (bct *baseComputerTester) newEncryptingStarlarkValueEncoders(encryptionKey string) *model_analysis.StarlarkValueEncoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree] {
+	return util.Must(bct.computer.ComputeStarlarkValueEncodersObject(
+		model_core.NewSimpleMessage[model_core.CreatedObjectTree](
+			testBuilderView[model_analysis_pb.StarlarkValueEncoders_ValueView](
+				(&model_analysis_pb.StarlarkValueEncoders_ValueBuilder{}).
+					SetFileAccessParameters((&model_filesystem_pb.FileAccessParametersBuilder{}).Build()).
+					SetStarlarkValueEncoders(newEncryptingBinaryEncoders(encryptionKey)),
 			),
 		),
 	))
