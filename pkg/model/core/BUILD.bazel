@@ -25,7 +25,6 @@ go_library(
     importpath = "bonanza.build/pkg/model/core",
     visibility = ["//visibility:public"],
     deps = [
-        "//pkg/ds",
         "//pkg/encoding/protorecord",
         "//pkg/encoding/protorecord/reflection",
         "//pkg/encoding/varint",

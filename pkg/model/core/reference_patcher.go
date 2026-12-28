@@ -3,9 +3,8 @@ package core
 import (
 	"bytes"
 	"context"
-	"sort"
+	"slices"
 
-	"bonanza.build/pkg/ds"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	"bonanza.build/pkg/storage/object"
 )
@@ -233,37 +232,26 @@ func (p *ReferencePatcher[TMetadata]) GetReferencesSizeBytes() int {
 // sorted along the same order.
 func (p *ReferencePatcher[TMetadata]) SortAndSetReferences() (object.OutgoingReferencesList[object.LocalReference], []TMetadata) {
 	// Created a sorted list of outgoing references.
-	sortedReferences := referencesList{
-		Slice: make(ds.Slice[object.LocalReference], 0, len(p.references)),
-	}
+	sortedReferences := make([]object.LocalReference, 0, len(p.references))
 	for reference := range p.references {
-		sortedReferences.Slice = append(sortedReferences.Slice, reference)
+		sortedReferences = append(sortedReferences, reference)
 	}
-	sort.Sort(sortedReferences)
+	slices.SortFunc(sortedReferences, func(a, b object.LocalReference) int {
+		return bytes.Compare(a.GetRawReference(), b.GetRawReference())
+	})
 
 	// Extract metadata associated with the references. Also assign
 	// indices to the references. These should both respect
 	// the same order as the outgoing references.
 	sortedMetadata := make([]TMetadata, 0, len(p.references))
-	for i, reference := range sortedReferences.Slice {
+	for i, reference := range sortedReferences {
 		references := p.references[reference]
 		for patchedReference := references.firstReference; patchedReference != nil; patchedReference = patchedReference.next {
 			patchedReference.link = i
 		}
 		sortedMetadata = append(sortedMetadata, references.metadata)
 	}
-	return object.OutgoingReferencesList[object.LocalReference](sortedReferences.Slice), sortedMetadata
-}
-
-type referencesList struct {
-	ds.Slice[object.LocalReference]
-}
-
-func (l referencesList) Less(i, j int) bool {
-	return bytes.Compare(
-		l.Slice[i].GetRawReference(),
-		l.Slice[j].GetRawReference(),
-	) < 0
+	return object.OutgoingReferencesList[object.LocalReference](sortedReferences), sortedMetadata
 }
 
 // MapReferencePatcherMetadata replaces a ReferencePatcher
