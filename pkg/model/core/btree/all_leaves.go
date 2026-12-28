@@ -46,36 +46,41 @@ func allLeaves[
 			nodes := top.nodes
 			top.index++
 
-			switch node.WhichLevel() {
-			case model_core_btree_pb.Node_Leaf_case:
-				if !yield(model_core.Nested(nodes, node.GetLeaf())) {
+			// Check whether the node is a leaf by obtaining
+			// the leaf, as opposed to calling WhichLevel().
+			// This causes the header of each leaf node to be
+			// read only once.
+			if leaf := node.GetLeaf(); leaf.IsSet() {
+				if !yield(model_core.Nested(nodes, leaf)) {
 					return
 				}
-			case model_core_btree_pb.Node_Parent_case:
-				parent := model_core.Nested(nodes, node.GetParent())
-				seen, err := isParentSeen(parent)
-				if err != nil {
-					*errOut = err
-					return
-				}
-				if seen {
-					continue
-				}
-				children, err := model_parser.DereferenceList(
-					ctx,
-					reader,
-					model_core.Nested(parent, parent.Message.GetReference()),
-					/* requireNonEmpty = */ true,
-				)
-				if err != nil {
-					*errOut = err
-					return
-				}
-				stack = append(stack, position{nodes: children})
-			default:
+				continue
+			}
+
+			parent := model_core.Nested(nodes, node.GetParent())
+			if !parent.Message.IsSet() {
 				*errOut = errInvalidNode
 				return
 			}
+			seen, err := isParentSeen(parent)
+			if err != nil {
+				*errOut = err
+				return
+			}
+			if seen {
+				continue
+			}
+			children, err := model_parser.DereferenceList(
+				ctx,
+				reader,
+				model_core.Nested(parent, parent.Message.GetReference()),
+				/* requireNonEmpty = */ true,
+			)
+			if err != nil {
+				*errOut = err
+				return
+			}
+			stack = append(stack, position{nodes: children})
 		}
 	}
 }
