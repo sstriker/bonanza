@@ -109,6 +109,8 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 	}), nil
 }
 
+// convertDictToEnvironmentVariableList converts a map of environment
+// variables to a B-tree that can be embedded into a Command.
 func convertDictToEnvironmentVariableList[TMetadata model_core.ReferenceMetadata](
 	ctx context.Context,
 	environment map[string]string,
@@ -116,6 +118,30 @@ func convertDictToEnvironmentVariableList[TMetadata model_core.ReferenceMetadata
 	referenceFormat object.ReferenceFormat,
 	capturer model_core.CreatedObjectCapturer[TMetadata],
 ) (model_core.PatchedMessage[protorecord.Built[protorecord.RepeatedMessage[model_command_pb.EnvironmentVariableListView]], TMetadata], error) {
+	templates := make(map[string]model_core.PatchedMessage[protorecord.Built[model_command_pb.StringTemplateView], TMetadata], len(environment))
+	for name, value := range environment {
+		templates[name] = model_core.NewSimplePatchedMessage[TMetadata](model_command.NewPlainStringTemplate(value))
+	}
+	return convertTemplateDictToEnvironmentVariableList(ctx, templates, actionCreators, referenceFormat, capturer)
+}
+
+// convertTemplateDictToEnvironmentVariableList is identical to
+// convertDictToEnvironmentVariableList, except that the values of the
+// environment variables are StringTemplates. Ownership of the values is
+// transferred to convertTemplateDictToEnvironmentVariableList().
+func convertTemplateDictToEnvironmentVariableList[TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	environment map[string]model_core.PatchedMessage[protorecord.Built[model_command_pb.StringTemplateView], TMetadata],
+	actionCreators *ActionCreators[TMetadata],
+	referenceFormat object.ReferenceFormat,
+	capturer model_core.CreatedObjectCapturer[TMetadata],
+) (model_core.PatchedMessage[protorecord.Built[protorecord.RepeatedMessage[model_command_pb.EnvironmentVariableListView]], TMetadata], error) {
+	defer func() {
+		for _, value := range environment {
+			value.Discard()
+		}
+	}()
+
 	environmentVariablesBuilder := btree.NewBuilder(
 		ctx,
 		newActionBTreeOptions(referenceFormat, capturer),
@@ -125,12 +151,12 @@ func convertDictToEnvironmentVariableList[TMetadata model_core.ReferenceMetadata
 	defer environmentVariablesBuilder.Discard()
 	for _, name := range slices.Sorted(maps.Keys(environment)) {
 		if err := environmentVariablesBuilder.PushLeaf(
-			model_core.NewSimplePatchedMessage[TMetadata](
-				(&model_command_pb.EnvironmentVariableBuilder{}).
+			model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) protorecord.Built[model_command_pb.EnvironmentVariableView] {
+				return (&model_command_pb.EnvironmentVariableBuilder{}).
 					SetName(name).
-					SetValue(model_command.NewPlainStringTemplate(environment[name])).
-					Build(),
-			),
+					SetValue(environment[name].Merge(patcher)).
+					Build()
+			}),
 			name,
 		); err != nil {
 			return model_core.PatchedMessage[protorecord.Built[protorecord.RepeatedMessage[model_command_pb.EnvironmentVariableListView]], TMetadata]{}, err
