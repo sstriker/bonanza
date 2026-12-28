@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -254,6 +255,10 @@ type configureExecGroupsEnvironment[TReference any, TMetadata model_core.Referen
 // of the exec groups of a rule or aspect. Labels of constraint values
 // are resolved relative to the package declaring the rule or aspect.
 //
+// Targets may place additional constraints on the execution platform of
+// the default exec group. These have already been resolved, as their
+// labels are relative to the package containing the target.
+//
 // In addition to the configured exec groups, a map of exec group names
 // to the labels of the execution platforms that were selected for them
 // is returned.
@@ -263,6 +268,7 @@ func configureExecGroups[TReference object.BasicReference, TMetadata model_core.
 	valueReaders *model_starlark.ValueReaders[TReference],
 	definingPackage label.CanonicalPackage,
 	namedExecGroups model_core.Message[protorecord.RepeatedMessage[model_starlark_pb.NamedExecGroupView], TReference],
+	targetExecCompatibleWith protorecord.RepeatedMessage[model_analysis_pb.ConstraintView],
 	configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference],
 ) ([]*model_analysis_pb.ConfiguredExecGroupBuilder, map[string]string, error) {
 	missingDependencies := false
@@ -286,6 +292,31 @@ func configureExecGroups[TReference object.BasicReference, TMetadata model_core.
 				continue
 			}
 			return nil, nil, fmt.Errorf("invalid constraint values for exec group %#v: %w", namedExecGroup.GetName(), err)
+		}
+		if namedExecGroup.GetName() == "" {
+			// Unlike Bazel, report conflicts between the
+			// constraints of the target and those of the
+			// rule explicitly. Bazel merely reports that no
+			// matching execution platform can be found.
+			//
+			// TODO: Add support for
+			// exec_group_compatible_with, which places
+			// constraints on other exec groups.
+			for constraint := range targetExecCompatibleWith.Values() {
+				setting, value := constraint.GetSetting(), constraint.GetValue()
+				if index, ok := sort.Find(
+					len(execCompatibleWith),
+					func(i int) int { return strings.Compare(setting, execCompatibleWith[i].GetSetting()) },
+				); !ok {
+					execCompatibleWith = slices.Insert(
+						execCompatibleWith,
+						index,
+						(&model_analysis_pb.ConstraintBuilder{}).SetSetting(setting).SetValue(value),
+					)
+				} else if execCompatibleWith[index].GetValue() != value {
+					return nil, nil, fmt.Errorf("target and rule require different values for constraint setting %#v", setting)
+				}
+			}
 		}
 		patchedConfigurationReference := model_core.Patch(e, configurationReference)
 		key := (&model_analysis_pb.ResolvedToolchains_KeyBuilder{}).
@@ -477,6 +508,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeConfiguredRuleValue(ctx con
 		valueReaders,
 		ruleIdentifier.GetCanonicalLabel().GetCanonicalPackage(),
 		model_core.Nested(ruleDefinition, ruleDefinition.Message.GetExecGroups()),
+		key.Message.GetExecCompatibleWith(),
 		configurationReference,
 	)
 	subruleDefinitions, subrulesErr := getSubruleDefinitions(e, ruleDefinition.Message.GetSubruleIdentifiers().ToSlice())
@@ -606,3 +638,7 @@ func lookupResolvedLabel(originalLabels, resolvedLabels []string, originalLabel 
 	}
 	return resolvedLabels[i], nil
 }
+
+// ConfiguredRuleEnvironmentForTesting is used to generate mocks for
+// testing ComputeConfiguredRuleValue().
+type ConfiguredRuleEnvironmentForTesting ConfiguredRuleEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

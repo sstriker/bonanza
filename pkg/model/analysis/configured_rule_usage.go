@@ -284,7 +284,8 @@ func (c *baseComputer[TReference, TMetadata]) ComputeConfiguredRuleUsageValue(ct
 		model_core.NewPatchedMessage(
 			(&model_analysis_pb.ConfiguredRule_KeyBuilder{}).
 				SetIdentifier(ruleIdentifier.String()).
-				SetConfigurationReference(patchedConfigurationReference.Message),
+				SetConfigurationReference(patchedConfigurationReference.Message).
+				SetExecCompatibleWith(protorecord.NewEmbedded(key.Message.GetExecCompatibleWith(), noReferences)),
 			patchedConfigurationReference.Patcher,
 		),
 	)
@@ -391,3 +392,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeConfiguredRuleUsageValue(ct
 		return value, nil
 	})
 }
+
+// ConfiguredRuleUsageEnvironmentForTesting is used to generate mocks for
+// testing ComputeConfiguredRuleUsageValue().
+type ConfiguredRuleUsageEnvironmentForTesting ConfiguredRuleUsageEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
