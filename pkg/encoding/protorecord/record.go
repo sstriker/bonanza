@@ -111,15 +111,21 @@ type recordHeader struct {
 	// suffice to locate these fields, even if fields with higher
 	// numbers are present.
 	mask uint64
-	// The number of fields whose numbers exceed 62. These are
-	// stored after all other fields.
-	highFieldsCount int
-	maskSizeBytes   int
-	width           int
 	// The number of fields that are present, including fields
-	// whose numbers exceed 62.
-	count         int
+	// whose numbers exceed 62, which are stored after all other
+	// fields.
+	count int
+	// The width of the cumulative sizes, which are stored right
+	// before the payloads, and the offset at which the payloads
+	// start.
+	width         int
 	payloadsStart int
+}
+
+// highFieldsCount returns the number of fields whose numbers exceed
+// 62.
+func (h recordHeader) highFieldsCount() int {
+	return h.count - bits.OnesCount64(h.mask&^recordLayoutMask)
 }
 
 // fieldNumbers returns an iterator over the fields that are present in
@@ -135,7 +141,7 @@ func (h recordHeader) fieldNumbers() iter.Seq2[int, FieldNumber] {
 			}
 			i++
 		}
-		for range h.highFieldsCount {
+		for range h.highFieldsCount() {
 			if !yield(i, 0) {
 				return
 			}
@@ -168,15 +174,14 @@ func readRecordHeader(b []byte) recordHeader {
 		return recordHeader{}
 	}
 	mask, maskSizeBytes, highFieldsCount := readPresenceMask(b)
-	h := recordHeader{
-		mask:            mask,
-		highFieldsCount: highFieldsCount,
-		maskSizeBytes:   maskSizeBytes,
-		width:           widthBytes(uint32(len(b)), 2),
-		count:           bits.OnesCount64(mask&^recordLayoutMask) + highFieldsCount,
+	width := widthBytes(uint32(len(b)), 2)
+	count := bits.OnesCount64(mask&^recordLayoutMask) + highFieldsCount
+	return recordHeader{
+		mask:          mask,
+		count:         count,
+		width:         width,
+		payloadsStart: maskSizeBytes + (count-1)*width,
 	}
-	h.payloadsStart = maskSizeBytes + (h.count-1)*h.width
-	return h
 }
 
 // parseRecordHeader validates and reads the header of a record. The
@@ -214,7 +219,7 @@ func parseRecordHeader(b []byte) (recordHeader, error) {
 // sizeEntry returns the integer stored in the header for the i-th
 // field that is present, where i > 0.
 func (h recordHeader) sizeEntry(b []byte, i int) int {
-	start := h.maskSizeBytes + (i-1)*h.width
+	start := h.payloadsStart - (h.count-i)*h.width
 	return readListInteger(b[start : start+h.width])
 }
 
@@ -300,7 +305,7 @@ func RecordHasUnknownFields(m Message, knownFields, messageFields uint64, elemen
 		return false
 	}
 	h := readRecordHeader(b)
-	if h.highFieldsCount > 0 || h.mask&^recordLayoutMask&^knownFields != 0 {
+	if h.highFieldsCount() > 0 || h.mask&^recordLayoutMask&^knownFields != 0 {
 		return true
 	}
 	if h.mask&messageFields == 0 {
@@ -360,18 +365,16 @@ type RecordField struct {
 // the fields.
 type Record struct {
 	region Region
-	data   []byte
 	header recordHeader
 }
 
 // ParseRecord validates the header of a record contained in a region.
 func ParseRecord(r Region) (Record, error) {
-	b := r.Raw()
-	h, err := parseRecordHeader(b)
+	h, err := parseRecordHeader(r.Raw())
 	if err != nil {
 		return Record{}, err
 	}
-	return Record{region: r, data: b, header: h}, nil
+	return Record{region: r, header: h}, nil
 }
 
 // Fields returns an iterator over the numbers, regions and field layouts
@@ -380,13 +383,14 @@ func ParseRecord(r Region) (Record, error) {
 // having number 0.
 func (r Record) Fields() iter.Seq2[FieldNumber, RecordField] {
 	return func(yield func(FieldNumber, RecordField) bool) {
-		if len(r.data) == 0 {
+		b := r.region.Raw()
+		if len(b) == 0 {
 			return
 		}
 		for i, num := range r.header.fieldNumbers() {
 			if !yield(num, RecordField{
-				Region: r.region.nested(r.header.fieldSpan(r.data, i)),
-				Layout: r.header.fieldLayout(r.data, i),
+				Region: r.region.nested(r.header.fieldSpan(b, i)),
+				Layout: r.header.fieldLayout(b, i),
 			}) {
 				return
 			}

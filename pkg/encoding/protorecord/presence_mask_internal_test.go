@@ -103,10 +103,8 @@ func reportedFieldNumbers(nums []FieldNumber) []FieldNumber {
 // numbers that are reported when iterating over the fields of a record
 // having this presence mask.
 func decodedFieldNumbers(b []byte) []FieldNumber {
-	mask, _, highFieldsCount := readPresenceMask(b)
-	h := recordHeader{mask: mask, highFieldsCount: highFieldsCount}
 	var nums []FieldNumber
-	for _, num := range h.fieldNumbers() {
+	for _, num := range readRecordHeader(b).fieldNumbers() {
 		nums = append(nums, num)
 	}
 	return nums

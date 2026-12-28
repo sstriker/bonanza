@@ -154,17 +154,13 @@ func NewRepeatedMessageFromValidatedField[T RepeatedMessageElement[T]](m Message
 // contain links match their contents. As messages of any type may
 // contain links in fields that are unknown to the schema, the contents
 // of each element are inspected. It is used by generated code.
-func ValidateMessageField[TView interface {
-	ParsableView[TView]
-	ContainsLinks() bool
-}](payload Region, layout FieldLayout, maximumDepth, linkTableSize int) error {
+func ValidateMessageField[TView ParsableView[TView]](payload Region, layout FieldLayout, maximumDepth, linkTableSize int) error {
 	return ValidateFieldElements(payload, layout, func(_ int, element Region, flagged bool) error {
 		var zero TView
-		view, err := zero.Parse(element, maximumDepth, linkTableSize)
-		if err != nil {
+		if _, err := zero.Parse(element, maximumDepth, linkTableSize); err != nil {
 			return err
 		}
-		if flagged != view.ContainsLinks() {
+		if flagged != RecordHasLinks(element) {
 			return ErrLinkFlagMismatch
 		}
 		return nil
