@@ -43,7 +43,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRepoDefaultAttrsValue(ctx c
 	if err != nil {
 		return PatchedRepoDefaultAttrsValue[TMetadata]{}, fmt.Errorf("invalid contents for file %#v: %w", repoFileLabel.String(), err)
 	}
-	repoFileData, err := fileReader.FileReadAll(ctx, repoFileContentsEntry, 1<<20)
+	repoFileData, err := fileReader.FileReadAll(ctx, repoFileContentsEntry)
 	if err != nil {
 		return PatchedRepoDefaultAttrsValue[TMetadata]{}, err
 	}

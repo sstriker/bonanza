@@ -124,7 +124,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeStableInputRootPathValue(ct
 		return PatchedStableInputRootPathValue[TMetadata]{}, fmt.Errorf("failed to obtain outputs from action result: %w", err)
 	}
 
-	stdout, err := model_command.ReadLogByName(ctx, fileReader, outputs, model_command.StdoutLogName, 1<<20)
+	stdout, err := model_command.ReadLogByName(ctx, fileReader, outputs, model_command.StdoutLogName, maximumLargeStringSizeBytes)
 	if err != nil {
 		return PatchedStableInputRootPathValue[TMetadata]{}, fmt.Errorf("failed to read standard output: %w", err)
 	}

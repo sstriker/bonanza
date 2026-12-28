@@ -116,7 +116,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeCompiledBzlFileValue(ctx co
 	if err != nil {
 		return PatchedCompiledBzlFileValue[TMetadata]{}, fmt.Errorf("invalid file contents: %w", err)
 	}
-	bzlFileData, err := fileReader.FileReadAll(ctx, buildFileContentsEntry, 1<<23)
+	bzlFileData, err := fileReader.FileReadAll(ctx, buildFileContentsEntry)
 	if err != nil {
 		return PatchedCompiledBzlFileValue[TMetadata]{}, err
 	}

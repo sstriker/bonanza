@@ -2,6 +2,7 @@ package analysis_test
 
 import (
 	"encoding/base64"
+	"strings"
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -41,11 +42,11 @@ func TestRegisteredExecutionPlatforms(t *testing.T) {
 		return e
 	}
 
-	t.Run("Alias", func(t *testing.T) {
-		// Like toolchains, execution platforms may be registered
-		// through an alias(). The resulting label should be that
-		// of the underlying platform() target.
-		e := newEnvironment("module(name = \"my_module\")\nregister_execution_platforms(\"//:alias\")\n")
+	// testAlias computes the registered execution platforms for a
+	// root module whose MODULE.bazel file registers "//:alias", which
+	// is an alias() of platform "@@platforms+//host".
+	testAlias := func(t *testing.T, rootModuleDotBazel string) {
+		e := newEnvironment(rootModuleDotBazel)
 		e.EXPECT().GetVisibleTargetValue(
 			eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.VisibleTarget_KeyBuilder {
 				return (&model_analysis_pb.VisibleTarget_KeyBuilder{}).
@@ -82,5 +83,20 @@ func TestRegisteredExecutionPlatforms(t *testing.T) {
 			SetExecutionPlatforms(protorecord.BuildRepeatedMessage((&model_analysis_pb.ExecutionPlatformBuilder{}).
 				SetLabel("@@platforms+//host").
 				SetExecPkixPublicKey(publicKey).Build())), value.Message)
+	}
+
+	t.Run("Alias", func(t *testing.T) {
+		// Like toolchains, execution platforms may be registered
+		// through an alias(). The resulting label should be that
+		// of the underlying platform() target.
+		testAlias(t, "module(name = \"my_module\")\nregister_execution_platforms(\"//:alias\")\n")
+	})
+
+	t.Run("LargeModuleDotBazel", func(t *testing.T) {
+		// Generated MODULE.bazel files may be large. Like
+		// Bazel, we should parse them regardless of their size.
+		moduleDotBazel := "module(name = \"my_module\")\n" + strings.Repeat("# Padding.\n", 1<<17) + "register_execution_platforms(\"//:alias\")\n"
+		require.Greater(t, len(moduleDotBazel), 1<<20)
+		testAlias(t, moduleDotBazel)
 	})
 }
