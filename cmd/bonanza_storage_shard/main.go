@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/binary"
 	"os"
 	"time"
 
@@ -108,12 +109,9 @@ func main() {
 			configuration.GetLeasesMap(),
 			"LeasesMap",
 			object_flatbacked.LeaseRecordArrayFactory,
-			/* recordKeyHasher = */ func(k *lossymap.RecordKey[object.LocalReference]) uint64 {
-				h := uint64(14695981039346656037)
-				for _, c := range k.Key.GetRawReference() {
-					h = (h ^ uint64(c)) * 1099511628211
-				}
-				return (h ^ uint64(k.Attempt)) * 1099511628211
+			/* keyHasher = */ func(k *object.LocalReference) uint64 {
+				// References start with a SHA-256 hash.
+				return binary.LittleEndian.Uint64(k.GetRawReference())
 			},
 			/* valueComparator = */ func(a, b *object_flatbacked.Lease) int {
 				return cmp.Compare(*a, *b)
@@ -130,15 +128,17 @@ func main() {
 			configuration.GetTagsMap(),
 			"TagsMap",
 			tag_local.TagRecordArrayFactory,
-			/* recordKeyHasher = */ func(k *lossymap.RecordKey[tag.Key]) uint64 {
+			/* keyHasher = */ func(k *tag.Key) uint64 {
+				// Clients may choose the hash of a tag
+				// freely, so hash all of the key.
 				h := uint64(14695981039346656037)
-				for _, c := range k.Key.SignaturePublicKey {
+				for _, c := range k.SignaturePublicKey {
 					h = (h ^ uint64(c)) * 1099511628211
 				}
-				for _, c := range k.Key.Hash {
+				for _, c := range k.Hash {
 					h = (h ^ uint64(c)) * 1099511628211
 				}
-				return (h ^ uint64(k.Attempt)) * 1099511628211
+				return h
 			},
 			/* valueComparator = */ tag_local.CompareValuesWithLease,
 			/* persistent = */ true,

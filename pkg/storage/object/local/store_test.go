@@ -3,6 +3,7 @@ package local_test
 import (
 	"cmp"
 	"context"
+	"encoding/binary"
 	"sync"
 	"testing"
 	"time"
@@ -32,14 +33,8 @@ func newTestStore(t *testing.T, bufferSize, currentRegionSizeBytes, newRegionSiz
 	recordArray := object_local.NewInMemoryReferenceLocationRecordArray(1024)
 	referenceLocationMap := lossymap.NewHashMap(
 		recordArray,
-		func(k *lossymap.RecordKey[object.FlatReference]) uint64 {
-			// FNV-1a hash.
-			h := uint64(0)
-			for _, c := range k.Key.GetRawFlatReference() {
-				h ^= uint64(c)
-				h *= 1099511628211
-			}
-			return h
+		func(k *object.FlatReference) uint64 {
+			return binary.LittleEndian.Uint64(k.GetRawFlatReference())
 		},
 		1024,
 		func(a, b *uint64) int { return cmp.Compare(*a, *b) },

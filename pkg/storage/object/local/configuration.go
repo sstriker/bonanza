@@ -3,6 +3,7 @@ package local
 import (
 	"cmp"
 	"context"
+	"encoding/binary"
 	"math/rand/v2"
 	"sync"
 	"time"
@@ -79,17 +80,9 @@ func NewStoreFromConfiguration(terminationGroup program.Group, configuration *co
 		configuration.GetReferenceLocationMap(),
 		"ReferenceLocationMap",
 		LocationRecordArrayFactory,
-		/* recordKeyHasher = */
-		func(k *lossymap.RecordKey[object.FlatReference]) uint64 {
-			// Compute a FNV-1a hash of the record key.
-			h := referenceLocationMapHashInitialization
-			for _, c := range k.Key.GetRawFlatReference() {
-				h ^= uint64(c)
-				h *= 1099511628211
-			}
-			h ^= uint64(k.Attempt)
-			h *= 1099511628211
-			return h
+		/* keyHasher = */ func(k *object.FlatReference) uint64 {
+			// References start with a SHA-256 hash.
+			return binary.LittleEndian.Uint64(k.GetRawFlatReference()) ^ referenceLocationMapHashInitialization
 		},
 		/* valueComparator = */ func(a, b *uint64) int {
 			return cmp.Compare(*a, *b)

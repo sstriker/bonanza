@@ -52,7 +52,10 @@ git_override(
 git_override(
     module_name = "com_github_buildbarn_bb_storage",
     commit = "0a23ec3805c33cf0b3f99d452199a1fb40c14e7d",
-    patches = ["//:patches/com_github_buildbarn_bb_storage/pr.diff"],
+    patches = [
+        "//:patches/com_github_buildbarn_bb_storage/pr.diff",
+        "//:patches/com_github_buildbarn_bb_storage/lossymap-probing.diff",
+    ],
     remote = "https://github.com/buildbarn/bb-storage.git",
 )
 
