@@ -19,8 +19,9 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Credentials_CreateGrant_FullMethodName    = "/bonanza.credentials.Credentials/CreateGrant"
-	Credentials_GetCredentials_FullMethodName = "/bonanza.credentials.Credentials/GetCredentials"
+	Credentials_CreateGrant_FullMethodName        = "/bonanza.credentials.Credentials/CreateGrant"
+	Credentials_GetCredentials_FullMethodName     = "/bonanza.credentials.Credentials/GetCredentials"
+	Credentials_RenewAuthorization_FullMethodName = "/bonanza.credentials.Credentials/RenewAuthorization"
 )
 
 // CredentialsClient is the client API for Credentials service.
@@ -29,6 +30,7 @@ const (
 type CredentialsClient interface {
 	CreateGrant(ctx context.Context, in *CreateGrantRequest, opts ...grpc.CallOption) (*CreateGrantResponse, error)
 	GetCredentials(ctx context.Context, in *GetCredentialsRequest, opts ...grpc.CallOption) (*GetCredentialsResponse, error)
+	RenewAuthorization(ctx context.Context, in *RenewAuthorizationRequest, opts ...grpc.CallOption) (*RenewAuthorizationResponse, error)
 }
 
 type credentialsClient struct {
@@ -59,12 +61,23 @@ func (c *credentialsClient) GetCredentials(ctx context.Context, in *GetCredentia
 	return out, nil
 }
 
+func (c *credentialsClient) RenewAuthorization(ctx context.Context, in *RenewAuthorizationRequest, opts ...grpc.CallOption) (*RenewAuthorizationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RenewAuthorizationResponse)
+	err := c.cc.Invoke(ctx, Credentials_RenewAuthorization_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CredentialsServer is the server API for Credentials service.
 // All implementations should embed UnimplementedCredentialsServer
 // for forward compatibility.
 type CredentialsServer interface {
 	CreateGrant(context.Context, *CreateGrantRequest) (*CreateGrantResponse, error)
 	GetCredentials(context.Context, *GetCredentialsRequest) (*GetCredentialsResponse, error)
+	RenewAuthorization(context.Context, *RenewAuthorizationRequest) (*RenewAuthorizationResponse, error)
 }
 
 // UnimplementedCredentialsServer should be embedded to have
@@ -79,6 +92,9 @@ func (UnimplementedCredentialsServer) CreateGrant(context.Context, *CreateGrantR
 }
 func (UnimplementedCredentialsServer) GetCredentials(context.Context, *GetCredentialsRequest) (*GetCredentialsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetCredentials not implemented")
+}
+func (UnimplementedCredentialsServer) RenewAuthorization(context.Context, *RenewAuthorizationRequest) (*RenewAuthorizationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RenewAuthorization not implemented")
 }
 func (UnimplementedCredentialsServer) testEmbeddedByValue() {}
 
@@ -136,6 +152,24 @@ func _Credentials_GetCredentials_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Credentials_RenewAuthorization_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RenewAuthorizationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CredentialsServer).RenewAuthorization(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Credentials_RenewAuthorization_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CredentialsServer).RenewAuthorization(ctx, req.(*RenewAuthorizationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Credentials_ServiceDesc is the grpc.ServiceDesc for Credentials service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -150,6 +184,10 @@ var Credentials_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetCredentials",
 			Handler:    _Credentials_GetCredentials_Handler,
+		},
+		{
+			MethodName: "RenewAuthorization",
+			Handler:    _Credentials_RenewAuthorization_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

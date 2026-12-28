@@ -181,7 +181,19 @@ message ApplicationConfiguration {
   // Ed25519 public keys of credential services in PKIX, ASN.1 DER
   // form. Statements of which hosts a build may obtain credentials for
   // are only accepted if they are signed with one of these keys.
-  // Without them, no build is considered to have credentials for any
-  // host.
+  // Without them, builds that carry a grant are rejected.
   repeated bytes credential_authorization_pkix_public_keys = 27;
+
+  // gRPC client for the credential service. Statements of which hosts
+  // a build may obtain credentials for are short-lived. While a
+  // build that carries a grant runs, the builder renews its statement
+  // using this client, identifying itself as a builder. Required if
+  // credential_authorization_pkix_public_keys is set, and vice versa.
+  //
+  // The credential service should not permit the builder to receive
+  // credentials itself. As grants are sent over this connection, it
+  // must use TLS, unless it connects to a UNIX socket or a loopback
+  // address. The builder refuses to start otherwise.
+  buildbarn.configuration.grpc.ClientConfiguration
+      credential_service_grpc_client = 28;
 }

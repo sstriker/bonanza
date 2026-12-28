@@ -25,13 +25,15 @@ const (
 )
 
 type ApplicationConfiguration struct {
-	state                                     protoimpl.MessageState       `protogen:"opaque.v1"`
-	xxx_hidden_Global                         *global.Configuration        `protobuf:"bytes,1,opt,name=global"`
-	xxx_hidden_GrpcServers                    *[]*grpc.ServerConfiguration `protobuf:"bytes,2,rep,name=grpc_servers,json=grpcServers"`
-	xxx_hidden_MaximumGrantLifetime           *durationpb.Duration         `protobuf:"bytes,3,opt,name=maximum_grant_lifetime,json=maximumGrantLifetime"`
-	xxx_hidden_HostPolicies                   *[]*HostPolicy               `protobuf:"bytes,4,rep,name=host_policies,json=hostPolicies"`
-	xxx_hidden_NetrcPath                      string                       `protobuf:"bytes,5,opt,name=netrc_path,json=netrcPath"`
-	xxx_hidden_AuthorizationSigningPrivateKey string                       `protobuf:"bytes,6,opt,name=authorization_signing_private_key,json=authorizationSigningPrivateKey"`
+	state                                     protoimpl.MessageState        `protogen:"opaque.v1"`
+	xxx_hidden_Global                         *global.Configuration         `protobuf:"bytes,1,opt,name=global"`
+	xxx_hidden_GrpcServers                    *[]*grpc.ServerConfiguration  `protobuf:"bytes,2,rep,name=grpc_servers,json=grpcServers"`
+	xxx_hidden_MaximumGrantLifetime           *durationpb.Duration          `protobuf:"bytes,3,opt,name=maximum_grant_lifetime,json=maximumGrantLifetime"`
+	xxx_hidden_HostPolicies                   *[]*HostPolicy                `protobuf:"bytes,4,rep,name=host_policies,json=hostPolicies"`
+	xxx_hidden_NetrcPath                      string                        `protobuf:"bytes,5,opt,name=netrc_path,json=netrcPath"`
+	xxx_hidden_AuthorizationSigningPrivateKey string                        `protobuf:"bytes,6,opt,name=authorization_signing_private_key,json=authorizationSigningPrivateKey"`
+	xxx_hidden_AuthorizationLifetime          *durationpb.Duration          `protobuf:"bytes,7,opt,name=authorization_lifetime,json=authorizationLifetime"`
+	xxx_hidden_BuilderAuthorizer              *auth.AuthorizerConfiguration `protobuf:"bytes,8,opt,name=builder_authorizer,json=builderAuthorizer"`
 	unknownFields                             protoimpl.UnknownFields
 	sizeCache                                 protoimpl.SizeCache
 }
@@ -107,6 +109,20 @@ func (x *ApplicationConfiguration) GetAuthorizationSigningPrivateKey() string {
 	return ""
 }
 
+func (x *ApplicationConfiguration) GetAuthorizationLifetime() *durationpb.Duration {
+	if x != nil {
+		return x.xxx_hidden_AuthorizationLifetime
+	}
+	return nil
+}
+
+func (x *ApplicationConfiguration) GetBuilderAuthorizer() *auth.AuthorizerConfiguration {
+	if x != nil {
+		return x.xxx_hidden_BuilderAuthorizer
+	}
+	return nil
+}
+
 func (x *ApplicationConfiguration) SetGlobal(v *global.Configuration) {
 	x.xxx_hidden_Global = v
 }
@@ -131,6 +147,14 @@ func (x *ApplicationConfiguration) SetAuthorizationSigningPrivateKey(v string) {
 	x.xxx_hidden_AuthorizationSigningPrivateKey = v
 }
 
+func (x *ApplicationConfiguration) SetAuthorizationLifetime(v *durationpb.Duration) {
+	x.xxx_hidden_AuthorizationLifetime = v
+}
+
+func (x *ApplicationConfiguration) SetBuilderAuthorizer(v *auth.AuthorizerConfiguration) {
+	x.xxx_hidden_BuilderAuthorizer = v
+}
+
 func (x *ApplicationConfiguration) HasGlobal() bool {
 	if x == nil {
 		return false
@@ -145,12 +169,34 @@ func (x *ApplicationConfiguration) HasMaximumGrantLifetime() bool {
 	return x.xxx_hidden_MaximumGrantLifetime != nil
 }
 
+func (x *ApplicationConfiguration) HasAuthorizationLifetime() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_AuthorizationLifetime != nil
+}
+
+func (x *ApplicationConfiguration) HasBuilderAuthorizer() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_BuilderAuthorizer != nil
+}
+
 func (x *ApplicationConfiguration) ClearGlobal() {
 	x.xxx_hidden_Global = nil
 }
 
 func (x *ApplicationConfiguration) ClearMaximumGrantLifetime() {
 	x.xxx_hidden_MaximumGrantLifetime = nil
+}
+
+func (x *ApplicationConfiguration) ClearAuthorizationLifetime() {
+	x.xxx_hidden_AuthorizationLifetime = nil
+}
+
+func (x *ApplicationConfiguration) ClearBuilderAuthorizer() {
+	x.xxx_hidden_BuilderAuthorizer = nil
 }
 
 type ApplicationConfiguration_builder struct {
@@ -162,6 +208,8 @@ type ApplicationConfiguration_builder struct {
 	HostPolicies                   []*HostPolicy
 	NetrcPath                      string
 	AuthorizationSigningPrivateKey string
+	AuthorizationLifetime          *durationpb.Duration
+	BuilderAuthorizer              *auth.AuthorizerConfiguration
 }
 
 func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
@@ -174,6 +222,8 @@ func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
 	x.xxx_hidden_HostPolicies = &b.HostPolicies
 	x.xxx_hidden_NetrcPath = b.NetrcPath
 	x.xxx_hidden_AuthorizationSigningPrivateKey = b.AuthorizationSigningPrivateKey
+	x.xxx_hidden_AuthorizationLifetime = b.AuthorizationLifetime
+	x.xxx_hidden_BuilderAuthorizer = b.BuilderAuthorizer
 	return m0
 }
 
@@ -288,7 +338,7 @@ var File_bonanza_build_pkg_proto_configuration_bonanza_credential_service_bonanz
 
 const file_bonanza_build_pkg_proto_configuration_bonanza_credential_service_bonanza_credential_service_proto_rawDesc = "" +
 	"\n" +
-	"abonanza.build/pkg/proto/configuration/bonanza_credential_service/bonanza_credential_service.proto\x120bonanza.configuration.bonanza_credential_service\x1a\x1egoogle/protobuf/duration.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/auth/auth.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\"\xda\x03\n" +
+	"abonanza.build/pkg/proto/configuration/bonanza_credential_service/bonanza_credential_service.proto\x120bonanza.configuration.bonanza_credential_service\x1a\x1egoogle/protobuf/duration.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/auth/auth.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\"\x92\x05\n" +
 	"\x18ApplicationConfiguration\x12E\n" +
 	"\x06global\x18\x01 \x01(\v2-.buildbarn.configuration.global.ConfigurationR\x06global\x12T\n" +
 	"\fgrpc_servers\x18\x02 \x03(\v21.buildbarn.configuration.grpc.ServerConfigurationR\vgrpcServers\x12O\n" +
@@ -296,7 +346,9 @@ const file_bonanza_build_pkg_proto_configuration_bonanza_credential_service_bona
 	"\rhost_policies\x18\x04 \x03(\v2<.bonanza.configuration.bonanza_credential_service.HostPolicyR\fhostPolicies\x12\x1d\n" +
 	"\n" +
 	"netrc_path\x18\x05 \x01(\tR\tnetrcPath\x12N\n" +
-	"!authorization_signing_private_key\x18\x06 \x01(\tB\x03\x80\x01\x01R\x1eauthorizationSigningPrivateKey\"\xe8\x01\n" +
+	"!authorization_signing_private_key\x18\x06 \x01(\tB\x03\x80\x01\x01R\x1eauthorizationSigningPrivateKey\x12P\n" +
+	"\x16authorization_lifetime\x18\a \x01(\v2\x19.google.protobuf.DurationR\x15authorizationLifetime\x12d\n" +
+	"\x12builder_authorizer\x18\b \x01(\v25.buildbarn.configuration.auth.AuthorizerConfigurationR\x11builderAuthorizer\"\xe8\x01\n" +
 	"\n" +
 	"HostPolicy\x12\x14\n" +
 	"\x05hosts\x18\x01 \x03(\tR\x05hosts\x12`\n" +
@@ -317,13 +369,15 @@ var file_bonanza_build_pkg_proto_configuration_bonanza_credential_service_bonanz
 	3, // 1: bonanza.configuration.bonanza_credential_service.ApplicationConfiguration.grpc_servers:type_name -> buildbarn.configuration.grpc.ServerConfiguration
 	4, // 2: bonanza.configuration.bonanza_credential_service.ApplicationConfiguration.maximum_grant_lifetime:type_name -> google.protobuf.Duration
 	1, // 3: bonanza.configuration.bonanza_credential_service.ApplicationConfiguration.host_policies:type_name -> bonanza.configuration.bonanza_credential_service.HostPolicy
-	5, // 4: bonanza.configuration.bonanza_credential_service.HostPolicy.build_authorizer:type_name -> buildbarn.configuration.auth.AuthorizerConfiguration
-	5, // 5: bonanza.configuration.bonanza_credential_service.HostPolicy.worker_authorizer:type_name -> buildbarn.configuration.auth.AuthorizerConfiguration
-	6, // [6:6] is the sub-list for method output_type
-	6, // [6:6] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	4, // 4: bonanza.configuration.bonanza_credential_service.ApplicationConfiguration.authorization_lifetime:type_name -> google.protobuf.Duration
+	5, // 5: bonanza.configuration.bonanza_credential_service.ApplicationConfiguration.builder_authorizer:type_name -> buildbarn.configuration.auth.AuthorizerConfiguration
+	5, // 6: bonanza.configuration.bonanza_credential_service.HostPolicy.build_authorizer:type_name -> buildbarn.configuration.auth.AuthorizerConfiguration
+	5, // 7: bonanza.configuration.bonanza_credential_service.HostPolicy.worker_authorizer:type_name -> buildbarn.configuration.auth.AuthorizerConfiguration
+	8, // [8:8] is the sub-list for method output_type
+	8, // [8:8] is the sub-list for method input_type
+	8, // [8:8] is the sub-list for extension type_name
+	8, // [8:8] is the sub-list for extension extendee
+	0, // [0:8] is the sub-list for field type_name
 }
 
 func init() {
