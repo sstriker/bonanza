@@ -1050,6 +1050,19 @@
          "isLookup": true,
          "keyContainsMessages": true
       },
+      "TestResult": {
+         "dependsOn": [
+            "ActionEncoders",
+            "ActionResult",
+            "ConfiguredTarget",
+            "DirectoryAccessParameters",
+            "DirectoryCreationParameters",
+            "FileCreationParameters",
+            "ToolRoot"
+         ],
+         "isLookup": false,
+         "keyContainsMessages": true
+      },
       "TestSuiteTests": {
          "dependsOn": [
             "AnalysisEncoders",
