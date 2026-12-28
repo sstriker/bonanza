@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -232,6 +233,16 @@ func getSettableAttrIndices(ruleDefinition model_starlark_pb.Rule_DefinitionView
 		}
 	}
 	return indices
+}
+
+// findNamedExecGroup returns the index of the exec group with a given
+// name in a list of exec groups of a rule or aspect, which is sorted by
+// name. The default exec group has the empty name.
+func findNamedExecGroup(namedExecGroups protorecord.RepeatedMessage[model_starlark_pb.NamedExecGroupView], name string) (int, bool) {
+	return sort.Find(
+		namedExecGroups.Len(),
+		func(i int) int { return strings.Compare(name, namedExecGroups.At(i).GetName()) },
+	)
 }
 
 // getExecGroupPlatformLabels returns a map of exec group names to the
