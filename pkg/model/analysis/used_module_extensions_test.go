@@ -1,6 +1,8 @@
 package analysis_test
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -8,6 +10,7 @@ import (
 	"bonanza.build/pkg/label"
 	model_analysis "bonanza.build/pkg/model/analysis"
 	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/core/btree"
 	model_starlark "bonanza.build/pkg/model/starlark"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
@@ -19,41 +22,88 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+// usedModuleExtensionsTester computes values of UsedModuleExtensions
+// for a root module whose MODULE.bazel file has given contents.
+type usedModuleExtensionsTester struct {
+	*baseComputerTester
+	ctrl                  *gomock.Controller
+	analysisEncoders      *model_analysis.Encoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
+	starlarkValueEncoders *model_analysis.StarlarkValueEncoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
+}
+
+func newUsedModuleExtensionsTester(ctrl *gomock.Controller) *usedModuleExtensionsTester {
+	bct := newBaseComputerTester(ctrl)
+	return &usedModuleExtensionsTester{
+		baseComputerTester:    bct,
+		ctrl:                  ctrl,
+		analysisEncoders:      bct.newAnalysisEncoders(),
+		starlarkValueEncoders: bct.newStarlarkValueEncoders(),
+	}
+}
+
+func (umet *usedModuleExtensionsTester) compute(ctx context.Context, rootModuleDotBazel string) (model_analysis.PatchedUsedModuleExtensionsValue[model_core.CreatedObjectTree], error) {
+	e := NewMockUsedModuleExtensionsEnvironmentForTesting(umet.ctrl)
+	e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(umet.analysisEncoders, true).AnyTimes()
+	e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(umet.starlarkValueEncoders, true).AnyTimes()
+	e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(umet.newFileReader(), true).AnyTimes()
+	e.EXPECT().GetFileCreationParametersObject(gomock.Any()).Return(umet.newFileCreationParameters(), true).AnyTimes()
+	e.EXPECT().CaptureCreatedObject(gomock.Any(), gomock.Any()).DoAndReturn(createdObjectTreeCapturer{}.CaptureCreatedObject).AnyTimes()
+	e.EXPECT().GetModulesWithMultipleVersionsObject(gomock.Any()).Return(map[label.Module]model_analysis.OverrideVersions{}, true)
+	e.EXPECT().GetRootModuleValue(gomock.Any()).
+		Return(testMessageBuilderView[model_analysis_pb.RootModule_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](
+			(&model_analysis_pb.RootModule_ValueBuilder{}).SetRootModuleName("my_module"),
+		)))
+	for moduleInstance, contents := range map[string]string{
+		"my_module+":   rootModuleDotBazel,
+		"bazel_tools+": "module(name = \"bazel_tools\")\nbazel_tools_ext = use_extension(\"//:extensions.bzl\", \"bazel_tools_ext\")\n",
+	} {
+		e.EXPECT().GetModuleDotBazelContentsValue(
+			eqKey((&model_analysis_pb.ModuleDotBazelContents_KeyBuilder{}).SetModuleInstance(moduleInstance)),
+		).Return(newTestModuleDotBazelContentsValue(contents))
+	}
+	return umet.computer.ComputeUsedModuleExtensionsValue(
+		ctx,
+		testBuilderView[model_analysis_pb.UsedModuleExtensions_KeyView](&model_analysis_pb.UsedModuleExtensions_KeyBuilder{}),
+		e,
+	)
+}
+
+// newManyModuleExtensionsModuleDotBazel returns the contents of a
+// MODULE.bazel file of a root module that uses a given number of module
+// extensions, each having a single tag. These are named "ext_10000",
+// "ext_10001", etc., so that their names sort numerically.
+func newManyModuleExtensionsModuleDotBazel(count int) string {
+	return fmt.Sprintf(
+		"module(name = \"my_module\")\n[use_extension(\"//:extensions.bzl\", \"ext_\" + str(10000 + i)).tag(value = \"%s\") for i in range(%d)]\n",
+		strings.Repeat("x", 100),
+		count,
+	)
+}
+
+// readTestModuleExtensions returns all module extensions contained in a
+// value of UsedModuleExtensions, which may be spread out across multiple
+// objects.
+func readTestModuleExtensions(t *testing.T, analysisReaders *model_analysis.Readers[model_core.CreatedObjectTree], value model_core.Message[model_analysis_pb.UsedModuleExtensions_ValueView, model_core.CreatedObjectTree]) []model_core.Message[model_analysis_pb.ModuleExtensionView, model_core.CreatedObjectTree] {
+	t.Helper()
+	var moduleExtensions []model_core.Message[model_analysis_pb.ModuleExtensionView, model_core.CreatedObjectTree]
+	var errIter error
+	for moduleExtension := range btree.AllLeaves(t.Context(), analysisReaders.UsedModuleExtensionsModuleExtension, model_core.Nested(value, value.Message.GetModuleExtensions()), &errIter) {
+		moduleExtensions = append(moduleExtensions, moduleExtension)
+	}
+	require.NoError(t, errIter)
+	return moduleExtensions
+}
+
 func TestUsedModuleExtensions(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(t.Context(), t)
-	bct := newBaseComputerTester(ctrl)
-
-	compute := func(t *testing.T, starlarkValueEncoders *model_analysis.StarlarkValueEncoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree], rootModuleDotBazel string) (model_analysis.PatchedUsedModuleExtensionsValue[model_core.CreatedObjectTree], error) {
-		e := NewMockUsedModuleExtensionsEnvironmentForTesting(ctrl)
-		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(starlarkValueEncoders, true).AnyTimes()
-		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(bct.newFileReader(), true).AnyTimes()
-		e.EXPECT().GetFileCreationParametersObject(gomock.Any()).Return(bct.newFileCreationParameters(), true).AnyTimes()
-		e.EXPECT().CaptureCreatedObject(gomock.Any(), gomock.Any()).DoAndReturn(createdObjectTreeCapturer{}.CaptureCreatedObject).AnyTimes()
-		e.EXPECT().GetModulesWithMultipleVersionsObject(gomock.Any()).Return(map[label.Module]model_analysis.OverrideVersions{}, true)
-		e.EXPECT().GetRootModuleValue(gomock.Any()).
-			Return(testMessageBuilderView[model_analysis_pb.RootModule_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](
-				(&model_analysis_pb.RootModule_ValueBuilder{}).SetRootModuleName("my_module"),
-			)))
-		for moduleInstance, contents := range map[string]string{
-			"my_module+":   rootModuleDotBazel,
-			"bazel_tools+": "module(name = \"bazel_tools\")\nbazel_tools_ext = use_extension(\"//:extensions.bzl\", \"bazel_tools_ext\")\n",
-		} {
-			e.EXPECT().GetModuleDotBazelContentsValue(
-				eqKey((&model_analysis_pb.ModuleDotBazelContents_KeyBuilder{}).SetModuleInstance(moduleInstance)),
-			).Return(newTestModuleDotBazelContentsValue(contents))
-		}
-		return bct.computer.ComputeUsedModuleExtensionsValue(
-			ctx,
-			testBuilderView[model_analysis_pb.UsedModuleExtensions_KeyView](&model_analysis_pb.UsedModuleExtensions_KeyBuilder{}),
-			e,
-		)
-	}
 
 	t.Run("Tags", func(t *testing.T) {
 		// Module extensions are sorted by name. The tag classes
 		// of each user are sorted by name, while tags are kept
-		// in the order in which they are declared.
-		value, err := compute(t, bct.newStarlarkValueEncoders(), `module(name = "my_module")
+		// in the order in which they are declared. As the list
+		// of module extensions is small, it is stored in the
+		// value itself.
+		value, err := newUsedModuleExtensionsTester(ctrl).compute(ctx, `module(name = "my_module")
 b_ext = use_extension("//:extensions.bzl", "b_ext")
 b_ext.second(name = "x")
 b_ext.first(name = "y")
@@ -73,6 +123,12 @@ a_ext.first(name = "w")
 				SetIsDevDependency(isDevDependency).
 				Build()
 		}
+		newTagClass := func(name string, tags ...protorecord.Built[model_analysis_pb.ModuleExtension_TagView]) protorecord.Built[model_analysis_pb.ModuleExtension_TagClassView] {
+			return (&model_analysis_pb.ModuleExtension_TagClassBuilder{}).
+				SetName(name).
+				SetTags(protorecord.BuildRepeatedMessage(tags...)).
+				Build()
+		}
 		newUser := func(moduleInstance string, isRoot bool, tagClasses ...protorecord.Built[model_analysis_pb.ModuleExtension_TagClassView]) protorecord.Built[model_analysis_pb.ModuleExtension_UserView] {
 			return (&model_analysis_pb.ModuleExtension_UserBuilder{}).
 				SetModuleInstance(moduleInstance).
@@ -80,28 +136,25 @@ a_ext.first(name = "w")
 				SetTagClasses(protorecord.BuildRepeatedMessage(tagClasses...)).
 				Build()
 		}
-		newTagClass := func(name string, tags ...protorecord.Built[model_analysis_pb.ModuleExtension_TagView]) protorecord.Built[model_analysis_pb.ModuleExtension_TagClassView] {
-			return (&model_analysis_pb.ModuleExtension_TagClassBuilder{}).
-				SetName(name).
-				SetTags(protorecord.BuildRepeatedMessage(tags...)).
+		newModuleExtensionNode := func(moduleExtension *model_analysis_pb.ModuleExtensionBuilder) protorecord.Built[model_analysis_pb.UsedModuleExtensions_Value_ModuleExtensionNodeView] {
+			return (&model_analysis_pb.UsedModuleExtensions_Value_ModuleExtensionNodeBuilder{}).
+				SetLeaf(moduleExtension.Build()).
 				Build()
 		}
 		requireEqualPatchedBuilders(t, func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.UsedModuleExtensions_ValueBuilder {
 			return (&model_analysis_pb.UsedModuleExtensions_ValueBuilder{}).
 				SetModuleExtensions(protorecord.BuildRepeatedMessage(
-					(&model_analysis_pb.ModuleExtensionBuilder{}).
+					newModuleExtensionNode((&model_analysis_pb.ModuleExtensionBuilder{}).
 						SetIdentifier("@@bazel_tools+//:extensions.bzl%bazel_tools_ext").
-						SetUsers(protorecord.BuildRepeatedMessage(newUser("bazel_tools+", false))).
-						Build(),
-					(&model_analysis_pb.ModuleExtensionBuilder{}).
+						SetUsers(protorecord.BuildRepeatedMessage(newUser("bazel_tools+", false)))),
+					newModuleExtensionNode((&model_analysis_pb.ModuleExtensionBuilder{}).
 						SetIdentifier("@@my_module+//:extensions.bzl%a_ext").
 						SetUsers(protorecord.BuildRepeatedMessage(newUser(
 							"my_module+",
 							true,
 							newTagClass("first", newTag("w", true)),
-						))).
-						Build(),
-					(&model_analysis_pb.ModuleExtensionBuilder{}).
+						)))),
+					newModuleExtensionNode((&model_analysis_pb.ModuleExtensionBuilder{}).
 						SetIdentifier("@@my_module+//:extensions.bzl%b_ext").
 						SetUsers(protorecord.BuildRepeatedMessage(newUser(
 							"my_module+",
@@ -109,8 +162,7 @@ a_ext.first(name = "w")
 							newTagClass("first", newTag("y", false)),
 							newTagClass("second", newTag("x", false), newTag("z", false)),
 						))).
-						SetRootModuleHasNonDevDependency(true).
-						Build(),
+						SetRootModuleHasNonDevDependency(true)),
 				))
 		}, value)
 	})
@@ -119,35 +171,145 @@ a_ext.first(name = "w")
 		// Attributes of tags may contain values that are too
 		// large to be stored inline, such as long lists. The
 		// value should reference the objects containing them.
-		starlarkValueEncoders := bct.newStarlarkValueEncoders()
-		value, err := compute(t, starlarkValueEncoders, `module(name = "my_module")
+		umet := newUsedModuleExtensionsTester(ctrl)
+		value, err := umet.compute(ctx, `module(name = "my_module")
 ext = use_extension("//:extensions.bzl", "ext")
 ext.tag(values = ["`+strings.Repeat("x", 100)+`"] * 1000)
 `)
 		require.NoError(t, err)
 
-		_, metadata := value.Patcher.SortAndSetReferences()
-		require.NotEmpty(t, metadata)
-		m := model_core.NewMessage(
-			util.Must(protorecord.Parse[model_analysis_pb.UsedModuleExtensions_ValueView](
-				util.Must(protorecord.Marshal(protorecord.BuildPayload[protorecord.Message](value.Message))),
-				len(metadata),
-			)),
-			object.OutgoingReferencesList[model_core.CreatedObjectTree](metadata),
-		)
-		moduleExtension := m.Message.GetModuleExtensions().At(1)
+		m := requireMultipleObjects[model_analysis_pb.UsedModuleExtensions_ValueView](t, value)
+		moduleExtension := m.Message.GetModuleExtensions().At(1).GetLeaf()
 		require.Equal(t, "@@my_module+//:extensions.bzl%ext", moduleExtension.GetIdentifier())
 		tag := moduleExtension.GetUsers().At(0).GetTagClasses().At(0).GetTags().At(0)
 
 		elementsCount := 0
 		var errIter error
-		for name, field := range model_starlark.AllStructFields(ctx, starlarkValueEncoders.Readers.ListView, model_core.Nested(m, tag.GetAttrs()), &errIter) {
+		for name, field := range model_starlark.AllStructFields(ctx, umet.starlarkValueEncoders.Readers.ListView, model_core.Nested(m, tag.GetAttrs()), &errIter) {
 			require.Equal(t, "values", name)
-			for range model_starlark.AllListLeafElements(ctx, starlarkValueEncoders.Readers.ListView, model_core.Nested(field, field.Message.GetList().GetElements()), &errIter) {
+			for range model_starlark.AllListLeafElements(ctx, umet.starlarkValueEncoders.Readers.ListView, model_core.Nested(field, field.Message.GetList().GetElements()), &errIter) {
 				elementsCount++
 			}
 		}
 		require.NoError(t, errIter)
 		require.Equal(t, 1000, elementsCount)
+	})
+
+	t.Run("MaximumObjectSize", func(t *testing.T) {
+		// A root module using so many module extensions that
+		// the list of module extensions would exceed the
+		// maximum object size if stored in the value itself.
+		umet := newUsedModuleExtensionsTester(ctrl)
+		value, err := umet.compute(ctx, newManyModuleExtensionsModuleDotBazel(15000))
+		require.NoError(t, err)
+
+		m := requireMultipleObjects[model_analysis_pb.UsedModuleExtensions_ValueView](t, value)
+		moduleExtensions := readTestModuleExtensions(t, &umet.analysisEncoders.Readers, m)
+		require.Len(t, moduleExtensions, 15001)
+		require.Equal(t, "@@bazel_tools+//:extensions.bzl%bazel_tools_ext", moduleExtensions[0].Message.GetIdentifier())
+		sizeBytes := 0
+		for i, moduleExtension := range moduleExtensions[1:] {
+			require.Equal(t, fmt.Sprintf("@@my_module+//:extensions.bzl%%ext_%d", 10000+i), moduleExtension.Message.GetIdentifier())
+			sizeBytes += len(moduleExtension.Message.Raw())
+		}
+		require.Greater(t, sizeBytes, object.SHA256V1ReferenceFormat.GetMaximumObjectSizeBytes())
+	})
+
+	t.Run("AnalysisEncoders", func(t *testing.T) {
+		// Objects containing module extensions are created using
+		// the analysis encoders, while the attributes of tags are
+		// encoded using the Starlark value encoders. Use encoders
+		// that differ from each other, so that creating objects
+		// using the wrong encoders causes reading to fail.
+		umet := newUsedModuleExtensionsTester(ctrl)
+		umet.analysisEncoders = umet.newEncryptingAnalysisEncoders("0123456789abcdef")
+		umet.starlarkValueEncoders = umet.newEncryptingStarlarkValueEncoders("fedcba9876543210")
+		value, err := umet.compute(
+			ctx,
+			newManyModuleExtensionsModuleDotBazel(2000)+"use_extension(\"//:extensions.bzl\", \"ext_99999\").tag(values = [\""+strings.Repeat("x", 100)+"\"] * 1000)\n",
+		)
+		require.NoError(t, err)
+
+		m := requireMultipleObjects[model_analysis_pb.UsedModuleExtensions_ValueView](t, value)
+		moduleExtensions := readTestModuleExtensions(t, &umet.analysisEncoders.Readers, m)
+		require.Len(t, moduleExtensions, 2002)
+		moduleExtension := moduleExtensions[2001]
+		require.Equal(t, "@@my_module+//:extensions.bzl%ext_99999", moduleExtension.Message.GetIdentifier())
+		tag := moduleExtension.Message.GetUsers().At(0).GetTagClasses().At(0).GetTags().At(0)
+
+		elementsCount := 0
+		var errIter error
+		for _, field := range model_starlark.AllStructFields(ctx, umet.starlarkValueEncoders.Readers.ListView, model_core.Nested(moduleExtension, tag.GetAttrs()), &errIter) {
+			for range model_starlark.AllListLeafElements(ctx, umet.starlarkValueEncoders.Readers.ListView, model_core.Nested(field, field.Message.GetList().GetElements()), &errIter) {
+				elementsCount++
+			}
+		}
+		require.NoError(t, errIter)
+		require.Equal(t, 1000, elementsCount)
+	})
+}
+
+func TestUsedModuleExtension(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(t.Context(), t)
+
+	lookup := func(t *testing.T, umet *usedModuleExtensionsTester, usedModuleExtensions model_core.Message[model_analysis_pb.UsedModuleExtensions_ValueView, model_core.CreatedObjectTree], moduleExtension string) (model_analysis.PatchedUsedModuleExtensionValue[model_core.CreatedObjectTree], error) {
+		e := NewMockUsedModuleExtensionEnvironmentForTesting(ctrl)
+		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(umet.analysisEncoders, true).AnyTimes()
+		e.EXPECT().GetUsedModuleExtensionsValue(gomock.Any()).Return(usedModuleExtensions)
+		e.EXPECT().CaptureExistingObject(gomock.Any()).DoAndReturn(createdObjectTreeCapturer{}.CaptureExistingObject).AnyTimes()
+		return umet.computer.ComputeUsedModuleExtensionValue(
+			ctx,
+			testBuilderView[model_analysis_pb.UsedModuleExtension_KeyView]((&model_analysis_pb.UsedModuleExtension_KeyBuilder{}).
+				SetModuleExtension(moduleExtension)),
+			e,
+		)
+	}
+
+	t.Run("MultipleObjects", func(t *testing.T) {
+		// Module extensions should be found by name, even if
+		// the list of module extensions is spread out across
+		// multiple objects.
+		umet := newUsedModuleExtensionsTester(ctrl)
+		value, err := umet.compute(ctx, newManyModuleExtensionsModuleDotBazel(2000))
+		require.NoError(t, err)
+		usedModuleExtensions := requireMultipleObjects[model_analysis_pb.UsedModuleExtensions_ValueView](t, value)
+
+		for _, name := range []string{"bazel_tools_ext", "ext_10000", "ext_11000", "ext_11999"} {
+			identifier := util.Must(label.NewCanonicalStarlarkIdentifier("@@my_module+//:extensions.bzl%" + name))
+			if name == "bazel_tools_ext" {
+				identifier = util.Must(label.NewCanonicalStarlarkIdentifier("@@bazel_tools+//:extensions.bzl%" + name))
+			}
+			usedModuleExtension, err := lookup(t, umet, usedModuleExtensions, identifier.ToModuleExtension().String())
+			require.NoError(t, err)
+			require.Equal(t, identifier.String(), testBuilderView[model_analysis_pb.UsedModuleExtension_ValueView](usedModuleExtension.Message).GetModuleExtension().GetIdentifier())
+		}
+
+		for _, identifier := range []string{
+			"@@a+//:extensions.bzl%ext",
+			"@@my_module+//:extensions.bzl%ext_12000",
+			"@@my_module+//:other.bzl%ext_10000",
+			"@@zzz+//:extensions.bzl%ext",
+		} {
+			_, err := lookup(t, umet, usedModuleExtensions, util.Must(label.NewCanonicalStarlarkIdentifier(identifier)).ToModuleExtension().String())
+			require.EqualError(t, err, "module extension not found")
+		}
+	})
+
+	t.Run("InvalidIdentifier", func(t *testing.T) {
+		// The name of a module extension is derived from its
+		// identifier. Identifiers that are invalid should cause
+		// lookups to fail.
+		umet := newUsedModuleExtensionsTester(ctrl)
+		_, err := lookup(t, umet, newBuilderView[model_analysis_pb.UsedModuleExtensions_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.UsedModuleExtensions_ValueBuilder {
+			return (&model_analysis_pb.UsedModuleExtensions_ValueBuilder{}).
+				SetModuleExtensions(protorecord.BuildRepeatedMessage(
+					(&model_analysis_pb.UsedModuleExtensions_Value_ModuleExtensionNodeBuilder{}).
+						SetLeaf((&model_analysis_pb.ModuleExtensionBuilder{}).
+							SetIdentifier("invalid").
+							Build()).
+						Build(),
+				))
+		}), "my_module++abcdef+ext")
+		require.ErrorContains(t, err, "invalid module extension Starlark identifier \"invalid\"")
 	})
 }
