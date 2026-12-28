@@ -783,6 +783,81 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	}
 	buildSpecification.SetRepoStrategies(protorecord.BuildRepeatedMessage(repoStrategies...))
 
+	// Only provide hosts for which commands of module extensions
+	// and repository rules may obtain credentials if the build has
+	// a grant, so that the build specification of builds that can't
+	// use credentials remains unchanged. Validate the flags before
+	// creating the grant.
+	var setCredentialHosts []func()
+	if len(commonFlags.RepoCredentialHosts) > 0 && commonFlags.CredentialService == "" {
+		logger.Fatal(formatted.Text("--repo_credential_hosts requires --credential_service to be set"))
+	}
+	if len(commonFlags.RepoCredentialHosts) > 0 {
+		repoCredentialHosts, err := getRepoCredentialHosts(commonFlags.RepoCredentialHosts)
+		if err != nil {
+			logger.Fatal(formatted.Textf("Invalid repo credential hosts: %s", err))
+		}
+		repoCredentialHostsEntries := make([]protorecord.Built[model_analysis_pb.RepoCredentialHostsEntryView], 0, len(repoCredentialHosts.entries))
+		for _, entry := range repoCredentialHosts.entries {
+			builder := &model_analysis_pb.RepoCredentialHostsEntryBuilder{}
+			if entry.isCanonicalStarlarkIdentifier {
+				builder.SetCanonicalStarlarkIdentifier(entry.rule)
+			} else {
+				builder.SetName(entry.rule)
+			}
+			repoCredentialHostsEntries = append(
+				repoCredentialHostsEntries,
+				builder.SetHosts(protorecord.BuildRepeatedString(entry.hosts...)).Build(),
+			)
+		}
+		setCredentialHosts = append(setCredentialHosts, func() {
+			buildSpecification.
+				SetDefaultRepoCredentialHosts(protorecord.BuildRepeatedString(repoCredentialHosts.defaultHosts...)).
+				SetRepoCredentialHosts(protorecord.BuildRepeatedMessage(repoCredentialHostsEntries...))
+		})
+	}
+
+	// Obtain a grant for the build. The credential service's
+	// statement of which hosts the build may obtain credentials for
+	// is provided as an override of CredentialAuthorization.
+	//
+	// The override is provided by every build, and is empty if the
+	// build has no grant. All builds thus override the same keys,
+	// which are part of every cache tag, so that builds with and
+	// without a grant share all values that don't depend on the
+	// access to a host.
+	//
+	// TODO: The grant is created before the sources are uploaded and
+	// the build is queued, so it may expire before the execution
+	// timeout of the build does, failing the build when its statement
+	// is renewed.
+	buildExecutionTimeout := 24 * time.Hour
+	credentialGrant := createCredentialGrant(context.Background(), logger, commonFlags, credentialHelpers, buildExecutionTimeout)
+
+	// Only the client knows when the build has ended. The builder
+	// does not revoke the grant, as the scheduler hands the
+	// evaluation to it again if it restarts before reporting its
+	// completion. Revoke the grant once the build has ended,
+	// whatever its outcome, and when the user interrupts it.
+	if grant := credentialGrant.GetGrant(); len(grant) > 0 {
+		revoke := func() {
+			if err := revokeCredentialGrant(context.Background(), commonFlags, credentialHelpers, grant); err != nil {
+				logger.Error(formatted.Textf("Failed to revoke the credential grant of the build: %s", err))
+			}
+		}
+		// Keep watching for interrupts until the grant has
+		// been revoked.
+		defer revokeCredentialGrantOnInterrupt(logger, commonFlags, credentialHelpers, grant)()
+		defer revoke()
+		logger = grantRevokingLogger{
+			Logger: logger,
+			revoke: revoke,
+		}
+		for _, set := range setCredentialHosts {
+			set()
+		}
+	}
+
 	modules := make([]protorecord.Built[model_analysis_pb.BuildSpecification_Value_ModuleView], 0, len(moduleNames))
 	rootDirectoryCreator := model_core.DeterministicMessageObjectCreator[model_core.CreatedObjectTree, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](directoryParameters.GetDirectoryEntriesCreator())
 	for i, moduleName := range moduleNames {
@@ -890,44 +965,6 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 			}
 		}
 	*/
-
-	// Obtain a grant for the build. The credential service's
-	// statement of which hosts the build may obtain credentials for
-	// is provided as an override of CredentialAuthorization.
-	//
-	// The override is provided by every build, and is empty if the
-	// build has no grant. All builds thus override the same keys,
-	// which are part of every cache tag, so that builds with and
-	// without a grant share all values that don't depend on the
-	// access to a host.
-	//
-	// TODO: The grant is created before the sources are uploaded and
-	// the build is queued, so it may expire before the execution
-	// timeout of the build does, failing the build when its statement
-	// is renewed.
-	buildExecutionTimeout := 24 * time.Hour
-	credentialGrant := createCredentialGrant(context.Background(), logger, commonFlags, credentialHelpers, buildExecutionTimeout)
-
-	// Only the client knows when the build has ended. The builder
-	// does not revoke the grant, as the scheduler hands the
-	// evaluation to it again if it restarts before reporting its
-	// completion. Revoke the grant once the build has ended,
-	// whatever its outcome, and when the user interrupts it.
-	if grant := credentialGrant.GetGrant(); len(grant) > 0 {
-		revoke := func() {
-			if err := revokeCredentialGrant(context.Background(), commonFlags, credentialHelpers, grant); err != nil {
-				logger.Error(formatted.Textf("Failed to revoke the credential grant of the build: %s", err))
-			}
-		}
-		// Keep watching for interrupts until the grant has
-		// been revoked.
-		defer revokeCredentialGrantOnInterrupt(logger, commonFlags, credentialHelpers, grant)()
-		defer revoke()
-		logger = grantRevokingLogger{
-			Logger: logger,
-			revoke: revoke,
-		}
-	}
 
 	overrides, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) (*list_pb.ListBuilder[model_evaluation_pb.EvaluationsView], error) {
 		newOverride := func(keyType protorecord.Built[messagetype_pb.TypeView], key protorecord.PayloadBuilder, value model_core.PatchedMessage[*model_core_pb.OpaqueBuilder, dag.ObjectContentsWalker]) (*model_evaluation_pb.EvaluationsBuilder, []byte, error) {
