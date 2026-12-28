@@ -203,7 +203,7 @@ func printQueryResult(ctx context.Context, evaluation *build.Evaluation, output 
 		TestSuiteTestReader: model_parser.LookupParsedObjectReader(
 			parsedObjectPoolIngester,
 			model_parser.NewChainedObjectParser(
-				model_parser.NewEncodedObjectParser[object.LocalReference](analysisEncoder),
+				model_parser.NewEncodedObjectParser[object.LocalReference](starlarkValueEncoder),
 				model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]](),
 			),
 		),

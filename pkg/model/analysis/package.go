@@ -16,9 +16,7 @@ import (
 	"bonanza.build/pkg/model/core/spill"
 	"bonanza.build/pkg/model/evaluation"
 	model_filesystem "bonanza.build/pkg/model/filesystem"
-	model_parser "bonanza.build/pkg/model/parser"
 	model_starlark "bonanza.build/pkg/model/starlark"
-	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/starlark/eval"
@@ -124,7 +122,15 @@ func (c *baseComputer[TReference, TMetadata]) computeTopLevelPackageValue(ctx co
 			if !globValue.IsSet() {
 				return nil, evaluation.ErrMissingDependency
 			}
-			return globValue.Message.GetMatchedPaths().ToSlice(), nil
+			var matchedPaths []string
+			var errIter error
+			for matchedPath := range btree.AllLeaves(ctx, analysisEncoders.Readers.Path, model_core.Nested(globValue, globValue.Message.GetMatchedPaths()), &errIter) {
+				matchedPaths = append(matchedPaths, matchedPath.Message.GetValue())
+			}
+			if errIter != nil {
+				return nil, fmt.Errorf("failed to read matched paths: %w", errIter)
+			}
+			return matchedPaths, nil
 		})
 		thread.SetLocal(model_starlark.SubpackagesExpanderKey, func(includePatterns, excludePatterns []string) ([]string, error) {
 			nfa, err := glob.NewNFAFromPatterns(includePatterns, excludePatterns)
@@ -137,8 +143,17 @@ func (c *baseComputer[TReference, TMetadata]) computeTopLevelPackageValue(ctx co
 			if !packagesAtAndBelowValue.IsSet() {
 				return nil, evaluation.ErrMissingDependency
 			}
+			var subpackages []string
+			var errIter error
+			for subpackage := range btree.AllLeaves(ctx, analysisEncoders.Readers.Path, model_core.Nested(packagesAtAndBelowValue, packagesAtAndBelowValue.Message.GetPackagesBelowBasePackage()), &errIter) {
+				subpackages = append(subpackages, subpackage.Message.GetValue())
+			}
+			if errIter != nil {
+				return nil, fmt.Errorf("failed to read subpackages: %w", errIter)
+			}
 			// Sort results in the same way as glob().
-			return slices.Sorted(packagesAtAndBelowValue.Message.GetPackagesBelowBasePackage().Values()), nil
+			slices.Sort(subpackages)
+			return subpackages, nil
 		})
 
 		targetRegistrar := model_starlark.NewTargetRegistrar(
@@ -382,10 +397,6 @@ type existingRulesResolver[TReference object.BasicReference, TMetadata model_cor
 }
 
 var _ model_starlark.ExistingRulesResolver[object.LocalReference] = (*existingRulesResolver[object.LocalReference, model_core.ReferenceMetadata])(nil)
-
-func (r *existingRulesResolver[TReference, TMetadata]) GetTestSuiteTestReader() model_parser.MessageObjectReader[TReference, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]] {
-	return r.analysisReaders.TestSuiteTest
-}
 
 func (r *existingRulesResolver[TReference, TMetadata]) LookupExistingRule(targetName label.TargetName) (model_core.Message[model_starlark_pb.Target_DefinitionView, TReference], error) {
 	targetValue := r.environment.GetTargetValue((&model_analysis_pb.Target_KeyBuilder{}).

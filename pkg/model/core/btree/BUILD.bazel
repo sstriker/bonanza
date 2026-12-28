@@ -44,6 +44,7 @@ go_test(
     srcs = [
         "all_leaves_by_level_test.go",
         "all_leaves_test.go",
+        "builder_test.go",
         "find_test.go",
         "height_aware_builder_root_test.go",
         "height_aware_builder_test.go",
@@ -64,6 +65,7 @@ go_test(
         "//pkg/model/encoding",
         "//pkg/model/parser",
         "//pkg/proto/encoding/protorecord/list",
+        "//pkg/proto/encoding/protorecord/messagetype",
         "//pkg/proto/model/core",
         "//pkg/proto/model/core/btree",
         "//pkg/proto/model/filesystem",

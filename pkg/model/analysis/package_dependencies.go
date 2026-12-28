@@ -153,7 +153,6 @@ func (c *baseComputer[TReference, TMetadata]) ComputePackageDependenciesValue(ct
 		if err := visitTargetDirectDependencies(
 			ctx,
 			e,
-			analysisReaders,
 			valueReaders,
 			targetLabel,
 			model_core.Nested(target, definition),

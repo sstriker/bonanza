@@ -411,6 +411,7 @@
       },
       "Glob": {
          "dependsOn": [
+            "AnalysisEncoders",
             "DirectoryAccessParameters",
             "FilesInPackage"
          ],
@@ -680,6 +681,7 @@
       },
       "PackagesAtAndBelow": {
          "dependsOn": [
+            "AnalysisEncoders",
             "DirectoryAccessParameters",
             "SourceTree"
          ],
@@ -1194,6 +1196,7 @@
       "TestSuiteTests": {
          "dependsOn": [
             "AnalysisEncoders",
+            "StarlarkValueEncoders",
             "Target",
             "TestSuiteTests"
          ],
@@ -1220,12 +1223,14 @@
       },
       "UsedModuleExtension": {
          "dependsOn": [
+            "AnalysisEncoders",
             "UsedModuleExtensions"
          ],
          "isLookup": true
       },
       "UsedModuleExtensions": {
          "dependsOn": [
+            "AnalysisEncoders",
             "CanonicalRepoName",
             "FileAccessParameters",
             "FileCreationParameters",

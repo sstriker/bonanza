@@ -3,6 +3,7 @@ package protorecord
 import (
 	"errors"
 	"fmt"
+	"iter"
 )
 
 // The list layout is used to store sequences of byte strings, such as
@@ -244,6 +245,30 @@ func (l List) elementSpan(index int) span {
 		end = l.elementStart(index + 1)
 	}
 	return newSpan(start, end)
+}
+
+// elements returns an iterator over the regions of the elements of the
+// list, and whether they are flagged as containing links. As each
+// element ends where the next one starts, every integer in the header
+// is read only once.
+func (l List) elements() iter.Seq2[Region, bool] {
+	return func(yield func(Region, bool) bool) {
+		if l.count == 0 {
+			return
+		}
+		b := l.region.Raw()
+		payloadsStart := l.count * l.width
+		start, header := payloadsStart, readListInteger(b[:l.width])
+		for i := 1; i < l.count; i++ {
+			next := readListInteger(b[i*l.width : (i+1)*l.width])
+			end := payloadsStart + next>>1
+			if !yield(l.region.nested(newSpan(start, end)), header&1 != 0) {
+				return
+			}
+			start, header = end, next
+		}
+		yield(l.region.nested(newSpan(start, len(b))), header&1 != 0)
+	}
 }
 
 // elementHasLinks returns whether the element at a given index is

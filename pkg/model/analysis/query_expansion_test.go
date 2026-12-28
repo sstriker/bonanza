@@ -335,7 +335,7 @@ func TestQueryExpansion(t *testing.T) {
 		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
 		e.EXPECT().GetPackagesAtAndBelowValue(
 			eqKey((&model_analysis_pb.PackagesAtAndBelow_KeyBuilder{}).SetBasePackage("@@main+//foo").SetPattern(allPackagesPattern)),
-		).Return(testMessageBuilderView[model_analysis_pb.PackagesAtAndBelow_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](setTestStrings((&model_analysis_pb.PackagesAtAndBelow_ValueBuilder{}).
+		).Return(testMessageBuilderView[model_analysis_pb.PackagesAtAndBelow_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](setTestPathNodes((&model_analysis_pb.PackagesAtAndBelow_ValueBuilder{}).
 			SetPackageAtBasePackage(true), []string{"bar", "bar2"}, (*model_analysis_pb.PackagesAtAndBelow_ValueBuilder).SetPackagesBelowBasePackage))))
 		expectPackage(e, "@@main+//foo", ruleTarget("x"))
 		expectQueryExpansion(e, "@@main+//foo/bar/...", newQueryExpansionValue("@@main+//foo/bar:y"))
@@ -389,7 +389,7 @@ func TestQueryExpansion(t *testing.T) {
 		expectPackagesAtAndBelow := func(e *MockQueryExpansionEnvironmentForTesting, packageAtBasePackage bool) {
 			e.EXPECT().GetPackagesAtAndBelowValue(
 				eqKey((&model_analysis_pb.PackagesAtAndBelow_KeyBuilder{}).SetBasePackage("@@main+//foo").SetPattern(allPackagesPattern)),
-			).Return(testMessageBuilderView[model_analysis_pb.PackagesAtAndBelow_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](setTestStrings((&model_analysis_pb.PackagesAtAndBelow_ValueBuilder{}).
+			).Return(testMessageBuilderView[model_analysis_pb.PackagesAtAndBelow_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](setTestPathNodes((&model_analysis_pb.PackagesAtAndBelow_ValueBuilder{}).
 				SetPackageAtBasePackage(packageAtBasePackage), []string{"bar"}, (*model_analysis_pb.PackagesAtAndBelow_ValueBuilder).SetPackagesBelowBasePackage))))
 		}
 
@@ -1109,7 +1109,7 @@ func TestQueryExpansion(t *testing.T) {
 		expectPackagesAtAndBelow := func(e *MockQueryExpansionEnvironmentForTesting, basePackage string, packageAtBasePackage bool, packagesBelowBasePackage ...string) {
 			e.EXPECT().GetPackagesAtAndBelowValue(
 				eqKey((&model_analysis_pb.PackagesAtAndBelow_KeyBuilder{}).SetBasePackage(basePackage).SetPattern(allPackagesPattern)),
-			).Return(testMessageBuilderView[model_analysis_pb.PackagesAtAndBelow_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](setTestStrings((&model_analysis_pb.PackagesAtAndBelow_ValueBuilder{}).
+			).Return(testMessageBuilderView[model_analysis_pb.PackagesAtAndBelow_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](setTestPathNodes((&model_analysis_pb.PackagesAtAndBelow_ValueBuilder{}).
 				SetPackageAtBasePackage(packageAtBasePackage), packagesBelowBasePackage, (*model_analysis_pb.PackagesAtAndBelow_ValueBuilder).SetPackagesBelowBasePackage))))
 		}
 

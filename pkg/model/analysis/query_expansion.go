@@ -373,10 +373,10 @@ func getQueryRuleTarget[TReference any](
 // As the list of tests of a test suite is stored as a B-tree, it needs
 // to be loaded into memory to provide it as the value of the "tests"
 // attribute.
-func (*baseComputer[TReference, TMetadata]) getQueryTestSuiteTarget(ctx context.Context, analysisReaders *Readers[TReference], valueReaders *model_starlark.ValueReaders[TReference], targetLabel label.CanonicalLabel, testSuite model_core.Message[model_starlark_pb.TestSuiteView, TReference]) (*queryRuleTarget[TReference], error) {
+func (*baseComputer[TReference, TMetadata]) getQueryTestSuiteTarget(ctx context.Context, valueReaders *model_starlark.ValueReaders[TReference], targetLabel label.CanonicalLabel, testSuite model_core.Message[model_starlark_pb.TestSuiteView, TReference]) (*queryRuleTarget[TReference], error) {
 	var tests []string
 	var errIter error
-	for test := range allTestSuiteTests(ctx, analysisReaders, model_core.Nested(testSuite, testSuite.Message.GetTests()), &errIter) {
+	for test := range allTestSuiteTests(ctx, valueReaders, model_core.Nested(testSuite, testSuite.Message.GetTests()), &errIter) {
 		tests = append(tests, test)
 	}
 	if errIter != nil {
@@ -1805,7 +1805,7 @@ func (c *baseComputer[TReference, TMetadata]) forEachQueryRuleTargetAttr(ctx con
 		case model_starlark_pb.Target_Definition_RuleTarget_case:
 			t, err = getQueryRuleTarget(e, labels[i], model_core.Nested(definition, definition.Message.GetRuleTarget()))
 		case model_starlark_pb.Target_Definition_TestSuite_case:
-			t, err = c.getQueryTestSuiteTarget(ctx, analysisReaders, valueReaders, labels[i], model_core.Nested(definition, definition.Message.GetTestSuite()))
+			t, err = c.getQueryTestSuiteTarget(ctx, valueReaders, labels[i], model_core.Nested(definition, definition.Message.GetTestSuite()))
 		default:
 			continue
 		}
@@ -2679,7 +2679,7 @@ func (c *baseComputer[TReference, TMetadata]) expandQueryPerPackage(ctx context.
 	// base package precede the ones of subpackages, which are
 	// sorted by their components. This means that the resulting
 	// labels remain sorted.
-	packageQueries := make([]label.Query[label.CanonicalTargetPattern], 0, 1+packagesAtAndBelow.Message.GetPackagesBelowBasePackage().Len())
+	var packageQueries []label.Query[label.CanonicalTargetPattern]
 	if packagesAtAndBelow.Message.GetPackageAtBasePackage() {
 		packageQuery, err := label.ReplaceQuerySets(query, func([]label.CanonicalTargetPattern) (label.Query[label.CanonicalTargetPattern], bool) {
 			return basePackage.ToTargetsQuery(includeFileTargets), true
@@ -2689,7 +2689,9 @@ func (c *baseComputer[TReference, TMetadata]) expandQueryPerPackage(ctx context.
 		}
 		packageQueries = append(packageQueries, packageQuery)
 	}
-	for packagePath := range packagesAtAndBelow.Message.GetPackagesBelowBasePackage().Values() {
+	var errIter error
+	for entry := range btree.AllLeaves(ctx, analysisEncoders.Readers.Path, model_core.Nested(packagesAtAndBelow, packagesAtAndBelow.Message.GetPackagesBelowBasePackage()), &errIter) {
+		packagePath := entry.Message.GetValue()
 		childPackage, err := basePackage.AppendPackagePath(packagePath)
 		if err != nil {
 			return model_core.PatchedMessage[[]targetLabelNode, TMetadata]{}, fmt.Errorf("invalid package path %#v: %w", packagePath, err)
@@ -2716,6 +2718,9 @@ func (c *baseComputer[TReference, TMetadata]) expandQueryPerPackage(ctx context.
 			}
 		}
 		packageQueries = append(packageQueries, childQuery)
+	}
+	if errIter != nil {
+		return model_core.PatchedMessage[[]targetLabelNode, TMetadata]{}, fmt.Errorf("failed to read packages below base package: %w", errIter)
 	}
 
 	treeBuilder := c.newTargetLabelTreeBuilder(ctx, analysisEncoders, e)
@@ -2953,7 +2958,9 @@ func (c *baseComputer[TReference, TMetadata]) expandTargetPattern(ctx context.Co
 	// components. We don't recurse into the results, meaning that
 	// the resulting B-tree doesn't have a uniform height. This is
 	// likely acceptable, as it prevents duplication of data.
-	for packagePath := range packagesAtAndBelow.Message.GetPackagesBelowBasePackage().Values() {
+	var errIter error
+	for entry := range btree.AllLeaves(ctx, analysisReaders.Path, model_core.Nested(packagesAtAndBelow, packagesAtAndBelow.Message.GetPackagesBelowBasePackage()), &errIter) {
+		packagePath := entry.Message.GetValue()
 		childPackage, err := basePackage.AppendPackagePath(packagePath)
 		if err != nil {
 			return fmt.Errorf("invalid package path %#v: %w", packagePath, err)
@@ -2968,6 +2975,9 @@ func (c *baseComputer[TReference, TMetadata]) expandTargetPattern(ctx context.Co
 		if err := pushTargetLabelNodes(treeBuilder, e, model_core.Nested(childQueryExpansion, childQueryExpansion.Message.GetTargetLabels())); err != nil {
 			return err
 		}
+	}
+	if errIter != nil {
+		return fmt.Errorf("failed to read packages below base package: %w", errIter)
 	}
 	if missingDependencies {
 		return evaluation.ErrMissingDependency

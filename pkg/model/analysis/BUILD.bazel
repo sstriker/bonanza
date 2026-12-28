@@ -92,6 +92,7 @@ go_library(
         "package_targets.go",
         "packages_at_and_below.go",
         "parse_forward_path.go",
+        "path_tree.go",
         "query_expansion.go",
         "query_result.go",
         "query_targets.go",
@@ -319,6 +320,7 @@ go_test(
         "test_result_internal_test.go",
         "test_suite_tests_test.go",
         "test_summary_internal_test.go",
+        "used_module_extensions_test.go",
         "user_defined_transition_internal_test.go",
         "visible_target_test.go",
     ],
@@ -367,6 +369,7 @@ go_test(
         "//pkg/storage/object",
         "@com_github_buildbarn_bb_remote_execution//pkg/filesystem/pool",
         "@com_github_buildbarn_bb_storage//pkg/clock",
+        "@com_github_buildbarn_bb_storage//pkg/eviction",
         "@com_github_buildbarn_bb_storage//pkg/filesystem",  # keep
         "@com_github_buildbarn_bb_storage//pkg/filesystem/path",  # keep
         "@com_github_buildbarn_bb_storage//pkg/testutil",
@@ -447,6 +450,8 @@ gomock(
         "TargetIncomingEdgeTransitionEnvironmentForTesting",
         "TargetProvidersEnvironmentForTesting",
         "TestSuiteTestsEnvironmentForTesting",
+        "UsedModuleExtensionEnvironmentForTesting",
+        "UsedModuleExtensionsEnvironmentForTesting",
         "VisibleTargetEnvironmentForTesting",
     ],
     library = "//pkg/model/analysis",

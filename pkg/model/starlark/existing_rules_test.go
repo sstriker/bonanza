@@ -12,7 +12,6 @@ import (
 	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
 	model_encoding "bonanza.build/pkg/model/encoding"
-	model_parser "bonanza.build/pkg/model/parser"
 	model_starlark "bonanza.build/pkg/model/starlark"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
@@ -37,11 +36,6 @@ func (r fakeExistingRulesResolver) LookupExistingRule(targetName label.TargetNam
 		return model_core.Message[model_starlark_pb.Target_DefinitionView, object.LocalReference]{}, nil
 	}
 	return r.definitionView(targetName.String()), nil
-}
-
-func (fakeExistingRulesResolver) GetTestSuiteTestReader() model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]] {
-	// Tests of test_suite() targets are always stored inline.
-	return nil
 }
 
 func (r fakeExistingRulesResolver) ForEachExistingRule(yield func(targetName label.TargetName, definition model_core.Message[model_starlark_pb.Target_DefinitionView, object.LocalReference]) error) error {

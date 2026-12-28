@@ -7,6 +7,9 @@ import (
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
+	"bonanza.build/pkg/encoding/protorecord/wellknown"
+	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
+	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
 	model_core_spill_pb "bonanza.build/pkg/proto/model/core/spill"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
@@ -141,4 +144,33 @@ func BenchmarkCompiledProgramGlobalLookup(b *testing.B) {
 			i++
 		}
 	})
+}
+
+// BenchmarkParseSmallMessages measures the cost of validating a list
+// of many small messages, such as the leaves of a B-tree whose leaves
+// hold a single string.
+func BenchmarkParseSmallMessages(b *testing.B) {
+	type nodeView = model_core_btree_pb.NodeView[wellknown.StringValueView, wellknown.EmptyView]
+	for _, count := range []int{10, 100, 1000} {
+		nodes := make([]protorecord.Built[nodeView], 0, count)
+		for i := range count {
+			nodes = append(nodes, (&model_core_btree_pb.NodeBuilder[wellknown.StringValueView, wellknown.EmptyView]{}).
+				SetLeaf((&wellknown.StringValueBuilder{}).SetValue(fmt.Sprintf("include/source_file_%05d.h", i)).Build()).
+				Build())
+		}
+		data := util.Must(protorecord.Marshal(
+			(&list_pb.ListBuilder[nodeView]{}).
+				SetElements(protorecord.BuildRepeatedMessage(nodes...)).
+				Build(),
+		))
+
+		b.Run(fmt.Sprintf("Nodes/%d", count), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := protorecord.Parse[list_pb.ListView[nodeView]](data, 0); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }

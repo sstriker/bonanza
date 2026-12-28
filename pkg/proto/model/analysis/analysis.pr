@@ -2007,6 +2007,10 @@ message FilesRoot {
   }
 }
 
+// Relative paths, stored as a B-tree. The order of the paths is
+// documented by the fields that use this type.
+alias PathNode = bonanza.model.core.btree.Node<google.protobuf.StringValue, google.protobuf.Empty>;
+
 message Glob {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
@@ -2062,8 +2066,9 @@ message Glob {
     // exclude patterns.
     //
     // Paths are sorted alphabetically, with the '/' character having no
-    // special meaning.
-    repeated string matched_paths = 1;
+    // special meaning. As a glob may match many files, the paths are
+    // stored as a B-tree.
+    repeated PathNode matched_paths = 1;
   }
 }
 
@@ -2906,8 +2911,9 @@ message PackagesAtAndBelow {
     // List of relative paths that can be appended to the base package
     // to obtain packages below the base package containing a
     // BUILD.bazel or BUILD file. Paths are sorted lexicographically by
-    // their components.
-    repeated string packages_below_base_package = 2;
+    // their components. As a repo may contain many packages, the paths
+    // are stored as a B-tree.
+    repeated PathNode packages_below_base_package = 2;
   }
 }
 
@@ -4411,11 +4417,16 @@ message ModuleExtension {
   }
 
   message TagClass {
+    // A node of a B-tree containing tags, in the order in which they
+    // were declared.
+    alias TagNode = bonanza.model.core.btree.Node<Tag, google.protobuf.Empty>;
+
     // Starlark identifier of the tag class.
     string name = 1;
 
-    // One or more tags of this class that have been provided.
-    repeated Tag tags = 2;
+    // B-tree of one or more tags of this class that have been
+    // provided, in the order in which they were declared.
+    repeated TagNode tags = 2;
   }
 
   message Tag {
@@ -4459,6 +4470,15 @@ message UsedModuleExtension {
   }
 }
 
+// Summary of the module extensions contained in parent nodes of
+// UsedModuleExtensions.Value.ModuleExtensionNode.
+message ModuleExtensionListSummary {
+  // The name of the first module extension contained in this B-tree.
+  // This field can be used to efficiently look up module extensions
+  // contained in the B-tree.
+  string first_module_extension = 1;
+}
+
 message UsedModuleExtensions {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
@@ -4467,11 +4487,15 @@ message UsedModuleExtensions {
   }
 
   message Value {
-    // List of module extensions that has one or more users. Module
-    // extensions are sorted by module extension name, which can be
-    // derived from the canonical Starlark identifier of the
+    // A node of a B-tree containing module extensions, sorted by
+    // module extension name.
+    alias ModuleExtensionNode = bonanza.model.core.btree.Node<ModuleExtension, ModuleExtensionListSummary>;
+
+    // B-tree of module extensions that have one or more users.
+    // Module extensions are sorted by module extension name, which
+    // can be derived from the canonical Starlark identifier of the
     // module_extension() object.
-    repeated ModuleExtension module_extensions = 1;
+    repeated ModuleExtensionNode module_extensions = 1;
   }
 }
 
