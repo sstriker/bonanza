@@ -34,8 +34,31 @@ const (
 // same level.
 type Chunker[TNode builderNode, TMetadata model_core.ReferenceMetadata] interface {
 	PushSingle(node model_core.PatchedMessage[TNode, TMetadata]) error
-	PopMultiple(threshold PopThreshold) model_core.PatchedMessageList[TNode, TMetadata]
+	PopMultiple(threshold PopThreshold) PoppedNodes[TNode, TMetadata]
 	Discard()
+}
+
+// PoppedNodes is a run of consecutive nodes returned by
+// Chunker.PopMultiple(), together with their reference patchers. The
+// nodes and their reference patchers are stored in separate lists, so
+// that the nodes can be merged into a single PatchedMessage without
+// copying them.
+//
+// The caller of Chunker.PopMultiple() takes ownership of the reference
+// patchers. It must either call Merge(), or discard each of them.
+type PoppedNodes[TNode any, TMetadata model_core.ReferenceMetadata] struct {
+	Nodes    []TNode
+	Patchers []*model_core.ReferencePatcher[TMetadata]
+}
+
+// Merge the nodes, so that the references contained in all of them are
+// managed by a single ReferencePatcher.
+func (l PoppedNodes[TNode, TMetadata]) Merge() model_core.PatchedMessage[[]TNode, TMetadata] {
+	patcher := model_core.NewReferencePatcher[TMetadata]()
+	for _, nodePatcher := range l.Patchers {
+		patcher.Merge(nodePatcher)
+	}
+	return model_core.NewPatchedMessage(l.Nodes, patcher)
 }
 
 type (
