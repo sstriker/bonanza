@@ -3,6 +3,7 @@ package flatbacked_test
 import (
 	"cmp"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"math/rand/v2"
 	"sync"
@@ -494,17 +495,13 @@ func TestStore(t *testing.T) {
 }
 
 // newLeasesHashMap creates a leases map that is backed by a hash map,
-// using the same record key hasher and value comparator as
+// using the same key hasher and value comparator as
 // bonanza_storage_shard.
 func newLeasesHashMap(recordArray lossymap.RecordArray[object.LocalReference, object_flatbacked.Lease, object_flatbacked.Lease], recordCount uint64, name string) object_flatbacked.LeasesMap {
 	return lossymap.NewHashMap(
 		recordArray,
-		func(k *lossymap.RecordKey[object.LocalReference]) uint64 {
-			h := uint64(14695981039346656037)
-			for _, c := range k.Key.GetRawReference() {
-				h = (h ^ uint64(c)) * 1099511628211
-			}
-			return (h ^ uint64(k.Attempt)) * 1099511628211
+		func(k *object.LocalReference) uint64 {
+			return binary.LittleEndian.Uint64(k.GetRawReference())
 		},
 		recordCount,
 		func(a, b *object_flatbacked.Lease) int { return cmp.Compare(*a, *b) },
