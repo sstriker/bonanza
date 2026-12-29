@@ -127,6 +127,20 @@
 
 <p>The lease code is identical on main and in the deployment: <code>location_timeline.go</code> and <code>lease_tracker.go</code> have no diff <span class="m">[M]</span>. Line numbers below are upstream main <code>84398c31</code>, under <code>pkg/storage/object/local/</code> unless stated.</p>
 
+<div class="box">
+<p><b>Update, 29 Dec 22:00: the operations session confirmed the model.</b> All values <span class="r">[R]</span>.</p>
+<ul>
+<li>Fraction 0.5, lookahead 60 s, regions 1:1:3. Span 211.9 GB.</li>
+<li>The cursor was at about 101 GB at 20:51. With twice the lookahead's writes it passed half of the span (105.9 GB) at about 20:52, when the cutoff jumped (3.2).</li>
+<li>The ring was empty at 28 Dec 23:32:51. The 20:37 start was clean.</li>
+<li>The cutoff stepped ten more times until 21:32, every 4 to 5 minutes (3.3). At 21:23 it reached 20:39:02: data written after the restart. Its location is about 78 GB, data from around noon, yet its value is 20:48:12. That is the first bucket (3.1).</li>
+<li>Seconds with writes between 11:43 and 20:52: at most about 4,800. The model needs 2,560–2,815. Not contradicted.</li>
+<li>Download-labelled lease refreshes: 23,572 objects before 20:49. With cutoff equal to watermark these can only come from a store lease below the watermark (3.4).</li>
+<li>Now: cursor 184.0 GB, 4.02 M objects and 67.9 GB renewed since 20:37, builds paused since 21:34. Position refreshes started (83,136 objects), as expected past 60% (4.1).</li>
+<li>27.9 GB are left before the ring wraps. The watermark moves 2·W earlier (3.6).</li>
+</ul>
+</div>
+
 <h3>3.1 The timeline only remembers the last 43–47 minutes of writing</h3>
 
 <p>The timeline adds one entry per second in which the ring grew (<code>location_timeline.go:96-119</code>). At 1024 entries it drops every second entry of the oldest half (<code>:103-114</code>). Entry 0 is always kept.</p>
@@ -417,7 +431,7 @@
 <h2>9. Open questions</h2>
 
 <ol>
-<li><b>For the user: the existing data.</b> Wipe the ring when the new timeline is deployed, or drain and accept one expiry step at the wrap? The wrap is the deadline either way.</li>
+<li><b>For the user: the existing data.</b> Wipe the ring when the new timeline is deployed, or drain and accept one expiry step at the wrap? Section 10 recommends the wipe, with fraction 0.2. The wrap is 27.9 GB away <span class="r">[R]</span>.</li>
 <li><b>For the user:</b> may stage 0 go to the deployment before Ed reviews it upstream?</li>
 <li><b>For the user:</b> the default budget. A fixed number per shard, or a share of measured device throughput?</li>
 <li><b>For Ed:</b> a read margin as a second, small fraction: acceptable, and how large? It replaces the guarantee that a complete tag is fraction·span away from being overwritten.</li>
@@ -428,13 +442,71 @@
 <li>Should the lookahead term feed the cutoff? It exists for the watermark. Dropping it from the cutoff removes the 3× transient in loop 1. Not needed once the budget exists.</li>
 </ol>
 
-<h2>10. Review</h2>
+<h2>10. Stopgap for the deployment</h2>
+
+<p>Asked on 29 Dec, for the time until the fix lands. Everything here is derived from the code. Only the timeline thinning is simulated. None of the options has been run. "Working set" is what builds touch; 27 GB is used as an example <span class="e">[E]</span>.</p>
+
+<h3>10.1 Does fraction 0 stop proactive renewal?</h3>
+
+<p>Yes. With fraction 0 the cutoff is computed at the same location as the watermark and equals it (<code>lease_tracker.go:104, 156-168</code>). The shard accepts 0 (<code>cmd/bonanza_storage_shard/main.go:52-53</code>).</p>
+<ul>
+<li><b>Invariant 1 (safety): holds.</b> Validity never used the cutoff.</li>
+<li><b>Invariant 2 (progress): holds.</b> A rewrite gets the newest entry's time, which is at or above the watermark.</li>
+<li><b>The reader margin drops to the lookahead.</b> A complete tag may be 2·W of writing away from being overwritten (4.5). This matters once the ring has wrapped.</li>
+</ul>
+<p>On the existing ring it does <b>not</b> stop the rewrites. The store's lease for the first bucket is below the watermark (3.4), so every upload or download that touches an object older than 43–47 write-minutes rewrites it, inline, whatever the fraction. Only the full walks stop.</p>
+
+<h3>10.2 Options</h3>
+
+<table>
+<tr><th></th><th>(a) keep data, fraction 0</th><th>(b) wipe, timeline, 0.5</th><th>(c) wipe, timeline, 0</th><th>(d) wipe, timeline, small fraction</th></tr>
+<tr><td>Rewrites before the wrap</td><td>Every touched object, again every 43–47 write-minutes. No walks.</td><td>None until half full. Then by walks.</td><td>None until 60% full. Then position refreshes of touched objects.</td><td>As (c). Walks start at (1 − fraction) full.</td></tr>
+<tr><td>Renewal bytes per new byte, steady state <span class="e">[E]</span></td><td>Not a ratio: about the working set per 45 minutes of building, 10 MB/s for 27 GB</td><td>About 0.34: the working set once per 106 GB written</td><td>About 0.19–0.27: once per 127–170 GB written</td><td>As (c) for a fraction up to 0.2</td></tr>
+<tr><td>Largest step</td><td>At the wrap: every lease older than the second entry. The whole store.</td><td>One bucket of 414 MB, more while the write rate rises (up to about 13 buckets at the incident's rate)</td><td>One bucket per step. Refreshes are spread per object.</td><td>As (c)</td></tr>
+<tr><td>Loop through the cursor</td><td>No cutoff to move</td><td>Yes, unpaced</td><td>No</td><td>Weak: walks find most objects already refreshed</td></tr>
+<tr><td>Loop through the timeline</td><td><b>Yes</b></td><td>No</td><td>No</td><td>No</td></tr>
+<tr><td>Blocked lookups</td><td>None until the wrap. After it, every tag older than 43–47 write-minutes blocks on a full walk, again and again.</td><td>At each step, tags with leases in that bucket block while their due objects are rewritten. Seconds per step <span class="e">[E]</span>, not minutes.</td><td>Once the ring has wrapped, every tag expires once per ring cycle and blocks on a walk. Objects not touched in time are overwritten while tags still point at them.</td><td>At each step, tags in that bucket block on a walk that mostly finds fresh objects and writes little.</td></tr>
+<tr><td>Reader margin</td><td>Lookahead only</td><td>106 GB</td><td>Lookahead only</td><td>Fraction · span: 42 GB at 0.2</td></tr>
+<tr><td>Lasts</td><td>20–28 GB of writes <span class="r">[R]</span>. About two hours of builds <span class="e">[E]</span>.</td><td>Until the fix</td><td>Until the wrap, then lossy</td><td>Until the fix</td></tr>
+</table>
+
+<p>Why (c) and (d) write less than (b): with regions 1:1:3 a touched object is refreshed for its position when it is 60–80% of the ring behind the cursor (4.1). With fraction 0.5 the lease walk comes first, at 50%. With a fraction of 0.2 or less the position refresh comes first, and it is spread per object. The later walk then only renews handed-out leases and rewrites what no build touched.</p>
+
+<h3>10.3 Recommendation</h3>
+
+<div class="box">
+<ul>
+<li><b>Now: (a) only as a pause.</b> It is safe and it stops the walks. It does not stop the churn, and main cannot be run past the wrap with any fraction.</li>
+<li><b>Then: (d), wipe, deploy the byte-spaced timeline, fraction 0.2.</b> The walk threshold then sits where the position refresh is already certain, and readers keep a 42 GB margin.</li>
+<li><b>(b) is the conservative fallback</b> if the margin of (d) is judged too small: more rewrites, all through blocking walks, but in small steps.</li>
+<li><b>Not (c).</b> After the wrap it loses objects that tags still reference.</li>
+</ul>
+<p>Limits of this advice: the step sizes and ratios are estimates. The reproduction (section 7) should be run with (d) before or right after it is deployed. All wipe options rely on clean restarts: an unclean one invalidates every lease.</p>
+</div>
+
+<h3>10.4 How long the fix takes</h3>
+
+<p>Working days, estimated <span class="e">[E]</span>, including tests and the measurements of section 7.</p>
+<table>
+<tr><th>Stage</th><th>Days</th><th>Can run in the deployment without Ed</th><th>Waits on Ed for upstream</th></tr>
+<tr><td>1 Metrics</td><td>1</td><td>Yes</td><td>Review only</td></tr>
+<tr><td>2 <code>storageload</code> and baseline</td><td>1.5</td><td>Yes</td><td>No</td></tr>
+<tr><td>3 Reads never rewrite for the lease</td><td>0.5</td><td>Yes</td><td>Store behaviour</td></tr>
+<tr><td>4 Read margin, validity split, protocol</td><td>2–3</td><td>Yes, but the shape may change after his answer</td><td><b>Protocol and completeness</b></td></tr>
+<tr><td>5 Frontend background queue</td><td>3–4</td><td>Yes</td><td>Design of the queue</td></tr>
+<tr><td>6 Shard budget</td><td>2</td><td>Yes</td><td>Configuration</td></tr>
+<tr><td><b>Total</b></td><td><b>10–12</b></td><td></td><td></td></tr>
+</table>
+<p>Stages 1 and 2 (2.5 days) depend on nobody. Stages 3 to 6 (7.5–9.5 days) can be built and run on the deployment branch first. The one answer worth getting from Ed early is the protocol question of stage 4; the rest can follow as review.</p>
+
+<h2>11. Review</h2>
 
 <p>A fresh reviewer checked the note against the code, then a second one tried to refute each finding. No builds were run.</p>
 <ul>
 <li>All file and line citations were confirmed. The simulation was confirmed as a faithful port.</li>
 <li>Confirmed and folded in: the new timeline does not rescue existing data (3.6); the reader margin shrinks without a second threshold (4.2, 4.5); the lease of a rewritten object must be specified (4.2); the store's lease was probably below the watermark all along, which explains the baseline (3.4); <code>UploadDag</code> needs the due flag (4.2); the frontend queue needs a cap, split limits, promotion and tag bookkeeping (4.3); token return and slot share (4.4); a dropped record expires all older buckets (4.6); position refreshes are outside the budget (4.1); the reproduction needs a longer write phase (7).</li>
 <li>Partly refuted, reworded: the 196 GB deadline is the conservative end of a range (3.6); loop 2 does disappear, but entries can still be forced by a threshold (3.7).</li>
+<li>The update in section 3 and the stopgap section (10) were added afterwards and have not been through this review.</li>
 <li>Not verified: the comparison used by the in-memory leases map, which lives in a dependency. The block-device one treats equal as valid.</li>
 </ul>
 
