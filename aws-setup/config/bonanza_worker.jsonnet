@@ -26,7 +26,8 @@ local localStoreBytes = common.int('LOCAL_STORE_BYTES');
   // Actions share the vCPUs: "make" and "ninja" find the jobserver
   // through MAKEFLAGS. It limits CPU use, not memory.
   jobserverSlots: ncpu,
-  // One build directory per vCPU, each running one action at a time.
+  // Each build directory runs one action at a time. There are fewer than
+  // vCPUs (see common.libsonnet); the jobserver still covers all vCPUs.
   // Commands of repository rules and module extensions need a fixed input
   // root path and would otherwise wait for each other.
   buildDirectories: [{
@@ -76,7 +77,7 @@ local localStoreBytes = common.int('LOCAL_STORE_BYTES');
         allowOther: true,
       },
     },
-  } for i in std.range(0, ncpu - 1)],
+  } for i in std.range(0, std.min(ncpu, common.tasksPerWorkerInstance) - 1)],
 } + (
   // Read cache for objects fetched from the core host, on instance-store
   // NVMe (plan §4.7, bonanza_worker field 7). It starts empty on every

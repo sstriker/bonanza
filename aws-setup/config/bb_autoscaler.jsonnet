@@ -55,9 +55,9 @@ local completed = 'sum by (pkix_public_key, size_class) (bonanza_scheduler_in_me
     platform: platform,
     sizeClass: 0,
     autoScalingGroupName: std.extVar('WORKER_ASG_NAME'),
-    // = bonanza_worker concurrency per instance (its vCPU count). All
-    // instance types in the group have the same vCPU count.
-    workersPerCapacityUnit: common.int('WORKERS_PER_INSTANCE'),
+    // = number of build directories of bonanza_worker. All instance
+    // types in the group have the same vCPU count.
+    workersPerCapacityUnit: std.min(common.int('WORKERS_PER_INSTANCE'), common.tasksPerWorkerInstance),
   }],
 
   // Credentials come from the core instance profile.

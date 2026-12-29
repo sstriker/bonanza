@@ -44,4 +44,12 @@
   trim(s):: std.stripChars(s, ' \n'),
 
   int(name):: std.parseInt(std.extVar(name)),
+
+  // Actions that one worker instance runs at once. bonanza_worker creates
+  // this many build directories, and bb_autoscaler divides the number of
+  // tasks by it, so both use this value. At most the number of vCPUs, as
+  // setup-worker.sh starts one bb_runner per vCPU. The scheduler doesn't
+  // know how heavy a task is. A low value spreads parallel builds over
+  // more instances, but makes short tasks queue sooner.
+  tasksPerWorkerInstance:: 4,
 }
