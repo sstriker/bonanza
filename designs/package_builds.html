@@ -20,9 +20,9 @@ svg{max-width:100%;height:auto;display:block;margin:0 auto}svg text{font:12px -a
 </head>
 <body>
 
-<p class="meta">Design note · Bonanza scheduler and worker · upstream main <code>4eee57cf</code>, jobserver branch (#173) <code>ca51b343</code>, bb-remote-execution <code>b8de922b</code></p>
+<p class="meta">Design note · Bonanza scheduler and worker · upstream main <code>4eee57cf</code>, jobserver branch (#173) <code>75bb7696</code>, bb-remote-execution <code>b8de922b</code></p>
 <h1>Placing and sizing actions that build whole packages</h1>
-<div class="decision"><strong>Decision (proposed).</strong>
+<div class="decision"><strong>Decision.</strong>
 The size class of a worker slot is its reservation: a slot of size class <em>c</em> guarantees its action <em>c</em> jobs and the memory that the deployment assigns to <em>c</em>.
 The jobserver of #173 makes the processor part real (a floor of <em>c</em> − 1 tokens) and lets the action borrow processors that nobody else uses.
 An action may declare the smallest size class it accepts with the execution requirement <code>cpu:N</code>; without it, it starts on the smallest size class.
@@ -131,7 +131,7 @@ The scaling signal is the number of outstanding tasks per size class, which the 
 
 <h3>3.2 What an action reserves and what it borrows (#173)</h3>
 <ul>
-<li><strong>Floor.</strong> An action on a slot of class <em>c</em> that uses the jobserver is entitled to <em>c</em> − 1 tokens next to its implicit job. This is being added to #173 now (reported); the branch at <code>ca51b343</code> has no floor yet.</li>
+<li><strong>Floor.</strong> An action on a slot of class <em>c</em> that uses the jobserver is entitled to <em>c</em> − 1 tokens next to its implicit job. This is being added to #173 next (reported); the branch at <code>75bb7696</code> has no floor yet.</li>
 <li><strong>Borrowing.</strong> Tokens that no floor claims and no action needs go to the actions that can use them (<code>allocate()</code>). A floor that its action does not use is lent out.</li>
 <li><strong>Taking back is not immediate.</strong> The pool can take unread tokens out of a FIFO at once. Tokens that jobs hold come back when those jobs end (<code>Pool.reclaim()</code>), which for a link can be minutes. A floor is an entitlement that is reached after that delay, not a processor guarantee at every instant.</li>
 <li><strong>Actions without the jobserver</strong> run one job, as on main. A slot of a larger class does not make them faster. It only keeps <em>c</em> − 1 processors free of other reservations.</li>
@@ -176,7 +176,7 @@ The scaling signal is the number of outstanding tasks per size class, which the 
 <h3>3.3 Declaring a size</h3>
 <p>An action declares the smallest size class it accepts.</p>
 <ul>
-<li><strong>Starlark.</strong> Rule actions: <code>execution_requirements = {"cpu:4": ""}</code>, parsed where <code>supports-jobserver</code> is (<code>configured_rule_target.go</code>). <code>N</code> is a positive decimal integer; anything else fails analysis, as #165 does for <code>timeout</code>. <code>execute()</code> gets it through the same opt-in that #173 adds there for <code>supports-jobserver</code>.</li>
+<li><strong>Starlark.</strong> Rule actions: <code>execution_requirements = {"cpu:4": ""}</code>, parsed where <code>supports-jobserver</code> is (<code>configured_rule_target.go</code>). <code>N</code> is a positive decimal integer; anything else fails analysis, as #165 does for <code>timeout</code>. <code>repository_ctx.execute()</code> and <code>module_ctx.execute()</code> take it through their <code>execution_requirements</code> argument, which #173 adds for <code>supports-jobserver</code> (<code>214a4c33</code>). <strong>Unlike Bazel</strong>, whose <code>execute()</code> has no such argument.</li>
 <li><strong>Protocol.</strong> The scheduler cannot read the command: it is encrypted. The declaration travels in <code>encryptedaction.Action.AdditionalData</code>, next to the two values the scheduler reads today:
 <pre><code>message AdditionalData {
   bytes stable_fingerprint = 1;
@@ -195,7 +195,7 @@ The scaling signal is the number of outstanding tasks per size class, which the 
 </ul>
 Task assignment does not change.</li>
 <li><strong>Trust.</strong> The minimum is set by the client and visible to the scheduler. Any client can ask for the largest class for all of its actions; per-invocation fairness within that class is the only limit. The worker does not need to verify it: running on a larger class than needed harms nobody else's result.</li>
-<li><strong>Keys.</strong> The declaration is not part of the <code>Command</code>, so the stable fingerprint and what the worker executes do not change. It is part of the execute request, like the timeout, and therefore of the key of <code>RawActionResult</code>: changing <code>cpu:N</code> of an action runs it again once (open question 2).</li>
+<li><strong>Keys.</strong> The declaration is not part of the <code>Command</code>, so the stable fingerprint and what the worker executes do not change. It is part of the execute request, like the timeout, and therefore of the key of <code>RawActionResult</code>: changing <code>cpu:N</code> of an action runs it again once. That is accepted: a different reservation can give a different result, for example a build that ran out of memory on a smaller class.</li>
 <li><strong>Which actions declare.</strong> Light package builds declare nothing: they run on class 1 and borrow. Only builds that need a floor or the memory of a larger class declare. For freedesktop-sdk that is a short list (GCC, LLVM, Rust and similar; not counted), kept in buildstream-bazel and chosen from measurements (section 8, stage 0).</li>
 </ul>
 
@@ -267,7 +267,7 @@ Task assignment does not change.</li>
 </ul></li>
 <li><strong>Enforcement, in the runner.</strong> <code>bb_runner</code> starts each command in a cgroup of its own with <code>memory.max</code> set from the size class and <code>memory.oom.group</code> set. An action that exceeds its class is killed as a whole, alone, and <code>memory.events</code> says so exactly. The same cgroup gives peak memory for the result and a way to kill processes that left the process group, which the cancellation note lists as a follow-up. This is a change to bb-remote-execution.</li>
 </ol>
-<p>Rejected for now: a worker that stops asking for work when memory is short. It reacts after the tasks that cause the shortage were accepted, and it protects nobody from a peak that comes 40 minutes into a build (open question 5).</p>
+<p>Rejected for now: a worker that stops asking for work when memory is short. It reacts after the tasks that cause the shortage were accepted, and it protects nobody from a peak that comes 40 minutes into a build It is added only if stage 0 shows out-of-memory kills; it needs no protocol change (<code>prefer_being_idle</code>).</p>
 
 <h3>3.6 The scaling signal</h3>
 <ul>
@@ -276,7 +276,13 @@ Task assignment does not change.</li>
 <li><strong>One group of machines per size class.</strong> This is what bb_autoscaler is built for: a node group per <code>size_class</code>, with <code>workersPerCapacityUnit</code> slots per machine. Classes can then use different machine types, for example more memory or on-demand instead of Spot for the largest.</li>
 <li><strong>Mixed machines.</strong> When one machine type carries several classes (figure 1), the group needs max over classes of ⌈outstanding(<em>c</em>) / slots(<em>c</em>)⌉ machines. bb_autoscaler matches each row of its query to a node group by <code>size_class</code> and divides the value by <code>workersPerCapacityUnit</code>. For mixed machines the query therefore has to do the division itself: hold each class's outstanding count over time as today, divide by that class's slots per machine, round up, take the maximum, and emit one row with the <code>size_class</code> label of a node group that has <code>workersPerCapacityUnit: 1</code>. No new metric and no worker-side signal is needed. Not tried.</li>
 <li><strong>Scale-in.</strong> Unchanged. The desired number falls with the outstanding tasks; the Auto Scaling group picks instances, and <code>protect-busy.sh</code> protects busy ones. A machine that runs a one-hour build stays for that hour. Losing it (Spot) costs the whole build, which is retried once #153 is in.</li>
-<li><strong>No bound on waiting.</strong> A predeclared size class queue is never removed, and a task queued for a class without workers waits until its client gives up or an operator kills it. If the group for a class cannot grow (limit reached, no Spot capacity), declared tasks wait. An alert on the age of queued tasks per class is part of stage 5.</li>
+<li><strong>No bound on waiting.</strong> A predeclared size class queue is never removed, and a task queued for a class without workers waits until its client gives up or an operator kills it. If the group for a class cannot grow (limit reached, no Spot capacity), declared tasks wait. No timeout is added. Instead an alert fires when tasks are queued for a class that has no workers. It lives in the Prometheus rules of the deployment (<code>prometheus-rules.yml</code> on AWS), computed per <code>pkix_public_key</code> and <code>size_class</code> from counters the scheduler exports on main:
+<ul>
+<li>queued tasks = <code>tasks_scheduled_total</code> − <code>tasks_queued_duration_seconds_count</code>;</li>
+<li>workers = <code>workers_created_total</code> − <code>workers_removed_total</code>;</li>
+<li>alert when queued &gt; 0 and workers = 0 for longer than a machine takes to start.</li>
+</ul>
+The scheduler does not change. Not tried.</li>
 <li><strong>Not used as a signal:</strong> load average and processor utilisation of workers. The busiest worker had a load above 16 for 62 % of the time but was above 90 % CPU for only 16 % (reported), so load there was not a measure of processors in use.</li>
 </ul>
 
@@ -355,7 +361,7 @@ Task assignment does not change.</li>
 <tr><td>3</td><td>Out-of-memory detection in the worker (3.5 step 2). Needs #118 to keep the result out of the cache.</td><td>Bonanza alone</td><td>Kills per build from stage 0. If zero over several builds, postpone.</td><td>A build with a forced kill fails with <code>RESOURCE_EXHAUSTED</code> and succeeds when repeated.</td></tr>
 <tr><td>4a</td><td>An event is final (3.4): worker and <code>task.complete()</code>.</td><td>Ed</td><td>From stage 0: how many commands exit non-zero per build, split into <code>execute()</code> and rule actions.</td><td>With two classes, a command that exits 1 on class 1 runs once.</td></tr>
 <tr><td>4b</td><td><code>cpu:N</code>: <code>minimum_size_class</code> in <code>AdditionalData</code>, both selectors, parsing for rule actions and <code>execute()</code>.</td><td>Ed</td><td>From stage 0: how many actions would declare, and their share of CPU-seconds.</td><td>Declared actions are scheduled on their class; others unchanged.</td></tr>
-<tr><td>5</td><td>AWS: size classes 1 and 4, mixed machines as in figure 1, declarations in buildstream-bazel, weighted autoscaler query. Not upstream.</td><td>AWS session</td><td>Baseline with 4 slots per machine: build time, machine-hours, queue p95/p99 per class.</td><td>No worse on all three; no heavy build below its floor for longer than the delay measured in stage 1; an alert on queue age per class exists.</td></tr>
+<tr><td>5</td><td>AWS: size classes 1 and 4, mixed machines as in figure 1, declarations in buildstream-bazel, weighted autoscaler query. Not upstream.</td><td>AWS session</td><td>Baseline with 4 slots per machine: build time, machine-hours, queue p95/p99 per class.</td><td>No worse on all three; no heavy build below its floor for longer than the delay measured in stage 1; the alert of 3.6 for tasks queued for a class without workers exists.</td></tr>
 <tr><td>6</td><td>A cgroup per command in <code>bb_runner</code> (3.5 step 3).</td><td>Ed</td><td>Marked results from stage 3; peak memory of the heaviest actions.</td><td>An action over its class is killed alone and reported as such.</td></tr>
 </table>
 <p>Stages 1–3 are independent of each other. Stage 5 needs 1, 4a and 4b. Before 4a a second class makes every non-zero exit run twice, and before 4b nothing but retries reaches it, so mixed machines are not deployed earlier.</p>
@@ -372,26 +378,30 @@ Task assignment does not change.</li>
 <tr><td>Machines wanted for 7 outstanding heavy tasks</td><td>16 slots per machine: 1. 4 slots per machine: 2. Two class-4 slots per machine, tasks declare <code>cpu:4</code>: 4.</td><td><span class="tag e">estimated</span>, ⌈7 / slots⌉</td></tr>
 <tr><td>Slots for small tasks on a 16-vCPU machine</td><td>16 before; 4 with the workaround; 8 in figure 1</td><td><span class="tag e">estimated</span>, from the configurations</td></tr>
 <tr><td>Memory per processor, c5d.4xlarge</td><td>2 GiB</td><td><span class="tag e">estimated</span>, 32 GiB / 16 vCPUs from the instance type's specification; the instance type is named in <code>aws-deployment</code></td></tr>
-<tr><td>Floors in #173; start-up check; <code>supports-jobserver</code> for <code>execute()</code></td><td>being added</td><td><span class="tag r">reported</span> by the coordinating session; not in <code>ca51b343</code></td></tr>
+<tr><td>Floors in #173; start-up check</td><td>being added next</td><td><span class="tag r">reported</span> by the coordinating session; not in <code>75bb7696</code></td></tr>
+<tr><td><code>execution_requirements</code> argument of <code>execute()</code>, with <code>supports-jobserver</code></td><td>in #173, <code>214a4c33</code></td><td>read in that commit</td></tr>
 <tr><td>Buildbarn's scheduler picks <code>idleSynchronizingWorkers[0]</code> without regard for the machine</td><td>same as Bonanza</td><td><span class="tag r">reported</span> by a research subagent that read bb-remote-execution master</td></tr>
 <tr><td>Bazel: <code>cpu:N</code>, <code>resources:</code>, <code>resource_set</code>, <code>--local_resources</code>; REv2 lexicon; Buildfarm, BuildBuddy, NativeLink property names; bb-autoscaler's query</td><td>as in section 2 and 3.6</td><td><span class="tag r">reported</span> by a research subagent from the projects' sources on GitHub</td></tr>
 <tr><td>Bazel does not send <code>cpu:N</code> to remote executors</td><td>—</td><td>not verified; recalled by the same subagent</td></tr>
 </table>
-<p>By inspection of Bonanza sources at <code>ca51b343</code>: task assignment and the order of idle workers (<code>in_memory_build_queue.go</code>); what the scheduler can read of an action (<code>encryptedaction.proto</code>); both analyzers and the PageRank strategy; that failed results are withheld below the largest class (<code>remoteworker/client.go</code>) and that <code>task.complete()</code> does not look at the event; that results with a non-zero exit code are stored (<code>raw_action_result.go</code>, <code>recursive_computer.go</code>); the timeouts and the stable input root path of <code>execute()</code> (<code>module_or_repository_context.go</code>); the scheduler's metrics.</p>
+<p>By inspection of Bonanza sources at <code>ca51b343</code>, an earlier head of the jobserver branch that differs from <code>75bb7696</code> in the <code>execute()</code> opt-in: task assignment and the order of idle workers (<code>in_memory_build_queue.go</code>); what the scheduler can read of an action (<code>encryptedaction.proto</code>); both analyzers and the PageRank strategy; that failed results are withheld below the largest class (<code>remoteworker/client.go</code>) and that <code>task.complete()</code> does not look at the event; that results with a non-zero exit code are stored (<code>raw_action_result.go</code>, <code>recursive_computer.go</code>); the timeouts and the stable input root path of <code>execute()</code> (<code>module_or_repository_context.go</code>); the scheduler's metrics.</p>
 <p>From kernel documentation, reported by the same subagent or recalled, not tried here: <code>memory.max</code>, <code>memory.oom.group</code> and <code>memory.events</code> of cgroup v2; the <code>oom_kill</code> counter in <code>/proc/vmstat</code> since Linux 4.13 (recalled). The "1 in 32" of 3.4 is the configuration comment's "roughly 1.0 / history_size".</p>
 <p>Not measured: anything in this design. In particular the number of out-of-memory kills on the cluster, peak memory of any action, how long heavy builds run with a floor of 3, how long a floor takes to be reached, how many commands exit non-zero per build, and whether mixed machines cost more machine-hours than the workaround. Stage 0 and the baselines of section 8 are there to supply these. Pull requests #118, #153, #165 and #173 were read as branches and commit messages, not on GitHub.</p>
 
 <h2>10. Open questions</h2>
-<ol>
-<li><strong>Which size classes, and mixed machines or a group per class?</strong> Recommendation: classes 1 and 4 on mixed 16-vCPU machines (8 × 1 + 2 × 4) for the first trial, because it needs one Auto Scaling group. Move the largest class to its own group with more memory if stage 0 shows links that need it.</li>
-<li><strong>Should changing <code>cpu:N</code> run the action again?</strong> As proposed it does, once, like changing the timeout, because both are in the key of <code>RawActionResult</code>. Recommendation: accept it now. Taking scheduling hints out of that key is a separate change that would cover both.</li>
-<li><strong>Is <code>cpu:N</code> the right name?</strong> Recommendation: yes. It is Bazel's key with Bazel's meaning, "hardware threads an action requires". The alternative is a Bonanza-only key that states the size class directly.</li>
-<li><strong>Is "an event is final" acceptable upstream?</strong> It is the one change to existing behaviour, and this design does not work with a second size class without it (3.4). The alternative is to drop the retry for these queues entirely and make a timeout on a small class final too. Recommendation: propose 3.4 to Ed before anything else in stage 4.</li>
-<li><strong>Should clients be limited in the size they may declare?</strong> Recommendation: not now; fairness within a class applies. A limit per client would be scheduler configuration.</li>
-<li><strong>Should a task that waits for a class without workers fail after some time?</strong> Recommendation: no new timeout; alert on it (3.6).</li>
-<li><strong>Should a worker stop asking for work when memory is short, before stage 6 exists?</strong> Recommendation: no, unless stage 0 shows kills. It needs no protocol change (<code>prefer_being_idle</code>), so it can be added quickly if needed.</li>
-<li><strong>How does <code>execute()</code> declare a size?</strong> It follows whatever #173 settles for <code>supports-jobserver</code> there. Not decided in this note.</li>
-</ol>
+<p>None for the user. Decided on 2026-12-29:</p>
+<table>
+<tr><th>Question</th><th>Decision</th></tr>
+<tr><td>Which size classes, and mixed machines or a group per class?</td><td>First trial: mixed classes on the existing 16-vCPU machines, 8 × class 1 + 2 × class 4, with the autoscaler query over classes (3.6).</td></tr>
+<tr><td>Should changing <code>cpu:N</code> run the action again?</td><td>Yes, once. It is in the key of <code>RawActionResult</code>, like the timeout, and a different reservation can give a different result (3.3).</td></tr>
+<tr><td>Name of the declaration</td><td>Bazel's <code>cpu:N</code>.</td></tr>
+<tr><td>What to propose to Ed about retries</td><td>"An event is final" (3.4), not "no retry at all": a timeout on a class that is too small still needs the retry.</td></tr>
+<tr><td>Should a worker stop asking for work when memory is short, before cgroups exist?</td><td>No, unless stage 0 shows out-of-memory kills (3.5).</td></tr>
+<tr><td>How does <code>execute()</code> declare a size?</td><td>Through its <code>execution_requirements</code> argument, the way it opts into the jobserver (3.3). Unlike Bazel.</td></tr>
+<tr><td>Should clients be limited in the size they may declare?</td><td>No, for now. Fairness within a class applies.</td></tr>
+<tr><td>Should a task that waits for a class without workers fail after some time?</td><td>No. An alert in the deployment's Prometheus rules instead (3.6).</td></tr>
+</table>
+<p>Still to be agreed with Ed, as section 6 lists: the unit of <code>size_class</code> in #173, "an event is final", <code>minimum_size_class</code>, and a cgroup per command in <code>bb_runner</code>.</p>
 
 </body>
 </html>
