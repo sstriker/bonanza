@@ -3,6 +3,7 @@ package dag
 import (
 	"context"
 
+	"bonanza.build/pkg/storage/object"
 	"bonanza.build/pkg/storage/tag"
 )
 
@@ -32,3 +33,7 @@ type Uploader[TNamespace, TReference any] interface {
 		rootObjectContentsWalker ObjectContentsWalker,
 	) error
 }
+
+// UploaderForTesting is an instantiation of Uploader for generating
+// mocks to be used as part of tests.
+type UploaderForTesting Uploader[object.InstanceName, object.GlobalReference]

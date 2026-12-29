@@ -1260,6 +1260,142 @@ func (v ActionView) HasUnknownFields() bool {
 	})
 }
 
+// ExecutionTimingsView is a read-only view of message bonanza.model.command.ExecutionTimings.
+type ExecutionTimingsView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (ExecutionTimingsView) FromValidatedRegion(r protorecord.Region) ExecutionTimingsView {
+	return ExecutionTimingsView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.command.ExecutionTimings. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (ExecutionTimingsView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.command").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("ExecutionTimings").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.command.ExecutionTimings
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v ExecutionTimingsView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (ExecutionTimingsView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return ExecutionTimingsView{}, err
+	}
+	return ExecutionTimingsView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.command.ExecutionTimings.
+func (ExecutionTimingsView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[wellknown.TimestampView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.command.ExecutionTimings", "worker_start_timestamp", err)
+			}
+		case 2:
+			if err := protorecord.ValidateMessageField[wellknown.TimestampView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.command.ExecutionTimings", "execution_start_timestamp", err)
+			}
+		case 3:
+			if err := protorecord.ValidateMessageField[wellknown.TimestampView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.command.ExecutionTimings", "execution_completed_timestamp", err)
+			}
+		case 4:
+			if err := protorecord.ValidateMessageField[wellknown.DurationView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.command.ExecutionTimings", "virtual_execution_duration", err)
+			}
+		case 5:
+			if err := protorecord.ValidateMessageField[wellknown.TimestampView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.command.ExecutionTimings", "outputs_captured_timestamp", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetWorkerStartTimestamp returns the value of field worker_start_timestamp.
+func (v ExecutionTimingsView) GetWorkerStartTimestamp() wellknown.TimestampView {
+	return wellknown.TimestampView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// GetExecutionStartTimestamp returns the value of field execution_start_timestamp.
+func (v ExecutionTimingsView) GetExecutionStartTimestamp() wellknown.TimestampView {
+	return wellknown.TimestampView{Message: protorecord.GetRecordMessage(v.Message, 2)}
+}
+
+// GetExecutionCompletedTimestamp returns the value of field execution_completed_timestamp.
+func (v ExecutionTimingsView) GetExecutionCompletedTimestamp() wellknown.TimestampView {
+	return wellknown.TimestampView{Message: protorecord.GetRecordMessage(v.Message, 3)}
+}
+
+// GetVirtualExecutionDuration returns the value of field virtual_execution_duration.
+func (v ExecutionTimingsView) GetVirtualExecutionDuration() wellknown.DurationView {
+	return wellknown.DurationView{Message: protorecord.GetRecordMessage(v.Message, 4)}
+}
+
+// GetOutputsCapturedTimestamp returns the value of field outputs_captured_timestamp.
+func (v ExecutionTimingsView) GetOutputsCapturedTimestamp() wellknown.TimestampView {
+	return wellknown.TimestampView{Message: protorecord.GetRecordMessage(v.Message, 5)}
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v ExecutionTimingsView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v ExecutionTimingsView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v ExecutionTimingsView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x7c, 0x7c, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return wellknown.TimestampView{Message: element}.HasUnknownFields()
+		case 2:
+			return wellknown.TimestampView{Message: element}.HasUnknownFields()
+		case 3:
+			return wellknown.TimestampView{Message: element}.HasUnknownFields()
+		case 4:
+			return wellknown.DurationView{Message: element}.HasUnknownFields()
+		case 5:
+			return wellknown.TimestampView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
 // WorkerIdPropertyView is a read-only view of message bonanza.model.command.WorkerIdProperty.
 type WorkerIdPropertyView struct {
 	protorecord.Message
@@ -1443,6 +1579,10 @@ func (ResultView) validate(r protorecord.Region, maximumDepth, linkTableSize int
 			if err := protorecord.ValidateMessageField[LogTimingView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.command.Result", "log_timings", err)
 			}
+		case 7:
+			if err := protorecord.ValidateMessageField[ExecutionTimingsView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.command.Result", "execution_timings", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -1485,6 +1625,11 @@ func (v ResultView) GetLogTimings() protorecord.RepeatedMessage[LogTimingView] {
 	return protorecord.NewRepeatedMessageFromValidatedField[LogTimingView](v.Message, 6)
 }
 
+// GetExecutionTimings returns the value of field execution_timings.
+func (v ResultView) GetExecutionTimings() ExecutionTimingsView {
+	return ExecutionTimingsView{Message: protorecord.GetRecordMessage(v.Message, 7)}
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ResultView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -1501,7 +1646,7 @@ func (v ResultView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ResultView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xfc, 0xf4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1fc, 0x1f4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return wellknown.StatusView{Message: element}.HasUnknownFields()
@@ -1513,6 +1658,8 @@ func (v ResultView) HasUnknownFields() bool {
 			return WorkerIdPropertyView{Message: element}.HasUnknownFields()
 		case 6:
 			return LogTimingView{Message: element}.HasUnknownFields()
+		case 7:
+			return ExecutionTimingsView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})

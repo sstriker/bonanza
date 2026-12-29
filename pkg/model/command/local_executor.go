@@ -46,6 +46,7 @@ import (
 	"golang.org/x/sync/semaphore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
@@ -226,6 +227,8 @@ func captureLog(ctx context.Context, file virtual.LinkableLeaf, writableFileUplo
 var actionObjectType = util.Must(protorecord.NewKey(model_command_pb.ActionView{}.Type()))
 
 func (e *localExecutor) Execute(ctx context.Context, action *model_executewithstorage.NamespacedAction, executionTimeout time.Duration, executionEvents chan<- *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], time.Duration, remoteworker_pb.CurrentState_Completed_Result, error) {
+	workerStartTime := e.clock.Now()
+
 	// Reject actions that this worker can't process.
 	if action.Type != actionObjectType {
 		return nil, 0, 0, status.Error(codes.InvalidArgument, "This worker cannot execute actions of this type")
@@ -262,6 +265,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 	}
 	resultCreator := model_core.NewDeterministicMessageObjectCreator[dag.ObjectContentsWalker, model_command_pb.ResultView](referenceFormat, actionEncoder)
 
+	var executionStartTime, executionCompletedTime, outputsCapturedTime time.Time
 	var virtualExecutionDuration time.Duration
 	var resultStatusCode codes.Code
 	result := model_core.MustBuildPatchedMessage(func(resultPatcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) *model_command_pb.ResultBuilder {
@@ -559,6 +563,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 		// that they are captured together with any other logs
 		// the runner chooses to write.
 		serverLogsDirectoryPath := buildDirectoryPath.Append(serverLogsDirectoryComponent)
+		executionStartTime = e.clock.Now()
 		ctxWithTimeout, cancelTimeout := suspendableClock.NewContextWithTimeout(ctxWithIOError, executionTimeout)
 		runResponse, runErr := e.runner.Run(ctxWithTimeout, &runner_pb.RunRequest{
 			Arguments:            arguments,
@@ -575,6 +580,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 		// it was delayed reading data from storage.
 		cancelTimeout()
 		<-ctxWithTimeout.Done()
+		executionCompletedTime = e.clock.Now()
 		if d, ok := ctxWithTimeout.Value(re_clock.UnsuspendedDurationKey{}).(time.Duration); ok {
 			virtualExecutionDuration = d
 		}
@@ -731,29 +737,43 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 				}
 			}
 		}
+		outputsCapturedTime = e.clock.Now()
 		return result
 	})
 
-	// Store the result in an object. As objects cannot be empty,
-	// don't return a result reference if the result message is
-	// empty.
-	var resultReference *model_core.Decodable[object.LocalReference]
-	if builtResult := model_core.BuildPatched(result); builtResult.Message.SizeBytes() > 0 {
-		createdResult, err := resultCreator.CreateObject(builtResult)
-		if err != nil {
-			return nil, 0, 0, util.StatusWrap(err, "Failed to create marshal and encode result")
-		}
-		localResultReference := createdResult.Value.GetLocalReference()
-		if err := e.dagUploader.UploadDAG(
-			ctx,
-			action.Namespace.WithLocalReference(localResultReference),
-			model_core.NewCreatedObjectContentsWalker(createdResult.Value),
-		); err != nil {
-			return nil, 0, 0, util.StatusWrap(err, "Failed to upload result")
-		}
-		decodableResultReference := model_core.CopyDecodable(createdResult, localResultReference)
-		resultReference = &decodableResultReference
+	// Attach timings of the phases that were reached. If setup
+	// failed, only the start of the action is known. Once the
+	// command has been run, all phases complete. Timestamps are
+	// derived from the monotonic clock, so that they remain ordered
+	// if the wall clock is adjusted while the action runs.
+	newTimestamp := func(t time.Time) protorecord.Built[wellknown.TimestampView] {
+		return wellknown.NewTimestampBuilderFromTime(workerStartTime.Add(t.Sub(workerStartTime))).Build()
 	}
+	timings := (&model_command_pb.ExecutionTimingsBuilder{}).
+		SetWorkerStartTimestamp(newTimestamp(workerStartTime))
+	if !executionStartTime.IsZero() {
+		timings.
+			SetExecutionStartTimestamp(newTimestamp(executionStartTime)).
+			SetExecutionCompletedTimestamp(newTimestamp(executionCompletedTime)).
+			SetVirtualExecutionDuration(wellknown.NewDurationBuilderFromProto(durationpb.New(virtualExecutionDuration)).Build()).
+			SetOutputsCapturedTimestamp(newTimestamp(outputsCapturedTime))
+	}
+	result.Message.SetExecutionTimings(timings.Build())
+
+	// Store the result in an object.
+	createdResult, err := resultCreator.CreateObject(model_core.BuildPatched(result))
+	if err != nil {
+		return nil, 0, 0, util.StatusWrap(err, "Failed to create marshal and encode result")
+	}
+	localResultReference := createdResult.Value.GetLocalReference()
+	if err := e.dagUploader.UploadDAG(
+		ctx,
+		action.Namespace.WithLocalReference(localResultReference),
+		model_core.NewCreatedObjectContentsWalker(createdResult.Value),
+	); err != nil {
+		return nil, 0, 0, util.StatusWrap(err, "Failed to upload result")
+	}
+	resultReference := model_core.CopyDecodable(createdResult, localResultReference)
 
 	resultCode := remoteworker_pb.CurrentState_Completed_SUCCEEDED
 	if resultStatusCode != codes.OK {
@@ -765,7 +785,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 	} else if result.Message.GetExitCode() != 0 {
 		resultCode = remoteworker_pb.CurrentState_Completed_FAILED
 	}
-	return resultReference, virtualExecutionDuration, resultCode, nil
+	return &resultReference, virtualExecutionDuration, resultCode, nil
 }
 
 type prepopulatedCapturableDirectoryOptions struct {
