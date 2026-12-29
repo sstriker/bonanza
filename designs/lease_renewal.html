@@ -128,12 +128,12 @@
 <p>The lease code is identical on main and in the deployment: <code>location_timeline.go</code> and <code>lease_tracker.go</code> have no diff <span class="m">[M]</span>. Line numbers below are upstream main <code>84398c31</code>, under <code>pkg/storage/object/local/</code> unless stated.</p>
 
 <div class="box">
-<p><b>Update, 29 Dec 22:00: the operations session confirmed the model.</b> All values <span class="r">[R]</span>.</p>
+<p><b>Update, 29 Dec 22:00: data from the operations session fits the model.</b> Values are <span class="r">[R]</span>; the readings of them are ours.</p>
 <ul>
 <li>Fraction 0.5, lookahead 60 s, regions 1:1:3. Span 211.9 GB.</li>
-<li>The cursor was at about 101 GB at 20:51. With twice the lookahead's writes it passed half of the span (105.9 GB) at about 20:52, when the cutoff jumped (3.2).</li>
+<li>The cursor was at about 101 GB at 20:51. Half of the span is 105.9 GB. Crossing it at 20:52 needs at least 1.65 GB written in the minute before <span class="e">[E]</span>, more than the counters show before the burst. So the trigger (3.2) is not contradicted, but not confirmed either: it fits if "about 101" was 103–105 GB.</li>
 <li>The ring was empty at 28 Dec 23:32:51. The 20:37 start was clean.</li>
-<li>The cutoff stepped ten more times until 21:32, every 4 to 5 minutes (3.3). At 21:23 it reached 20:39:02: data written after the restart. Its location is about 78 GB, data from around noon, yet its value is 20:48:12. That is the first bucket (3.1).</li>
+<li>The cutoff stepped ten more times until 21:32, every 4 to 5 minutes (3.3). At 21:23 its value reached 20:39:02, a time after the restart. At 21:32 its value is 20:48:12, while the location it is computed for is about 78 GB, where data from around noon lies. One bucket spans both: the first bucket (3.1).</li>
 <li>Seconds with writes between 11:43 and 20:52: at most about 4,800. The model needs 2,560–2,815. Not contradicted.</li>
 <li>Download-labelled lease refreshes: 23,572 objects before 20:49. With cutoff equal to watermark these can only come from a store lease below the watermark (3.4).</li>
 <li>Now: cursor 184.0 GB, 4.02 M objects and 67.9 GB renewed since 20:37, builds paused since 21:34. Position refreshes started (83,136 objects), as expected past 60% (4.1).</li>
@@ -431,7 +431,7 @@
 <h2>9. Open questions</h2>
 
 <ol>
-<li><b>For the user: the existing data.</b> Wipe the ring when the new timeline is deployed, or drain and accept one expiry step at the wrap? Section 10 recommends the wipe, with fraction 0.2. The wrap is 27.9 GB away <span class="r">[R]</span>.</li>
+<li><b>For the user: the existing data.</b> Wipe the ring when the new timeline is deployed, or drain and accept one expiry step at the wrap? Section 10 recommends keeping the data and draining it with one deliberate pass (option (e)), and a wipe only if the cache is cold anyway. The wrap is 27.9 GB away <span class="r">[R]</span>.</li>
 <li><b>For the user:</b> may stage 0 go to the deployment before Ed reviews it upstream?</li>
 <li><b>For the user:</b> the default budget. A fixed number per shard, or a share of measured device throughput?</li>
 <li><b>For Ed:</b> a read margin as a second, small fraction: acceptable, and how large? It replaces the guarantee that a complete tag is fraction·span away from being overwritten.</li>
@@ -452,7 +452,7 @@
 <ul>
 <li><b>Invariant 1 (safety): holds.</b> Validity never used the cutoff.</li>
 <li><b>Invariant 2 (progress): holds.</b> A rewrite gets the newest entry's time, which is at or above the watermark.</li>
-<li><b>The reader margin drops to the lookahead.</b> A complete tag may be 2·W of writing away from being overwritten (4.5). This matters once the ring has wrapped.</li>
+<li><b>The reader margin drops to the lookahead.</b> A complete tag may be 2·W bytes of writing away from being overwritten (4.5), with W measured at the last write. Slow writing followed by a burst uses that up in seconds. This matters once the ring has wrapped.</li>
 </ul>
 <p>On the existing ring it does <b>not</b> stop the rewrites. The store's lease for the first bucket is below the watermark (3.4), so every upload or download that touches an object older than 43–47 write-minutes rewrites it, inline, whatever the fraction. Only the full walks stop.</p>
 
@@ -462,29 +462,97 @@
 <tr><th></th><th>(a) keep data, fraction 0</th><th>(b) wipe, timeline, 0.5</th><th>(c) wipe, timeline, 0</th><th>(d) wipe, timeline, small fraction</th></tr>
 <tr><td>Rewrites before the wrap</td><td>Every touched object, again every 43–47 write-minutes. No walks.</td><td>None until half full. Then by walks.</td><td>None until 60% full. Then position refreshes of touched objects.</td><td>As (c). Walks start at (1 − fraction) full.</td></tr>
 <tr><td>Renewal bytes per new byte, steady state <span class="e">[E]</span></td><td>Not a ratio: about the working set per 45 minutes of building, 10 MB/s for 27 GB</td><td>About 0.34: the working set once per 106 GB written</td><td>About 0.19–0.27: once per 127–170 GB written</td><td>As (c) for a fraction up to 0.2</td></tr>
-<tr><td>Largest step</td><td>At the wrap: every lease older than the second entry. The whole store.</td><td>One bucket of 414 MB, more while the write rate rises (up to about 13 buckets at the incident's rate)</td><td>One bucket per step. Refreshes are spread per object.</td><td>As (c)</td></tr>
-<tr><td>Loop through the cursor</td><td>No cutoff to move</td><td>Yes, unpaced</td><td>No</td><td>Weak: walks find most objects already refreshed</td></tr>
+<tr><td>Largest step</td><td>At the wrap: every lease older than the second entry. The whole store.</td><td>One bucket of 414 MB, more while the write rate rises: 13 buckets at 45 MB/s, 38 at the disk's limit <span class="e">[E]</span></td><td>One bucket per step. Refreshes are spread per object.</td><td>As (c)</td></tr>
+<tr><td>Loop through the cursor</td><td>No cutoff to move</td><td>Yes, unpaced</td><td>Yes, after the wrap: mandatory rewrites move the watermark</td><td>Yes, weaker where objects were already refreshed</td></tr>
 <tr><td>Loop through the timeline</td><td><b>Yes</b></td><td>No</td><td>No</td><td>No</td></tr>
-<tr><td>Blocked lookups</td><td>None until the wrap. After it, every tag older than 43–47 write-minutes blocks on a full walk, again and again.</td><td>At each step, tags with leases in that bucket block while their due objects are rewritten. Seconds per step <span class="e">[E]</span>, not minutes.</td><td>Once the ring has wrapped, every tag expires once per ring cycle and blocks on a walk. Objects not touched in time are overwritten while tags still point at them.</td><td>At each step, tags in that bucket block on a walk that mostly finds fresh objects and writes little.</td></tr>
+<tr><td>Blocked lookups</td><td>None until the wrap. After it, every tag older than 43–47 write-minutes blocks on a full walk, again and again.</td><td>At each step, tags with leases in that bucket block while their due objects are rewritten. Seconds per step <span class="e">[E]</span>, not minutes.</td><td>Once the ring has wrapped, every tag expires once per ring cycle and blocks on a walk. Objects not touched in time are overwritten; their tags turn incomplete and the element is rebuilt. That is cache loss, not corruption.</td><td>At each step, tags in that bucket block on a walk. A position refresh does not renew the tag's lease, so the walk still visits every object of the DAG: one call and one lease record each. Unmeasured; the incident walked about 1,600 objects per second <span class="e">[E]</span>.</td></tr>
 <tr><td>Reader margin</td><td>Lookahead only</td><td>106 GB</td><td>Lookahead only</td><td>Fraction · span: 42 GB at 0.2</td></tr>
-<tr><td>Lasts</td><td>20–28 GB of writes <span class="r">[R]</span>. About two hours of builds <span class="e">[E]</span>.</td><td>Until the fix</td><td>Until the wrap, then lossy</td><td>Until the fix</td></tr>
+<tr><td>Lasts</td><td>Until the watermark jumps: 22–27 GB of writes at build rates <span class="e">[E]</span>. At 10 MB/s that is about 45 minutes of builds <span class="e">[E]</span>.</td><td>Until the fix</td><td>Until the wrap, then lossy</td><td>Until the fix</td></tr>
 </table>
 
-<p>Why (c) and (d) write less than (b): with regions 1:1:3 a touched object is refreshed for its position when it is 60–80% of the ring behind the cursor (4.1). With fraction 0.5 the lease walk comes first, at 50%. With a fraction of 0.2 or less the position refresh comes first, and it is spread per object. The later walk then only renews handed-out leases and rewrites what no build touched.</p>
+<p>Why (c) and (d) can write less than (b): with regions 1:1:3 a touched object is refreshed for its position when it is 60–80% of the ring behind the cursor (4.1). With fraction 0.5 the lease walk comes first, at 50%. With fraction 0.2 the position refresh comes first for most touched objects: all but 3–14% at 10–45 MB/s, all but 38% at the disk's limit <span class="e">[E]</span>. A fraction of 0.15 avoids the overlap up to about 85 MB/s <span class="e">[E]</span>.</p>
+<p>Two limits. The position refresh only helps objects that builds actually read; a cache-only build mostly resolves tags, so the walk does most of the rewriting, as in (b), only later. And the walk's cost is the number of objects, not the bytes.</p>
 
-<h3>10.3 Recommendation</h3>
+<h3>10.3 Option (e): keep the data, byte-spaced timeline, fraction 0.2</h3>
+
+<p>A wipe is not free: the comparison set in use depends on 512 of 991 elements, 421 of them builds <span class="r">[R]</span>. The first full run wrote about 70 GB in 10.7 hours <span class="r">[R]</span>. So this option keeps the ring and accepts one expiry of the old first bucket.</p>
+
+<p><b>What happens on deployment.</b> The old timeline is reloaded as it is. The first bucket covers locations 0 to about 101 GB with one lease. The data rewritten during the incident (101 to 184 GB) keeps its per-second entries.</p>
+<ul>
+<li>With fraction 0.2 the cutoff location is 184.0 + 42.4 − 211.9 = 14.5 GB <span class="e">[E]</span>, inside the first bucket. The cutoff is the second entry's time at once. Any fraction above 0.13 does this on this ring <span class="e">[E]</span>.</li>
+<li>So every tag not renewed on the evening of 29 Dec is due from the first minute. Its first lookup blocks on a full walk, as in the incident.</li>
+<li>The timeline loop stops: the branch does not thin by age. A rewritten object is not rewritten again 45 minutes later.</li>
+<li>The cursor loop does nothing here: the cutoff stays at the second entry until the ring has overwritten about 59 GB of the first bucket <span class="e">[E]</span>.</li>
+<li>Until then the store still rewrites every touched first-bucket object inline, once (3.4).</li>
+</ul>
+
+<p><b>How large the one expiry is.</b> It expires every handed-out lease older than the second entry: everything from before the incident that was not renewed during it. What must be rewritten is only what builds still use and what was not already copied forward.</p>
+<ul>
+<li>Already copied forward: 67.9 GB <span class="r">[R]</span>. By the model this is distinct data, all from the first bucket; at most about 1% are repeats <span class="e">[E]</span>.</li>
+<li>So at most 33 GB of the first bucket's 101 GB has not been copied <span class="e">[E]</span>. Part of that is dead copies. The drain is between 0 and 33 GB.</li>
+<li>Unused data is not rewritten. It is overwritten as the ring turns, which is what a ring does.</li>
+</ul>
+
+<p><b>How long lookups block.</b> Each lookup waits for its own DAG. Summed over the set: up to 4.2 minutes of pure writing at 131 MB/s <span class="e">[E]</span>. At the incident's mean rate of 27 MB/s (67.9 GB in 42 minutes <span class="r">[R]</span>) up to 20 minutes <span class="e">[E]</span>. The walks were the slower part then, so expect the second figure. Not checked: whether clients give up on a lookup that takes minutes.</p>
+
+<p><b>What else can break.</b></p>
+<ul>
+<li><b>Objects overwritten while still referenced.</b> Overwriting starts when the cursor itself passes the end of the ring, 27.9 GB of writes from now <span class="r">[R]</span>, counting the drain, position refreshes and everything else. A drain above that loses needed objects at the start of the first bucket: at most the oldest 5 GB <span class="e">[E]</span>. Their tags become incomplete and those elements are rebuilt.</li>
+<li><b>The watermark after the wrap.</b> It jumps once to the second entry's time and stays there until the first bucket is overwritten completely. For this option the jump changes nothing: the cutoff is already there.</li>
+<li><b>Tags outside the drained set.</b> For the next 129 GB of writing, any such tag is due or expired. Its first lookup runs a blocking, unpaced walk while builds run. After that its objects are gone and it is rebuilt.</li>
+<li><b>Running main any further.</b> Main keeps thinning. Simulated from the reported state <span class="m">[M]</span>: after 68 more write-seconds the second entry passes 20:52, after 580 it passes 21:00, after 2,628 it passes 21:34. Each step puts data renewed during the incident back into the first bucket. A restart of main also adds an entry. After about 44 minutes of builds on main nothing is "already copied" and this option has no advantage left.</li>
+<li><b>Restarts.</b> Every shard must stop and start cleanly, and shard names and weights must not change in the same deployment. Otherwise all leases are invalidated (<code>pkg/storage/object/grpc/watermark_poller.go:153-172</code>, <code>pkg/storage/object/watermark.go:219-227</code>).</li>
+<li><b>The binary.</b> The deployed tag record layout and the deployed map hashers differ from upstream main. The timeline branch is based on main. It must be applied on top of the deployed revision. A binary built from the branch itself would find its object index, leases map and tags map empty: a wipe by accident.</li>
+</ul>
+
+<p><b>Can it be triggered deliberately?</b> Yes, and it should be.</p>
+<ol>
+<li>Keep builds paused. Do not run main again. Deploy the timeline on the deployed revision with fraction 0.2, with a clean restart.</li>
+<li>Run one cache-only pass over the comparison set, with nothing else running. Every lookup finds its tag due, walks its DAG, copies it forward and stores the new lease. This is the incident's mechanism, used on purpose.</li>
+<li>After the pass nothing in the set depends on the first bucket. The wrap can come at any time.</li>
+</ol>
+<p>Why the pass is safe to interrupt: the cutoff does not move during it. Rewritten data gets the lease of the last old entry (about 21:34), which is above the cutoff, and no object is copied twice. A walk that is cut off resumes where leases are still old. The pass is unpaced and loads the disk fully; that is acceptable only because nothing else runs.</p>
+
+<p><b>Cost against a wipe.</b></p>
+<table>
+<tr><th></th><th>(e) keep and drain</th><th>Wipe, then (d)</th></tr>
+<tr><td>Work</td><td>One pass that rewrites up to 33 GB <span class="e">[E]</span>: up to about 20 minutes, builds paused</td><td>Rebuild the 421 builds the set depends on: 4.5 hours and 30 GB by build count <span class="e">[E]</span></td></tr>
+<tr><td>Risk</td><td>Some elements rebuilt if the pass and other writes exceed 27.9 GB. Other tags block for the next 129 GB. Estimates unmeasured.</td><td>None from old data</td></tr>
+<tr><td>Afterwards</td><td>Same as (d) once the first bucket is overwritten</td><td>(d)</td></tr>
+</table>
+<p>"Wipe" means the ring, its persistent state, the leases map and the tags map together.</p>
+
+<p><b>The credentials change (#123) does not make a wipe free.</b> We checked the claim that it changes every cache tag. It did, but that already happened: the deployment has carried #123 since the merge of 28 Dec 21:14 (<code>3e8a9fa9</code>, #123 at <code>86a97a42</code>). The deployed client already adds the <code>CredentialAuthorization</code> override to every build, and the deployed builder already hashes the overridden keys into every tag key. The cache written since the wipe has those keys.</p>
+<p>The newer revision (<code>f2404d7d</code>) changes no tag key. Against the deployed one it changes two values in the analysis schema:</p>
+<ul>
+<li>Builds that use neither <code>--repo_credential_hosts</code> nor <code>--action_credential_hosts</code>: the values are byte-identical. Nothing goes cold.</li>
+<li>With <code>--repo_credential_hosts</code> only: the direct dependents of the build specification are evaluated again; what they produce is unchanged, so reuse continues below them.</li>
+<li>With <code>--action_credential_hosts</code>: every action result misses once. For those builds the cache is cold.</li>
+</ul>
+<p>So whether a wipe is free depends on whether the builds in use pass <code>--action_credential_hosts</code>. That is a question for the user. Client and builder must be upgraded together for builds that pass either flag.</p>
+
+<p><b>What else needs a wipe or makes the cache cold.</b> From comparing our branches with the deployed revision by files and patches, not an audit of each:</p>
+<ul>
+<li><b>On-disk layout:</b> no branch that is ahead of the deployment changes a record layout, the persistent state or a map hasher, as long as it is applied on the deployed revision (see "The binary" above). <code>tag-record-key-first</code> edits the tag record code on main's layout and will conflict; it needs porting, not a wipe.</li>
+<li><b>Deployed together, no wipe:</b> <code>pr119-r2</code> and <code>tag-streams</code> change the protocol between frontend and shard. <code>pr119-r2</code> also changes when leases are invalidated, which bears on 3.4.</li>
+<li><b>Schema changes ahead of the deployment:</b> <code>pr53</code>, <code>pr118</code> and <code>jobserver</code> are really ahead. <code>pr117</code>, <code>pr144</code>, <code>pr123</code>, <code>action-timeout</code> and <code>exec-compatible-with</code> are deployed at an earlier revision. How much of the cache each invalidates was not checked, except for <code>pr123</code> above.</li>
+<li>The <code>btree-lists</code> and <code>btree-speed</code> branches are in the deployment.</li>
+</ul>
+
+<h3>10.4 Recommendation</h3>
 
 <div class="box">
 <ul>
-<li><b>Now: (a) only as a pause.</b> It is safe and it stops the walks. It does not stop the churn, and main cannot be run past the wrap with any fraction.</li>
-<li><b>Then: (d), wipe, deploy the byte-spaced timeline, fraction 0.2.</b> The walk threshold then sits where the position refresh is already certain, and readers keep a 42 GB margin.</li>
-<li><b>(b) is the conservative fallback</b> if the margin of (d) is judged too small: more rewrites, all through blocking walks, but in small steps.</li>
-<li><b>Not (c).</b> After the wrap it loses objects that tags still reference.</li>
+<li><b>Now: keep builds paused.</b> Option (a) is safe for the invariants, but every build on main moves data back into the old bucket and uses up the 27.9 GB. Use it only if builds must run before the next deployment.</li>
+<li><b>Next deployment: (e).</b> Timeline on the deployed revision, fraction 0.2, clean restart, then one deliberate cache-only pass over the comparison set before builds resume.</li>
+<li><b>Wipe and (d) instead</b> if the builds in use pass <code>--action_credential_hosts</code> and the new credentials revision ships too (the cache is then cold anyway), or if a restart is unclean, or if main ran for long in between.</li>
+<li><b>(b) is the conservative fallback</b> if a 42 GB reader margin is judged too small.</li>
+<li><b>Not (c).</b> Its reader margin is the lookahead only, and after the wrap it rebuilds what builds did not touch in time.</li>
 </ul>
-<p>Limits of this advice: the step sizes and ratios are estimates. The reproduction (section 7) should be run with (d) before or right after it is deployed. All wipe options rely on clean restarts: an unclean one invalidates every lease.</p>
+<p>Limits of this advice: the drain size, step sizes and ratios are estimates, and none of the options has been run. The reproduction (section 7) should cover (d), and (e)'s reload of an old timeline, before or right after deployment.</p>
 </div>
 
-<h3>10.4 How long the fix takes</h3>
+<h3>10.5 How long the fix takes</h3>
 
 <p>Working days, estimated <span class="e">[E]</span>, including tests and the measurements of section 7.</p>
 <table>
@@ -506,7 +574,7 @@
 <li>All file and line citations were confirmed. The simulation was confirmed as a faithful port.</li>
 <li>Confirmed and folded in: the new timeline does not rescue existing data (3.6); the reader margin shrinks without a second threshold (4.2, 4.5); the lease of a rewritten object must be specified (4.2); the store's lease was probably below the watermark all along, which explains the baseline (3.4); <code>UploadDag</code> needs the due flag (4.2); the frontend queue needs a cap, split limits, promotion and tag bookkeeping (4.3); token return and slot share (4.4); a dropped record expires all older buckets (4.6); position refreshes are outside the budget (4.1); the reproduction needs a longer write phase (7).</li>
 <li>Partly refuted, reworded: the 196 GB deadline is the conservative end of a range (3.6); loop 2 does disappear, but entries can still be forced by a threshold (3.7).</li>
-<li>The update in section 3 and the stopgap section (10) were added afterwards and have not been through this review.</li>
+<li>The update in section 3 and the stopgap section (10) were added afterwards and went through a second review and refute pass. Confirmed and folded in: the credentials change is already deployed, so it does not make a wipe free; the drain is at most 33 GB; overwriting starts after 27.9 GB of writes, not earlier; running main further undoes what the incident copied forward; the timeline must be applied on the deployed revision; a position refresh does not renew a tag's lease, so walks in (d) are not cheap; the list of branches ahead of the deployment. Reworded after partial refutation: the reader margin under fraction 0, and how long (a) lasts.</li>
 <li>Not verified: the comparison used by the in-memory leases map, which lives in a dependency. The block-device one treats equal as valid.</li>
 </ul>
 
