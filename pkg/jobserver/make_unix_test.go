@@ -11,9 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
-
-	"bonanza.build/pkg/jobserver"
 
 	"github.com/stretchr/testify/require"
 
@@ -60,10 +57,10 @@ func TestPoolMake(t *testing.T) {
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(directory, "Makefile"), []byte(makefile.String()), 0o644))
 
-	pool := jobserver.NewPool(slots, 5*time.Millisecond)
+	pool := newPool(t, slots)
 	fifoPath := filepath.Join(directory, "fifo")
 	require.NoError(t, unix.Mkfifo(fifoPath, 0o600))
-	release, err := pool.AddFIFO(fifoPath)
+	release, err := pool.AddFIFO(fifoPath, 0)
 	require.NoError(t, err)
 
 	cmd := exec.Command(makePath, "-C", directory)

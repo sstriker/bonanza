@@ -125,6 +125,7 @@ type localExecutor struct {
 	workerID                            map[string]string
 	binaryEncoderFactory                model_encoding.BinaryEncoderFactory
 	jobserverPool                       *jobserver.Pool
+	sizeClass                           uint32
 	mountPath                           *path.Builder
 }
 
@@ -134,8 +135,9 @@ type localExecutor struct {
 // calling into a bb_runner process.
 //
 // Commands obtain job slots from a jobserver pool through a FIFO that
-// is stored in their build directory. The FIFO is opened through the
-// path at which the virtual file system is mounted.
+// is stored in their build directory, being guaranteed the ones of the
+// size class of the worker. The FIFO is opened through the path at
+// which the virtual file system is mounted.
 func NewLocalExecutor(
 	objectDownloader object.Downloader[object.GlobalReference],
 	objectStoreSemaphore *semaphore.Weighted,
@@ -158,6 +160,7 @@ func NewLocalExecutor(
 	workerID map[string]string,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
 	jobserverPool *jobserver.Pool,
+	sizeClass uint32,
 	mountPath *path.Builder,
 ) remoteworker.Executor[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]] {
 	e := &localExecutor{
@@ -188,6 +191,7 @@ func NewLocalExecutor(
 		workerID:                            workerID,
 		binaryEncoderFactory:                binaryEncoderFactory,
 		jobserverPool:                       jobserverPool,
+		sizeClass:                           sizeClass,
 		mountPath:                           mountPath,
 	}
 	// TODO: Allow passing in StringTemplate through configuration.
@@ -607,7 +611,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 				setStatus(status.Convert(util.StatusWrapWithCode(err, codes.FailedPrecondition, "Failed to convert path of jobserver FIFO")))
 				return result
 			}
-			releaseJobserver, err = e.jobserverPool.AddFIFO(fifoPathString)
+			releaseJobserver, err = e.jobserverPool.AddFIFO(fifoPathString, e.sizeClass)
 			if err != nil {
 				setStatus(status.Convert(util.StatusWrapWithCode(err, codes.FailedPrecondition, "Failed to provide access to jobserver")))
 				return result

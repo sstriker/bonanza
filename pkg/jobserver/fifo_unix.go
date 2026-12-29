@@ -18,9 +18,10 @@ type fifo struct {
 }
 
 // AddFIFO adds an action that obtains tokens through a FIFO that has
-// already been created. The function that is returned must be called
-// exactly once, when the action has completed.
-func (p *Pool) AddFIFO(path string) (func(), error) {
+// already been created, running on a worker of a given size class. The
+// function that is returned must be called exactly once, when the
+// action has completed.
+func (p *Pool) AddFIFO(path string, sizeClass uint32) (func(), error) {
 	// Opening the FIFO for both reading and writing ensures that
 	// this doesn't wait for the action to open it. It also prevents
 	// tokens from being discarded if the action closes it.
@@ -33,7 +34,7 @@ func (p *Pool) AddFIFO(path string) (func(), error) {
 		file.Close()
 		return nil, util.StatusWrap(err, "Failed to access file descriptor of jobserver FIFO")
 	}
-	return p.addPipe(&fifo{file: file, conn: conn}), nil
+	return p.addPipe(&fifo{file: file, conn: conn}, sizeClass), nil
 }
 
 // control runs a function against the file descriptor of the FIFO.

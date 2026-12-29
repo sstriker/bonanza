@@ -5,9 +5,13 @@ package jobserver
 
 import (
 	"math"
+	"math/bits"
 	"slices"
 	"sync"
 	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // pipe is a FIFO through which a single action obtains tokens. Actions
@@ -43,6 +47,9 @@ type member struct {
 	// tokens left in their pipe don't benefit from getting many more
 	// of them.
 	demand int
+	// Number of tokens the action is guaranteed to get if it can put
+	// them to use, based on the size class of its runner.
+	floor int
 	// Number of tokens that the action should have.
 	target int
 	// Whether a goroutine is waiting for the action to return tokens.
@@ -80,10 +87,43 @@ type Pool struct {
 	buffer []byte
 }
 
+// Runner of the worker, which may run actions concurrently.
+type Runner struct {
+	Concurrency uint64
+	SizeClass   uint32
+}
+
+// jobsOfSizeClass returns the number of jobs that an action running on
+// a worker of a given size class may run, which the pool guarantees
+// actions as far as they can use them. Size class zero means that all
+// workers of a platform have the same size, which is treated as one.
+func jobsOfSizeClass(sizeClass uint32) uint64 {
+	return uint64(max(sizeClass, 1))
+}
+
 // NewPool creates a pool that attempts to let actions run no more than
 // a given number of jobs at a time. While multiple actions obtain
 // tokens, they are redistributed at the provided interval.
-func NewPool(slots int, interval time.Duration) *Pool {
+//
+// Actions are guaranteed the jobs of the size class of their runner. If
+// the slots don't permit all runners to run that many jobs at the same
+// time, an error is returned. Without slots, every action runs a single
+// job.
+func NewPool(slots int, interval time.Duration, runners []Runner) (*Pool, error) {
+	if slots > 0 {
+		var runnerJobs uint64
+		for _, runner := range runners {
+			high, jobs := bits.Mul64(runner.Concurrency, jobsOfSizeClass(runner.SizeClass))
+			sum, carry := bits.Add64(runnerJobs, jobs, 0)
+			if high != 0 || carry != 0 {
+				sum = math.MaxUint64
+			}
+			runnerJobs = sum
+		}
+		if runnerJobs > uint64(slots) {
+			return nil, status.Errorf(codes.InvalidArgument, "Runners may run %d jobs in total, being their concurrency times their size class, which exceeds the %d slots of the jobserver", runnerJobs, slots)
+		}
+	}
 	tokens := make([]byte, slots)
 	for i := range tokens {
 		tokens[i] = '+'
@@ -93,7 +133,7 @@ func NewPool(slots int, interval time.Duration) *Pool {
 		interval: interval,
 		tokens:   tokens,
 		buffer:   make([]byte, max(slots, 1)),
-	}
+	}, nil
 }
 
 // Add an action that does not obtain tokens to the pool. As it runs a
@@ -118,8 +158,12 @@ func (p *Pool) remove() {
 // function that is returned must be called exactly once, when the
 // action has completed. Any tokens it still holds at that point become
 // available to others.
-func (p *Pool) addPipe(pipe pipe) func() {
-	m := &member{pipe: pipe}
+func (p *Pool) addPipe(pipe pipe, sizeClass uint32) func() {
+	m := &member{
+		pipe: pipe,
+		// The action runs one job without obtaining a token.
+		floor: int(min(jobsOfSizeClass(sizeClass)-1, uint64(p.slots))),
+	}
 	p.lock.Lock()
 	p.running++
 	p.members = append(p.members, m)

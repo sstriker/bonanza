@@ -77,6 +77,12 @@ message ApplicationConfiguration {
   // other commands. Each command may always run one job, meaning that
   // zero lets every command run one job.
   //
+  // Commands are guaranteed as many jobs as the size_class of their
+  // runner, as far as they can use them, with size class zero counting
+  // as one. They may run more if other commands don't use them. If
+  // set, this value must therefore be at least the sum of concurrency
+  // times size_class over all runners, or the worker refuses to start.
+  //
   // The jobserver uses a FIFO that is placed next to the input root
   // directory. This means that commands can't access it if bb_runner is
   // configured to chroot into the input root directory. The worker

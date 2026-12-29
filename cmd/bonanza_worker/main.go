@@ -116,8 +116,22 @@ func main() {
 		}
 
 		// Let commands share the processors of this system,
-		// regardless of the build directory and runner they use.
-		jobserverPool := jobserver.NewPool(int(configuration.GetJobserverSlots()), time.Second/20)
+		// regardless of the build directory and runner they use,
+		// while guaranteeing each of them the jobs of the size
+		// class of its runner.
+		var jobserverRunners []jobserver.Runner
+		for _, buildDirectoryConfiguration := range configuration.GetBuildDirectories() {
+			for _, runnerConfiguration := range buildDirectoryConfiguration.GetRunners() {
+				jobserverRunners = append(jobserverRunners, jobserver.Runner{
+					Concurrency: runnerConfiguration.GetConcurrency(),
+					SizeClass:   runnerConfiguration.GetSizeClass(),
+				})
+			}
+		}
+		jobserverPool, err := jobserver.NewPool(int(configuration.GetJobserverSlots()), time.Second/20, jobserverRunners)
+		if err != nil {
+			return util.StatusWrap(err, "Invalid jobserver configuration")
+		}
 
 		objectStoreSemaphore := semaphore.NewWeighted(configuration.GetObjectStoreConcurrency())
 		for _, buildDirectoryConfiguration := range configuration.GetBuildDirectories() {
@@ -250,6 +264,7 @@ func main() {
 						workerID,
 						model_encoding.NewBinaryEncoderFactory(configuration.GetPermitUnencryptedBinaryEncoders()),
 						jobserverPool,
+						runnerConfiguration.GetSizeClass(),
 						mountPath,
 					)
 

@@ -3,6 +3,7 @@
 package jobserver_test
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,9 +13,12 @@ import (
 
 	"bonanza.build/pkg/jobserver"
 
+	"github.com/buildbarn/bb-storage/pkg/testutil"
 	"github.com/stretchr/testify/require"
 
 	"golang.org/x/sys/unix"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // action that takes tokens from a jobserver, the way GNU make does.
@@ -24,10 +28,20 @@ type action struct {
 	release func()
 }
 
+func newPool(t *testing.T, slots int) *jobserver.Pool {
+	pool, err := jobserver.NewPool(slots, 5*time.Millisecond, nil)
+	require.NoError(t, err)
+	return pool
+}
+
 func newAction(t *testing.T, pool *jobserver.Pool) *action {
+	return newActionWithSizeClass(t, pool, 0)
+}
+
+func newActionWithSizeClass(t *testing.T, pool *jobserver.Pool, sizeClass uint32) *action {
 	path := filepath.Join(t.TempDir(), "fifo")
 	require.NoError(t, unix.Mkfifo(path, 0o600))
-	release, err := pool.AddFIFO(path)
+	release, err := pool.AddFIFO(path, sizeClass)
 	require.NoError(t, err)
 	a := &action{t: t}
 	a.release = func() {
@@ -81,14 +95,10 @@ func (a *action) put(count int) {
 }
 
 func TestPoolFIFO(t *testing.T) {
-	newPool := func() *jobserver.Pool {
-		return jobserver.NewPool(8, 5*time.Millisecond)
-	}
-
 	t.Run("SingleAction", func(t *testing.T) {
 		// Actions may run one job without holding a token. All
 		// of the others should be available immediately.
-		a := newAction(t, newPool())
+		a := newAction(t, newPool(t, 8))
 		require.Equal(t, 7, a.tryTake(100))
 		require.Equal(t, 0, a.takeAll())
 		a.put(7)
@@ -96,7 +106,7 @@ func TestPoolFIFO(t *testing.T) {
 	})
 
 	t.Run("IdleActionsDontHoldTokens", func(t *testing.T) {
-		pool := newPool()
+		pool := newPool(t, 8)
 		a1, a2 := newAction(t, pool), newAction(t, pool)
 		// Of the six tokens that remain, one should be kept
 		// available for the action that's not using any.
@@ -107,7 +117,7 @@ func TestPoolFIFO(t *testing.T) {
 	})
 
 	t.Run("ReclaimFromBusyAction", func(t *testing.T) {
-		pool := newPool()
+		pool := newPool(t, 8)
 		a1 := newAction(t, pool)
 		a1.take(7)
 
@@ -135,7 +145,7 @@ func TestPoolFIFO(t *testing.T) {
 	t.Run("KilledAction", func(t *testing.T) {
 		// Tokens that are never returned should become available
 		// to others once the action has completed.
-		pool := newPool()
+		pool := newPool(t, 8)
 		a1 := newAction(t, pool)
 		a1.take(7)
 		a2 := newAction(t, pool)
@@ -150,7 +160,7 @@ func TestPoolFIFO(t *testing.T) {
 		// be able to take tokens from others, or stall them by
 		// filling up their own FIFO. As tokens can't be told
 		// apart, they can use the ones they were given twice.
-		pool := newPool()
+		pool := newPool(t, 8)
 		a1, a2 := newAction(t, pool), newAction(t, pool)
 		a1.take(3)
 		for {
@@ -168,7 +178,7 @@ func TestPoolFIFO(t *testing.T) {
 	})
 
 	t.Run("MoreActionsThanSlots", func(t *testing.T) {
-		pool := newPool()
+		pool := newPool(t, 8)
 		var actions []*action
 		for range 10 {
 			actions = append(actions, newAction(t, pool))
@@ -184,7 +194,7 @@ func TestPoolFIFO(t *testing.T) {
 
 	t.Run("NoSlots", func(t *testing.T) {
 		// Without slots, every action runs a single job.
-		pool := jobserver.NewPool(0, 5*time.Millisecond)
+		pool := newPool(t, 0)
 		a1, a2 := newAction(t, pool), newAction(t, pool)
 		require.Equal(t, 0, a1.takeAll())
 		require.Equal(t, 0, a2.takeAll())
@@ -193,7 +203,7 @@ func TestPoolFIFO(t *testing.T) {
 	t.Run("ActionsWithoutFIFO", func(t *testing.T) {
 		// Actions that don't obtain tokens still run one job
 		// each, leaving fewer tokens for the others.
-		pool := newPool()
+		pool := newPool(t, 8)
 		release1, release2 := pool.Add(), pool.Add()
 		a := newAction(t, pool)
 		a.take(5)
@@ -208,7 +218,7 @@ func TestPoolFIFO(t *testing.T) {
 		// Clients that follow the protocol should together
 		// never run more jobs than there are slots, while
 		// eventually using all of them.
-		pool := newPool()
+		pool := newPool(t, 8)
 		actions := []*action{newAction(t, pool), newAction(t, pool), newAction(t, pool)}
 		var lock sync.Mutex
 		running, peak := len(actions), len(actions)
@@ -246,8 +256,63 @@ func TestPoolFIFO(t *testing.T) {
 		require.Equal(t, 8, peak)
 	})
 
+	t.Run("SizeClassFloor", func(t *testing.T) {
+		// An action on a runner of size class 16 should get the
+		// tokens of its size class once actions of size class 1
+		// return the ones they hold, and none of them should be
+		// given to the latter while it uses them.
+		pool := newPool(t, 18)
+		small1, small2 := newActionWithSizeClass(t, pool, 1), newActionWithSizeClass(t, pool, 1)
+		taken1, taken2 := small1.takeAll(), small2.takeAll()
+		require.Equal(t, 16, taken1+taken2)
+		large := newActionWithSizeClass(t, pool, 16)
+		small1.put(taken1)
+		small2.put(taken2)
+		large.take(15)
+		require.Equal(t, 0, small1.takeAll()+small2.takeAll()+large.takeAll())
+	})
+
+	t.Run("SizeClassBorrowing", func(t *testing.T) {
+		// Actions may use more tokens than their size class
+		// permits, if the others don't use them.
+		pool := newPool(t, 18)
+		large := newActionWithSizeClass(t, pool, 16)
+		large.take(15)
+		small := newActionWithSizeClass(t, pool, 1)
+		small.take(1)
+		require.Equal(t, 0, small.takeAll()+large.takeAll())
+
+		// Once the large action no longer uses its tokens, the
+		// small one should be able to use them.
+		large.put(15)
+		small.take(14)
+		require.Equal(t, 0, small.takeAll())
+	})
+
+	t.Run("TooManyRunnerJobs", func(t *testing.T) {
+		// The jobs of the size classes of all runners should
+		// fit in the slots, with size class zero counting as
+		// one, unless there are no slots.
+		runners := []jobserver.Runner{
+			{Concurrency: 2, SizeClass: 4},
+			{Concurrency: 8, SizeClass: 0},
+		}
+		_, err := jobserver.NewPool(15, 5*time.Millisecond, runners)
+		testutil.RequireEqualStatus(t, status.Error(codes.InvalidArgument, "Runners may run 16 jobs in total, being their concurrency times their size class, which exceeds the 15 slots of the jobserver"), err)
+		_, err = jobserver.NewPool(16, 5*time.Millisecond, runners)
+		require.NoError(t, err)
+		_, err = jobserver.NewPool(0, 5*time.Millisecond, runners)
+		require.NoError(t, err)
+
+		// Totals that don't fit in 64 bits should not wrap.
+		_, err = jobserver.NewPool(16, 5*time.Millisecond, []jobserver.Runner{
+			{Concurrency: math.MaxUint64, SizeClass: 2},
+		})
+		testutil.RequireEqualStatus(t, status.Error(codes.InvalidArgument, "Runners may run 18446744073709551615 jobs in total, being their concurrency times their size class, which exceeds the 16 slots of the jobserver"), err)
+	})
+
 	t.Run("MissingFIFO", func(t *testing.T) {
-		_, err := newPool().AddFIFO(filepath.Join(t.TempDir(), "fifo"))
+		_, err := newPool(t, 8).AddFIFO(filepath.Join(t.TempDir(), "fifo"), 0)
 		require.Error(t, err)
 	})
 }
