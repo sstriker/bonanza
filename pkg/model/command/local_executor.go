@@ -281,6 +281,9 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 
 	var virtualExecutionDuration time.Duration
 	var resultStatusCode codes.Code
+	// Error caused by the worker, as opposed to the action. Results
+	// of actions get cached, so it must not be part of those.
+	var errWorker error
 	result := model_core.MustBuildPatchedMessage(func(resultPatcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) *model_command_pb.ResultBuilder {
 		// Fetch the Command message, so that we know the arguments
 		// and environment variables of the process to spawn.
@@ -577,7 +580,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 				)
 			}
 			if s != virtual.StatusOK {
-				setStatus(status.New(codes.FailedPrecondition, "Failed to create jobserver FIFO"))
+				errWorker = status.Error(codes.FailedPrecondition, "Failed to create jobserver FIFO")
 				return result
 			}
 		}
@@ -603,17 +606,17 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 		if directivePaths.usesJobserver {
 			fifoPath, scopeWalker := e.mountPath.Join(path.VoidScopeWalker)
 			if err := path.Resolve(jobserverFIFOPath.ToComponentPath(), scopeWalker); err != nil {
-				setStatus(status.Convert(util.StatusWrapWithCode(err, codes.FailedPrecondition, "Failed to resolve path of jobserver FIFO")))
+				errWorker = util.StatusWrapWithCode(err, codes.FailedPrecondition, "Failed to resolve path of jobserver FIFO")
 				return result
 			}
 			fifoPathString, err := path.LocalFormat.GetString(fifoPath)
 			if err != nil {
-				setStatus(status.Convert(util.StatusWrapWithCode(err, codes.FailedPrecondition, "Failed to convert path of jobserver FIFO")))
+				errWorker = util.StatusWrapWithCode(err, codes.FailedPrecondition, "Failed to convert path of jobserver FIFO")
 				return result
 			}
 			releaseJobserver, err = e.jobserverPool.AddFIFO(fifoPathString, e.sizeClass)
 			if err != nil {
-				setStatus(status.Convert(util.StatusWrapWithCode(err, codes.FailedPrecondition, "Failed to provide access to jobserver")))
+				errWorker = util.StatusWrapWithCode(err, codes.FailedPrecondition, "Failed to provide access to jobserver")
 				return result
 			}
 		} else {
@@ -803,6 +806,10 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 		}
 		return result
 	})
+	if errWorker != nil {
+		result.Discard()
+		return nil, 0, 0, errWorker
+	}
 
 	// Store the result in an object. As objects cannot be empty,
 	// don't return a result reference if the result message is
