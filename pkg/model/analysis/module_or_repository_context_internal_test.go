@@ -3,6 +3,8 @@ package analysis
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -10,12 +12,15 @@ import (
 	"bonanza.build/pkg/label"
 	model_command "bonanza.build/pkg/model/command"
 	model_core "bonanza.build/pkg/model/core"
+	model_encoding "bonanza.build/pkg/model/encoding"
 	"bonanza.build/pkg/model/evaluation"
 	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_starlark "bonanza.build/pkg/model/starlark"
+	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_command_pb "bonanza.build/pkg/proto/model/command"
 	"bonanza.build/pkg/starlark/eval"
+	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 	"github.com/buildbarn/bb-storage/pkg/util"
@@ -527,5 +532,107 @@ func TestModuleOrRepositoryContextRepoPlatform(t *testing.T) {
 				"SourceTree copied_from_repo_platform/linux/usr/lib/jvm",
 			}, e.requests)
 		})
+	})
+}
+
+func TestModuleOrRepositoryContextCommandEnvironmentVariableList(t *testing.T) {
+	// The repo platform provides MAKEFLAGS and PATH.
+	repoEnvironmentVariables := map[string]protorecord.Built[model_command_pb.StringTemplateView]{
+		"MAKEFLAGS": model_command.NewPlainStringTemplate("-k"),
+		"PATH":      model_command.NewPlainStringTemplate("/bin"),
+	}
+	newContext := func() (*moduleOrRepositoryContext[model_core.CreatedObjectTree, model_core.CreatedObjectTree], *repoPlatformTestEnvironment) {
+		e := &repoPlatformTestEnvironment{
+			repoPlatformName: "linux",
+		}
+		var nodes []protorecord.Built[model_command_pb.EnvironmentVariableListView]
+		for _, name := range slices.Sorted(maps.Keys(repoEnvironmentVariables)) {
+			nodes = append(nodes, (&model_command_pb.EnvironmentVariableListBuilder{}).
+				SetLeaf((&model_command_pb.EnvironmentVariableBuilder{}).
+					SetName(name).
+					SetValue(repoEnvironmentVariables[name]).
+					Build()).
+				Build())
+		}
+		return &moduleOrRepositoryContext[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{
+			context:     t.Context(),
+			environment: e,
+			computer: &baseComputer[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{
+				referenceFormat: object.SHA256V1ReferenceFormat,
+			},
+			repoPlatformName: path.MustNewComponent(e.repoPlatformName),
+			actionCreators: &ActionCreators[model_core.CreatedObjectTree]{
+				CommandEnvironmentVariableList: model_core.NewDeterministicMessageObjectCreator[model_core.CreatedObjectTree, list_pb.ListView[model_command_pb.EnvironmentVariableListView]](
+					object.SHA256V1ReferenceFormat,
+					model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+				),
+			},
+			actionReaders: &ActionReaders[model_core.CreatedObjectTree]{},
+			repoPlatform: model_core.NewSimpleMessage[model_core.CreatedObjectTree](builderToView[model_analysis_pb.RegisteredRepoPlatform_ValueView](
+				(&model_analysis_pb.RegisteredRepoPlatform_ValueBuilder{}).SetRepoPlatform(
+					(&model_analysis_pb.RepoPlatformBuilder{}).
+						SetEnvironmentVariables(protorecord.BuildRepeatedMessage(nodes...)).
+						Build(),
+				),
+			)),
+		}, e
+	}
+	getEnvironmentVariables := func(t *testing.T, explicitEnvironment, executionRequirements map[string]string) (map[string][]byte, []string) {
+		mrc, e := newContext()
+		list, err := mrc.newCommandEnvironmentVariableList(explicitEnvironment, executionRequirements)
+		require.NoError(t, err)
+		environment := map[string]protorecord.Built[model_command_pb.StringTemplateView]{}
+		// Embed the list in a message, so that it can be viewed.
+		for _, node := range protorecord.ToView((&model_analysis_pb.RepoPlatformBuilder{}).SetEnvironmentVariables(list.Message).Build()).GetEnvironmentVariables().All() {
+			leaf := node.GetLeaf()
+			environment[leaf.GetName()] = protorecord.NewEmbedded(leaf.GetValue(), func(int) *int { panic("value does not contain links") })
+		}
+		return marshalEnvironment(environment), e.requests
+	}
+
+	t.Run("WithoutJobserver", func(t *testing.T) {
+		// The environment variables of the repo platform should
+		// be used, unless they are provided explicitly.
+		environment, requests := getEnvironmentVariables(t, map[string]string{"HOME": "/home", "PATH": "/usr/bin"}, map[string]string{"no-remote": ""})
+		require.Equal(
+			t,
+			marshalEnvironment(map[string]protorecord.Built[model_command_pb.StringTemplateView]{
+				"HOME":      model_command.NewPlainStringTemplate("/home"),
+				"MAKEFLAGS": model_command.NewPlainStringTemplate("-k"),
+				"PATH":      model_command.NewPlainStringTemplate("/usr/bin"),
+			}),
+			environment,
+		)
+		require.Empty(t, requests)
+	})
+
+	t.Run("JobserverWithExplicitMakeflags", func(t *testing.T) {
+		// The path of the jobserver FIFO should be appended to
+		// MAKEFLAGS provided to execute().
+		environment, requests := getEnvironmentVariables(t, map[string]string{"MAKEFLAGS": "-s"}, map[string]string{"supports-jobserver": ""})
+		require.Equal(
+			t,
+			marshalEnvironment(map[string]protorecord.Built[model_command_pb.StringTemplateView]{
+				"MAKEFLAGS": newTemplate("-s --jobserver-auth=fifo:", newJobserverPart("")),
+				"PATH":      model_command.NewPlainStringTemplate("/bin"),
+			}),
+			environment,
+		)
+		require.Empty(t, requests)
+	})
+
+	t.Run("JobserverWithRepoPlatformMakeflags", func(t *testing.T) {
+		// Otherwise it should be appended to MAKEFLAGS of the
+		// repo platform.
+		environment, requests := getEnvironmentVariables(t, map[string]string{}, map[string]string{"supports-jobserver": ""})
+		require.Equal(
+			t,
+			marshalEnvironment(map[string]protorecord.Built[model_command_pb.StringTemplateView]{
+				"MAKEFLAGS": newTemplate("-k --jobserver-auth=fifo:", newJobserverPart("")),
+				"PATH":      model_command.NewPlainStringTemplate("/bin"),
+			}),
+			environment,
+		)
+		require.Empty(t, requests)
 	})
 }

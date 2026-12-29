@@ -111,7 +111,8 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 
 // newCommandEnvironment converts the environment variables of a command
 // to StringTemplates, given the execution requirements of the action
-// created by ctx.actions.run().
+// created by ctx.actions.run(), or of the call to module_ctx.execute()
+// or repository_ctx.execute().
 //
 // Unlike Bazel, which ignores it, the "supports-jobserver" execution
 // requirement causes the path of a FIFO to be appended to MAKEFLAGS,

@@ -961,8 +961,38 @@ func bytesToValidString(p []byte) (string, bool) {
 // platform, overridden by the ones that are provided explicitly.
 // String templates contained in the environment variables of the repo
 // platform are preserved, so that they are expanded by the worker.
-func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) newCommandEnvironmentVariableList(environment map[string]string) (model_core.PatchedMessage[protorecord.Built[protorecord.RepeatedMessage[model_command_pb.EnvironmentVariableListView]], TMetadata], error) {
+//
+// If the execution requirements declare that the command supports the
+// jobserver, the path of its FIFO is appended to MAKEFLAGS. If MAKEFLAGS
+// is not provided explicitly, it is appended to the one of the repo
+// platform.
+func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) newCommandEnvironmentVariableList(explicitEnvironment, executionRequirements map[string]string) (model_core.PatchedMessage[protorecord.Built[protorecord.RepeatedMessage[model_command_pb.EnvironmentVariableListView]], TMetadata], error) {
 	var badMessage model_core.PatchedMessage[protorecord.Built[protorecord.RepeatedMessage[model_command_pb.EnvironmentVariableListView]], TMetadata]
+	environment, err := newCommandEnvironment(
+		explicitEnvironment,
+		executionRequirements,
+		func() (model_command_pb.StringTemplateView, error) {
+			makeflags, err := btree.Find(
+				mrc.context,
+				mrc.actionReaders.CommandEnvironmentVariableList,
+				model_core.Nested(mrc.repoPlatform, mrc.repoPlatform.Message.GetRepoPlatform().GetEnvironmentVariables()),
+				model_command.EnvironmentVariableListSummarizer,
+				func(leaf model_command_pb.EnvironmentVariableView) int {
+					return strings.Compare("MAKEFLAGS", leaf.GetName())
+				},
+				func(firstName string) int {
+					return strings.Compare("MAKEFLAGS", firstName)
+				},
+			)
+			if err != nil {
+				return model_command_pb.StringTemplateView{}, err
+			}
+			return makeflags.Message.GetValue(), nil
+		},
+	)
+	if err != nil {
+		return badMessage, err
+	}
 	builder := btree.NewBuilder(
 		mrc.context,
 		newActionBTreeOptions(mrc.computer.referenceFormat, mrc.environment),
@@ -980,7 +1010,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) newCommandEnvironme
 			model_core.NewSimplePatchedMessage[TMetadata](
 				(&model_command_pb.EnvironmentVariableBuilder{}).
 					SetName(name).
-					SetValue(model_command.NewPlainStringTemplate(environment[name])).
+					SetValue(environment[name]).
 					Build(),
 			),
 			name,
@@ -1057,6 +1087,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 	var arguments []any
 	timeout := int64(600)
 	environment := map[string]string{}
+	var executionRequirements map[string]string
 	quiet := true
 	workingDirectory := mrc.defaultWorkingDirectoryPath
 	if err := eval.UnpackArgs(
@@ -1069,6 +1100,11 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 		)),
 		"timeout?", unpack.Bind(&timeout, unpack.Int[int64]()),
 		"environment?", unpack.Bind(&environment, unpack.Dict(unpack.String, unpack.String)),
+		// Unlike Bazel, execute() accepts execution
+		// requirements, so that commands can declare that
+		// they support the jobserver in the same way as
+		// actions created by ctx.actions.run().
+		"execution_requirements?", unpack.Bind(&executionRequirements, unpack.IfNotNone(unpack.Dict(unpack.String, unpack.String))),
 		"quiet?", unpack.Bind(&quiet, unpack.Bool),
 		"working_directory?", unpack.Bind(&workingDirectory, mrc.pathUnpackerInto),
 	); err != nil {
@@ -1101,7 +1137,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 		return nil, err
 	}
 
-	environmentVariableList, err := mrc.newCommandEnvironmentVariableList(environment)
+	environmentVariableList, err := mrc.newCommandEnvironmentVariableList(environment, executionRequirements)
 	if err != nil {
 		return nil, err
 	}
