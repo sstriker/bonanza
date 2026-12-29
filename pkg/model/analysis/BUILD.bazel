@@ -243,6 +243,7 @@ go_test(
         "query_expansion_test.go",
         "query_result_test.go",
         "query_targets_test.go",
+        "raw_action_result_internal_test.go",
         "registered_execution_platforms_test.go",
         "registered_repo_platform_test.go",
         "registered_toolchain_patterns_test.go",

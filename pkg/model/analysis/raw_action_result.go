@@ -109,6 +109,88 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 	}), nil
 }
 
+// newCommandEnvironment converts the environment variables of a command
+// to StringTemplates, given the execution requirements of the action
+// created by ctx.actions.run().
+//
+// Unlike Bazel, which ignores it, the "supports-jobserver" execution
+// requirement causes the path of a FIFO to be appended to MAKEFLAGS,
+// through which tools that implement the jobserver protocol of GNU make
+// obtain job slots. This lets actions use processors of the worker that
+// are idle, without making the number of jobs part of the action. Tools
+// ignore the jobserver if a number of jobs is specified explicitly. If
+// env does not contain MAKEFLAGS, the value the command would otherwise
+// inherit is obtained by calling getInheritedMakeflags. It may return
+// a StringTemplate that is not set.
+//
+// TODO: Provide a way to place the path in arguments, for tools that
+// don't read MAKEFLAGS.
+func newCommandEnvironment(env, executionRequirements map[string]string, getInheritedMakeflags func() (model_command_pb.StringTemplateView, error)) (map[string]protorecord.Built[model_command_pb.StringTemplateView], error) {
+	environment := make(map[string]protorecord.Built[model_command_pb.StringTemplateView], len(env)+1)
+	for name, value := range env {
+		environment[name] = model_command.NewPlainStringTemplate(value)
+	}
+	if _, ok := executionRequirements["supports-jobserver"]; ok {
+		var makeflags model_command_pb.StringTemplateView
+		if value, ok := environment["MAKEFLAGS"]; ok {
+			makeflags = protorecord.ToView(value)
+		} else {
+			var err error
+			makeflags, err = getInheritedMakeflags()
+			if err != nil {
+				return nil, err
+			}
+		}
+		value, err := appendJobserverToMakeflags(makeflags)
+		if err != nil {
+			return nil, fmt.Errorf("environment variable \"MAKEFLAGS\": %w", err)
+		}
+		environment["MAKEFLAGS"] = value
+	}
+	return environment, nil
+}
+
+// appendJobserverToMakeflags appends the option that names the FIFO of
+// the jobserver to a value of MAKEFLAGS, which may not be set.
+func appendJobserverToMakeflags(makeflags model_command_pb.StringTemplateView) (protorecord.Built[model_command_pb.StringTemplateView], error) {
+	option := "--jobserver-auth=fifo:"
+	prefix := ""
+	var parts []protorecord.Built[model_command_pb.StringTemplate_PartView]
+	if makeflags.IsSet() {
+		prefix = makeflags.GetPrefix()
+		existingParts := makeflags.GetParts()
+		if prefix != "" || existingParts.Len() > 0 {
+			option = " " + option
+		}
+		for index, part := range existingParts.All() {
+			suffix := part.GetSuffix()
+			if index == existingParts.Len()-1 {
+				suffix += option
+			}
+			partBuilder := (&model_command_pb.StringTemplate_PartBuilder{}).SetSuffix(suffix)
+			switch part.WhichDirective() {
+			case model_command_pb.StringTemplate_Part_InputRootAbsolutePath_case:
+				partBuilder.SetInputRootAbsolutePath((&wellknown.EmptyBuilder{}).Build())
+			case model_command_pb.StringTemplate_Part_JobserverFifoAbsolutePath_case:
+				partBuilder.SetJobserverFifoAbsolutePath((&wellknown.EmptyBuilder{}).Build())
+			default:
+				return protorecord.Built[model_command_pb.StringTemplateView]{}, fmt.Errorf("part at index %d does not contain a known directive", index)
+			}
+			parts = append(parts, partBuilder.Build())
+		}
+	}
+	if len(parts) == 0 {
+		prefix += option
+	}
+	parts = append(parts, (&model_command_pb.StringTemplate_PartBuilder{}).
+		SetJobserverFifoAbsolutePath((&wellknown.EmptyBuilder{}).Build()).
+		Build())
+	return (&model_command_pb.StringTemplateBuilder{}).
+		SetPrefix(prefix).
+		SetParts(protorecord.BuildRepeatedMessage(parts...)).
+		Build(), nil
+}
+
 // newEnvironmentVariableList creates a B-tree of environment variables
 // of a command, sorted by name.
 func newEnvironmentVariableList[TMetadata model_core.ReferenceMetadata](

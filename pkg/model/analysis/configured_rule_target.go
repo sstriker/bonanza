@@ -2316,9 +2316,16 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 	}
 	defer argsList.Discard()
 
-	envTemplates := make(map[string]protorecord.Built[model_command_pb.StringTemplateView], len(env))
-	for name, value := range env {
-		envTemplates[name] = model_command.NewPlainStringTemplate(value)
+	envTemplates, err := newCommandEnvironment(
+		env,
+		executionRequirements,
+		// TODO: Respect use_default_shell_env.
+		func() (model_command_pb.StringTemplateView, error) {
+			return model_command_pb.StringTemplateView{}, nil
+		},
+	)
+	if err != nil {
+		return nil, err
 	}
 	envList, err := newEnvironmentVariableList(
 		rc.context,
