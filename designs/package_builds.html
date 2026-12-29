@@ -20,187 +20,196 @@ svg{max-width:100%;height:auto;display:block;margin:0 auto}svg text{font:12px -a
 </head>
 <body>
 
-<p class="meta">Design note · Bonanza scheduler and worker · upstream main <code>4eee57cf</code>, jobserver branch (#173) <code>75bb7696</code>, bb-remote-execution <code>b8de922b</code></p>
+<p class="meta">Design note · Bonanza scheduler and worker · upstream main <code>4eee57cf</code>, jobserver branch (#173) <code>3a6e04ed</code>, bb-remote-execution <code>b8de922b</code> · revised 2026-12-29: elastic by default</p>
 <h1>Placing and sizing actions that build whole packages</h1>
 <div class="decision"><strong>Decision.</strong>
-The size class of a worker slot is its reservation: a slot of size class <em>c</em> guarantees its action <em>c</em> jobs and the memory that the deployment assigns to <em>c</em>.
-The jobserver of #173 makes the processor part real (a floor of <em>c</em> − 1 tokens) and lets the action borrow processors that nobody else uses.
-An action may declare the smallest size class it accepts with the execution requirement <code>cpu:N</code>; without it, it starts on the smallest size class.
-A command that ran to completion is final on any size class, whatever its exit code. Only a timeout or a failure of the worker itself, such as an out-of-memory kill, is retried on the largest. This narrows today's rule, which repeats every failure.
-The scheduler keeps choosing slots the way it does. It needs no knowledge of machines, and workers need no admission control.
-The scaling signal is the number of outstanding tasks per size class, which the scheduler already exports.</div>
+A package build has no single size. It runs on a small reservation, a slot of size class 1, and borrows the rest of its machine through the jobserver of #173 while its phases can use it. A reservation is a minimum, never the peak.
+A larger reservation, <code>cpu:N</code>, is an opt-in for builds with a deadline or a measured contention problem.
+Because such builds hold one slot while they use a whole machine, slots do not measure their load. Workers therefore export how many tokens their builds want and do not get, and the autoscaler counts jobs wanted per machine next to outstanding tasks.
+Proposed, and for Ed to agree: the scheduler places a build that uses the jobserver on a machine that reports room, and otherwise chooses slots as it does today.
+A second size class, and with it the rule that a command that ran to completion is final, is only needed once a build is shown to need a floor.</div>
 
-<figure><svg viewBox="0 0 880 400" width="880" role="img" aria-label="Flow of an action from declaration to scaling">
+<figure><svg viewBox="0 0 880 440" width="880" role="img" aria-label="Flow of a package build from declaration to placement and scaling">
 <defs>
 <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1b1f24"/></marker>
-<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#b42318"/></marker>
 <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1a7f37"/></marker>
 <marker id="ac" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#0b5cad"/></marker>
 </defs>
 <!-- action -->
-<rect x="10" y="40" width="170" height="120" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/>
-<text x="95" y="58" text-anchor="middle" font-weight="600">Action</text>
+<rect x="10" y="40" width="180" height="140" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/>
+<text x="100" y="58" text-anchor="middle" font-weight="600">Action</text>
 <text x="20" y="80">in plain text:</text>
 <text x="28" y="97">execution timeout</text>
 <text x="28" y="113">stable fingerprint</text>
-<text x="28" y="129" style="fill:#0b5cad">minimum size class (new)</text>
-<text x="20" y="150" style="fill:#5b6570">encrypted: the command</text>
+<text x="28" y="129" style="fill:#0b5cad">uses the jobserver (new)</text>
+<text x="28" y="145" style="fill:#5b6570">minimum size class (later)</text>
+<text x="20" y="168" style="fill:#5b6570">encrypted: the command</text>
 <!-- scheduler -->
-<rect x="230" y="20" width="230" height="170" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/>
-<text x="345" y="38" text-anchor="middle" font-weight="600">Scheduler (one platform)</text>
-<rect x="242" y="48" width="206" height="38" rx="3" fill="#fff" stroke="#c9d1d9"/>
-<text x="345" y="63" text-anchor="middle">initial size class analyzer</text>
-<text x="345" y="79" text-anchor="middle" style="fill:#0b5cad">smallest class ≥ declared minimum</text>
-<rect x="242" y="100" width="206" height="34" rx="3" fill="#fff" stroke="#c9d1d9"/>
-<text x="345" y="121" text-anchor="middle">queue, size class 1</text>
-<rect x="242" y="144" width="206" height="34" rx="3" fill="#fff" stroke="#c9d1d9"/>
-<text x="345" y="165" text-anchor="middle">queue, size class 4 (largest)</text>
-<line x1="180" y1="100" x2="227" y2="80" stroke="#1b1f24" marker-end="url(#a)"/>
-<!-- machine -->
-<rect x="520" y="20" width="350" height="170" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/>
-<text x="695" y="38" text-anchor="middle" font-weight="600">Worker machine, 16 processors, jobserver_slots = 16</text>
-<rect x="532" y="100" width="150" height="34" rx="3" fill="#fff" stroke="#c9d1d9"/>
-<text x="607" y="121" text-anchor="middle">8 slots × size class 1</text>
-<rect x="532" y="144" width="150" height="34" rx="3" fill="#fff" stroke="#c9d1d9"/>
-<text x="607" y="165" text-anchor="middle">2 slots × size class 4</text>
-<rect x="712" y="100" width="146" height="78" rx="3" fill="#fff" stroke="#1a7f37"/>
-<text x="785" y="118" text-anchor="middle" font-weight="600" style="fill:#1a7f37">jobserver pool</text>
-<text x="785" y="136" text-anchor="middle">floor: class − 1 tokens</text>
-<text x="785" y="152" text-anchor="middle">borrow: what is spare</text>
-<text x="785" y="168" text-anchor="middle" style="fill:#5b6570">8·1 + 2·4 = 16 ≤ 16</text>
-<line x1="448" y1="117" x2="529" y2="117" stroke="#1b1f24" marker-end="url(#a)"/>
-<line x1="448" y1="161" x2="529" y2="161" stroke="#1b1f24" marker-end="url(#a)"/>
-<text x="489" y="111" text-anchor="middle" style="fill:#5b6570">task</text>
-<text x="489" y="155" text-anchor="middle" style="fill:#5b6570">task</text>
-<line x1="682" y1="117" x2="709" y2="124" stroke="#1a7f37" marker-end="url(#ag)"/>
-<line x1="682" y1="161" x2="709" y2="154" stroke="#1a7f37" marker-end="url(#ag)"/>
-<text x="532" y="62" style="fill:#5b6570">Every slot is a scheduler worker. The reservations of all</text>
-<text x="532" y="78" style="fill:#5b6570">slots together never exceed the machine.</text>
-<!-- retry -->
-<path d="M607,178 V204 H345 V193" fill="none" stroke="#b42318" marker-end="url(#ab)"/>
-<text x="476" y="221" text-anchor="middle" style="fill:#b42318">timed out or no result below the largest class: run again on the largest</text>
+<rect x="230" y="20" width="240" height="190" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/>
+<text x="350" y="38" text-anchor="middle" font-weight="600">Scheduler (one platform)</text>
+<rect x="242" y="48" width="216" height="30" rx="3" fill="#fff" stroke="#c9d1d9"/>
+<text x="350" y="68" text-anchor="middle">queue, size class 1</text>
+<rect x="242" y="90" width="216" height="108" rx="3" fill="#fff" stroke="#c9d1d9"/>
+<text x="252" y="108" font-weight="600">Which idle slot</text>
+<text x="252" y="126">1. closest invocation</text>
+<text x="252" y="143" style="fill:#0b5cad">2. for jobserver tasks: a machine</text>
+<text x="266" y="158" style="fill:#0b5cad">that reports room (new)</text>
+<text x="252" y="175">3. the machine used last; else</text>
+<text x="266" y="190">today's order</text>
+<line x1="190" y1="100" x2="227" y2="80" stroke="#1b1f24" marker-end="url(#a)"/>
+<!-- machines -->
+<rect x="530" y="20" width="340" height="88" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/>
+<text x="540" y="38" font-weight="600">Machine A, 16 processors, 16 slots of class 1</text>
+<rect x="540" y="48" width="320" height="16" fill="#1a7f37"/>
+<text x="700" y="60" text-anchor="middle" style="fill:#fff">5 builds compiling: all 16 jobs in use</text>
+<text x="540" y="82">unmet tokens: 29 · spare jobs: 0</text>
+<text x="540" y="99" style="fill:#5b6570">its idle slots are passed over for a build</text>
+<rect x="530" y="122" width="340" height="88" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/>
+<text x="540" y="140" font-weight="600">Machine B, same shape</text>
+<rect x="540" y="150" width="140" height="16" fill="#1a7f37"/>
+<rect x="680" y="150" width="180" height="16" fill="#fff" stroke="#c9d1d9"/>
+<text x="610" y="162" text-anchor="middle" style="fill:#fff">2 builds, 3 small</text>
+<text x="770" y="162" text-anchor="middle" style="fill:#5b6570">9 spare</text>
+<text x="540" y="184">unmet tokens: 0 · spare jobs: 9</text>
+<text x="540" y="201" style="fill:#5b6570">the next build goes here</text>
+<path d="M458,160 H500 V166 H527" fill="none" stroke="#1b1f24" marker-end="url(#a)"/>
+<text x="497" y="182" text-anchor="middle" style="fill:#5b6570">task</text>
+<path d="M527,64 H495 V118 H462" fill="none" stroke="#0b5cad" marker-end="url(#ac)"/>
+<path d="M527,140 H495 V118" fill="none" stroke="#0b5cad"/>
+<text x="494" y="52" text-anchor="middle" style="fill:#0b5cad">spare jobs</text>
 <!-- result -->
-<path d="M785,178 V250 H95 V163" fill="none" stroke="#1b1f24" stroke-dasharray="5 3" marker-end="url(#a)"/>
-<text x="440" y="244" text-anchor="middle">result: exit code, resource usage, worker ID, phase timings</text>
+<path d="M700,210 V246 H100 V183" fill="none" stroke="#1b1f24" stroke-dasharray="5 3" marker-end="url(#a)"/>
+<text x="400" y="240" text-anchor="middle">result: exit code, resource usage, worker ID, phase timings</text>
 <!-- scaling -->
-<rect x="230" y="290" width="230" height="70" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/>
-<text x="345" y="308" text-anchor="middle" font-weight="600">Prometheus</text>
-<text x="345" y="326" text-anchor="middle">outstanding tasks per size class</text>
-<text x="345" y="342" text-anchor="middle" style="fill:#5b6570">scheduled − finished executing</text>
-<rect x="520" y="290" width="350" height="70" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/>
-<text x="695" y="308" text-anchor="middle" font-weight="600">Autoscaler</text>
-<text x="695" y="326" text-anchor="middle">machines = max over classes of</text>
-<text x="695" y="342" text-anchor="middle">⌈outstanding(c) / slots of class c per machine⌉</text>
-<path d="M300,190 V287" fill="none" stroke="#0b5cad" marker-end="url(#ac)"/>
-<text x="306" y="275" style="fill:#0b5cad">existing counters</text>
-<line x1="460" y1="325" x2="517" y2="325" stroke="#0b5cad" marker-end="url(#ac)"/>
-<path d="M830,290 V193" fill="none" stroke="#0b5cad" marker-end="url(#ac)"/>
-<text x="824" y="275" text-anchor="end" style="fill:#0b5cad">start or stop machines</text>
-<text x="10" y="390" style="fill:#5b6570">Blue: the new field and how the existing counters are read. Red: an existing path, narrowed (3.4). The rest exists on main or in #173.</text>
-</svg><figcaption>Figure 1. An action that declares a minimum size is queued for slots of that size class; the worker turns the class into an entitlement to jobs, and the count of outstanding tasks per class tells the autoscaler how many machines are needed.</figcaption></figure>
+<rect x="230" y="300" width="240" height="88" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/>
+<text x="350" y="318" text-anchor="middle" font-weight="600">Prometheus</text>
+<text x="350" y="338" text-anchor="middle">outstanding tasks, from the scheduler</text>
+<text x="350" y="356" text-anchor="middle" style="fill:#0b5cad">jobs in use, unmet tokens: workers (new)</text>
+<text x="350" y="374" text-anchor="middle" style="fill:#5b6570">A: 29, B: 0</text>
+<rect x="530" y="300" width="340" height="88" rx="5" fill="#f5f7f9" stroke="#c9d1d9"/>
+<text x="700" y="318" text-anchor="middle" font-weight="600">Autoscaler</text>
+<text x="700" y="338" text-anchor="middle">per machine: jobs wanted =</text>
+<text x="700" y="356" text-anchor="middle">min(jobs in use + unmet tokens, 24)</text>
+<text x="700" y="374" text-anchor="middle">machines = ⌈Σ jobs wanted / 16⌉, or more for tasks</text>
+<path d="M300,210 V297" fill="none" stroke="#0b5cad" marker-end="url(#ac)"/>
+<text x="306" y="285" style="fill:#0b5cad">existing counters</text>
+<path d="M640,210 V270 H420 V297" fill="none" stroke="#0b5cad" marker-end="url(#ac)"/>
+<text x="530" y="264" text-anchor="middle" style="fill:#0b5cad">new counters</text>
+<line x1="470" y1="344" x2="527" y2="344" stroke="#0b5cad" marker-end="url(#ac)"/>
+<path d="M840,300 V213" fill="none" stroke="#0b5cad" marker-end="url(#ac)"/>
+<text x="834" y="285" text-anchor="end" style="fill:#0b5cad">start or stop machines</text>
+<text x="10" y="416" style="fill:#5b6570">Blue: new. The numbers are an example, not a measurement. A: min(16 + 29, 24) = 24 jobs wanted. B: 7 + 0 = 7.</text>
+<text x="10" y="432" style="fill:#5b6570">Together 31, which is 2 machines. The 10 outstanding tasks alone ask for 1.</text>
+</svg><figcaption>Figure 1. A package build takes one slot of class 1 and borrows processors. Workers say how many tokens their builds want and do not get, and how many jobs are spare. The autoscaler uses the first to size the cluster, the scheduler the second to place the next build.</figcaption></figure>
 
 <h2>1. Problem</h2>
-<p>buildstream-bazel converts freedesktop-sdk. Each element is one command that builds a whole package with make, Ninja, Meson, CMake or Cargo. Most come from <code>repository_ctx.execute()</code> and <code>module_ctx.execute()</code>, some are rule actions. They range from seconds on one processor to an hour on all of them, with large memory peaks while linking. Thousands of small single-threaded commands run between them. Bazel-native builds have the opposite shape: many small actions that each use one processor.</p>
-<p>Bonanza counts capacity in slots. A slot is one scheduler worker that runs one action. Nothing states how heavy an action is:</p>
+<p>buildstream-bazel converts freedesktop-sdk. Each element is one command that builds a whole package with make, Ninja, Meson, CMake or Cargo. Most come from <code>repository_ctx.execute()</code> and <code>module_ctx.execute()</code>, some are rule actions. They range from seconds on one processor to an hour on all of them, with large memory peaks while linking, and thousands of small single-threaded commands run between them (as the task describes the workload; reported by the coordinating session). Bazel-native builds have the opposite shape: many small actions that each use one processor.</p>
+<p><strong>A package build does not have one size.</strong> Configure is serial. Compiling is as wide as the machine. Linking often drops to one job with a memory peak. Tests vary. Reserving the peak for the whole run leaves most of the reservation unused most of the time (figure 2). Using what is free while a phase can use it, and giving it back, is the general pattern for these builds. The jobserver of #173 does that within one machine.</p>
+<figure><svg viewBox="0 0 860 270" width="860" role="img" aria-label="Processors one package build uses over its run">
+<text x="20" y="18" font-weight="600">One package build on a 16-processor machine: jobs in use over its run</text>
+<line x1="180" y1="40" x2="180" y2="200" stroke="#1b1f24"/>
+<line x1="180" y1="200" x2="820" y2="200" stroke="#1b1f24"/>
+<text x="172" y="204" text-anchor="end">0</text><text x="172" y="124" text-anchor="end">8</text><text x="172" y="44" text-anchor="end">16</text>
+<text x="20" y="124" style="fill:#5b6570">jobs</text>
+<!-- borrowed -->
+<rect x="300" y="40" width="300" height="150" fill="#9fd3ae"/>
+<rect x="700" y="160" width="120" height="30" fill="#9fd3ae"/>
+<!-- floor -->
+<rect x="180" y="190" width="640" height="10" fill="#1a7f37"/>
+<!-- peak reservation -->
+<rect x="180" y="40" width="640" height="160" fill="none" stroke="#b42318" stroke-dasharray="6 4"/>
+<text x="240" y="100" text-anchor="middle" style="fill:#b42318">reserved</text><text x="240" y="116" text-anchor="middle" style="fill:#b42318">and idle</text>
+<text x="650" y="100" text-anchor="middle" style="fill:#b42318">reserved</text><text x="650" y="116" text-anchor="middle" style="fill:#b42318">and idle</text>
+<text x="450" y="112" text-anchor="middle">15 borrowed</text>
+<text x="760" y="179" text-anchor="middle">3 borrowed</text>
+<text x="240" y="218" text-anchor="middle">configure</text>
+<text x="450" y="218" text-anchor="middle">compile</text>
+<text x="650" y="218" text-anchor="middle">link, memory peak</text>
+<text x="760" y="218" text-anchor="middle">tests</text>
+<line x1="300" y1="200" x2="300" y2="206" stroke="#1b1f24"/><line x1="600" y1="200" x2="600" y2="206" stroke="#1b1f24"/><line x1="700" y1="200" x2="700" y2="206" stroke="#1b1f24"/>
+<rect x="180" y="238" width="14" height="10" fill="#1a7f37"/><text x="200" y="247">reservation of class 1: one job</text>
+<rect x="400" y="238" width="14" height="10" fill="#9fd3ae"/><text x="420" y="247">borrowed through the jobserver</text>
+<line x1="620" y1="243" x2="650" y2="243" stroke="#b42318" stroke-dasharray="6 4"/><text x="656" y="247" style="fill:#b42318">a reservation of the peak</text>
+<text x="20" y="264" style="fill:#5b6570">The shape is an illustration. Phase lengths and widths of real builds are not measured (section 8, stage 0).</text>
+</svg><figcaption>Figure 2. A build that reserves one job and borrows uses the machine when it can and frees it when it cannot. A build that reserves its peak keeps those processors from everyone else during configure, link and tests.</figcaption></figure>
+<p>Bonanza counts capacity in slots. A slot is one scheduler worker that runs one action. For builds that borrow, three things follow:</p>
 <ul>
-<li><strong>Placement.</strong> <code>task.schedule()</code> gives a task to <code>idleSynchronizingWorkers[0]</code> of the closest invocation that has idle workers. It does not know which machine a slot is on.</li>
-<li><strong>Reservation.</strong> With #173 as it is on the branch, an action is promised one job. A long build that shares a machine with many small actions can be left with one job for its whole run.</li>
-<li><strong>Memory.</strong> Nothing limits or reserves it.</li>
-<li><strong>Scaling.</strong> An autoscaler that divides outstanding tasks by slots per machine sees seven heavy builds as less than one machine.</li>
+<li><strong>Scaling.</strong> A build holds one slot while it uses a whole machine. An autoscaler that divides outstanding tasks by slots per machine sees seven such builds as less than one machine.</li>
+<li><strong>Placement.</strong> <code>task.schedule()</code> gives a task to <code>idleSynchronizingWorkers[0]</code> of the closest invocation that has idle workers. It does not know which machine a slot is on, or how busy that machine is. A build can land on a machine where five others already share 16 processors, while another machine is idle.</li>
+<li><strong>Memory.</strong> Nothing limits or reserves it. Borrowed processors bring memory use with them.</li>
 </ul>
-<p>On the AWS cluster this showed as one 16-vCPU worker with a load above 16 for 62 % of a build while only 3–7 tasks were outstanding, and no second machine starting (reported, section 9). The deployment now runs four slots per machine as a workaround (<code>aws-deployment</code> <code>85a71485</code>). That makes short tasks queue four times sooner and still promises a heavy build nothing.</p>
-<p>Runs with four slots show both halves (reported, section 9). In bursts of short commands the median command ran for 0.4–0.5 s and waited 1.6–3.1 s in the queue, while the load of the machines stayed below 5 of 16. In a run with a few heavy commands the load was still above 16 for 15 % of the time. With few slots, short commands queue while machines are nearly idle; with many, heavy commands pile onto one machine. No fixed number of equal slots suits both. That is the reason for slots of two sizes on one machine: small ones for short commands, reserved large ones for heavy builds.</p>
+<p>On the AWS cluster this showed as one 16-vCPU worker with a load above 16 for 62 % of a build while only 3–7 tasks were outstanding, and no second machine starting (reported, section 9). That run had no jobserver. The deployment now runs four slots per machine as a workaround (<code>aws-deployment</code> <code>85a71485</code>).</p>
+<p>Runs with four slots show the cost of capping slots instead (reported, section 9). In bursts of short commands the median command ran for 0.4–0.5 s and waited 1.6–3.1 s in the queue, while the load of the machines stayed below 5 of 16. In a run with a few heavy commands the load was still above 16 for 15 % of the time. With few slots, short commands queue while machines are nearly idle; with many, heavy commands pile onto one machine. No fixed number of equal slots suits both. The answer in this note is to keep many small slots and to make the load of the builds on them visible, to the autoscaler and to the scheduler.</p>
 
 <h2>2. Supporting a Bazel feature: status, reach, decision</h2>
 <table>
-<tr><th>Status</th><td>Bazel has static reservations for <em>local</em> execution: the <code>cpu:N</code> and <code>resources:&lt;name&gt;:&lt;amount&gt;</code> execution requirements, <code>resource_set</code> on <code>ctx.actions.run()</code> ("if this action is run locally"), and <code>--local_resources</code>. For remote execution it sends <code>exec_properties</code> as REv2 platform properties. REv2 standardises only <code>OSFamily</code> and <code>ISA</code>; every server has its own names for size: Buildfarm <code>min-cores</code>/<code>max-mem</code>, BuildBuddy <code>EstimatedCPU</code>/<code>EstimatedMemory</code>, NativeLink operator-defined (section 9). Buildbarn has no request per action: workers announce a size class and the scheduler's analyzer picks one. Bonanza inherits Buildbarn's size classes. It parses <code>execution_requirements</code> and <code>resource_set</code>; of these only <code>supports-jobserver</code> has an effect (#173). <code>exec_properties</code> is a stub: a platform is a public key.</td></tr>
+<tr><th>Status</th><td>Bazel has static reservations for <em>local</em> execution: the <code>cpu:N</code> and <code>resources:&lt;name&gt;:&lt;amount&gt;</code> execution requirements, <code>resource_set</code> on <code>ctx.actions.run()</code> ("if this action is run locally"), and <code>--local_resources</code>. A reservation holds for the whole action. Bazel gives actions no jobserver (recalled, not verified). For remote execution it sends <code>exec_properties</code> as REv2 platform properties. REv2 standardises only <code>OSFamily</code> and <code>ISA</code>; every server has its own names for size: Buildfarm <code>min-cores</code>/<code>max-mem</code>, BuildBuddy <code>EstimatedCPU</code>/<code>EstimatedMemory</code>, NativeLink operator-defined (section 9). Buildbarn has no request per action: workers announce a size class and the scheduler's analyzer picks one. Bonanza inherits Buildbarn's size classes. It parses <code>execution_requirements</code> and <code>resource_set</code>; of these only <code>supports-jobserver</code> has an effect (#173). <code>exec_properties</code> is a stub: a platform is a public key.</td></tr>
 <tr><th>Reach</th><td>No ruleset relies on a size reaching a remote scheduler through execution requirements. The callers are the rules and repository rules that buildstream-bazel generates, and rules_foreign_cc-style rules.</td></tr>
-<tr><th>Decision</th><td>Use Bazel's existing key <code>cpu:N</code>. <strong>Unlike Bazel</strong>, Bonanza honours it for every action and on remote workers, as a minimum size class. Bazel uses it to reserve local processors and does not send it to a remote executor (not verified in Bazel's sources, section 9). <strong>Unlike Buildbarn</strong>, an action can state its size instead of having the scheduler learn it, and a size class guarantees jobs through the jobserver instead of being a label on a machine.</td></tr>
+<tr><th>Decision</th><td><strong>Unlike Bazel</strong>, the default is no static reservation: an action that sets <code>supports-jobserver</code> gets one job and borrows. Bazel's key <code>cpu:N</code> is kept as the opt-in for a larger minimum, honoured for every action and on remote workers; Bazel uses it to reserve local processors and does not send it to a remote executor (not verified in Bazel's sources, section 9). <strong>Unlike Buildbarn</strong>, workers tell the scheduler how much room their machine has, the load that drives scaling is counted in processors wanted and not only in tasks, and an action can state a minimum size instead of having the scheduler learn it.</td></tr>
 </table>
 
 <h2>3. Design</h2>
-<h3>3.1 What a size class means</h3>
-<p><code>RunnerConfiguration.size_class</code> is documented as "the size of this worker in terms of CPU count and memory size". This note fixes the unit: <strong>size class <em>c</em> ≥ 1 is <em>c</em> processors</strong>, and the deployment assigns it <em>c</em> × <em>m</em> of memory, where <em>m</em> is memory per processor of the machine type (2 GiB on c5d.4xlarge, estimated from its 32 GiB and 16 vCPUs).</p>
+<h3>3.1 The default: one job reserved, the rest borrowed</h3>
 <ul>
-<li>A slot is one unit of <code>RunnerConfiguration.concurrency</code>. Slots of different classes on one machine are different runners of the same <code>bonanza_worker</code>.</li>
-<li>The worker refuses to start if Σ concurrency × size_class &gt; <code>jobserver_slots</code> (being added in #173, reported by the coordinating session). So the reservations of all slots together never exceed the machine. The check needs <code>jobserver_slots</code> to be set on any worker with a non-zero size class.</li>
-<li>This gives <code>size_class</code> a unit that upstream does not prescribe. It comes with #173 and needs Ed's agreement there.</li>
-<li>More than one size class requires a predeclared platform queue: the scheduler rejects a second size class otherwise ("Cannot add multiple size classes to a platform queue that is not predeclared").</li>
-<li>Size class 0 keeps its meaning: one class, no reservation beyond the implicit job. The AWS and demo deployments are in that state today.</li>
+<li><strong>Every package build sets <code>supports-jobserver</code></strong> (#173: rule actions since <code>cf154d65</code>, <code>execute()</code> through its <code>execution_requirements</code> argument since <code>214a4c33</code>) and declares no size. It runs on a slot of the smallest size class.</li>
+<li><strong>Its reservation is one job</strong>, the implicit job of its first process. Everything above that is borrowed: tokens that nobody is entitled to and nobody else needs go to the actions that can use them (<code>allocate()</code>). When several builds want more than there is, the remainder is divided equally.</li>
+<li><strong>Giving back.</strong> A build that enters a narrow phase stops taking tokens; the pool sees them unread in its FIFO and moves them to others at its next interval. Tokens that jobs hold come back when those jobs end (<code>Pool.reclaim()</code>).</li>
+<li><strong>Slots.</strong> The default deployment has one size class and as many slots per machine as processors: 16 slots of class 1 on a 16-vCPU machine, <code>jobserver_slots</code> = 16. This is proposed, not deployed. Short commands then never wait for a slot while a processor is free. What stops builds from piling onto one machine is placement (3.7) and scaling (3.6), not a low slot count. It stays at 4 on AWS until the scaling signal is deployed (stage 3). Between stages 3 and 4 builds can still pile up, since placement is close to random until then; stage 3 measures how often.</li>
+<li><strong>Actions without the jobserver</strong> run one job, as on main.</li>
+<li><strong>What the default does not give.</strong> A build on a full machine can be left with one job for as long as the machine stays full. Tools that ignore the jobserver (the AWS session saw Ninja use it in 6 of 9 sightings) are not held to anything. Borrowing is within one machine: a build never moves.</li>
 <li>Commands of <code>execute()</code> share one stable input root path (<code>repoRuleStableInputRootPathUUID</code>), so they run one at a time per build directory. A deployment that runs package builds gives each slot a build directory and runner of its own, as AWS does.</li>
 </ul>
 
-<h3>3.2 What an action reserves and what it borrows (#173)</h3>
+<h3>3.2 What a size class means: a floor</h3>
+<p><code>RunnerConfiguration.size_class</code> is documented as "the size of this worker in terms of CPU count and memory size". #173 gives it a unit for processors (<code>7dd86fbd</code>):</p>
 <ul>
-<li><strong>Floor.</strong> An action on a slot of class <em>c</em> that uses the jobserver is entitled to <em>c</em> − 1 tokens next to its implicit job. This is being added to #173 next (reported); the branch at <code>75bb7696</code> has no floor yet.</li>
-<li><strong>Borrowing.</strong> Tokens that no floor claims and no action needs go to the actions that can use them (<code>allocate()</code>). A floor that its action does not use is lent out.</li>
-<li><strong>Taking back is not immediate.</strong> The pool can take unread tokens out of a FIFO at once. Tokens that jobs hold come back when those jobs end (<code>Pool.reclaim()</code>), which for a link can be minutes. A floor is an entitlement that is reached after that delay, not a processor guarantee at every instant.</li>
-<li><strong>Actions without the jobserver</strong> run one job, as on main. A slot of a larger class does not make them faster. It only keeps <em>c</em> − 1 processors free of other reservations.</li>
-<li>The floor is not a limit. A tool that ignores the jobserver (the AWS session saw Ninja use it in 6 of 9 sightings) can still start more jobs than it was given.</li>
+<li><strong>Size class <em>c</em> guarantees <em>c</em> jobs</strong>, as far as the action can use them: a floor of <em>c</em> − 1 tokens next to the implicit job. Size class zero counts as one.</li>
+<li><strong>The worker refuses to start</strong> if Σ concurrency × size class exceeds <code>jobserver_slots</code> ("Runners may run … jobs in total … which exceeds the … slots of the jobserver"). Floors of all slots together never exceed the machine.</li>
+<li><strong>A floor is a minimum, not a size.</strong> A floor that its action does not use is lent out. An action on any class borrows above its floor.</li>
+<li><strong>Taking back is not immediate.</strong> A floor is reached after the borrowers' running jobs end, which for a link can be minutes (estimated). It is an entitlement, not a processor guarantee at every instant.</li>
+<li><strong>A floor costs slots.</strong> A slot of class 4 on a 16-processor machine takes the place of four slots of class 1, whether or not a build is using it. This is why floors are the exception.</li>
+<li>This gives <code>size_class</code> a unit that upstream does not prescribe. It comes with #173 and needs Ed's agreement there.</li>
+<li>More than one size class requires a predeclared platform queue: the scheduler rejects a second size class otherwise ("Cannot add multiple size classes to a platform queue that is not predeclared").</li>
 </ul>
-<figure><svg viewBox="0 0 860 250" width="860" role="img" aria-label="Processors of one machine in three situations">
-<text x="20" y="18" font-weight="600">16 processors of one machine: 8 slots of class 1, 2 slots of class 4</text>
-<!-- row labels -->
-<text x="20" y="62">A. two heavy builds,</text><text x="20" y="77">8 small actions</text>
-<text x="20" y="122">B. one heavy build in</text><text x="20" y="137">configure, 3 small</text>
-<text x="20" y="182">C. two light package</text><text x="20" y="197">builds on class 1</text>
-<!-- A: 8 small (blue), 2x4 heavy (green) -->
-<g>
-<rect x="180" y="45" width="320" height="40" fill="#0b5cad"/>
-<rect x="500" y="45" width="160" height="40" fill="#1a7f37"/>
-<rect x="660" y="45" width="160" height="40" fill="#2f9e52"/>
-<text x="340" y="70" text-anchor="middle" style="fill:#fff">8 × 1 job</text>
-<text x="580" y="70" text-anchor="middle" style="fill:#fff">1 + floor 3</text>
-<text x="740" y="70" text-anchor="middle" style="fill:#fff">1 + floor 3</text>
-</g>
-<!-- B: 3 small, heavy uses 1, rest idle -->
-<g>
-<rect x="180" y="105" width="120" height="40" fill="#0b5cad"/>
-<rect x="300" y="105" width="40" height="40" fill="#1a7f37"/>
-<rect x="340" y="105" width="480" height="40" fill="#fff" stroke="#c9d1d9"/>
-<text x="240" y="130" text-anchor="middle" style="fill:#fff">3 × 1</text>
-<text x="320" y="130" text-anchor="middle" style="fill:#fff">1</text>
-<text x="580" y="130" text-anchor="middle" style="fill:#5b6570">12 spare tokens in its FIFO, unread; free for the next action that can use them</text>
-</g>
-<!-- C: two light builds borrow everything -->
-<g>
-<rect x="180" y="165" width="320" height="40" fill="#1a7f37"/>
-<rect x="500" y="165" width="320" height="40" fill="#2f9e52"/>
-<text x="340" y="190" text-anchor="middle" style="fill:#fff">1 + 7 borrowed</text>
-<text x="660" y="190" text-anchor="middle" style="fill:#fff">1 + 7 borrowed</text>
-</g>
-<line x1="180" y1="215" x2="820" y2="215" stroke="#1b1f24"/>
-<text x="180" y="232" text-anchor="middle">0</text><text x="500" y="232" text-anchor="middle">8</text><text x="820" y="232" text-anchor="middle">16</text>
-<text x="20" y="232" style="fill:#5b6570">processors</text>
-</svg><figcaption>Figure 2. A floor bounds how little a heavy build ends up with when the machine is full (A); when the machine is not full, floors cost nothing, because unused processors are lent to whoever can use them (B, C). Going from B or C to A takes as long as the borrowers' running jobs.</figcaption></figure>
 
-<h3>3.3 Declaring a size</h3>
-<p>An action declares the smallest size class it accepts.</p>
+<h3>3.3 Asking for a larger floor: <code>cpu:N</code></h3>
+<p><strong>When a rule author declares.</strong> Declare nothing, unless one of these holds for a build, from measurements:</p>
+<table>
+<tr><th>Reason</th><th>Test</th><th>What to declare</th></tr>
+<tr><td>Deadline</td><td>The build's CPU-seconds divided by its timeout is more than 1. With one guaranteed job it cannot finish in time on a full machine. Both numbers are in its result (<code>execution_timings</code>, the runner's resource usage).</td><td>First try a longer timeout (#165), if nobody waits for this build in particular. Otherwise the smallest <code>N</code> ≥ CPU-seconds / timeout. Not the width of its compile phase.</td></tr>
+<tr><td>Measured contention</td><td>The build finished with <code>TimedOut</code> on class 1, or it is on the critical path of the whole build and ran several times longer on a busy cluster than alone.</td><td>As above.</td></tr>
+<tr><td>Memory</td><td>Not a reason yet. A larger class reserves no memory (3.5).</td><td>—</td></tr>
+</table>
+<p>For freedesktop-sdk the list of builds that declare is expected to be short or empty (not counted). It is kept in buildstream-bazel. A declaration is a cost for everyone else: its slot is not available to small actions.</p>
+<p><strong>How.</strong></p>
 <ul>
-<li><strong>Starlark.</strong> Rule actions: <code>execution_requirements = {"cpu:4": ""}</code>, parsed where <code>supports-jobserver</code> is (<code>configured_rule_target.go</code>). <code>N</code> is a positive decimal integer; anything else fails analysis, as #165 does for <code>timeout</code>. <code>repository_ctx.execute()</code> and <code>module_ctx.execute()</code> take it through their <code>execution_requirements</code> argument, which #173 adds for <code>supports-jobserver</code> (<code>214a4c33</code>). <strong>Unlike Bazel</strong>, whose <code>execute()</code> has no such argument.</li>
-<li><strong>Protocol.</strong> The scheduler cannot read the command: it is encrypted. The declaration travels in <code>encryptedaction.Action.AdditionalData</code>, next to the two values the scheduler reads today:
+<li><strong>Starlark.</strong> Rule actions: <code>execution_requirements = {"cpu:4": ""}</code>, parsed where <code>supports-jobserver</code> is (<code>configured_rule_target.go</code>). <code>N</code> is a positive decimal integer; anything else fails analysis, as #165 does for <code>timeout</code>. <code>repository_ctx.execute()</code> and <code>module_ctx.execute()</code> take it through their <code>execution_requirements</code> argument. <strong>Unlike Bazel</strong>, whose <code>execute()</code> has no such argument.</li>
+<li><strong>Protocol.</strong> The scheduler cannot read the command: it is encrypted. The declaration travels in <code>encryptedaction.Action.AdditionalData</code>, next to the two values the scheduler reads today and the hint of 3.7. The client sets both new fields; 3.7 says from what:
 <pre><code>message AdditionalData {
   bytes stable_fingerprint = 1;
   google.protobuf.Duration execution_timeout = 2;
+
+  // Whether the command obtains job slots through a jobserver, and
+  // may thus use more processors than its worker reserves (3.7).
+  bool uses_jobserver = 3;
 
   // The smallest size class of workers on which the client wants
   // the action to run. The scheduler MUST NOT select a smaller
   // size class. If all size classes are smaller, it selects the
   // largest. Zero means no preference.
-  uint32 minimum_size_class = 3;
+  uint32 minimum_size_class = 4;
 }</code></pre></li>
 <li><strong>Scheduler.</strong> The analyzer reads the minimum in <code>Analyze(action)</code>. <code>Select(sizeClasses)</code> then only considers classes ≥ the minimum, or the largest if there is none. Both selectors need care beyond that one comparison:
 <ul>
 <li>The fallback selector returns a learner that retries on the largest whenever there is more than one class. When the selected class is the largest, it must return the learner that does not retry, or a failure would run there twice.</li>
 <li>The feedback-driven selector passes the permitted classes to the strategy calculator and maps the index it gets back, so that statistics are recorded for the class that ran.</li>
-</ul>
-Task assignment does not change.</li>
-<li><strong>Trust.</strong> The minimum is set by the client and visible to the scheduler. Any client can ask for the largest class for all of its actions; per-invocation fairness within that class is the only limit. The worker does not need to verify it: running on a larger class than needed harms nobody else's result.</li>
-<li><strong>Keys.</strong> The declaration is not part of the <code>Command</code>, so the stable fingerprint and what the worker executes do not change. It is part of the execute request, like the timeout, and therefore of the key of <code>RawActionResult</code>: changing <code>cpu:N</code> of an action runs it again once. That is accepted: a different reservation can give a different result, for example a build that ran out of memory on a smaller class.</li>
-<li><strong>Which actions declare.</strong> Light package builds declare nothing: they run on class 1 and borrow. Only builds that need a floor or the memory of a larger class declare. For freedesktop-sdk that is a short list (GCC, LLVM, Rust and similar; not counted), kept in buildstream-bazel and chosen from measurements (section 8, stage 0).</li>
+</ul></li>
+<li><strong>Trust.</strong> The minimum is set by the client and visible to the scheduler. Any client can ask for the largest class for all of its actions; per-invocation fairness within that class is the only limit. No limit is added for now.</li>
+<li><strong>Keys.</strong> The declaration is not part of the <code>Command</code>, so the stable fingerprint and what the worker executes do not change. It is part of the execute request, like the timeout, and therefore of the key of <code>RawActionResult</code>: changing <code>cpu:N</code> of an action runs it again once. That is accepted.</li>
 </ul>
 
-<h3>3.4 Which size class an action runs on</h3>
+<h3>3.4 A second size class, and what is retried</h3>
+<p>With one size class whose workers set <code>is_largest_size_class</code>, as on AWS, nothing in this section applies: no result is withheld and nothing is retried. The default of 3.1 stays in that state. This section is the price of the first build that declares <code>cpu:N</code>.</p>
 <figure><svg viewBox="0 0 860 230" width="860" role="img" aria-label="Size classes an action passes through">
 <defs>
 <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1b1f24"/></marker>
@@ -226,187 +235,281 @@ Task assignment does not change.</li>
 <text x="338" y="122" style="fill:#b42318">the event; the scheduler runs it again</text>
 <line x1="430" y1="165" x2="557" y2="165" stroke="#1b1f24" marker-end="url(#b)"/>
 <text x="20" y="218" style="fill:#5b6570">With one size class, or when the first class is the largest, only the lower path exists.</text>
-</svg><figcaption>Figure 3. An action runs on the smallest size class that meets its declared minimum and is repeated once on the largest only if it timed out or the worker could not produce a result; a command that ran to completion is final.</figcaption></figure>
+</svg><figcaption>Figure 3. Only with more than one size class: an action runs on the smallest size class that meets its declared minimum and is repeated once on the largest only if it timed out or the worker could not produce a result; a command that ran to completion is final.</figcaption></figure>
 <p><strong>The analyzer.</strong> Queues that run package builds use the fallback analyzer, or the feedback-driven analyzer <em>without</em> <code>page_rank</code>. Both start on the smallest permitted class and retry on the largest. The second also records execution times per fingerprint, and sends an action that failed <em>on the largest class</em> within <code>failure_cache_duration</code> straight there. AWS is configured this way, with one size class (<code>aws-deployment</code> <code>85a71485</code>).</p>
-<p><strong>What is retried.</strong> On main, with more than one size class, every command that exits non-zero below the largest class runs a second time: the worker withholds the event (<code>remoteworker/client.go</code>) and <code>task.complete()</code> reschedules on the largest whenever the learner says so. It looks at the result code only, not at whether an event came with it. For Bazel-native builds that is a rare compile error. Here it is not acceptable:</p>
+<p><strong>What is retried on main.</strong> With more than one size class, every command that exits non-zero below the largest class runs a second time: the worker withholds the event (<code>remoteworker/client.go</code>) and <code>task.complete()</code> reschedules on the largest whenever the learner says so. It looks at the result code only, not at whether an event came with it. That holds for every action on class 1, however few builds declare a size:</p>
 <ul>
-<li>For <code>execute()</code> the exit code is data. Every probe that exits 1 would run again on a slot meant for heavy builds, and count as demand for the largest class.</li>
-<li>A package build that fails for an ordinary reason after 30 minutes would take another 30 before anyone sees the error.</li>
+<li>For <code>execute()</code> the exit code is data. Every probe that exits 1 would run again on a slot meant for the few builds with a floor, and count as demand for the largest class.</li>
+<li>A package build that fails for an ordinary reason after, say, 30 minutes would take another 30 before anyone sees the error.</li>
 </ul>
-<p><strong>Decision.</strong> An event from the worker is final.</p>
+<p><strong>Decision, re-examined.</strong> "An event from the worker is final" is still the right rule, and it is still required before a second size class is deployed. It matters less for the plan: with builds on class 1 by default it no longer stands in front of the first deployment, only in front of the first declaration (section 8).</p>
 <ul>
-<li><strong>Worker.</strong> It sends the event for every command that ran to completion with an OK status, on any size class, whatever the exit code. It keeps withholding it below the largest class for a timeout and for a result whose status is not OK (3.5).</li>
+<li><strong>Worker.</strong> It sends the event for every command that ran to completion with an OK status, on any size class, whatever the exit code. It keeps withholding it below the largest class for a result whose status is not OK (3.5). Timeouts are handled as today: withheld below the largest class, and on the largest when the scheduler had shortened the timeout.</li>
 <li><strong>Scheduler.</strong> <code>task.complete()</code> reschedules on the largest only if the result is not <code>SUCCEEDED</code>, no event came with it, and the task did not just run there.</li>
 <li><strong>Protection kept.</strong> <code>is_largest_size_class</code> exists so that a scheduler cannot report a failure without running the action on the largest class. A failure that the worker itself encrypted for the client does not need that protection.</li>
 </ul>
-<p>This changes what the remote worker protocol asks of workers and how the scheduler reads it. Until it is agreed, a second size class should not be deployed for this workload.</p>
-<p><strong>Undersized builds repeat.</strong> A build that times out on class 1 and then succeeds on the largest starts on class 1 again at its next run: <code>largestForegroundLearner.Succeeded()</code> does not update <code>LastSeenFailure</code>, and without <code>page_rank</code> the statistics are not used to choose. The retry is a safety net and a signal, not routing. The fix is a declaration. Such runs are visible as tasks finishing with <code>TimedOut</code> in a smaller class (<code>tasks_executing_duration_seconds{result="TimedOut"}</code>).</p>
+<p><strong>Undersized builds repeat.</strong> With two classes, a build that times out on class 1 and then succeeds on the largest starts on class 1 again at its next run: <code>largestForegroundLearner.Succeeded()</code> does not update <code>LastSeenFailure</code>, and without <code>page_rank</code> the statistics are not used to choose. The retry is a safety net and a signal, not routing. Such runs are visible as tasks finishing with <code>TimedOut</code> in a smaller class (<code>tasks_executing_duration_seconds{result="TimedOut"}</code>), and are the second reason of 3.3 to declare.</p>
 <p><strong>The PageRank strategy is not used for these queues.</strong> By reading <code>page_rank_strategy_calculator.go</code> and <code>feedback_driven_analyzer.go</code>:</p>
 <ul>
 <li><strong>First build, no history.</strong> Every fingerprint that never succeeded on the largest class runs there first. A first build of freedesktop-sdk would send all of its tasks, the small ones included, to the few largest slots.</li>
-<li><strong>Learning costs a second run.</strong> After that success the action runs again on a smaller class in the background, for training. For a one-hour build this is hours of a small slot per fingerprint. Setting <code>maximum_queued_background_learning_operations</code> to 0 avoids it, and then nothing ever leaves the largest class.</li>
+<li><strong>Learning costs a second run.</strong> After that success the action runs again on a smaller class in the background, for training. For a one-hour build this is an hour or more of a small slot per fingerprint (estimated). Setting <code>maximum_queued_background_learning_operations</code> to 0 avoids it, and then nothing ever leaves the largest class.</li>
 <li><strong>Exploration.</strong> About 1 in <code>history_size</code> runs (1 in 32 as recommended) uses a class other than the best one, with a shortened timeout, and is repeated on the largest if it times out.</li>
 <li><strong>Noise.</strong> It compares execution times between classes. With borrowing, the time on a small class depends on what else the machine ran.</li>
 </ul>
 <p>It was designed for many short actions that repeat. It stays available for queues that only run those.</p>
 
-
 <h3>3.5 Memory</h3>
 <p><strong>Today.</strong> Nothing reserves or limits memory, and a worker cannot hand a task back: rejecting it fails the task for the client. It can only stop asking for more (<code>prefer_being_idle</code>). When the kernel runs out of memory it kills a process of its choice.</p>
 <ul>
-<li>If that is a compiler or linker, make exits 2 and the action completes with a non-zero exit code (<code>FAILED</code>). The client gets that result; with several size classes, after a second run on the largest.</li>
+<li>If that is a compiler or linker, make exits 2 and the action completes with a non-zero exit code (<code>FAILED</code>).</li>
 <li><strong>That failure is cached.</strong> On main the result of a completed command is a value of <code>RawActionResult</code>, stored whatever its exit code or status. A later build with the same action and inputs gets the same failure without running anything. With #118, as described by commit <code>92251310</code> (the pull request itself was not read), results of build actions with a non-zero exit code are no longer stored, but for <code>execute()</code> the exit code is data and stays stored. Most package builds come from <code>execute()</code>, so a single out-of-memory kill would stay a failed package until its command or inputs change.</li>
 <li>If the victim is a <code>bb_runner</code>, its <code>Run</code> calls fail. Each affected action completes with a result whose status is "Failed to run command", which main stores as well and #118 does not. If it is <code>bonanza_worker</code>, every task on the machine fails with <code>UNAVAILABLE</code> ("worker disappeared"); that is an error, not a result, and is not stored.</li>
 </ul>
-<p><strong>Decision.</strong> Memory is the second meaning of the size class, not a second number in the scheduler. Three steps:</p>
+<p><strong>What borrowing changes.</strong> A build that borrows 15 processors uses the memory of 16 compilers. Processors come back when jobs end; memory in use cannot be taken back at all. So a size class cannot stand for an amount of memory the way it stands for jobs: a limit of one processor's share on a slot of class 1 would kill every build that borrows, and without limits on borrowers nobody's share is protected. The previous revision of this note (<code>9e16bddc</code>) made memory "the second meaning of the size class". That is withdrawn.</p>
+<p><strong>Decision.</strong> Three steps, the first now, the others when measurements ask for them:</p>
 <ol>
-<li><strong>Configuration.</strong> Class <em>c</em> stands for <em>c</em> × <em>m</em> of memory, where <em>m</em> is what is left per processor after a reserve for the worker, the file system and the kernel. With Σ concurrency × size_class ≤ processors, the classes of a machine then fit in its memory. An action that needs more declares a larger class. One number covers both resources: a single-threaded link that needs 20 GiB has to declare the class that has 20 GiB. The largest class of a deployment must be sized for its largest link.</li>
-<li><strong>Detection, worker only.</strong> The worker reads the kernel's count of out-of-memory kills (<code>oom_kill</code> in <code>/proc/vmstat</code>, Linux 4.13 and later) before and after each command. If the count rose and the command exited non-zero, the result gets status <code>RESOURCE_EXHAUSTED</code> next to its exit code. The task is still <code>FAILED</code>, and by 3.4 its event is withheld below the largest class, so it runs again there. On the largest class the client gets an error. With #118 a result whose status is not OK is not stored for any requester. Two limits:
-<ul>
-<li>The count is for the whole machine. A command that exits non-zero for its own reasons while another action's process is killed is marked too. For <code>execute()</code> that turns an exit code that was data into an error, and can fail a build that would have succeeded. Repeating the build fixes it. No failure is hidden.</li>
-<li>Before step 3, a retry on a larger slot of the <em>same</em> machine has no more memory than the first run had. The retry helps when the largest class is on machines of its own, or when the other actions have finished by then.</li>
-</ul></li>
-<li><strong>Enforcement, in the runner.</strong> <code>bb_runner</code> starts each command in a cgroup of its own with <code>memory.max</code> set from the size class and <code>memory.oom.group</code> set. An action that exceeds its class is killed as a whole, alone, and <code>memory.events</code> says so exactly. The same cgroup gives peak memory for the result and a way to kill processes that left the process group, which the cancellation note lists as a follow-up. This is a change to bb-remote-execution.</li>
+<li><strong>Detection, worker only.</strong> The worker reads the kernel's count of out-of-memory kills (<code>oom_kill</code> in <code>/proc/vmstat</code>, Linux 4.13 and later) before and after each command. If the count rose and the command exited non-zero, the result gets status <code>RESOURCE_EXHAUSTED</code> next to its exit code. With one size class the client gets that as an error. With #118 a result whose status is not OK is not stored for any requester, so repeating the build runs the command again. With two classes the event is withheld below the largest class and the command runs again there (3.4). One limit: the count is for the whole machine. A command that exits non-zero for its own reasons while another action's process is killed is marked too. For <code>execute()</code> that turns an exit code that was data into an error, and can fail a build that would have succeeded. Repeating the build fixes it. No failure is hidden.</li>
+<li><strong>Lend less when memory is short, worker only.</strong> The pool is the one place where the worker admits work continuously: every token is one more compiler. When available memory falls below a reserve, the pool stops lending above floors: it gives no new tokens and takes back unread ones. Running jobs finish; no new ones start until memory is back. This acts per job, not per task, so it also works 40 minutes into a build. It does not help when one job needs more than is left, such as a large link. It is built only if stage 0 shows out-of-memory kills. The reserve is a configuration value; no number is proposed before there are measurements.</li>
+<li><strong>A cgroup per command, in the runner.</strong> <code>bb_runner</code> starts each command in a cgroup of its own with <code>memory.oom.group</code> set, under a parent whose <code>memory.max</code> leaves a reserve for the worker, the runner and the file system. Then a kill takes one whole action and never the worker, <code>memory.events</code> says exactly which action, and <code>memory.peak</code> gives the number that is missing today. There is no limit per size class, for the reason above. The same cgroup gives a way to kill processes that left the process group, which the cancellation note lists as a follow-up. This is a change to bb-remote-execution.</li>
 </ol>
-<p>Rejected for now: a worker that stops asking for work when memory is short. It reacts after the tasks that cause the shortage were accepted, and it protects nobody from a peak that comes 40 minutes into a build It is added only if stage 0 shows out-of-memory kills; it needs no protocol change (<code>prefer_being_idle</code>).</p>
+<p><strong>Open.</strong> How a build that needs much memory in one job reserves it. Fewer slots per machine lowers the number of co-tenants and is the only tool today. A real reservation needs limits on the others. It waits for peak-memory numbers.</p>
+<p>A worker that stops asking for <em>tasks</em> when memory is short stays the last resort. It reacts after the tasks that cause the shortage were accepted. If stage 0 shows kills, step 2 is tried first.</p>
 
 <h3>3.6 The scaling signal</h3>
+<p><strong>What outstanding tasks miss.</strong> The current signal is outstanding tasks per size class: <code>tasks_scheduled_total</code> minus <code>tasks_executing_duration_seconds_count</code> of <code>bonanza_scheduler_in_memory_build_queue_</code>, held over 5 and 30 minutes, divided by slots per machine (<code>bb_autoscaler.jsonnet</code> on <code>aws-deployment</code>). It counts every task as one slot. Seven builds that each want 16 processors are seven tasks: less than one machine of 16 slots. The previous revision of this note (<code>9e16bddc</code>) fixed that with reserved slots. With builds on class 1 the load has to be counted where it is known: in the pool.</p>
+<p><strong>What the pool knows, and what it does not.</strong> Per action with a FIFO it keeps <code>given</code> (tokens put in and not taken back) and reads how many are still unread.</p>
 <ul>
-<li><strong>Metric.</strong> Outstanding tasks per size class: <code>bonanza_scheduler_in_memory_build_queue_tasks_scheduled_total</code> minus <code>bonanza_scheduler_in_memory_build_queue_tasks_executing_duration_seconds_count</code>, each summed by <code>pkix_public_key</code> and <code>size_class</code> over its other labels. The scheduler exports them on main. A task that is retried on the largest class leaves the count of its first class and enters that of the largest. The AWS autoscaler already uses this difference, summed over one class.</li>
-<li><strong>Why it works with size classes.</strong> A task of class <em>c</em> needs a slot of class <em>c</em>, and a machine has a fixed number of those. Seven heavy builds that declare <code>cpu:4</code> are seven outstanding tasks of class 4, and need four machines with two such slots each (estimated, section 9), not half a machine.</li>
-<li><strong>One group of machines per size class.</strong> This is what bb_autoscaler is built for: a node group per <code>size_class</code>, with <code>workersPerCapacityUnit</code> slots per machine. Classes can then use different machine types, for example more memory or on-demand instead of Spot for the largest.</li>
-<li><strong>Mixed machines.</strong> When one machine type carries several classes (figure 1), the group needs max over classes of ⌈outstanding(<em>c</em>) / slots(<em>c</em>)⌉ machines. bb_autoscaler matches each row of its query to a node group by <code>size_class</code> and divides the value by <code>workersPerCapacityUnit</code>. For mixed machines the query therefore has to do the division itself: hold each class's outstanding count over time as today, divide by that class's slots per machine, round up, take the maximum, and emit one row with the <code>size_class</code> label of a node group that has <code>workersPerCapacityUnit: 1</code>. No new metric and no worker-side signal is needed. Not tried.</li>
-<li><strong>Scale-in.</strong> Unchanged. The desired number falls with the outstanding tasks; the Auto Scaling group picks instances, and <code>protect-busy.sh</code> protects busy ones. A machine that runs a one-hour build stays for that hour. Losing it (Spot) costs the whole build, which is retried once #153 is in.</li>
-<li><strong>No bound on waiting.</strong> A predeclared size class queue is never removed, and a task queued for a class without workers waits until its client gives up or an operator kills it. If the group for a class cannot grow (limit reached, no Spot capacity), declared tasks wait. No timeout is added. Instead an alert fires when tasks are queued for a class that has no workers. It lives in the Prometheus rules of the deployment (<code>prometheus-rules.yml</code> on AWS), computed per <code>pkix_public_key</code> and <code>size_class</code> from counters the scheduler exports on main:
-<ul>
-<li>queued tasks = <code>tasks_scheduled_total</code> − <code>tasks_queued_duration_seconds_count</code>;</li>
-<li>workers = <code>workers_created_total</code> − <code>workers_removed_total</code>;</li>
-<li>alert when queued &gt; 0 and workers = 0 for longer than a machine takes to start.</li>
+<li><strong>Unread tokens left:</strong> the action has what it can use. It uses given − unread.</li>
+<li><strong>FIFO empty, given &gt; 0:</strong> the action took everything it was offered. The pool treats its demand as unbounded. How many more it would take is <em>not</em> known. Call such an action <em>hungry</em>.</li>
+<li><strong>FIFO empty, given = 0:</strong> nothing was offered, so nothing is known beyond what the action used earlier. This is every action on a machine whose slots are all taken, and a newcomer while earlier builds still hold all tokens.</li>
+<li>A lone build that uses all 15 tokens of its machine is hungry, and has no unmet demand that another machine could serve. Hungry is not the same as short of processors.</li>
 </ul>
-The scheduler does not change. Not tried.</li>
-<li><strong>Not used as a signal:</strong> load average and processor utilisation of workers. The busiest worker had a load above 16 for 62 % of the time but was above 90 % CPU for only 16 % (reported), so load there was not a measure of processors in use.</li>
+<p><strong>New worker metric: unmet tokens.</strong> The pool samples each action with a FIFO at its interval (50 ms in <code>bonanza_worker</code>, read in <code>main.go</code>):</p>
+<pre><code>use    = max(given − unread, 0)
+peak   = largest use of this action in the last 10 minutes
+want   = use                 if tokens are left unread
+         max(given, peak)    if the FIFO is empty
+wanted = Σ want over the actions of the machine;
+         with two or more hungry actions, at least Σ use + (hungry − 1)
+unmet  = wanted − Σ use</code></pre>
+<ul>
+<li>Two counters come out of the same sampler, because a gauge read at scrape would be a few point samples of values that change every 50 ms. <code>bonanza_jobserver_tokens_unmet_seconds_total</code> adds unmet × interval at each sample. <code>bonanza_jobserver_jobs_used_seconds_total</code> adds min(actions + Σ use, slots) × interval. Their <code>rate()</code> is the average number of unmet tokens and of jobs in use.</li>
+<li><strong>One build alone has no unmet tokens</strong>, however wide it runs: it wants what it has.</li>
+<li><strong>A build that ran wider before</strong> and is now hungry on fewer tokens wants its recent peak. This is the measured part.</li>
+<li><strong>Two or more hungry builds</strong> each took all they were offered. Each additional one counts as at least one unmet token. This is the guessed part: builds that were started together never showed their width.</li>
+<li><strong>Blind spots.</strong> (1) A build that never held more than it has now, and is the only hungry one: for example one build squeezed by ten single-threaded actions from its start. (2) Builds that never held a token: a machine whose 16 slots were all filled with builds at once shows nothing. (3) Tools that ignore the jobserver. (4) In the other direction: a peak from a compile phase is counted for up to 10 minutes into a later, narrower phase that happens to have an empty FIFO.</li>
+<li>The 10 minutes are an estimate. The whole estimator has to be compared with real builds (stage 2) before the autoscaler acts on it.</li>
+<li><strong>State.</strong> Per action a short history of peaks, for example one per minute, not one number. The pool's ticker runs only while two or more actions have a FIFO; the sampler has to run while any action runs.</li>
+</ul>
+<p><strong>How the autoscaler combines them.</strong> For one size class, with <em>S</em> slots and <em>P</em> processors per machine:</p>
+<pre><code>per machine: jobs wanted = min(jobs in use + unmet tokens, k × P)
+machines = max(⌈outstanding tasks / S⌉, ⌈Σ over machines of jobs wanted / P⌉)</code></pre>
+<ul>
+<li>Jobs in use and unmet tokens are the rates of the two counters over a minute. Jobs in use are actions plus the tokens they use, at most <em>P</em>. The cap is applied to the rates.</li>
+<li><strong>Without unmet tokens</strong> the second term is jobs in use divided by <em>P</em>, which is never more than the machines that exist. One build alone on a machine wants 16 jobs: one machine. Sixteen single-threaded tasks: one machine. Only unmet tokens make the cluster grow beyond the first term.</li>
+<li><strong>The cap <em>k</em></strong> is there because builds do not move. A machine whose builds want 45 jobs is not helped by two more machines; only builds that start later are. With <em>k</em> = 1.5 (estimated; to be tuned in stage 3) a contended machine counts for at most one and a half. Rounding up makes that ⌈(<em>k</em> − 1) × <em>M</em>⌉ extra machines for <em>M</em> contended ones, so at least one: on a cluster that is fully used, any unmet token adds a machine.</li>
+<li><strong>Scale-out.</strong> The value follows the one-minute averages; bb_autoscaler runs every 30 seconds on AWS. The extra machines stay for as long as the contention lasts, plus the holds and the 10 minutes of the peak. They are useful only if builds keep arriving and go there. That is the cost of this signal: ⌈(<em>k</em> − 1) × <em>M</em>⌉ machines that may run nothing. Stage 3 reports it.</li>
+<li><strong>Where new builds go.</strong> Without placement by room, a new machine's 16 idle slots are 16 more entries in a list from which the scheduler picks nearly at random (3.7). It gets a share of new tasks, in proportion to its idle slots. Placement by room makes it deliberate.</li>
+<li><strong>Scale-in.</strong> The desired number falls when builds end, and also when they turn narrow: a cluster of builds that are all linking wants few jobs. The 5-minute and 30-minute holds and <code>protect-busy.sh</code> stay. A machine that runs a one-hour build stays for that hour. Losing it (Spot) costs the whole build, which is retried once #153 is in.</li>
+<li>bb_autoscaler divides the query's value by <code>workersPerCapacityUnit</code>. The query therefore computes machines itself and the node group gets <code>workersPerCapacityUnit: 1</code>. The query joins scheduler and worker metrics. Not tried.</li>
+</ul>
+<p><strong>With several size classes.</strong> Outstanding tasks stay per size class: a task of class <em>c</em> needs a slot of class <em>c</em>. On mixed machines the first term becomes the maximum over classes of ⌈outstanding(<em>c</em>) / slots(<em>c</em>)⌉. The second term is per machine and does not depend on the class.</p>
+<p><strong>No bound on waiting.</strong> A predeclared size class queue is never removed, and a task queued for a class without workers waits until its client gives up or an operator kills it. No timeout is added. An alert fires when tasks are queued for a class that has no workers. It lives in the Prometheus rules of the deployment (<code>prometheus-rules.yml</code> on AWS), per <code>pkix_public_key</code> and <code>size_class</code>: queued tasks = <code>tasks_scheduled_total</code> − <code>tasks_queued_duration_seconds_count</code>; workers = <code>workers_created_total</code> − <code>workers_removed_total</code>; alert when queued &gt; 0 and workers = 0 for longer than a machine takes to start. Not tried.</p>
+<p><strong>Not used as a signal:</strong> load average and processor utilisation of workers. The busiest worker had a load above 16 for 62 % of the time but was above 90 % CPU for only 16 % (reported), so load there was not a measure of processors in use.</p>
+
+<h3>3.7 Placement and affinity</h3>
+<p><strong>What the scheduler does today.</strong> Two paths:</p>
+<ul>
+<li><strong>An idle slot exists.</strong> Idle slots are kept in a list per invocation. <code>task.schedule()</code> takes entry 0 of the closest invocation that has idle slots; <code>dequeue()</code> then moves the last entry there. Within a burst of a few seconds the slot that became idle most recently is therefore usually next. But an idle slot's call returns after a random time between 0 and 2 minutes (read in <code>cmd/bonanza_scheduler/main.go</code>), and the slot then rejoins at the end. Over a minute the list is reshuffled. For tasks that arrive further apart the pick is close to random over idle slots, so machines with many idle slots get most of them.</li>
+<li><strong>No idle slot.</strong> The task is queued, and the first slot that synchronizes takes the head of the queue, on whatever machine it is.</li>
+</ul>
+<p>"Recently freed slots first" is thus a weak guess at affinity: it holds for seconds, per slot, and knows nothing about what either action read.</p>
+<p><strong>What is local on a worker</strong>, by reading the code:</p>
+<table>
+<tr><th>What</th><th>Scope</th><th>Can affinity use it?</th></tr>
+<tr><td>Object cache on local disk (<code>local_object_store</code>, read-through with <code>readcaching</code>)</td><td>The worker process: all slots of one machine. Starts empty on a new machine.</td><td>Yes, per machine. A slot adds nothing: the sibling slot has the same cache.</td></tr>
+<tr><td>Parsed objects in memory (<code>parsed_object_pool</code>)</td><td>The worker process</td><td>As above.</td></tr>
+<tr><td>Input root of an action</td><td>One action. The build directory is created for the action and removed after it. Nothing of it is kept in the slot.</td><td>No.</td></tr>
+<tr><td>Input files of <code>execute()</code> commands</td><td>One action: they need writable inputs, so each gets fresh files (<code>NewStatefulHandleAllocatingFileFactory</code>).</td><td>No.</td></tr>
+<tr><td>Input files of other commands</td><td>Read-only, backed by objects. Whether the kernel's page cache survives from one action to the next on a slot was not determined.</td><td>Unknown.</td></tr>
+<tr><td>"Closest invocation" and <code>worker_invocation_stickiness_limits</code></td><td>Scheduler. A slot remembers the invocation of its last task and is preferred for it.</td><td>Yes, but off on AWS: no invocation key extractors are configured, so all idle slots are in one list.</td></tr>
+</table>
+<p>What can be warm is a property of the <strong>machine</strong>. "The same slot as last time" is finer than anything that exists.</p>
+<p><strong>Should affinity be finer, by overlap of input roots?</strong> Not now.</p>
+<ul>
+<li>The scheduler cannot see input roots: actions are encrypted. Overlap would need a new plain-text hint, for example identifiers of the largest input directories, and a memory per machine of what it has seen. That tells the scheduler which actions share inputs, which it cannot know today.</li>
+<li>The gain is bounded by what a cold machine costs, and that is not measured. The phase timings branch (<code>76ff1aee</code>) has the numbers per action: time before execution starts, and execution time minus <code>virtual_execution_duration</code>, which is time spent waiting for storage.</li>
+<li>For a package build of minutes to an hour, reads from storage are expected to be a small part (estimated; not measured). For a command of 0.4 s they may be most of it.</li>
+</ul>
+<p><strong>By invocation?</strong> The mechanism exists and costs configuration only. It matters when several builds share a cluster. It is left off until that is the case.</p>
+<p><strong>Placement by room.</strong> Two candidates for keeping builds off saturated machines:</p>
+<table>
+<tr><th></th><th>(a) Scheduler side</th><th>(b) Worker side</th></tr>
+<tr><th>How</th><td>A worker reports its machine's spare jobs when a slot synchronizes. Among equally close idle slots the scheduler prefers one on a machine with room.</td><td>A slot on a saturated machine waits before it asks for work; a slot on a machine with room asks at once.</td></tr>
+<tr><th>Changes</th><td>Remote worker protocol, scheduler, one plain-text bit per action. Needs Ed.</td><td>Worker only.</td></tr>
+<tr><th>Knows the task</th><td>Yes, with the hint <code>uses_jobserver</code>. Small tasks are assigned as today.</td><td>No. A slot cannot know whether the next task borrows. Short commands, which would fit on a saturated machine, wait for nothing.</td></tr>
+<tr><th>Effect</th><td>A preference: when no machine has room, the build still starts.</td><td>Asking first wins only while tasks are queued. While slots are idle the scheduler does not prefer the first to ask, so only withholding has an effect. A withheld slot is the four-slot workaround applied per machine, with the queueing that was reported for it (section 9).</td></tr>
+<tr><th>Fairness and scaling</th><td>All slots stay visible.</td><td>Slots disappear from the scheduler's view while machines are busy.</td></tr>
+</table>
+<p><strong>Proposed: (a).</strong> In detail:</p>
+<ul>
+<li><strong>Worker.</strong> <code>SynchronizeRequest</code> gets an optional message with three fields: an identifier of the jobserver pool, random per worker process, its <code>jobserver_slots</code>, and <code>spare_jobs</code> = <code>jobserver_slots</code> − jobs in use − unmet tokens, averaged by the pool over a minute (estimated) and not below zero. A worker without a jobserver sends no message.</li>
+<li><strong>How fresh.</strong> A slot that runs a task synchronizes every 2 seconds, an idle one after at most 2 minutes (read in <code>cmd/bonanza_scheduler/main.go</code>). The value of a machine that runs anything is at most 2 seconds old, plus the minute of averaging.</li>
+<li><strong>Scheduler state.</strong> Per pool: the last reported value and its slots, when it last gave the pool a task, the hinted tasks it runs there, and which of those started in the last minute. The state goes when the pool's last worker is removed.</li>
+<li><strong>Room.</strong> A build that was just placed does not show in the reports: it joins the pool only when its command starts, and then spends its first phase on one job. So the scheduler debits each hinted task it placed in the last minute by an assumed width <em>R</em>. A machine has room if reported spare jobs − <em>R</em> × recent builds ≥ <em>R</em>, and it runs fewer hinted tasks than <code>jobserver_slots</code> / <em>R</em>. <em>R</em> is configuration; a quarter of the machine is the starting value (estimated). A 16-processor machine then takes at most four builds by preference, however small they look. The count is needed because the debit ends after a minute, while a build can stay in its configure phase for longer, and because the average shows a build that just went wide only in part.</li>
+<li><strong>Which slot.</strong> For a task with <code>uses_jobserver</code>, when idle slots exist: among the idle slots of the invocation that today's rule selects, the scheduler takes one whose pool has room, and of those the pool that got a task most recently. If no pool has room, it takes entry 0 as today. Slots that report no pool are only considered by today's rule. Tasks without the hint are assigned as today.</li>
+<li><strong>Most recently used, not most room.</strong> Builds fill the machine that was used last, as long as it has room. That packs, leaves idle machines idle for scale-in, and is affinity to a machine by design and no longer by accident. Choosing the emptiest machine would spread builds over all machines.</li>
+<li><strong>Order of preference</strong> for a build: closest invocation, then room, then recency. Affinity loses against room. That is right if cold reads are a small part of a package build, which stage 0 has to show. If they are not, <em>R</em> is lowered so that only saturated machines are passed over.</li>
+<li><strong>The hint.</strong> The client builds <code>AdditionalData</code> without reading the command: the fingerprint is a hash of the command's reference, the timeout comes from the key of the execute request (<code>raw_action_result.go</code>). Two ways to set <code>uses_jobserver</code>. As a field of that key, like the timeout: then adding it runs every action that uses the jobserver again, once, unless it is added before those actions first run with #173, whose opt-in changes their command anyway. Or by reading the command there and looking for the jobserver part of its environment: no rerun, one more read per action. The first is proposed; the choice is for the implementation.</li>
+<li><strong>Cost.</strong> A scan of the idle slots of one invocation under the scheduler's lock, for hinted tasks only. Tasks without the hint take the path of today. An index per pool avoids the scan if it shows in a profile.</li>
+<li><strong>Limits.</strong> (1) When no slot is idle, tasks are queued and the first slot to synchronize takes the head: placement by room does not apply. With 16 slots per machine that should be rare for builds; stage 3 counts it. (2) The average lags by its minute, in both directions: a machine that just became empty can be passed over, and a machine whose build just went wide can get one more. The count of four bounds the second. (3) With several size classes, spare jobs do not subtract floors that idle larger slots hold, so room is overstated. (4) Not tried.</li>
+<li><strong>Unlike Buildbarn</strong>, whose scheduler knows nothing that groups workers into machines. Here the grouping is an opaque identifier and two numbers.</li>
 </ul>
 
-<h3>3.7 Locality and fairness</h3>
+<h3>3.8 Fairness</h3>
 <ul>
-<li><strong>Per-invocation fairness</strong> is kept as it is. Invocations are tracked per size class queue, so each build gets a fair share of the slots of each class, counted in slots of equal weight.</li>
-<li><strong>Packing wins, as far as the scheduler packs.</strong> Idle slots are kept per invocation. A task takes entry 0; <code>dequeue()</code> then moves the last entry there. So the slot that became idle most recently is usually next, and entries in the middle wait while tasks keep arriving. That favours slots that were just used. It is not packing by machine, as the scheduler does not know machines, and it only applies while slots are idle. Whether it leaves whole machines idle for scale-in is not measured.</li>
-<li><strong>Spreading is not needed for correctness</strong> once reservations fit: any idle slot is a good slot. Spreading would only give a heavy build more to borrow. A build that needs that declares a larger class instead.</li>
-<li><strong>Small behind large.</strong> Small actions wait only for slots of their own class. A heavy build occupies one of those only if it declared nothing. With the rule of 3.4, small commands that exit non-zero no longer take slots of the largest class.</li>
-<li><strong>Large behind small.</strong> A build on class 1 has one job when the machine is full. If that is too slow it times out and is repeated on the largest class, which wastes up to its timeout, at every run (3.4). Declaring a size is how to avoid that.</li>
+<li><strong>Per-invocation fairness</strong> is kept as it is: each build gets a fair share of the slots of each size class, counted in slots of equal weight. A slot that runs a build that borrows 15 processors counts the same as one that runs <code>true</code>. Fairness in processors would need the scheduler to know weights; it is not proposed.</li>
+<li><strong>Within a machine</strong> the pool divides what is above the floors equally between the actions that want it, whatever their invocation.</li>
+<li><strong>Small behind large.</strong> Small actions wait only for a slot. A build that borrows takes one, like any action.</li>
+<li><strong>Large behind small.</strong> A build on a machine full of small actions has one job. That is the case of 3.3; whether it happens for long enough to matter is to be measured.</li>
 </ul>
 
-<h3>3.8 Cancellation, timeouts, phase timings</h3>
+<h3>3.9 Cancellation, timeouts, phase timings</h3>
 <table>
 <tr><th>With</th><th>Interaction</th></tr>
-<tr><td>Cancellation ("Canceling actions" note)</td><td>The worker releases an action's floor and tokens after <code>Run</code> has returned, which is after the process group is gone. A slot is therefore never offered to the scheduler while processes of its last command exist. The tokens are lent out earlier, while outputs are captured. A canceled heavy build keeps its slot until the kill completes; that is the correct visible state. The cgroup of 3.5 would be removed at the same point.</td></tr>
-<tr><td>Timeouts (#165, branch <code>236b5c3b</code>)</td><td><code>execution_requirements["timeout"]</code> raises the one-hour default of rule actions; <code>execute()</code> defaults to 600 s and has its own <code>timeout</code> argument. The timeout is in plain text and applies on every class (figure 3). A timeout must be reachable with the jobs the class guarantees, so a build that needs a long timeout usually also declares <code>cpu:N</code>. The timeout is not used as a size: a long single-threaded test is not a heavy build.</td></tr>
-<tr><td>Phase timings (branch <code>76ff1aee</code>)</td><td><code>Result.execution_timings</code> records setup, execution and output capture, and <code>Result.worker_id</code> the slot. Together with the runner's resource usage they give CPU-seconds per second of execution, the number from which a declaration is chosen. Missing for this purpose: time in queue (a <code>TODO</code> there), the size class of the slot, tokens given over time (a <code>TODO</code> in the jobserver note), and peak memory of the whole action.</td></tr>
+<tr><td>Cancellation ("Canceling actions" note)</td><td>The worker releases an action's floor and tokens after <code>Run</code> has returned, which is after the process group is gone. A slot is therefore never offered to the scheduler while processes of its last command exist. The tokens are lent out earlier, while outputs are captured. The cgroup of 3.5 would be removed at the same point.</td></tr>
+<tr><td>Timeouts (#165, branch <code>236b5c3b</code>)</td><td><code>execution_requirements["timeout"]</code> raises the one-hour default of rule actions; <code>execute()</code> defaults to 600 s and has its own <code>timeout</code> argument. A build that borrows has no guaranteed duration: its timeout must be met with one job, or it relies on the machine not being full. That is the deadline test of 3.3. The timeout is not used as a size: a long single-threaded test is not a heavy build.</td></tr>
+<tr><td>Phase timings (branch <code>76ff1aee</code>)</td><td><code>Result.execution_timings</code> records setup, execution and output capture, and <code>Result.worker_id</code> the slot. Together with the runner's resource usage they give CPU-seconds, for the test of 3.3, and time spent waiting for storage, for 3.7. Missing: time in queue (a <code>TODO</code> there), tokens given over time (a <code>TODO</code> in the jobserver note), and peak memory of the whole action.</td></tr>
 </table>
 
 <h2>4. Alternatives</h2>
 <table>
 <tr><th>Candidate</th><th>Assessment</th></tr>
-<tr><td>(a) Scheduler prefers the least busy machine among equally close idle slots</td><td>Counts tasks, not weight; works against packing and scale-in; needs the machine of every slot in the scheduler. Reserved slots remove the need: a slot that is idle has its capacity.</td></tr>
-<tr><td>(b) Worker-side admission: a slot asks for work only while its machine has spare capacity</td><td>With slots of different sizes, an idle slot must hold its capacity before it asks, because a task that is assigned cannot be handed back. The worker does not know what is queued, so it either lets small slots take everything, and large tasks wait for a new machine, or drains for a large task that may not exist. With slots of one size it has to use measured load, which is noisy (3.6) and too late. It also hides capacity from the scheduler's fairness accounting.</td></tr>
-<tr><td>(c) Two pools per machine, 16 × class 1 and 1 × class 16</td><td>Reserves 32 processors on 16, which the check of 3.1 forbids, and needs (b) to keep the pools apart. The chosen design is (c) with pools that fit, floors instead of exclusive use, and a declaration instead of learning.</td></tr>
-<tr><td>Fewer slots per machine (AWS today: 4)</td><td>No code. Short tasks queue sooner, a heavy build is still promised one job, and the right number differs per build.</td></tr>
-<tr><td>A second platform for heavy builds</td><td>How REv2 pools work. A platform is a key that actions are encrypted for and part of the action; there is no retry from one platform to another and no shared autoscaling. Size classes exist for this.</td></tr>
+<tr><td>Reserve the peak: every heavy build declares <code>cpu:N</code> and runs on a large slot (the previous revision, <code>9e16bddc</code>)</td><td>Wastes the reservation outside the compile phase (figure 2) and takes slots from small actions all the time. It also puts a second size class, and the two changes it needs from Ed, in front of everything else. Kept as the opt-in.</td></tr>
+<tr><td>Scheduler prefers the machine with the fewest running builds, counted by itself</td><td>Needs only the pool identifier, no report, and is never stale. Counts tasks, not weight: three builds that are linking look like three that are compiling, and small tasks are invisible. The debit of 3.7 is this rule for the first minute of a build. The fallback if reported room turns out too noisy.</td></tr>
+<tr><td>Scheduler prefers the machine with the <em>most</em> room</td><td>Spreads builds over all machines; works against scale-in and against warm caches (3.7).</td></tr>
+<tr><td>(b) Worker-side admission</td><td>See 3.7.</td></tr>
+<tr><td>Two pools per machine, 16 × class 1 and 1 × class 16</td><td>Reserves 32 processors on 16, which the start-up check of #173 forbids.</td></tr>
+<tr><td>Fewer slots per machine (AWS today: 4)</td><td>No code. Short tasks queue while machines are idle (measured by the AWS session, section 9), and builds still pile up, four at a time.</td></tr>
+<tr><td>A second platform for heavy builds</td><td>How REv2 pools work. A platform is a key that actions are encrypted for and part of the action; there is no retry from one platform to another and no shared autoscaling.</td></tr>
 <tr><td>Routing by learned execution times</td><td>See 3.4. Too costly for long builds and for a first build.</td></tr>
-<tr><td>Routing by timeout</td><td>Needs no new field, as the timeout is already plain text. It conflates two properties (3.8).</td></tr>
-<tr><td>A weight per task in the scheduler, with machines that pack by weight</td><td>The general solution. It replaces the scheduler's model of one worker, one task. Not needed for the case at hand.</td></tr>
+<tr><td>Scaling on load average or CPU utilisation</td><td>See 3.6: load was not a measure of processors in use.</td></tr>
+<tr><td>Scaling on tokens wanted with one more for every action with an empty FIFO (the draft of this revision)</td><td>A lone build that uses its whole machine has an empty FIFO. It asked for a second machine for as long as it compiled.</td></tr>
+<tr><td>Holding a build in the queue until a machine has room</td><td>Makes unmet demand exact: it is the builds that wait. But tasks would wait while slots are idle, which the scheduler never does today, and a build on a full machine still gets an equal share there. Not proposed.</td></tr>
+<tr><td>Moving a running build to another machine</td><td>Would make unmet demand directly usable. Commands are not checkpointed; not considered.</td></tr>
+<tr><td>A weight per task in the scheduler, with machines that pack by weight</td><td>The general solution. It replaces the scheduler's model of one worker, one task, and a build has no single weight.</td></tr>
 </table>
 
 <h2>5. Existing mechanisms and overlap</h2>
 <table>
 <tr><th>Where</th><th>What</th><th>Relation</th></tr>
-<tr><td>bonanza #173 (open)</td><td>Jobserver; <code>supports-jobserver</code>; floors and the start-up check being added</td><td>Provides the processor half of a size class. This note adds no worker state to it.</td></tr>
-<tr><td><code>pkg/scheduler/initialsizeclass</code></td><td>Fallback and feedback-driven analyzers; retry on the largest class</td><td>Reused. The minimum is added to both selectors (3.3).</td></tr>
-<tr><td><code>pkg/remoteworker/client.go</code></td><td>Withholds failed results below the largest size class</td><td>Narrowed to timeouts and results that are not OK (3.4).</td></tr>
-<tr><td>bonanza #165 (open)</td><td><code>timeout</code> execution requirement</td><td>Same surface and same validation style as <code>cpu:N</code>.</td></tr>
-<tr><td>bonanza #118, #153 (open)</td><td>Failed results are not stored; disappeared workers are retried</td><td>3.5 step 2 relies on #118 to keep out-of-memory failures out of the cache.</td></tr>
-<tr><td>bb-autoscaler</td><td>Desired workers per platform and size class from a PromQL query</td><td>Used as is; mixed machines need the query of 3.6.</td></tr>
-<tr><td>bb-remote-execution <code>bb_runner</code></td><td>Runs commands; no cgroups</td><td>3.5 step 3 extends it, together with the follow-up of the cancellation note.</td></tr>
+<tr><td>bonanza #173 (open)</td><td>Jobserver; <code>supports-jobserver</code> for rules and <code>execute()</code>; floors and the start-up check; gauges of the pool</td><td>The default of 3.1 is #173 as it is. This note adds to the pool: recent peaks per action, two counters, an average of spare jobs, and an identifier.</td></tr>
+<tr><td><code>pkg/scheduler</code>, <code>task.schedule()</code></td><td>Closest invocation, then entry 0 of the idle list</td><td>Kept. A choice by room and recency is added between the two, for hinted tasks and only when slots are idle (3.7).</td></tr>
+<tr><td><code>pkg/scheduler/initialsizeclass</code></td><td>Fallback and feedback-driven analyzers; retry on the largest class</td><td>Untouched while there is one class. The minimum is added to both selectors with the first declaration (3.3).</td></tr>
+<tr><td><code>pkg/remoteworker/client.go</code></td><td>Withholds failed results below the largest size class</td><td>Narrowed before a second class is deployed (3.4).</td></tr>
+<tr><td>bonanza #165 (open)</td><td><code>timeout</code> execution requirement</td><td>The first answer to a deadline (3.3).</td></tr>
+<tr><td>bonanza #118, #153 (open)</td><td>Failed results are not stored; disappeared workers are retried</td><td>3.5 step 1 relies on #118 to keep out-of-memory failures out of the cache.</td></tr>
+<tr><td>bb-autoscaler</td><td>Desired workers per platform and size class from a PromQL query</td><td>Used as is; the query changes (3.6).</td></tr>
+<tr><td><code>pkg/storage/object/metrics</code></td><td>Size and duration of downloads per backend</td><td>Exists, and does not appear to be used by <code>bonanza_worker</code>. Wiring it in gives what a cold machine reads (stage 2).</td></tr>
+<tr><td>bb-remote-execution <code>bb_runner</code></td><td>Runs commands; no cgroups</td><td>3.5 step 3 extends it.</td></tr>
 </table>
 
 <h2>6. What changes where</h2>
 <table>
 <tr><th>Component</th><th>Change</th><th>Agreement</th></tr>
-<tr><td><code>bonanza_worker</code>, <code>pkg/jobserver</code></td><td>Floors and start-up check (#173). Out-of-memory detection. Size class and tokens in the result.</td><td>Bonanza alone, except that #173 fixes the unit of <code>size_class</code>: Ed</td></tr>
-<tr><td><code>pkg/model/analysis</code></td><td>Parse <code>cpu:N</code>; pass it to the execute request</td><td>Bonanza alone, but useless without the next row</td></tr>
-<tr><td><code>encryptedaction.proto</code>, <code>pkg/scheduler/initialsizeclass</code></td><td><code>minimum_size_class</code>; both selectors honour it</td><td>Ed: protocol and scheduler</td></tr>
-<tr><td><code>remoteworker.proto</code> (comment), <code>pkg/remoteworker</code>, <code>task.complete()</code></td><td>An event is final (3.4)</td><td>Ed: protocol and scheduler</td></tr>
+<tr><td><code>pkg/jobserver</code></td><td>Counters of unmet token-seconds and of job-seconds in use; a sampler that runs while any action runs; later the average of spare jobs and the pool identifier for the worker to report</td><td>Bonanza alone. #173 itself fixes the unit of <code>size_class</code>: Ed</td></tr>
+<tr><td><code>bonanza_worker</code></td><td>Download metrics. Out-of-memory detection. Later: lend less when memory is short.</td><td>Bonanza alone</td></tr>
+<tr><td>Deployments</td><td>Slots per machine, autoscaler query, alert</td><td>Configuration only</td></tr>
+<tr><td><code>remoteworker.proto</code>, <code>pkg/remoteworker</code>, <code>task.schedule()</code>; <code>encryptedaction.proto</code>, <code>pkg/model/analysis</code></td><td>Report of spare jobs; placement by room; <code>uses_jobserver</code> in the execute request and <code>AdditionalData</code></td><td>Ed: protocol and scheduler</td></tr>
+<tr><td><code>remoteworker.proto</code> (comment), <code>pkg/remoteworker</code>, <code>task.complete()</code></td><td>An event is final (3.4). Only before a second size class.</td><td>Ed: protocol and scheduler</td></tr>
+<tr><td><code>encryptedaction.proto</code>, <code>pkg/scheduler/initialsizeclass</code>, <code>pkg/model/analysis</code></td><td><code>cpu:N</code> and <code>minimum_size_class</code>. Only with the first declaration.</td><td>Ed: protocol and scheduler</td></tr>
 <tr><td><code>bb_runner</code> (bb-remote-execution)</td><td>A cgroup per command</td><td>Ed: runner contract</td></tr>
-<tr><td>Deployments</td><td>Size classes, slots per class, autoscaler query</td><td>Configuration only</td></tr>
-<tr><td>Scheduler task assignment, messages of the remote worker protocol</td><td>None</td><td>—</td></tr>
 </table>
 
 <h2>7. Failure modes</h2>
 <table>
 <tr><th>Event</th><th>Effect</th></tr>
-<tr><td>Heavy build without a declaration</td><td>Runs on class 1 with what it can borrow. Slow when the machine is full; may time out and repeat on the largest class.</td></tr>
+<tr><td>Every machine is saturated and a build arrives</td><td>It starts on the slot today's order gives, with one job, and shares what frees up. Unmet tokens rise; the autoscaler adds machines up to the cap; later builds go there.</td></tr>
+<tr><td>The estimate of unmet tokens is too high, or no builds arrive</td><td>Up to ⌈(<em>k</em> − 1) × <em>M</em>⌉ idle machines for <em>M</em> contended ones, for as long as the contention lasts.</td></tr>
+<tr><td>The estimate is too low</td><td>Builds share a saturated machine for longer. Two or more hungry builds still count as at least one unmet token each beyond the first, so the cluster grows, slowly.</td></tr>
+<tr><td>All slots of a machine run builds</td><td>No tokens exist. Builds that held tokens earlier count with their peak; builds that never did show nothing (3.6). Placement by room keeps builds from getting there while another machine has room; nothing does when none has.</td></tr>
+<tr><td>One build squeezed by single-threaded actions from its start</td><td>Shows no unmet tokens (3.6). It runs on what is left.</td></tr>
+<tr><td>A burst fills every slot</td><td>Tasks are queued and builds are placed by whichever slot asks first (3.7).</td></tr>
+<tr><td>Tool ignores the jobserver</td><td>Runs more jobs than it was given and is invisible to both signals: it shows as an action that wants nothing. Processors are oversubscribed for that time.</td></tr>
+<tr><td>Reported room is stale</td><td>A build goes to a machine that has filled up since. Same as today's behaviour for that one build.</td></tr>
+<tr><td>Build with a timeout it cannot meet on one job, on a full machine</td><td>Times out. With one class that is the result. This is the case for a longer timeout or <code>cpu:N</code> (3.3).</td></tr>
 <tr><td>Declared minimum larger than every class</td><td>Runs on the largest class. A deployment with one class ignores declarations.</td></tr>
-<tr><td>Declared class has no workers yet</td><td>Size classes are predeclared (3.1), so the task waits in that queue and counts as outstanding, and the autoscaler starts a machine. If none can start, it waits without bound (3.6).</td></tr>
-<tr><td>Small load only, on mixed machines</td><td>Slots of large classes stay idle. Actions that use the jobserver borrow those processors; single-threaded actions cannot. The split of a machine is a deployment choice.</td></tr>
-<tr><td>Tool ignores the jobserver or the floor</td><td>Runs more jobs than it was given. Processors are oversubscribed for that time; memory is unprotected until 3.5 step 3.</td></tr>
-<tr><td>Out-of-memory kill of a process of an action</td><td>3.5: today a stored failure; with step 2 and #118 an error that is not stored, after a retry below the largest class; with step 3 confined to the action that exceeded its class.</td></tr>
+<tr><td>Out-of-memory kill of a process of an action</td><td>3.5: today a stored failure; with step 1 and #118 an error that is not stored; with step 3 confined to one action and attributed.</td></tr>
 </table>
 
 <h2>8. Plan</h2>
-<p>Small pull requests, each measured on the AWS cluster with a full freedesktop-sdk build.</p>
+<p>Small pull requests, each measured on the AWS cluster with a full freedesktop-sdk build. The stages that need Ed are 4, 6, 7 and, in stage 1, the unit of <code>size_class</code> and the field <code>uses_jobserver</code>. Stages 0 to 3 give the default, with scaling, without a change to the scheduler or the remote worker protocol.</p>
 <table>
-<tr><th>Stage</th><th>Change</th><th>Who</th><th>Measure before</th><th>Done when</th></tr>
-<tr><td>0</td><td>None. Collect, per action, execution time and CPU-seconds from the result, and per machine <code>node_vmstat_oom_kill</code>, available memory and the jobserver gauges. Repeat the bursts of short commands of section 9 with 16 slots per worker.</td><td>AWS session</td><td>—</td><td>A list of actions by CPU-seconds per second and by duration; a count of out-of-memory kills per build.</td></tr>
-<tr><td>1</td><td>#173 with floors and the start-up check.</td><td>Bonanza alone</td><td>How few tokens a heavy build holds while the machine is full (<code>tokens_given</code>, <code>actions_with_empty_fifo</code>).</td><td>On a test worker with four slots of class 4 and no other class, four GCC builds each reach at least 4 jobs, and the time to get there after a fifth action leaves is recorded.</td></tr>
-<tr><td>2</td><td>Record the slot's size class and the tokens given in the result, with the phase timings.</td><td>Bonanza alone</td><td>—</td><td>The stage 0 list can be made from results alone.</td></tr>
-<tr><td>3</td><td>Out-of-memory detection in the worker (3.5 step 2). Needs #118 to keep the result out of the cache.</td><td>Bonanza alone</td><td>Kills per build from stage 0. If zero over several builds, postpone.</td><td>A build with a forced kill fails with <code>RESOURCE_EXHAUSTED</code> and succeeds when repeated.</td></tr>
-<tr><td>4a</td><td>An event is final (3.4): worker and <code>task.complete()</code>.</td><td>Ed</td><td>From stage 0: how many commands exit non-zero per build, split into <code>execute()</code> and rule actions.</td><td>With two classes, a command that exits 1 on class 1 runs once.</td></tr>
-<tr><td>4b</td><td><code>cpu:N</code>: <code>minimum_size_class</code> in <code>AdditionalData</code>, both selectors, parsing for rule actions and <code>execute()</code>.</td><td>Ed</td><td>From stage 0: how many actions would declare, and their share of CPU-seconds.</td><td>Declared actions are scheduled on their class; others unchanged.</td></tr>
-<tr><td>5</td><td>AWS: size classes 1 and 4, mixed machines as in figure 1, declarations in buildstream-bazel, weighted autoscaler query. Not upstream.</td><td>AWS session</td><td>Baseline with 4 slots per machine: build time, machine-hours, queue p95/p99 per class.</td><td>No worse on all three; no heavy build below its floor for longer than the delay measured in stage 1; the alert of 3.6 for tasks queued for a class without workers exists.</td></tr>
-<tr><td>6</td><td>A cgroup per command in <code>bb_runner</code> (3.5 step 3).</td><td>Ed</td><td>Marked results from stage 3; peak memory of the heaviest actions.</td><td>An action over its class is killed alone and reported as such.</td></tr>
+<tr><th>Stage</th><th>Change</th><th>Who</th><th>Measure</th><th>Done when</th></tr>
+<tr><td>0</td><td>No code beyond deploying #173 and the phase timings branch (<code>76ff1aee</code>). Collect per action: execution time, CPU-seconds, time before execution starts and time waiting for storage (phase timings). Per machine: the jobserver gauges, <code>node_vmstat_oom_kill</code>, available memory. Repeat the bursts of short commands of section 9 with 16 slots per worker.</td><td>AWS session</td><td>—</td><td>Known: (1) the profile of tokens in use over the run of a few heavy builds, each alone on a machine; (2) for how long machines have two or more actions with an empty FIFO while other machines have unused tokens (<code>tokens_spare</code> − <code>tokens_in_use</code> &gt; 0); (3) setup and storage-wait time of actions in the first minutes of a new machine against later ones, split into builds and short commands; (4) out-of-memory kills per build; (5) queue times of bursts with 16 slots against 4.</td></tr>
+<tr><td>1</td><td>#173 as it is at <code>3a6e04ed</code>: jobserver, floors, start-up check, gauges. Add <code>uses_jobserver</code> to the execute request before builds first run with it on AWS, so that stage 4 does not run every build again (3.7); stage 0 therefore deploys #173 with that field.</td><td>Bonanza alone; Ed for the unit of <code>size_class</code></td><td>—</td><td>Merged.</td></tr>
+<tr><td>2</td><td>Pool: the two counters of 3.6. Worker: download metrics.</td><td>Bonanza alone</td><td>Compare unmet tokens on a shared machine with what the same builds used alone in stage 0 (1).</td><td>The error of the estimate is known for the heavy builds, and the cap <em>k</em> is chosen from it.</td></tr>
+<tr><td>3</td><td>AWS: 16 slots of class 1 per machine; autoscaler query of 3.6; the alert of 3.6. Not upstream.</td><td>AWS session</td><td>Baseline with 4 slots per machine: build time, machine-hours, queue p95 and p99, kills.</td><td>No worse on build time and queue times. Machine-hours are reported, with the share spent on machines that the unmet-token term added and that ran nothing. If kills appear with 16 slots, the slot count goes down again until stage 5.</td></tr>
+<tr><td>4</td><td>Placement by room (3.7): <code>SynchronizeRequest</code>, scheduler, <code>uses_jobserver</code>.</td><td>Ed</td><td>From stage 3: share of time builds spend on machines with unmet tokens while another machine has room, and how many builds were assigned from the queue; from stage 0 (3): what a cold machine costs a build.</td><td>That share falls; machine-hours and the queue times of short commands are no worse.</td></tr>
+<tr><td>5</td><td>Memory, worker only: out-of-memory detection (needs #118); lend less when memory is short.</td><td>Bonanza alone</td><td>Kills per build from stages 0 and 3. If zero over several builds, postpone.</td><td>A build with a forced kill fails with <code>RESOURCE_EXHAUSTED</code> and succeeds when repeated.</td></tr>
+<tr><td>6</td><td>Only if a build meets a test of 3.3. (a) An event is final. (b) <code>cpu:N</code> and <code>minimum_size_class</code>. (c) AWS: a few slots of a second class, for example 12 × class 1 + 1 × class 4.</td><td>Ed for (a) and (b)</td><td>The builds that meet the test, and what they cost today in repeated or timed-out runs.</td><td>With two classes, a command that exits 1 on class 1 runs once; declared builds meet their timeout on a full machine.</td></tr>
+<tr><td>7</td><td>A cgroup per command in <code>bb_runner</code> (3.5 step 3).</td><td>Ed</td><td>Marked results from stage 5; peak memory of the heaviest actions.</td><td>A kill takes one action, never the worker, and is reported for that action.</td></tr>
 </table>
-<p>Stages 1–3 are independent of each other. Stage 5 needs 1, 4a and 4b. Before 4a a second class makes every non-zero exit run twice, and before 4b nothing but retries reaches it, so mixed machines are not deployed earlier.</p>
+<p>Stage 3 needs 1 and 2. Stage 4 needs 2 and is proposed with the numbers of 3. Stage 6 (c) needs (a) and (b): before (a) a second class makes every non-zero exit run twice. Stage 5 needs #118, which is open. Stages 5 and 7 do not depend on the other stages.</p>
 
 <h2>9. Evidence</h2>
 <table>
 <tr><th>Claim</th><th>Value</th><th>Kind</th></tr>
-<tr><td>AWS workers during the freedesktop-sdk run</td><td>16 vCPUs, 16 slots, each slot a scheduler worker</td><td><span class="tag r">reported</span> by the AWS session</td></tr>
+<tr><td>AWS workers during the first freedesktop-sdk run</td><td>16 vCPUs, 16 slots, each slot a scheduler worker; no jobserver</td><td><span class="tag r">reported</span> by the AWS session</td></tr>
 <tr><td>Tools that used the FIFO jobserver</td><td>make 4.4.1: 186 of 188 sightings; Ninja 1.13.2: 6 of 9</td><td><span class="tag r">reported</span> by the AWS session</td></tr>
-<tr><td>Two GCC builds in separate actions, each passing <code>-j16</code></td><td>exactly 16 <code>cc1plus</code> together</td><td><span class="tag r">reported</span> by the AWS session</td></tr>
-<tr><td>Busiest worker</td><td>above 90 % CPU for 16 % of the time; 1-minute load above 16 for 62 %, with 3–7 tasks outstanding</td><td><span class="tag r">reported</span> by the AWS session</td></tr>
+<tr><td>Two GCC builds in separate actions, each passing <code>-j16</code>, with the jobserver</td><td>exactly 16 <code>cc1plus</code> together</td><td><span class="tag r">reported</span> by the AWS session</td></tr>
+<tr><td>Busiest worker, first run</td><td>above 90 % CPU for 16 % of the time; 1-minute load above 16 for 62 %, with 3–7 tasks outstanding</td><td><span class="tag r">reported</span> by the AWS session</td></tr>
 <tr><td>Autoscaler during that run</td><td>counts outstanding tasks only; no machine was added</td><td><span class="tag r">reported</span> by the AWS session; query read in <code>aws-deployment</code> <code>85a71485</code></td></tr>
 <tr><td>10,267 tasks</td><td>execution p50 1.7 s, p95 79 s, p99 326 s; queue p95 4.4 s, p99 103 s</td><td><span class="tag r">reported</span> by the AWS session</td></tr>
 <tr><td>Second freedesktop-sdk run, 4 slots per 16-CPU worker, one size class. Mostly cached and ended early on a conversion bug, so not comparable with the first run</td><td>about 104 commands; load above 16 for 15 % of the time, maximum 22.7</td><td><span class="tag r">reported</span> by the AWS session, 29 Dec 13:49–14:30 UTC</td></tr>
 <tr><td>Burst of short commands, 4 slots per worker</td><td>about 2,870 commands; execution p50 0.4 s; queue p50 1.6 s, p95 16.7 s; maximum load 4.5; 5.0 workers on average</td><td><span class="tag r">reported</span> by the AWS session, 14:32–14:40 UTC; percentiles estimated from histogram buckets</td></tr>
 <tr><td>Second burst, 4 slots per worker</td><td>about 1,124 commands; execution p50 0.5 s; queue p50 3.1 s, p95 7.6 s; maximum load 3.4; 4.9 workers on average</td><td><span class="tag r">reported</span> by the AWS session, 14:40–14:47 UTC; percentiles estimated from histogram buckets</td></tr>
 <tr><td>The same bursts with 16 slots per worker</td><td>—</td><td>not measured</td></tr>
-<tr><td>Machines wanted for 7 outstanding heavy tasks</td><td>16 slots per machine: 1. 4 slots per machine: 2. Two class-4 slots per machine, tasks declare <code>cpu:4</code>: 4.</td><td><span class="tag e">estimated</span>, ⌈7 / slots⌉</td></tr>
-<tr><td>Slots for small tasks on a 16-vCPU machine</td><td>16 before; 4 with the workaround; 8 in figure 1</td><td><span class="tag e">estimated</span>, from the configurations</td></tr>
-<tr><td>Memory per processor, c5d.4xlarge</td><td>2 GiB</td><td><span class="tag e">estimated</span>, 32 GiB / 16 vCPUs from the instance type's specification; the instance type is named in <code>aws-deployment</code></td></tr>
-<tr><td>Floors in #173; start-up check</td><td>being added next</td><td><span class="tag r">reported</span> by the coordinating session; not in <code>75bb7696</code></td></tr>
+<tr><td>Jobs a package build uses per phase (figure 2)</td><td>—</td><td>not measured; the figure is an illustration</td></tr>
+<tr><td>Figure 1: machines wanted for 7 builds and 3 small tasks</td><td>by tasks: ⌈10 / 16⌉ = 1. By jobs wanted, <em>k</em> = 1.5: ⌈(24 + 7) / 16⌉ = 2.</td><td><span class="tag e">estimated</span>; the unmet tokens are invented for the example</td></tr>
+<tr><td>Cap <em>k</em> = 1.5; peak over 10 minutes; averaging and debit over a minute; <em>R</em> at a quarter of a machine, so at most four builds per machine by preference</td><td>—</td><td><span class="tag e">estimated</span> starting values, to be tuned in stages 2 to 4</td></tr>
+<tr><td>Cold reads are a small part of a package build and may be a large part of a short command</td><td>—</td><td><span class="tag e">estimated</span>; stage 0 (3) measures it</td></tr>
+<tr><td>Cache hit rate of a worker on a reused against a new machine</td><td>—</td><td>not measured; no metric for it exists on the worker today</td></tr>
+<tr><td>Synchronization: every 2 s for a slot that runs a task, after a random 0 to 2 minutes for an idle one. Pool interval: 50 ms. bb_autoscaler on AWS: every 30 s</td><td>—</td><td>read in <code>cmd/bonanza_scheduler/main.go</code>, <code>cmd/bonanza_worker/main.go</code>, <code>bb_autoscaler.jsonnet</code></td></tr>
+<tr><td>Floors and the start-up check; size class zero counts as one</td><td>in #173, <code>7dd86fbd</code></td><td>read in that commit</td></tr>
+<tr><td>Gauges of the pool, among them <code>actions_with_empty_fifo</code>, <code>tokens_in_use</code>, <code>tokens_spare</code></td><td>in #173, <code>3a6e04ed</code></td><td>read in <code>pkg/jobserver/metrics.go</code></td></tr>
 <tr><td><code>execution_requirements</code> argument of <code>execute()</code>, with <code>supports-jobserver</code></td><td>in #173, <code>214a4c33</code></td><td>read in that commit</td></tr>
 <tr><td>Buildbarn's scheduler picks <code>idleSynchronizingWorkers[0]</code> without regard for the machine</td><td>same as Bonanza</td><td><span class="tag r">reported</span> by a research subagent that read bb-remote-execution master</td></tr>
 <tr><td>Bazel: <code>cpu:N</code>, <code>resources:</code>, <code>resource_set</code>, <code>--local_resources</code>; REv2 lexicon; Buildfarm, BuildBuddy, NativeLink property names; bb-autoscaler's query</td><td>as in section 2 and 3.6</td><td><span class="tag r">reported</span> by a research subagent from the projects' sources on GitHub</td></tr>
-<tr><td>Bazel does not send <code>cpu:N</code> to remote executors</td><td>—</td><td>not verified; recalled by the same subagent</td></tr>
+<tr><td>Bazel does not send <code>cpu:N</code> to remote executors, and gives actions no jobserver</td><td>—</td><td>not verified; recalled</td></tr>
 </table>
-<p>By inspection of Bonanza sources at <code>ca51b343</code>, an earlier head of the jobserver branch that differs from <code>75bb7696</code> in the <code>execute()</code> opt-in: task assignment and the order of idle workers (<code>in_memory_build_queue.go</code>); what the scheduler can read of an action (<code>encryptedaction.proto</code>); both analyzers and the PageRank strategy; that failed results are withheld below the largest class (<code>remoteworker/client.go</code>) and that <code>task.complete()</code> does not look at the event; that results with a non-zero exit code are stored (<code>raw_action_result.go</code>, <code>recursive_computer.go</code>); the timeouts and the stable input root path of <code>execute()</code> (<code>module_or_repository_context.go</code>); the scheduler's metrics.</p>
-<p>From kernel documentation, reported by the same subagent or recalled, not tried here: <code>memory.max</code>, <code>memory.oom.group</code> and <code>memory.events</code> of cgroup v2; the <code>oom_kill</code> counter in <code>/proc/vmstat</code> since Linux 4.13 (recalled). The "1 in 32" of 3.4 is the configuration comment's "roughly 1.0 / history_size".</p>
-<p>Not measured: anything in this design. In particular the number of out-of-memory kills on the cluster, peak memory of any action, how long heavy builds run with a floor of 3, how long a floor takes to be reached, how many commands exit non-zero per build, and whether mixed machines cost more machine-hours than the workaround. Stage 0 and the baselines of section 8 are there to supply these. Pull requests #118, #153, #165 and #173 were read as branches and commit messages, not on GitHub.</p>
+<p>By inspection of Bonanza sources at <code>3a6e04ed</code>, the head of the jobserver branch: task assignment and the order of idle workers (<code>in_memory_build_queue.go</code>); what the scheduler can read of an action (<code>encryptedaction.proto</code>); the fields of <code>SynchronizeRequest</code> (<code>remoteworker.proto</code>); both analyzers and the PageRank strategy; that failed results are withheld below the largest class (<code>remoteworker/client.go</code>) and that <code>task.complete()</code> does not look at the event; that results with a non-zero exit code are stored (<code>raw_action_result.go</code>, <code>recursive_computer.go</code>); the timeouts and the stable input root path of <code>execute()</code> (<code>module_or_repository_context.go</code>); the scheduler's metrics; the pool's state per action and how demand is derived (<code>pkg/jobserver/pool.go</code>, <code>allocate.go</code>); the worker's caches and how input files are created (<code>cmd/bonanza_worker/main.go</code>, <code>pkg/model/command/local_executor.go</code>). The AWS settings were read on <code>aws-deployment</code> <code>85a71485</code>.</p>
+<p>From kernel documentation, reported by a research subagent or recalled, not tried here: <code>memory.max</code>, <code>memory.oom.group</code>, <code>memory.events</code> and <code>memory.peak</code> of cgroup v2; the <code>oom_kill</code> counter in <code>/proc/vmstat</code> since Linux 4.13 (recalled). The "1 in 32" of 3.4 is the configuration comment's "roughly 1.0 / history_size".</p>
+<p>Not measured: anything in this design. In particular how good the estimate of unmet tokens is, whether the autoscaler query works, how often builds sit on a saturated machine while another has room, what a cold machine costs, out-of-memory kills and peak memory, and whether 16 slots with these signals cost more machine-hours than 4 slots without. Stage 0 and the measurements of section 8 are there to supply these. Pull requests #118, #153, #165 and #173 were read as branches and commit messages, not on GitHub.</p>
 
-<h2>10. Open questions</h2>
-<p>None for the user. Decided on 2026-12-29:</p>
+<h2>10. Decided and open</h2>
+<p><strong>Open, for the user.</strong></p>
 <table>
-<tr><th>Question</th><th>Decision</th></tr>
-<tr><td>Which size classes, and mixed machines or a group per class?</td><td>First trial: mixed classes on the existing 16-vCPU machines, 8 × class 1 + 2 × class 4, with the autoscaler query over classes (3.6).</td></tr>
-<tr><td>Should changing <code>cpu:N</code> run the action again?</td><td>Yes, once. It is in the key of <code>RawActionResult</code>, like the timeout, and a different reservation can give a different result (3.3).</td></tr>
-<tr><td>Name of the declaration</td><td>Bazel's <code>cpu:N</code>.</td></tr>
-<tr><td>What to propose to Ed about retries</td><td>"An event is final" (3.4), not "no retry at all": a timeout on a class that is too small still needs the retry.</td></tr>
-<tr><td>Should a worker stop asking for work when memory is short, before cgroups exist?</td><td>No, unless stage 0 shows out-of-memory kills (3.5).</td></tr>
-<tr><td>How does <code>execute()</code> declare a size?</td><td>Through its <code>execution_requirements</code> argument, the way it opts into the jobserver (3.3). Unlike Bazel.</td></tr>
-<tr><td>Should clients be limited in the size they may declare?</td><td>No, for now. Fairness within a class applies.</td></tr>
-<tr><td>Should a task that waits for a class without workers fail after some time?</td><td>No. An alert in the deployment's Prometheus rules instead (3.6).</td></tr>
+<tr><th>Question</th><th>Recommendation</th></tr>
+<tr><td>The first trial was decided as mixed machines, 8 × class 1 + 2 × class 4. With elastic as the default, should it become one class with 16 slots per machine and the scaling signal of 3.6 (stage 3)?</td><td>Yes. A second class comes back in stage 6 if a build meets a test of 3.3, and then with fewer large slots.</td></tr>
+<tr><td>Placement is proposed to Ed as (a), with a pool identifier and two numbers in the remote worker protocol, and one bit per action in plain text. Propose it before stage 3 has numbers, or after?</td><td>After. Stage 3 shows how often builds sit on a saturated machine while another has room. Without that number the change is hard to argue.</td></tr>
+<tr><td>Is memory allowed to stay without a reservation (3.5), with detection and lending less as the only tools before cgroups?</td><td>Yes, until stage 0 and stage 3 give kill counts and peak memory.</td></tr>
 </table>
-<p>Still to be agreed with Ed, as section 6 lists: the unit of <code>size_class</code> in #173, "an event is final", <code>minimum_size_class</code>, and a cgroup per command in <code>bb_runner</code>.</p>
+<p><strong>Decided on 2026-12-29</strong>, and how this revision treats each:</p>
+<table>
+<tr><th>Question</th><th>Decision</th><th>Now</th></tr>
+<tr><td>What a size class means</td><td>A reservation of <em>c</em> jobs.</td><td>Stands, as a minimum. The default is class 1; no build reserves its peak. Its memory meaning is withdrawn (3.5).</td></tr>
+<tr><td>Which size classes, and mixed machines or a group per class?</td><td>First trial: 8 × class 1 + 2 × class 4.</td><td>Reopened, first question above.</td></tr>
+<tr><td>Name of the declaration; should changing it run the action again?</td><td>Bazel's <code>cpu:N</code>; yes, once.</td><td>Stands, as an opt-in (3.3).</td></tr>
+<tr><td>What to propose to Ed about retries</td><td>"An event is final" (3.4).</td><td>Stands. Needed before a second class, no longer before the first deployment.</td></tr>
+<tr><td>The scaling signal</td><td>Outstanding tasks per size class.</td><td>Extended with jobs wanted per machine, from unmet tokens (3.6).</td></tr>
+<tr><td>Should the scheduler know machines?</td><td>No.</td><td>Proposed to change: it learns which slots share a pool and whether that pool has room (3.7).</td></tr>
+<tr><td>Should a worker stop asking for work when memory is short, before cgroups exist?</td><td>No, unless stage 0 shows out-of-memory kills.</td><td>Stands. The pool lending less (3.5 step 2) is a different tool, under the same condition.</td></tr>
+<tr><td>How does <code>execute()</code> declare?</td><td>Through its <code>execution_requirements</code> argument. Unlike Bazel.</td><td>Stands, and is in #173 for <code>supports-jobserver</code>.</td></tr>
+<tr><td>Should clients be limited in the size they may declare?</td><td>No, for now.</td><td>Stands.</td></tr>
+<tr><td>Should a task that waits for a class without workers fail after some time?</td><td>No. An alert instead (3.6).</td><td>Stands.</td></tr>
+</table>
+<p>To be agreed with Ed, as section 6 lists: the unit of <code>size_class</code> in #173; the report of spare jobs and placement by room; and, only when a build needs a floor, "an event is final" and <code>minimum_size_class</code>; a cgroup per command in <code>bb_runner</code>.</p>
 
 </body>
 </html>
