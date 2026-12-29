@@ -36,6 +36,7 @@ var testRegistry = util.Must(reflection.NewRegistry(
 	model_encoding_pb.EncodingFileDescriptor,
 	model_filesystem_pb.FilesystemFileDescriptor,
 	model_starlark_pb.StarlarkFileDescriptor,
+	wellknown.TimestampFileDescriptor,
 ))
 
 // toDynamic converts a message under construction to a DynamicMessage,
@@ -928,6 +929,42 @@ func TestRendererSecret(t *testing.T) {
 		}
 	}
 	require.Equal(t, []string{`"a2V5"`}, secrets)
+}
+
+func TestRendererTimestamp(t *testing.T) {
+	renderTimestamp := func(b *wellknown.TimestampBuilder) string {
+		r := render.Renderer{}
+		return render.PlainText(
+			render.Layout(
+				r.Message(model_core.NewSimpleMessage[object.LocalReference](toDynamicOf[wellknown.TimestampView](b))),
+				render.LayoutOptions{SingleLine: true},
+			),
+			"",
+		)
+	}
+
+	t.Run("WholeSeconds", func(t *testing.T) {
+		require.Equal(t, `"2026-12-29T10:15:30Z"`, renderTimestamp((&wellknown.TimestampBuilder{}).SetSeconds(1798539330)))
+	})
+
+	t.Run("Milliseconds", func(t *testing.T) {
+		require.Equal(t, `"2026-12-29T10:15:30.500Z"`, renderTimestamp((&wellknown.TimestampBuilder{}).SetSeconds(1798539330).SetNanos(500000000)))
+	})
+
+	t.Run("Nanoseconds", func(t *testing.T) {
+		require.Equal(t, `"2026-12-29T10:15:30.000000001Z"`, renderTimestamp((&wellknown.TimestampBuilder{}).SetSeconds(1798539330).SetNanos(1)))
+	})
+
+	t.Run("OutOfRange", func(t *testing.T) {
+		// Timestamps after the year 9999 can't be represented
+		// in RFC 3339 format, and should be rendered as a
+		// message.
+		require.Equal(t, `{"seconds": 253402300800}`, renderTimestamp((&wellknown.TimestampBuilder{}).SetSeconds(253402300800)))
+	})
+
+	t.Run("InvalidNanos", func(t *testing.T) {
+		require.Equal(t, `{"nanos": -1, "seconds": 1798539330}`, renderTimestamp((&wellknown.TimestampBuilder{}).SetSeconds(1798539330).SetNanos(-1)))
+	})
 }
 
 func TestRendererSpillable(t *testing.T) {
