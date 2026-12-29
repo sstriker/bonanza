@@ -19,7 +19,7 @@ type store struct {
 	getLeaseRenewalCutoff func() time.Time
 
 	lock    sync.RWMutex
-	tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}]
+	tagsMap lossymap.Map[tag.Key, ValueWithLease, tag.Key]
 }
 
 // ValueWithLease contains all of the properties of a tag that are
@@ -49,7 +49,7 @@ func CompareValuesWithLease(a, b *ValueWithLease) int {
 // getLeaseRenewalCutoff. This cutoff must not be below the watermark
 // of the cluster. Tags with leases below it are reported as being
 // incomplete, so that the caller renews them before they expire.
-func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clock.Clock, getLeaseRenewalCutoff func() time.Time) tag.Store[object.Namespace, object_flatbacked.Lease] {
+func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, tag.Key], clock clock.Clock, getLeaseRenewalCutoff func() time.Time) tag.Store[object.Namespace, object_flatbacked.Lease] {
 	return &store{
 		clock:                 clock,
 		getLeaseRenewalCutoff: getLeaseRenewalCutoff,
@@ -59,7 +59,7 @@ func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clo
 
 func (s *store) ResolveTag(ctx context.Context, namespace object.Namespace, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, bool, error) {
 	s.lock.RLock()
-	valueWithLease, err := s.tagsMap.Get(key, struct{}{})
+	valueWithLease, err := s.tagsMap.Get(key, key)
 	s.lock.RUnlock()
 	if err != nil {
 		var badSignedValue tag.SignedValue
@@ -88,6 +88,6 @@ func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key t
 			SignedValue: value,
 			Lease:       lease,
 		},
-		struct{}{},
+		key,
 	)
 }

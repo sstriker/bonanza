@@ -42,13 +42,13 @@ type blockDeviceBackedTagRecordArray struct {
 // NewBlockDeviceBackedReferenceTagRecordArray creates a record array
 // for storing tags that is backed by a block device. By using a block
 // device, tags can be persisted across restarts.
-func NewBlockDeviceBackedReferenceTagRecordArray(device blockdevice.BlockDevice) lossymap.RecordArray[tag.Key, ValueWithLease, struct{}] {
+func NewBlockDeviceBackedReferenceTagRecordArray(device blockdevice.BlockDevice) lossymap.RecordArray[tag.Key, ValueWithLease, tag.Key] {
 	return &blockDeviceBackedTagRecordArray{
 		device: device,
 	}
 }
 
-func (lra *blockDeviceBackedTagRecordArray) Get(index uint64, unused struct{}) (lossymap.Record[tag.Key, ValueWithLease], error) {
+func (lra *blockDeviceBackedTagRecordArray) Get(index uint64, lookupKey tag.Key) (lossymap.Record[tag.Key, ValueWithLease], error) {
 	// Read the record from disk.
 	var record [blockDeviceBackedReferenceTagRecordSize]byte
 	if _, err := lra.device.ReadAt(record[:], int64(index)*blockDeviceBackedReferenceTagRecordSize); err != nil {
@@ -70,16 +70,18 @@ func (lra *blockDeviceBackedTagRecordArray) Get(index uint64, unused struct{}) (
 	}
 	valueTimestamp := int64(binary.LittleEndian.Uint64(record[ed25519.PublicKeySize+sha256.Size+object.SHA256V1ReferenceSizeBytes:]))
 
-	// Verify the value's signature.
-	signedValue, err := key.VerifySignature(
-		tag.Value{
-			Reference: valueReference,
-			Timestamp: time.Unix(valueTimestamp/1e9, valueTimestamp%1e9),
-		},
-		(*[ed25519.SignatureSize]byte)(record[ed25519.PublicKeySize+sha256.Size+object.SHA256V1ReferenceSizeBytes+8:]),
-	)
-	if err != nil {
-		return lossymap.Record[tag.Key, ValueWithLease]{}, lossymap.ErrRecordInvalidOrExpired
+	// Only verify the signature of the record that is looked up.
+	// The map never returns records of other keys, so their
+	// signed values are left unverified until they are looked up.
+	value := tag.Value{
+		Reference: valueReference,
+		Timestamp: time.Unix(valueTimestamp/1e9, valueTimestamp%1e9),
+	}
+	signature := (*[ed25519.SignatureSize]byte)(record[ed25519.PublicKeySize+sha256.Size+object.SHA256V1ReferenceSizeBytes+8:])
+	if key == lookupKey {
+		if _, err := key.VerifySignature(value, signature); err != nil {
+			return lossymap.Record[tag.Key, ValueWithLease]{}, lossymap.ErrRecordInvalidOrExpired
+		}
 	}
 
 	return lossymap.Record[tag.Key, ValueWithLease]{
@@ -88,13 +90,16 @@ func (lra *blockDeviceBackedTagRecordArray) Get(index uint64, unused struct{}) (
 			Attempt: uint8(record[ed25519.PublicKeySize+sha256.Size+object.SHA256V1ReferenceSizeBytes+8+ed25519.SignatureSize+8]),
 		},
 		Value: ValueWithLease{
-			SignedValue: signedValue,
-			Lease:       object_flatbacked.Lease(binary.LittleEndian.Uint64(record[ed25519.PublicKeySize+sha256.Size+object.SHA256V1ReferenceSizeBytes+8+ed25519.SignatureSize:])),
+			SignedValue: tag.SignedValue{
+				Value:     value,
+				Signature: *signature,
+			},
+			Lease: object_flatbacked.Lease(binary.LittleEndian.Uint64(record[ed25519.PublicKeySize+sha256.Size+object.SHA256V1ReferenceSizeBytes+8+ed25519.SignatureSize:])),
 		},
 	}, nil
 }
 
-func (lra *blockDeviceBackedTagRecordArray) Put(index uint64, record lossymap.Record[tag.Key, ValueWithLease], unused struct{}) error {
+func (lra *blockDeviceBackedTagRecordArray) Put(index uint64, record lossymap.Record[tag.Key, ValueWithLease], unused tag.Key) error {
 	valueReference := record.Value.SignedValue.Value.Reference
 	if valueReference.GetReferenceFormat().ToProto() != object_pb.ReferenceFormat_SHA256_V1 {
 		return status.Error(codes.Unimplemented, "This implementation only supports reference format SHA256_V1")
@@ -116,5 +121,5 @@ func (lra *blockDeviceBackedTagRecordArray) Put(index uint64, record lossymap.Re
 	return nil
 }
 
-func (*blockDeviceBackedTagRecordArray) Drop(record lossymap.Record[tag.Key, ValueWithLease], unused struct{}) {
+func (*blockDeviceBackedTagRecordArray) Drop(record lossymap.Record[tag.Key, ValueWithLease], unused tag.Key) {
 }
