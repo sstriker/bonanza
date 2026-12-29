@@ -431,7 +431,7 @@
 <h2>9. Open questions</h2>
 
 <ol>
-<li><b>For the user: the existing data.</b> Wipe the ring when the new timeline is deployed, or drain and accept one expiry step at the wrap? Section 10 recommends keeping the data and draining it with one deliberate pass (option (e)), and a wipe only if the cache is cold anyway. The wrap is 27.9 GB away <span class="r">[R]</span>.</li>
+<li><b>For the user: the existing data.</b> Wipe the ring when the new timeline is deployed, or drain and accept one expiry step at the wrap? Section 10 compares the options. On 29 Dec the user chose not to optimise for avoiding the wipe; section 11 describes the wiped four-shard test. The wrap is 27.9 GB away <span class="r">[R]</span>.</li>
 <li><b>For the user:</b> may stage 0 go to the deployment before Ed reviews it upstream?</li>
 <li><b>For the user:</b> the default budget. A fixed number per shard, or a share of measured device throughput?</li>
 <li><b>For Ed:</b> a read margin as a second, small fraction: acceptable, and how large? It replaces the guarantee that a complete tag is fraction·span away from being overwritten.</li>
@@ -567,7 +567,126 @@
 </table>
 <p>Stages 1 and 2 (2.5 days) depend on nobody. Stages 3 to 6 (7.5–9.5 days) can be built and run on the deployment branch first. The one answer worth getting from Ed early is the protocol question of stage 4; the rest can follow as review.</p>
 
-<h2>11. Review</h2>
+<h2>11. A four-shard test deployment</h2>
+
+<p>Direction from the user, 29 Dec: do not optimise for avoiding the wipe. Run the next deployment with four shards on the same disk, sized so that the tipping points come soon and renewal is exercised on real builds, first without the fix and later with it. Everything below is derived from the code and from reported numbers. It has not been run.</p>
+
+<div class="box">
+<p><b>Proposed configuration.</b></p>
+<ul>
+<li>Wipe. One replica, no mirroring. Four shards of equal weight with <b>40 GB rings, 160 GB in total</b>.</li>
+<li>Binaries: the deployed revision plus the byte-spaced timeline, ported onto it (10.3). Not main.</li>
+<li><code>leaseRenewalFraction</code> 0.2, <code>watermarkLookahead</code> 60 s, regions 1:1:3 as now.</li>
+<li>Metrics scraped per shard from the first minute (11.4).</li>
+<li>Each shard has its own ring, maps, state directory, listen address and metrics port (11.3).</li>
+</ul>
+</div>
+
+<h3>11.1 Sizing</h3>
+
+<p>Sharding does not move the tipping points. With even hashing, four rings of R/4 reach each point at the same total bytes written as one ring of R. Only the total size R moves them. With fraction 0.2 and regions 1:1:3:</p>
+
+<table>
+<tr><th>Total ring R</th><th>Position refreshes start (0.6 R)</th><th>Cutoff leaves the watermark (0.8 R)</th><th>Wrap, watermark moves (R)</th><th>Rewrites per new byte, 27 GB touched</th><th>Same, 70 GB touched</th></tr>
+<tr><td>4 × 30 = 120 GB</td><td>72 GB</td><td>96 GB</td><td>120 GB</td><td>0.5</td><td>5</td></tr>
+<tr><td><b>4 × 40 = 160 GB</b></td><td>96 GB</td><td>128 GB</td><td>160 GB</td><td>0.3</td><td>1.7</td></tr>
+<tr><td>4 × 53 = 212 GB</td><td>127 GB</td><td>170 GB</td><td>212 GB</td><td>0.2</td><td>0.9</td></tr>
+</table>
+<p>All columns <span class="e">[E]</span>, in total bytes written to the cluster since the wipe, new data and rewrites together. The cutoff and wrap columns come earlier by twice the lookahead bytes: about 0.2–0.6 GB at build rates, up to about 16 GB (60 s at the disk limit, doubled) during a burst. So the wrap can show near 144 GB. The last two columns assume the touched set is rewritten once per 0.7 R of writing (4.1).</p>
+
+<ul>
+<li>The first full run wrote about 70 GB in 10.7 hours <span class="r">[R]</span>. On 160 GB it ends before the first tipping point. The evening of 29 Dec the old ring was at 101 GB after less than a day <span class="r">[R]</span>. So at 160 GB: position refreshes on day 1, the cutoff on day 1 or 2, the wrap on day 2 <span class="e">[E]</span>. Rewrites speed this up once they start.</li>
+<li><b>What it costs.</b> The cluster keeps 160 GB of history instead of 212. What builds stop using is lost 25% sooner. If a full pass really touches 70 GB or more, rewrites outnumber new writes (last column), and a set above about 110 GB does not fit: its oldest parts are overwritten and rebuilt, every cycle.</li>
+<li><b>Not 120 GB.</b> With a 70 GB set it would mostly measure a ring that is too small.</li>
+<li>The working set is the number this sizing hangs on, and it is not known. 27 GB was touched by three small builds <span class="r">[R]</span>; a full pass is said to be above 70 GB <span class="r">[R]</span>. The first day's counters will show it. If it is above 70 GB, go to 212 GB.</li>
+</ul>
+
+<h3>11.2 Coupling between shards</h3>
+
+<p><b>One shard's watermark applies to all.</b> Confirmed in the code. The frontend takes the highest watermark of the replica's shards (<code>pkg/storage/object/grpc/watermark_poller.go:194-195</code>) and sends it with every request. Each shard validates leases against the higher of that and its own (<code>cmd/bonanza_storage_shard/main.go:83-102</code> on main, 85-104 in the deployed revision), and the local store rewrites below it. Leases are times, so:</p>
+<ul>
+<li>When one shard's watermark steps, objects on the other three that were written before that time are expired too, although they are still on disk.</li>
+<li>The cluster keeps as much history as its shortest shard. With equal weights and unequal rings, that is four times the smallest ring. Equal rings waste nothing.</li>
+<li>On main this would be severe: any one shard's jump to "45 write-minutes ago" expires the whole cluster. This is one more reason not to run main here.</li>
+<li>An unclean restart of one shard changes the incarnations hash and invalidates the leases of all four (<code>watermark_poller.go:153-172</code>, <code>pkg/storage/object/watermark.go:219-227</code>).</li>
+<li><b>Liveness is shared too.</b> The frontend sends nothing until every shard has been polled, and blocks when the oldest poll is older than twice the poll interval (<code>watermark_poller.go:176-200</code>). A shard rejects a request whose oldest poll is older than the lookahead. So one shard that is stopped, restarting or slow to answer polls stalls requests to all four. Not checked: whether a saturated disk can delay the poll itself.</li>
+</ul>
+
+<p><b>The cutoff is per shard, and that shows with four.</b> A tag is judged by the cutoff of the shard that holds the tag. Its objects are renewed by the cutoffs of the shards that hold them. Cutoffs differ between shards by a few buckets of writing; across an idle gap that is hours of wall clock. A tag can therefore be due on its shard while nothing under it is due elsewhere. The walk then returns the same lease, and the next lookup walks again (5). The caller still gets its answer. Each repeat is shallow: one upload call for the root and one tag write, no rewrites. This is steady state, not a passing effect: a small, constant share of tags is always between two shards' cutoffs. One shard hides this. Count walks per lookup from day one.</p>
+
+<p><b>All four tip together.</b> With even hashing the four reach each point within a few buckets of each other, on one disk.</p>
+<ul>
+<li>The bytes are the same as for one ring: the same working set, split in four. The disk limit of 131 MB/s <span class="r">[R]</span> is shared, so a burst is no larger, but there are four sets of writers and four page-cache streams.</li>
+<li>Steps are smaller: a bucket is 78 MB per shard, 312 MB across the four <span class="e">[E]</span>.</li>
+<li>This is the case to test first. It is what a production cluster does, and it is the worst case for the disk that the fix must handle.</li>
+<li>Staggered rings would show the coupling one shard at a time. The stagger must be narrow. After the smallest ring wraps, its watermark is the cluster's, and the reader margin on shard i is R<sub>min</sub> − 0.8·R<sub>i</sub>. A shard keeps a margin only if its ring is below 1.25 times the smallest. With 34, 38, 42 and 46 GB the largest shard has none: its objects expire before they are ever due. With 37, 39, 41 and 43 GB the margins are 7.4, 5.8, 4.2 and 2.6 GB per shard, and the wraps come 8 GB of cluster writing apart <span class="e">[E]</span>. The cost: history is four times the smallest ring (148 GB), the later wraps are hidden behind the first, and the repeated walks above grow. Keep it as a second experiment.</li>
+</ul>
+
+<h3>11.3 The rest of the configuration</h3>
+
+<ul>
+<li><b>Mirroring: no.</b> A second replica doubles the writes on the same disk and adds a second cluster watermark. It adds nothing to this test. The mirrored path matters when the fix reaches it (5).</li>
+<li><b>Fraction 0.2 with the timeline, not 0.5 on main.</b> The incident already is the reproduction on main, and main cannot be run past the wrap (3.6). With four shards it is worse (11.2). Fraction 0.2 gives a 32 GB reader margin on 160 GB.</li>
+<li><b>Binaries:</b> deployed revision plus the timeline commit, applied on the deployed revision, not built from the branch (10.3). Stage 1's metrics too if they are ready; the test is worth a day's wait for them.</li>
+<li>Client and builder as deployed. Nothing here needs the newer credentials revision.</li>
+<li><b>Per shard, on one host:</b> its own reference-location map, location-blob map (the ring), persistent state directory, leases map and tags map; its own gRPC listen address; its own diagnostics HTTP server with Prometheus enabled, on its own port. The demo shard configuration has none, so add it. The three maps are sized per shard, a quarter of the single-shard sizes.</li>
+<li><b>Store concurrency</b> is per shard process (100 in the demo configuration). Four shards allow four times the concurrent operations on the one disk. Divide it by four, so the test differs from the incident in one thing only. Open: the deployed value.</li>
+<li><b>Frontend:</b> one replica with four shards of equal weight; the poll interval stays well below the 60 s lookahead (10 s in the demo configuration).</li>
+</ul>
+
+<h3>11.4 Metrics from day one</h3>
+
+<table>
+<tr><th>Have now</th><th>Per shard</th></tr>
+<tr><td>Writes and bytes by operation and cause</td><td>Their increase since the wipe is the write cursor, so every tipping point can be placed without a new gauge. The counters restart at zero with the process, so sum increases, not values. Keep it per shard as well as summed: the points are per shard. Exact to within a sector per restart.</td></tr>
+<tr><td>Local watermark, cluster watermark, renewal cutoff</td><td>Steps, and which shard leads.</td></tr>
+<tr><td>Redundant writes skipped</td><td>Contention on the same object.</td></tr>
+<tr><td>Disk busy, throughput, dirty and writeback memory</td><td>Host level; one disk for all four.</td></tr>
+<tr><td>Request rates, durations and status codes of the storage services, frontend and shards</td><td>Whether lookups are blocked, and where. Unavailable and FailedPrecondition counts per shard show the shared liveness (11.2). The frontend labels by replica, not by shard, so "where" comes from the shards. Not confirmed from this tree: that the duration histograms are on by default. Check on the first scrape.</td></tr>
+</table>
+<p>From stage 1, if ready: due and expired bytes, timeline entries and largest bucket, the cause split, walks per lookup and queue length in the frontend, lookups in flight. Without them the test still runs, but it cannot tell a blocked lookup from an idle client (3.8), and it cannot count the repeated walks.</p>
+
+<h3>11.5 Does it double as the baseline of stage 2?</h3>
+
+<p>Partly. It gives the "before" numbers at real scale, on real DAGs, which the reproduction of section 7 cannot. It is not repeatable and has no run on main beside it, so it does not replace that reproduction. Use both: this for scale, section 7 for comparison between stages.</p>
+
+<table>
+<tr><th>Point (160 GB)</th><th>Expect</th><th>Measure</th></tr>
+<tr><td>Start</td><td>A few lease rewrites on each shard from the first contact with the frontend (3.4)</td><td>That they stop within minutes</td></tr>
+<tr><td>96 GB: position refreshes</td><td>Inline rewrites of touched old objects, spread per object</td><td>Rewrite bytes per new byte; read and upload durations; disk busy</td></tr>
+<tr><td>128 GB: cutoff leaves the watermark</td><td>Lookups of tags in the due bucket block on walks, in steps of a bucket per shard</td><td>How long lookups block per step; walk rate in objects per second; rewrites per second against the disk limit; repeated walks; whether the four steps coincide</td></tr>
+<tr><td>160 GB: wrap</td><td>The watermark starts to step. Untouched data expires and is rebuilt. The cluster watermark follows the leading shard.</td><td>Which shard leads and by how much; elements rebuilt; bytes below the watermark that were still in use</td></tr>
+<tr><td>A full cycle later</td><td>Steady state</td><td>Rewrites per new byte against the table in 11.1; the working set</td></tr>
+</table>
+
+<h3>11.6 Order of events, and what an operator does</h3>
+
+<ol>
+<li>Stop all builds. Stop the old shard. Wipe all five stores: ring, reference-location map, persistent state, leases map and tags map.</li>
+<li>Start four shards and the frontend with the configuration above. Check that all four are scraped and that the cursor sum starts near zero.</li>
+<li>Run the first full pass. It is cold, as after any wipe: about 10.7 hours and 70 GB <span class="e">[E]</span>.</li>
+<li>Keep building as usual. Note the time when the cursor sum passes 96, 128 and 160 GB.</li>
+<li>After one full cycle past the wrap, hand the numbers to stage 2.</li>
+</ol>
+
+<p><b>How bad a burst can get.</b> The fix is not in, so lookups still block and rewrites are still unpaced.</p>
+<ul>
+<li>A step makes one bucket per shard due, 312 MB together <span class="e">[E]</span>. At the disk limit that is seconds.</li>
+<li>Rewrites move the cutoff further (3.6). If builds touch more than a third of what becomes due, the steps chain. The chain ends when the touched set has been copied forward once. So the worst case is one pass over the touched set, as on 29 Dec: 27 GB took about ten minutes with the disk fully busy, which is 45 MB/s <span class="r">[R]</span>. At that rate a 70 GB set takes about 26 minutes <span class="e">[E]</span>. It cannot repeat every 45 minutes, because the timeline no longer thins by age.</li>
+<li>After the wrap, expired data that builds need is rebuilt. That is the cost of the small ring, not a fault.</li>
+</ul>
+
+<p><b>When to pause.</b> Pause the builds, not the shards, if either holds for five minutes: the disk is fully busy and lookups complete at less than a tenth of their usual rate; or dirty plus writeback memory keeps rising.</p>
+<ol>
+<li>Stop submitting builds. On 29 Dec the rewrites stopped within two minutes of the last build <span class="r">[R]</span>.</li>
+<li>Take goroutine dumps of the shards and the frontend, and note the gauges and the cursor sum.</li>
+<li>Do not kill a shard. An unclean stop of one expires the leases of all four.</li>
+<li>Resume. If it stalls again at the next step, restart all shards cleanly with fraction 0. Do it only after the rewrites have stopped and the disk is idle. Stop with no kill timeout, or a long one: a stop cut short during the final sync is an unclean stop. Afterwards check that no incarnation changed and the cluster watermark did not jump. Requests to all four stall while any one is down (11.2).</li>
+<li>What fraction 0 buys: no walks for due tags (10.1), until the wrap. After the wrap each watermark step expires a bucket, and the walks return for expired tags, with rewrites. So it defers the same blocking by 0.2 R (32 GB of writing) and leaves the lookahead as the only reader margin.</li>
+<li>If that is not enough, the fallback is the old layout: one 212 GB ring, timeline, fraction 0.2, after another wipe.</li>
+</ol>
+
+<h2>12. Review</h2>
 
 <p>A fresh reviewer checked the note against the code, then a second one tried to refute each finding. No builds were run.</p>
 <ul>
@@ -575,6 +694,7 @@
 <li>Confirmed and folded in: the new timeline does not rescue existing data (3.6); the reader margin shrinks without a second threshold (4.2, 4.5); the lease of a rewritten object must be specified (4.2); the store's lease was probably below the watermark all along, which explains the baseline (3.4); <code>UploadDag</code> needs the due flag (4.2); the frontend queue needs a cap, split limits, promotion and tag bookkeeping (4.3); token return and slot share (4.4); a dropped record expires all older buckets (4.6); position refreshes are outside the budget (4.1); the reproduction needs a longer write phase (7).</li>
 <li>Partly refuted, reworded: the 196 GB deadline is the conservative end of a range (3.6); loop 2 does disappear, but entries can still be forced by a threshold (3.7).</li>
 <li>The update in section 3 and the stopgap section (10) were added afterwards and went through a second review and refute pass. Confirmed and folded in: the credentials change is already deployed, so it does not make a wipe free; the drain is at most 33 GB; overwriting starts after 27.9 GB of writes, not earlier; running main further undoes what the incident copied forward; the timeline must be applied on the deployed revision; a position refresh does not renew a tag's lease, so walks in (d) are not cheap; the list of branches ahead of the deployment. Reworded after partial refutation: the reader margin under fraction 0, and how long (a) lasts.</li>
+<li>Section 11 went through a quick review with a refute step in the same pass. The thresholds, rewrite ratios, bucket sizes, the cluster watermark rule, the single-replica configuration and the metric names were confirmed. Folded in: a wide stagger leaves the largest shard without a reader margin; the worst-case burst scales with the touched set at 45 MB/s; the clean restart needs an idle disk and no kill timeout; fraction 0 only defers the walks to the wrap; one slow shard stalls all four; the per-shard paths, ports and concurrency; the counters restart with the process; smaller corrections to wording and line numbers.</li>
 <li>Not verified: the comparison used by the in-memory leases map, which lives in a dependency. The block-device one treats equal as valid.</li>
 </ul>
 
