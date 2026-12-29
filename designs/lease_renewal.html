@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lease renewal without stalling builds</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; }
+  h1 { font-size: 1.7rem; } h2 { font-size: 1.3rem; margin-top: 2.2rem; border-bottom: 1px solid #ccc; padding-bottom: .2rem; }
+  h3 { font-size: 1.05rem; margin-top: 1.4rem; }
+  code { font: 0.88em ui-monospace, monospace; background: #f3f3f3; padding: 0 .2em; }
+  table { border-collapse: collapse; margin: .8rem 0; font-size: .93rem; }
+  th, td { border: 1px solid #bbb; padding: .3rem .55rem; text-align: left; vertical-align: top; }
+  th { background: #eee; }
+  .m { color: #0a6; font-weight: 600; } .r { color: #06c; font-weight: 600; } .e { color: #b60; font-weight: 600; }
+  .box { border-left: 4px solid #06c; background: #f2f7fd; padding: .5rem .9rem; margin: 1rem 0; }
+  .warn { border-left-color: #c30; background: #fdf3f0; }
+  figure { margin: 1.2rem 0; } figcaption { font-size: .9rem; color: #444; }
+  svg text { font: 12px system-ui, sans-serif; }
+</style>
+</head>
+<body>
+
+<h1>Lease renewal without stalling builds</h1>
+<p>29 December. Based on upstream main <code>84398c31</code>. Status: proposal, no code yet.</p>
+
+<p>Every number is tagged:
+<span class="m">[M]</span> measured by us (code or simulation),
+<span class="r">[R]</span> reported by the operations session that watches the deployment,
+<span class="e">[E]</span> estimated or derived.</p>
+
+<h2>1. Decision</h2>
+
+<div class="box">
+<p><b>Decided (proposed for approval):</b></p>
+<ol>
+<li><b>Two thresholds instead of one.</b> A tag is complete when its lease is at or above a small <i>read margin</i> ahead of the watermark. Between that margin and the renewal cutoff it is complete <i>and due</i>.</li>
+<li><b>Due renewals run in the background</b>, in the storage frontend, with their own bounded queue. <code>ResolveTag</code> returns at once for them.</li>
+<li><b>The shard paces all lease-refresh writes with a byte budget.</b> Blocking renewals go first. Background ones get what is left.</li>
+<li><b>Land the byte-spaced timeline first.</b> On main the timeline only resolves the last 43–47 minutes of writing. That turned the cutoff into one 12-hour step.</li>
+</ol>
+<p><b>Not solved by any of this:</b> data already written under the old timeline keeps one shared lease. It expires as a whole when the ring wraps. That needs a wipe or a drain before the wrap (section 3.6).</p>
+<p><b>Open:</b> the protocol shape (needs Ed), the size of the read margin, the budget's default, and what to do about the existing data. See section 9.</p>
+</div>
+
+<figure>
+<svg viewBox="0 0 900 250" width="100%" role="img" aria-label="Four lease zones and what ResolveTag does in each">
+  <rect x="20" y="60" width="200" height="70" fill="#f6d5cc" stroke="#933"/>
+  <rect x="220" y="60" width="130" height="70" fill="#f9dfc0" stroke="#963"/>
+  <rect x="350" y="60" width="300" height="70" fill="#fdeebf" stroke="#963"/>
+  <rect x="650" y="60" width="230" height="70" fill="#d4ecd4" stroke="#363"/>
+  <line x1="220" y1="40" x2="220" y2="150" stroke="#000" stroke-width="2"/>
+  <line x1="350" y1="40" x2="350" y2="150" stroke="#000" stroke-width="2" stroke-dasharray="2 2"/>
+  <line x1="650" y1="40" x2="650" y2="150" stroke="#000" stroke-width="2" stroke-dasharray="5 3"/>
+  <text x="220" y="32" text-anchor="middle">watermark</text>
+  <text x="350" y="32" text-anchor="middle">read margin (new)</text>
+  <text x="650" y="32" text-anchor="middle">renewal cutoff</text>
+  <text x="120" y="88" text-anchor="middle" font-weight="bold">expired</text>
+  <text x="120" y="108" text-anchor="middle">must renew</text>
+  <text x="285" y="88" text-anchor="middle" font-weight="bold">valid, urgent</text>
+  <text x="285" y="108" text-anchor="middle">renew before use</text>
+  <text x="500" y="88" text-anchor="middle" font-weight="bold">valid, due</text>
+  <text x="500" y="108" text-anchor="middle">renewal can wait</text>
+  <text x="765" y="88" text-anchor="middle" font-weight="bold">valid</text>
+  <text x="765" y="108" text-anchor="middle">nothing to do</text>
+  <text x="20" y="172" font-weight="bold">Today:</text>
+  <text x="80" y="172">ResolveTag blocks in all three. Rewrites run at disk speed.</text>
+  <text x="700" y="172">returns at once</text>
+  <text x="20" y="200" font-weight="bold">Fix:</text>
+  <text x="80" y="200">blocks; writes paced, first in line</text>
+  <text x="380" y="200">returns at once; queued, paced</text>
+  <text x="700" y="200">returns at once</text>
+  <text x="20" y="235" fill="#444">lease axis: older on the left, newer on the right</text>
+</svg>
+<figcaption>Figure 1. Lease zones. In the incident nearly all affected tags were in the "due" zone.</figcaption>
+</figure>
+
+<h2>2. What happened</h2>
+
+<p>Deployment release <code>7005aa56</code> (main <code>ca19b7e7</code> plus deployment branches). One shard. Ring of 212 GB with 117 GB written <span class="r">[R]</span>, so not wrapped. Three cache-only builds of about 80 elements each <span class="r">[R]</span>.</p>
+
+<figure>
+<svg viewBox="0 0 900 270" width="100%" role="img" aria-label="Refresh writes per second, 20:51 to 21:01">
+  <line x1="60" y1="220" x2="880" y2="220" stroke="#000"/>
+  <line x1="60" y1="20" x2="60" y2="220" stroke="#000"/>
+  <text x="52" y="224" text-anchor="end">0</text>
+  <text x="52" y="151" text-anchor="end">2,000</text>
+  <text x="52" y="81" text-anchor="end">4,000</text>
+  <line x1="60" y1="147" x2="880" y2="147" stroke="#ddd"/><line x1="60" y1="77" x2="880" y2="77" stroke="#ddd"/>
+  <!-- scale: 0.0358 px per obj/s -->
+  <g fill="#c63">
+    <rect x="75"  y="219.7" width="50" height="0.3"/>
+    <rect x="148" y="100.4" width="50" height="119.6"/>
+    <rect x="221" y="25.6"  width="50" height="194.4"/>
+    <rect x="294" y="123.1" width="50" height="96.9"/>
+    <rect x="367" y="140.7" width="50" height="79.3"/>
+    <rect x="440" y="54.6"  width="50" height="165.4"/>
+    <rect x="513" y="103.6" width="50" height="116.4"/>
+    <rect x="586" y="30.6"  width="50" height="189.4"/>
+    <rect x="659" y="149.2" width="50" height="70.8"/>
+    <rect x="732" y="138.3" width="50" height="81.7"/>
+    <rect x="805" y="143.0" width="50" height="77.0"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="100" y="238">20:51</text><text x="173" y="238">:52</text><text x="246" y="238">:53</text><text x="319" y="238">:54</text>
+    <text x="392" y="238">:55</text><text x="465" y="238">:56</text><text x="538" y="238">:57</text><text x="611" y="238">:58</text>
+    <text x="684" y="238">:59</text><text x="757" y="238">21:00</text><text x="830" y="238">:01</text>
+    <text x="100" y="214">7</text><text x="173" y="95">3,342</text><text x="246" y="20">5,429</text><text x="319" y="118">2,708</text>
+    <text x="392" y="136">2,214</text><text x="465" y="50">4,619</text><text x="538" y="99">3,252</text><text x="611" y="26">5,291</text>
+    <text x="684" y="144">1,977</text><text x="757" y="133">2,283</text><text x="830" y="138">2,152</text>
+  </g>
+  <g stroke="#06c" stroke-width="2" stroke-dasharray="4 3">
+    <line x1="140" y1="20" x2="140" y2="220"/><line x1="213" y1="20" x2="213" y2="220"/><line x1="505" y1="20" x2="505" y2="220"/>
+  </g>
+  <text x="60" y="262" fill="#06c">dashed: the cutoff gauge stepped (to 11:43:12, 11:48:47, 12:19:02). Bars: refresh_lease writes per second.</text>
+</svg>
+<figcaption>Figure 2. Renewals per second and cutoff steps. All values <span class="r">[R]</span>.</figcaption>
+</figure>
+
+<ul>
+<li>Writes with cause <code>refresh_lease</code> went from 7–15/s to 2,000–5,400/s <span class="r">[R]</span>. Total 1.35 M objects and 16.2 GB by 20:57, 2.11 M and 27.2 GB by 21:01 <span class="r">[R]</span>. Mean object 12 KB <span class="e">[E]</span>.</li>
+<li>The cutoff gauge was at 28 Dec 23:32:51 from startup. It jumped to 29 Dec 11:43:12 at 20:52 <span class="r">[R]</span>. The watermark gauges did not move <span class="r">[R]</span>.</li>
+<li>The disk was 100% busy. The shard completed 0 <code>ResolveTag</code> and <code>DownloadObject</code> calls per second for four minutes <span class="r">[R]</span>.</li>
+<li>Goroutines: 70 waiting for a stripe lock, 21 for the flat-backed write lock, 4 in <code>pwrite</code>, 2 threads throttled on dirty pages <span class="r">[R]</span>.</li>
+</ul>
+
+<h2>3. Why it happened</h2>
+
+<p>The lease code is identical on main and in the deployment: <code>location_timeline.go</code> and <code>lease_tracker.go</code> have no diff <span class="m">[M]</span>. Line numbers below are upstream main <code>84398c31</code>, under <code>pkg/storage/object/local/</code> unless stated.</p>
+
+<h3>3.1 The timeline only remembers the last 43–47 minutes of writing</h3>
+
+<p>The timeline adds one entry per second in which the ring grew (<code>location_timeline.go:96-119</code>). At 1024 entries it drops every second entry of the oldest half (<code>:103-114</code>). Entry 0 is always kept.</p>
+
+<p>We ported <code>record</code> and ran it <span class="m">[M]</span>:</p>
+<table>
+<tr><th>Seconds with writes</th><th>Entries</th><th>Gap between entry 0 and entry 1</th><th>Entry 1 is this far behind "now"</th></tr>
+<tr><td>2,000</td><td>976</td><td>16 s</td><td>1,983 s</td></tr>
+<tr><td>10,000</td><td>784</td><td>7,424 s</td><td>2,575 s</td></tr>
+<tr><td>40,000</td><td>832</td><td>37,376 s</td><td>2,623 s</td></tr>
+<tr><td>200,000</td><td>832</td><td>197,376 s</td><td>2,623 s</td></tr>
+</table>
+<p>Over a long run entry 1 trails "now" by 2,560–2,815 write-seconds, and steps forward by exactly 256 write-seconds every 256 write-seconds <span class="m">[M]</span>. Everything older sits in one bucket between entry 0 and entry 1.</p>
+
+<p>An object's lease is the time of the last entry at or before its location (<code>location_timeline.go:139-147</code>). So every object in that bucket has the lease of entry 0: the time of the first write.</p>
+
+<figure>
+<svg viewBox="0 0 900 215" width="100%" role="img" aria-label="Timeline buckets on main and byte-spaced">
+  <text x="20" y="20" font-weight="bold">main: entries by time, oldest half thinned</text>
+  <rect x="20" y="30" width="460" height="34" fill="#f6d5cc" stroke="#933"/>
+  <g stroke="#933"><line x1="480" y1="30" x2="480" y2="64"/><line x1="484" y1="30" x2="484" y2="64"/><line x1="487" y1="30" x2="487" y2="64"/><line x1="489" y1="30" x2="489" y2="64"/><line x1="491" y1="30" x2="491" y2="64"/><line x1="493" y1="30" x2="493" y2="64"/><line x1="495" y1="30" x2="495" y2="64"/><line x1="497" y1="30" x2="497" y2="64"/></g>
+  <rect x="480" y="30" width="26" height="34" fill="#fdeebf" stroke="#933"/>
+  <rect x="506" y="30" width="374" height="34" fill="#fff" stroke="#999" stroke-dasharray="3 3"/>
+  <text x="250" y="52" text-anchor="middle">one bucket: lease = first write (28 Dec 23:32:51)</text>
+  <text x="693" y="52" text-anchor="middle" fill="#666">not written yet</text>
+  <text x="20" y="80">entry 0</text><text x="440" y="80">entry 1</text>
+  <line x1="460" y1="24" x2="460" y2="70" stroke="#06c" stroke-width="2"/>
+  <text x="456" y="20" text-anchor="end" fill="#06c">half of the ring</text>
+  <text x="20" y="125" font-weight="bold">byte-spaced: one entry per 1/512 of the ring</text>
+  <rect x="20" y="135" width="486" height="34" fill="#d4ecd4" stroke="#363"/>
+  <g stroke="#363">
+    <line x1="50" y1="135" x2="50" y2="169"/><line x1="80" y1="135" x2="80" y2="169"/><line x1="110" y1="135" x2="110" y2="169"/><line x1="140" y1="135" x2="140" y2="169"/><line x1="170" y1="135" x2="170" y2="169"/><line x1="200" y1="135" x2="200" y2="169"/><line x1="230" y1="135" x2="230" y2="169"/><line x1="260" y1="135" x2="260" y2="169"/><line x1="290" y1="135" x2="290" y2="169"/><line x1="320" y1="135" x2="320" y2="169"/><line x1="350" y1="135" x2="350" y2="169"/><line x1="380" y1="135" x2="380" y2="169"/><line x1="410" y1="135" x2="410" y2="169"/><line x1="440" y1="135" x2="440" y2="169"/><line x1="470" y1="135" x2="470" y2="169"/>
+  </g>
+  <rect x="506" y="135" width="374" height="34" fill="#fff" stroke="#999" stroke-dasharray="3 3"/>
+  <text x="20" y="188">(drawn with 16 buckets; really 414 MB each on this ring)</text>
+  <text x="20" y="208" fill="#444">location axis: 0 on the left, 212 GB on the right; write cursor at the end of the coloured part</text>
+</svg>
+<figcaption>Figure 3. On main, crossing the first boundary makes the whole first bucket due. Byte-spaced, one 414 MB bucket.</figcaption>
+</figure>
+
+<h3>3.2 The cutoff leaves the watermark when the ring is (1 − fraction) full</h3>
+
+<p><code>leaseTracker.update</code> (<code>lease_tracker.go:143-170</code>) computes, with <i>cursor</i> the highest written location, <i>span</i> the ring capacity and <i>W</i> the bytes written during the last <code>watermarkLookahead</code>:</p>
+<ul>
+<li>future cursor = cursor + 2·W (<code>:150</code>, doubling in <code>location_timeline.go:153-168</code>);</li>
+<li>watermark = time of the first entry at or after (future cursor − span), or after location 0 while that is negative (<code>:149-154</code>);</li>
+<li>cutoff = the same lookup at X = future cursor + fraction·span − span (<code>:161-168</code>, <code>leaseRenewalBytes</code> at <code>:104</code>).</li>
+</ul>
+<p>While X ≤ 0 the cutoff equals the watermark: the time of entry 0. As soon as X &gt; 0 the lookup returns entry 1 (<code>location_timeline.go:187-207</code>). That happens when</p>
+<p style="text-align:center"><code>cursor + 2·W &gt; (1 − leaseRenewalFraction) · span</code></p>
+<p>With the demo's fraction of 0.5 (<code>deployments/demo/bonanza_storage_shard.jsonnet:50</code>) that is half of the ring: 106 GB of 212 GB <span class="e">[E]</span>. The deployment's own value was not reported. The ring was at 55% <span class="r">[R]</span>, which fits a recent crossing of 50%.</p>
+
+<p>So the answer to "which threshold": <b>not the wrap, the half-full mark.</b> The comment that says no leases are renewed while the store has enough free space (<code>lease_tracker.go:27-34</code>) holds only until free space drops below fraction·span plus the lookahead.</p>
+
+<h3>3.3 The 12-hour step is the timeline's resolution</h3>
+
+<p>Yes. At the crossing, the cutoff went from entry 0 (23:32:51) to entry 1. Entry 1 was the oldest entry the timeline still resolved: 11:43:12, about 2,600 write-seconds before 20:52 <span class="e">[E]</span>. Every object written before it had the lease of entry 0, so all of them became due in one step.</p>
+
+<p>Two more observations match the model:</p>
+<ul>
+<li>The cutoff stepped again at 20:53 and at 20:57 <span class="r">[R]</span>. During continuous writing the model steps every 256 s <span class="m">[M]</span>.</li>
+<li>The steps went to 11:48:47 and 12:19:02 <span class="r">[R]</span>: 256 write-seconds each, stretched in wall time because little was written then <span class="e">[E]</span>.</li>
+</ul>
+<p>Only the interval 20:53 to 20:57 tests the 256 s period. The first step can come at any phase.</p>
+<p>The model makes a claim that can fail: between 11:43:12 and 20:52 there were only 2,560–2,815 seconds in which the ring grew <span class="e">[E]</span>. If the write counters show many more, the model is wrong.</p>
+
+<h3>3.4 Was the watermark really below these objects?</h3>
+
+<p>Two different leases must be kept apart.</p>
+<ul>
+<li><b>Handed-out leases</b>: the values stored in tags and in the leases map when the object was written (<code>pkg/storage/tag/local/store.go:85-91</code>, <code>pkg/storage/object/flatbacked/store.go:139</code>). They do not change when the timeline is thinned.</li>
+<li><b>The store's lease</b>: what the local store computes now from the timeline. Thinning lowers it. For the first bucket it is the time of entry 0.</li>
+</ul>
+
+<p><b>Handed-out leases were above the watermark.</b> The watermark gauges did not move <span class="r">[R]</span>, and these leases were given at write time, after the watermark's value. The tags were valid. Renewing them was optional. The cutoff step made every tag handed out before 11:43:12 incomplete at once.</p>
+
+<p><b>The store's lease was most likely below the watermark all along.</b> This is from the code, not from a measurement:</p>
+<ul>
+<li>A start without lease state sets the floor and entry 0 to the same time T0, and creates a new incarnation with no stored incarnations hash (<code>lease_tracker.go:113-122</code>).</li>
+<li>The first frontend request carries a real hash (<code>pkg/storage/object/grpc/watermark_poller.go:153-172</code>). It differs, so the shard invalidates leases and raises the floor to that moment, F &gt; T0 (<code>pkg/storage/object/watermark.go:219-227</code>, <code>lease_tracker.go:174-178</code>).</li>
+<li>From then on the watermark is F. The first bucket's store lease is T0. The local store refreshes when the lease is before the threshold (<code>store.go:118</code>), so every touched object in the first bucket is rewritten.</li>
+<li>An unclean restart on a non-empty ring gives the same result, with a zero lease for everything already there (<code>location_timeline.go:143-145</code>).</li>
+</ul>
+<p>This explains the 7–15 <code>refresh_lease</code> writes per second before the burst <span class="r">[R]</span>: with cutoff equal to watermark there should have been none otherwise. It also means that on main the store rewrites <i>any</i> touched object older than 43–47 write-minutes, cutoff or not <span class="e">[E]</span>. The step did not change which objects the store would rewrite. It changed how many were touched: full walks instead of a few uploads.</p>
+
+<p>So: optional for safety, because the handed-out leases still held. Mandatory from the store's point of view, because it could no longer vouch for them without a rewrite. The reported gauge value fits F as well as T0. To confirm, ask whether the ring was empty at 23:32:51 and whether the 20:37 start was clean.</p>
+
+<h3>3.5 Why optional work blocked builds</h3>
+
+<ul>
+<li>The shard's tag store reports a tag complete only if its lease is at or above the <b>cutoff</b> (<code>pkg/storage/tag/local/store.go:68-69</code>; wired at <code>cmd/bonanza_storage_shard/main.go:96-102, 212-216</code>).</li>
+<li>The frontend then blocks the caller until the whole DAG is renewed (<code>pkg/storage/tag/leaserenewing/resolver.go:87-115, 162-169</code>).</li>
+<li>The flat-backed store reports children below the cutoff as wanted on the first call, for every caller, including <code>UploadDag</code> (<code>flatbacked/store.go:119-124</code>).</li>
+<li>The local store rewrites any touched object whose lease is below the cutoff, inline, in <code>UploadObject</code> <b>and in <code>DownloadObject</code></b> (<code>store.go:116-120, 213-217, 235-248</code>).</li>
+<li>Nothing limits the rate. Each rewrite is a buffered <code>pwrite</code>, so the page cache fills and the kernel throttles writers.</li>
+</ul>
+
+<h3>3.6 Is there a feedback loop?</h3>
+
+<p>Yes, two.</p>
+<ol>
+<li><b>Through the cursor.</b> A renewal write of <i>b</i> bytes moves X by <i>b</i> for good, and by another 2·<i>b</i> for the length of the lookahead. On main this did not matter: the first step already selected everything.</li>
+<li><b>Through the timeline.</b> Renewal writes add entries. Every 256 write-seconds entry 1 moves 256 write-seconds forward, and so does the cutoff while X is still inside the first bucket. An object renewed now becomes due again after 2,560–2,815 seconds of continuous writing <span class="m">[M]</span>.</li>
+</ol>
+<p>What bounds it on main: only the set of objects that builds touch, and the disk. Prediction to check: if writing stayed continuous, objects renewed at 20:52 were due again at about 21:35–21:39 <span class="e">[E]</span>.</p>
+
+<div class="box warn">
+<p><b>Urgent, separate from the burst.</b> When the future cursor passes the end of the ring, the watermark makes the same jump to entry 1 (<code>lease_tracker.go:149-154</code>). Every handed-out lease older than that expires. Renewal becomes mandatory for the whole store, and blocking.</p>
+<p>This happens at span − 2·W. With a 60 s lookahead and the burst's 45 MB/s <span class="e">[E]</span> that is about 207 GB; at the disk's limit about 196 GB <span class="e">[E]</span>. The cursor was at 117 GB and moved 27 GB in ten minutes <span class="r">[R]</span>.</p>
+<p><b>The byte-spaced timeline does not prevent this for data already written.</b> The old entries are reloaded as they are (branch <code>location_timeline.go:65-92</code>). The first bucket stays one bucket of about 100 GB <span class="e">[E]</span>. All its handed-out leases lie below entry 1, so they expire together when the first byte of it is overwritten. No timeline change can alter leases already handed out. The choices are:</p>
+<ul>
+<li>wipe the ring when the new timeline is deployed; or</li>
+<li>drain: let builds and the background queue rewrite what is in use before the wrap, and accept that the rest expires in one step. Data that is still on disk then needs a rewrite on its next use.</li>
+</ul>
+</div>
+
+<h3>3.7 Would byte-spaced entries have helped here?</h3>
+
+<p>Yes. Our earlier conclusion ("it does not fix bursts") was drawn from a test where the whole working set of 2,096 objects sat in one bucket <span class="m">[M]</span>. That is not this case.</p>
+<ul>
+<li>Branch <code>sstriker/20261227-location-timeline</code> (<code>2c72835b</code>) adds an entry per 1/512 of the ring. Here a bucket is 414 MB, about 34,000 objects <span class="e">[E]</span>.</li>
+<li>At the crossing one bucket becomes due, not 100 GB. The cutoff then moves one bucket per bucket written.</li>
+<li>Loop 2 disappears: there is no thinning by age. Entries are still forced early in one case: when the last entry is older than the floor or the threshold passed by the store (branch <code>location_timeline.go:115-125</code>). The fix depends on that, see 4.2.</li>
+<li>Loop 1 stays. If a fraction <i>d</i> of the due bytes is touched and renewed, each byte written causes <i>d</i>/(1 − <i>d</i>) bytes of renewals in the long run, and up to 3·<i>d</i> during the lookahead <span class="e">[E]</span>. With <i>d</i> above one third, renewals feed themselves for as long as the lookahead term lasts. Nothing but the disk caps the rate.</li>
+</ul>
+<p>So the branch removes the step for data written after it is deployed. It does not pace the work, it does not help below the watermark, and it leaves the existing first bucket as it is (3.6). Not tested on this scenario yet.</p>
+
+<h3>3.8 What the counters cannot tell us</h3>
+
+<table>
+<tr><th>Unknown</th><th>Why</th><th>Ask or add</th></tr>
+<tr><td>Cursor and X at 20:51</td><td>No gauge for the write cursor</td><td>Ask: cursor at 20:51, configured fraction and lookahead</td></tr>
+<tr><td>Timeline shape</td><td>No gauge for entry count or bucket size</td><td>Add gauges (section 6)</td></tr>
+<tr><td>Optional or mandatory</td><td><code>refresh_lease</code> covers both</td><td>Split the cause label</td></tr>
+<tr><td>Whether the floor is above entry 0 (3.4)</td><td>The gauge shows one value for both</td><td>Ask: was the ring empty at 23:32:51; was the 20:37 start clean. Add <code>expired_bytes</code>.</td></tr>
+<tr><td>Seconds with writes since 11:43:12</td><td>Needed to test 3.3</td><td>Ask: count them from the write counters</td></tr>
+<tr><td>When the 117 GB was sampled</td><td>Before the burst it fits a fraction of 0.45; after it, the cursor was near 90–101 GB at 20:52 <span class="e">[E]</span></td><td>Ask</td></tr>
+<tr><td>Did reads stall, or did nobody ask?</td><td>Only completions are counted. Builders blocked in <code>ResolveTag</code> send no reads.</td><td>In-flight gauges and latency</td></tr>
+<tr><td>Which path triggered the rewrites</td><td><code>ResolveTag</code> walks and <code>UploadDag</code> both show as operation <code>upload</code></td><td>Ask: the <code>download</code>-labelled counter. Add a frontend counter per path.</td></tr>
+<tr><td>Distinct objects or repeats</td><td>Counters count writes</td><td>Not needed after the fix</td></tr>
+</table>
+<p>The reported read stall is therefore not proven to be disk saturation alone. The frontend blocking is enough to explain zero completed calls. Both are fixed by the same design.</p>
+
+<h2>4. The fix</h2>
+
+<h3>4.1 Options</h3>
+
+<table>
+<tr><th>Option</th><th>Builds unblocked?</th><th>Disk protected?</th><th>Below the watermark</th><th>Verdict</th></tr>
+<tr><td>A. Byte-spaced timeline</td><td>No. Smaller steps only.</td><td>No</td><td>Smaller expiry steps, for new data</td><td><b>Prerequisite</b></td></tr>
+<tr><td>B. Per-object jitter ahead of the cutoff</td><td>No</td><td>Spreads, no cap</td><td>No help</td><td>Deferred</td></tr>
+<tr><td>D. Background queue; due tags are complete</td><td><b>Yes</b></td><td>Only by its concurrency</td><td>No help</td><td><b>Adopt</b>, with a read margin</td></tr>
+<tr><td>Byte budget for lease-refresh writes</td><td>No. Alone it makes <code>ResolveTag</code> block longer.</td><td><b>Yes</b>, for lease writes</td><td><b>Paces it</b></td><td><b>Adopt, after D</b></td></tr>
+<tr><td>D + budget</td><td>Yes</td><td>Yes, for lease writes</td><td>Paced, first in line</td><td><b>Recommended</b>, on top of A</td></tr>
+<tr><td>D + budget + B</td><td>Yes</td><td>Same</td><td>Same</td><td>Only if the debt gauge shows a sawtooth</td></tr>
+</table>
+<p>Caveat on "disk protected": position refreshes stay inline and unpaced. With region ratios 1:1:3 they start at 60% of the ring behind the cursor and are certain at 80% (<code>configuration.go:239-241</code>, <code>store.go:113-114</code>). They are spread per object, and a write that is due for both reasons counts as a position refresh. They could not occur in the incident (ring 55% full). They will once the ring is past 60%. They are counted against the budget without waiting, so lease writes yield to them.</p>
+
+<h3>4.2 Validity and renewal are separate questions</h3>
+
+<p>The shard computes a second cutoff, the <b>read margin</b>, with the same code and a small fraction (for example 0.05 of the ring; open). It replaces the renewal cutoff wherever a caller is made to wait.</p>
+<ul>
+<li><code>tag/local</code> <code>ResolveTag</code>: complete when lease ≥ read margin. It also returns <code>renewal_due</code> when lease &lt; renewal cutoff.</li>
+<li><code>flatbacked</code> <code>UploadObject</code>, first call: children are wanted when their lease is below the read margin. A call marked as a renewal uses the renewal cutoff instead. Second call, with children leases: the watermark only, as today (<code>flatbacked/store.go:119-124</code>). The renewal mark is ignored there, or a cutoff step between the two calls turns into an error (<code>resolver.go:372-379</code>).</li>
+<li><code>UploadObject</code> results also carry <code>renewal_due</code>. <code>UploadDag</code> stores the lease it gets (<code>pkg/storage/dag/uploader_server.go:719-725, 939-945</code>) and enqueues the root when it is due. Otherwise a tag can be born due and never be renewed until someone resolves it.</li>
+<li><code>local</code> store: rewrites for the lease when it is below the read margin, or when the call is a renewal and the lease is below the renewal cutoff. <code>DownloadObject</code> never rewrites for the lease: nobody receives the new lease.</li>
+<li><b>The lease of a rewritten object.</b> On the byte-spaced branch a write gets the lease of the last entry, unless the store passes a threshold that forces a new entry. Every write passes the renewal cutoff as that threshold. Then no object is born due and a renewal always yields a lease at or above the cutoff.</li>
+<li>The position trigger stays as it is (<code>store.go:100-114</code>). It guards against data loss.</li>
+</ul>
+<p>Protocol: <code>renewal_due</code> on <code>ResolveTagResponse</code> and on upload results, <code>renew_leases</code> on <code>UploadObjectsRequest.Operation</code>. Natural field numbers, no compatibility shims. In Go this is wider than two fields: <code>object.Store.UploadObject</code> and <code>tag.Resolver.ResolveTag</code> change, and so does every decorator (grpc, sharded, mirrored, metrics, lease marshaling, namespace mapping). The mirrored resolver ORs the due flags.</p>
+
+<h3>4.3 Background queue in the frontend</h3>
+
+<p><code>leaserenewing.Resolver</code> already walks DAGs and deduplicates by reference (<code>resolver.go:175-186</code>). It needs more than a flag:</p>
+<ul>
+<li><b>A second class</b>: walks without a caller. <code>ResolveTag</code> on a complete tag with <code>renewal_due</code> enqueues it and returns.</li>
+<li><b>A bounded queue.</b> Today only dequeued parents are bounded (<code>:202-209</code>); blocked callers bound the rest. Background entries have no caller, so the queue gets a cap. Dropping is safe: the tag is flagged again on its next use.</li>
+<li><b>Tags, not only roots.</b> A finished walk must update every tag that pointed at the root. The queue keeps (namespace, key, value) per root.</li>
+<li><b>Its own limits.</b> Renewal walks, blocking and background, get their own semaphore, smaller than the object store concurrency. Today they share it with <code>UploadDag</code> (<code>cmd/bonanza_storage_frontend/main.go:110-132</code>). The unfinalized-parents limit is split too: background parents waiting for the budget must not hold what blocking walks need (<code>:205, :325</code>).</li>
+<li><b>Promotion.</b> A caller that joins an object queued in the background raises it and its pending children to the blocking class. A background root that joins a blocking walk is walked again later if it is still due.</li>
+<li><b>Dispatch by class, then height.</b> Today one loop takes the head of one heap (<code>:220-231, :440-443</code>).</li>
+<li><b>Backoff.</b> A tag that was walked is not enqueued again for a while. This also covers the cross-shard case, where the tag's shard calls it due but the shards holding its objects do not (<code>cmd/bonanza_storage_shard/main.go:91-102</code>).</li>
+</ul>
+<p>This is the largest piece of work in the plan.</p>
+
+<h3>4.4 Byte budget in the shard</h3>
+
+<ul>
+<li>A token bucket in bytes per second for writes with cause lease. New objects are not limited. Position refreshes take tokens but never wait (4.1).</li>
+<li>A write waits for tokens <b>before</b> it takes the stripe lock. Blocking renewals are served before background ones.</li>
+<li>The cause is only final under the stripe lock (<code>store.go:162-173</code>). If the recheck finds no write is needed, the tokens are returned. An object larger than the bucket waits for a full bucket and then goes.</li>
+<li>Configured per shard, because the shard owns the disk and several frontends share it.</li>
+<li>A waiting operation holds a shard slot until its result is sent (<code>pkg/storage/object/uploader_server.go:40-43</code>). The sum of all frontends' renewal concurrency must stay well below the shard's concurrency. The shard checks this at the semaphore: renewal operations may hold at most a configured share of the slots.</li>
+<li>The budget also bounds loop 1: renewals add at most 2 · budget · lookahead to X, plus up to two buckets from rounding <span class="e">[E]</span>.</li>
+</ul>
+
+<h3>4.5 Invariants</h3>
+
+<ol>
+<li><b>Safety: unchanged.</b> An object is present while the cluster watermark ≤ its lease. Validity is still checked against the watermark only.</li>
+<li><b>Reader margin: smaller, and now explicit.</b> Today a complete tag is at least fraction·span of writing away from being overwritten. After the fix it is at least the read margin away. A build that resolves a tag and reads the DAG later relies on this. The margin must cover the longest such read at the highest write rate. This only matters once the ring has wrapped.</li>
+<li><b>Progress: restated.</b> A renewal walk ends with a lease at or above the renewal cutoff it started with, or it waits for budget. Preconditions: every write passes the cutoff as its timeline threshold (4.2), and X lies inside written data, that is 2·W + fraction·span &lt; span. Otherwise the cutoff is "now" and no write can reach it (<code>location_timeline.go:192-201</code>). That is out of reach on a 212 GB ring and within reach on the 10 GB demo ring above about 41 MB/s <span class="e">[E]</span>.</li>
+<li><b>Slack: now used.</b> Between read margin and cutoff, work is deferred and paced. A walk that falls behind a moving cutoff costs one later background walk, not a blocked caller.</li>
+</ol>
+<p>New risk: a background queue that cannot keep up lets leases reach the read margin. They then block, which is today's behaviour, but paced. The debt gauges in section 6 show this coming.</p>
+
+<h3>4.6 Below the watermark</h3>
+
+<p>Causes: an unclean start or <code>InvalidateLeases</code> (floor raised to now, <code>lease_tracker.go:113-116, 174-178</code>), a dropped reference-location record (<code>location_timeline.go:213-217</code>), or the ring overwriting data.</p>
+<ul>
+<li>The objects are usually still on disk. A new lease still needs a rewrite: the lease is a function of the location.</li>
+<li><code>ResolveTag</code> must not report such a tag complete. It blocks, as today, until its own DAG is rewritten.</li>
+<li>The rewrites are paced by the budget and served first. Reads keep working. Uploads of new objects keep working. An <code>UploadDag</code> that reuses expired objects waits for the budget like a walk does, because the reuse is a rewrite (<code>store.go:235-248</code>).</li>
+<li>This cannot be made free. With a 27 GB working set <span class="r">[R]</span> and a budget of, say, 50 MB/s, the last tag waits about 9 minutes <span class="e">[E]</span>.</li>
+<li>A dropped record raises the floor just above that object's lease (<code>location_timeline.go:213-217</code>). That expires its bucket and every older one, on either timeline. With byte-spaced buckets, newer data survives; on main, newer means only the last 43–47 write-minutes.</li>
+</ul>
+
+<h3>4.7 The two locks</h3>
+
+<p><b>Stripe lock across the write</b> (<code>store.go:157-164, 178</code>): keep it. It stops two callers from writing the same object twice. The harm came from unbounded writes behind it. Two changes: wait for budget before taking it, and let <code>DownloadObject</code> use <code>TryLock</code> for its position refresh and skip when busy. Note that neighbouring objects also share a sector lock in <code>Put</code> (<code>block_device_backed_location_blob_map.go:123-131, 149-157</code>), which limits how parallel small writes can be <span class="e">[E]</span>.</p>
+
+<p><b>Lease puts under the flat-backed lock</b>: the leases map writes to a block device under the lock (<code>flatbacked/store.go:127-164</code>, <code>block_device_backed_lease_record_array.go:84</code>). When the kernel throttles dirty pages, the holder sleeps and everyone queues. Upstream main uses a plain mutex here; the deployment has a read-write lock, which is better but has the same failure. Decision: do not redesign it now. The budget keeps dirty pages low. Add a hold-time histogram. Move puts off the disk path only if that still shows stalls.</p>
+
+<h2>5. Interactions</h2>
+
+<ul>
+<li><b>Location-timeline branch: keep, land first.</b> Rebase <code>2c72835b</code> from <code>0734ca22</code> onto main. Do not fold it into the other changes: it is independent and urgent. It needs no wipe to be correct, after a clean restart. It does not repair the existing first bucket (3.6); an unclean restart drops the timeline anyway.</li>
+<li><b>Incarnations (#119).</b> We could not read #119 from this session. From main: a changed incarnations hash calls <code>InvalidateLeases</code> on every shard (<code>pkg/storage/object/watermark.go:219-227</code>). That is the largest mandatory backlog there is. The budget and the queue apply unchanged. The fail-fast question in section 9 matters most here.</li>
+<li><b>Frontends and the cluster watermark.</b> Unchanged. The cluster watermark still decides validity. The cutoff stays local to each shard (<code>cmd/bonanza_storage_shard/main.go:91-102</code>). A tag on one shard may be flagged due while its objects on another shard are not. The walk then returns the same lease and the tag stays due until the other shard's cutoff catches up. The backoff makes that one cheap call per period. The reverse case, objects due but the tag not flagged, is not covered today either.</li>
+<li><b>Tag leases.</b> A finished walk still calls <code>UpdateTag</code> with the new lease (<code>resolver.go:108-114</code>), and the comparator keeps the newer one (<code>tag/local/store.go:38-43</code>). The deployment's <code>ClaimTag</code> path for keep-first tags needs the same treatment.</li>
+<li><b>Mirrored replicas.</b> <code>renewal_due</code> must not make a replica look incomplete to the mirrored resolver.</li>
+</ul>
+
+<h2>6. Metrics and alert</h2>
+
+<table>
+<tr><th>Metric</th><th>Where</th><th>Shows</th></tr>
+<tr><td><code>local_store_renewal_due_bytes</code></td><td>shard</td><td>Ring bytes whose lease is below the cutoff. Upper bound on optional debt. Would have read about 100 GB at 20:52 <span class="e">[E]</span>.</td></tr>
+<tr><td><code>local_store_expired_bytes</code></td><td>shard</td><td>Ring bytes whose store lease is below the watermark. Upper bound on mandatory debt. If 3.4 is right it read about 100 GB all day <span class="e">[E]</span>.</td></tr>
+<tr><td><code>local_store_write_cursor_bytes</code>, <code>..._timeline_entries</code>, <code>..._timeline_largest_bucket_bytes</code></td><td>shard</td><td>Position in the ring and timeline resolution.</td></tr>
+<tr><td>Cause label split: <code>refresh_lease_expired</code>, <code>refresh_lease_due</code></td><td>shard</td><td>Mandatory against optional writes.</td></tr>
+<tr><td><code>lease_refresh_budget_bytes_per_second</code>, <code>..._budget_wait_seconds</code> by class</td><td>shard</td><td>The limit and how long writes wait for it.</td></tr>
+<tr><td>Stripe lock wait and flat-backed lock hold histograms</td><td>shard</td><td>Whether section 4.7 needs more work.</td></tr>
+<tr><td>Renewal queue length and oldest age, by class</td><td>frontend</td><td>Debt that builds actually asked for.</td></tr>
+<tr><td><code>ResolveTag</code> duration by outcome (complete, complete and due, renewed, incomplete) and in flight</td><td>frontend</td><td>How long callers are blocked.</td></tr>
+</table>
+<p>The refresh counters and watermark gauges on <code>sstriker/20261227-refresh-metrics</code> (<code>bb9a060c</code>) go upstream with these.</p>
+
+<p><b>Alert to add:</b> callers blocked in <code>ResolveTag</code> on renewal for more than 2 minutes. Warnings: <code>expired_bytes</code> above zero; <code>renewal_due_bytes</code> rising by more than 5% of the ring in a minute; background queue age growing while the budget is fully used for 10 minutes.</p>
+
+<h2>7. Reproduction</h2>
+
+<p>Not run yet. Uses <code>deployments/demo</code> (10 GB ring, fraction 0.5, lookahead 60 s) and <code>tools/storageload</code>.</p>
+<ol>
+<li><code>storageload</code> needs two additions: a write rate limit, and a replay mode that resolves the tags of an earlier seed and downloads their roots.</li>
+<li>Start clean. Write a working set up to 45% of the ring, slowly enough to span 10,000 write-seconds (2.8 hours at 0.45 MB/s <span class="e">[E]</span>). Then 74% of it sits in the first bucket <span class="m">[M]</span>. At 3,000 write-seconds it is only 8.5% <span class="m">[M]</span>. Fixed seed.</li>
+<li>Stop the shard cleanly. Start it again (the gap).</li>
+<li>Run the replay (the cache-only rebuild) while a trickle of new objects takes the cursor past 50%.</li>
+<li>Mandatory variant: kill the shard instead of stopping it, then replay.</li>
+</ol>
+<p>Expected on main: the cutoff jumps to entry 1, the replay rewrites about three quarters of the working set, and <code>ResolveTag</code> blocks. Keep the write rate below 41 MB/s, or the demo ring leaves the range where renewals can make progress (4.5).</p>
+
+<table>
+<tr><th>Measure</th><th>How</th><th>Target with the fix (optional case)</th></tr>
+<tr><td>Time callers are blocked in <code>ResolveTag</code></td><td>replay client: total, max, p99</td><td>p99 within 2× the idle run</td></tr>
+<tr><td>Disk busy</td><td><code>iostat</code> on the data device</td><td>Below what the budget implies; never 100%</td></tr>
+<tr><td>Renewals per second and bytes per second</td><td>write counters by cause</td><td>At or below the budget</td></tr>
+<tr><td>p99 of <code>DownloadObject</code> during the burst</td><td>replay client</td><td>Within 2× the idle run</td></tr>
+<tr><td>Dirty plus writeback memory</td><td><code>/proc/meminfo</code></td><td>Flat</td></tr>
+</table>
+<p>Compare main, main plus the timeline branch, and each later stage. Each run reports the same table.</p>
+
+<h2>8. Plan</h2>
+
+<table>
+<tr><th>#</th><th>PR</th><th>Measure before</th><th>Done when</th><th>Needs Ed</th></tr>
+<tr><td>0</td><td>Byte-spaced timeline, rebased</td><td>Simulation and unit test show the single step</td><td>For data written after it: at a steady write rate, cutoff and watermark move one bucket per bucket written. Decision taken on the existing data (wipe or drain) before the cursor reaches 196 GB.</td><td>Yes: lease semantics</td></tr>
+<tr><td>1</td><td>Metrics of section 6, no behaviour change</td><td>—</td><td>Debt, cursor and blocked time visible on a dashboard</td><td>No</td></tr>
+<tr><td>2</td><td><code>storageload</code> rate limit and replay; reproduction written down</td><td>—</td><td>Baseline table for main and for stage 0</td><td>No</td></tr>
+<tr><td>3</td><td>Reads never rewrite for the lease; <code>TryLock</code> on the read path</td><td>Read p99 in the replay</td><td>No <code>download</code> writes with a lease cause; read p99 no worse</td><td>Yes: store behaviour</td></tr>
+<tr><td>4</td><td>Read margin and validity split: <code>renewal_due</code>, <code>renew_leases</code>, every write passes the cutoff to the timeline</td><td>Blocked time in the replay</td><td>Tags between read margin and cutoff resolve complete; nothing renews them yet except explicit renewal calls</td><td><b>Yes: protocol, completeness</b></td></tr>
+<tr><td>5</td><td>Frontend background class: bounded queue keyed by tag, own limits, promotion, backoff; <code>UploadDag</code> enqueues due roots. Likely two PRs.</td><td>Same</td><td>Optional case: blocked-time target met; all due tags renewed within the run</td><td>Yes</td></tr>
+<tr><td>6</td><td>Shard byte budget with priority, token return, slot share for renewals</td><td>Disk busy and read p99, both variants</td><td>All targets in section 7; mandatory variant: reads within target while tags wait</td><td>Yes: configuration</td></tr>
+<tr><td>7</td><td>Only if metrics ask: jitter (B); lease puts off the disk path</td><td>Debt sawtooth; lock hold time</td><td>—</td><td>Yes</td></tr>
+</table>
+<p>Stages 4 and 5 ship together in a release: after 4 alone, due leases are only renewed once they expire. Stage 5 without 6 unblocks builds but can still load the disk, limited only by the walk concurrency.</p>
+
+<h2>9. Open questions</h2>
+
+<ol>
+<li><b>For the user: the existing data.</b> Wipe the ring when the new timeline is deployed, or drain and accept one expiry step at the wrap? The wrap is the deadline either way.</li>
+<li><b>For the user:</b> may stage 0 go to the deployment before Ed reviews it upstream?</li>
+<li><b>For the user:</b> the default budget. A fixed number per shard, or a share of measured device throughput?</li>
+<li><b>For Ed:</b> a read margin as a second, small fraction: acceptable, and how large? It replaces the guarantee that a complete tag is fraction·span away from being overwritten.</li>
+<li><b>For Ed:</b> <code>renewal_due</code> and <code>renew_leases</code> as fields, or renewal as its own RPC?</li>
+<li><b>For Ed:</b> should <code>ResolveTag</code> on an expired tag fail fast as incomplete when the queue is long, so the client rebuilds instead of waiting?</li>
+<li><b>For the operations session:</b> the configured renewal fraction and lookahead; the cursor at 20:51 and when the 117 GB was read; whether the ring was empty at 23:32:51 and whether the 20:37 start was clean; the number of seconds with writes between 11:43:12 and 20:52; whether a second wave came at about 21:35; the <code>download</code>-labelled refresh counter.</li>
+<li>Should the first frontend contact after a fresh start invalidate leases at all (3.4)? It puts the floor above entry 0 on every new shard. Not needed for this fix, but it makes the first bucket unrenewable without a rewrite.</li>
+<li>Should the lookahead term feed the cutoff? It exists for the watermark. Dropping it from the cutoff removes the 3× transient in loop 1. Not needed once the budget exists.</li>
+</ol>
+
+<h2>10. Review</h2>
+
+<p>A fresh reviewer checked the note against the code, then a second one tried to refute each finding. No builds were run.</p>
+<ul>
+<li>All file and line citations were confirmed. The simulation was confirmed as a faithful port.</li>
+<li>Confirmed and folded in: the new timeline does not rescue existing data (3.6); the reader margin shrinks without a second threshold (4.2, 4.5); the lease of a rewritten object must be specified (4.2); the store's lease was probably below the watermark all along, which explains the baseline (3.4); <code>UploadDag</code> needs the due flag (4.2); the frontend queue needs a cap, split limits, promotion and tag bookkeeping (4.3); token return and slot share (4.4); a dropped record expires all older buckets (4.6); position refreshes are outside the budget (4.1); the reproduction needs a longer write phase (7).</li>
+<li>Partly refuted, reworded: the 196 GB deadline is the conservative end of a range (3.6); loop 2 does disappear, but entries can still be forced by a threshold (3.7).</li>
+<li>Not verified: the comparison used by the in-memory leases map, which lives in a dependency. The block-device one treats equal as valid.</li>
+</ul>
+
+</body>
+</html>
