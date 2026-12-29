@@ -1369,3 +1369,74 @@ func TestRendererArgumentList(t *testing.T) {
 		require.Equal(t, 0, block.Indent)
 	}
 }
+
+func TestRendererExecutionTimings(t *testing.T) {
+	timestamp := func(seconds int64, nanos int32) protorecord.Built[wellknown.TimestampView] {
+		return (&wellknown.TimestampBuilder{}).SetSeconds(seconds).SetNanos(nanos).Build()
+	}
+	result := (&model_command_pb.ResultBuilder{}).
+		SetExitCode(1).
+		SetExecutionTimings((&model_command_pb.ExecutionTimingsBuilder{}).
+			SetWorkerStartTimestamp(timestamp(1798539330, 0)).
+			SetExecutionStartTimestamp(timestamp(1798539330, 250000000)).
+			SetExecutionCompletedTimestamp(timestamp(1798539402, 750000000)).
+			SetVirtualExecutionDuration((&wellknown.DurationBuilder{}).SetSeconds(2).Build()).
+			SetOutputsCapturedTimestamp(timestamp(1798539403, 0)).Build())
+
+	t.Run("Pretty", func(t *testing.T) {
+		// Timings should be rendered as a table containing the
+		// start and duration of each phase.
+		require.Equal(
+			t,
+			"{\n"+
+				"    \"executionTimings\": \n"+
+				"        Setup\t2026-12-29T10:15:30Z\t0.250s\n"+
+				"        Execution\t2026-12-29T10:15:30.250Z\t72.500s\n"+
+				"        Execution, not reading storage\t\t2s\n"+
+				"        Output capture\t2026-12-29T10:16:42.750Z\t0.250s\n"+
+				"    ,\n"+
+				"    \"exitCode\": 1\n"+
+				"}",
+			renderMessage(result, true, render.LayoutOptions{Width: 80}),
+		)
+	})
+
+	t.Run("SetupFailed", func(t *testing.T) {
+		// If the command was never run, only the start of the
+		// setup phase is known.
+		require.Equal(
+			t,
+			"{\n"+
+				"    \"executionTimings\": \n"+
+				"        Setup\t2026-12-29T10:15:30Z\tunknown\n"+
+				"}",
+			renderMessage(
+				(&model_command_pb.ResultBuilder{}).
+					SetExecutionTimings((&model_command_pb.ExecutionTimingsBuilder{}).
+						SetWorkerStartTimestamp(timestamp(1798539330, 0)).Build()),
+				true,
+				render.LayoutOptions{Width: 80},
+			),
+		)
+	})
+
+	t.Run("JSON", func(t *testing.T) {
+		// Timestamps and durations should be rendered as
+		// protojson does.
+		require.Equal(
+			t,
+			`{"executionTimings": {"executionCompletedTimestamp": "2026-12-29T10:16:42.750Z", "executionStartTimestamp": "2026-12-29T10:15:30.250Z", "outputsCapturedTimestamp": "2026-12-29T10:16:43Z", "virtualExecutionDuration": "2s", "workerStartTimestamp": "2026-12-29T10:15:30Z"}, "exitCode": 1}`,
+			renderMessage(result, false, render.LayoutOptions{SingleLine: true}),
+		)
+	})
+
+	t.Run("WithoutTimings", func(t *testing.T) {
+		// Results created before timings were recorded should
+		// be rendered as before.
+		require.Equal(
+			t,
+			`{"exitCode": 1}`,
+			renderMessage((&model_command_pb.ResultBuilder{}).SetExitCode(1), true, render.LayoutOptions{Width: 80}),
+		)
+	})
+}

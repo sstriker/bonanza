@@ -594,6 +594,13 @@ func (r *Renderer) renderPretty(m model_core.Message[reflection.DynamicMessage, 
 	if fullName == argumentNodeFullName {
 		return renderAsView(m, renderArgumentNode)
 	}
+	if fullName == executionTimingsFullName {
+		timings, err := (model_command_pb.ExecutionTimingsView{}).Parse(m.Message.Region(), protorecord.DefaultMaximumDepth, m.OutgoingReferences.GetDegree())
+		if err != nil {
+			return nil
+		}
+		return renderExecutionTimings(timings)
+	}
 	if _, ok := wrapperFullNames[fullName]; ok {
 		return r.renderWrapper(m)
 	}
