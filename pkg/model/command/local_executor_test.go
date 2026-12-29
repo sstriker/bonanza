@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +39,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"go.uber.org/mock/gomock"
 	"golang.org/x/sync/semaphore"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -93,13 +95,14 @@ func (r *fakeRunner) Run(ctx context.Context, request *runner_pb.RunRequest, opt
 // stable input root path using a fake runner.
 type localExecutorTester struct {
 	storage           *fakeStorage
+	commandReference  object.LocalReference
 	topLevelDirectory *model_filesystem_virtual.WorkerTopLevelDirectory
 	action            *model_executewithstorage.NamespacedAction
 	runner            *fakeRunner
 	executor          remoteworker.Executor[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]]
 }
 
-func newLocalExecutorTester(t *testing.T) *localExecutorTester {
+func newLocalExecutorTester(t *testing.T, clock clock.Clock) *localExecutorTester {
 	// Create an action that has a command, but no input root.
 	storage := &fakeStorage{objects: map[object.LocalReference]*object.Contents{}}
 	referenceFormat := object.SHA256V1ReferenceFormat
@@ -161,6 +164,7 @@ func newLocalExecutorTester(t *testing.T) *localExecutorTester {
 	runner := &fakeRunner{}
 	return &localExecutorTester{
 		storage:           storage,
+		commandReference:  command.Value.GetLocalReference(),
 		topLevelDirectory: topLevelDirectory,
 		action: &model_executewithstorage.NamespacedAction{
 			Namespace: object.Namespace{ReferenceFormat: referenceFormat},
@@ -187,7 +191,7 @@ func newLocalExecutorTester(t *testing.T) *localExecutorTester {
 			sort.Sort,
 			/* hiddenFilesMatcher = */ func(string) bool { return false },
 			runner,
-			clock.SystemClock,
+			clock,
 			uuid.NewRandom,
 			/* maximumWritableFileUploadDelay = */ time.Minute,
 			/* environmentVariables = */ nil,
@@ -200,6 +204,19 @@ func newLocalExecutorTester(t *testing.T) *localExecutorTester {
 			/* credentialEndpointFactory = */ nil,
 		),
 	}
+}
+
+// getResult returns the Result message that the executor stored in
+// storage.
+func (et *localExecutorTester) getResult(t *testing.T, resultReference *model_core.Decodable[object.LocalReference]) model_command_pb.ResultView {
+	require.NotNil(t, resultReference)
+	et.storage.lock.Lock()
+	resultContents, ok := et.storage.objects[resultReference.Value]
+	et.storage.lock.Unlock()
+	require.True(t, ok, "Result was not uploaded")
+	result, err := model_core.NewViewUnmarshaler[model_command_pb.ResultView]().Unmarshal(resultContents.GetPayload(), resultContents.GetDegree())
+	require.NoError(t, err)
+	return result
 }
 
 // lookupTopLevel returns whether a directory is present in the
@@ -223,7 +240,7 @@ func TestLocalExecutor(t *testing.T) {
 		// running. Because the build directory may be reused by
 		// the next action, it must remain attached until the
 		// command has terminated.
-		et := newLocalExecutorTester(t)
+		et := newLocalExecutorTester(t, clock.SystemClock)
 		executeCtx, cancel := context.WithCancel(ctx)
 		var logsDirectoryName string
 		var stdout virtual.Leaf
@@ -282,7 +299,7 @@ func TestLocalExecutor(t *testing.T) {
 	t.Run("InvalidCommandIsReportedInResult", func(t *testing.T) {
 		// Errors that are caused by the action should be part of
 		// its result, so that they are cached.
-		et := newLocalExecutorTester(t)
+		et := newLocalExecutorTester(t, clock.SystemClock)
 		et.runner.run = func(ctx context.Context, request *runner_pb.RunRequest) (*runner_pb.RunResponse, error) {
 			return nil, status.Error(codes.InvalidArgument, "Insufficient number of command arguments")
 		}
@@ -302,12 +319,93 @@ func TestLocalExecutor(t *testing.T) {
 			status.Error(codes.Unavailable, "connection refused"),
 			status.Error(codes.ResourceExhausted, "No free sectors available"),
 		} {
-			et := newLocalExecutorTester(t)
+			et := newLocalExecutorTester(t, clock.SystemClock)
 			et.runner.run = func(ctx context.Context, request *runner_pb.RunRequest) (*runner_pb.RunResponse, error) {
 				return nil, runErr
 			}
 			_, _, _, err := et.executor.Execute(ctx, et.action, time.Hour, nil)
 			testutil.RequireEqualStatus(t, util.StatusWrap(runErr, "Failed to run command"), err)
 		}
+	})
+}
+
+func TestLocalExecutorExecutionTimings(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	// Let every reading of the clock advance it by a second, so
+	// that every phase has a non-zero duration.
+	var nowSeconds atomic.Int64
+	clock := NewMockClock(ctrl)
+	clock.EXPECT().Now().DoAndReturn(func() time.Time {
+		return time.Unix(1000+nowSeconds.Add(1), 0)
+	}).AnyTimes()
+	clock.EXPECT().NewContextWithTimeout(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+			return context.WithCancel(parent)
+		},
+	).AnyTimes()
+	timer := NewMockTimer(ctrl)
+	timer.EXPECT().Stop().Return(true).AnyTimes()
+	clock.EXPECT().NewTimer(gomock.Any()).Return(timer, nil).AnyTimes()
+
+	t.Run("Success", func(t *testing.T) {
+		et := newLocalExecutorTester(t, clock)
+		et.runner.run = func(ctx context.Context, request *runner_pb.RunRequest) (*runner_pb.RunResponse, error) {
+			return &runner_pb.RunResponse{ExitCode: 0}, nil
+		}
+
+		resultReference, virtualExecutionDuration, resultCode, err := et.executor.Execute(ctx, et.action, time.Hour, nil)
+		require.NoError(t, err)
+		require.Equal(t, remoteworker_pb.CurrentState_Completed_SUCCEEDED, resultCode)
+		result := et.getResult(t, resultReference)
+		require.NoError(t, status.ErrorProto(result.GetStatus().ToProto()))
+
+		// The phases should be ordered, and each should take a
+		// non-zero amount of time. The virtual execution
+		// duration should match the one reported to the
+		// scheduler, and lie within the execution phase.
+		timings := result.GetExecutionTimings()
+		var phaseBoundaries []time.Time
+		for _, timestamp := range []interface{ Time() (time.Time, bool) }{
+			timings.GetWorkerStartTimestamp(),
+			timings.GetExecutionStartTimestamp(),
+			timings.GetExecutionCompletedTimestamp(),
+			timings.GetOutputsCapturedTimestamp(),
+		} {
+			boundary, ok := timestamp.Time()
+			require.True(t, ok)
+			phaseBoundaries = append(phaseBoundaries, boundary)
+		}
+		for i := 1; i < len(phaseBoundaries); i++ {
+			require.True(t, phaseBoundaries[i].After(phaseBoundaries[i-1]), "Phase %d ends before it starts", i)
+		}
+		require.Equal(t, virtualExecutionDuration, timings.GetVirtualExecutionDuration().ToProto().AsDuration())
+		require.Positive(t, virtualExecutionDuration)
+		require.LessOrEqual(t, virtualExecutionDuration, phaseBoundaries[2].Sub(phaseBoundaries[1]))
+	})
+
+	t.Run("SetupFailed", func(t *testing.T) {
+		// If the command can't be read, the command is never
+		// run. Only the start of the action should be recorded.
+		et := newLocalExecutorTester(t, clock)
+		delete(et.storage.objects, et.commandReference)
+		et.runner.run = func(ctx context.Context, request *runner_pb.RunRequest) (*runner_pb.RunResponse, error) {
+			t.Fatal("Command should not be run")
+			return nil, nil
+		}
+
+		resultReference, _, resultCode, err := et.executor.Execute(ctx, et.action, time.Hour, nil)
+		require.NoError(t, err)
+		require.Equal(t, remoteworker_pb.CurrentState_Completed_FAILED, resultCode)
+		result := et.getResult(t, resultReference)
+		require.Equal(t, codes.NotFound, status.FromProto(result.GetStatus().ToProto()).Code())
+
+		timings := result.GetExecutionTimings()
+		_, ok := timings.GetWorkerStartTimestamp().Time()
+		require.True(t, ok)
+		require.False(t, timings.GetExecutionStartTimestamp().IsSet())
+		require.False(t, timings.GetExecutionCompletedTimestamp().IsSet())
+		require.False(t, timings.GetVirtualExecutionDuration().IsSet())
+		require.False(t, timings.GetOutputsCapturedTimestamp().IsSet())
 	})
 }

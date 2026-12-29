@@ -16,6 +16,7 @@ pr_library(
         "@protobuf//:any_proto",
         "@protobuf//:duration_proto",
         "@protobuf//:empty_proto",
+        "@protobuf//:timestamp_proto",
     ],
 )
 

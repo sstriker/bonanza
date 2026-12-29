@@ -1,3 +1,4 @@
+load("@rules_go//extras:gomock.bzl", "gomock")
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
@@ -45,6 +46,7 @@ go_library(
         "@com_github_google_uuid//:uuid",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
+        "@org_golang_google_protobuf//types/known/durationpb",
         "@org_golang_google_protobuf//types/known/emptypb",
         "@org_golang_x_sync//errgroup",
         "@org_golang_x_sync//semaphore",
@@ -55,11 +57,12 @@ go_test(
     name = "command_test",
     srcs = [
         "local_executor_test.go",
+        "mocks_clock_test.go",
         "path_pattern_test.go",
         "string_template_test.go",
     ],
+    embed = [":command"],
     deps = [
-        ":command",
         "//pkg/encoding/protorecord",
         "//pkg/encoding/protorecord/wellknown",
         "//pkg/model/chunking",
@@ -95,5 +98,19 @@ go_test(
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
         "@org_golang_x_sync//semaphore",
+        "@org_uber_go_mock//gomock",
     ],
+)
+
+gomock(
+    name = "mocks_clock",
+    out = "mocks_clock_test.go",
+    interfaces = [
+        "Clock",
+        "Timer",
+    ],
+    library = "@com_github_buildbarn_bb_storage//pkg/clock",
+    mockgen_model_library = "@org_uber_go_mock//mockgen/model",
+    mockgen_tool = "@org_uber_go_mock//mockgen",
+    package = "command_test",
 )

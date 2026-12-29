@@ -1236,6 +1236,193 @@ func (b *ActionBuilder) Build() protorecord.Built[ActionView] {
 	return protorecord.BuildPayload[ActionView](b)
 }
 
+// ExecutionTimingsBuilder constructs message bonanza.model.command.ExecutionTimings.
+type ExecutionTimingsBuilder struct {
+	f1    protorecord.Built[wellknown.TimestampView]
+	f2    protorecord.Built[wellknown.TimestampView]
+	f3    protorecord.Built[wellknown.TimestampView]
+	f4    protorecord.Built[wellknown.DurationView]
+	f5    protorecord.Built[wellknown.TimestampView]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*ExecutionTimingsBuilder)(nil)
+
+// SetWorkerStartTimestamp sets field worker_start_timestamp. Providing an unset value clears the field.
+func (b *ExecutionTimingsBuilder) SetWorkerStartTimestamp(value protorecord.Built[wellknown.TimestampView]) *ExecutionTimingsBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetExecutionStartTimestamp sets field execution_start_timestamp. Providing an unset value clears the field.
+func (b *ExecutionTimingsBuilder) SetExecutionStartTimestamp(value protorecord.Built[wellknown.TimestampView]) *ExecutionTimingsBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// SetExecutionCompletedTimestamp sets field execution_completed_timestamp. Providing an unset value clears the field.
+func (b *ExecutionTimingsBuilder) SetExecutionCompletedTimestamp(value protorecord.Built[wellknown.TimestampView]) *ExecutionTimingsBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	return b
+}
+
+// SetVirtualExecutionDuration sets field virtual_execution_duration. Providing an unset value clears the field.
+func (b *ExecutionTimingsBuilder) SetVirtualExecutionDuration(value protorecord.Built[wellknown.DurationView]) *ExecutionTimingsBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
+	return b
+}
+
+// SetOutputsCapturedTimestamp sets field outputs_captured_timestamp. Providing an unset value clears the field.
+func (b *ExecutionTimingsBuilder) SetOutputsCapturedTimestamp(value protorecord.Built[wellknown.TimestampView]) *ExecutionTimingsBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f5 = value
+	return b
+}
+
+// HasWorkerStartTimestamp returns whether field worker_start_timestamp is set.
+func (b *ExecutionTimingsBuilder) HasWorkerStartTimestamp() bool {
+	return b.f1.IsSet()
+}
+
+// HasExecutionStartTimestamp returns whether field execution_start_timestamp is set.
+func (b *ExecutionTimingsBuilder) HasExecutionStartTimestamp() bool {
+	return b.f2.IsSet()
+}
+
+// HasExecutionCompletedTimestamp returns whether field execution_completed_timestamp is set.
+func (b *ExecutionTimingsBuilder) HasExecutionCompletedTimestamp() bool {
+	return b.f3.IsSet()
+}
+
+// HasVirtualExecutionDuration returns whether field virtual_execution_duration is set.
+func (b *ExecutionTimingsBuilder) HasVirtualExecutionDuration() bool {
+	return b.f4.IsSet()
+}
+
+// HasOutputsCapturedTimestamp returns whether field outputs_captured_timestamp is set.
+func (b *ExecutionTimingsBuilder) HasOutputsCapturedTimestamp() bool {
+	return b.f5.IsSet()
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *ExecutionTimingsBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		payloadsSize += uint64(b.f2.SizeBytes())
+		flags |= b.f2.Flags()
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		payloadsSize += uint64(b.f3.SizeBytes())
+		flags |= b.f3.Flags()
+	}
+	if b.f4.IsSet() {
+		mask |= 0x20
+		payloadsSize += uint64(b.f4.SizeBytes())
+		flags |= b.f4.Flags()
+	}
+	if b.f5.IsSet() {
+		mask |= 0x40
+		payloadsSize += uint64(b.f5.SizeBytes())
+		flags |= b.f5.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *ExecutionTimingsBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [5]int
+	var layouts [5]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		sizes[n] = int(b.f2.SizeBytes())
+		if b.f2.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		sizes[n] = int(b.f3.SizeBytes())
+		if b.f3.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if b.f4.IsSet() {
+		mask |= 0x20
+		sizes[n] = int(b.f4.SizeBytes())
+		if b.f4.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if b.f5.IsSet() {
+		mask |= 0x40
+		sizes[n] = int(b.f5.SizeBytes())
+		if b.f5.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = b.f3.AppendTo(dst)
+	}
+	if mask&0x20 != 0 {
+		dst = b.f4.AppendTo(dst)
+	}
+	if mask&0x40 != 0 {
+		dst = b.f5.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *ExecutionTimingsBuilder) Build() protorecord.Built[ExecutionTimingsView] {
+	if b == nil {
+		return protorecord.Built[ExecutionTimingsView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[ExecutionTimingsView](b)
+}
+
 // WorkerIdPropertyBuilder constructs message bonanza.model.command.WorkerIdProperty.
 type WorkerIdPropertyBuilder struct {
 	f1    string
@@ -1336,6 +1523,7 @@ type ResultBuilder struct {
 	f4    protorecord.Built[protorecord.RepeatedMessage[wellknown.AnyView]]
 	f5    protorecord.Built[protorecord.RepeatedMessage[WorkerIdPropertyView]]
 	f6    protorecord.Built[protorecord.RepeatedMessage[LogTimingView]]
+	f7    protorecord.Built[ExecutionTimingsView]
 	state uint8
 }
 
@@ -1386,6 +1574,13 @@ func (b *ResultBuilder) SetLogTimings(value protorecord.Built[protorecord.Repeat
 	return b
 }
 
+// SetExecutionTimings sets field execution_timings. Providing an unset value clears the field.
+func (b *ResultBuilder) SetExecutionTimings(value protorecord.Built[ExecutionTimingsView]) *ResultBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f7 = value
+	return b
+}
+
 // HasStatus returns whether field status is set.
 func (b *ResultBuilder) HasStatus() bool {
 	return b.f1.IsSet()
@@ -1399,6 +1594,11 @@ func (b *ResultBuilder) GetExitCode() int64 {
 // HasOutputsReference returns whether field outputs_reference is set.
 func (b *ResultBuilder) HasOutputsReference() bool {
 	return b.f3.IsSet()
+}
+
+// HasExecutionTimings returns whether field execution_timings is set.
+func (b *ResultBuilder) HasExecutionTimings() bool {
+	return b.f7.IsSet()
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -1439,14 +1639,19 @@ func (b *ResultBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		payloadsSize += uint64(elementsSize)
 		flags |= b.f6.Flags()
 	}
+	if b.f7.IsSet() {
+		mask |= 0x100
+		payloadsSize += uint64(b.f7.SizeBytes())
+		flags |= b.f7.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ResultBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [6]int
-	var layouts [6]protorecord.FieldLayout
+	var sizes [7]int
+	var layouts [7]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -1487,6 +1692,14 @@ func (b *ResultBuilder) AppendTo(dst []byte) []byte {
 		sizes[n], layouts[n] = int(size), layout
 		n++
 	}
+	if b.f7.IsSet() {
+		mask |= 0x100
+		sizes[n] = int(b.f7.SizeBytes())
+		if b.f7.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -1508,6 +1721,9 @@ func (b *ResultBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x80 != 0 {
 		dst = b.f6.AppendTo(dst)
+	}
+	if mask&0x100 != 0 {
+		dst = b.f7.AppendTo(dst)
 	}
 	return dst
 }

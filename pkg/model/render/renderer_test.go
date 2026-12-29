@@ -36,6 +36,7 @@ var testRegistry = util.Must(reflection.NewRegistry(
 	model_encoding_pb.EncodingFileDescriptor,
 	model_filesystem_pb.FilesystemFileDescriptor,
 	model_starlark_pb.StarlarkFileDescriptor,
+	wellknown.TimestampFileDescriptor,
 ))
 
 // toDynamic converts a message under construction to a DynamicMessage,
@@ -930,6 +931,42 @@ func TestRendererSecret(t *testing.T) {
 	require.Equal(t, []string{`"a2V5"`}, secrets)
 }
 
+func TestRendererTimestamp(t *testing.T) {
+	renderTimestamp := func(b *wellknown.TimestampBuilder) string {
+		r := render.Renderer{}
+		return render.PlainText(
+			render.Layout(
+				r.Message(model_core.NewSimpleMessage[object.LocalReference](toDynamicOf[wellknown.TimestampView](b))),
+				render.LayoutOptions{SingleLine: true},
+			),
+			"",
+		)
+	}
+
+	t.Run("WholeSeconds", func(t *testing.T) {
+		require.Equal(t, `"2026-12-29T10:15:30Z"`, renderTimestamp((&wellknown.TimestampBuilder{}).SetSeconds(1798539330)))
+	})
+
+	t.Run("Milliseconds", func(t *testing.T) {
+		require.Equal(t, `"2026-12-29T10:15:30.500Z"`, renderTimestamp((&wellknown.TimestampBuilder{}).SetSeconds(1798539330).SetNanos(500000000)))
+	})
+
+	t.Run("Nanoseconds", func(t *testing.T) {
+		require.Equal(t, `"2026-12-29T10:15:30.000000001Z"`, renderTimestamp((&wellknown.TimestampBuilder{}).SetSeconds(1798539330).SetNanos(1)))
+	})
+
+	t.Run("OutOfRange", func(t *testing.T) {
+		// Timestamps after the year 9999 can't be represented
+		// in RFC 3339 format, and should be rendered as a
+		// message.
+		require.Equal(t, `{"seconds": 253402300800}`, renderTimestamp((&wellknown.TimestampBuilder{}).SetSeconds(253402300800)))
+	})
+
+	t.Run("InvalidNanos", func(t *testing.T) {
+		require.Equal(t, `{"nanos": -1, "seconds": 1798539330}`, renderTimestamp((&wellknown.TimestampBuilder{}).SetSeconds(1798539330).SetNanos(-1)))
+	})
+}
+
 func TestRendererSpillable(t *testing.T) {
 	reference := object.MustNewSHA256V1LocalReference("8b1a9953c4611296a827abf8c47804d7e6c49c6b2c4e7e3f5d6a7b8c9d0e1f20", 123, 1, 2, 0)
 	outer := (&model_core_spill_testmessages_pb.OuterBuilder{}).
@@ -1337,4 +1374,75 @@ func TestRendererArgumentList(t *testing.T) {
 	for _, block := range blocks {
 		require.Equal(t, 0, block.Indent)
 	}
+}
+
+func TestRendererExecutionTimings(t *testing.T) {
+	timestamp := func(seconds int64, nanos int32) protorecord.Built[wellknown.TimestampView] {
+		return (&wellknown.TimestampBuilder{}).SetSeconds(seconds).SetNanos(nanos).Build()
+	}
+	result := (&model_command_pb.ResultBuilder{}).
+		SetExitCode(1).
+		SetExecutionTimings((&model_command_pb.ExecutionTimingsBuilder{}).
+			SetWorkerStartTimestamp(timestamp(1798539330, 0)).
+			SetExecutionStartTimestamp(timestamp(1798539330, 250000000)).
+			SetExecutionCompletedTimestamp(timestamp(1798539402, 750000000)).
+			SetVirtualExecutionDuration((&wellknown.DurationBuilder{}).SetSeconds(2).Build()).
+			SetOutputsCapturedTimestamp(timestamp(1798539403, 0)).Build())
+
+	t.Run("Pretty", func(t *testing.T) {
+		// Timings should be rendered as a table containing the
+		// start and duration of each phase.
+		require.Equal(
+			t,
+			"{\n"+
+				"    \"executionTimings\": \n"+
+				"        Setup\t2026-12-29T10:15:30Z\t0.250s\n"+
+				"        Execution\t2026-12-29T10:15:30.250Z\t72.500s\n"+
+				"        Execution, not reading storage\t\t2s\n"+
+				"        Output capture\t2026-12-29T10:16:42.750Z\t0.250s\n"+
+				"    ,\n"+
+				"    \"exitCode\": 1\n"+
+				"}",
+			renderMessage(result, true, render.LayoutOptions{Width: 80}),
+		)
+	})
+
+	t.Run("SetupFailed", func(t *testing.T) {
+		// If the command was never run, only the start of the
+		// setup phase is known.
+		require.Equal(
+			t,
+			"{\n"+
+				"    \"executionTimings\": \n"+
+				"        Setup\t2026-12-29T10:15:30Z\tunknown\n"+
+				"}",
+			renderMessage(
+				(&model_command_pb.ResultBuilder{}).
+					SetExecutionTimings((&model_command_pb.ExecutionTimingsBuilder{}).
+						SetWorkerStartTimestamp(timestamp(1798539330, 0)).Build()),
+				true,
+				render.LayoutOptions{Width: 80},
+			),
+		)
+	})
+
+	t.Run("JSON", func(t *testing.T) {
+		// Timestamps and durations should be rendered as
+		// protojson does.
+		require.Equal(
+			t,
+			`{"executionTimings": {"executionCompletedTimestamp": "2026-12-29T10:16:42.750Z", "executionStartTimestamp": "2026-12-29T10:15:30.250Z", "outputsCapturedTimestamp": "2026-12-29T10:16:43Z", "virtualExecutionDuration": "2s", "workerStartTimestamp": "2026-12-29T10:15:30Z"}, "exitCode": 1}`,
+			renderMessage(result, false, render.LayoutOptions{SingleLine: true}),
+		)
+	})
+
+	t.Run("WithoutTimings", func(t *testing.T) {
+		// Results created before timings were recorded should
+		// be rendered as before.
+		require.Equal(
+			t,
+			`{"exitCode": 1}`,
+			renderMessage((&model_command_pb.ResultBuilder{}).SetExitCode(1), true, render.LayoutOptions{Width: 80}),
+		)
+	})
 }

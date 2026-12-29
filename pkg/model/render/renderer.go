@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/reflection"
@@ -146,6 +147,7 @@ var (
 	topLevelAnyFullName            = messagetype_pb.Name((model_core_pb.TopLevelAnyView{}).Type())
 	opaqueFullName                 = messagetype_pb.Name((model_core_pb.OpaqueView{}).Type())
 	durationFullName               = messagetype_pb.Name((wellknown.DurationView{}).Type())
+	timestampFullName              = messagetype_pb.Name((wellknown.TimestampView{}).Type())
 	directoryEntryFullName         = messagetype_pb.Name((model_filesystem_pb.DirectoryEntryView{}).Type())
 	functionEntryLeafFullName      = messagetype_pb.Name((model_starlark_pb.CompiledProgram_FunctionEntryView{}).Type())
 
@@ -365,30 +367,40 @@ func (r *Renderer) MessageList(list model_core.Message[[]reflection.DynamicMessa
 	return Sequence(Text("["), Text("]"), elements, false, false)
 }
 
-// formatDurationJSON converts a google.protobuf.Duration to the form
-// in which protojson renders it (e.g., "1.500s").
-func formatDurationJSON(duration wellknown.DurationView) string {
-	seconds, nanos := duration.GetSeconds(), duration.GetNanos()
-	var sb strings.Builder
-	sb.WriteByte('"')
+// formatFractionalSeconds formats a number of nanoseconds as a
+// fraction of a second, using 3, 6 or 9 digits, as protojson does. No
+// fraction is emitted if the number of nanoseconds is zero.
+func formatFractionalSeconds(nanos int32) string {
+	if nanos == 0 {
+		return ""
+	}
+	fraction := fmt.Sprintf("%09d", nanos)
+	switch {
+	case strings.HasSuffix(fraction, "000000"):
+		fraction = fraction[:3]
+	case strings.HasSuffix(fraction, "000"):
+		fraction = fraction[:6]
+	}
+	return "." + fraction
+}
+
+// formatDuration formats a duration in the form in which protojson
+// renders a google.protobuf.Duration, without quotes (e.g., 1.500s).
+func formatDuration(seconds int64, nanos int32) string {
+	sign := ""
 	if seconds < 0 || nanos < 0 {
-		sb.WriteByte('-')
+		sign = "-"
 		seconds, nanos = -seconds, -nanos
 	}
-	sb.WriteString(strconv.FormatInt(seconds, 10))
-	if nanos != 0 {
-		fraction := fmt.Sprintf("%09d", nanos)
-		switch {
-		case strings.HasSuffix(fraction, "000000"):
-			fraction = fraction[:3]
-		case strings.HasSuffix(fraction, "000"):
-			fraction = fraction[:6]
-		}
-		sb.WriteByte('.')
-		sb.WriteString(fraction)
-	}
-	sb.WriteString("s\"")
-	return sb.String()
+	return sign + strconv.FormatInt(seconds, 10) + formatFractionalSeconds(nanos) + "s"
+}
+
+// formatTime formats a time in the form in which protojson renders a
+// google.protobuf.Timestamp, without quotes (e.g.,
+// 2026-12-29T10:15:30.500Z).
+func formatTime(t time.Time) string {
+	t = t.UTC()
+	return t.Format("2006-01-02T15:04:05") + formatFractionalSeconds(int32(t.Nanosecond())) + "Z"
 }
 
 func (r *Renderer) renderMessageCommon(m model_core.Message[reflection.DynamicMessage, object.LocalReference], fields map[string]Doc) Doc {
@@ -400,7 +412,16 @@ func (r *Renderer) renderMessageCommon(m model_core.Message[reflection.DynamicMe
 
 	if m.Message.Descriptor().FullName() == durationFullName {
 		if duration, err := (wellknown.DurationView{}).Parse(m.Message.Region(), protorecord.DefaultMaximumDepth, m.OutgoingReferences.GetDegree()); err == nil {
-			return Styled(RoleLiteral, formatDurationJSON(duration))
+			return Styled(RoleLiteral, `"`+formatDuration(duration.GetSeconds(), duration.GetNanos())+`"`)
+		}
+	}
+	if m.Message.Descriptor().FullName() == timestampFullName {
+		if timestamp, err := (wellknown.TimestampView{}).Parse(m.Message.Region(), protorecord.DefaultMaximumDepth, m.OutgoingReferences.GetDegree()); err == nil {
+			// Timestamps that RFC 3339 can't represent are
+			// rendered as a message.
+			if t, ok := timestamp.Time(); ok {
+				return Styled(RoleLiteral, `"`+formatTime(t)+`"`)
+			}
 		}
 	}
 
@@ -572,6 +593,13 @@ func (r *Renderer) renderPretty(m model_core.Message[reflection.DynamicMessage, 
 	}
 	if fullName == argumentNodeFullName {
 		return renderAsView(m, renderArgumentNode)
+	}
+	if fullName == executionTimingsFullName {
+		timings, err := (model_command_pb.ExecutionTimingsView{}).Parse(m.Message.Region(), protorecord.DefaultMaximumDepth, m.OutgoingReferences.GetDegree())
+		if err != nil {
+			return nil
+		}
+		return renderExecutionTimings(timings)
 	}
 	if _, ok := wrapperFullNames[fullName]; ok {
 		return r.renderWrapper(m)
