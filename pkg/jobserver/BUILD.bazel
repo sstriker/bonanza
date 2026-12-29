@@ -8,11 +8,13 @@ go_library(
         "fifo_unix.go",
         "ioctl_bsd.go",
         "ioctl_linux.go",
+        "metrics.go",
         "pool.go",
     ],
     importpath = "bonanza.build/pkg/jobserver",
     visibility = ["//visibility:public"],
     deps = [
+        "@com_github_prometheus_client_golang//prometheus",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
     ] + select({
@@ -53,18 +55,21 @@ go_test(
     ] + select({
         "@rules_go//go/platform:android": [
             "@com_github_buildbarn_bb_storage//pkg/testutil",
+            "@com_github_prometheus_client_golang//prometheus",
             "@org_golang_google_grpc//codes",
             "@org_golang_google_grpc//status",
             "@org_golang_x_sys//unix",
         ],
         "@rules_go//go/platform:freebsd": [
             "@com_github_buildbarn_bb_storage//pkg/testutil",
+            "@com_github_prometheus_client_golang//prometheus",
             "@org_golang_google_grpc//codes",
             "@org_golang_google_grpc//status",
             "@org_golang_x_sys//unix",
         ],
         "@rules_go//go/platform:linux": [
             "@com_github_buildbarn_bb_storage//pkg/testutil",
+            "@com_github_prometheus_client_golang//prometheus",
             "@org_golang_google_grpc//codes",
             "@org_golang_google_grpc//status",
             "@org_golang_x_sys//unix",

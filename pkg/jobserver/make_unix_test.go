@@ -80,6 +80,14 @@ func TestPoolMake(t *testing.T) {
 		peak = max(peak, atoi(t, []byte(line)))
 	}
 	require.Equal(t, slots, peak)
+
+	// All tokens should have been written back by make.
+	requireMetrics(t, pool, map[string]float64{
+		"tokens_written_total":  slots - 1,
+		"tokens_returned_total": slots - 1,
+		"tokens_lost_total":     0,
+		"tokens_excess_total":   0,
+	})
 }
 
 func atoi(t *testing.T, s []byte) int {

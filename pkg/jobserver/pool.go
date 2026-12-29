@@ -85,6 +85,17 @@ type Pool struct {
 	// Scratch space for rebalance() and reading from pipes.
 	order  []*member
 	buffer []byte
+
+	// Counters of tokens, which are exported as metrics. For
+	// tokens that are given, the following holds at all times:
+	//
+	//     sum(given) = written - taken - returned - lost
+	tokensWritten  uint64
+	tokensTaken    uint64
+	tokensReturned uint64
+	tokensLost     uint64
+	tokensExcess   uint64
+	pipeErrors     [pipeOperationCount]uint64
 }
 
 // Runner of the worker, which may run actions concurrently.
@@ -182,9 +193,14 @@ func (p *Pool) addPipe(pipe pipe, sizeClass uint32) func() {
 		p.members = slices.Delete(p.members, i, i+1)
 
 		// Take any tokens out of the pipe, as processes of the
-		// action may outlive it. Tokens they hold are lost to
-		// them, as the pool forgets about them.
-		p.tryTake(m, math.MaxInt)
+		// action may outlive it. These were returned. Tokens
+		// held by processes that crashed, got killed or exited
+		// without returning them are reclaimed as lost.
+		taken := p.tryTake(m, math.MaxInt)
+		returned := min(taken, m.given)
+		p.tokensReturned += uint64(returned)
+		p.tokensLost += uint64(m.given - returned)
+		p.tokensExcess += uint64(taken - returned)
 		m.given = 0
 
 		p.rebalance()
@@ -210,35 +226,49 @@ func (p *Pool) tick() {
 	}
 }
 
+// unread returns the number of tokens in the pipe of an action. If
+// this cannot be determined, the action is assumed to use all tokens.
+func (p *Pool) unread(m *member) int {
+	unread, err := m.pipe.Unread()
+	if err != nil {
+		p.pipeErrors[pipeOperationUnread]++
+		return 0
+	}
+	return unread
+}
+
 // tryTake removes up to a given number of tokens from the pipe of an
 // action, without adjusting the number of tokens it has been given.
 func (p *Pool) tryTake(m *member, count int) int {
 	taken := 0
 	for taken < count {
 		n, err := m.pipe.TryTake(p.buffer[:min(count-taken, len(p.buffer))])
-		if err != nil || n == 0 {
+		taken += n
+		if err != nil {
+			p.pipeErrors[pipeOperationTake]++
 			break
 		}
-		taken += n
+		if n == 0 {
+			break
+		}
 	}
 	return taken
 }
 
 // rebalance moves tokens to the actions that are able to use them.
 //
-// Errors on pipes are ignored. They only cause actions to run with less
-// parallelism, which is not a reason to let them fail.
+// Errors on pipes are counted, but don't cause actions to fail. They
+// only cause actions to run with less parallelism.
 func (p *Pool) rebalance() {
 	for _, m := range p.members {
-		unread, err := m.pipe.Unread()
-		if err != nil {
-			unread = 0
-		}
+		unread := p.unread(m)
 		if excess := unread - m.given; excess > 0 {
 			// The action wrote more tokens than it read.
 			// Take them out, so that the action can't use
 			// more tokens than it was given.
-			unread -= p.tryTake(m, excess)
+			taken := p.tryTake(m, excess)
+			p.tokensExcess += uint64(taken)
+			unread -= taken
 		}
 		m.demand = math.MaxInt
 		if unread > 0 {
@@ -257,7 +287,9 @@ func (p *Pool) rebalance() {
 	available := spare
 	for _, m := range p.members {
 		if surplus := m.given - m.target; surplus > 0 {
-			m.given -= p.tryTake(m, surplus)
+			taken := p.tryTake(m, surplus)
+			p.tokensTaken += uint64(taken)
+			m.given -= taken
 			if m.given > m.target && !m.reclaiming && !m.cannotWait {
 				m.reclaiming = true
 				go p.reclaim(m)
@@ -267,10 +299,13 @@ func (p *Pool) rebalance() {
 	}
 	for _, m := range p.members {
 		if count := min(m.target-m.given, available); count > 0 {
-			if put, err := m.pipe.Put(p.tokens[:count]); err == nil {
-				m.given += put
-				available -= put
+			put, err := m.pipe.Put(p.tokens[:count])
+			if err != nil {
+				p.pipeErrors[pipeOperationPut]++
 			}
+			p.tokensWritten += uint64(put)
+			m.given += put
+			available -= put
 		}
 	}
 }
@@ -287,6 +322,7 @@ func (p *Pool) reclaim(m *member) {
 		}
 		if surplus := m.given - m.target; surplus > 0 {
 			if taken := p.tryTake(m, surplus); taken > 0 {
+				p.tokensTaken += uint64(taken)
 				m.given -= taken
 				p.rebalance()
 			}

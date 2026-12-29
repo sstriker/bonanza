@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"bonanza.build/pkg/jobserver"
 
 	"github.com/buildbarn/bb-storage/pkg/testutil"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
 	"golang.org/x/sys/unix"
@@ -270,6 +272,10 @@ func TestPoolFIFO(t *testing.T) {
 		small2.put(taken2)
 		large.take(15)
 		require.Equal(t, 0, small1.takeAll()+small2.takeAll()+large.takeAll())
+		requireMetrics(t, pool, map[string]float64{
+			"tokens_given":  15,
+			"tokens_in_use": 15,
+		})
 	})
 
 	t.Run("SizeClassBorrowing", func(t *testing.T) {
@@ -287,6 +293,12 @@ func TestPoolFIFO(t *testing.T) {
 		large.put(15)
 		small.take(14)
 		require.Equal(t, 0, small.takeAll())
+		// The large action keeps one token in its FIFO, so that
+		// it can be told when it needs more of them.
+		requireMetrics(t, pool, map[string]float64{
+			"tokens_given":  16,
+			"tokens_in_use": 15,
+		})
 	})
 
 	t.Run("TooManyRunnerJobs", func(t *testing.T) {
@@ -314,5 +326,128 @@ func TestPoolFIFO(t *testing.T) {
 	t.Run("MissingFIFO", func(t *testing.T) {
 		_, err := newPool(t, 8).AddFIFO(filepath.Join(t.TempDir(), "fifo"), 0)
 		require.Error(t, err)
+	})
+}
+
+// getMetrics returns the values of the metrics of a pool that have no
+// labels, keyed by name.
+func getMetrics(t *testing.T, pool *jobserver.Pool) map[string]float64 {
+	registry := prometheus.NewPedanticRegistry()
+	registry.MustRegister(pool)
+	families, err := registry.Gather()
+	require.NoError(t, err)
+	values := map[string]float64{}
+	for _, family := range families {
+		for _, metric := range family.GetMetric() {
+			if len(metric.GetLabel()) == 0 {
+				values[strings.TrimPrefix(family.GetName(), "bonanza_jobserver_")] = metric.GetGauge().GetValue() + metric.GetCounter().GetValue()
+			}
+		}
+	}
+	// Every token that is written is either still given, taken
+	// back, returned or lost.
+	require.Equal(t, values["tokens_written_total"]-values["tokens_taken_total"]-values["tokens_returned_total"]-values["tokens_lost_total"], values["tokens_given"])
+	return values
+}
+
+func requireMetrics(t *testing.T, pool *jobserver.Pool, expected map[string]float64) {
+	t.Helper()
+	values := getMetrics(t, pool)
+	for name, value := range expected {
+		require.Equal(t, value, values[name], name)
+	}
+}
+
+func TestPoolMetrics(t *testing.T) {
+	t.Run("UsedReturnedAndLost", func(t *testing.T) {
+		pool := newPool(t, 8)
+		releaseOther := pool.Add()
+		a := newAction(t, pool)
+		requireMetrics(t, pool, map[string]float64{
+			"slots":                   8,
+			"actions":                 2,
+			"actions_with_fifo":       1,
+			"actions_with_empty_fifo": 0,
+			"tokens_spare":            6,
+			"tokens_given":            6,
+			"tokens_in_use":           0,
+			"tokens_written_total":    6,
+		})
+
+		a.take(4)
+		requireMetrics(t, pool, map[string]float64{
+			"actions_with_empty_fifo": 0,
+			"tokens_given":            6,
+			"tokens_in_use":           4,
+		})
+		a.take(2)
+		requireMetrics(t, pool, map[string]float64{
+			"actions_with_empty_fifo": 1,
+			"tokens_in_use":           6,
+		})
+
+		// The other action completing gives one more token.
+		releaseOther()
+		a.take(1)
+		requireMetrics(t, pool, map[string]float64{
+			"actions":              1,
+			"tokens_spare":         7,
+			"tokens_given":         7,
+			"tokens_in_use":        7,
+			"tokens_written_total": 7,
+		})
+
+		// Tokens that aren't written back when the action
+		// completes should be reclaimed and counted.
+		a.put(3)
+		a.release()
+		// Processes of the action that outlive it should not be
+		// able to use the tokens that were returned.
+		require.Equal(t, 0, a.tryTake(100))
+		requireMetrics(t, pool, map[string]float64{
+			"actions":               0,
+			"actions_with_fifo":     0,
+			"tokens_spare":          8,
+			"tokens_given":          0,
+			"tokens_in_use":         0,
+			"tokens_returned_total": 3,
+			"tokens_lost_total":     4,
+			"tokens_excess_total":   0,
+		})
+	})
+
+	t.Run("TakenFromBusyAction", func(t *testing.T) {
+		pool := newPool(t, 8)
+		a1 := newAction(t, pool)
+		a1.take(7)
+		a2 := newAction(t, pool)
+
+		// Tokens returned by the first action should be taken
+		// back, so that they can be given to the second. The
+		// first action still holds one token more than its
+		// share, so the second one gets one less.
+		a1.put(3)
+		a2.take(2)
+		requireMetrics(t, pool, map[string]float64{
+			"tokens_given":         6,
+			"tokens_in_use":        6,
+			"tokens_written_total": 9,
+			"tokens_taken_total":   3,
+		})
+	})
+
+	t.Run("ExcessTokens", func(t *testing.T) {
+		// Tokens that an action writes without having read them
+		// should be counted as excess, not as returned.
+		pool := newPool(t, 8)
+		a := newAction(t, pool)
+		a.take(7)
+		a.put(12)
+		a.release()
+		requireMetrics(t, pool, map[string]float64{
+			"tokens_returned_total": 7,
+			"tokens_lost_total":     0,
+			"tokens_excess_total":   5,
+		})
 	})
 }

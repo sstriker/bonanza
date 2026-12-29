@@ -43,6 +43,7 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/buildbarn/bb-storage/pkg/x509"
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"golang.org/x/sync/semaphore"
 	"google.golang.org/grpc/codes"
@@ -132,6 +133,7 @@ func main() {
 		if err != nil {
 			return util.StatusWrap(err, "Invalid jobserver configuration")
 		}
+		prometheus.MustRegister(jobserverPool)
 
 		objectStoreSemaphore := semaphore.NewWeighted(configuration.GetObjectStoreConcurrency())
 		for _, buildDirectoryConfiguration := range configuration.GetBuildDirectories() {
