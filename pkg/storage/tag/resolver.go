@@ -11,8 +11,13 @@ import (
 )
 
 // Resolver of tags.
+//
+// The value of a tag is returned, even if the graph it references is
+// incomplete or its lease has expired, in which case complete is false.
+// If the graph is complete, renewalDue indicates whether its lease
+// should be renewed proactively, before it expires.
 type Resolver[TNamespace any] interface {
-	ResolveTag(ctx context.Context, namespace TNamespace, key Key, minimumTimestamp *time.Time) (value SignedValue, complete bool, err error)
+	ResolveTag(ctx context.Context, namespace TNamespace, key Key, minimumTimestamp *time.Time) (value SignedValue, complete, renewalDue bool, err error)
 }
 
 // ResolveCompleteTag resolves a tag, and only returns the tag's value
@@ -24,7 +29,7 @@ func ResolveCompleteTag[TNamespace any](
 	key Key,
 	minimumTimestamp *time.Time,
 ) (SignedValue, error) {
-	signedValue, complete, err := resolver.ResolveTag(ctx, namespace, key, minimumTimestamp)
+	signedValue, complete, _, err := resolver.ResolveTag(ctx, namespace, key, minimumTimestamp)
 	if err != nil {
 		var badSignedValue SignedValue
 		return badSignedValue, err

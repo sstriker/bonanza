@@ -72,7 +72,7 @@ func NewUploader[TReference, TLease any](base object.Uploader[TReference, TLease
 	}
 }
 
-func (u *uploader[TReference, TLease]) UploadObject(ctx context.Context, reference TReference, contents *object.Contents, childrenLeases []TLease, wantContentsIfIncomplete bool) (object.UploadObjectResult[TLease], error) {
+func (u *uploader[TReference, TLease]) UploadObject(ctx context.Context, reference TReference, contents *object.Contents, childrenLeases []TLease, wantContentsIfIncomplete, renewLeases bool) (object.UploadObjectResult[TLease], error) {
 	durationSeconds := u.checkDurationSeconds
 	if contents != nil {
 		durationSeconds = u.writeDurationSeconds
@@ -82,7 +82,7 @@ func (u *uploader[TReference, TLease]) UploadObject(ctx context.Context, referen
 	}
 
 	timeStart := u.clock.Now()
-	result, err := u.base.UploadObject(ctx, reference, contents, childrenLeases, wantContentsIfIncomplete)
+	result, err := u.base.UploadObject(ctx, reference, contents, childrenLeases, wantContentsIfIncomplete, renewLeases)
 	var outcome string
 	switch result.(type) {
 	case object.UploadObjectComplete[TLease]:

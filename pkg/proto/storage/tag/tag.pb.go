@@ -530,6 +530,7 @@ type ResolveTagResponse struct {
 	state                  protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_SignedValue *SignedValue           `protobuf:"bytes,1,opt,name=signed_value,json=signedValue"`
 	xxx_hidden_Complete    bool                   `protobuf:"varint,2,opt,name=complete"`
+	xxx_hidden_RenewalDue  bool                   `protobuf:"varint,3,opt,name=renewal_due,json=renewalDue"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -573,12 +574,23 @@ func (x *ResolveTagResponse) GetComplete() bool {
 	return false
 }
 
+func (x *ResolveTagResponse) GetRenewalDue() bool {
+	if x != nil {
+		return x.xxx_hidden_RenewalDue
+	}
+	return false
+}
+
 func (x *ResolveTagResponse) SetSignedValue(v *SignedValue) {
 	x.xxx_hidden_SignedValue = v
 }
 
 func (x *ResolveTagResponse) SetComplete(v bool) {
 	x.xxx_hidden_Complete = v
+}
+
+func (x *ResolveTagResponse) SetRenewalDue(v bool) {
+	x.xxx_hidden_RenewalDue = v
 }
 
 func (x *ResolveTagResponse) HasSignedValue() bool {
@@ -597,6 +609,7 @@ type ResolveTagResponse_builder struct {
 
 	SignedValue *SignedValue
 	Complete    bool
+	RenewalDue  bool
 }
 
 func (b0 ResolveTagResponse_builder) Build() *ResolveTagResponse {
@@ -605,6 +618,7 @@ func (b0 ResolveTagResponse_builder) Build() *ResolveTagResponse {
 	_, _ = b, x
 	x.xxx_hidden_SignedValue = b.SignedValue
 	x.xxx_hidden_Complete = b.Complete
+	x.xxx_hidden_RenewalDue = b.RenewalDue
 	return m0
 }
 
@@ -860,10 +874,12 @@ const file_bonanza_build_pkg_proto_storage_tag_tag_proto_rawDesc = "" +
 	"\tnamespace\x18\x01 \x01(\v2!.bonanza.storage.object.NamespaceR\tnamespace\x12*\n" +
 	"\x03key\x18\x02 \x01(\v2\x18.bonanza.storage.tag.KeyR\x03key\x12G\n" +
 	"\x11minimum_timestamp\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x10minimumTimestamp\x12h\n" +
-	"\x18lease_validation_context\x18\x04 \x01(\v2..bonanza.storage.object.LeaseValidationContextR\x16leaseValidationContext\"u\n" +
+	"\x18lease_validation_context\x18\x04 \x01(\v2..bonanza.storage.object.LeaseValidationContextR\x16leaseValidationContext\"\x96\x01\n" +
 	"\x12ResolveTagResponse\x12C\n" +
 	"\fsigned_value\x18\x01 \x01(\v2 .bonanza.storage.tag.SignedValueR\vsignedValue\x12\x1a\n" +
-	"\bcomplete\x18\x02 \x01(\bR\bcomplete\"\xc4\x02\n" +
+	"\bcomplete\x18\x02 \x01(\bR\bcomplete\x12\x1f\n" +
+	"\vrenewal_due\x18\x03 \x01(\bR\n" +
+	"renewalDue\"\xc4\x02\n" +
 	"\x10UpdateTagRequest\x12?\n" +
 	"\tnamespace\x18\x01 \x01(\v2!.bonanza.storage.object.NamespaceR\tnamespace\x12*\n" +
 	"\x03key\x18\x02 \x01(\v2\x18.bonanza.storage.tag.KeyR\x03key\x12C\n" +

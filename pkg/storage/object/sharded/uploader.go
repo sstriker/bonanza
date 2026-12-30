@@ -24,9 +24,9 @@ func NewUploader[TReference object.BasicReference, TLease any](shards []object.U
 	}
 }
 
-func (u *uploader[TReference, TLease]) UploadObject(ctx context.Context, reference TReference, contents *object.Contents, childrenLeases []TLease, wantContentsIfIncomplete bool) (object.UploadObjectResult[TLease], error) {
+func (u *uploader[TReference, TLease]) UploadObject(ctx context.Context, reference TReference, contents *object.Contents, childrenLeases []TLease, wantContentsIfIncomplete, renewLeases bool) (object.UploadObjectResult[TLease], error) {
 	shardIndex := u.picker.PickShard(reference.GetRawReference())
-	result, err := u.shards[shardIndex].UploadObject(ctx, reference, contents, childrenLeases, wantContentsIfIncomplete)
+	result, err := u.shards[shardIndex].UploadObject(ctx, reference, contents, childrenLeases, wantContentsIfIncomplete, renewLeases)
 	if err != nil {
 		return nil, util.StatusWrapf(err, "Shard %#v", u.shardNames[shardIndex])
 	}

@@ -3,6 +3,7 @@ package dag_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"io"
 	"sync"
 	"testing"
@@ -32,11 +33,13 @@ func TestUploaderServer(t *testing.T) {
 
 	objectUploader := NewMockObjectUploader(ctrl)
 	tagUpdater := NewMockTagUpdater(ctrl)
+	leaseRenewalQueue := NewMockLeaseRenewalQueue(ctrl)
 	uploaderServer := dag.NewUploaderServer(
 		objectUploader,
 		/* objectStoreSemaphore = */ semaphore.NewWeighted(1),
 		NewMockTagResolver(ctrl),
 		tagUpdater,
+		leaseRenewalQueue,
 		/* maximumUnfinalizedDAGsCount = */ 5,
 		object.NewLimit(object_pb.Limit_builder{
 			Count:     10,
@@ -299,8 +302,8 @@ func TestUploaderServer(t *testing.T) {
 			server.EXPECT().Send(gomock.Any()).MaxTimes(10),
 		)
 		objectUploader.EXPECT().
-			UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969", 5, 0, 0, 0), nil, nil, false).
-			Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete bool) {
+			UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969", 5, 0, 0, 0), nil, nil, false, false).
+			Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete, renewLeases bool) {
 				<-ctx.Done()
 			}).
 			Return(nil, status.Error(codes.Canceled, "Request canceled")).
@@ -405,48 +408,48 @@ func TestUploaderServer(t *testing.T) {
 				}.Build(),
 			}.Build())),
 		)
+		// As the lease of the object is due for renewal, the
+		// tag should be enqueued once it has been written.
+		namespace := object.Namespace{
+			InstanceName:    util.Must(object.NewInstanceName("hello/world")),
+			ReferenceFormat: object.SHA256V1ReferenceFormat,
+		}
+		key := tag.Key{
+			SignaturePublicKey: [...]byte{
+				0x05, 0x68, 0xa7, 0xfe, 0x82, 0x5a, 0xda, 0x72,
+				0x37, 0x0b, 0x8e, 0xc5, 0x17, 0x33, 0xf4, 0x7b,
+				0x08, 0x81, 0x18, 0xb4, 0xd4, 0xd9, 0x3c, 0x69,
+				0x24, 0x7e, 0x14, 0x10, 0x69, 0x15, 0x93, 0x4a,
+			},
+			Hash: [...]byte{
+				0xd0, 0xb7, 0x0d, 0xf9, 0x49, 0x8e, 0x1a, 0xdb,
+				0xdc, 0x10, 0xb9, 0xf5, 0xfc, 0xe9, 0xc4, 0x84,
+				0xf4, 0xc0, 0x8e, 0x2b, 0x39, 0xb6, 0x9d, 0xc2,
+				0x17, 0x19, 0x74, 0x0c, 0xbb, 0x61, 0xff, 0x66,
+			},
+		}
+		signedValue := tag.SignedValue{
+			Value: tag.Value{
+				Reference: object.MustNewSHA256V1LocalReference("4feeb03ece69229a2d9843f5fbf6a1f23c87259a1a59d7324df636353ad9a6b9", 5, 0, 0, 0),
+				Timestamp: time.Unix(1762241583, 0).UTC(),
+			},
+			Signature: [...]byte{
+				0x66, 0x88, 0x42, 0x47, 0x62, 0x4f, 0xb7, 0x91,
+				0x5d, 0x56, 0x03, 0x3c, 0xf9, 0x8f, 0x39, 0xcd,
+				0x8f, 0xed, 0x24, 0x1e, 0x25, 0x38, 0xeb, 0x5a,
+				0xd2, 0x11, 0x30, 0x92, 0xbb, 0x02, 0x38, 0x51,
+				0xab, 0x3e, 0xb2, 0x0f, 0x8d, 0x8d, 0xc3, 0xe8,
+				0x18, 0x56, 0x68, 0x2e, 0xe3, 0x70, 0x17, 0x93,
+				0x45, 0x6d, 0xbc, 0xdf, 0xfa, 0xda, 0xdd, 0xc0,
+				0x29, 0x0c, 0xa5, 0x15, 0x08, 0xe8, 0x6d, 0x09,
+			},
+		}
 		gomock.InOrder(
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "4feeb03ece69229a2d9843f5fbf6a1f23c87259a1a59d7324df636353ad9a6b9", 5, 0, 0, 0), nil, nil, false).
-				Return(object.UploadObjectComplete[any]{Lease: "Lease"}, nil),
-			tagUpdater.EXPECT().UpdateTag(
-				gomock.Any(),
-				object.Namespace{
-					InstanceName:    util.Must(object.NewInstanceName("hello/world")),
-					ReferenceFormat: object.SHA256V1ReferenceFormat,
-				},
-				tag.Key{
-					SignaturePublicKey: [...]byte{
-						0x05, 0x68, 0xa7, 0xfe, 0x82, 0x5a, 0xda, 0x72,
-						0x37, 0x0b, 0x8e, 0xc5, 0x17, 0x33, 0xf4, 0x7b,
-						0x08, 0x81, 0x18, 0xb4, 0xd4, 0xd9, 0x3c, 0x69,
-						0x24, 0x7e, 0x14, 0x10, 0x69, 0x15, 0x93, 0x4a,
-					},
-					Hash: [...]byte{
-						0xd0, 0xb7, 0x0d, 0xf9, 0x49, 0x8e, 0x1a, 0xdb,
-						0xdc, 0x10, 0xb9, 0xf5, 0xfc, 0xe9, 0xc4, 0x84,
-						0xf4, 0xc0, 0x8e, 0x2b, 0x39, 0xb6, 0x9d, 0xc2,
-						0x17, 0x19, 0x74, 0x0c, 0xbb, 0x61, 0xff, 0x66,
-					},
-				},
-				tag.SignedValue{
-					Value: tag.Value{
-						Reference: object.MustNewSHA256V1LocalReference("4feeb03ece69229a2d9843f5fbf6a1f23c87259a1a59d7324df636353ad9a6b9", 5, 0, 0, 0),
-						Timestamp: time.Unix(1762241583, 0).UTC(),
-					},
-					Signature: [...]byte{
-						0x66, 0x88, 0x42, 0x47, 0x62, 0x4f, 0xb7, 0x91,
-						0x5d, 0x56, 0x03, 0x3c, 0xf9, 0x8f, 0x39, 0xcd,
-						0x8f, 0xed, 0x24, 0x1e, 0x25, 0x38, 0xeb, 0x5a,
-						0xd2, 0x11, 0x30, 0x92, 0xbb, 0x02, 0x38, 0x51,
-						0xab, 0x3e, 0xb2, 0x0f, 0x8d, 0x8d, 0xc3, 0xe8,
-						0x18, 0x56, 0x68, 0x2e, 0xe3, 0x70, 0x17, 0x93,
-						0x45, 0x6d, 0xbc, 0xdf, 0xfa, 0xda, 0xdd, 0xc0,
-						0x29, 0x0c, 0xa5, 0x15, 0x08, 0xe8, 0x6d, 0x09,
-					},
-				},
-				"Lease",
-			),
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "4feeb03ece69229a2d9843f5fbf6a1f23c87259a1a59d7324df636353ad9a6b9", 5, 0, 0, 0), nil, nil, false, false).
+				Return(object.UploadObjectComplete[any]{Lease: "Lease", RenewalDue: true}, nil),
+			tagUpdater.EXPECT().UpdateTag(gomock.Any(), namespace, key, signedValue, "Lease"),
+			leaseRenewalQueue.EXPECT().EnqueueLeaseRenewal(namespace, key, signedValue),
 		)
 
 		require.NoError(t, uploaderServer.UploadDags(server))
@@ -559,11 +562,11 @@ func TestUploaderServer(t *testing.T) {
 		)
 		gomock.InOrder(
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "64ec88ca00b268e5ba1a35678a1b5316d212f4f366b2477232534a8aeca37f3c", 11, 0, 0, 0), nil, nil, false).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "64ec88ca00b268e5ba1a35678a1b5316d212f4f366b2477232534a8aeca37f3c", 11, 0, 0, 0), nil, nil, false, false).
 				Return(object.UploadObjectMissing[any]{}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "64ec88ca00b268e5ba1a35678a1b5316d212f4f366b2477232534a8aeca37f3c", 11, 0, 0, 0), gomock.Any(), gomock.Len(0), false).
-				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete bool) {
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "64ec88ca00b268e5ba1a35678a1b5316d212f4f366b2477232534a8aeca37f3c", 11, 0, 0, 0), gomock.Any(), gomock.Len(0), false, false).
+				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete, renewLeases bool) {
 					require.Equal(t, object.MustNewSHA256V1LocalReference("64ec88ca00b268e5ba1a35678a1b5316d212f4f366b2477232534a8aeca37f3c", 11, 0, 0, 0), contents.GetLocalReference())
 					require.Equal(t, []byte("Hello world"), contents.GetPayload())
 				}).
@@ -657,26 +660,114 @@ func TestUploaderServer(t *testing.T) {
 		)
 		gomock.InOrder(
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), instanceName.WithLocalReference(rootContents.GetLocalReference()), nil, nil, true).
+				UploadObject(gomock.Any(), instanceName.WithLocalReference(rootContents.GetLocalReference()), nil, nil, true, false).
 				Return(object.UploadObjectIncomplete[any]{
 					Contents:                     rootContents,
 					WantOutgoingReferencesLeases: []int{0},
 				}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), instanceName.WithLocalReference(middleContents.GetLocalReference()), nil, nil, true).
+				UploadObject(gomock.Any(), instanceName.WithLocalReference(middleContents.GetLocalReference()), nil, nil, true, false).
 				Return(object.UploadObjectIncomplete[any]{
 					Contents:                     middleContents,
 					WantOutgoingReferencesLeases: []int{0},
 				}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), instanceName.WithLocalReference(leafReference), nil, nil, false).
+				UploadObject(gomock.Any(), instanceName.WithLocalReference(leafReference), nil, nil, false, false).
 				Return(object.UploadObjectComplete[any]{Lease: "Leaf lease"}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), instanceName.WithLocalReference(middleContents.GetLocalReference()), nil, []any{"Leaf lease"}, false).
+				UploadObject(gomock.Any(), instanceName.WithLocalReference(middleContents.GetLocalReference()), nil, []any{"Leaf lease"}, false, false).
 				Return(object.UploadObjectComplete[any]{Lease: "Middle lease"}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), instanceName.WithLocalReference(rootContents.GetLocalReference()), nil, []any{"Middle lease"}, false).
+				UploadObject(gomock.Any(), instanceName.WithLocalReference(rootContents.GetLocalReference()), nil, []any{"Middle lease"}, false, false).
 				Return(object.UploadObjectComplete[any]{Lease: "Root lease"}, nil),
+		)
+
+		require.NoError(t, uploaderServer.UploadDags(server))
+	})
+
+	t.Run("SuccessLeaseExpiredDuringUpload", func(t *testing.T) {
+		// If the leases of the children expire before the leases
+		// of the root object are updated, the tag is written
+		// without a valid lease. It should be enqueued, so that
+		// this is corrected.
+		leafReference := object.MustNewSHA256V1LocalReference("0000000000000000000000000000000000000000000000000000000000000001", 100, 0, 0, 0)
+		rootContents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, []object.LocalReference{leafReference}, []byte("Root"))
+		namespace := object.Namespace{
+			InstanceName:    util.Must(object.NewInstanceName("hello/world")),
+			ReferenceFormat: object.SHA256V1ReferenceFormat,
+		}
+		privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		key := tag.Key{
+			SignaturePublicKey: *(*[ed25519.PublicKeySize]byte)(privateKey.Public().(ed25519.PublicKey)),
+			Hash:               [...]byte{1, 31: 0},
+		}
+		value := tag.Value{
+			Reference: rootContents.GetLocalReference(),
+			Timestamp: time.Unix(1000, 0).UTC(),
+		}
+		signedValue, err := value.Sign(privateKey, key.Hash)
+		require.NoError(t, err)
+
+		server := NewMockUploader_UploadDagsServer(ctrl)
+		server.EXPECT().Context().Return(ctx).AnyTimes()
+		wait := make(chan struct{})
+		gomock.InOrder(
+			server.EXPECT().Recv().Return(dag_pb.UploadDagsRequest_builder{
+				Handshake: dag_pb.UploadDagsRequest_Handshake_builder{
+					Namespace: object_pb.Namespace_builder{
+						InstanceName:    "hello/world",
+						ReferenceFormat: object_pb.ReferenceFormat_SHA256_V1,
+					}.Build(),
+				}.Build(),
+			}.Build(), nil),
+			server.EXPECT().Recv().Return(dag_pb.UploadDagsRequest_builder{
+				InitiateDag: dag_pb.UploadDagsRequest_InitiateDag_builder{
+					RootReference: rootContents.GetLocalReference().GetRawReference(),
+					RootTag: dag_pb.UploadDagsRequest_InitiateDag_Tag_builder{
+						Key:       util.Must(key.ToProto()),
+						Timestamp: timestamppb.New(value.Timestamp),
+						Signature: signedValue.Signature[:],
+					}.Build(),
+				}.Build(),
+			}.Build(), nil),
+			server.EXPECT().Recv().
+				Do(func() { <-wait }).
+				Return(nil, io.EOF),
+		)
+		gomock.InOrder(
+			server.EXPECT().Send(testutil.EqProto(t, dag_pb.UploadDagsResponse_builder{
+				Handshake: dag_pb.UploadDagsResponse_Handshake_builder{
+					MaximumUnfinalizedDagsCount: 5,
+				}.Build(),
+			}.Build())),
+			server.EXPECT().Send(testutil.EqProto(t, dag_pb.UploadDagsResponse_builder{
+				FinalizeObject: dag_pb.UploadDagsResponse_FinalizeObject_builder{
+					LowestReferenceIndex: 0,
+				}.Build(),
+			}.Build())).Do(func(response *dag_pb.UploadDagsResponse) { close(wait) }),
+			server.EXPECT().Send(testutil.EqProto(t, dag_pb.UploadDagsResponse_builder{
+				FinalizeTag: dag_pb.UploadDagsResponse_FinalizeTag_builder{
+					RootReferenceIndex: 0,
+				}.Build(),
+			}.Build())),
+		)
+		gomock.InOrder(
+			objectUploader.EXPECT().
+				UploadObject(gomock.Any(), namespace.WithLocalReference(rootContents.GetLocalReference()), nil, nil, true, false).
+				Return(object.UploadObjectIncomplete[any]{
+					Contents:                     rootContents,
+					WantOutgoingReferencesLeases: []int{0},
+				}, nil),
+			objectUploader.EXPECT().
+				UploadObject(gomock.Any(), namespace.WithLocalReference(leafReference), nil, nil, false, false).
+				Return(object.UploadObjectComplete[any]{Lease: "Leaf lease"}, nil),
+			objectUploader.EXPECT().
+				UploadObject(gomock.Any(), namespace.WithLocalReference(rootContents.GetLocalReference()), nil, []any{"Leaf lease"}, false, false).
+				Return(object.UploadObjectIncomplete[any]{
+					WantOutgoingReferencesLeases: []int{0},
+				}, nil),
+			tagUpdater.EXPECT().UpdateTag(gomock.Any(), namespace, key, signedValue, nil),
+			leaseRenewalQueue.EXPECT().EnqueueLeaseRenewal(namespace, key, signedValue),
 		)
 
 		require.NoError(t, uploaderServer.UploadDags(server))
@@ -791,22 +882,22 @@ func TestUploaderServer(t *testing.T) {
 		// is requested to assign reference indices to the
 		// children of the root object.
 		checkRoot := objectUploader.EXPECT().
-			UploadObject(gomock.Any(), instanceName.WithLocalReference(rootContents.GetLocalReference()), nil, nil, true).
+			UploadObject(gomock.Any(), instanceName.WithLocalReference(rootContents.GetLocalReference()), nil, nil, true, false).
 			Return(object.UploadObjectIncomplete[any]{
 				Contents:                     rootContents,
 				WantOutgoingReferencesLeases: []int{absentChildIndex},
 			}, nil)
 		checkAbsentChild := objectUploader.EXPECT().
-			UploadObject(gomock.Any(), instanceName.WithLocalReference(absentChildContents.GetLocalReference()), nil, nil, false).
+			UploadObject(gomock.Any(), instanceName.WithLocalReference(absentChildContents.GetLocalReference()), nil, nil, false, false).
 			Return(object.UploadObjectMissing[any]{}, nil).
 			After(checkRoot)
 		objectUploader.EXPECT().
-			UploadObject(gomock.Any(), instanceName.WithLocalReference(presentChildReference), nil, nil, false).
+			UploadObject(gomock.Any(), instanceName.WithLocalReference(presentChildReference), nil, nil, false, false).
 			Return(object.UploadObjectComplete[any]{Lease: "Present child lease"}, nil).
 			After(checkAbsentChild)
 		putAbsentChild := objectUploader.EXPECT().
-			UploadObject(gomock.Any(), instanceName.WithLocalReference(absentChildContents.GetLocalReference()), gomock.Any(), gomock.Len(0), false).
-			Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete bool) {
+			UploadObject(gomock.Any(), instanceName.WithLocalReference(absentChildContents.GetLocalReference()), gomock.Any(), gomock.Len(0), false, false).
+			Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete, renewLeases bool) {
 				require.Equal(t, []byte("Absent"), contents.GetPayload())
 			}).
 			Return(object.UploadObjectComplete[any]{Lease: "Absent child lease"}, nil).
@@ -818,7 +909,7 @@ func TestUploaderServer(t *testing.T) {
 		rootLeases := []any{nil, nil}
 		rootLeases[absentChildIndex] = "Absent child lease"
 		objectUploader.EXPECT().
-			UploadObject(gomock.Any(), instanceName.WithLocalReference(rootContents.GetLocalReference()), nil, rootLeases, false).
+			UploadObject(gomock.Any(), instanceName.WithLocalReference(rootContents.GetLocalReference()), nil, rootLeases, false, false).
 			Return(object.UploadObjectComplete[any]{Lease: "Root lease"}, nil).
 			After(putAbsentChild)
 
@@ -894,7 +985,7 @@ func TestUploaderServer(t *testing.T) {
 			}.Build())),
 		)
 		objectUploader.EXPECT().
-			UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "207cefdbee02ece5b644ddc278362822e6f517df8bbe3de0bc11fee772581bea", 241, 0, 0, 0), nil, nil, false).
+			UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "207cefdbee02ece5b644ddc278362822e6f517df8bbe3de0bc11fee772581bea", 241, 0, 0, 0), nil, nil, false, false).
 			Return(object.UploadObjectMissing[any]{}, nil)
 
 		require.NoError(t, uploaderServer.UploadDags(server))
@@ -962,7 +1053,7 @@ func TestUploaderServer(t *testing.T) {
 			}.Build())).Do(func(response *dag_pb.UploadDagsResponse) { close(wait) }),
 		)
 		objectUploader.EXPECT().
-			UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "00efce817cc681dfe9caa081c7bf412efa02b918b6cb8c8cab5373fc96880a47", 46, 0, 0, 0), nil, nil, false).
+			UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "00efce817cc681dfe9caa081c7bf412efa02b918b6cb8c8cab5373fc96880a47", 46, 0, 0, 0), nil, nil, false, false).
 			Return(object.UploadObjectMissing[any]{}, nil)
 
 		testutil.RequireEqualStatus(
@@ -1255,74 +1346,74 @@ func TestUploaderServer(t *testing.T) {
 		)
 		gomock.InOrder(
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "e82d79bedac841c3659222e8a9e32d1ee30db64c37c7ca7ea244531d334076a5", 120, 2, 3, 40), nil, nil, true).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "e82d79bedac841c3659222e8a9e32d1ee30db64c37c7ca7ea244531d334076a5", 120, 2, 3, 40), nil, nil, true, false).
 				Return(object.UploadObjectMissing[any]{}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "0a2df7d623cdddd45c7d8a7fbf804e8f9c80f7b10200e3623406d08d3ef80379", 40, 1, 1, 0), nil, nil, true).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "0a2df7d623cdddd45c7d8a7fbf804e8f9c80f7b10200e3623406d08d3ef80379", 40, 1, 1, 0), nil, nil, true, false).
 				Return(object.UploadObjectMissing[any]{}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "bc541a4c77cb127b443ab4a1295c9696c1eabf12b1c03da5af790b7cdb3bf6b3", 3, 0, 0, 0), nil, nil, false).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "bc541a4c77cb127b443ab4a1295c9696c1eabf12b1c03da5af790b7cdb3bf6b3", 3, 0, 0, 0), nil, nil, false, false).
 				Return(object.UploadObjectMissing[any]{}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "bc541a4c77cb127b443ab4a1295c9696c1eabf12b1c03da5af790b7cdb3bf6b3", 3, 0, 0, 0), gomock.Any(), gomock.Len(0), false).
-				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete bool) {
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "bc541a4c77cb127b443ab4a1295c9696c1eabf12b1c03da5af790b7cdb3bf6b3", 3, 0, 0, 0), gomock.Any(), gomock.Len(0), false, false).
+				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete, renewLeases bool) {
 					require.Equal(t, object.MustNewSHA256V1LocalReference("bc541a4c77cb127b443ab4a1295c9696c1eabf12b1c03da5af790b7cdb3bf6b3", 3, 0, 0, 0), contents.GetLocalReference())
 					require.Equal(t, []byte("Baz"), contents.GetPayload())
 				}).
 				Return(object.UploadObjectComplete[any]{Lease: "Lease 4"}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "0a2df7d623cdddd45c7d8a7fbf804e8f9c80f7b10200e3623406d08d3ef80379", 40, 1, 1, 0), gomock.Any(), []any{"Lease 4"}, false).
-				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete bool) {
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "0a2df7d623cdddd45c7d8a7fbf804e8f9c80f7b10200e3623406d08d3ef80379", 40, 1, 1, 0), gomock.Any(), []any{"Lease 4"}, false, false).
+				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete, renewLeases bool) {
 					require.Equal(t, object.MustNewSHA256V1LocalReference("0a2df7d623cdddd45c7d8a7fbf804e8f9c80f7b10200e3623406d08d3ef80379", 40, 1, 1, 0), contents.GetLocalReference())
 					require.Equal(t, object.MustNewSHA256V1LocalReference("bc541a4c77cb127b443ab4a1295c9696c1eabf12b1c03da5af790b7cdb3bf6b3", 3, 0, 0, 0), contents.GetOutgoingReference(0))
 					require.Empty(t, contents.GetPayload())
 				}).
 				Return(object.UploadObjectComplete[any]{Lease: "Lease 1"}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "43c478f5ae1c10fc885c62458847e1abc4f99b5fd66e924f42c14bbeaee2cb08", 40, 1, 1, 0), nil, nil, true).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "43c478f5ae1c10fc885c62458847e1abc4f99b5fd66e924f42c14bbeaee2cb08", 40, 1, 1, 0), nil, nil, true, false).
 				Return(object.UploadObjectMissing[any]{}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "1cbec737f863e4922cee63cc2ebbfaafcd1cff8b790d8cfd2e6a5d550b648afa", 3, 0, 0, 0), nil, nil, false).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "1cbec737f863e4922cee63cc2ebbfaafcd1cff8b790d8cfd2e6a5d550b648afa", 3, 0, 0, 0), nil, nil, false, false).
 				Return(object.UploadObjectMissing[any]{}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "1cbec737f863e4922cee63cc2ebbfaafcd1cff8b790d8cfd2e6a5d550b648afa", 3, 0, 0, 0), gomock.Any(), gomock.Len(0), false).
-				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete bool) {
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "1cbec737f863e4922cee63cc2ebbfaafcd1cff8b790d8cfd2e6a5d550b648afa", 3, 0, 0, 0), gomock.Any(), gomock.Len(0), false, false).
+				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete, renewLeases bool) {
 					require.Equal(t, object.MustNewSHA256V1LocalReference("1cbec737f863e4922cee63cc2ebbfaafcd1cff8b790d8cfd2e6a5d550b648afa", 3, 0, 0, 0), contents.GetLocalReference())
 					require.Equal(t, []byte("Foo"), contents.GetPayload())
 				}).
 				Return(object.UploadObjectComplete[any]{Lease: "Lease 5"}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "43c478f5ae1c10fc885c62458847e1abc4f99b5fd66e924f42c14bbeaee2cb08", 40, 1, 1, 0), gomock.Any(), []any{"Lease 5"}, false).
-				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete bool) {
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "43c478f5ae1c10fc885c62458847e1abc4f99b5fd66e924f42c14bbeaee2cb08", 40, 1, 1, 0), gomock.Any(), []any{"Lease 5"}, false, false).
+				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete, renewLeases bool) {
 					require.Equal(t, object.MustNewSHA256V1LocalReference("43c478f5ae1c10fc885c62458847e1abc4f99b5fd66e924f42c14bbeaee2cb08", 40, 1, 1, 0), contents.GetLocalReference())
 					require.Equal(t, object.MustNewSHA256V1LocalReference("1cbec737f863e4922cee63cc2ebbfaafcd1cff8b790d8cfd2e6a5d550b648afa", 3, 0, 0, 0), contents.GetOutgoingReference(0))
 					require.Empty(t, contents.GetPayload())
 				}).
 				Return(object.UploadObjectComplete[any]{Lease: "Lease 2"}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "cc38aaed6ef7403df8e1c7d73bc8c63c0828491a1bf3526fcfbce685cdc3bc45", 40, 1, 1, 0), nil, nil, true).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "cc38aaed6ef7403df8e1c7d73bc8c63c0828491a1bf3526fcfbce685cdc3bc45", 40, 1, 1, 0), nil, nil, true, false).
 				Return(object.UploadObjectMissing[any]{}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "95d64cacce0f0e5b0d1b843862f0accfadb787a4cabb8a88f7f1694ea232a5fc", 3, 0, 0, 0), nil, nil, false).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "95d64cacce0f0e5b0d1b843862f0accfadb787a4cabb8a88f7f1694ea232a5fc", 3, 0, 0, 0), nil, nil, false, false).
 				Return(object.UploadObjectMissing[any]{}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "95d64cacce0f0e5b0d1b843862f0accfadb787a4cabb8a88f7f1694ea232a5fc", 3, 0, 0, 0), gomock.Any(), gomock.Len(0), false).
-				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete bool) {
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "95d64cacce0f0e5b0d1b843862f0accfadb787a4cabb8a88f7f1694ea232a5fc", 3, 0, 0, 0), gomock.Any(), gomock.Len(0), false, false).
+				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete, renewLeases bool) {
 					require.Equal(t, object.MustNewSHA256V1LocalReference("95d64cacce0f0e5b0d1b843862f0accfadb787a4cabb8a88f7f1694ea232a5fc", 3, 0, 0, 0), contents.GetLocalReference())
 					require.Equal(t, []byte("Bar"), contents.GetPayload())
 				}).
 				Return(object.UploadObjectComplete[any]{Lease: "Lease 6"}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "cc38aaed6ef7403df8e1c7d73bc8c63c0828491a1bf3526fcfbce685cdc3bc45", 40, 1, 1, 0), gomock.Any(), []any{"Lease 6"}, false).
-				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete bool) {
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "cc38aaed6ef7403df8e1c7d73bc8c63c0828491a1bf3526fcfbce685cdc3bc45", 40, 1, 1, 0), gomock.Any(), []any{"Lease 6"}, false, false).
+				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete, renewLeases bool) {
 					require.Equal(t, object.MustNewSHA256V1LocalReference("cc38aaed6ef7403df8e1c7d73bc8c63c0828491a1bf3526fcfbce685cdc3bc45", 40, 1, 1, 0), contents.GetLocalReference())
 					require.Equal(t, object.MustNewSHA256V1LocalReference("95d64cacce0f0e5b0d1b843862f0accfadb787a4cabb8a88f7f1694ea232a5fc", 3, 0, 0, 0), contents.GetOutgoingReference(0))
 					require.Empty(t, contents.GetPayload())
 				}).
 				Return(object.UploadObjectComplete[any]{Lease: "Lease 3"}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "e82d79bedac841c3659222e8a9e32d1ee30db64c37c7ca7ea244531d334076a5", 120, 2, 3, 40), gomock.Any(), []any{"Lease 1", "Lease 2", "Lease 3"}, false).
-				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete bool) {
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "e82d79bedac841c3659222e8a9e32d1ee30db64c37c7ca7ea244531d334076a5", 120, 2, 3, 40), gomock.Any(), []any{"Lease 1", "Lease 2", "Lease 3"}, false, false).
+				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete, renewLeases bool) {
 					require.Equal(t, object.MustNewSHA256V1LocalReference("e82d79bedac841c3659222e8a9e32d1ee30db64c37c7ca7ea244531d334076a5", 120, 2, 3, 40), contents.GetLocalReference())
 					require.Equal(t, object.MustNewSHA256V1LocalReference("0a2df7d623cdddd45c7d8a7fbf804e8f9c80f7b10200e3623406d08d3ef80379", 40, 1, 1, 0), contents.GetOutgoingReference(0))
 					require.Equal(t, object.MustNewSHA256V1LocalReference("43c478f5ae1c10fc885c62458847e1abc4f99b5fd66e924f42c14bbeaee2cb08", 40, 1, 1, 0), contents.GetOutgoingReference(1))
@@ -1463,26 +1554,26 @@ func TestUploaderServer(t *testing.T) {
 		)
 		gomock.InOrder(
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "e82d79bedac841c3659222e8a9e32d1ee30db64c37c7ca7ea244531d334076a5", 120, 2, 3, 40), nil, nil, true).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "e82d79bedac841c3659222e8a9e32d1ee30db64c37c7ca7ea244531d334076a5", 120, 2, 3, 40), nil, nil, true, false).
 				Return(object.UploadObjectMissing[any]{}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "0a2df7d623cdddd45c7d8a7fbf804e8f9c80f7b10200e3623406d08d3ef80379", 40, 1, 1, 0), nil, nil, true).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "0a2df7d623cdddd45c7d8a7fbf804e8f9c80f7b10200e3623406d08d3ef80379", 40, 1, 1, 0), nil, nil, true, false).
 				Return(object.UploadObjectComplete[any]{
 					Lease: "Lease 1",
 				}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "43c478f5ae1c10fc885c62458847e1abc4f99b5fd66e924f42c14bbeaee2cb08", 40, 1, 1, 0), nil, nil, true).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "43c478f5ae1c10fc885c62458847e1abc4f99b5fd66e924f42c14bbeaee2cb08", 40, 1, 1, 0), nil, nil, true, false).
 				Return(object.UploadObjectComplete[any]{
 					Lease: "Lease 2",
 				}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "cc38aaed6ef7403df8e1c7d73bc8c63c0828491a1bf3526fcfbce685cdc3bc45", 40, 1, 1, 0), nil, nil, true).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "cc38aaed6ef7403df8e1c7d73bc8c63c0828491a1bf3526fcfbce685cdc3bc45", 40, 1, 1, 0), nil, nil, true, false).
 				Return(object.UploadObjectComplete[any]{
 					Lease: "Lease 3",
 				}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "e82d79bedac841c3659222e8a9e32d1ee30db64c37c7ca7ea244531d334076a5", 120, 2, 3, 40), gomock.Any(), []any{"Lease 1", "Lease 2", "Lease 3"}, false).
-				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete bool) {
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "e82d79bedac841c3659222e8a9e32d1ee30db64c37c7ca7ea244531d334076a5", 120, 2, 3, 40), gomock.Any(), []any{"Lease 1", "Lease 2", "Lease 3"}, false, false).
+				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete, renewLeases bool) {
 					require.Equal(t, object.MustNewSHA256V1LocalReference("e82d79bedac841c3659222e8a9e32d1ee30db64c37c7ca7ea244531d334076a5", 120, 2, 3, 40), contents.GetLocalReference())
 					require.Equal(t, object.MustNewSHA256V1LocalReference("0a2df7d623cdddd45c7d8a7fbf804e8f9c80f7b10200e3623406d08d3ef80379", 40, 1, 1, 0), contents.GetOutgoingReference(0))
 					require.Equal(t, object.MustNewSHA256V1LocalReference("43c478f5ae1c10fc885c62458847e1abc4f99b5fd66e924f42c14bbeaee2cb08", 40, 1, 1, 0), contents.GetOutgoingReference(1))
@@ -1699,19 +1790,19 @@ func TestUploaderServer(t *testing.T) {
 		)
 		gomock.InOrder(
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "e0e47485b1a2648afbc13e80a27847e8af72c8184f196f876dd236e3c9e195dc", 120, 2, 3, 40), nil, nil, true).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "e0e47485b1a2648afbc13e80a27847e8af72c8184f196f876dd236e3c9e195dc", 120, 2, 3, 40), nil, nil, true, false).
 				Return(object.UploadObjectMissing[any]{}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "8e9760ca1e21d72db357cfc8c7496bd2cb914eb40020f928d27eccd6bdc8fe9c", 40, 1, 1, 0), nil, nil, true).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "8e9760ca1e21d72db357cfc8c7496bd2cb914eb40020f928d27eccd6bdc8fe9c", 40, 1, 1, 0), nil, nil, true, false).
 				Return(object.UploadObjectMissing[any]{}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "ed322edaa790eeedae11619eceaf20981f74e5f2a7071f5365597089d349be14", 5920, 0, 0, 0), nil, nil, false).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "ed322edaa790eeedae11619eceaf20981f74e5f2a7071f5365597089d349be14", 5920, 0, 0, 0), nil, nil, false, false).
 				Return(object.UploadObjectMissing[any]{}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "9bab4692a0fd9e9fe89e6e2eeae5a3dd2d8dcfc3180dae50c0086bde9dde0ee3", 40, 1, 1, 0), nil, nil, true).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "9bab4692a0fd9e9fe89e6e2eeae5a3dd2d8dcfc3180dae50c0086bde9dde0ee3", 40, 1, 1, 0), nil, nil, true, false).
 				Return(object.UploadObjectMissing[any]{}, nil),
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "a119b9811b676d8b70cee097cd03c9dfa3554f7afa8e0fe28506878428b6d480", 40, 1, 1, 0), nil, nil, true).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "a119b9811b676d8b70cee097cd03c9dfa3554f7afa8e0fe28506878428b6d480", 40, 1, 1, 0), nil, nil, true, false).
 				Return(object.UploadObjectMissing[any]{}, nil),
 		)
 
@@ -1784,8 +1875,8 @@ func TestUploaderServer(t *testing.T) {
 		)
 		gomock.InOrder(
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "6a91fa7ce8f887cef328b3f6c5489db7d40095ae39a8089a6d7d6862b34de94c", 42, 0, 0, 0), nil, nil, false).
-				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete bool) {
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "6a91fa7ce8f887cef328b3f6c5489db7d40095ae39a8089a6d7d6862b34de94c", 42, 0, 0, 0), nil, nil, false, false).
+				Do(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete, renewLeases bool) {
 					close(wait)
 					<-ctx.Done()
 				}).
@@ -1857,7 +1948,7 @@ func TestUploaderServer(t *testing.T) {
 		)
 		gomock.InOrder(
 			objectUploader.EXPECT().
-				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "bd4235a5b112d460491eaa7fd6cdce3cd58efe4d9d5ce5b4de75b72f7392a12e", 42, 0, 0, 0), nil, nil, false).
+				UploadObject(gomock.Any(), object.MustNewSHA256V1GlobalReference("hello/world", "bd4235a5b112d460491eaa7fd6cdce3cd58efe4d9d5ce5b4de75b72f7392a12e", 42, 0, 0, 0), nil, nil, false, false).
 				Return(object.UploadObjectMissing[any]{}, nil),
 		)
 

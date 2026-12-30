@@ -30,13 +30,12 @@ func TestStore(t *testing.T) {
 
 	flatStore := NewMockFlatStoreForTesting(ctrl)
 	clock := NewMockClock(ctrl)
-	var watermark, leaseRenewalCutoff time.Time
+	var leaseCutoffs object.LeaseCutoffs
 	leasesMap := NewMockLeasesMap(ctrl)
 	store := object_flatbacked.NewStore(
 		flatStore,
 		clock,
-		func() time.Time { return watermark },
-		func() time.Time { return leaseRenewalCutoff },
+		func() object.LeaseCutoffs { return leaseCutoffs },
 		leasesMap,
 	)
 
@@ -133,6 +132,7 @@ func TestStore(t *testing.T) {
 				}),
 				/* childrenLeases = */ nil,
 				/* wantContentsIfIncomplete = */ false,
+				/* renewLeases = */ false,
 			).Return(nil, status.Error(codes.Unavailable, "Server offline"))
 
 			_, err := store.UploadObject(
@@ -147,6 +147,7 @@ func TestStore(t *testing.T) {
 				),
 				/* childrenLeases = */ nil,
 				/* wantContentsIfIncomplete = */ false,
+				/* renewLeases = */ false,
 			)
 			testutil.RequireEqualStatus(t, status.Error(codes.Unavailable, "Server offline"), err)
 		})
@@ -159,6 +160,7 @@ func TestStore(t *testing.T) {
 				/* contents = */ nil,
 				/* childrenLeases = */ nil,
 				/* wantContentsIfIncomplete = */ false,
+				/* renewLeases = */ false,
 			).Return(object.UploadObjectMissing[time.Time]{}, nil)
 
 			result, err := store.UploadObject(
@@ -167,6 +169,7 @@ func TestStore(t *testing.T) {
 				/* contents = */ nil,
 				/* childrenLeases = */ nil,
 				/* wantContentsIfIncomplete = */ true,
+				/* renewLeases = */ false,
 			)
 			require.NoError(t, err)
 			require.Equal(t, object.UploadObjectMissing[object_flatbacked.Lease]{}, result)
@@ -183,6 +186,7 @@ func TestStore(t *testing.T) {
 				/* contents = */ nil,
 				/* childrenLeases = */ nil,
 				/* wantContentsIfIncomplete = */ false,
+				/* renewLeases = */ false,
 			).Return(object.UploadObjectComplete[time.Time]{
 				Lease: time.Unix(1750779700, 0),
 			}, nil)
@@ -193,6 +197,7 @@ func TestStore(t *testing.T) {
 				/* contents = */ nil,
 				/* childrenLeases = */ nil,
 				/* wantContentsIfIncomplete = */ false,
+				/* renewLeases = */ false,
 			)
 			require.NoError(t, err)
 			require.Equal(t, object.UploadObjectComplete[object_flatbacked.Lease]{
@@ -213,6 +218,7 @@ func TestStore(t *testing.T) {
 				/* contents = */ nil,
 				/* childrenLeases = */ nil,
 				/* wantContentsIfIncomplete = */ false,
+				/* renewLeases = */ false,
 			).Return(object.UploadObjectComplete[time.Time]{Lease: time.Unix(1750784000, 0)}, nil)
 			flatStore.EXPECT().DownloadObject(ctx, object.MustNewSHA256V1FlatReference("48f4ede314091089d0ad0767f593621a5e0296d1c46840a4d29cae3b9b35788e", 600)).
 				Return(nil, status.Error(codes.NotFound, "Object not found"))
@@ -223,6 +229,7 @@ func TestStore(t *testing.T) {
 				/* contents = */ nil,
 				/* childrenLeases = */ nil,
 				/* wantContentsIfIncomplete = */ true,
+				/* renewLeases = */ false,
 			)
 			testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Backend reported that the object does not exist, even though uploading it reported it as being complete"), err)
 		})
@@ -240,6 +247,7 @@ func TestStore(t *testing.T) {
 				/* contents = */ nil,
 				/* childrenLeases = */ nil,
 				/* wantContentsIfIncomplete = */ false,
+				/* renewLeases = */ false,
 			).Return(object.UploadObjectComplete[time.Time]{Lease: time.Unix(1750784000, 0)}, nil)
 			flatStore.EXPECT().DownloadObject(ctx, object.MustNewSHA256V1FlatReference("48f4ede314091089d0ad0767f593621a5e0296d1c46840a4d29cae3b9b35788e", 600)).
 				Return(nil, status.Error(codes.NotFound, "Object not found"))
@@ -250,6 +258,7 @@ func TestStore(t *testing.T) {
 				/* contents = */ nil,
 				/* childrenLeases = */ nil,
 				/* wantContentsIfIncomplete = */ true,
+				/* renewLeases = */ false,
 			)
 			testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Backend reported that the object does not exist, even though uploading it reported it as being complete"), err)
 		})
@@ -258,9 +267,13 @@ func TestStore(t *testing.T) {
 			// Leases below the watermark are expired. As
 			// leases of the children are provided, leases
 			// that are only close to the watermark are
-			// accepted.
-			watermark = time.Unix(1750784450, 0)
-			leaseRenewalCutoff = time.Unix(1750784510, 0)
+			// accepted, even if the caller is renewing
+			// leases.
+			leaseCutoffs = object.LeaseCutoffs{
+				Watermark:    time.Unix(1750784450, 0),
+				Completeness: time.Unix(1750784505, 0),
+				Renewal:      time.Unix(1750784510, 0),
+			}
 			clock.EXPECT().Now().Return(time.Unix(1750784570, 0))
 			flatStore.EXPECT().UploadObject(
 				ctx,
@@ -299,6 +312,7 @@ func TestStore(t *testing.T) {
 				}),
 				/* childrenLeases = */ nil,
 				/* wantContentsIfIncomplete = */ false,
+				/* renewLeases = */ true,
 			).Return(object.UploadObjectComplete[time.Time]{Lease: time.Unix(1750784520, 0)}, nil)
 			leasesMap.EXPECT().Put(
 				object.MustNewSHA256V1LocalReference("395a0157d8d31171cb43a4abc1e37bf6d38a46e053037c2c38016d0dd6f4ec67", 85842, 0, 0, 0),
@@ -326,13 +340,15 @@ func TestStore(t *testing.T) {
 					0,
 				},
 				/* wantContentsIfIncomplete = */ true,
+				/* renewLeases = */ true,
 			)
 			require.NoError(t, err)
 
 			// The lease of the parent is the minimum of
 			// its own lease and those of its children.
 			require.Equal(t, object.UploadObjectComplete[object_flatbacked.Lease]{
-				Lease: 1750784500000000000,
+				Lease:      1750784500000000000,
+				RenewalDue: true,
 			}, result)
 		})
 
@@ -342,8 +358,11 @@ func TestStore(t *testing.T) {
 			// are newer than the ones stored are inserted
 			// into the cache. Expired leases are ignored,
 			// causing them to be requested again.
-			watermark = time.Unix(1750784450, 0)
-			leaseRenewalCutoff = time.Unix(1750784510, 0)
+			leaseCutoffs = object.LeaseCutoffs{
+				Watermark:    time.Unix(1750784450, 0),
+				Completeness: time.Unix(1750784510, 0),
+				Renewal:      time.Unix(1750784510, 0),
+			}
 			clock.EXPECT().Now().Return(time.Unix(1750784570, 0))
 			flatStore.EXPECT().UploadObject(
 				ctx,
@@ -351,6 +370,7 @@ func TestStore(t *testing.T) {
 				/* contents = */ nil,
 				/* childrenLeases = */ nil,
 				/* wantContentsIfIncomplete = */ false,
+				/* renewLeases = */ false,
 			).Return(object.UploadObjectComplete[time.Time]{Lease: time.Unix(1750784520, 0)}, nil)
 			flatStore.EXPECT().DownloadObject(ctx, object.MustNewSHA256V1FlatReference("b4684e6f6b2b7c2685d4732965be683c3cc6c4917b866b9fc6ef641c2bcc0bdc", 85)).
 				Return(object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, []byte{
@@ -408,6 +428,7 @@ func TestStore(t *testing.T) {
 					1750784440000000000,
 				},
 				/* wantContentsIfIncomplete = */ false,
+				/* renewLeases = */ false,
 			)
 			require.NoError(t, err)
 			require.Equal(t, object.UploadObjectIncomplete[object_flatbacked.Lease]{
@@ -422,8 +443,11 @@ func TestStore(t *testing.T) {
 			// need to be inserted into the cache. The
 			// lease of the parent is computed from the
 			// stored leases.
-			watermark = time.Unix(1750784450, 0)
-			leaseRenewalCutoff = time.Unix(1750784510, 0)
+			leaseCutoffs = object.LeaseCutoffs{
+				Watermark:    time.Unix(1750784450, 0),
+				Completeness: time.Unix(1750784510, 0),
+				Renewal:      time.Unix(1750784510, 0),
+			}
 			clock.EXPECT().Now().Return(time.Unix(1750784570, 0))
 			flatStore.EXPECT().UploadObject(
 				ctx,
@@ -431,6 +455,7 @@ func TestStore(t *testing.T) {
 				/* contents = */ nil,
 				/* childrenLeases = */ nil,
 				/* wantContentsIfIncomplete = */ false,
+				/* renewLeases = */ false,
 			).Return(object.UploadObjectComplete[time.Time]{Lease: time.Unix(1750784520, 0)}, nil)
 			flatStore.EXPECT().DownloadObject(ctx, object.MustNewSHA256V1FlatReference("b4684e6f6b2b7c2685d4732965be683c3cc6c4917b866b9fc6ef641c2bcc0bdc", 85)).
 				Return(object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, []byte{
@@ -483,11 +508,57 @@ func TestStore(t *testing.T) {
 					1750784470000000000,
 				},
 				/* wantContentsIfIncomplete = */ false,
+				/* renewLeases = */ false,
 			)
 			require.NoError(t, err)
 			require.Equal(t, object.UploadObjectComplete[object_flatbacked.Lease]{
-				Lease: 1750784500000000000,
+				Lease:      1750784500000000000,
+				RenewalDue: true,
 			}, result)
+		})
+
+		t.Run("CheckLeases", func(t *testing.T) {
+			// If the object already exists, the stored
+			// leases of its children determine whether it
+			// is complete. Leases that are due for renewal,
+			// but remain valid for some time should only
+			// cause it to be reported as incomplete if the
+			// caller is renewing leases.
+			leaseCutoffs = object.LeaseCutoffs{
+				Watermark:    time.Unix(1000, 0),
+				Completeness: time.Unix(2000, 0),
+				Renewal:      time.Unix(3000, 0),
+			}
+			childReference := object.MustNewSHA256V1LocalReference("bf676141b34ad9b7f819d62e7b7e32b9c8a40cb39816877cc7665f2fd70dd88f", 29348, 0, 0, 0)
+			contents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, []object.LocalReference{childReference}, []byte("Hello"))
+			reference := contents.GetLocalReference()
+			incomplete := object.UploadObjectIncomplete[object_flatbacked.Lease]{
+				Contents:                     contents,
+				WantOutgoingReferencesLeases: []int{0},
+			}
+			for _, tc := range []struct {
+				childLeaseSeconds int64
+				renewLeases       bool
+				result            object.UploadObjectResult[object_flatbacked.Lease]
+			}{
+				{1999, false, incomplete},
+				{2000, false, object.UploadObjectComplete[object_flatbacked.Lease]{Lease: 2000000000000, RenewalDue: true}},
+				{2999, true, incomplete},
+				{3000, false, object.UploadObjectComplete[object_flatbacked.Lease]{Lease: 3000000000000}},
+				{3000, true, object.UploadObjectComplete[object_flatbacked.Lease]{Lease: 3000000000000}},
+			} {
+				clock.EXPECT().Now().Return(time.Unix(5000, 0))
+				flatStore.EXPECT().UploadObject(ctx, reference.Flatten(), nil, nil, false, tc.renewLeases).
+					Return(object.UploadObjectComplete[time.Time]{Lease: time.Unix(4000, 0)}, nil)
+				flatStore.EXPECT().DownloadObject(ctx, reference.Flatten()).
+					Return(contents.FlattenContents(), nil)
+				leasesMap.EXPECT().Get(childReference, object_flatbacked.NewLeaseFromTime(leaseCutoffs.Watermark)).
+					Return(object_flatbacked.NewLeaseFromTime(time.Unix(tc.childLeaseSeconds, 0)), nil)
+
+				result, err := store.UploadObject(ctx, reference, nil, nil /* wantContentsIfIncomplete = */, true, tc.renewLeases)
+				require.NoError(t, err)
+				require.Equal(t, tc.result, result)
+			}
 		})
 
 		// TODO: Make testing coverage more complete.
@@ -526,7 +597,7 @@ func (s completeFlatStore) DownloadObject(ctx context.Context, reference object.
 	return nil, status.Error(codes.NotFound, "Object not found")
 }
 
-func (s completeFlatStore) UploadObject(ctx context.Context, reference object.FlatReference, contents *object.Contents, childrenLeases []time.Time, wantContentsIfIncomplete bool) (object.UploadObjectResult[time.Time], error) {
+func (s completeFlatStore) UploadObject(ctx context.Context, reference object.FlatReference, contents *object.Contents, childrenLeases []time.Time, wantContentsIfIncomplete, renewLeases bool) (object.UploadObjectResult[time.Time], error) {
 	return object.UploadObjectComplete[time.Time]{Lease: s.lease}, nil
 }
 
@@ -556,7 +627,6 @@ func TestStoreConcurrentUploadObject(t *testing.T) {
 		recordCount,
 		"TestStoreConcurrentUploadObject",
 	)
-	getCutoff := func() time.Time { return now.Add(-time.Hour) }
 	store := object_flatbacked.NewStore(
 		completeFlatStore{
 			lease: now,
@@ -565,8 +635,7 @@ func TestStoreConcurrentUploadObject(t *testing.T) {
 			},
 		},
 		clock.SystemClock,
-		getCutoff,
-		getCutoff,
+		func() object.LeaseCutoffs { return object.LeaseCutoffs{}.RaiseTo(now.Add(-time.Hour)) },
 		leasesMap,
 	)
 
@@ -599,7 +668,7 @@ func TestStoreConcurrentUploadObject(t *testing.T) {
 				if upload%3 == 1 {
 					providedContents = contents
 				}
-				if _, err := store.UploadObject(t.Context(), contents.GetLocalReference(), providedContents, leases, false); err != nil {
+				if _, err := store.UploadObject(t.Context(), contents.GetLocalReference(), providedContents, leases, false, false); err != nil {
 					t.Error(err)
 					return
 				}

@@ -55,7 +55,7 @@ func TestResolver(t *testing.T) {
 			}.Build(),
 		}.Build())).Return(nil, status.Error(codes.Unavailable, "Server offline"))
 
-		_, _, err := updater.ResolveTag(
+		_, _, _, err := updater.ResolveTag(
 			ctx,
 			util.Must(object.NewNamespace(object_pb.Namespace_builder{
 				InstanceName:    "hello/world",
@@ -128,7 +128,7 @@ func TestResolver(t *testing.T) {
 		}.Build(), nil)
 
 		minimumTimestamp := time.Unix(1762284040, 0)
-		_, _, err := updater.ResolveTag(
+		_, _, _, err := updater.ResolveTag(
 			ctx,
 			util.Must(object.NewNamespace(object_pb.Namespace_builder{
 				InstanceName:    "hello/world",
@@ -210,10 +210,11 @@ func TestResolver(t *testing.T) {
 					0x43, 0x83, 0xa6, 0x5c, 0xd5, 0xae, 0x20, 0x75,
 				},
 			}.Build(),
-			Complete: true,
+			Complete:   true,
+			RenewalDue: true,
 		}.Build(), nil)
 
-		_, _, err := updater.ResolveTag(
+		_, _, _, err := updater.ResolveTag(
 			ctx,
 			util.Must(object.NewNamespace(object_pb.Namespace_builder{
 				InstanceName:    "hello/world",
@@ -293,10 +294,11 @@ func TestResolver(t *testing.T) {
 					0x7f, 0xbf, 0xab, 0x88, 0xa2, 0x1b, 0xb0, 0x0f,
 				},
 			}.Build(),
-			Complete: true,
+			Complete:   true,
+			RenewalDue: true,
 		}.Build(), nil)
 
-		signedValue, complete, err := updater.ResolveTag(
+		signedValue, complete, renewalDue, err := updater.ResolveTag(
 			ctx,
 			util.Must(object.NewNamespace(object_pb.Namespace_builder{
 				InstanceName:    "hello/world",
@@ -340,5 +342,6 @@ func TestResolver(t *testing.T) {
 			signedValue,
 		)
 		require.True(t, complete)
+		require.True(t, renewalDue)
 	})
 }

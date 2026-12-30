@@ -149,7 +149,7 @@ type uploadObjectOutcome struct {
 func startUploadObject(ctx context.Context, uploader object.Uploader[object.GlobalReference, []byte], reference object.GlobalReference) <-chan uploadObjectOutcome {
 	outcome := make(chan uploadObjectOutcome, 1)
 	go func() {
-		result, err := uploader.UploadObject(ctx, reference, nil, nil, false)
+		result, err := uploader.UploadObject(ctx, reference, nil, nil, false, false)
 		outcome <- uploadObjectOutcome{result: result, err: err}
 	}()
 	return outcome

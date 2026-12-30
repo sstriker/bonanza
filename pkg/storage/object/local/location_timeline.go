@@ -14,9 +14,19 @@ const (
 	// between successive entries in a locationTimeline.
 	locationTimelineGranularity = time.Second
 
+	// locationTimelineBuckets is the number of buckets of equal
+	// size into which a locationTimeline divides the location-blob
+	// map. An entry is only added once a bucket's worth of data has
+	// been written since the last entry. The timeline then covers
+	// the entire location-blob map with a bounded number of
+	// entries, regardless of how long it takes to fill it.
+	locationTimelineBuckets = 512
+
 	// locationTimelineMaximumEntries is the maximum number of
-	// entries a locationTimeline retains. When exceeded, the
-	// resolution of the oldest half of the timeline is halved.
+	// entries a locationTimeline retains. It is only reached if
+	// entries are added before a bucket is full, or if the
+	// timeline was reloaded from a version that added an entry
+	// every second.
 	locationTimelineMaximumEntries = 1024
 )
 
@@ -38,6 +48,8 @@ type locationTimelineEntry struct {
 // timeline may be thinned out at any point without compromising
 // correctness.
 type locationTimeline struct {
+	bucketSizeBytes uint64
+
 	entries []locationTimelineEntry
 
 	// floor is a lower bound on the watermark. It is raised when
@@ -50,8 +62,10 @@ type locationTimeline struct {
 	lastWatermark time.Time
 }
 
-func newLocationTimelineFromPersistentState(entries []*pb.LocationTimelineEntry, watermark *timestamppb.Timestamp, maximumLocation uint64) locationTimeline {
-	var lt locationTimeline
+func newLocationTimelineFromPersistentState(entries []*pb.LocationTimelineEntry, watermark *timestamppb.Timestamp, maximumLocation, maximumLocationSpan uint64) locationTimeline {
+	lt := locationTimeline{
+		bucketSizeBytes: maximumLocationSpan / locationTimelineBuckets,
+	}
 	for _, entry := range entries {
 		e := locationTimelineEntry{
 			location: entry.GetLocation(),
@@ -93,24 +107,37 @@ func (lt *locationTimeline) raiseFloor(t time.Time) {
 
 // record that writing data at a given location starts at a given point
 // in time.
-func (lt *locationTimeline) record(location uint64, now time.Time) {
-	if len(lt.entries) > 0 {
-		last := &lt.entries[len(lt.entries)-1]
+//
+// Data written after the last entry gets the lease of that entry. If
+// that lease is below the floor or below minimumSafeSince, the data
+// would be considered expired or in need of renewal right away. An
+// entry is then added, even if the current bucket is not yet full.
+func (lt *locationTimeline) record(location uint64, now, minimumSafeSince time.Time) {
+	if n := len(lt.entries); n > 0 {
+		last := &lt.entries[n-1]
 		if location <= last.location || now.Before(last.time.Add(locationTimelineGranularity)) {
 			return
 		}
-	}
-	if len(lt.entries) >= locationTimelineMaximumEntries {
-		// Halve the resolution of the oldest half of the
-		// timeline.
-		half := len(lt.entries) / 2
-		kept := 0
-		for i := 0; i < half; i += 2 {
-			lt.entries[kept] = lt.entries[i]
-			kept++
+		bucketFull := location-last.location >= lt.bucketSizeBytes
+		lastLeaseTooLow := last.time.Before(lt.floor) || last.time.Before(minimumSafeSince)
+		if !bucketFull && !lastLeaseTooLow {
+			return
 		}
-		kept += copy(lt.entries[kept:], lt.entries[half:])
-		lt.entries = lt.entries[:kept]
+		if n >= locationTimelineMaximumEntries {
+			// Remove the entry whose removal yields the
+			// smallest bucket, as that loses the least
+			// resolution. The first entry is needed to compute
+			// leases of the oldest data, while the last
+			// entry provides the lease of the data that was
+			// written most recently.
+			removed := 1
+			for i := 2; i < n-1; i++ {
+				if lt.entries[i+1].location-lt.entries[i-1].location < lt.entries[removed+1].location-lt.entries[removed-1].location {
+					removed = i
+				}
+			}
+			lt.entries = append(lt.entries[:removed], lt.entries[removed+1:]...)
+		}
 	}
 	lt.entries = append(lt.entries, locationTimelineEntry{
 		location: location,
@@ -148,8 +175,10 @@ func (lt *locationTimeline) getSafeSince(location uint64) time.Time {
 
 // getLookaheadBytes estimates the number of bytes of data that will be
 // written within a given amount of time, based on the amount of data
-// written during the same amount of time in the past. The estimate is
-// doubled to account for fluctuations in the write rate.
+// written since the last entry at or before that amount of time ago.
+// As entries are a bucket apart, this may cover more than the given
+// amount of time. The estimate is doubled to account for fluctuations
+// in the write rate.
 func (lt *locationTimeline) getLookaheadBytes(maximumLocation uint64, lookahead time.Duration, now time.Time) uint64 {
 	if lookahead <= 0 || len(lt.entries) == 0 {
 		return 0
@@ -206,13 +235,57 @@ func (lt *locationTimeline) peekWatermark(minimumLocation uint64, now time.Time)
 	return watermark
 }
 
+// getBytesBelow returns the amount of data stored between the minimum
+// and maximum location whose lease is below a given cutoff.
+func (lt *locationTimeline) getBytesBelow(cutoff time.Time, minimumLocation, maximumLocation uint64) uint64 {
+	i := sort.Search(len(lt.entries), func(i int) bool {
+		return !lt.entries[i].time.Before(cutoff)
+	})
+	end := maximumLocation
+	if i < len(lt.entries) {
+		end = lt.entries[i].location
+	}
+	if end <= minimumLocation {
+		return 0
+	}
+	return end - minimumLocation
+}
+
+// getLargestBucketBytes returns the size of the largest range between
+// the minimum and maximum location in which all data has the same lease.
+func (lt *locationTimeline) getLargestBucketBytes(minimumLocation, maximumLocation uint64) uint64 {
+	largest := uint64(0)
+	start := minimumLocation
+	for _, entry := range lt.entries {
+		if entry.location > start {
+			largest = max(largest, entry.location-start)
+			start = entry.location
+		}
+	}
+	return max(largest, maximumLocation-start)
+}
+
 // discardLocation is called when the reference-location map entry for
 // an object stored at a given location is discarded. Even though the
 // data of the object is still present, it can no longer be accessed.
 // Raise the floor of the watermark above the lease of the object.
+//
+// Entries may have been removed after the lease of the object was handed
+// out, meaning that it can be higher than the one getSafeSince() returns
+// now. It is always lower than the time of the next entry. The first
+// and last entry are never removed, so data preceding the timeline has
+// no lease, and leases of data stored after the last entry are exact.
 func (lt *locationTimeline) discardLocation(location uint64) {
-	if safeSince := lt.getSafeSince(location); !safeSince.IsZero() {
-		lt.raiseFloor(safeSince.Add(time.Nanosecond))
+	i := sort.Search(len(lt.entries), func(i int) bool {
+		return lt.entries[i].location > location
+	})
+	if i == 0 {
+		return
+	}
+	if i < len(lt.entries) {
+		lt.raiseFloor(lt.entries[i].time)
+	} else {
+		lt.raiseFloor(lt.entries[i-1].time.Add(time.Nanosecond))
 	}
 }
 

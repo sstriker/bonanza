@@ -33,6 +33,10 @@ func (c *steppingClock) Now() time.Time {
 }
 
 func newClaimTestStore(slots, getAttempts, putAttempts int, now, watermark time.Time) tag.Store[object.Namespace, object_flatbacked.Lease] {
+	return newClaimTestStoreWithCutoffs(slots, getAttempts, putAttempts, now, object.LeaseCutoffs{}.RaiseTo(watermark))
+}
+
+func newClaimTestStoreWithCutoffs(slots, getAttempts, putAttempts int, now time.Time, leaseCutoffs object.LeaseCutoffs) tag.Store[object.Namespace, object_flatbacked.Lease] {
 	tagsMap := lossymap.NewHashMap(
 		tag_local.TagRecordArrayFactory.NewInMemoryRecordArray(slots),
 		func(k *tag.Key) uint64 {
@@ -51,8 +55,7 @@ func newClaimTestStore(slots, getAttempts, putAttempts int, now, watermark time.
 	return tag_local.NewStore(
 		tagsMap,
 		&steppingClock{now: now},
-		func() time.Time { return watermark },
-		func() time.Time { return watermark },
+		func() object.LeaseCutoffs { return leaseCutoffs },
 	)
 }
 
@@ -96,7 +99,7 @@ func TestStoreClaimTag(t *testing.T) {
 		kept, err := store.ClaimTag(ctx, namespace, key, late, liveLease)
 		require.NoError(t, err)
 		require.True(t, kept.Equal(late))
-		resolved, _, err := store.ResolveTag(ctx, namespace, key, nil)
+		resolved, _, _, err := store.ResolveTag(ctx, namespace, key, nil)
 		require.NoError(t, err)
 		require.True(t, resolved.Equal(late))
 
@@ -133,6 +136,38 @@ func TestStoreClaimTag(t *testing.T) {
 		require.True(t, kept.Equal(late))
 	})
 
+	t.Run("CloseToExpiring", func(t *testing.T) {
+		// Claims whose lease is valid may not be replaced by
+		// ones that were signed later, even if the lease is
+		// too low for the tag to be complete, or is due for
+		// renewal.
+		leaseCutoffs := object.LeaseCutoffs{
+			Watermark:    watermark,
+			Completeness: watermark.Add(10 * time.Minute),
+			Renewal:      watermark.Add(20 * time.Minute),
+		}
+		for _, tc := range []struct {
+			lease                time.Time
+			complete, renewalDue bool
+		}{
+			{watermark.Add(5 * time.Minute), false, false},
+			{watermark.Add(15 * time.Minute), true, true},
+			{watermark.Add(25 * time.Minute), true, false},
+		} {
+			store := newClaimTestStoreWithCutoffs(16, 4, 4, now, leaseCutoffs)
+			_, err := store.ClaimTag(ctx, namespace, key, early, object_flatbacked.NewLeaseFromTime(tc.lease))
+			require.NoError(t, err)
+			kept, err := store.ClaimTag(ctx, namespace, key, late, liveLease)
+			require.NoError(t, err)
+			require.True(t, kept.Equal(early))
+			resolved, complete, renewalDue, err := store.ResolveTag(ctx, namespace, key, nil)
+			require.NoError(t, err)
+			require.True(t, resolved.Equal(early))
+			require.Equal(t, tc.complete, complete)
+			require.Equal(t, tc.renewalDue, renewalDue)
+		}
+	})
+
 	t.Run("SignedEarlier", func(t *testing.T) {
 		// The claim that was signed first is kept, regardless
 		// of the order in which claims arrive.
@@ -153,7 +188,7 @@ func TestStoreClaimTag(t *testing.T) {
 		store := newClaimTestStore(16, 4, 4, now, now.Add(-30*time.Second))
 		_, err := store.ClaimTag(ctx, namespace, key, early, liveLease)
 		require.NoError(t, err)
-		_, complete, err := store.ResolveTag(ctx, namespace, key, nil)
+		_, complete, _, err := store.ResolveTag(ctx, namespace, key, nil)
 		require.NoError(t, err)
 		require.False(t, complete)
 
@@ -161,14 +196,14 @@ func TestStoreClaimTag(t *testing.T) {
 		kept, err := store.ClaimTag(ctx, namespace, key, early, renewedLease)
 		require.NoError(t, err)
 		require.True(t, kept.Equal(early))
-		_, complete, err = store.ResolveTag(ctx, namespace, key, nil)
+		_, complete, _, err = store.ResolveTag(ctx, namespace, key, nil)
 		require.NoError(t, err)
 		require.True(t, complete)
 
 		// An older lease does not undo the renewal.
 		_, err = store.ClaimTag(ctx, namespace, key, early, liveLease)
 		require.NoError(t, err)
-		_, complete, err = store.ResolveTag(ctx, namespace, key, nil)
+		_, complete, _, err = store.ResolveTag(ctx, namespace, key, nil)
 		require.NoError(t, err)
 		require.True(t, complete)
 	})
@@ -183,7 +218,7 @@ func TestStoreClaimTag(t *testing.T) {
 				_, err := store.ClaimTag(ctx, namespace, key, claim, liveLease)
 				require.NoError(t, err)
 			}
-			kept, _, err := store.ResolveTag(ctx, namespace, key, nil)
+			kept, _, _, err := store.ResolveTag(ctx, namespace, key, nil)
 			require.NoError(t, err)
 			require.True(t, kept.Equal(late))
 		}
@@ -200,7 +235,7 @@ func TestStoreClaimTag(t *testing.T) {
 				_, err := store.ClaimTag(ctx, namespace, key, claims[i], liveLease)
 				require.NoError(t, err)
 			}
-			kept, _, err := store.ResolveTag(ctx, namespace, key, nil)
+			kept, _, _, err := store.ResolveTag(ctx, namespace, key, nil)
 			require.NoError(t, err)
 			require.True(t, kept.Equal(early), "Order %v", order)
 		}
@@ -250,7 +285,7 @@ func TestStoreClaimTagLossyMap(t *testing.T) {
 					if expected == nil {
 						continue
 					}
-					got, complete, err := store.ResolveTag(ctx, namespace, getKey(k), nil)
+					got, complete, _, err := store.ResolveTag(ctx, namespace, getKey(k), nil)
 					if status.Code(err) == codes.NotFound {
 						continue
 					}

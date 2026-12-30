@@ -760,6 +760,11 @@ func (UploadObjectsRequest_OperationView) validate(r protorecord.Region, maximum
 			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
 				return protorecord.FieldError("bonanza.storage.object.UploadObjectsRequest.Operation", "want_contents_if_incomplete", err)
 			}
+		case 5:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
+				return protorecord.FieldError("bonanza.storage.object.UploadObjectsRequest.Operation", "renew_leases", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -794,6 +799,12 @@ func (v UploadObjectsRequest_OperationView) GetWantContentsIfIncomplete() bool {
 	return protorecord.DecodeLastBool(payload)
 }
 
+// GetRenewLeases returns the value of field renew_leases.
+func (v UploadObjectsRequest_OperationView) GetRenewLeases() bool {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 5)
+	return protorecord.DecodeLastBool(payload)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v UploadObjectsRequest_OperationView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -810,7 +821,7 @@ func (v UploadObjectsRequest_OperationView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v UploadObjectsRequest_OperationView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0, nil)
+	return protorecord.RecordHasUnknownFields(v.Message, 0x7c, 0, nil)
 }
 
 // ToProto converts the view to a regular message, copying all data
@@ -830,6 +841,7 @@ func (v UploadObjectsRequest_OperationView) ToProto() *UploadObjectsRequest_Oper
 		m.SetOutgoingReferencesLeases(values)
 	}
 	m.SetWantContentsIfIncomplete(v.GetWantContentsIfIncomplete())
+	m.SetRenewLeases(v.GetRenewLeases())
 	return m
 }
 
@@ -1306,6 +1318,11 @@ func (UploadObjectsResponse_Result_CompleteView) validate(r protorecord.Region, 
 			}); err != nil {
 				return protorecord.FieldError("bonanza.storage.object.UploadObjectsResponse.Result.Complete", "lease", err)
 			}
+		case 2:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
+				return protorecord.FieldError("bonanza.storage.object.UploadObjectsResponse.Result.Complete", "renewal_due", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -1321,6 +1338,12 @@ func (UploadObjectsResponse_Result_CompleteView) validate(r protorecord.Region, 
 func (v UploadObjectsResponse_Result_CompleteView) GetLease() []byte {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
 	return payload
+}
+
+// GetRenewalDue returns the value of field renewal_due.
+func (v UploadObjectsResponse_Result_CompleteView) GetRenewalDue() bool {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 2)
+	return protorecord.DecodeLastBool(payload)
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -1339,7 +1362,7 @@ func (v UploadObjectsResponse_Result_CompleteView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v UploadObjectsResponse_Result_CompleteView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0, nil)
 }
 
 // ToProto converts the view to a regular message, copying all data
@@ -1350,6 +1373,7 @@ func (v UploadObjectsResponse_Result_CompleteView) ToProto() *UploadObjectsRespo
 	}
 	m := &UploadObjectsResponse_Result_Complete{}
 	m.SetLease(protorecord.CloneBytes(v.GetLease()))
+	m.SetRenewalDue(v.GetRenewalDue())
 	return m
 }
 

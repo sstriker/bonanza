@@ -4,6 +4,7 @@ go_library(
     name = "tag",
     srcs = [
         "key.go",
+        "lease_renewal_queue.go",
         "resolver.go",
         "resolver_server.go",
         "signed_value.go",

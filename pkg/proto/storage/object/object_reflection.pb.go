@@ -9,7 +9,7 @@ import (
 )
 
 const rawObjectFileDescriptor = "" +
-	"\x1e\xa8\x18\x04\x19\"\x00N\x00\xe2\x00\x82\x01\xfa\x01\xae\x02@\x03f\x04N\x05\xcc\x05\xe0\x06r\aX\b\xfa\b\x86\th\n\xe4\n\x9c\v" +
+	"\x1e0\x19\x8c\x19\"\x00N\x00\xe2\x00\x82\x01\xfa\x01\xae\x02@\x03\x88\x04p\x05\xee\x05\x02\a\xb6\a\x9c\b>\t\xca\t\xac\n(\v\xe0\v" +
 	"\x04bonanza.storage.object.ReferenceFormat" +
 	"\f\x82\x00bonanza.storage.object.Namespace\x02\"" +
 	"\x1c04instanceName\x01\n" +
@@ -24,11 +24,12 @@ const rawObjectFileDescriptor = "" +
 	"\x9c\x01DHLperformOperations\x02\r\a" +
 	"\f\xd4\x00bonanza.storage.object.UploadObjectsRequest.Handshake" +
 	"\x9c\x01$(,namespace\x01\r\x01" +
-	"\f\xd6\x00bonanza.storage.object.UploadObjectsRequest.Operation\x06\x1c6t" +
+	"\f\xd6\x00bonanza.storage.object.UploadObjectsRequest.Operation\b\x1c6t\xae" +
 	"\x1c$(reference\x01\v" +
 	"\x1c $contents\x02\v" +
 	"<`dhoutgoingReferencesLeases\x03\v\x01" +
 	"\x1c`dwantContentsIfIncomplete\x04\x01" +
+	"\x1c,0renewLeases\x05\x01" +
 	"\f\xf6\x00bonanza.storage.object.UploadObjectsRequest.PerformOperations" +
 	"\x02<" +
 	"\x9c\x01X\\`leaseValidationContext\x01\r\x0e" +
@@ -41,8 +42,10 @@ const rawObjectFileDescriptor = "" +
 	"\x9c\x01(,0incomplete\x03\r\v" +
 	"\\\x1c $missing\x04\r\x01" +
 	"\\\x14\x18\x1cerror\x05\r\x03" +
-	"\f\xf0\x00bonanza.storage.object.UploadObjectsResponse.Result.Complete" +
+	"\f\xf2\x00bonanza.storage.object.UploadObjectsResponse.Result.Complete\x02" +
+	"\x14" +
 	"\x1c\x14\x18lease\x01\v" +
+	"\x1c(,renewalDue\x02\x01" +
 	"\f\xfa\x00bonanza.storage.object.UploadObjectsResponse.Result.Incomplet" +
 	"e\x02\x1a" +
 	"\x1c $contents\x01\v" +

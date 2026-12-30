@@ -4,6 +4,7 @@ go_library(
     name = "storageload_lib",
     srcs = [
         "main.go",
+        "replay.go",
         "rusage_other.go",
         "rusage_unix.go",
     ],
@@ -16,12 +17,15 @@ go_library(
         "//pkg/proto/storage/object",
         "//pkg/proto/storage/tag",
         "//pkg/storage/object",
+        "//pkg/storage/object/grpc",
         "//pkg/storage/tag",
         "//pkg/storage/tag/grpc",
         "@com_github_buildbarn_bb_storage//pkg/clock",
         "@com_github_buildbarn_bb_storage//pkg/eviction",
         "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//credentials/insecure",
+        "@org_golang_google_grpc//status",
         "@org_golang_x_sync//errgroup",
     ],
 )

@@ -34,6 +34,7 @@ type uploaderServer[TLease any] struct {
 	objectStoreSemaphore           *semaphore.Weighted
 	tagResolver                    tag.Resolver[object.Namespace]
 	tagUpdater                     tag.Updater[object.Namespace, TLease]
+	leaseRenewalQueue              tag.LeaseRenewalQueue[object.Namespace]
 	maximumUnfinalizedDAGsCount    uint32
 	maximumUnfinalizedParentsLimit object.Limit
 }
@@ -54,11 +55,17 @@ type uploaderServer[TLease any] struct {
 // This renews the lease of a claim that is stored and whose objects are
 // present, so that the claim that is written does not replace it as
 // having expired.
+//
+// Leases that are merely due for renewal are not renewed as part of the
+// upload. If this is the case for objects referenced by a tag, the tag
+// is placed in a queue to have its lease renewed at a later point in
+// time.
 func NewUploaderServer[TLease any](
 	objectUploader object.Uploader[object.GlobalReference, TLease],
 	objectStoreSemaphore *semaphore.Weighted,
 	tagResolver tag.Resolver[object.Namespace],
 	tagUpdater tag.Updater[object.Namespace, TLease],
+	leaseRenewalQueue tag.LeaseRenewalQueue[object.Namespace],
 	maximumUnfinalizedDAGsCount uint32,
 	maximumUnfinalizedParentsLimit object.Limit,
 ) dag.UploaderServer {
@@ -66,6 +73,7 @@ func NewUploaderServer[TLease any](
 		objectUploader:                 objectUploader,
 		tagResolver:                    tagResolver,
 		tagUpdater:                     tagUpdater,
+		leaseRenewalQueue:              leaseRenewalQueue,
 		objectStoreSemaphore:           objectStoreSemaphore,
 		maximumUnfinalizedDAGsCount:    maximumUnfinalizedDAGsCount,
 		maximumUnfinalizedParentsLimit: maximumUnfinalizedParentsLimit,
@@ -166,9 +174,11 @@ type objectState[TLease any] struct {
 	// yet.
 	unfinalizedDAGsWithoutTagsCount uint32
 
-	// When the object is finalized, the lease that needs to be
-	// provided to PutObject when writing parent objects.
-	lease TLease
+	// When the object is finalized, the result of uploading it. It
+	// contains the lease that needs to be provided to
+	// UploadObject() when writing parent objects, and UpdateTag()
+	// when writing tags.
+	uploadResult object.UploadObjectComplete[TLease]
 
 	// If set, the object is present in storage, but the leases of
 	// one or more of its children need to be renewed. The server
@@ -494,7 +504,7 @@ func (r *dagReceiver[TLease]) processIncomingMessages() error {
 				// The provided DAG was already uploaded
 				// previously. Simply write an
 				// additional tag in TagStore.
-				r.updateAndFinalizeTag(rootReference, o.lease, rootTag)
+				r.updateAndFinalizeTag(o.uploadResult, rootTag)
 			} else {
 				// DAG for which we don't know if it
 				// exists yet.
@@ -524,8 +534,7 @@ func (r *dagReceiver[TLease]) processIncomingMessages() error {
 				// be used to clients to cancel the
 				// transmission of DAGs without tearing down
 				// the connection entirely.
-				var lease TLease
-				r.finalizeObjectLocked(o, lease, statusClientCanceledUpload)
+				r.finalizeObjectLocked(o, object.UploadObjectComplete[TLease]{}, statusClientCanceledUpload)
 				r.lock.Unlock()
 			} else {
 				r.lock.Unlock()
@@ -547,7 +556,7 @@ func (r *dagReceiver[TLease]) processIncomingMessages() error {
 						oChild := r.getOrCreateObjectState(contents.GetOutgoingReference(i), nextReferenceIndex)
 						if oChild.unfinalized == nil {
 							// Child has already finished replicating.
-							leases[i] = oChild.lease
+							leases[i] = oChild.uploadResult.Lease
 						} else {
 							oChild.unfinalized.unfinalizedParents = append(
 								oChild.unfinalized.unfinalizedParents,
@@ -603,8 +612,7 @@ func (r *dagReceiver[TLease]) processIncomingMessages() error {
 			if provideObjectChildren.GetCancel() {
 				// Client canceled the transmission of
 				// DAGs containing this object.
-				var lease TLease
-				r.finalizeObjectLocked(o, lease, statusClientCanceledUpload)
+				r.finalizeObjectLocked(o, object.UploadObjectComplete[TLease]{}, statusClientCanceledUpload)
 				r.lock.Unlock()
 				continue
 			}
@@ -733,6 +741,7 @@ func (r *dagReceiver[TLease]) processPendingObjects() error {
 				/* contents = */ nil,
 				/* leases = */ nil,
 				/* wantContentsIfIncomplete = */ o.reference.GetDegree() > 0,
+				/* renewLeases = */ false,
 			)
 			r.server.objectStoreSemaphore.Release(1)
 
@@ -745,7 +754,7 @@ func (r *dagReceiver[TLease]) processPendingObjects() error {
 				case object.UploadObjectComplete[TLease]:
 					// Object exists. No need to
 					// request its contents.
-					r.finalizeObjectLocked(o, resultType.Lease, nil)
+					r.finalizeObjectLocked(o, resultType, nil)
 				case object.UploadObjectIncomplete[TLease]:
 					// Object exists, but the leases of
 					// one or more of its children need
@@ -762,8 +771,7 @@ func (r *dagReceiver[TLease]) processPendingObjects() error {
 				}
 			} else {
 				// Internal error.
-				var lease TLease
-				r.finalizeObjectLocked(o, lease, status.Convert(err).Proto())
+				r.finalizeObjectLocked(o, object.UploadObjectComplete[TLease]{}, status.Convert(err).Proto())
 			}
 
 			// If we're not going to request the object's
@@ -806,7 +814,7 @@ func (r *dagReceiver[TLease]) traverseIntoChildrenLocked(o *objectState[TLease],
 		oChild := r.getOrCreateTraversedObjectStateLocked(o.storedOutgoingReferences.GetOutgoingReference(i))
 		if oChild.unfinalized == nil {
 			// Child has already finished replicating.
-			leases[i] = oChild.lease
+			leases[i] = oChild.uploadResult.Lease
 		} else {
 			oChild.unfinalized.unfinalizedParents = append(
 				oChild.unfinalized.unfinalizedParents,
@@ -838,7 +846,7 @@ func (r *dagReceiver[TLease]) traverseIntoChildrenLocked(o *objectState[TLease],
 
 // finalizeObjectLocked is called when an object has finished
 // replicating, or after an error occurred in the process.
-func (r *dagReceiver[TLease]) finalizeObjectLocked(o *objectState[TLease], lease TLease, status *statuspb.Status) {
+func (r *dagReceiver[TLease]) finalizeObjectLocked(o *objectState[TLease], uploadResult object.UploadObjectComplete[TLease], status *statuspb.Status) {
 	unfinalized := o.unfinalized
 	o.unfinalized = nil
 	o.storedOutgoingReferences = nil
@@ -862,7 +870,7 @@ func (r *dagReceiver[TLease]) finalizeObjectLocked(o *objectState[TLease], lease
 		if hasFailure {
 			r.detachObjectState(o)
 		} else {
-			o.lease = lease
+			o.uploadResult = uploadResult
 		}
 	}
 
@@ -870,7 +878,7 @@ func (r *dagReceiver[TLease]) finalizeObjectLocked(o *objectState[TLease], lease
 		// Propagate the lease of the object to the parents, so
 		// that they can provide it to object.Uploader when
 		// writing.
-		*unfinalizedParent.lease = lease
+		*unfinalizedParent.lease = uploadResult.Lease
 		oParent := unfinalizedParent.object
 		if oParent.unfinalized == nil {
 			// Parent was already finalized, due to the
@@ -921,7 +929,7 @@ func (r *dagReceiver[TLease]) finalizeObjectLocked(o *objectState[TLease], lease
 		if hasFailure {
 			r.queueFinalizeTagLocked(tag.rootReferenceIndex, statusRootUploadFailure, nil)
 		} else {
-			r.updateAndFinalizeTag(o.reference, lease, tag)
+			r.updateAndFinalizeTag(uploadResult, tag)
 		}
 	}
 
@@ -934,8 +942,7 @@ func (r *dagReceiver[TLease]) finalizeObjectLocked(o *objectState[TLease], lease
 // object with an error, or writes it to storage.
 func (r *dagReceiver[TLease]) finalizeParentLocked(o *objectState[TLease], hasUnfinalizedChildren *hasUnfinalizedChildrenState[TLease]) {
 	if hasUnfinalizedChildren.hasChildFailures {
-		var lease TLease
-		r.finalizeObjectLocked(o, lease, statusChildUploadFailure)
+		r.finalizeObjectLocked(o, object.UploadObjectComplete[TLease]{}, statusChildUploadFailure)
 	} else {
 		r.lock.Unlock()
 		r.putObject(o, hasUnfinalizedChildren.contents, hasUnfinalizedChildren.leases)
@@ -945,15 +952,19 @@ func (r *dagReceiver[TLease]) finalizeParentLocked(o *objectState[TLease], hasUn
 
 // updateAndFinalizeTag writes tags into TagStore and sends a
 // FinalizeTag messages back to the client.
-func (r *dagReceiver[TLease]) updateAndFinalizeTag(rootReference object.LocalReference, rootLease TLease, rootTag *unfinalizedTagState) {
+func (r *dagReceiver[TLease]) updateAndFinalizeTag(rootUploadResult object.UploadObjectComplete[TLease], rootTag *unfinalizedTagState) {
 	r.group.Go(func() error {
 		var err error
 		var keptSignedValue *tag_pb.SignedValue
+		renewalDue := rootUploadResult.RenewalDue
 		if rootTag.signedValue.Value.KeepFirst {
 			var kept tag.SignedValue
-			kept, err = r.claimTag(rootLease, rootTag)
+			kept, err = r.claimTag(rootUploadResult.Lease, rootTag)
 			if err == nil {
 				keptSignedValue = kept.ToProto()
+				// The lease only applies to the claim
+				// that was provided.
+				renewalDue = renewalDue && kept.Equal(rootTag.signedValue)
 			}
 		} else {
 			err = r.server.tagUpdater.UpdateTag(
@@ -961,8 +972,11 @@ func (r *dagReceiver[TLease]) updateAndFinalizeTag(rootReference object.LocalRef
 				r.namespace,
 				rootTag.key,
 				rootTag.signedValue,
-				rootLease,
+				rootUploadResult.Lease,
 			)
+		}
+		if err == nil && renewalDue {
+			r.server.leaseRenewalQueue.EnqueueLeaseRenewal(r.namespace, rootTag.key, rootTag.signedValue)
 		}
 
 		r.lock.Lock()
@@ -985,7 +999,7 @@ func (r *dagReceiver[TLease]) updateAndFinalizeTag(rootReference object.LocalRef
 // shards reported that the stored claim is incomplete instead of
 // deciding, the tag would only need to be resolved in that case.
 func (r *dagReceiver[TLease]) claimTag(rootLease TLease, rootTag *unfinalizedTagState) (tag.SignedValue, error) {
-	if _, _, err := r.server.tagResolver.ResolveTag(r.context, r.namespace, rootTag.key, nil); err != nil && status.Code(err) != codes.NotFound {
+	if _, _, _, err := r.server.tagResolver.ResolveTag(r.context, r.namespace, rootTag.key, nil); err != nil && status.Code(err) != codes.NotFound {
 		var badSignedValue tag.SignedValue
 		return badSignedValue, util.StatusWrap(err, "Failed to resolve claim that is stored")
 	}
@@ -1011,6 +1025,7 @@ func (r *dagReceiver[TLease]) putObject(o *objectState[TLease], contents *object
 			contents,
 			childrenLeases,
 			/* wantContentsIfIncomplete = */ false,
+			/* renewLeases = */ false,
 		)
 		r.server.objectStoreSemaphore.Release(1)
 
@@ -1019,23 +1034,19 @@ func (r *dagReceiver[TLease]) putObject(o *objectState[TLease], contents *object
 			switch resultType := result.(type) {
 			case object.UploadObjectComplete[TLease]:
 				// Successfully uploaded object.
-				r.finalizeObjectLocked(o, resultType.Lease, nil)
+				r.finalizeObjectLocked(o, resultType, nil)
 			case object.UploadObjectIncomplete[TLease]:
 				// Client took long to upload the
 				// children of the object. This is fine.
-				// It just means that the next time the
-				// associated tag is resolved or parts
-				// of the DAG are reused, its leases
-				// must be renewed.
-				var lease TLease
-				r.finalizeObjectLocked(o, lease, nil)
+				// It just means that the leases of the
+				// DAG still need to be renewed.
+				r.finalizeObjectLocked(o, object.UploadObjectComplete[TLease]{RenewalDue: true}, nil)
 			default:
 				panic("unexpected upload object result type")
 			}
 		} else {
 			// Internal error.
-			var lease TLease
-			r.finalizeObjectLocked(o, lease, status.Convert(err).Proto())
+			r.finalizeObjectLocked(o, object.UploadObjectComplete[TLease]{}, status.Convert(err).Proto())
 		}
 		r.lock.Unlock()
 		return nil

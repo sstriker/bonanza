@@ -300,8 +300,10 @@ func TestUploaderServer(t *testing.T) {
 				{4, 5, 6},
 			},
 			/* wantContentsIfIncomplete = */ false,
+			/* renewLeases = */ true,
 		).Return(object.UploadObjectComplete[[]byte]{
-			Lease: []byte{7, 8, 9},
+			Lease:      []byte{7, 8, 9},
+			RenewalDue: true,
 		}, nil)
 
 		response, err := uploadObject(ctx, t, server, leaseValidationContext, object_pb.UploadObjectsRequest_Operation_builder{
@@ -324,11 +326,13 @@ func TestUploaderServer(t *testing.T) {
 				{1, 2, 3},
 				{4, 5, 6},
 			},
+			RenewLeases: true,
 		}.Build())
 		require.NoError(t, err)
 		testutil.RequireEqualProto(t, object_pb.UploadObjectsResponse_Result_builder{
 			Complete: object_pb.UploadObjectsResponse_Result_Complete_builder{
-				Lease: []byte{7, 8, 9},
+				Lease:      []byte{7, 8, 9},
+				RenewalDue: true,
 			}.Build(),
 		}.Build(), response)
 	})
@@ -340,6 +344,7 @@ func TestUploaderServer(t *testing.T) {
 			/* contents = */ nil,
 			/* childrenLeases = */ nil,
 			/* wantContentsIfIncomplete = */ false,
+			/* renewLeases = */ false,
 		).Return(object.UploadObjectIncomplete[[]byte]{
 			WantOutgoingReferencesLeases: []int{0, 1},
 		}, nil)
@@ -376,6 +381,7 @@ func TestUploaderServer(t *testing.T) {
 			/* contents = */ nil,
 			/* childrenLeases = */ nil,
 			/* wantContentsIfIncomplete = */ true,
+			/* renewLeases = */ false,
 		).Return(object.UploadObjectIncomplete[[]byte]{
 			WantOutgoingReferencesLeases: []int{0},
 			Contents: object.MustNewContents(
@@ -440,6 +446,7 @@ func TestUploaderServer(t *testing.T) {
 			/* contents = */ nil,
 			/* childrenLeases = */ nil,
 			/* wantContentsIfIncomplete = */ false,
+			/* renewLeases = */ false,
 		).Return(object.UploadObjectMissing[[]byte]{}, nil)
 
 		result, err := uploadObject(ctx, t, server, leaseValidationContext, object_pb.UploadObjectsRequest_Operation_builder{
@@ -613,7 +620,7 @@ func TestUploaderServerUploadObjects(t *testing.T) {
 		// operations in a message. Failing to process it fails
 		// these operations, but not the stream. Operation
 		// indices are assigned across messages.
-		uploader.EXPECT().UploadObject(gomock.Any(), reference3, nil, nil, false).
+		uploader.EXPECT().UploadObject(gomock.Any(), reference3, nil, nil, false, false).
 			Return(object.UploadObjectMissing[[]byte]{}, nil)
 
 		testutil.RequireEqualProto(t, object_pb.UploadObjectsResponse_builder{
@@ -658,13 +665,13 @@ func TestUploaderServerUploadObjects(t *testing.T) {
 		// another one is still in progress. Each operation
 		// should report its own outcome.
 		operation1Done := make(chan struct{})
-		uploader.EXPECT().UploadObject(gomock.Any(), reference1, nil, [][]byte{{1, 2, 3}, {4, 5, 6}}, false).
-			DoAndReturn(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases [][]byte, wantContentsIfIncomplete bool) (object.UploadObjectResult[[]byte], error) {
+		uploader.EXPECT().UploadObject(gomock.Any(), reference1, nil, [][]byte{{1, 2, 3}, {4, 5, 6}}, false, false).
+			DoAndReturn(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases [][]byte, wantContentsIfIncomplete, renewLeases bool) (object.UploadObjectResult[[]byte], error) {
 				<-operation1Done
 				return object.UploadObjectComplete[[]byte]{Lease: []byte{7, 8, 9}}, nil
 			})
-		uploader.EXPECT().UploadObject(gomock.Any(), reference2, nil, nil, false).
-			DoAndReturn(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases [][]byte, wantContentsIfIncomplete bool) (object.UploadObjectResult[[]byte], error) {
+		uploader.EXPECT().UploadObject(gomock.Any(), reference2, nil, nil, false, false).
+			DoAndReturn(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases [][]byte, wantContentsIfIncomplete, renewLeases bool) (object.UploadObjectResult[[]byte], error) {
 				close(operation1Done)
 				return nil, status.Error(codes.Unavailable, "Disk on fire")
 			})
@@ -741,7 +748,7 @@ func TestUploaderServerUploadObjects(t *testing.T) {
 		// without bound. This also applies to results of
 		// operations whose lease validation context is invalid,
 		// as these are never handed to a worker.
-		uploader.EXPECT().UploadObject(gomock.Any(), reference2, nil, nil, false).
+		uploader.EXPECT().UploadObject(gomock.Any(), reference2, nil, nil, false, false).
 			Return(object.UploadObjectMissing[[]byte]{}, nil).
 			AnyTimes()
 
@@ -796,7 +803,7 @@ func TestUploaderServerUploadObjects(t *testing.T) {
 		// client that does not read results holds all slots,
 		// operations of other streams have to wait. Once that
 		// stream ends, its slots must be released.
-		uploader.EXPECT().UploadObject(gomock.Any(), reference2, nil, nil, false).
+		uploader.EXPECT().UploadObject(gomock.Any(), reference2, nil, nil, false, false).
 			Return(object.UploadObjectMissing[[]byte]{}, nil).
 			AnyTimes()
 
@@ -843,11 +850,67 @@ func TestUploaderServerUploadObjects(t *testing.T) {
 		}
 	})
 
+	t.Run("TemporarilyReleasedSlot", func(t *testing.T) {
+		// If a stream ends while an operation has temporarily
+		// released its slot, that operation needs to obtain it
+		// once again to complete. This must also succeed if
+		// all slots are held by results of the same stream that
+		// can no longer be sent.
+		released := make(chan struct{})
+		uploader.EXPECT().UploadObject(gomock.Any(), reference3, nil, nil, false, true).
+			DoAndReturn(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases [][]byte, wantContentsIfIncomplete, renewLeases bool) (object.UploadObjectResult[[]byte], error) {
+				objectStoreSemaphore.Release(1)
+				close(released)
+				<-ctx.Done()
+				require.NoError(t, objectStoreSemaphore.Acquire(context.Background(), 1))
+				return nil, util.StatusFromContext(ctx)
+			})
+		uploader.EXPECT().UploadObject(gomock.Any(), reference2, nil, nil, false, false).
+			Return(object.UploadObjectMissing[[]byte]{}, nil).
+			AnyTimes()
+
+		stream, cancel, done := startUnreadStream()
+		defer cancel()
+		stream.requests <- newPerformOperationsRequest(
+			leaseValidationContext,
+			object_pb.UploadObjectsRequest_Operation_builder{
+				Reference:   reference3.GetRawReference(),
+				RenewLeases: true,
+			}.Build(),
+		)
+		<-released
+		for i := 0; i < 2; i++ {
+			stream.requests <- newPerformOperationsRequest(
+				leaseValidationContext,
+				object_pb.UploadObjectsRequest_Operation_builder{
+					Reference: reference2.GetRawReference(),
+				}.Build(),
+			)
+		}
+		require.Eventually(t, func() bool {
+			if objectStoreSemaphore.TryAcquire(1) {
+				objectStoreSemaphore.Release(1)
+				return false
+			}
+			return true
+		}, 10*time.Second, time.Millisecond)
+
+		cancel()
+		select {
+		case err := <-done:
+			testutil.RequireEqualStatus(t, status.Error(codes.Canceled, "context canceled"), err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("Operation was unable to obtain its slot once again")
+		}
+		require.True(t, objectStoreSemaphore.TryAcquire(2))
+		objectStoreSemaphore.Release(2)
+	})
+
 	t.Run("SharedSemaphore", func(t *testing.T) {
 		// The semaphore may be shared with other users of the
 		// object store. Operations have to wait while those hold
 		// all of its capacity.
-		uploader.EXPECT().UploadObject(gomock.Any(), reference3, nil, nil, false).
+		uploader.EXPECT().UploadObject(gomock.Any(), reference3, nil, nil, false, false).
 			Return(object.UploadObjectMissing[[]byte]{}, nil)
 
 		require.NoError(t, objectStoreSemaphore.Acquire(ctx, 2))

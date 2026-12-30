@@ -61,11 +61,11 @@ func TestPersistentEpochListLeaseTracking(t *testing.T) {
 		// and no state for computing them is persisted. State
 		// left behind by a previous incarnation is discarded.
 		el := local.NewPersistentEpochList(10000, random.NewFastSingleThreadedGenerator(), nil, newPersistentState(true))
-		require.NoError(t, el.FinalizeWriteUpToLocation(1100))
+		require.NoError(t, el.FinalizeWriteUpToLocation(1100, time.Time{}))
 		el.DiscardLocation(600)
 
 		require.Equal(t, time.Time{}, el.GetSafeSince(600))
-		require.Equal(t, time.Time{}, el.GetWatermark())
+		require.Equal(t, time.Time{}, el.GetLeaseCutoffs().Watermark)
 		require.Nil(t, el.GetPersistentState().GetLeaseTracking())
 		incarnation, lastIncarnationsHash := el.GetIncarnation()
 		require.Nil(t, incarnation)
@@ -80,7 +80,7 @@ func TestPersistentEpochListLeaseTracking(t *testing.T) {
 		el := local.NewPersistentEpochList(10000, random.NewFastSingleThreadedGenerator(), newLeaseTracking(ctrl, t1), newPersistentState(true))
 
 		require.Equal(t, t0.Add(10*time.Second), el.GetSafeSince(600))
-		require.Equal(t, t0.Add(5*time.Second), el.GetWatermark())
+		require.Equal(t, t0.Add(5*time.Second), el.GetLeaseCutoffs().Watermark)
 		incarnation, lastIncarnationsHash := el.GetIncarnation()
 		require.Equal(t, []byte("incarnation"), incarnation)
 		require.Equal(t, []byte("hash"), lastIncarnationsHash)
@@ -98,7 +98,7 @@ func TestPersistentEpochListLeaseTracking(t *testing.T) {
 		el := local.NewPersistentEpochList(10000, random.NewFastSingleThreadedGenerator(), newLeaseTracking(ctrl, t1), newPersistentState(false))
 
 		require.Equal(t, time.Time{}, el.GetSafeSince(600))
-		require.Equal(t, t1, el.GetWatermark())
+		require.Equal(t, t1, el.GetLeaseCutoffs().Watermark)
 
 		// A new incarnation should be generated, so that other
 		// storage servers can detect that this storage server
@@ -108,7 +108,7 @@ func TestPersistentEpochListLeaseTracking(t *testing.T) {
 		require.Nil(t, lastIncarnationsHash)
 
 		// Data written from now on gets a lease.
-		require.NoError(t, el.FinalizeWriteUpToLocation(1100))
+		require.NoError(t, el.FinalizeWriteUpToLocation(1100, time.Time{}))
 		require.Equal(t, t1, el.GetSafeSince(1000))
 	})
 
@@ -118,10 +118,10 @@ func TestPersistentEpochListLeaseTracking(t *testing.T) {
 		// persistent state written upon clean shutdown.
 		ctrl := gomock.NewController(t)
 		el := local.NewPersistentEpochList(10000, random.NewFastSingleThreadedGenerator(), newLeaseTracking(ctrl, t1), newPersistentState(true))
-		require.Equal(t, t0.Add(5*time.Second), el.GetWatermark())
+		require.Equal(t, t0.Add(5*time.Second), el.GetLeaseCutoffs().Watermark)
 
 		el.InvalidateLeases()
-		require.Equal(t, t1, el.GetWatermark())
+		require.Equal(t, t1, el.GetLeaseCutoffs().Watermark)
 
 		el.NotifySyncStarting(true)
 		el.NotifySyncCompleted()
@@ -154,7 +154,7 @@ func TestPersistentEpochListOutOfOrderWrites(t *testing.T) {
 	// but B completes first. A synchronization starts and completes
 	// before A completes.
 	el := local.NewPersistentEpochList(10000, random.NewFastSingleThreadedGenerator(), nil, &pb.PersistentState{})
-	require.NoError(t, el.FinalizeWriteUpToLocation(200))
+	require.NoError(t, el.FinalizeWriteUpToLocation(200, time.Time{}))
 	_, epochIDB := el.GetCurrentEpochState()
 	el.NotifySyncStarting(false)
 	el.NotifySyncCompleted()
@@ -164,7 +164,7 @@ func TestPersistentEpochListOutOfOrderWrites(t *testing.T) {
 	// epoch, which is only persisted after the next
 	// synchronization. This used to cause GetCurrentEpochState()
 	// to panic.
-	require.NoError(t, el.FinalizeWriteUpToLocation(100))
+	require.NoError(t, el.FinalizeWriteUpToLocation(100, time.Time{}))
 	epochStateA, epochIDA := el.GetCurrentEpochState()
 	require.Equal(t, epochIDB+1, epochIDA)
 	require.True(t, epochStateA.IsValidLocation(0, 100))
@@ -203,7 +203,7 @@ func TestPersistentEpochListDiscardAllEpochs(t *testing.T) {
 	)
 
 	// Write an object covering locations [0, 100).
-	require.NoError(t, el.FinalizeWriteUpToLocation(100))
+	require.NoError(t, el.FinalizeWriteUpToLocation(100, time.Time{}))
 	_, epochID1 := el.GetCurrentEpochState()
 
 	// Detect corruption of an object covering locations [100,
@@ -212,7 +212,7 @@ func TestPersistentEpochListDiscardAllEpochs(t *testing.T) {
 
 	// Finalizing a write that ended before the discarded location
 	// must leave the EpochList with a usable current epoch.
-	require.NoError(t, el.FinalizeWriteUpToLocation(200))
+	require.NoError(t, el.FinalizeWriteUpToLocation(200, time.Time{}))
 	epochState, epochID2 := el.GetCurrentEpochState()
 	require.NotEqual(t, epochID1, epochID2)
 	require.Equal(t, uint64(500), epochState.MinimumLocation)

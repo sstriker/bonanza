@@ -34,8 +34,7 @@ var (
 
 type store struct {
 	clock                 clock.Clock
-	getWatermark          func() time.Time
-	getLeaseRenewalCutoff func() time.Time
+	getLeaseCutoffs       func() object.LeaseCutoffs
 	claimsInserted        prometheus.Counter
 	claimsReplacedExpired prometheus.Counter
 	claimsReplacedEarlier prometheus.Counter
@@ -92,22 +91,21 @@ func CompareValuesWithLease(a, b *ValueWithLease) int {
 // NewStore creates a tag store that is backed by local disks.
 //
 // Tags are reported as being complete if the lease of the object they
-// reference is at or above the cutoff returned by
-// getLeaseRenewalCutoff. This cutoff must not be below the watermark
-// of the cluster, returned by getWatermark. Tags with leases below it
-// are reported as being incomplete, so that the caller renews them
-// before they expire. Claims whose lease is below the watermark may
-// reference objects that are gone, and are replaced by any claim that
-// is written.
-func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clock.Clock, getWatermark, getLeaseRenewalCutoff func() time.Time) tag.Store[object.Namespace, object_flatbacked.Lease] {
+// reference is at or above the completeness cutoff returned by
+// getLeaseCutoffs. Tags with leases below it are reported as being
+// incomplete, so that the caller renews them before they expire. Tags
+// that are complete, but whose leases are below the renewal cutoff are
+// reported as being due for renewal. Claims whose lease is below the
+// watermark may reference objects that are gone, and are replaced by any
+// claim that is written.
+func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clock.Clock, getLeaseCutoffs func() object.LeaseCutoffs) tag.Store[object.Namespace, object_flatbacked.Lease] {
 	storePrometheusMetrics.Do(func() {
 		prometheus.MustRegister(storeClaimsTotal)
 	})
 
 	return &store{
 		clock:                 clock,
-		getWatermark:          getWatermark,
-		getLeaseRenewalCutoff: getLeaseRenewalCutoff,
+		getLeaseCutoffs:       getLeaseCutoffs,
 		claimsInserted:        storeClaimsTotal.WithLabelValues("inserted"),
 		claimsReplacedExpired: storeClaimsTotal.WithLabelValues("replaced_expired"),
 		claimsReplacedEarlier: storeClaimsTotal.WithLabelValues("replaced_earlier"),
@@ -119,16 +117,18 @@ func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clo
 	}
 }
 
-func (s *store) ResolveTag(ctx context.Context, namespace object.Namespace, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, bool, error) {
+func (s *store) ResolveTag(ctx context.Context, namespace object.Namespace, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, bool, bool, error) {
 	s.lock.RLock()
 	valueWithLease, err := s.tagsMap.Get(key, struct{}{})
 	s.lock.RUnlock()
 	if err != nil {
 		var badSignedValue tag.SignedValue
-		return badSignedValue, false, err
+		return badSignedValue, false, false, err
 	}
-	leaseIncompleteCutoff := object_flatbacked.NewLeaseFromTime(s.getLeaseRenewalCutoff())
-	return valueWithLease.SignedValue, valueWithLease.Lease != 0 && valueWithLease.Lease >= leaseIncompleteCutoff, nil
+	leaseCutoffs := s.getLeaseCutoffs()
+	complete := valueWithLease.Lease != 0 && valueWithLease.Lease >= object_flatbacked.NewLeaseFromTime(leaseCutoffs.Completeness)
+	renewalDue := complete && valueWithLease.Lease < object_flatbacked.NewLeaseFromTime(leaseCutoffs.Renewal)
+	return valueWithLease.SignedValue, complete, renewalDue, nil
 }
 
 // capLease caps a lease to the current time. Leases are computed by
@@ -196,7 +196,7 @@ func (s *store) ClaimTag(ctx context.Context, namespace object.Namespace, key ta
 	// Among live claims, the one that tag.CompareClaims() prefers
 	// is kept, as the mirrored layer does when replicas differ.
 	a, err := s.tagsMap.Get(key, struct{}{})
-	watermarkLease := object_flatbacked.NewLeaseFromTime(s.getWatermark())
+	watermarkLease := object_flatbacked.NewLeaseFromTime(s.getLeaseCutoffs().Watermark)
 	switch {
 	case status.Code(err) == codes.NotFound:
 		b.StoredAt = now

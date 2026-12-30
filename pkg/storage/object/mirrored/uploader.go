@@ -28,7 +28,7 @@ func NewUploader[TReference, TLeaseA, TLeaseB any](replicaA object.Store[TRefere
 	}
 }
 
-func (u *uploader[TReference, TLeaseA, TLeaseB]) UploadObject(ctx context.Context, reference TReference, contents *object.Contents, childrenLeases []Lease[TLeaseA, TLeaseB], wantContentsIfIncomplete bool) (object.UploadObjectResult[Lease[TLeaseA, TLeaseB]], error) {
+func (u *uploader[TReference, TLeaseA, TLeaseB]) UploadObject(ctx context.Context, reference TReference, contents *object.Contents, childrenLeases []Lease[TLeaseA, TLeaseB], wantContentsIfIncomplete, renewLeases bool) (object.UploadObjectResult[Lease[TLeaseA, TLeaseB]], error) {
 	// Decompose the leases into separate lists for replicas A and B.
 	childrenLeasesA := make([]TLeaseA, 0, len(childrenLeases))
 	childrenLeasesB := make([]TLeaseB, 0, len(childrenLeases))
@@ -42,14 +42,14 @@ func (u *uploader[TReference, TLeaseA, TLeaseB]) UploadObject(ctx context.Contex
 	var resultA object.UploadObjectResult[TLeaseA]
 	var resultB object.UploadObjectResult[TLeaseB]
 	group.Go(func() (err error) {
-		resultA, err = u.replicaA.UploadObject(groupCtx, reference, contents, childrenLeasesA, wantContentsIfIncomplete)
+		resultA, err = u.replicaA.UploadObject(groupCtx, reference, contents, childrenLeasesA, wantContentsIfIncomplete, renewLeases)
 		if err != nil {
 			return util.StatusWrap(err, "Replica A")
 		}
 		return nil
 	})
 	group.Go(func() (err error) {
-		resultB, err = u.replicaB.UploadObject(groupCtx, reference, contents, childrenLeasesB, wantContentsIfIncomplete)
+		resultB, err = u.replicaB.UploadObject(groupCtx, reference, contents, childrenLeasesB, wantContentsIfIncomplete, renewLeases)
 		if err != nil {
 			return util.StatusWrap(err, "Replica B")
 		}
@@ -87,6 +87,7 @@ func (u *uploader[TReference, TLeaseA, TLeaseB]) UploadObject(ctx context.Contex
 						LeaseA: resultDataA.Lease,
 						LeaseB: resultDataB.Lease,
 					},
+					RenewalDue: resultDataA.RenewalDue || resultDataB.RenewalDue,
 				}, nil
 			case object.UploadObjectIncomplete[TLeaseB]:
 				// Only the object in replica B is
@@ -173,6 +174,7 @@ func (u *uploader[TReference, TLeaseA, TLeaseB]) UploadObject(ctx context.Contex
 			contents,
 			childrenLeasesB,
 			/* wantContentsIfIncomplete = */ false,
+			renewLeases,
 		)
 		if err != nil {
 			return nil, util.StatusWrap(err, "Replica B")
@@ -198,6 +200,7 @@ func (u *uploader[TReference, TLeaseA, TLeaseB]) UploadObject(ctx context.Contex
 			contents,
 			childrenLeasesA,
 			/* wantContentsIfIncomplete = */ false,
+			renewLeases,
 		)
 		if err != nil {
 			return nil, util.StatusWrap(err, "Replica A")

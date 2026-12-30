@@ -32,11 +32,13 @@ func TestUploaderServerClaims(t *testing.T) {
 	objectUploader := NewMockObjectUploader(ctrl)
 	tagResolver := NewMockTagResolver(ctrl)
 	tagUpdater := NewMockTagUpdater(ctrl)
+	leaseRenewalQueue := NewMockLeaseRenewalQueue(ctrl)
 	uploaderServer := dag.NewUploaderServer(
 		objectUploader,
 		/* objectStoreSemaphore = */ semaphore.NewWeighted(1),
 		tagResolver,
 		tagUpdater,
+		leaseRenewalQueue,
 		/* maximumUnfinalizedDAGsCount = */ 5,
 		object.NewLimit(object_pb.Limit_builder{
 			Count:     10,
@@ -69,7 +71,7 @@ func TestUploaderServerClaims(t *testing.T) {
 	// uploadClaim uploads a DAG consisting of an object that
 	// already exists, with the claim as its tag. It returns the
 	// FinalizeTag message that the server sends.
-	uploadClaim := func(t *testing.T, expectTagCalls func()) *dag_pb.UploadDagsResponse_FinalizeTag {
+	uploadClaim := func(t *testing.T, renewalDue bool, expectTagCalls func()) *dag_pb.UploadDagsResponse_FinalizeTag {
 		server := NewMockUploader_UploadDagsServer(ctrl)
 		server.EXPECT().Context().Return(ctx).AnyTimes()
 		wait := make(chan struct{})
@@ -110,8 +112,8 @@ func TestUploaderServerClaims(t *testing.T) {
 			}),
 		)
 		objectUploader.EXPECT().
-			UploadObject(gomock.Any(), namespace.WithLocalReference(rootReference), nil, nil, false).
-			Return(object.UploadObjectComplete[any]{Lease: "Lease"}, nil)
+			UploadObject(gomock.Any(), namespace.WithLocalReference(rootReference), nil, nil, false, false).
+			Return(object.UploadObjectComplete[any]{Lease: "Lease", RenewalDue: renewalDue}, nil)
 		expectTagCalls()
 
 		require.NoError(t, uploaderServer.UploadDags(server))
@@ -122,10 +124,10 @@ func TestUploaderServerClaims(t *testing.T) {
 	t.Run("Kept", func(t *testing.T) {
 		// The tag is resolved before the claim is written, so
 		// that a stored claim gets its lease renewed.
-		finalizeTag := uploadClaim(t, func() {
+		finalizeTag := uploadClaim(t, false, func() {
 			gomock.InOrder(
 				tagResolver.EXPECT().ResolveTag(gomock.Any(), namespace, key, nil).
-					Return(tag.SignedValue{}, false, status.Error(codes.NotFound, "Tag not found")),
+					Return(tag.SignedValue{}, false, false, status.Error(codes.NotFound, "Tag not found")),
 				tagUpdater.EXPECT().ClaimTag(gomock.Any(), namespace, key, claim, "Lease").
 					Return(claim, nil),
 			)
@@ -134,13 +136,31 @@ func TestUploaderServerClaims(t *testing.T) {
 		testutil.RequireEqualProto(t, claim.ToProto(), finalizeTag.GetSignedValue())
 	})
 
-	t.Run("Lost", func(t *testing.T) {
-		// A claim that is not stored is not a failure. The
-		// client is informed of the claim that is stored.
-		finalizeTag := uploadClaim(t, func() {
+	t.Run("KeptRenewalDue", func(t *testing.T) {
+		// If the lease of the root object is due for renewal,
+		// the claim is queued to have its lease renewed in the
+		// background.
+		finalizeTag := uploadClaim(t, true, func() {
 			gomock.InOrder(
 				tagResolver.EXPECT().ResolveTag(gomock.Any(), namespace, key, nil).
-					Return(otherClaim, true, nil),
+					Return(tag.SignedValue{}, false, false, status.Error(codes.NotFound, "Tag not found")),
+				tagUpdater.EXPECT().ClaimTag(gomock.Any(), namespace, key, claim, "Lease").
+					Return(claim, nil),
+				leaseRenewalQueue.EXPECT().EnqueueLeaseRenewal(namespace, key, claim),
+			)
+		})
+		require.Nil(t, finalizeTag.GetStatus())
+		testutil.RequireEqualProto(t, claim.ToProto(), finalizeTag.GetSignedValue())
+	})
+
+	t.Run("Lost", func(t *testing.T) {
+		// A claim that is not stored is not a failure. The
+		// client is informed of the claim that is stored. There
+		// is no point in renewing the lease of the lost claim.
+		finalizeTag := uploadClaim(t, true, func() {
+			gomock.InOrder(
+				tagResolver.EXPECT().ResolveTag(gomock.Any(), namespace, key, nil).
+					Return(otherClaim, true, false, nil),
 				tagUpdater.EXPECT().ClaimTag(gomock.Any(), namespace, key, claim, "Lease").
 					Return(otherClaim, nil),
 			)
@@ -152,9 +172,9 @@ func TestUploaderServerClaims(t *testing.T) {
 	t.Run("ResolveFailure", func(t *testing.T) {
 		// If the stored claim cannot be resolved, it may not be
 		// replaced as having expired. Nothing is written.
-		finalizeTag := uploadClaim(t, func() {
+		finalizeTag := uploadClaim(t, false, func() {
 			tagResolver.EXPECT().ResolveTag(gomock.Any(), namespace, key, nil).
-				Return(tag.SignedValue{}, false, status.Error(codes.Unavailable, "Shard unavailable"))
+				Return(tag.SignedValue{}, false, false, status.Error(codes.Unavailable, "Shard unavailable"))
 		})
 		testutil.RequireEqualStatus(t, status.Error(codes.Unavailable, "Failed to resolve claim that is stored: Shard unavailable"), status.ErrorProto(finalizeTag.GetStatus()))
 		require.Nil(t, finalizeTag.GetSignedValue())

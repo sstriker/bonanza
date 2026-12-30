@@ -29,8 +29,9 @@ func newConvergenceTestStore(watermark time.Time) tag.Store[object.Namespace, ob
 		4,
 		"test",
 	)
-	getWatermark := func() time.Time { return watermark }
-	return tag_local.NewStore(tagsMap, clock.SystemClock, getWatermark, getWatermark)
+	return tag_local.NewStore(tagsMap, clock.SystemClock, func() object.LeaseCutoffs {
+		return object.LeaseCutoffs{}.RaiseTo(watermark)
+	})
 }
 
 func TestClaimConvergence(t *testing.T) {
@@ -70,7 +71,7 @@ func TestClaimConvergence(t *testing.T) {
 	resolveAndRenew := func(t *testing.T, replicaA, replicaB tag.Store[object.Namespace, object_flatbacked.Lease]) {
 		resolver := tag_mirrored.NewResolver[object.Namespace](replicaA, replicaB)
 		updater := tag_mirrored.NewUpdater[object.Namespace](replicaA, replicaB)
-		signedValue, complete, err := resolver.ResolveTag(ctx, namespace, key, nil)
+		signedValue, complete, _, err := resolver.ResolveTag(ctx, namespace, key, nil)
 		require.NoError(t, err)
 		if !complete {
 			kept, err := updater.ClaimTag(ctx, namespace, key, signedValue, object_mirrored.Lease[object_flatbacked.Lease, object_flatbacked.Lease]{
@@ -83,7 +84,7 @@ func TestClaimConvergence(t *testing.T) {
 	}
 	requireConverged := func(t *testing.T, replicaA, replicaB tag.Store[object.Namespace, object_flatbacked.Lease], expected tag.SignedValue) {
 		for _, replica := range []tag.Store[object.Namespace, object_flatbacked.Lease]{replicaA, replicaB} {
-			signedValue, complete, err := replica.ResolveTag(ctx, namespace, key, nil)
+			signedValue, complete, _, err := replica.ResolveTag(ctx, namespace, key, nil)
 			require.NoError(t, err)
 			require.True(t, signedValue.Equal(expected))
 			require.True(t, complete)

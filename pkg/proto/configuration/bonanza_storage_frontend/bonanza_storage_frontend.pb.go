@@ -36,6 +36,8 @@ type ApplicationConfiguration struct {
 	xxx_hidden_ShardsReplicaB                 map[string]*ApplicationConfiguration_Shard `protobuf:"bytes,7,rep,name=shards_replica_b,json=shardsReplicaB" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	xxx_hidden_LocalObjectStore               *local.StoreConfiguration                  `protobuf:"bytes,8,opt,name=local_object_store,json=localObjectStore"`
 	xxx_hidden_WatermarkPollInterval          *durationpb.Duration                       `protobuf:"bytes,9,opt,name=watermark_poll_interval,json=watermarkPollInterval"`
+	xxx_hidden_LeaseRenewalConcurrency        int64                                      `protobuf:"varint,10,opt,name=lease_renewal_concurrency,json=leaseRenewalConcurrency"`
+	xxx_hidden_MaximumQueuedLeaseRenewals     uint32                                     `protobuf:"varint,11,opt,name=maximum_queued_lease_renewals,json=maximumQueuedLeaseRenewals"`
 	unknownFields                             protoimpl.UnknownFields
 	sizeCache                                 protoimpl.SizeCache
 }
@@ -130,6 +132,20 @@ func (x *ApplicationConfiguration) GetWatermarkPollInterval() *durationpb.Durati
 	return nil
 }
 
+func (x *ApplicationConfiguration) GetLeaseRenewalConcurrency() int64 {
+	if x != nil {
+		return x.xxx_hidden_LeaseRenewalConcurrency
+	}
+	return 0
+}
+
+func (x *ApplicationConfiguration) GetMaximumQueuedLeaseRenewals() uint32 {
+	if x != nil {
+		return x.xxx_hidden_MaximumQueuedLeaseRenewals
+	}
+	return 0
+}
+
 func (x *ApplicationConfiguration) SetGlobal(v *global.Configuration) {
 	x.xxx_hidden_Global = v
 }
@@ -164,6 +180,14 @@ func (x *ApplicationConfiguration) SetLocalObjectStore(v *local.StoreConfigurati
 
 func (x *ApplicationConfiguration) SetWatermarkPollInterval(v *durationpb.Duration) {
 	x.xxx_hidden_WatermarkPollInterval = v
+}
+
+func (x *ApplicationConfiguration) SetLeaseRenewalConcurrency(v int64) {
+	x.xxx_hidden_LeaseRenewalConcurrency = v
+}
+
+func (x *ApplicationConfiguration) SetMaximumQueuedLeaseRenewals(v uint32) {
+	x.xxx_hidden_MaximumQueuedLeaseRenewals = v
 }
 
 func (x *ApplicationConfiguration) HasGlobal() bool {
@@ -222,6 +246,8 @@ type ApplicationConfiguration_builder struct {
 	ShardsReplicaB                 map[string]*ApplicationConfiguration_Shard
 	LocalObjectStore               *local.StoreConfiguration
 	WatermarkPollInterval          *durationpb.Duration
+	LeaseRenewalConcurrency        int64
+	MaximumQueuedLeaseRenewals     uint32
 }
 
 func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
@@ -237,6 +263,8 @@ func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
 	x.xxx_hidden_ShardsReplicaB = b.ShardsReplicaB
 	x.xxx_hidden_LocalObjectStore = b.LocalObjectStore
 	x.xxx_hidden_WatermarkPollInterval = b.WatermarkPollInterval
+	x.xxx_hidden_LeaseRenewalConcurrency = b.LeaseRenewalConcurrency
+	x.xxx_hidden_MaximumQueuedLeaseRenewals = b.MaximumQueuedLeaseRenewals
 	return m0
 }
 
@@ -326,8 +354,7 @@ var File_bonanza_build_pkg_proto_configuration_bonanza_storage_frontend_bonanza_
 
 const file_bonanza_build_pkg_proto_configuration_bonanza_storage_frontend_bonanza_storage_frontend_proto_rawDesc = "" +
 	"\n" +
-	"]bonanza.build/pkg/proto/configuration/bonanza_storage_frontend/bonanza_storage_frontend.proto\x12.bonanza.configuration.bonanza_storage_frontend\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1a\x1egoogle/protobuf/duration.proto\"\x87\n" +
-	"\n" +
+	"]bonanza.build/pkg/proto/configuration/bonanza_storage_frontend/bonanza_storage_frontend.proto\x12.bonanza.configuration.bonanza_storage_frontend\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1a\x1egoogle/protobuf/duration.proto\"\x86\v\n" +
 	"\x18ApplicationConfiguration\x12E\n" +
 	"\x06global\x18\x01 \x01(\v2-.buildbarn.configuration.global.ConfigurationR\x06global\x12T\n" +
 	"\fgrpc_servers\x18\x02 \x03(\v21.buildbarn.configuration.grpc.ServerConfigurationR\vgrpcServers\x128\n" +
@@ -337,7 +364,10 @@ const file_bonanza_build_pkg_proto_configuration_bonanza_storage_frontend_bonanz
 	"\x10shards_replica_a\x18\x06 \x03(\v2\\.bonanza.configuration.bonanza_storage_frontend.ApplicationConfiguration.ShardsReplicaAEntryR\x0eshardsReplicaA\x12\x86\x01\n" +
 	"\x10shards_replica_b\x18\a \x03(\v2\\.bonanza.configuration.bonanza_storage_frontend.ApplicationConfiguration.ShardsReplicaBEntryR\x0eshardsReplicaB\x12l\n" +
 	"\x12local_object_store\x18\b \x01(\v2>.bonanza.configuration.storage.object.local.StoreConfigurationR\x10localObjectStore\x12Q\n" +
-	"\x17watermark_poll_interval\x18\t \x01(\v2\x19.google.protobuf.DurationR\x15watermarkPollInterval\x1aj\n" +
+	"\x17watermark_poll_interval\x18\t \x01(\v2\x19.google.protobuf.DurationR\x15watermarkPollInterval\x12:\n" +
+	"\x19lease_renewal_concurrency\x18\n" +
+	" \x01(\x03R\x17leaseRenewalConcurrency\x12A\n" +
+	"\x1dmaximum_queued_lease_renewals\x18\v \x01(\rR\x1amaximumQueuedLeaseRenewals\x1aj\n" +
 	"\x05Shard\x12I\n" +
 	"\x06client\x18\x01 \x01(\v21.buildbarn.configuration.grpc.ClientConfigurationR\x06client\x12\x16\n" +
 	"\x06weight\x18\x02 \x01(\rR\x06weight\x1a\x91\x01\n" +

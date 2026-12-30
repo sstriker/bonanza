@@ -5,6 +5,7 @@ import (
 	"time"
 
 	pb "bonanza.build/pkg/proto/storage/object/local"
+	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/random"
 
@@ -162,7 +163,7 @@ func (el *PersistentEpochList) pruneStaleEpochs() {
 // may also cause old epochs to be discarded, if it is known that all
 // objects covered by those epochs have in the meantime been
 // overwritten.
-func (el *PersistentEpochList) FinalizeWriteUpToLocation(location uint64) error {
+func (el *PersistentEpochList) FinalizeWriteUpToLocation(location uint64, minimumSafeSince time.Time) error {
 	if el.closedForWriting {
 		return status.Error(codes.Unavailable, "Cannot write object to storage, as storage is shutting down")
 	}
@@ -184,7 +185,7 @@ func (el *PersistentEpochList) FinalizeWriteUpToLocation(location uint64) error 
 
 		// Track the point in time at which data was written,
 		// so that leases can be computed.
-		el.leaseTracker.record(maximumLocation)
+		el.leaseTracker.record(maximumLocation, minimumSafeSince)
 
 		// If this is the first write since the start of the
 		// last synchronization, we should create a new epoch.
@@ -332,18 +333,19 @@ func (el *PersistentEpochList) GetSafeSince(location uint64) time.Time {
 	return el.leaseTracker.getSafeSince(location)
 }
 
-// GetWatermark returns the point in time at or after which all data
-// written to the store is still present. If lease tracking is
-// disabled, the zero time is returned.
-func (el *PersistentEpochList) GetWatermark() time.Time {
-	return el.leaseTracker.getWatermark()
+// GetLeaseCutoffs returns the points in time against which leases of
+// objects should be compared, based on the data that is still present
+// in the store. If lease tracking is disabled, all of the cutoffs are
+// the zero time.
+func (el *PersistentEpochList) GetLeaseCutoffs() object.LeaseCutoffs {
+	return el.leaseTracker.getLeaseCutoffs()
 }
 
-// GetLeaseRenewalCutoff returns the point in time below which leases
-// of objects should be renewed proactively. If lease tracking is
-// disabled, the zero time is returned.
-func (el *PersistentEpochList) GetLeaseRenewalCutoff() time.Time {
-	return el.leaseTracker.getLeaseRenewalCutoff()
+// GetLeaseTrackingStatistics returns properties of the data that is
+// still present in the store, given the cutoffs against which leases
+// are compared.
+func (el *PersistentEpochList) GetLeaseTrackingStatistics(leaseCutoffs object.LeaseCutoffs) LeaseTrackingStatistics {
+	return el.leaseTracker.getStatistics(leaseCutoffs, el.minimumLocation, el.getMaximumLocation())
 }
 
 // GetIncarnation returns the incarnation of the store, and the last
