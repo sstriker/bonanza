@@ -913,7 +913,191 @@
 </table>
 <p>A kill tests the death of the process only. The page cache survives, so nothing unsynced is lost from the devices. The host-crash case needs a block device in a test that drops writes that were not synced.</p>
 
-<h2>13. Review</h2>
+<h2>13. The order of blocking walks</h2>
+
+<p>Asked 30 Dec. After a crash, the frontend renews leases object by object from one list per renewer, lowest object first, on main and on the implementation (<code>origin/sstriker/20261230-lease-renewal</code>, <code>1d632cac</code>). While new low objects keep arriving, tall graphs wait 20–35 s, and nearly all of that is waiting in the list <span class="r">[R, implementation session]</span>. This section reads <code>pkg/storage/tag/leaserenewing/graph_renewer.go</code> and <code>pkg/storage/object/limit.go</code> at that commit. Nothing here was built or run.</p>
+
+<div class="box">
+<p><b>Decision.</b></p>
+<ul>
+<li><b>Serve in order of lookup arrival.</b> Every lookup gets a ticket. Objects found under it inherit the ticket. The list is ordered by ticket, then lowest first.</li>
+<li><b>Add one rule for the parents limit.</b> If the first object does not fit and no storage call is running, serve any waiting child of an object that is already open and that fits. One always exists (13.3).</li>
+<li>Lowest-first is not what prevents deadlock. Never idling while such a child fits is. The proof needs no order at all.</li>
+<li><b>Found on the way:</b> today's order can deadlock on the size half of the limit, for good, until the frontend restarts (13.2). Both reviewers reproduced it in their own simulations; it was not run on the real code. The new rule closes it. The upload path has the same loop.</li>
+<li>No protocol change. The renewer in the frontend, and the scan rule also in the upload server. The hot path is untouched. About 2–3 days <span class="e">[E]</span>.</li>
+<li><b>Open:</b> small lookups no longer overtake large ones; how much their median rises must be measured. Graphs that share objects can still wait behind later arrivals (13.3). Ed should see the proof and the possible deadlock before this goes upstream.</li>
+</ul>
+</div>
+
+<figure>
+<svg viewBox="0 0 900 235" width="100%" role="img" aria-label="Order of service today and proposed, for one tall walk and later small walks">
+  <text x="20" y="22" font-weight="bold">Today: lowest first</text>
+  <rect x="20" y="34" width="60" height="34" fill="#f9dfc0" stroke="#963"/>
+  <rect x="80" y="34" width="60" height="34" fill="#d4ecd4" stroke="#363"/>
+  <rect x="140" y="34" width="60" height="34" fill="#d4ecd4" stroke="#363"/>
+  <rect x="200" y="34" width="60" height="34" fill="#f9dfc0" stroke="#963"/>
+  <rect x="260" y="34" width="60" height="34" fill="#d4ecd4" stroke="#363"/>
+  <rect x="320" y="34" width="60" height="34" fill="#d4ecd4" stroke="#363"/>
+  <rect x="380" y="34" width="60" height="34" fill="#d4ecd4" stroke="#363"/>
+  <rect x="440" y="34" width="60" height="34" fill="#f9dfc0" stroke="#963"/>
+  <rect x="500" y="34" width="60" height="34" fill="#d4ecd4" stroke="#363"/>
+  <rect x="560" y="34" width="60" height="34" fill="#d4ecd4" stroke="#363"/>
+  <rect x="620" y="34" width="60" height="34" fill="#f9dfc0" stroke="#963"/>
+  <text x="50" y="56" text-anchor="middle">T h3</text>
+  <text x="110" y="56" text-anchor="middle">a h0</text>
+  <text x="170" y="56" text-anchor="middle">b h1</text>
+  <text x="230" y="56" text-anchor="middle">T h2</text>
+  <text x="290" y="56" text-anchor="middle">b h0</text>
+  <text x="350" y="56" text-anchor="middle">c h1</text>
+  <text x="410" y="56" text-anchor="middle">c h0</text>
+  <text x="470" y="56" text-anchor="middle">T h1</text>
+  <text x="530" y="56" text-anchor="middle">d h1</text>
+  <text x="590" y="56" text-anchor="middle">d h0</text>
+  <text x="650" y="56" text-anchor="middle">T h0</text>
+  <text x="700" y="56">T ends last, later still if more arrive</text>
+  <text x="20" y="112" font-weight="bold">Proposed: by ticket, then lowest first</text>
+  <rect x="20" y="124" width="60" height="34" fill="#f9dfc0" stroke="#963"/>
+  <rect x="80" y="124" width="60" height="34" fill="#f9dfc0" stroke="#963"/>
+  <rect x="140" y="124" width="60" height="34" fill="#f9dfc0" stroke="#963"/>
+  <rect x="200" y="124" width="60" height="34" fill="#f9dfc0" stroke="#963"/>
+  <rect x="260" y="124" width="60" height="34" fill="#d4ecd4" stroke="#363"/>
+  <rect x="320" y="124" width="60" height="34" fill="#d4ecd4" stroke="#363"/>
+  <rect x="380" y="124" width="60" height="34" fill="#d4ecd4" stroke="#363"/>
+  <rect x="440" y="124" width="60" height="34" fill="#d4ecd4" stroke="#363"/>
+  <rect x="500" y="124" width="60" height="34" fill="#d4ecd4" stroke="#363"/>
+  <rect x="560" y="124" width="60" height="34" fill="#d4ecd4" stroke="#363"/>
+  <rect x="620" y="124" width="60" height="34" fill="#d4ecd4" stroke="#363"/>
+  <text x="50" y="146" text-anchor="middle">T h3</text>
+  <text x="110" y="146" text-anchor="middle">T h2</text>
+  <text x="170" y="146" text-anchor="middle">T h1</text>
+  <text x="230" y="146" text-anchor="middle">T h0</text>
+  <text x="290" y="146" text-anchor="middle">a h0</text>
+  <text x="350" y="146" text-anchor="middle">b h1</text>
+  <text x="410" y="146" text-anchor="middle">b h0</text>
+  <text x="470" y="146" text-anchor="middle">c h1</text>
+  <text x="530" y="146" text-anchor="middle">c h0</text>
+  <text x="590" y="146" text-anchor="middle">d h1</text>
+  <text x="650" y="146" text-anchor="middle">d h0</text>
+  <text x="700" y="146">T waits for nothing that came later</text>
+  <rect x="20" y="190" width="18" height="14" fill="#f9dfc0" stroke="#963"/>
+  <text x="46" y="202">tall walk T, arrived first</text>
+  <rect x="260" y="190" width="18" height="14" fill="#d4ecd4" stroke="#363"/>
+  <text x="286" y="202">small walks a to d, arrived later; h = height of the object</text>
+  <text x="20" y="225" fill="#444">One call slot shown. The demo has 100 <tspan fill="#0a6" font-weight="bold">[M]</tspan>, shared with uploads; the pattern is the same.</text>
+</svg>
+<figcaption>Figure 6. The same objects, served in two orders.</figcaption>
+</figure>
+
+<h3>13.1 How it works today</h3>
+
+<ul>
+<li>A lookup of an incomplete tag calls <code>RenewLease</code> for the root. The root goes into one heap, shared by all lookups (<code>graph_renewer.go:118-128, 143-154</code>). Leaf roots skip the heap (<code>:83-109</code>).</li>
+<li>One loop takes the first object of the heap, but only if the parents limit has room for it. It looks at the first object only (<code>:170-190</code>).</li>
+<li>Taking an object of height h reserves h parents and the largest total size of parents along any path from it, itself included (<code>limit.go:81-91</code>). When its first call returns, its children are queued and all but its own share is released (<code>graph_renewer.go:252-255</code>, <code>limit.go:112-117</code>). Its own share is released when it is done (<code>graph_renewer.go:298</code>). Leaves reserve nothing.</li>
+<li>The heap orders by height, then by that size, then by reference (<code>:413-416</code>, <code>local_reference.go:226-236</code>).</li>
+<li>An object that several walks need is in the heap once (<code>graph_renewer.go:143-154</code>).</li>
+</ul>
+<p><b>Why tall graphs wait.</b> An object of height h is served only when nothing lower, or equally high and smaller, is waiting, from any lookup, including lookups that arrived later. A tall walk queues again at every level. While low objects keep arriving, its wait has no bound.</p>
+<p><b>The hot path</b> never reaches this code: a tag that is complete returns before <code>RenewLease</code> (<code>resolver.go:132-137</code>). The background renewer has its own instance (<code>cmd/bonanza_storage_frontend/main.go:156</code>).</p>
+
+<h3>13.2 What prevents deadlock, and where today's order does not</h3>
+
+<p>Terms. A call is <b>running</b> from the moment its object is taken from the heap until its result is processed; the second call of a parent counts from the moment its last child is done. An object is <b>open</b> from its first call returning until it is done; it then holds its own share: one parent and its own size. An object is <b>waiting</b> while it is in the heap. A waiting object <b>fits</b> if the limit has room for its reservation.</p>
+
+<p><b>Lemma.</b> If no storage call is running and some object is open, then a waiting child of an open object fits.</p>
+<ol>
+<li>Let p be the open object that was taken from the heap last. At that moment the limit had room for p's full reservation, on top of the own shares of all other objects that are open now. Those were all taken earlier and each held at least its own share then.</li>
+<li>Now nothing is running, so the limit is used by own shares only. So the free room is at least p's reservation minus p's own share. That is the room for one path below p: height − 1 parents, and the largest total size along a path below p.</li>
+<li>p is not done, so it has a child that is not done. That child is waiting or open, since nothing is running. If it is open, repeat with one of its children. Heights fall, so this ends at a waiting object d.</li>
+<li>d lies on a path below p. Its reservation is at most the room for one path below p, in parents and in size. So d fits.</li>
+</ol>
+<p>If nothing is open and nothing is running, the limit is unused, and every queued object fits: <code>RenewLease</code> refuses objects that exceed the whole limit (<code>graph_renewer.go:111-116</code>).</p>
+<p>One assumption: storage never reports an object incomplete without naming a child. The stores read for this note do not (<code>flatbacked/store.go:174</code>). The lemma was checked in two simulations by the reviewers, with shared objects, missing objects and errors; no counter-example.</p>
+<p>The lemma does not mention the order of the heap. So any order is free of deadlock, as long as the loop never idles while d fits.</p>
+
+<p><b>Today's loop looks at the first object only.</b> Lowest-first makes that enough for the parent count: d is lower than p, and anything that sorts before d needs fewer parents. It is not enough for size. A root x that arrives later, lower than d but larger in size, sorts before d. If x does not fit, the loop waits for room that only d's progress can free.</p>
+<div class="box warn">
+<p><b>Deadlock today.</b> Reproduced in simulation by both reviewers; not run on the real code. The numbers are constructed.</p>
+<ol>
+<li>Limit 16 MiB (the demo value <span class="m">[M]</span>). Objects can be up to 2 MiB (<code>local_reference.go:19</code>).</li>
+<li>Eight roots of height 3 and 1.9 MiB are taken together. Each reserves just under 2.0 MiB. Almost nothing is free.</li>
+<li>While their calls run, a lookup arrives for a root x of height 1 and 1.0 MiB. It is first in the heap and does not fit.</li>
+<li>The eight calls return. Each releases about 0.1 MiB and queues a child of height 2, which sorts behind x.</li>
+<li>0.8 MiB is free. Nothing runs. The first object needs 1.0 MiB.</li>
+</ol>
+<p>Nothing behind x moves again. Callers time out, but x and the open roots stay (<code>graph_renewer.go:130-137</code>). Only a restart of the frontend clears it. Leaves and small objects of height 1 still pass.</p>
+</div>
+
+<h3>13.3 The proposed order</h3>
+
+<ol>
+<li><b>Tickets.</b> <code>RenewLease</code> takes the next number from a counter, under the lock it already takes. A new root gets that ticket. A child gets the ticket of the parent that queues it. If the object is already waiting with a newer ticket, it gets the older one and moves up in the heap. An object that is already open keeps what it has.</li>
+<li><b>Order.</b> Ticket first, then today's order: height, size, reference.</li>
+<li><b>The loop.</b> Take the first object if it fits. If it does not and calls are running, wait, as today. If it does not and no call is running, go through the heap in order and take every waiting object that has an open parent and fits. The lemma says there is at least one.</li>
+<li><b>Running calls are counted</b> as defined in 13.2: up by the loop before it starts a call and when a parent's last child is done; down under the lock, before the loop is woken.</li>
+</ol>
+
+<p><b>No deadlock.</b> Whenever something is waiting and no call is running, the loop takes an object: the first one, or by the lemma a child of an open object. Every taken object finishes its call. Graphs are finite, so all walks end.</p>
+
+<p><b>The wait is bounded.</b></p>
+<ul>
+<li>A newer ticket never passes an older one in the heap. The scan is the only exception, and it takes children of open objects only, never a new root.</li>
+<li><b>Graphs that share nothing:</b> a lookup waits only for work of lookups that arrived before it, and for its own. When one of its objects is first in the heap and nothing runs, it fits: its parent released that room, and only older tickets and its own lower objects were served since. The scan never fires. Later roots can use free room and slots, but the lookup never waits for them to finish.</li>
+<li><b>Graphs that share objects:</b> weaker. An object that is already open under a newer ticket has queued its children under that ticket. An older lookup that reaches it waits behind the tickets in between. The wait is finite, but work that arrived later can be in it. This is also the only case where the scan runs.</li>
+<li>Closing that gap means lowering the tickets of everything waiting below a shared object when an older lookup joins it. That needs links from an open object to its children. Not in the first version; decide from the measurement.</li>
+<li>Today everything lower that arrives later is added, shared or not.</li>
+</ul>
+
+<p><b>Side effects.</b></p>
+<ul>
+<li>A first object that does not fit also holds back leaves of newer tickets behind it, which need no room. Today leaves always sort first.</li>
+<li>A scan serves what fits and then waits again. While the limit is that full, fewer calls run in parallel.</li>
+</ul>
+
+<p><b>Cost.</b> One counter increment per blocked lookup. Per queued object: a ticket, its position in the heap (needed to move it up; the heap type has none today), and one more comparison. The scan walks the whole heap under the lock, only when the first object does not fit and nothing is running. Complete tags do not reach this code.</p>
+
+<p><b>What gets worse.</b> Today a small lookup overtakes a large one. After the change it waits for the earlier one's queued objects. Total work is the same, so the longest wait falls and the median for small lookups rises. A build waits for its slowest lookup, so this is the right trade, but it must be measured.</p>
+
+<h3>13.4 Options weighed</h3>
+
+<table>
+<tr><th>Option</th><th>Wait bounded?</th><th>Deadlock</th><th>Verdict</th></tr>
+<tr><td><b>Tickets and the scan rule</b> (13.3)</td><td>Yes: by earlier arrivals</td><td>Free, by the lemma</td><td>Recommended. No setting to tune.</td></tr>
+<tr><td>Order by arrival per lookup, with a path reserved for each lookup's children</td><td>Yes</td><td>Free</td><td>No. Each lookup holds a whole path for its lifetime. At most 8 lookups at once for roots near the 2 MiB cap <span class="e">[E]</span>, more for typical graphs, but each holds its path for the whole walk. Shared objects belong to several lookups, so the accounting has no clean owner. The lemma shows the reservation is not needed.</td></tr>
+<tr><td>Aging: priority rises with waiting time</td><td>Yes, for a chosen rate</td><td>Not by order; needs the scan rule too</td><td>No. It adds a rate to tune. With a fixed key it becomes "arrival plus a head start per level", which is tickets with a knob.</td></tr>
+<tr><td>Walk tokens: at most K lookups walk at once, admitted in order</td><td>No. A token freed by a small lookup goes to the next one, so a backlog of lower objects can persist. Bounded only for K = 1, which is serial.</td><td>As today, the size case included</td><td>No.</td></tr>
+<tr><td>Keep lowest-first, add only the scan rule</td><td>No</td><td>Free</td><td>The minimum fix for 13.2 alone, if the reorder is not wanted.</td></tr>
+</table>
+
+<h3>13.5 Reproduction, plan and Ed</h3>
+
+<p><b>Reproduction.</b> The kill case of section 7, step 5, with graphs of mixed height.</p>
+<ul>
+<li><code>storageload</code> cannot do this yet. It has no setting for height: graphs are 4 to 40 leaves under small parents, and get taller only by chance through <code>-share-fraction</code> (<code>tools/storageload/main.go:215-250</code>). Its parents are a few hundred bytes, so the size half of the limit never binds. Replay picks units by seed and count only.</li>
+<li>Add: a height setting, a parent size setting, and replay of one seed while another seed keeps creating low units.</li>
+<li>Kill a shard. Replay the tall graphs once while low units keep arriving for the whole run. Run once with share fraction 0 and once with sharing.</li>
+<li>A second run with the limit lowered until it binds, to exercise the scan.</li>
+<li>New metrics in the frontend: time from queueing to taking an object, by height; blocked time of a lookup, by height of its root; the number of scans; the number of times the first object did not fit.</li>
+</ul>
+<table>
+<tr><th>Measure</th><th>Today</th><th>Target</th></tr>
+<tr><td>Blocked time of lookups with tall roots, maximum and p99</td><td>20–35 s <span class="r">[R]</span></td><td>About the backlog at arrival divided by the service rate; not growing with the length of the run</td></tr>
+<tr><td>Blocked time of lookups with low roots, median and p99</td><td>to be measured</td><td>Report. Expected to rise.</td></tr>
+<tr><td>Objects served per second</td><td>to be measured</td><td>Unchanged while the limit has room</td></tr>
+<tr><td>Scans; first object did not fit</td><td>–</td><td>Zero without sharing; report with sharing and with the lowered limit</td></tr>
+</table>
+<p><b>Deadlock tests,</b> as unit tests of the renewer with a fake uploader:</p>
+<ul>
+<li>The sequence of 13.2, in that order: the low, large root arrives while the calls of the tall roots run. Expected on today's code: it hangs.</li>
+<li>A shared object that is opened under a newer ticket and then reached by an older one, with a limit that forces a scan. Random tests do not reach the scan: the reviewers' simulations saw none without sharing.</li>
+<li>Random graphs with shared objects, random arrival times, errors and missing objects, and a limit that barely admits the largest graph. Every lookup must finish.</li>
+</ul>
+
+<p><b>Plan.</b> First <code>graph_renewer.go</code> with its tests and metrics, then the harness additions and the measurement, then the scan rule in the upload server. It is independent of sections 4 and 12.</p>
+
+<p><b>Does it need Ed?</b> Not for the protocol: nothing on the wire changes, and the change is inside the frontend. Yes for two things: the order is his algorithm, and its comment states that the order guarantees progress (<code>local_reference.go:224-225</code>); and the possible deadlock of 13.2 exists on main. The upload server uses the same order and the same first-object-only loop, per stream (<code>pkg/storage/dag/uploader_server.go:239-241, 684-712</code>). The same deadlock applies there, and clears when the stream ends. The scan rule belongs in both.</p>
+
+<h2>14. Review</h2>
 
 <p>A fresh reviewer checked the note against the code, then a second one tried to refute each finding. No builds were run.</p>
 <ul>
@@ -923,6 +1107,7 @@
 <li>The update in section 3 and the stopgap section (10) were added afterwards and went through a second review and refute pass. Confirmed and folded in: the credentials change is already deployed, so it does not make a wipe free; the drain is at most 33 GB; overwriting starts after 27.9 GB of writes, not earlier; running main further undoes what the incident copied forward; the timeline must be applied on the deployed revision; a position refresh does not renew a tag's lease, so walks in (d) are not cheap; the list of branches ahead of the deployment. Reworded after partial refutation: the reader margin under fraction 0, and how long (a) lasts.</li>
 <li>Section 11 went through a quick review with a refute step in the same pass. The thresholds, rewrite ratios, bucket sizes, the cluster watermark rule, the single-replica configuration and the metric names were confirmed. Folded in: a wide stagger leaves the largest shard without a reader margin; the worst-case burst scales with the touched set at 45 MB/s; the clean restart needs an idle disk and no kill timeout; fraction 0 only defers the walks to the wrap; one slow shard stalls all four; the per-shard paths, ports and concurrency; the counters restart with the process; smaller corrections to wording and line numbers.</li>
 <li>Section 12 went through a fresh review and a separate refute pass. No finding was refuted. The 12.1 facts and citations were confirmed. Withdrawn: the first form of option L, a common time E for all shards, which could leave a lease valid for an overwritten object; and "either replica" for objects in option R, which could loop. Folded in: tokens must stay comparable between shards; the second time per entry; uploads still wait under R; the queue order; more holes in option P; smaller corrections to 12.1.</li>
+<li>Section 13 went through a fresh review and a separate refute pass, each with its own simulation. Confirmed: all citations, the accounting of the limit, the lemma, and the deadlock in today's order. Corrected: the deadlock does not clear when a caller gives up, and its example needed another order of events; the wait bound holds as first written only for graphs that share nothing; what counts as a running call; the heap needs positions; the slot count in figure 6; what the harness can and cannot do; the upload server has the same loop.</li>
 <li>Not verified: the comparison used by the in-memory leases map, which lives in a dependency. The block-device one treats equal as valid.</li>
 </ul>
 
