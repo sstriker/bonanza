@@ -64,10 +64,10 @@ func TestLeaseTracking(t *testing.T) {
 		t.Run(epochListType.name, func(t *testing.T) {
 			t.Run("SteadyState", func(t *testing.T) {
 				el, write := newEpochList(t)
-				lastWatermark := el.GetWatermark()
+				lastWatermark := el.GetLeaseCutoffs().Watermark
 				for i := 1; i <= 20000; i++ {
 					write(i, time.Time{})
-					watermark := el.GetWatermark()
+					watermark := el.GetLeaseCutoffs().Watermark
 					require.LessOrEqual(t, watermark.Sub(lastWatermark), 2*bucket, "Watermark at step %d", i)
 					lastWatermark = watermark
 
@@ -86,7 +86,7 @@ func TestLeaseTracking(t *testing.T) {
 					// The leases of objects that are
 					// overwritten within the next
 					// 4000 seconds need to be renewed.
-					require.InDelta(t, 4000*time.Second, el.GetLeaseRenewalCutoff().Sub(watermark), float64(2*bucket), "Lease renewal cutoff at step %d", i)
+					require.InDelta(t, 4000*time.Second, el.GetLeaseCutoffs().Renewal.Sub(watermark), float64(2*bucket), "Lease renewal cutoff at step %d", i)
 				}
 			})
 
@@ -101,7 +101,7 @@ func TestLeaseTracking(t *testing.T) {
 					write(i, time.Time{})
 				}
 				el.InvalidateLeases()
-				watermark := el.GetWatermark()
+				watermark := el.GetLeaseCutoffs().Watermark
 				require.Equal(t, t0.Add(10008*time.Second), watermark)
 				write(10009, time.Time{})
 				require.False(t, el.GetSafeSince(10008*objectSizeBytes).Before(watermark))
@@ -133,8 +133,8 @@ func TestLeaseTracking(t *testing.T) {
 				}
 				safeSince := el.GetSafeSince(5000 * objectSizeBytes)
 				el.DiscardLocation(5000 * objectSizeBytes)
-				require.True(t, safeSince.Before(el.GetWatermark()))
-				require.False(t, el.GetSafeSince(5016*objectSizeBytes).Before(el.GetWatermark()))
+				require.True(t, safeSince.Before(el.GetLeaseCutoffs().Watermark))
+				require.False(t, el.GetSafeSince(5016*objectSizeBytes).Before(el.GetLeaseCutoffs().Watermark))
 			})
 		})
 	}

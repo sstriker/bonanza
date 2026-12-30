@@ -3,6 +3,8 @@ package local
 import (
 	"time"
 
+	"bonanza.build/pkg/storage/object"
+
 	"github.com/buildbarn/bb-storage/pkg/random"
 )
 
@@ -112,12 +114,8 @@ func (el *volatileEpochList) GetSafeSince(location uint64) time.Time {
 	return el.leaseTracker.getSafeSince(location)
 }
 
-func (el *volatileEpochList) GetWatermark() time.Time {
-	return el.leaseTracker.getWatermark()
-}
-
-func (el *volatileEpochList) GetLeaseRenewalCutoff() time.Time {
-	return el.leaseTracker.getLeaseRenewalCutoff()
+func (el *volatileEpochList) GetLeaseCutoffs() object.LeaseCutoffs {
+	return el.leaseTracker.getLeaseCutoffs()
 }
 
 func (el *volatileEpochList) InvalidateLeases() {

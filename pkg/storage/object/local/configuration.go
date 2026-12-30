@@ -240,9 +240,11 @@ func NewStoreFromConfiguration(terminationGroup program.Group, configuration *co
 	currentRegionSizeBytes := maximumLocationSpan * uint64(currentRegionSizeRatio) / totalRatio
 	newRegionSizeBytes := maximumLocationSpan * uint64(newRegionSizeRatio) / totalRatio
 
-	var minimumSafeSince func() time.Time
+	// Without lease tracking all leases are the zero time. Cutoffs
+	// that are also the zero time prevent them from being renewed.
+	getLeaseCutoffs := func() object.LeaseCutoffs { return object.LeaseCutoffs{} }
 	if leaseTracking != nil {
-		minimumSafeSince = leaseTracking.MinimumSafeSince
+		getLeaseCutoffs = leaseTracking.GetLeaseCutoffs
 	}
 	return NewStore(
 		&globalLock,
@@ -251,6 +253,6 @@ func NewStoreFromConfiguration(terminationGroup program.Group, configuration *co
 		epochList,
 		currentRegionSizeBytes,
 		newRegionSizeBytes,
-		minimumSafeSince,
+		getLeaseCutoffs,
 	), nil
 }

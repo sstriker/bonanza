@@ -37,13 +37,13 @@ func TestVolatileEpochListWatermarkLookahead(t *testing.T) {
 		// free space, so nothing is about to be overwritten.
 		ctrl := gomock.NewController(t)
 		el := newEpochList(ctrl, 10000, 120)
-		require.Equal(t, t0, el.GetWatermark())
+		require.Equal(t, t0, el.GetLeaseCutoffs().Watermark)
 		require.Equal(t, t0, el.GetSafeSince(0))
 
 		// Even if another 5000 bytes are written on top of the
 		// lookahead, nothing is overwritten. Leases don't need
 		// to be renewed, regardless of how old they are.
-		require.Equal(t, t0, el.GetLeaseRenewalCutoff())
+		require.Equal(t, t0, el.GetLeaseCutoffs().Renewal)
 	})
 
 	t.Run("PartiallyFull", func(t *testing.T) {
@@ -55,8 +55,8 @@ func TestVolatileEpochListWatermarkLookahead(t *testing.T) {
 		// need to be renewed.
 		ctrl := gomock.NewController(t)
 		el := newEpochList(ctrl, 10000, 600)
-		require.Equal(t, t0, el.GetWatermark())
-		require.Equal(t, t0.Add(225*time.Second), el.GetLeaseRenewalCutoff())
+		require.Equal(t, t0, el.GetLeaseCutoffs().Watermark)
+		require.Equal(t, t0.Add(225*time.Second), el.GetLeaseCutoffs().Renewal)
 	})
 
 	t.Run("Full", func(t *testing.T) {
@@ -65,10 +65,10 @@ func TestVolatileEpochListWatermarkLookahead(t *testing.T) {
 		// about to be overwritten, which was written at 223s.
 		ctrl := gomock.NewController(t)
 		el := newEpochList(ctrl, 5000, 600)
-		require.Equal(t, t0.Add(223*time.Second), el.GetWatermark())
+		require.Equal(t, t0.Add(223*time.Second), el.GetLeaseCutoffs().Watermark)
 
 		// Writing another 2500 bytes overwrites data up to
 		// location 4720, which was written at 473s.
-		require.Equal(t, t0.Add(473*time.Second), el.GetLeaseRenewalCutoff())
+		require.Equal(t, t0.Add(473*time.Second), el.GetLeaseCutoffs().Renewal)
 	})
 }

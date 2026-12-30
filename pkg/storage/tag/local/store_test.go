@@ -31,8 +31,8 @@ func TestStoreLeaseClockSkew(t *testing.T) {
 		4,
 		"test",
 	)
-	var watermark time.Time
-	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return watermark })
+	var leaseCutoffs object.LeaseCutoffs
+	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() object.LeaseCutoffs { return leaseCutoffs })
 
 	ctx := context.Background()
 	var namespace object.Namespace
@@ -45,7 +45,7 @@ func TestStoreLeaseClockSkew(t *testing.T) {
 	require.NoError(t, store.UpdateTag(ctx, namespace, key, signedValue, futureLease))
 
 	// With a watermark well in the past, the tag is complete.
-	watermark = time.Now().Add(-time.Hour)
+	leaseCutoffs = leaseCutoffs.RaiseTo(time.Now().Add(-time.Hour))
 	_, complete, err := store.ResolveTag(ctx, namespace, key, nil)
 	require.NoError(t, err)
 	require.True(t, complete)
@@ -53,7 +53,7 @@ func TestStoreLeaseClockSkew(t *testing.T) {
 	// Once the watermark is raised to the current time, the tag
 	// must no longer be complete, even though the lease that was
 	// provided lies in the future.
-	watermark = time.Now().Add(time.Second)
+	leaseCutoffs = leaseCutoffs.RaiseTo(time.Now().Add(time.Second))
 	_, complete, err = store.ResolveTag(ctx, namespace, key, nil)
 	require.NoError(t, err)
 	require.False(t, complete)
@@ -75,8 +75,8 @@ func TestStoreLeaseRenewal(t *testing.T) {
 		"test",
 	)
 	now := time.Now()
-	cutoff := now.Add(-time.Hour)
-	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() time.Time { return cutoff })
+	leaseCutoffs := object.LeaseCutoffs{}.RaiseTo(now.Add(-time.Hour))
+	store := tag_local.NewStore(tagsMap, clock.SystemClock, func() object.LeaseCutoffs { return leaseCutoffs })
 	oldLease := object_flatbacked.NewLeaseFromTime(now.Add(-90 * time.Minute))
 	newLease := object_flatbacked.NewLeaseFromTime(now.Add(-time.Minute))
 

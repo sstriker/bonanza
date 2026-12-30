@@ -16,10 +16,9 @@ import (
 )
 
 type store struct {
-	base                  object.Store[object.FlatReference, time.Time]
-	clock                 clock.Clock
-	getWatermark          func() time.Time
-	getLeaseRenewalCutoff func() time.Time
+	base            object.Store[object.FlatReference, time.Time]
+	clock           clock.Clock
+	getLeaseCutoffs func() object.LeaseCutoffs
 
 	lock      sync.Mutex
 	leasesMap lossymap.Map[object.LocalReference, Lease, Lease]
@@ -41,23 +40,21 @@ type LeasesMap = lossymap.Map[object.LocalReference, Lease, Lease]
 // watermark of the cluster does not exceed it. The lease of a parent
 // object is the minimum of its own timestamp and that of its children.
 //
-// The watermark is provided by getWatermark. Leases below the cutoff
-// returned by getLeaseRenewalCutoff are renewed proactively. This
-// cutoff should only exceed the watermark for objects that are at risk
-// of being overwritten in the near future.
+// The watermark is provided by getLeaseCutoffs. Leases below the
+// renewal cutoff it returns are renewed proactively. This cutoff should
+// only exceed the watermark for objects that are at risk of being
+// overwritten in the near future.
 func NewStore(
 	base object.Store[object.FlatReference, time.Time],
 	clock clock.Clock,
-	getWatermark func() time.Time,
-	getLeaseRenewalCutoff func() time.Time,
+	getLeaseCutoffs func() object.LeaseCutoffs,
 	leasesMap LeasesMap,
 ) object.Store[object.LocalReference, Lease] {
 	return &store{
-		base:                  base,
-		clock:                 clock,
-		getWatermark:          getWatermark,
-		getLeaseRenewalCutoff: getLeaseRenewalCutoff,
-		leasesMap:             leasesMap,
+		base:            base,
+		clock:           clock,
+		getLeaseCutoffs: getLeaseCutoffs,
+		leasesMap:       leasesMap,
 	}
 }
 
@@ -116,10 +113,10 @@ func (s *store) UploadObject(ctx context.Context, reference object.LocalReferenc
 			// and we don't want to tell the caller that one or
 			// more children leases have expired, be less strict
 			// during the second call.
-			watermark := s.getWatermark()
-			leaseExpirationCutoff := NewLeaseFromTime(watermark)
-			leaseIncompleteCutoff := NewLeaseFromTime(s.getLeaseRenewalCutoff())
-			if len(childrenLeases) > 0 || leaseIncompleteCutoff < leaseExpirationCutoff {
+			leaseCutoffs := s.getLeaseCutoffs()
+			leaseExpirationCutoff := NewLeaseFromTime(leaseCutoffs.Watermark)
+			leaseIncompleteCutoff := NewLeaseFromTime(leaseCutoffs.Renewal)
+			if len(childrenLeases) > 0 {
 				leaseIncompleteCutoff = leaseExpirationCutoff
 			}
 

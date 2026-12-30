@@ -5,6 +5,7 @@ import (
 	"time"
 
 	pb "bonanza.build/pkg/proto/storage/object/local"
+	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/random"
 
@@ -332,18 +333,12 @@ func (el *PersistentEpochList) GetSafeSince(location uint64) time.Time {
 	return el.leaseTracker.getSafeSince(location)
 }
 
-// GetWatermark returns the point in time at or after which all data
-// written to the store is still present. If lease tracking is
-// disabled, the zero time is returned.
-func (el *PersistentEpochList) GetWatermark() time.Time {
-	return el.leaseTracker.getWatermark()
-}
-
-// GetLeaseRenewalCutoff returns the point in time below which leases
-// of objects should be renewed proactively. If lease tracking is
-// disabled, the zero time is returned.
-func (el *PersistentEpochList) GetLeaseRenewalCutoff() time.Time {
-	return el.leaseTracker.getLeaseRenewalCutoff()
+// GetLeaseCutoffs returns the points in time against which leases of
+// objects should be compared, based on the data that is still present
+// in the store. If lease tracking is disabled, all of the cutoffs are
+// the zero time.
+func (el *PersistentEpochList) GetLeaseCutoffs() object.LeaseCutoffs {
+	return el.leaseTracker.getLeaseCutoffs()
 }
 
 // GetIncarnation returns the incarnation of the store, and the last

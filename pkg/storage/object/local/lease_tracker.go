@@ -5,6 +5,7 @@ import (
 	"time"
 
 	pb "bonanza.build/pkg/proto/storage/object/local"
+	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
 )
@@ -19,13 +20,14 @@ type LeaseTrackingConfiguration struct {
 	// overwritten within this amount of time is already gone.
 	WatermarkLookahead time.Duration
 
-	// If set, objects whose lease is lower than the value returned
-	// by this function are rewritten when UploadObject() is called,
-	// so that they get a new lease. This is only used by Store.
-	MinimumSafeSince func() time.Time
+	// GetLeaseCutoffs returns the cutoffs of the cluster. Objects
+	// whose lease is below the renewal cutoff are rewritten when
+	// UploadObject() is called, so that they get a new lease. This
+	// is only used by Store.
+	GetLeaseCutoffs func() object.LeaseCutoffs
 
-	// The lease renewal cutoff reported by GetLeaseRenewalCutoff()
-	// is computed as if, on top of the data that is overwritten
+	// The renewal cutoff reported by EpochList.GetLeaseCutoffs() is
+	// computed as if, on top of the data that is overwritten
 	// within the watermark lookahead, this fraction of the capacity
 	// of the location-blob map is overwritten as well. Leases of
 	// objects stored in that part of the location-blob map should
@@ -80,9 +82,8 @@ type leaseTracker struct {
 	incarnation          []byte
 	lastIncarnationsHash []byte
 
-	locationTimeline   locationTimeline
-	watermark          time.Time
-	leaseRenewalCutoff time.Time
+	locationTimeline locationTimeline
+	leaseCutoffs     object.LeaseCutoffs
 }
 
 // newLeaseTracker creates a leaseTracker. State is only persisted when
@@ -155,9 +156,9 @@ func (lt *leaseTracker) update(minimumLocation, maximumLocation uint64) {
 		if futureMaximumLocation > minimumLocation+lt.maximumLocationSpan {
 			overwrittenLocation = futureMaximumLocation - lt.maximumLocationSpan
 		}
-		lt.watermark = lt.locationTimeline.getWatermark(overwrittenLocation, now)
+		watermark := lt.locationTimeline.getWatermark(overwrittenLocation, now)
 
-		// Compute the lease renewal cutoff in the same way, but
+		// Compute the renewal cutoff in the same way, but
 		// assume that more data is overwritten. Objects that are
 		// not at risk of being overwritten in the near future
 		// don't need to have their leases renewed, regardless of
@@ -166,10 +167,10 @@ func (lt *leaseTracker) update(minimumLocation, maximumLocation uint64) {
 		if renewalMaximumLocation := futureMaximumLocation + lt.leaseRenewalBytes; renewalMaximumLocation > minimumLocation+lt.maximumLocationSpan {
 			renewalOverwrittenLocation = renewalMaximumLocation - lt.maximumLocationSpan
 		}
-		lt.leaseRenewalCutoff = lt.locationTimeline.peekWatermark(renewalOverwrittenLocation, now)
-		if lt.leaseRenewalCutoff.Before(lt.watermark) {
-			lt.leaseRenewalCutoff = lt.watermark
-		}
+		lt.leaseCutoffs = object.LeaseCutoffs{
+			Watermark: watermark,
+			Renewal:   lt.locationTimeline.peekWatermark(renewalOverwrittenLocation, now),
+		}.RaiseTo(watermark)
 	}
 }
 
@@ -203,18 +204,11 @@ func (lt *leaseTracker) getIncarnation() ([]byte, []byte) {
 	return lt.incarnation, lt.lastIncarnationsHash
 }
 
-func (lt *leaseTracker) getWatermark() time.Time {
+func (lt *leaseTracker) getLeaseCutoffs() object.LeaseCutoffs {
 	if lt == nil {
-		return time.Time{}
+		return object.LeaseCutoffs{}
 	}
-	return lt.watermark
-}
-
-func (lt *leaseTracker) getLeaseRenewalCutoff() time.Time {
-	if lt == nil {
-		return time.Time{}
-	}
-	return lt.leaseRenewalCutoff
+	return lt.leaseCutoffs
 }
 
 // getPersistentState returns the state that needs to be persisted to

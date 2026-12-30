@@ -23,12 +23,10 @@ import (
 type Store interface {
 	object.Store[object.FlatReference, time.Time]
 
-	GetWatermark() time.Time
-
-	// GetLeaseRenewalCutoff returns the point in time below which
-	// leases should be renewed proactively. See
-	// EpochList.GetLeaseRenewalCutoff().
-	GetLeaseRenewalCutoff() time.Time
+	// GetLeaseCutoffs returns the watermark of the store, and the
+	// point in time below which leases should be renewed
+	// proactively. See EpochList.GetLeaseCutoffs().
+	GetLeaseCutoffs() object.LeaseCutoffs
 
 	// GetIncarnation returns the incarnation of the store, and the
 	// last incarnations hash that was persisted alongside it. See
@@ -47,7 +45,7 @@ type Store interface {
 type store struct {
 	currentRegionSizeBytes uint64
 	newRegionSizeBytes     uint64
-	minimumSafeSince       func() time.Time
+	getLeaseCutoffs        func() object.LeaseCutoffs
 
 	lock                 *sync.RWMutex
 	referenceLocationMap ReferenceLocationMap
@@ -60,10 +58,10 @@ type store struct {
 // NewStore creates an object store that uses locally connected disks as
 // its backing store.
 //
-// If minimumSafeSince is provided, objects whose lease is lower than
-// the value it returns are rewritten when UploadObject() is called.
-// This ensures that the leases returned by UploadObject() remain valid
-// for a sufficient amount of time.
+// Objects whose lease is below the renewal cutoff returned by
+// getLeaseCutoffs are rewritten when UploadObject() is called. This
+// ensures that the leases returned by UploadObject() remain valid for a
+// sufficient amount of time.
 func NewStore(
 	lock *sync.RWMutex,
 	referenceLocationMap ReferenceLocationMap,
@@ -71,7 +69,7 @@ func NewStore(
 	epochList EpochList,
 	currentRegionSizeBytes uint64,
 	newRegionSizeBytes uint64,
-	minimumSafeSince func() time.Time,
+	getLeaseCutoffs func() object.LeaseCutoffs,
 ) Store {
 	return &store{
 		lock:                 lock,
@@ -81,7 +79,7 @@ func NewStore(
 
 		currentRegionSizeBytes: currentRegionSizeBytes,
 		newRegionSizeBytes:     newRegionSizeBytes,
-		minimumSafeSince:       minimumSafeSince,
+		getLeaseCutoffs:        getLeaseCutoffs,
 	}
 }
 
@@ -115,7 +113,7 @@ func (s *store) getObjectLocation(reference object.FlatReference) (uint64, bool,
 
 	// Also refresh the object if its lease is too low. Without
 	// this, leases of objects could not be renewed.
-	if !needsRefresh && s.minimumSafeSince != nil && safeSince.Before(s.minimumSafeSince()) {
+	if !needsRefresh && safeSince.Before(s.getLeaseCutoffs().Renewal) {
 		needsRefresh = true
 	}
 	return location, needsRefresh, safeSince, nil
@@ -181,12 +179,9 @@ func (s *store) maybeWriteObject(reference object.FlatReference, contents *objec
 	}
 
 	// Ensure that the object doesn't get a lease that needs to be
-	// renewed right away. Obtain the minimum lease before locking,
-	// as computing it may call into this store.
-	var minimumSafeSince time.Time
-	if s.minimumSafeSince != nil {
-		minimumSafeSince = s.minimumSafeSince()
-	}
+	// renewed right away. Obtain the cutoffs before locking, as
+	// computing them may call into this store.
+	minimumSafeSince := s.getLeaseCutoffs().Renewal
 
 	s.lock.Lock()
 	var safeSince time.Time
@@ -272,14 +267,8 @@ func (s *store) InvalidateLeases() {
 	s.epochList.InvalidateLeases()
 }
 
-func (s *store) GetWatermark() time.Time {
+func (s *store) GetLeaseCutoffs() object.LeaseCutoffs {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
-	return s.epochList.GetWatermark()
-}
-
-func (s *store) GetLeaseRenewalCutoff() time.Time {
-	s.lock.RLock()
-	defer s.lock.RUnlock()
-	return s.epochList.GetLeaseRenewalCutoff()
+	return s.epochList.GetLeaseCutoffs()
 }

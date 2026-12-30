@@ -15,8 +15,8 @@ import (
 )
 
 type store struct {
-	clock                 clock.Clock
-	getLeaseRenewalCutoff func() time.Time
+	clock           clock.Clock
+	getLeaseCutoffs func() object.LeaseCutoffs
 
 	lock    sync.RWMutex
 	tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}]
@@ -45,15 +45,14 @@ func CompareValuesWithLease(a, b *ValueWithLease) int {
 // NewStore creates a tag store that is backed by local disks.
 //
 // Tags are reported as being complete if the lease of the object they
-// reference is at or above the cutoff returned by
-// getLeaseRenewalCutoff. This cutoff must not be below the watermark
-// of the cluster. Tags with leases below it are reported as being
+// reference is at or above the renewal cutoff returned by
+// getLeaseCutoffs. Tags with leases below it are reported as being
 // incomplete, so that the caller renews them before they expire.
-func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clock.Clock, getLeaseRenewalCutoff func() time.Time) tag.Store[object.Namespace, object_flatbacked.Lease] {
+func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clock.Clock, getLeaseCutoffs func() object.LeaseCutoffs) tag.Store[object.Namespace, object_flatbacked.Lease] {
 	return &store{
-		clock:                 clock,
-		getLeaseRenewalCutoff: getLeaseRenewalCutoff,
-		tagsMap:               tagsMap,
+		clock:           clock,
+		getLeaseCutoffs: getLeaseCutoffs,
+		tagsMap:         tagsMap,
 	}
 }
 
@@ -65,7 +64,7 @@ func (s *store) ResolveTag(ctx context.Context, namespace object.Namespace, key 
 		var badSignedValue tag.SignedValue
 		return badSignedValue, false, err
 	}
-	leaseIncompleteCutoff := object_flatbacked.NewLeaseFromTime(s.getLeaseRenewalCutoff())
+	leaseIncompleteCutoff := object_flatbacked.NewLeaseFromTime(s.getLeaseCutoffs().Renewal)
 	return valueWithLease.SignedValue, valueWithLease.Lease != 0 && valueWithLease.Lease >= leaseIncompleteCutoff, nil
 }
 

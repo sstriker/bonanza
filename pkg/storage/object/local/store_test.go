@@ -23,8 +23,14 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// getZeroLeaseCutoffs returns lease cutoffs that prevent leases from
+// being renewed.
+func getZeroLeaseCutoffs() object.LeaseCutoffs {
+	return object.LeaseCutoffs{}
+}
+
 // newTestStore creates a store with real in-memory implementations for testing.
-func newTestStore(t *testing.T, bufferSize, currentRegionSizeBytes, newRegionSizeBytes uint64, leaseTrackingClock clock.Clock, minimumSafeSince func() time.Time) (object_local.Store, object_local.EpochList) {
+func newTestStore(t *testing.T, bufferSize, currentRegionSizeBytes, newRegionSizeBytes uint64, leaseTrackingClock clock.Clock, getLeaseCutoffs func() object.LeaseCutoffs) (object_local.Store, object_local.EpochList) {
 	var lock sync.RWMutex
 	randomNumberGenerator := random.NewFastSingleThreadedGenerator()
 	epochList := object_local.NewVolatileEpochList(bufferSize, randomNumberGenerator, &object_local.LeaseTrackingConfiguration{
@@ -59,7 +65,7 @@ func newTestStore(t *testing.T, bufferSize, currentRegionSizeBytes, newRegionSiz
 		epochList,
 		currentRegionSizeBytes,
 		newRegionSizeBytes,
-		minimumSafeSince,
+		getLeaseCutoffs,
 	)
 
 	return store, epochList
@@ -75,7 +81,7 @@ func TestStoreRefreshObjectInOldRegion(t *testing.T) {
 		/* currentRegionSize = */ 300,
 		/* newRegionSizeBytes = */ 200,
 		clock.SystemClock,
-		/* minimumSafeSince = */ nil,
+		getZeroLeaseCutoffs,
 	)
 	ctx := context.Background()
 
@@ -118,9 +124,9 @@ func TestStoreRefreshObjectInOldRegion(t *testing.T) {
 	require.Equal(t, exampleData, downloadedContents.GetFullData())
 }
 
-func TestStoreMinimumSafeSince(t *testing.T) {
+func TestStoreRenewLease(t *testing.T) {
 	// Objects that are rewritten because their lease is below the
-	// minimum lease must get a lease that is not below it, even if
+	// renewal cutoff must get a lease that is not below it, even if
 	// little data has been written since the lease of the object
 	// was handed out. This happens if the watermark of the cluster
 	// is raised by other storage shards.
@@ -129,14 +135,14 @@ func TestStoreMinimumSafeSince(t *testing.T) {
 	now := t0
 	mockClock := NewMockClock(ctrl)
 	mockClock.EXPECT().Now().DoAndReturn(func() time.Time { return now }).AnyTimes()
-	var minimumSafeSince time.Time
+	var leaseCutoffs object.LeaseCutoffs
 	store, _ := newTestStore(
 		t,
 		/* bufferSizeBytes = */ 512000,
 		/* currentRegionSize = */ 100000,
 		/* newRegionSizeBytes = */ 400000,
 		mockClock,
-		func() time.Time { return minimumSafeSince },
+		func() object.LeaseCutoffs { return leaseCutoffs },
 	)
 	ctx := context.Background()
 
@@ -149,10 +155,10 @@ func TestStoreMinimumSafeSince(t *testing.T) {
 	require.Equal(t, object.UploadObjectComplete[time.Time]{Lease: t0}, result)
 
 	// Uploading the object again causes it to be rewritten. As
-	// its lease is below the minimum, it gets a lease based on
+	// its lease is below the renewal cutoff, it gets a lease based on
 	// the current time.
 	now = t0.Add(20 * time.Second)
-	minimumSafeSince = t0.Add(10 * time.Second)
+	leaseCutoffs.Renewal = t0.Add(10 * time.Second)
 	result, err = store.UploadObject(ctx, ref, contents, nil, false)
 	require.NoError(t, err)
 	require.Equal(t, object.UploadObjectComplete[time.Time]{Lease: now}, result)
@@ -187,7 +193,7 @@ func TestStoreReferenceLocationMapPutFailure(t *testing.T) {
 		epochList,
 		/* currentRegionSizeBytes = */ 300,
 		/* newRegionSizeBytes = */ 200,
-		/* minimumSafeSince = */ nil,
+		getZeroLeaseCutoffs,
 	)
 
 	exampleData := []byte("Hello")
@@ -197,5 +203,5 @@ func TestStoreReferenceLocationMapPutFailure(t *testing.T) {
 	before := time.Now()
 	_, err := store.UploadObject(context.Background(), ref, contents, nil, false)
 	testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Disk on fire"), err)
-	require.False(t, epochList.GetWatermark().Before(before))
+	require.False(t, epochList.GetLeaseCutoffs().Watermark.Before(before))
 }

@@ -2,6 +2,8 @@ package local
 
 import (
 	"time"
+
+	"bonanza.build/pkg/storage/object"
 )
 
 // EpochList is used by the local object store to manage the creation
@@ -36,16 +38,10 @@ type EpochList interface {
 	// object, meaning it needs to be rewritten.
 	GetSafeSince(location uint64) time.Time
 
-	// GetWatermark returns the point in time at or after which all
-	// data written to the store is still present. The watermark
-	// never decreases.
-	GetWatermark() time.Time
-
-	// GetLeaseRenewalCutoff returns the point in time below which
-	// leases of objects should be renewed proactively, because the
-	// objects are at risk of being overwritten in the near future.
-	// It is never below the watermark.
-	GetLeaseRenewalCutoff() time.Time
+	// GetLeaseCutoffs returns the points in time against which
+	// leases of objects should be compared, based on the data that
+	// is still present in the store. The watermark never decreases.
+	GetLeaseCutoffs() object.LeaseCutoffs
 
 	// GetIncarnation returns the incarnation of the store, which
 	// changes whenever the store starts without access to the state

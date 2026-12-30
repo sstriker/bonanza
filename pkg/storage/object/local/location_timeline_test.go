@@ -238,8 +238,8 @@ func TestLocationTimeline(t *testing.T) {
 			require.Equal(t, t0.Add(time.Duration(i)*time.Second), lt.getSafeSince(base+uint64(i*rate)))
 			require.Equal(t, t0.Add(time.Duration(i)*time.Second), lt.getSafeSince(base+uint64(i*rate+rate-1)))
 		}
-		require.Equal(t, persistedWatermark, lt.getWatermark())
-		require.Equal(t, t0.Add(514*time.Second), lt.getLeaseRenewalCutoff())
+		require.Equal(t, persistedWatermark, lt.getLeaseCutoffs().Watermark)
+		require.Equal(t, t0.Add(514*time.Second), lt.getLeaseCutoffs().Renewal)
 		incarnation, _ := lt.getIncarnation()
 		require.Equal(t, []byte("incarnation"), incarnation)
 
@@ -250,7 +250,7 @@ func TestLocationTimeline(t *testing.T) {
 		// the location-blob map that is overwritten last keep a
 		// valid lease. Leases of reloaded objects may only
 		// decrease.
-		lastWatermark := lt.getWatermark()
+		lastWatermark := lt.getLeaseCutoffs().Watermark
 		for s := 1; s <= 2*locationTimelineMaximumEntries; s++ {
 			testClock.now = t0.Add(time.Duration(1084+s) * time.Second)
 			lt.record(maximumLocation, time.Time{})
@@ -263,7 +263,7 @@ func TestLocationTimeline(t *testing.T) {
 			if last := entries[len(entries)-1]; last.location > base+maximumLocationSpan {
 				require.GreaterOrEqual(t, last.location-entries[len(entries)-2].location, uint64(bucket))
 			}
-			watermark := lt.getWatermark()
+			watermark := lt.getLeaseCutoffs().Watermark
 			require.False(t, watermark.Before(lastWatermark))
 			lastWatermark = watermark
 			require.False(t, lt.getSafeSince(minimumLocation+maximumLocationSpan/2).Before(watermark), "Lease at step %d", s)

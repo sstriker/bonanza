@@ -65,7 +65,7 @@ func TestPersistentEpochListLeaseTracking(t *testing.T) {
 		el.DiscardLocation(600)
 
 		require.Equal(t, time.Time{}, el.GetSafeSince(600))
-		require.Equal(t, time.Time{}, el.GetWatermark())
+		require.Equal(t, time.Time{}, el.GetLeaseCutoffs().Watermark)
 		require.Nil(t, el.GetPersistentState().GetLeaseTracking())
 		incarnation, lastIncarnationsHash := el.GetIncarnation()
 		require.Nil(t, incarnation)
@@ -80,7 +80,7 @@ func TestPersistentEpochListLeaseTracking(t *testing.T) {
 		el := local.NewPersistentEpochList(10000, random.NewFastSingleThreadedGenerator(), newLeaseTracking(ctrl, t1), newPersistentState(true))
 
 		require.Equal(t, t0.Add(10*time.Second), el.GetSafeSince(600))
-		require.Equal(t, t0.Add(5*time.Second), el.GetWatermark())
+		require.Equal(t, t0.Add(5*time.Second), el.GetLeaseCutoffs().Watermark)
 		incarnation, lastIncarnationsHash := el.GetIncarnation()
 		require.Equal(t, []byte("incarnation"), incarnation)
 		require.Equal(t, []byte("hash"), lastIncarnationsHash)
@@ -98,7 +98,7 @@ func TestPersistentEpochListLeaseTracking(t *testing.T) {
 		el := local.NewPersistentEpochList(10000, random.NewFastSingleThreadedGenerator(), newLeaseTracking(ctrl, t1), newPersistentState(false))
 
 		require.Equal(t, time.Time{}, el.GetSafeSince(600))
-		require.Equal(t, t1, el.GetWatermark())
+		require.Equal(t, t1, el.GetLeaseCutoffs().Watermark)
 
 		// A new incarnation should be generated, so that other
 		// storage servers can detect that this storage server
@@ -118,10 +118,10 @@ func TestPersistentEpochListLeaseTracking(t *testing.T) {
 		// persistent state written upon clean shutdown.
 		ctrl := gomock.NewController(t)
 		el := local.NewPersistentEpochList(10000, random.NewFastSingleThreadedGenerator(), newLeaseTracking(ctrl, t1), newPersistentState(true))
-		require.Equal(t, t0.Add(5*time.Second), el.GetWatermark())
+		require.Equal(t, t0.Add(5*time.Second), el.GetLeaseCutoffs().Watermark)
 
 		el.InvalidateLeases()
-		require.Equal(t, t1, el.GetWatermark())
+		require.Equal(t, t1, el.GetLeaseCutoffs().Watermark)
 
 		el.NotifySyncStarting(true)
 		el.NotifySyncCompleted()
