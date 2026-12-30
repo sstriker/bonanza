@@ -348,6 +348,12 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 			var err error
 			progress, err = progressReader.ReadObject(context.Background(), *progressReference)
 			if err != nil {
+				if util.IsInfrastructureError(err) {
+					// Progress is only informative.
+					// Display the next progress
+					// message instead.
+					continue
+				}
 				logger.Fatal(formatted.Textf("Failed to read progress message: %s", err))
 			}
 		}
