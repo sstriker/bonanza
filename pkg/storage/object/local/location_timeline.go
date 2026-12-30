@@ -235,6 +235,36 @@ func (lt *locationTimeline) peekWatermark(minimumLocation uint64, now time.Time)
 	return watermark
 }
 
+// getBytesBelow returns the amount of data stored between the minimum
+// and maximum location whose lease is below a given cutoff.
+func (lt *locationTimeline) getBytesBelow(cutoff time.Time, minimumLocation, maximumLocation uint64) uint64 {
+	i := sort.Search(len(lt.entries), func(i int) bool {
+		return !lt.entries[i].time.Before(cutoff)
+	})
+	end := maximumLocation
+	if i < len(lt.entries) {
+		end = lt.entries[i].location
+	}
+	if end <= minimumLocation {
+		return 0
+	}
+	return end - minimumLocation
+}
+
+// getLargestBucketBytes returns the size of the largest range between
+// the minimum and maximum location in which all data has the same lease.
+func (lt *locationTimeline) getLargestBucketBytes(minimumLocation, maximumLocation uint64) uint64 {
+	largest := uint64(0)
+	start := minimumLocation
+	for _, entry := range lt.entries {
+		if entry.location > start {
+			largest = max(largest, entry.location-start)
+			start = entry.location
+		}
+	}
+	return max(largest, maximumLocation-start)
+}
+
 // discardLocation is called when the reference-location map entry for
 // an object stored at a given location is discarded. Even though the
 // data of the object is still present, it can no longer be accessed.

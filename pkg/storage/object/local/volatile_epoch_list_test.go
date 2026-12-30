@@ -57,6 +57,13 @@ func TestVolatileEpochListWatermarkLookahead(t *testing.T) {
 		el := newEpochList(ctrl, 10000, 600)
 		require.Equal(t, t0, el.GetLeaseCutoffs().Watermark)
 		require.Equal(t, t0.Add(225*time.Second), el.GetLeaseCutoffs().Renewal)
+		require.Equal(t, local.LeaseTrackingStatistics{
+			MaximumLocation:            6000,
+			ExpiredBytes:               0,
+			RenewalDueBytes:            2240,
+			TimelineEntries:            300,
+			TimelineLargestBucketBytes: 20,
+		}, el.GetLeaseTrackingStatistics(el.GetLeaseCutoffs()))
 	})
 
 	t.Run("Full", func(t *testing.T) {
@@ -70,5 +77,15 @@ func TestVolatileEpochListWatermarkLookahead(t *testing.T) {
 		// Writing another 2500 bytes overwrites data up to
 		// location 4720, which was written at 473s.
 		require.Equal(t, t0.Add(473*time.Second), el.GetLeaseCutoffs().Renewal)
+
+		// Data up to location 1000 has already been
+		// overwritten.
+		require.Equal(t, local.LeaseTrackingStatistics{
+			MaximumLocation:            6000,
+			ExpiredBytes:               1220,
+			RenewalDueBytes:            3720,
+			TimelineEntries:            500,
+			TimelineLargestBucketBytes: 10,
+		}, el.GetLeaseTrackingStatistics(el.GetLeaseCutoffs()))
 	})
 }

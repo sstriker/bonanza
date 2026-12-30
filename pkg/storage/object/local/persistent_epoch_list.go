@@ -341,6 +341,13 @@ func (el *PersistentEpochList) GetLeaseCutoffs() object.LeaseCutoffs {
 	return el.leaseTracker.getLeaseCutoffs()
 }
 
+// GetLeaseTrackingStatistics returns properties of the data that is
+// still present in the store, given the cutoffs against which leases
+// are compared.
+func (el *PersistentEpochList) GetLeaseTrackingStatistics(leaseCutoffs object.LeaseCutoffs) LeaseTrackingStatistics {
+	return el.leaseTracker.getStatistics(leaseCutoffs, el.minimumLocation, el.getMaximumLocation())
+}
+
 // GetIncarnation returns the incarnation of the store, and the last
 // incarnations hash that was persisted alongside it.
 func (el *PersistentEpochList) GetIncarnation() ([]byte, []byte) {

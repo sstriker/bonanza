@@ -43,6 +43,11 @@ type EpochList interface {
 	// is still present in the store. The watermark never decreases.
 	GetLeaseCutoffs() object.LeaseCutoffs
 
+	// GetLeaseTrackingStatistics returns properties of the data
+	// that is still present in the store, given the cutoffs against
+	// which leases are compared.
+	GetLeaseTrackingStatistics(leaseCutoffs object.LeaseCutoffs) LeaseTrackingStatistics
+
 	// GetIncarnation returns the incarnation of the store, which
 	// changes whenever the store starts without access to the state
 	// needed to compute leases of existing objects. It also returns

@@ -91,6 +91,28 @@ func TestLocationTimeline(t *testing.T) {
 		require.False(t, lt.getSafeSince(location+1000).Before(watermark))
 	})
 
+	t.Run("Statistics", func(t *testing.T) {
+		// Data that was written before the timeline started has
+		// no lease, meaning it is below any cutoff.
+		var lt locationTimeline
+		lt.record(100, t0.Add(10*time.Second), time.Time{})
+		lt.record(150, t0.Add(20*time.Second), time.Time{})
+		require.Equal(t, uint64(100), lt.getBytesBelow(t0, 0, 400))
+		require.Equal(t, uint64(100), lt.getBytesBelow(t0.Add(10*time.Second), 0, 400))
+		require.Equal(t, uint64(150), lt.getBytesBelow(t0.Add(11*time.Second), 0, 400))
+		require.Equal(t, uint64(400), lt.getBytesBelow(t0.Add(21*time.Second), 0, 400))
+
+		// Data that has been overwritten is not considered.
+		require.Equal(t, uint64(30), lt.getBytesBelow(t0.Add(11*time.Second), 120, 400))
+		require.Equal(t, uint64(0), lt.getBytesBelow(t0.Add(11*time.Second), 160, 400))
+
+		// The largest bucket may be the one that is currently
+		// being written, or the one preceding the timeline.
+		require.Equal(t, uint64(250), lt.getLargestBucketBytes(0, 400))
+		require.Equal(t, uint64(100), lt.getLargestBucketBytes(0, 180))
+		require.Equal(t, uint64(50), lt.getLargestBucketBytes(80, 180))
+	})
+
 	t.Run("ThinningPreservesValidity", func(t *testing.T) {
 		// Reload a timeline that has an entry for every second,
 		// as written by older versions, and hand out leases

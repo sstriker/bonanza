@@ -52,6 +52,29 @@ type LeaseTrackingConfiguration struct {
 	SyncOnCleanShutdown func() error
 }
 
+// LeaseTrackingStatistics contains properties of the data stored in a
+// local object store that are relevant to the renewal of leases. They
+// are only used to expose metrics.
+type LeaseTrackingStatistics struct {
+	// The highest location up to which data has been written. It
+	// keeps increasing after the location-blob map has filled up.
+	MaximumLocation uint64
+
+	// The amount of data whose lease is below the watermark and the
+	// renewal cutoff, respectively. As it is not known which data
+	// is still being used, or has been superseded by a newer copy,
+	// this is an upper bound on the amount of data that will be
+	// rewritten to renew leases.
+	ExpiredBytes    uint64
+	RenewalDueBytes uint64
+
+	// The number of points in time at which writes are tracked, and
+	// the largest amount of data having the same lease. The latter
+	// is the amount of data that may become due for renewal at once.
+	TimelineEntries            int
+	TimelineLargestBucketBytes uint64
+}
+
 // incarnationSizeBytes is the size of incarnations that are generated
 // when no lease tracking state is present.
 const incarnationSizeBytes = 16
@@ -209,6 +232,21 @@ func (lt *leaseTracker) getLeaseCutoffs() object.LeaseCutoffs {
 		return object.LeaseCutoffs{}
 	}
 	return lt.leaseCutoffs
+}
+
+// getStatistics returns properties of the data stored between the
+// minimum and maximum location that are exposed as metrics.
+func (lt *leaseTracker) getStatistics(leaseCutoffs object.LeaseCutoffs, minimumLocation, maximumLocation uint64) LeaseTrackingStatistics {
+	statistics := LeaseTrackingStatistics{
+		MaximumLocation: maximumLocation,
+	}
+	if lt != nil {
+		statistics.ExpiredBytes = lt.locationTimeline.getBytesBelow(leaseCutoffs.Watermark, minimumLocation, maximumLocation)
+		statistics.RenewalDueBytes = lt.locationTimeline.getBytesBelow(leaseCutoffs.Renewal, minimumLocation, maximumLocation)
+		statistics.TimelineEntries = len(lt.locationTimeline.entries)
+		statistics.TimelineLargestBucketBytes = lt.locationTimeline.getLargestBucketBytes(minimumLocation, maximumLocation)
+	}
+	return statistics
 }
 
 // getPersistentState returns the state that needs to be persisted to

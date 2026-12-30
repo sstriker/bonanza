@@ -118,6 +118,10 @@ func (el *volatileEpochList) GetLeaseCutoffs() object.LeaseCutoffs {
 	return el.leaseTracker.getLeaseCutoffs()
 }
 
+func (el *volatileEpochList) GetLeaseTrackingStatistics(leaseCutoffs object.LeaseCutoffs) LeaseTrackingStatistics {
+	return el.leaseTracker.getStatistics(leaseCutoffs, el.epochState.MinimumLocation, el.epochState.MaximumLocation)
+}
+
 func (el *volatileEpochList) InvalidateLeases() {
 	el.leaseTracker.invalidate()
 	el.updateWatermark()

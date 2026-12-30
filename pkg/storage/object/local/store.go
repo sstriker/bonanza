@@ -30,6 +30,10 @@ type Store interface {
 	// proactively. See EpochList.GetLeaseCutoffs().
 	GetLeaseCutoffs() object.LeaseCutoffs
 
+	// GetLeaseTrackingStatistics returns properties of the data
+	// stored that are relevant to the renewal of leases.
+	GetLeaseTrackingStatistics() LeaseTrackingStatistics
+
 	// GetIncarnation returns the incarnation of the store, and the
 	// last incarnations hash that was persisted alongside it. See
 	// EpochList.GetIncarnation().
@@ -367,4 +371,14 @@ func (s *store) GetLeaseCutoffs() object.LeaseCutoffs {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 	return s.epochList.GetLeaseCutoffs()
+}
+
+func (s *store) GetLeaseTrackingStatistics() LeaseTrackingStatistics {
+	// Obtain the cutoffs before locking, as computing them may call
+	// into this store.
+	leaseCutoffs := s.getLeaseCutoffs()
+
+	s.lock.RLock()
+	defer s.lock.RUnlock()
+	return s.epochList.GetLeaseTrackingStatistics(leaseCutoffs)
 }
