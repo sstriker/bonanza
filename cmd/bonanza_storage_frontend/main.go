@@ -127,6 +127,7 @@ func serve[TLease any](
 	tagResolver := tag_leaserenewing.NewResolver(
 		tag.NewStore(baseTagResolver, tagUpdater),
 		objectUploader,
+		clock.SystemClock,
 		objectStoreSemaphore,
 		maximumUnfinalizedParentsLimit,
 	)
