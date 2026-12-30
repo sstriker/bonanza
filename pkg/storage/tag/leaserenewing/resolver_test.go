@@ -53,15 +53,18 @@ func TestResolver(t *testing.T) {
 
 	tagStore := NewMockTagStore(ctrl)
 	objectUploader := NewMockObjectUploader(ctrl)
-	resolver := leaserenewing.NewResolver[object.Namespace, object.GlobalReference, any](
-		tagStore,
+	graphRenewer := leaserenewing.NewGraphRenewer[object.GlobalReference, any](
 		objectUploader,
-		clock.SystemClock,
 		semaphore.NewWeighted(10),
 		object.NewLimit(object_pb.Limit_builder{
 			Count:     4,
 			SizeBytes: 100000,
 		}.Build()),
+	)
+	resolver := leaserenewing.NewResolver[object.Namespace, object.GlobalReference, any](
+		tagStore,
+		graphRenewer,
+		clock.SystemClock,
 	)
 
 	// Run the worker loop in the background.
@@ -70,7 +73,7 @@ func TestResolver(t *testing.T) {
 	workerDone.Add(1)
 	go func() {
 		defer workerDone.Done()
-		for resolver.ProcessSingleObject(workerCtx) {
+		for graphRenewer.ProcessSingleObject(workerCtx) {
 		}
 	}()
 	defer func() {
@@ -326,13 +329,15 @@ func TestResolver(t *testing.T) {
 			// dequeued.
 			smallResolver := leaserenewing.NewResolver[object.Namespace, object.GlobalReference, any](
 				tagStore,
-				objectUploader,
+				leaserenewing.NewGraphRenewer[object.GlobalReference, any](
+					objectUploader,
+					semaphore.NewWeighted(10),
+					object.NewLimit(object_pb.Limit_builder{
+						Count:     1,
+						SizeBytes: 100000,
+					}.Build()),
+				),
 				clock.SystemClock,
-				semaphore.NewWeighted(10),
-				object.NewLimit(object_pb.Limit_builder{
-					Count:     1,
-					SizeBytes: 100000,
-				}.Build()),
 			)
 			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, false, false, nil)
 

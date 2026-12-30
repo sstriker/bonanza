@@ -3,7 +3,10 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "leaserenewing",
-    srcs = ["resolver.go"],
+    srcs = [
+        "graph_renewer.go",
+        "resolver.go",
+    ],
     importpath = "bonanza.build/pkg/storage/tag/leaserenewing",
     visibility = ["//visibility:public"],
     deps = [

@@ -124,15 +124,18 @@ func serve[TLease any](
 		)
 	}
 
-	tagResolver := tag_leaserenewing.NewResolver(
-		tag.NewStore(baseTagResolver, tagUpdater),
+	graphRenewer := tag_leaserenewing.NewGraphRenewer(
 		objectUploader,
-		clock.SystemClock,
 		objectStoreSemaphore,
 		maximumUnfinalizedParentsLimit,
 	)
+	tagResolver := tag_leaserenewing.NewResolver(
+		tag.NewStore(baseTagResolver, tagUpdater),
+		graphRenewer,
+		clock.SystemClock,
+	)
 	dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-		for tagResolver.ProcessSingleObject(ctx) {
+		for graphRenewer.ProcessSingleObject(ctx) {
 		}
 		return nil
 	})
