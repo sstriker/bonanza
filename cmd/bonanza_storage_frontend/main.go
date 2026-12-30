@@ -124,21 +124,54 @@ func serve[TLease any](
 		)
 	}
 
-	graphRenewer := tag_leaserenewing.NewGraphRenewer(
-		objectUploader,
-		objectStoreSemaphore,
-		maximumUnfinalizedParentsLimit,
+	// Leases that prevent objects from being complete are renewed
+	// while clients are waiting, using the same concurrency limit as
+	// uploads. All others are renewed in the background. Use a
+	// separate concurrency limit for these, so that they can't use up
+	// the capacity that is available to clients.
+	leaseRenewalConcurrency := configuration.GetLeaseRenewalConcurrency()
+	if leaseRenewalConcurrency <= 0 {
+		return status.Error(codes.InvalidArgument, "Lease renewal concurrency must be positive")
+	}
+	maximumQueuedLeaseRenewals := configuration.GetMaximumQueuedLeaseRenewals()
+	if maximumQueuedLeaseRenewals == 0 {
+		return status.Error(codes.InvalidArgument, "Maximum queued lease renewals must be positive")
+	}
+	startGraphRenewer := func(renewLeases bool, graphRenewerSemaphore *semaphore.Weighted) *tag_leaserenewing.GraphRenewer[object.GlobalReference, TLease] {
+		graphRenewer := tag_leaserenewing.NewGraphRenewer(
+			objectUploader,
+			graphRenewerSemaphore,
+			maximumUnfinalizedParentsLimit,
+			renewLeases,
+		)
+		dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			for graphRenewer.ProcessSingleObject(ctx) {
+			}
+			return nil
+		})
+		return graphRenewer
+	}
+	backgroundRenewer := tag_leaserenewing.NewBackgroundRenewer[object.Namespace](
+		tagUpdater,
+		startGraphRenewer( /* renewLeases = */ true, semaphore.NewWeighted(leaseRenewalConcurrency)),
+		clock.SystemClock,
+		util.DefaultErrorLogger,
+		int(maximumQueuedLeaseRenewals),
+		/* retryInterval = */ time.Minute,
 	)
+	for i := int64(0); i < leaseRenewalConcurrency; i++ {
+		dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			for backgroundRenewer.ProcessSingleTag(ctx) {
+			}
+			return nil
+		})
+	}
 	tagResolver := tag_leaserenewing.NewResolver(
 		tag.NewStore(baseTagResolver, tagUpdater),
-		graphRenewer,
+		startGraphRenewer( /* renewLeases = */ false, objectStoreSemaphore),
+		backgroundRenewer,
 		clock.SystemClock,
 	)
-	dependenciesGroup.Go(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
-		for graphRenewer.ProcessSingleObject(ctx) {
-		}
-		return nil
-	})
 
 	if err := bb_grpc.NewServersFromConfigurationAndServe(
 		configuration.GetGrpcServers(),

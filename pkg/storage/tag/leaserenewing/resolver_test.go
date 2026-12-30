@@ -60,10 +60,13 @@ func TestResolver(t *testing.T) {
 			Count:     4,
 			SizeBytes: 100000,
 		}.Build()),
+		/* renewLeases = */ false,
 	)
+	leaseRenewalQueue := NewMockLeaseRenewalQueue(ctrl)
 	resolver := leaserenewing.NewResolver[object.Namespace, object.GlobalReference, any](
 		tagStore,
 		graphRenewer,
+		leaseRenewalQueue,
 		clock.SystemClock,
 	)
 
@@ -160,8 +163,10 @@ func TestResolver(t *testing.T) {
 
 		t.Run("CompleteRenewalDue", func(t *testing.T) {
 			// Callers should not need to wait for leases
-			// that are valid, but due for renewal.
+			// that are valid, but due for renewal. Those
+			// should be renewed in the background.
 			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, true, true, nil)
+			leaseRenewalQueue.EXPECT().EnqueueLeaseRenewal(namespace, key1, signedValue1)
 
 			actualSignedValue, complete, renewalDue, err := resolver.ResolveTag(ctx, namespace, key1, nil)
 			require.NoError(t, err)
@@ -202,6 +207,27 @@ func TestResolver(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, complete)
 			require.False(t, renewalDue)
+			require.Equal(t, signedValue1, actualSignedValue)
+		})
+
+		t.Run("RenewedRenewalDue", func(t *testing.T) {
+			// Only the leases that prevent the DAG from
+			// being complete are renewed right away. If
+			// others are due for renewal, that is left to
+			// the background.
+			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, false, false, nil)
+			gomock.InOrder(
+				objectUploader.EXPECT().
+					UploadObject(gomock.Any(), namespace.WithLocalReference(root1Contents.GetLocalReference()), nil, nil, true, false).
+					Return(object.UploadObjectComplete[any]{Lease: "Root 1 lease", RenewalDue: true}, nil),
+				tagStore.EXPECT().UpdateTag(gomock.Any(), namespace, key1, signedValue1, "Root 1 lease"),
+				leaseRenewalQueue.EXPECT().EnqueueLeaseRenewal(namespace, key1, signedValue1),
+			)
+
+			actualSignedValue, complete, renewalDue, err := resolver.ResolveTag(ctx, namespace, key1, nil)
+			require.NoError(t, err)
+			require.True(t, complete)
+			require.True(t, renewalDue)
 			require.Equal(t, signedValue1, actualSignedValue)
 		})
 
@@ -336,7 +362,9 @@ func TestResolver(t *testing.T) {
 						Count:     1,
 						SizeBytes: 100000,
 					}.Build()),
+					/* renewLeases = */ false,
 				),
+				leaseRenewalQueue,
 				clock.SystemClock,
 			)
 			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, false, false, nil)
@@ -354,7 +382,7 @@ func TestResolver(t *testing.T) {
 		"Complete OK":            10,
 		"Outdated OK":            10,
 		"RenewalDue OK":          10,
-		"Renewed OK":             30,
+		"Renewed OK":             40,
 		"Incomplete OK":          10,
 		"Failed Unavailable":     10,
 		"Failed InvalidArgument": 10,

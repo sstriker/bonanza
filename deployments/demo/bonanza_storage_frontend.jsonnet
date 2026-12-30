@@ -22,6 +22,8 @@ local statePath = std.extVar('STATE_PATH');
     sizeBytes: 16 * 1024 * 1024,
   },
   watermarkPollInterval: '10s',
+  leaseRenewalConcurrency: 25,
+  maximumQueuedLeaseRenewals: 10000,
 
   shardsReplicaA: {
     [std.toString(shard)]: {

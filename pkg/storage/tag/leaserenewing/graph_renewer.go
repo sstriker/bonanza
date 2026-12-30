@@ -41,6 +41,7 @@ type GraphRenewer[TReference Reference[TReference], TLease any] struct {
 	objectUploader                 object.Uploader[TReference, TLease]
 	objectStoreSemaphore           *semaphore.Weighted
 	maximumUnfinalizedParentsLimit object.Limit
+	renewLeases                    bool
 
 	// Fields protected by lock.
 	lock                             sync.Mutex
@@ -53,15 +54,21 @@ type GraphRenewer[TReference Reference[TReference], TLease any] struct {
 // NewGraphRenewer creates a GraphRenewer that does not have any objects
 // queued. ProcessSingleObject() needs to be called repeatedly to
 // process the objects whose leases need to be renewed.
+//
+// If renewLeases is set, all leases that are due for renewal are
+// renewed. If not, this is only done for the ones that prevent the graph
+// from being complete.
 func NewGraphRenewer[TReference Reference[TReference], TLease any](
 	objectUploader object.Uploader[TReference, TLease],
 	objectStoreSemaphore *semaphore.Weighted,
 	maximumUnfinalizedParentsLimit object.Limit,
+	renewLeases bool,
 ) *GraphRenewer[TReference, TLease] {
 	return &GraphRenewer[TReference, TLease]{
 		objectUploader:                 objectUploader,
 		objectStoreSemaphore:           objectStoreSemaphore,
 		maximumUnfinalizedParentsLimit: maximumUnfinalizedParentsLimit,
+		renewLeases:                    renewLeases,
 
 		remainingUnfinalizedParentsLimit: maximumUnfinalizedParentsLimit,
 		objectsByReference:               map[TReference]*objectState[TReference, TLease]{},
@@ -85,7 +92,7 @@ func (gr *GraphRenewer[TReference, TLease]) RenewLease(ctx context.Context, refe
 			/* contents = */ nil,
 			/* childrenLeases = */ nil,
 			/* wantContentsIfIncomplete = */ false,
-			/* renewLeases = */ false,
+			gr.renewLeases,
 		)
 		gr.objectStoreSemaphore.Release(1)
 		if err != nil {
@@ -205,7 +212,7 @@ func (gr *GraphRenewer[TReference, TLease]) ProcessSingleObject(ctx context.Cont
 			/* contents = */ nil,
 			/* childrenLeases = */ nil,
 			/* wantContentsIfIncomplete = */ localReference.GetDegree() > 0,
-			/* renewLeases = */ false,
+			gr.renewLeases,
 		)
 		gr.objectStoreSemaphore.Release(1)
 
@@ -318,7 +325,7 @@ func (gr *GraphRenewer[TReference, TLease]) finalizeParentLocked(o *objectState[
 			/* contents = */ nil,
 			hasUnfinalizedChildren.leases,
 			/* wantContentsIfIncomplete = */ false,
-			/* renewLeases = */ false,
+			gr.renewLeases,
 		)
 		gr.objectStoreSemaphore.Release(1)
 
