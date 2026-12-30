@@ -79,9 +79,15 @@ gomock(
 gomock(
     name = "mocks_tag",
     out = "mocks_tag_test.go",
-    interfaces = ["UpdaterForTesting"],
+    interfaces = [
+        "LeaseRenewalQueueForTesting",
+        "UpdaterForTesting",
+    ],
     library = "//pkg/storage/tag",
-    mock_names = {"UpdaterForTesting": "MockTagUpdater"},
+    mock_names = {
+        "LeaseRenewalQueueForTesting": "MockLeaseRenewalQueue",
+        "UpdaterForTesting": "MockTagUpdater",
+    },
     mockgen_model_library = "@org_uber_go_mock//mockgen/model",
     mockgen_tool = "@org_uber_go_mock//mockgen",
     package = "dag_test",

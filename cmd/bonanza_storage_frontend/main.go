@@ -193,6 +193,7 @@ func serve[TLease any](
 					objectUploader,
 					objectStoreSemaphore,
 					tagUpdater,
+					backgroundRenewer,
 					configuration.GetMaximumUnfinalizedDagsCount(),
 					maximumUnfinalizedParentsLimit,
 				),
