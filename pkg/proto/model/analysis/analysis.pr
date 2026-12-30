@@ -44,6 +44,22 @@ message ExecuteRequest {
   google.protobuf.Duration execution_timeout = 3;
 }
 
+// The progress of executing an action, reported by functions that
+// execute actions.
+message ExecutionProgress {
+  enum Stage {
+    // The action is queued in the scheduler, waiting for a worker
+    // to become available.
+    QUEUED = 0;
+
+    // The action is executing on a worker.
+    EXECUTING = 1;
+  }
+
+  // The stage of execution the action is currently in.
+  Stage stage = 1;
+}
+
 message AnalysisEncoders {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
@@ -1833,11 +1849,15 @@ message HttpFileContents {
 
   message Progress {
     option (bonanza.model.evaluation.description.progress_description) = {
-      template: "{downloaded}"
+      template: "{execution.stage}, {downloaded}"
     };
 
-    // The number of bytes of the file that have been downloaded.
+    // The number of bytes of the file that have been downloaded by the
+    // worker that is currently fetching it.
     bonanza.model.evaluation.ProgressCounter downloaded = 1;
+
+    // The progress of executing the action that fetches the file.
+    ExecutionProgress execution = 2;
   }
 
   message Value {
@@ -2608,20 +2628,11 @@ message RawActionResult {
 
   message Progress {
     option (bonanza.model.evaluation.description.progress_description) = {
-      template: "{stage}"
+      template: "{execution.stage}"
     };
 
-    enum Stage {
-      // The action is queued in the scheduler, waiting for a worker
-      // to become available.
-      QUEUED = 0;
-
-      // The action is executing on a worker.
-      EXECUTING = 1;
-    }
-
-    // The stage of execution the action is currently in.
-    Stage stage = 1;
+    // The progress of executing the action.
+    ExecutionProgress execution = 1;
   }
 
   message Value {

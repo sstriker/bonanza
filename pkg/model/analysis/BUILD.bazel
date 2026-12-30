@@ -46,6 +46,7 @@ go_library(
         "directory_creation_parameters.go",
         "empty_default_info.go",
         "exec_transition.go",
+        "execution_progress.go",
         "file_access_parameters.go",
         "file_creation_parameters.go",
         "file_root.go",

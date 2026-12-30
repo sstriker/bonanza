@@ -15,6 +15,7 @@ import (
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	model_fetch_pb "bonanza.build/pkg/proto/model/fetch"
+	"bonanza.build/pkg/remoteexecution"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
 
@@ -83,6 +84,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 	)
 	var resultReference *model_core.Decodable[TReference]
 	var errExecution error
+	var event model_fetch_pb.EventView
 	for update := range c.executionClient.RunAction(
 		ctx,
 		fetchPlatformECDHPublicKey,
@@ -98,14 +100,14 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 		&resultReference,
 		&errExecution,
 	) {
-		// Report the number of bytes downloaded by the fetcher.
-		// The fetcher does not provide an event reference if
-		// the event message is empty.
-		if !update.HasEvent {
-			continue
+		// Report the number of bytes downloaded by the fetcher
+		// that is currently executing the action. The fetcher
+		// does not provide an event reference if the event
+		// message is empty.
+		if update.HasEvent || update.Stage != remoteexecution.ExecutionStageExecuting {
+			event = model_fetch_pb.EventView{}
 		}
-		var event model_fetch_pb.EventView
-		if update.Event != nil {
+		if update.HasEvent && update.Event != nil {
 			m, err := actionEncoders.Readers.FetchEvent.ReadObject(ctx, *update.Event)
 			if err != nil {
 				return PatchedHTTPFileContentsValue[TMetadata]{}, fmt.Errorf("failed to read execution event: %w", err)
@@ -116,7 +118,8 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 			SetDownloaded((&model_evaluation_pb.ProgressCounterBuilder{}).
 				SetCurrent(event.GetDownloadedSizeBytes()).
 				SetTotal(event.GetTotalSizeBytes()).
-				SetUnit(model_evaluation_pb.ProgressCounter_BYTES).Build()))
+				SetUnit(model_evaluation_pb.ProgressCounter_BYTES).Build()).
+			SetExecution(newExecutionProgress(update).Build()))
 	}
 	if errExecution != nil {
 		return PatchedHTTPFileContentsValue[TMetadata]{}, errExecution

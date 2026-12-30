@@ -58,6 +58,41 @@ func (x DirectoryLayout) String() string {
 	return strconv.Itoa(int(x))
 }
 
+type ExecutionProgress_Stage int32
+
+const (
+	ExecutionProgress_QUEUED    ExecutionProgress_Stage = 0
+	ExecutionProgress_EXECUTING ExecutionProgress_Stage = 1
+)
+
+// Enum value maps for ExecutionProgress_Stage.
+var (
+	ExecutionProgress_Stage_name = map[int32]string{
+		0: "QUEUED",
+		1: "EXECUTING",
+	}
+	ExecutionProgress_Stage_value = map[string]int32{
+		"QUEUED":    0,
+		"EXECUTING": 1,
+	}
+)
+
+// Enum returns a pointer to a copy of the enum value.
+func (x ExecutionProgress_Stage) Enum() *ExecutionProgress_Stage {
+	p := new(ExecutionProgress_Stage)
+	*p = x
+	return p
+}
+
+// String returns the name of the enum value, or its number if it
+// does not have a name.
+func (x ExecutionProgress_Stage) String() string {
+	if name, ok := ExecutionProgress_Stage_name[int32(x)]; ok {
+		return name
+	}
+	return strconv.Itoa(int(x))
+}
+
 type ExtractOptions_Format int32
 
 const (
@@ -179,41 +214,6 @@ func (x QueryTarget_DefinitionDetail) Enum() *QueryTarget_DefinitionDetail {
 // does not have a name.
 func (x QueryTarget_DefinitionDetail) String() string {
 	if name, ok := QueryTarget_DefinitionDetail_name[int32(x)]; ok {
-		return name
-	}
-	return strconv.Itoa(int(x))
-}
-
-type RawActionResult_Progress_Stage int32
-
-const (
-	RawActionResult_Progress_QUEUED    RawActionResult_Progress_Stage = 0
-	RawActionResult_Progress_EXECUTING RawActionResult_Progress_Stage = 1
-)
-
-// Enum value maps for RawActionResult_Progress_Stage.
-var (
-	RawActionResult_Progress_Stage_name = map[int32]string{
-		0: "QUEUED",
-		1: "EXECUTING",
-	}
-	RawActionResult_Progress_Stage_value = map[string]int32{
-		"QUEUED":    0,
-		"EXECUTING": 1,
-	}
-)
-
-// Enum returns a pointer to a copy of the enum value.
-func (x RawActionResult_Progress_Stage) Enum() *RawActionResult_Progress_Stage {
-	p := new(RawActionResult_Progress_Stage)
-	*p = x
-	return p
-}
-
-// String returns the name of the enum value, or its number if it
-// does not have a name.
-func (x RawActionResult_Progress_Stage) String() string {
-	if name, ok := RawActionResult_Progress_Stage_name[int32(x)]; ok {
 		return name
 	}
 	return strconv.Itoa(int(x))
@@ -581,6 +581,98 @@ func (v ExecuteRequestView) HasUnknownFields() bool {
 		}
 		return false
 	})
+}
+
+// ExecutionProgressView is a read-only view of message bonanza.model.analysis.ExecutionProgress.
+type ExecutionProgressView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (ExecutionProgressView) FromValidatedRegion(r protorecord.Region) ExecutionProgressView {
+	return ExecutionProgressView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.ExecutionProgress. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (ExecutionProgressView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("ExecutionProgress").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.ExecutionProgress
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v ExecutionProgressView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (ExecutionProgressView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return ExecutionProgressView{}, err
+	}
+	return ExecutionProgressView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.ExecutionProgress.
+func (ExecutionProgressView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateInt(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedInt(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ExecutionProgress", "stage", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetStage returns the value of field stage.
+func (v ExecutionProgressView) GetStage() ExecutionProgress_Stage {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return ExecutionProgress_Stage(protorecord.DecodeInt(payload))
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v ExecutionProgressView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v ExecutionProgressView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v ExecutionProgressView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
 }
 
 // AnalysisEncodersView is a read-only view of message bonanza.model.analysis.AnalysisEncoders.
@@ -14998,6 +15090,10 @@ func (HttpFileContents_ProgressView) validate(r protorecord.Region, maximumDepth
 			if err := protorecord.ValidateMessageField[evaluation.ProgressCounterView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.HttpFileContents.Progress", "downloaded", err)
 			}
+		case 2:
+			if err := protorecord.ValidateMessageField[ExecutionProgressView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.HttpFileContents.Progress", "execution", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -15012,6 +15108,11 @@ func (HttpFileContents_ProgressView) validate(r protorecord.Region, maximumDepth
 // GetDownloaded returns the value of field downloaded.
 func (v HttpFileContents_ProgressView) GetDownloaded() evaluation.ProgressCounterView {
 	return evaluation.ProgressCounterView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// GetExecution returns the value of field execution.
+func (v HttpFileContents_ProgressView) GetExecution() ExecutionProgressView {
+	return ExecutionProgressView{Message: protorecord.GetRecordMessage(v.Message, 2)}
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -15030,10 +15131,12 @@ func (v HttpFileContents_ProgressView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v HttpFileContents_ProgressView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0xc, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return evaluation.ProgressCounterView{Message: element}.HasUnknownFields()
+		case 2:
+			return ExecutionProgressView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -23287,13 +23390,8 @@ func (RawActionResult_ProgressView) validate(r protorecord.Region, maximumDepth,
 	for num, field := range record.Fields() {
 		switch num {
 		case 1:
-			payload := field.Region.Raw()
-			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
-				return protorecord.ValidateInt(value, 32)
-			}, func(value []byte) error {
-				return protorecord.ValidatePackedInt(value, 32)
-			}); err != nil {
-				return protorecord.FieldError("bonanza.model.analysis.RawActionResult.Progress", "stage", err)
+			if err := protorecord.ValidateMessageField[ExecutionProgressView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RawActionResult.Progress", "execution", err)
 			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
@@ -23306,10 +23404,9 @@ func (RawActionResult_ProgressView) validate(r protorecord.Region, maximumDepth,
 	return nil
 }
 
-// GetStage returns the value of field stage.
-func (v RawActionResult_ProgressView) GetStage() RawActionResult_Progress_Stage {
-	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
-	return RawActionResult_Progress_Stage(protorecord.DecodeInt(payload))
+// GetExecution returns the value of field execution.
+func (v RawActionResult_ProgressView) GetExecution() ExecutionProgressView {
+	return ExecutionProgressView{Message: protorecord.GetRecordMessage(v.Message, 1)}
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -23328,7 +23425,13 @@ func (v RawActionResult_ProgressView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v RawActionResult_ProgressView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return ExecutionProgressView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
 }
 
 // RawActionResult_ValueView is a read-only view of message bonanza.model.analysis.RawActionResult.Value.
