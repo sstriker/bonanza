@@ -163,6 +163,13 @@ func (gr *GraphRenewer[TReference, TLease]) detachObjectStateLocked(o *objectSta
 func (gr *GraphRenewer[TReference, TLease]) getPendingObject(ctx context.Context) (*objectState[TReference, TLease], error) {
 	gr.lock.Lock()
 	for {
+		// Processing objects may cause more of them to be
+		// queued. Don't continue until none are left if the
+		// context is canceled.
+		if ctx.Err() != nil {
+			gr.lock.Unlock()
+			return nil, util.StatusFromContext(ctx)
+		}
 		if len(gr.pendingObjects.Slice) > 0 && gr.remainingUnfinalizedParentsLimit.AcquireParentAndChildren(gr.pendingObjects.Slice[0].reference.GetLocalReference()) {
 			o := heap.Pop(&gr.pendingObjects).(*objectState[TReference, TLease])
 			gr.lock.Unlock()
@@ -187,8 +194,8 @@ func (gr *GraphRenewer[TReference, TLease]) ProcessSingleObject(ctx context.Cont
 	// Calls against storage are not associated with the context
 	// of any of the callers, as multiple callers may depend on the
 	// outcome.
-	if err := util.AcquireSemaphore(context.Background(), gr.objectStoreSemaphore, 1); err != nil {
-		panic(err)
+	if util.AcquireSemaphore(ctx, gr.objectStoreSemaphore, 1) != nil {
+		return false
 	}
 	go func() {
 		localReference := o.reference.GetLocalReference()
