@@ -852,7 +852,7 @@ func (bq *InMemoryBuildQueue) Synchronize(ctx context.Context, request *remotewo
 		if reason == nil {
 			return nil, status.Error(codes.InvalidArgument, "Provided rejection reason is not an error")
 		}
-		w.currentTask.fail(bq, "RejectedByWorker", util.StatusWrap(reason, "Action rejected by worker"), true)
+		w.currentTask.fail(bq, "RejectedByWorker", status.Convert(util.StatusWrap(reason, "Action rejected by worker")), true)
 	case remoteworker_pb.CurrentState_Executing_case:
 		if !w.isRunningCorrectTask(request.GetCurrentState().GetExecuting().GetTaskUuid()) {
 			// Don't block when obtaining a task, so that we
@@ -962,8 +962,8 @@ func getPaginationInfo(n int, pageSize uint32, f func(int) bool) (*buildqueuesta
 // contacts the scheduler, it is requested to stop executing the
 // operation.
 func (bq *InMemoryBuildQueue) KillOperations(ctx context.Context, request *buildqueuestate_pb.KillOperationsRequest) (*emptypb.Empty, error) {
-	failureErr := status.ErrorProto(request.GetStatus())
-	if failureErr == nil {
+	failureStatus := status.FromProto(request.GetStatus())
+	if failureStatus.Code() == codes.OK {
 		return nil, status.Error(codes.InvalidArgument, "Provided status is not an error")
 	}
 
@@ -975,7 +975,7 @@ func (bq *InMemoryBuildQueue) KillOperations(ctx context.Context, request *build
 			bq.leave()
 			return nil, status.Errorf(codes.NotFound, "Operation %#v not found", request.GetFilter().GetOperationName())
 		}
-		o.task.fail(bq, "KilledOperationName", failureErr, false)
+		o.task.fail(bq, "KilledOperationName", failureStatus, false)
 		bq.leave()
 		return &emptypb.Empty{}, nil
 	case buildqueuestate_pb.KillOperationsRequest_Filter_SizeClassQueueWithoutWorkers_case:
@@ -989,7 +989,7 @@ func (bq *InMemoryBuildQueue) KillOperations(ctx context.Context, request *build
 		if len(scq.workers) > 0 {
 			return nil, status.Error(codes.FailedPrecondition, "Cannot kill operations, as size class queue still has workers")
 		}
-		scq.rootInvocation.failAllQueuedOperations(bq, "KilledSizeClassQueueWithoutWorkers", failureErr)
+		scq.rootInvocation.failAllQueuedOperations(bq, "KilledSizeClassQueueWithoutWorkers", failureStatus)
 		return &emptypb.Empty{}, nil
 	default:
 		return nil, status.Error(codes.InvalidArgument, "Unknown filter provided")
@@ -1655,7 +1655,7 @@ func (scq *sizeClassQueue) remove(bq *InMemoryBuildQueue) {
 	scq.rootInvocation.failAllQueuedOperations(
 		bq,
 		"WorkersDisappeared",
-		status.Error(codes.Unavailable, "Workers for this public key and size class disappeared while task was queued"),
+		status.New(codes.Unavailable, "Workers for this public key and size class disappeared while task was queued"),
 	)
 	scq.invocationsMetrics[0].removedTotal.Inc()
 
@@ -1690,7 +1690,7 @@ func (scq *sizeClassQueue) removeStaleWorker(bq *InMemoryBuildQueue, workerKey w
 		t.fail(
 			bq,
 			"WorkerDisappeared",
-			status.Errorf(codes.Unavailable, "Worker %s disappeared while task was executing", workerKey),
+			status.Newf(codes.Unavailable, "Worker %s disappeared while task was executing", workerKey),
 			/* completedByWorker = */ false,
 		)
 	}
@@ -2125,10 +2125,10 @@ func (i *invocation) isPreferred(j *invocation, tieBreaker bool) bool {
 	return si < sj || (si == sj && tieBreaker)
 }
 
-func (i *invocation) failAllQueuedOperations(bq *InMemoryBuildQueue, result string, failureErr error) {
+func (i *invocation) failAllQueuedOperations(bq *InMemoryBuildQueue, result string, failureStatus *status.Status) {
 	// Recursively cancel operations belonging to nested invocations.
 	for i.queuedChildren.Len() > 0 {
-		i.queuedChildren[len(i.queuedChildren)-1].failAllQueuedOperations(bq, result, failureErr)
+		i.queuedChildren[len(i.queuedChildren)-1].failAllQueuedOperations(bq, result, failureStatus)
 	}
 
 	// Cancel operations directly belonging to this invocation.
@@ -2136,7 +2136,7 @@ func (i *invocation) failAllQueuedOperations(bq *InMemoryBuildQueue, result stri
 		i.queuedOperations[i.queuedOperations.Len()-1].task.fail(
 			bq,
 			result,
-			failureErr,
+			failureStatus,
 			/* completedByWorker = */ false,
 		)
 	}
@@ -2283,8 +2283,8 @@ func (o *operation) waitExecution(bq *InMemoryBuildQueue, out remoteexecution_pb
 		}.Build()
 		done := false
 		if t.initialSizeClassLearner == nil {
-			if err := t.failureErr; err != nil {
-				return err
+			if t.failureStatus != nil {
+				return t.failureStatus.Err()
 			}
 			response.SetCompleted(remoteexecution_pb.ExecuteResponse_Completed_builder{
 				CompletionEvent: t.lastExecutionEvent,
@@ -2374,7 +2374,7 @@ func (o *operation) remove(bq *InMemoryBuildQueue) {
 		t.fail(
 			bq,
 			"NoWaitingClients",
-			status.Error(codes.Canceled, "Task no longer has any waiting clients"),
+			status.New(codes.Canceled, "Task no longer has any waiting clients"),
 			/* completedByWorker = */ false,
 		)
 		t.registerCompletedStageFinished(bq)
@@ -2462,7 +2462,7 @@ type task struct {
 
 	lastExecutionEvent  *encryptedaction_pb.Event
 	executionEventsSeen uint
-	failureErr          error
+	failureStatus       *status.Status
 	stageChangeWakeup   chan struct{}
 }
 
@@ -2728,15 +2728,15 @@ func (t *task) complete(bq *InMemoryBuildQueue, completed *remoteworker_pb.Curre
 	}
 }
 
-func (t *task) fail(bq *InMemoryBuildQueue, result string, failureErr error, completedByWorker bool) {
+func (t *task) fail(bq *InMemoryBuildQueue, result string, failureStatus *status.Status, completedByWorker bool) {
 	if t.initialSizeClassLearner == nil {
 		return
 	}
 
-	t.leaveQueuedOrExecutingStage(bq, result, status.Code(failureErr).String(), completedByWorker)
+	t.leaveQueuedOrExecutingStage(bq, result, failureStatus.Code().String(), completedByWorker)
 	t.initialSizeClassLearner.Abandoned()
 	t.initialSizeClassLearner = nil
-	t.failureErr = failureErr
+	t.failureStatus = failureStatus
 	t.markCompleted(bq)
 }
 
@@ -3162,7 +3162,7 @@ func (w *worker) getCurrentOrNextTask(ctx context.Context, bq *InMemoryBuildQueu
 		t.fail(
 			bq,
 			"HitWorkerTaskRetryLimit",
-			status.Errorf(
+			status.Newf(
 				codes.Internal,
 				"Attempted to execute task %d times, but it never completed. This task may cause worker %s to crash.",
 				t.retryCount+1,
