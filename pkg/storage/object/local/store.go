@@ -21,7 +21,9 @@ import (
 //
 // Leases returned by UploadObject() are expressed as points in time.
 // The object is guaranteed to be present as long as the watermark does
-// not exceed the lease.
+// not exceed the lease. UploadObject() does not report whether leases
+// are due for renewal. Callers can determine this by comparing leases
+// against GetLeaseCutoffs().
 type Store interface {
 	object.Store[object.FlatReference, time.Time]
 
@@ -77,7 +79,7 @@ var (
 			Namespace: "bonanza",
 			Subsystem: "object",
 			Name:      "local_store_writes_total",
-			Help:      "Number of objects written to the local object store, labeled with the operation that wrote it, and whether the object was absent (\"new\") or needed to be refreshed due to its position in the ring buffer (\"refresh_position\"), its lease being below the watermark (\"refresh_lease_expired\"), or its lease only being below the renewal cutoff (\"refresh_lease_due\"). Objects needing to be refreshed both due to their position and their lease are counted as \"refresh_position\". Writes are counted once the contents of the object are written, even if indexing the object fails afterwards.",
+			Help:      "Number of objects written to the local object store, labeled with the operation that wrote it (\"download\", \"upload\", or \"renew\" for uploads that request leases to be renewed), and whether the object was absent (\"new\") or needed to be refreshed due to its position in the ring buffer (\"refresh_position\"), its lease being below the watermark (\"refresh_lease_expired\"), or its lease being close to the watermark, or at least below the renewal cutoff if the operation is \"renew\" (\"refresh_lease_due\"). Objects needing to be refreshed both due to their position and their lease are counted as \"refresh_position\". Writes are counted once the contents of the object are written, even if indexing the object fails afterwards.",
 		},
 		[]string{"operation", "cause"},
 	)
@@ -135,6 +137,7 @@ type store struct {
 	getLeaseCutoffs        func() object.LeaseCutoffs
 	downloadOperation      storeOperation
 	uploadOperation        storeOperation
+	renewOperation         storeOperation
 
 	lock                 *sync.RWMutex
 	referenceLocationMap ReferenceLocationMap
@@ -147,10 +150,11 @@ type store struct {
 // NewStore creates an object store that uses locally connected disks as
 // its backing store.
 //
-// Objects whose lease is below the renewal cutoff returned by
-// getLeaseCutoffs are rewritten when UploadObject() is called. This
-// ensures that the leases returned by UploadObject() remain valid for a
-// sufficient amount of time.
+// Objects whose lease is below the completeness cutoff returned by
+// getLeaseCutoffs are rewritten when UploadObject() is called, or if
+// renewLeases is set, those whose lease is below the renewal cutoff.
+// This ensures that the leases returned by UploadObject() remain valid
+// for a sufficient amount of time.
 func NewStore(
 	lock *sync.RWMutex,
 	referenceLocationMap ReferenceLocationMap,
@@ -183,8 +187,19 @@ func NewStore(
 			metrics:         newStoreOperationMetrics("download"),
 		},
 		uploadOperation: storeOperation{
+			// Callers wait for uploads to complete. Leave
+			// renewal of leases that are merely due to
+			// calls that request it.
+			getLeaseCutoffs: func() object.LeaseCutoffs {
+				leaseCutoffs := getLeaseCutoffs()
+				leaseCutoffs.Renewal = leaseCutoffs.Completeness
+				return leaseCutoffs
+			},
+			metrics: newStoreOperationMetrics("upload"),
+		},
+		renewOperation: storeOperation{
 			getLeaseCutoffs: getLeaseCutoffs,
-			metrics:         newStoreOperationMetrics("upload"),
+			metrics:         newStoreOperationMetrics("renew"),
 		},
 	}
 }
@@ -354,8 +369,12 @@ func (s *store) DownloadObject(ctx context.Context, reference object.FlatReferen
 	return contents, nil
 }
 
-func (s *store) UploadObject(ctx context.Context, reference object.FlatReference, contents *object.Contents, childrenLeases []time.Time, wantContentsIfIncomplete bool) (object.UploadObjectResult[time.Time], error) {
-	location, cause, safeSince, err := s.getObjectLocation(reference, &s.uploadOperation)
+func (s *store) UploadObject(ctx context.Context, reference object.FlatReference, contents *object.Contents, childrenLeases []time.Time, wantContentsIfIncomplete, renewLeases bool) (object.UploadObjectResult[time.Time], error) {
+	operation := &s.uploadOperation
+	if renewLeases {
+		operation = &s.renewOperation
+	}
+	location, cause, safeSince, err := s.getObjectLocation(reference, operation)
 	if err != nil {
 		if status.Code(err) != codes.NotFound {
 			return nil, err
@@ -364,7 +383,7 @@ func (s *store) UploadObject(ctx context.Context, reference object.FlatReference
 		if contents == nil {
 			return object.UploadObjectMissing[time.Time]{}, nil
 		}
-		safeSince, err = s.maybeWriteObject(reference, contents, &s.uploadOperation)
+		safeSince, err = s.maybeWriteObject(reference, contents, operation)
 		if err != nil {
 			return nil, err
 		}
@@ -378,7 +397,7 @@ func (s *store) UploadObject(ctx context.Context, reference object.FlatReference
 				return object.UploadObjectMissing[time.Time]{}, nil
 			}
 		}
-		safeSince, err = s.maybeWriteObject(reference, contents, &s.uploadOperation)
+		safeSince, err = s.maybeWriteObject(reference, contents, operation)
 		if err != nil {
 			return nil, err
 		}

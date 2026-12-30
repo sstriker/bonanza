@@ -711,6 +711,11 @@ func (ResolveTagResponseView) validate(r protorecord.Region, maximumDepth, linkT
 			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
 				return protorecord.FieldError("bonanza.storage.tag.ResolveTagResponse", "complete", err)
 			}
+		case 3:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
+				return protorecord.FieldError("bonanza.storage.tag.ResolveTagResponse", "renewal_due", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -733,6 +738,12 @@ func (v ResolveTagResponseView) GetComplete() bool {
 	return protorecord.DecodeLastBool(payload)
 }
 
+// GetRenewalDue returns the value of field renewal_due.
+func (v ResolveTagResponseView) GetRenewalDue() bool {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 3)
+	return protorecord.DecodeLastBool(payload)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ResolveTagResponseView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -749,7 +760,7 @@ func (v ResolveTagResponseView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ResolveTagResponseView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return SignedValueView{Message: element}.HasUnknownFields()
@@ -769,6 +780,7 @@ func (v ResolveTagResponseView) ToProto() *ResolveTagResponse {
 		m.SetSignedValue(value)
 	}
 	m.SetComplete(v.GetComplete())
+	m.SetRenewalDue(v.GetRenewalDue())
 	return m
 }
 

@@ -130,6 +130,15 @@ message ResolveTagResponse {
   // to the reference is valid. This implies that any transitively
   // referenced object is known to be present.
   bool complete = 2;
+
+  // If set, the lease is valid, but the object or any of the
+  // transitively referenced objects are at risk of being overwritten.
+  // The lease should be renewed at a time at which nothing is waiting
+  // for it. This field can only be set if complete is set.
+  //
+  // Storage frontends renew leases of tags they resolve. Clients of
+  // storage frontends can therefore ignore this field.
+  bool renewal_due = 3;
 }
 
 message UpdateTagRequest {

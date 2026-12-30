@@ -722,6 +722,7 @@ func (r *dagReceiver[TLease]) processPendingObjects() error {
 				/* contents = */ nil,
 				/* leases = */ nil,
 				/* wantContentsIfIncomplete = */ o.reference.GetDegree() > 0,
+				/* renewLeases = */ false,
 			)
 			r.server.objectStoreSemaphore.Release(1)
 
@@ -964,6 +965,7 @@ func (r *dagReceiver[TLease]) putObject(o *objectState[TLease], contents *object
 			contents,
 			childrenLeases,
 			/* wantContentsIfIncomplete = */ false,
+			/* renewLeases = */ false,
 		)
 		r.server.objectStoreSemaphore.Release(1)
 

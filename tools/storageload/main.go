@@ -202,7 +202,7 @@ func main() {
 				// Cache lookup, which misses on a cold cache.
 				if !*noTags {
 					t := time.Now()
-					if _, _, err := tagResolver.ResolveTag(groupCtx, namespace, tag.Key{SignaturePublicKey: publicKey, Hash: keyHash}, nil); err == nil {
+					if _, _, _, err := tagResolver.ResolveTag(groupCtx, namespace, tag.Key{SignaturePublicKey: publicKey, Hash: keyHash}, nil); err == nil {
 						return fmt.Errorf("tag unexpectedly found")
 					}
 					d := time.Since(t)

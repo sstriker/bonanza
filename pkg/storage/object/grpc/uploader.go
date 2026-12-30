@@ -52,7 +52,7 @@ func NewUploader(client object_pb.UploaderClient, leaseValidationContextSource o
 	}
 }
 
-func (u *uploader) UploadObject(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases [][]byte, wantContentsIfIncomplete bool) (object.UploadObjectResult[[]byte], error) {
+func (u *uploader) UploadObject(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases [][]byte, wantContentsIfIncomplete, renewLeases bool) (object.UploadObjectResult[[]byte], error) {
 	operation := object_pb.UploadObjectsRequest_Operation_builder{
 		Reference: reference.GetRawReference(),
 	}.Build()
@@ -60,6 +60,7 @@ func (u *uploader) UploadObject(ctx context.Context, reference object.GlobalRefe
 	// leases exceeds gRPC's maximum message size.
 	operation.SetOutgoingReferencesLeases(childrenLeases)
 	operation.SetWantContentsIfIncomplete(wantContentsIfIncomplete)
+	operation.SetRenewLeases(renewLeases)
 	if contents != nil {
 		if x := contents.GetFullData(); x != nil {
 			operation.SetContents(x)
@@ -86,7 +87,8 @@ func (u *uploader) UploadObject(ctx context.Context, reference object.GlobalRefe
 			return nil, status.Error(codes.Internal, "Server returned an empty lease for a complete object")
 		}
 		return object.UploadObjectComplete[[]byte]{
-			Lease: lease,
+			Lease:      lease,
+			RenewalDue: result.GetComplete().GetRenewalDue(),
 		}, nil
 	case object_pb.UploadObjectsResponse_Result_Incomplete_case:
 		var incomplete object.UploadObjectIncomplete[[]byte]

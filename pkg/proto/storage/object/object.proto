@@ -208,6 +208,20 @@ message UploadObjectsRequest {
     // Clients MUST NOT set this field if the provided reference has a
     // degree of zero, or if contents is set.
     bool want_contents_if_incomplete = 4;
+
+    // If set, renew all leases that are due for renewal, even if they
+    // remain valid for some time: the object is rewritten if its own
+    // lease is due, and it is reported as incomplete if leases of its
+    // outgoing references are due.
+    //
+    // If not set, this is only done for leases that have expired or are
+    // about to, as the client is assumed to be waiting for the object
+    // to be complete. The client can use Complete.renewal_due to
+    // determine whether leases should be renewed afterwards.
+    //
+    // Leases provided through outgoing_references_leases are accepted
+    // if they have not expired, regardless of the value of this field.
+    bool renew_leases = 5;
   }
 
   message PerformOperations {
@@ -241,6 +255,13 @@ message UploadObjectsResponse {
     message Complete {
       // The lease of the object that was uploaded.
       bytes lease = 1;
+
+      // If set, the lease is valid, but the object or any of the
+      // objects it references are at risk of being overwritten. The
+      // client should renew the lease at a time at which nothing is
+      // waiting for it, by performing operations that have
+      // renew_leases set.
+      bool renewal_due = 2;
     }
 
     message Incomplete {

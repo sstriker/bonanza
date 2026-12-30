@@ -12,10 +12,17 @@ type LeaseCutoffs struct {
 	// expired.
 	Watermark time.Time
 
+	// Completeness is the point in time below which leases may
+	// expire while clients are still reading the objects. Graphs
+	// using such leases are reported as being incomplete, causing
+	// clients to wait for the leases to be renewed. It is never
+	// below the watermark.
+	Completeness time.Time
+
 	// Renewal is the point in time below which leases should be
 	// renewed proactively, because the objects are at risk of being
-	// overwritten in the near future. It is never below the
-	// watermark.
+	// overwritten in the near future. There is no need for clients
+	// to wait for this. It is never below the completeness cutoff.
 	Renewal time.Time
 }
 
@@ -26,7 +33,7 @@ type LeaseCutoffs struct {
 // cutoffs computed by a storage server based on its own data therefore
 // need to be raised to the highest watermark of the cluster.
 func (lc LeaseCutoffs) RaiseTo(watermark time.Time) LeaseCutoffs {
-	for _, cutoff := range []*time.Time{&lc.Watermark, &lc.Renewal} {
+	for _, cutoff := range []*time.Time{&lc.Watermark, &lc.Completeness, &lc.Renewal} {
 		if cutoff.Before(watermark) {
 			*cutoff = watermark
 		}

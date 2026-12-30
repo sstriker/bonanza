@@ -1037,6 +1037,7 @@ type UploadObjectsRequest_Operation struct {
 	xxx_hidden_Contents                 []byte                 `protobuf:"bytes,2,opt,name=contents"`
 	xxx_hidden_OutgoingReferencesLeases [][]byte               `protobuf:"bytes,3,rep,name=outgoing_references_leases,json=outgoingReferencesLeases"`
 	xxx_hidden_WantContentsIfIncomplete bool                   `protobuf:"varint,4,opt,name=want_contents_if_incomplete,json=wantContentsIfIncomplete"`
+	xxx_hidden_RenewLeases              bool                   `protobuf:"varint,5,opt,name=renew_leases,json=renewLeases"`
 	unknownFields                       protoimpl.UnknownFields
 	sizeCache                           protoimpl.SizeCache
 }
@@ -1094,6 +1095,13 @@ func (x *UploadObjectsRequest_Operation) GetWantContentsIfIncomplete() bool {
 	return false
 }
 
+func (x *UploadObjectsRequest_Operation) GetRenewLeases() bool {
+	if x != nil {
+		return x.xxx_hidden_RenewLeases
+	}
+	return false
+}
+
 func (x *UploadObjectsRequest_Operation) SetReference(v []byte) {
 	if v == nil {
 		v = []byte{}
@@ -1116,6 +1124,10 @@ func (x *UploadObjectsRequest_Operation) SetWantContentsIfIncomplete(v bool) {
 	x.xxx_hidden_WantContentsIfIncomplete = v
 }
 
+func (x *UploadObjectsRequest_Operation) SetRenewLeases(v bool) {
+	x.xxx_hidden_RenewLeases = v
+}
+
 type UploadObjectsRequest_Operation_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -1123,6 +1135,7 @@ type UploadObjectsRequest_Operation_builder struct {
 	Contents                 []byte
 	OutgoingReferencesLeases [][]byte
 	WantContentsIfIncomplete bool
+	RenewLeases              bool
 }
 
 func (b0 UploadObjectsRequest_Operation_builder) Build() *UploadObjectsRequest_Operation {
@@ -1133,6 +1146,7 @@ func (b0 UploadObjectsRequest_Operation_builder) Build() *UploadObjectsRequest_O
 	x.xxx_hidden_Contents = b.Contents
 	x.xxx_hidden_OutgoingReferencesLeases = b.OutgoingReferencesLeases
 	x.xxx_hidden_WantContentsIfIncomplete = b.WantContentsIfIncomplete
+	x.xxx_hidden_RenewLeases = b.RenewLeases
 	return m0
 }
 
@@ -1494,10 +1508,11 @@ func (*uploadObjectsResponse_Result_Missing) isUploadObjectsResponse_Result_Type
 func (*uploadObjectsResponse_Result_Error) isUploadObjectsResponse_Result_Type() {}
 
 type UploadObjectsResponse_Result_Complete struct {
-	state            protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Lease []byte                 `protobuf:"bytes,1,opt,name=lease"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	state                 protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Lease      []byte                 `protobuf:"bytes,1,opt,name=lease"`
+	xxx_hidden_RenewalDue bool                   `protobuf:"varint,2,opt,name=renewal_due,json=renewalDue"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *UploadObjectsResponse_Result_Complete) Reset() {
@@ -1532,6 +1547,13 @@ func (x *UploadObjectsResponse_Result_Complete) GetLease() []byte {
 	return nil
 }
 
+func (x *UploadObjectsResponse_Result_Complete) GetRenewalDue() bool {
+	if x != nil {
+		return x.xxx_hidden_RenewalDue
+	}
+	return false
+}
+
 func (x *UploadObjectsResponse_Result_Complete) SetLease(v []byte) {
 	if v == nil {
 		v = []byte{}
@@ -1539,10 +1561,15 @@ func (x *UploadObjectsResponse_Result_Complete) SetLease(v []byte) {
 	x.xxx_hidden_Lease = v
 }
 
+func (x *UploadObjectsResponse_Result_Complete) SetRenewalDue(v bool) {
+	x.xxx_hidden_RenewalDue = v
+}
+
 type UploadObjectsResponse_Result_Complete_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Lease []byte
+	Lease      []byte
+	RenewalDue bool
 }
 
 func (b0 UploadObjectsResponse_Result_Complete_builder) Build() *UploadObjectsResponse_Result_Complete {
@@ -1550,6 +1577,7 @@ func (b0 UploadObjectsResponse_Result_Complete_builder) Build() *UploadObjectsRe
 	b, x := &b0, m0
 	_, _ = b, x
 	x.xxx_hidden_Lease = b.Lease
+	x.xxx_hidden_RenewalDue = b.RenewalDue
 	return m0
 }
 
@@ -1731,25 +1759,26 @@ const file_bonanza_build_pkg_proto_storage_object_object_proto_rawDesc = "" +
 	"\tnamespace\x18\x01 \x01(\v2!.bonanza.storage.object.NamespaceR\tnamespace\x12\x1c\n" +
 	"\treference\x18\x02 \x01(\fR\treference\"4\n" +
 	"\x16DownloadObjectResponse\x12\x1a\n" +
-	"\bcontents\x18\x01 \x01(\fR\bcontents\"\xd2\x05\n" +
+	"\bcontents\x18\x01 \x01(\fR\bcontents\"\xf5\x05\n" +
 	"\x14UploadObjectsRequest\x12V\n" +
 	"\thandshake\x18\x01 \x01(\v26.bonanza.storage.object.UploadObjectsRequest.HandshakeH\x00R\thandshake\x12o\n" +
 	"\x12perform_operations\x18\x02 \x01(\v2>.bonanza.storage.object.UploadObjectsRequest.PerformOperationsH\x00R\x11performOperations\x1aL\n" +
 	"\tHandshake\x12?\n" +
-	"\tnamespace\x18\x01 \x01(\v2!.bonanza.storage.object.NamespaceR\tnamespace\x1a\xc2\x01\n" +
+	"\tnamespace\x18\x01 \x01(\v2!.bonanza.storage.object.NamespaceR\tnamespace\x1a\xe5\x01\n" +
 	"\tOperation\x12\x1c\n" +
 	"\treference\x18\x01 \x01(\fR\treference\x12\x1a\n" +
 	"\bcontents\x18\x02 \x01(\fR\bcontents\x12<\n" +
 	"\x1aoutgoing_references_leases\x18\x03 \x03(\fR\x18outgoingReferencesLeases\x12=\n" +
-	"\x1bwant_contents_if_incomplete\x18\x04 \x01(\bR\x18wantContentsIfIncomplete\x1a\xd5\x01\n" +
+	"\x1bwant_contents_if_incomplete\x18\x04 \x01(\bR\x18wantContentsIfIncomplete\x12!\n" +
+	"\frenew_leases\x18\x05 \x01(\bR\vrenewLeases\x1a\xd5\x01\n" +
 	"\x11PerformOperations\x12h\n" +
 	"\x18lease_validation_context\x18\x01 \x01(\v2..bonanza.storage.object.LeaseValidationContextR\x16leaseValidationContext\x12V\n" +
 	"\n" +
 	"operations\x18\x02 \x03(\v26.bonanza.storage.object.UploadObjectsRequest.OperationR\n" +
 	"operationsB\x06\n" +
-	"\x04type\"\xd6\x04\n" +
+	"\x04type\"\xf7\x04\n" +
 	"\x15UploadObjectsResponse\x12N\n" +
-	"\aresults\x18\x01 \x03(\v24.bonanza.storage.object.UploadObjectsResponse.ResultR\aresults\x1a\xec\x03\n" +
+	"\aresults\x18\x01 \x03(\v24.bonanza.storage.object.UploadObjectsResponse.ResultR\aresults\x1a\x8d\x04\n" +
 	"\x06Result\x12'\n" +
 	"\x0foperation_index\x18\x01 \x01(\x04R\x0eoperationIndex\x12[\n" +
 	"\bcomplete\x18\x02 \x01(\v2=.bonanza.storage.object.UploadObjectsResponse.Result.CompleteH\x00R\bcomplete\x12a\n" +
@@ -1757,9 +1786,11 @@ const file_bonanza_build_pkg_proto_storage_object_object_proto_rawDesc = "" +
 	"incomplete\x18\x03 \x01(\v2?.bonanza.storage.object.UploadObjectsResponse.Result.IncompleteH\x00R\n" +
 	"incomplete\x122\n" +
 	"\amissing\x18\x04 \x01(\v2\x16.google.protobuf.EmptyH\x00R\amissing\x12*\n" +
-	"\x05error\x18\x05 \x01(\v2\x12.google.rpc.StatusH\x00R\x05error\x1a \n" +
+	"\x05error\x18\x05 \x01(\v2\x12.google.rpc.StatusH\x00R\x05error\x1aA\n" +
 	"\bComplete\x12\x14\n" +
-	"\x05lease\x18\x01 \x01(\fR\x05lease\x1ao\n" +
+	"\x05lease\x18\x01 \x01(\fR\x05lease\x12\x1f\n" +
+	"\vrenewal_due\x18\x02 \x01(\bR\n" +
+	"renewalDue\x1ao\n" +
 	"\n" +
 	"Incomplete\x12\x1a\n" +
 	"\bcontents\x18\x01 \x01(\fR\bcontents\x12E\n" +

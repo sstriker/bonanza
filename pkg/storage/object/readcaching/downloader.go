@@ -59,6 +59,7 @@ func (d *downloader[TReference, TLeaseFast]) DownloadObject(ctx context.Context,
 		objectContents.FlattenContents(),
 		/* childrenLeases = */ nil,
 		/* wantContentsIfIncomplete = */ false,
+		/* renewLeases = */ false,
 	)
 	if err != nil {
 		return nil, util.StatusWrap(err, "Put object in fast backend")

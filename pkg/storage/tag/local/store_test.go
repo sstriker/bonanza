@@ -46,17 +46,19 @@ func TestStoreLeaseClockSkew(t *testing.T) {
 
 	// With a watermark well in the past, the tag is complete.
 	leaseCutoffs = leaseCutoffs.RaiseTo(time.Now().Add(-time.Hour))
-	_, complete, err := store.ResolveTag(ctx, namespace, key, nil)
+	_, complete, renewalDue, err := store.ResolveTag(ctx, namespace, key, nil)
 	require.NoError(t, err)
 	require.True(t, complete)
+	require.False(t, renewalDue)
 
 	// Once the watermark is raised to the current time, the tag
 	// must no longer be complete, even though the lease that was
 	// provided lies in the future.
 	leaseCutoffs = leaseCutoffs.RaiseTo(time.Now().Add(time.Second))
-	_, complete, err = store.ResolveTag(ctx, namespace, key, nil)
+	_, complete, renewalDue, err = store.ResolveTag(ctx, namespace, key, nil)
 	require.NoError(t, err)
 	require.False(t, complete)
+	require.False(t, renewalDue)
 }
 
 func TestStoreLeaseRenewal(t *testing.T) {
@@ -87,22 +89,45 @@ func TestStoreLeaseRenewal(t *testing.T) {
 		Value: tag.Value{Timestamp: time.Unix(900, 0)},
 	}
 
-	// A lease below the renewal cutoff is incomplete.
+	// A lease below the completeness cutoff is incomplete.
 	require.NoError(t, store.UpdateTag(ctx, namespace, key, signedValue, oldLease))
-	_, complete, err := store.ResolveTag(ctx, namespace, key, nil)
+	_, complete, renewalDue, err := store.ResolveTag(ctx, namespace, key, nil)
 	require.NoError(t, err)
 	require.False(t, complete)
+	require.False(t, renewalDue)
 
 	// After renewing the lease, the tag is complete.
 	require.NoError(t, store.UpdateTag(ctx, namespace, key, signedValue, newLease))
-	_, complete, err = store.ResolveTag(ctx, namespace, key, nil)
+	_, complete, renewalDue, err = store.ResolveTag(ctx, namespace, key, nil)
 	require.NoError(t, err)
 	require.True(t, complete)
+	require.False(t, renewalDue)
+
+	// If the lease is valid, but below the completeness cutoff, the
+	// tag is incomplete, as its lease may expire while clients are
+	// still reading the objects it references.
+	leaseCutoffs.Completeness = now
+	leaseCutoffs.Renewal = now
+	_, complete, renewalDue, err = store.ResolveTag(ctx, namespace, key, nil)
+	require.NoError(t, err)
+	require.False(t, complete)
+	require.False(t, renewalDue)
+	leaseCutoffs = object.LeaseCutoffs{}.RaiseTo(now.Add(-time.Hour))
 
 	// A record with an older lease for the same value must not
 	// replace it.
 	require.NoError(t, store.UpdateTag(ctx, namespace, key, signedValue, oldLease))
-	_, complete, err = store.ResolveTag(ctx, namespace, key, nil)
+	_, complete, renewalDue, err = store.ResolveTag(ctx, namespace, key, nil)
 	require.NoError(t, err)
 	require.True(t, complete)
+	require.False(t, renewalDue)
+
+	// If only the renewal cutoff exceeds the lease, the tag remains
+	// complete, so that callers don't need to wait for its lease to
+	// be renewed.
+	leaseCutoffs.Renewal = now
+	_, complete, renewalDue, err = store.ResolveTag(ctx, namespace, key, nil)
+	require.NoError(t, err)
+	require.True(t, complete)
+	require.True(t, renewalDue)
 }

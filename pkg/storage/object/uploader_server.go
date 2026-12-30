@@ -247,6 +247,7 @@ func (s *uploaderServer) getUploadObjectResult(ctx context.Context, namespace Na
 		contents,
 		operation.GetOutgoingReferencesLeases(),
 		operation.GetWantContentsIfIncomplete(),
+		operation.GetRenewLeases(),
 	)
 	if err != nil {
 		return nil, err
@@ -256,7 +257,8 @@ func (s *uploaderServer) getUploadObjectResult(ctx context.Context, namespace Na
 	switch resultData := result.(type) {
 	case UploadObjectComplete[[]byte]:
 		response.SetComplete(object.UploadObjectsResponse_Result_Complete_builder{
-			Lease: resultData.Lease,
+			Lease:      resultData.Lease,
+			RenewalDue: resultData.RenewalDue,
 		}.Build())
 	case UploadObjectIncomplete[[]byte]:
 		var contents []byte

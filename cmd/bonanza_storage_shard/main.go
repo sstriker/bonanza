@@ -51,8 +51,12 @@ func main() {
 		// of the cluster. Leases close to the watermark are
 		// renewed proactively.
 		leaseRenewalFraction := configuration.GetLeaseRenewalFraction()
-		if leaseRenewalFraction < 0 || leaseRenewalFraction >= 1 {
-			return status.Error(codes.InvalidArgument, "Lease renewal fraction must be at least 0 and less than 1")
+		if leaseRenewalFraction <= 0 || leaseRenewalFraction >= 1 {
+			return status.Error(codes.InvalidArgument, "Lease renewal fraction must be positive and less than 1")
+		}
+		leaseReadMarginFraction := configuration.GetLeaseReadMarginFraction()
+		if leaseReadMarginFraction <= 0 || leaseReadMarginFraction > leaseRenewalFraction {
+			return status.Error(codes.InvalidArgument, "Lease read margin fraction must be positive and at most the lease renewal fraction")
 		}
 
 		// Objects may reference objects stored on other shards.
@@ -144,10 +148,11 @@ func main() {
 			dependenciesGroup,
 			configuration.GetLocalObjectStore(),
 			&object_local.LeaseTrackingConfiguration{
-				Clock:                clock.SystemClock,
-				WatermarkLookahead:   watermarkLookahead.AsDuration(),
-				GetLeaseCutoffs:      getLeaseCutoffs,
-				LeaseRenewalFraction: leaseRenewalFraction,
+				Clock:                   clock.SystemClock,
+				WatermarkLookahead:      watermarkLookahead.AsDuration(),
+				GetLeaseCutoffs:         getLeaseCutoffs,
+				LeaseRenewalFraction:    leaseRenewalFraction,
+				LeaseReadMarginFraction: leaseReadMarginFraction,
 				GetLastIncarnationsHash: func() []byte {
 					return clusterWatermark.GetLastIncarnationsHash()
 				},

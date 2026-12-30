@@ -73,6 +73,10 @@ message ApplicationConfiguration {
   // renewed. Once it is full and data is written at a steady rate,
   // leases of objects in the oldest fraction of the store are renewed.
   //
+  // Renewal of such leases is not urgent. Tags and objects are still
+  // reported as being complete, so that clients don't need to wait for
+  // it. It is up to storage frontends to renew them in the background.
+  //
   // Setting this lower than 0.5 means that leases are renewed less
   // frequently, reducing the amount of traffic caused by traversing
   // DAGs and rewriting objects. In exchange, DAGs that are in use are
@@ -93,6 +97,28 @@ message ApplicationConfiguration {
   //
   // Recommended value: 0.5
   double lease_renewal_fraction = 7;
+
+  // Tags and objects whose leases are valid, but would expire once this
+  // fraction of the capacity of the local object store has been
+  // written, are reported as being incomplete. Clients then have to
+  // wait for the leases to be renewed. This is computed in the same way
+  // as for lease_renewal_fraction, which must not be lower.
+  //
+  // Clients that resolve a tag expect to be able to read the DAG it
+  // references for some time afterwards. This option therefore needs to
+  // be large enough to cover the amount of data that is written while
+  // the slowest of such reads takes place. Setting it to a value that
+  // is close to lease_renewal_fraction does not leave storage frontends
+  // enough time to renew leases in the background, causing clients to
+  // wait for renewal more often.
+  //
+  // This margin is computed based on the local object store only, while
+  // leases are valid until they fall below the watermark of the cluster.
+  // It is therefore only effective if the rate at which data is written
+  // to shards is proportional to their capacity.
+  //
+  // Recommended value: 0.05
+  double lease_read_margin_fraction = 10;
 
   // The watermark of the local object store is the point in time at
   // or after which all data written to it is still present. Leases of

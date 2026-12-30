@@ -112,7 +112,7 @@ func TestResolver(t *testing.T) {
 
 	expectRootIncomplete := func(rootContents *object.Contents) *gomock.Call {
 		return objectUploader.EXPECT().
-			UploadObject(gomock.Any(), namespace.WithLocalReference(rootContents.GetLocalReference()), nil, nil, true).
+			UploadObject(gomock.Any(), namespace.WithLocalReference(rootContents.GetLocalReference()), nil, nil, true, false).
 			Return(object.UploadObjectIncomplete[any]{
 				Contents:                     rootContents,
 				WantOutgoingReferencesLeases: []int{0},
@@ -120,7 +120,7 @@ func TestResolver(t *testing.T) {
 	}
 	expectMiddleIncomplete := func() *gomock.Call {
 		return objectUploader.EXPECT().
-			UploadObject(gomock.Any(), namespace.WithLocalReference(middleContents.GetLocalReference()), nil, nil, true).
+			UploadObject(gomock.Any(), namespace.WithLocalReference(middleContents.GetLocalReference()), nil, nil, true, false).
 			Return(object.UploadObjectIncomplete[any]{
 				Contents:                     middleContents,
 				WantOutgoingReferencesLeases: []int{1},
@@ -128,12 +128,12 @@ func TestResolver(t *testing.T) {
 	}
 	expectLeaf2 := func(result object.UploadObjectResult[any]) *gomock.Call {
 		return objectUploader.EXPECT().
-			UploadObject(gomock.Any(), namespace.WithLocalReference(leaf2Reference), nil, nil, false).
+			UploadObject(gomock.Any(), namespace.WithLocalReference(leaf2Reference), nil, nil, false, false).
 			Return(result, nil)
 	}
 	expectUpdateLeases := func(contents *object.Contents, childrenLeases []any, lease string) *gomock.Call {
 		return objectUploader.EXPECT().
-			UploadObject(gomock.Any(), namespace.WithLocalReference(contents.GetLocalReference()), nil, childrenLeases, false).
+			UploadObject(gomock.Any(), namespace.WithLocalReference(contents.GetLocalReference()), nil, childrenLeases, false, false).
 			Return(object.UploadObjectComplete[any]{Lease: lease}, nil)
 	}
 
@@ -146,11 +146,24 @@ func TestResolver(t *testing.T) {
 		t.Run("AlreadyComplete", func(t *testing.T) {
 			// If the tag already has a valid lease, no
 			// leases need to be renewed.
-			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, true, nil)
+			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, true, false, nil)
 
-			actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key1, nil)
+			actualSignedValue, complete, renewalDue, err := resolver.ResolveTag(ctx, namespace, key1, nil)
 			require.NoError(t, err)
 			require.True(t, complete)
+			require.False(t, renewalDue)
+			require.Equal(t, signedValue1, actualSignedValue)
+		})
+
+		t.Run("CompleteRenewalDue", func(t *testing.T) {
+			// Callers should not need to wait for leases
+			// that are valid, but due for renewal.
+			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, true, true, nil)
+
+			actualSignedValue, complete, renewalDue, err := resolver.ResolveTag(ctx, namespace, key1, nil)
+			require.NoError(t, err)
+			require.True(t, complete)
+			require.True(t, renewalDue)
 			require.Equal(t, signedValue1, actualSignedValue)
 		})
 
@@ -158,11 +171,12 @@ func TestResolver(t *testing.T) {
 			// There is no need to renew leases of tags that
 			// are too old to be of use to the caller.
 			minimumTimestamp := time.Unix(1001, 0)
-			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, &minimumTimestamp).Return(signedValue1, false, nil)
+			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, &minimumTimestamp).Return(signedValue1, false, false, nil)
 
-			actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key1, &minimumTimestamp)
+			actualSignedValue, complete, renewalDue, err := resolver.ResolveTag(ctx, namespace, key1, &minimumTimestamp)
 			require.NoError(t, err)
 			require.False(t, complete)
+			require.False(t, renewalDue)
 			require.Equal(t, signedValue1, actualSignedValue)
 		})
 
@@ -171,7 +185,7 @@ func TestResolver(t *testing.T) {
 			// of the DAG that storage reports as needing
 			// renewal. Leases of other children are left
 			// at the zero value.
-			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, false, nil)
+			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, false, false, nil)
 			gomock.InOrder(
 				expectRootIncomplete(root1Contents),
 				expectMiddleIncomplete(),
@@ -181,9 +195,10 @@ func TestResolver(t *testing.T) {
 				tagStore.EXPECT().UpdateTag(gomock.Any(), namespace, key1, signedValue1, "Root 1 lease"),
 			)
 
-			actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key1, nil)
+			actualSignedValue, complete, renewalDue, err := resolver.ResolveTag(ctx, namespace, key1, nil)
 			require.NoError(t, err)
 			require.True(t, complete)
+			require.False(t, renewalDue)
 			require.Equal(t, signedValue1, actualSignedValue)
 		})
 
@@ -193,7 +208,7 @@ func TestResolver(t *testing.T) {
 			// incomplete. Leases of objects above it are
 			// still updated, so that retrying after the
 			// absent object is uploaded is cheaper.
-			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, false, nil)
+			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, false, false, nil)
 			gomock.InOrder(
 				expectRootIncomplete(root1Contents),
 				expectMiddleIncomplete(),
@@ -202,25 +217,26 @@ func TestResolver(t *testing.T) {
 				expectUpdateLeases(root1Contents, []any{nil}, "Root 1 lease"),
 			)
 
-			actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key1, nil)
+			actualSignedValue, complete, renewalDue, err := resolver.ResolveTag(ctx, namespace, key1, nil)
 			require.NoError(t, err)
 			require.False(t, complete)
+			require.False(t, renewalDue)
 			require.Equal(t, signedValue1, actualSignedValue)
 		})
 
 		t.Run("StorageFailure", func(t *testing.T) {
 			// Errors should be propagated to all objects
 			// above the one that failed.
-			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, false, nil)
+			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, false, false, nil)
 			gomock.InOrder(
 				expectRootIncomplete(root1Contents),
 				expectMiddleIncomplete(),
 				objectUploader.EXPECT().
-					UploadObject(gomock.Any(), namespace.WithLocalReference(leaf2Reference), nil, nil, false).
+					UploadObject(gomock.Any(), namespace.WithLocalReference(leaf2Reference), nil, nil, false, false).
 					Return(nil, status.Error(codes.Unavailable, "Server offline")),
 			)
 
-			_, _, err := resolver.ResolveTag(ctx, namespace, key1, nil)
+			_, _, _, err := resolver.ResolveTag(ctx, namespace, key1, nil)
 			testutil.RequirePrefixedStatus(t, status.Error(codes.Unavailable, "Failed to obtain lease for object with reference "), err)
 		})
 
@@ -229,8 +245,8 @@ func TestResolver(t *testing.T) {
 			// DAGs share the same middle object. The lease
 			// of the middle object should only be renewed
 			// once.
-			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, false, nil)
-			tagStore.EXPECT().ResolveTag(ctx, namespace, key2, nil).Return(signedValue2, false, nil)
+			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, false, false, nil)
+			tagStore.EXPECT().ResolveTag(ctx, namespace, key2, nil).Return(signedValue2, false, false, nil)
 
 			// Only start resolving the second tag once the
 			// middle object is being processed. The second
@@ -245,10 +261,12 @@ func TestResolver(t *testing.T) {
 			checkRoot1 := expectRootIncomplete(root1Contents)
 			checkMiddle := expectMiddleIncomplete().
 				After(checkRoot1).
-				Do(func(context.Context, object.GlobalReference, *object.Contents, []any, bool) { close(middleChecked) })
+				Do(func(context.Context, object.GlobalReference, *object.Contents, []any, bool, bool) {
+					close(middleChecked)
+				})
 			checkLeaf2 := expectLeaf2(object.UploadObjectComplete[any]{Lease: "Leaf 2 lease"}).
 				After(checkMiddle).
-				Do(func(context.Context, object.GlobalReference, *object.Contents, []any, bool) {
+				Do(func(context.Context, object.GlobalReference, *object.Contents, []any, bool, bool) {
 					<-leaf3Checked
 					_, inFlightDuringRenewal = getResolverMetrics(t)
 				})
@@ -259,16 +277,18 @@ func TestResolver(t *testing.T) {
 			)
 
 			checkRoot2 := objectUploader.EXPECT().
-				UploadObject(gomock.Any(), namespace.WithLocalReference(root2Contents.GetLocalReference()), nil, nil, true).
+				UploadObject(gomock.Any(), namespace.WithLocalReference(root2Contents.GetLocalReference()), nil, nil, true, false).
 				Return(object.UploadObjectIncomplete[any]{
 					Contents:                     root2Contents,
 					WantOutgoingReferencesLeases: []int{0, 1},
 				}, nil)
 			checkLeaf3 := objectUploader.EXPECT().
-				UploadObject(gomock.Any(), namespace.WithLocalReference(leaf3Reference), nil, nil, false).
+				UploadObject(gomock.Any(), namespace.WithLocalReference(leaf3Reference), nil, nil, false, false).
 				Return(object.UploadObjectComplete[any]{Lease: "Leaf 3 lease"}, nil).
 				After(checkRoot2).
-				Do(func(context.Context, object.GlobalReference, *object.Contents, []any, bool) { close(leaf3Checked) })
+				Do(func(context.Context, object.GlobalReference, *object.Contents, []any, bool, bool) {
+					close(leaf3Checked)
+				})
 			root2Leases := []any{nil, nil}
 			root2Leases[middleIndex] = "Middle lease"
 			root2Leases[leaf3Index] = "Leaf 3 lease"
@@ -281,17 +301,19 @@ func TestResolver(t *testing.T) {
 			wg.Add(2)
 			go func() {
 				defer wg.Done()
-				actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key1, nil)
+				actualSignedValue, complete, renewalDue, err := resolver.ResolveTag(ctx, namespace, key1, nil)
 				require.NoError(t, err)
 				require.True(t, complete)
+				require.False(t, renewalDue)
 				require.Equal(t, signedValue1, actualSignedValue)
 			}()
 			<-middleChecked
 			go func() {
 				defer wg.Done()
-				actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key2, nil)
+				actualSignedValue, complete, renewalDue, err := resolver.ResolveTag(ctx, namespace, key2, nil)
 				require.NoError(t, err)
 				require.True(t, complete)
+				require.False(t, renewalDue)
 				require.Equal(t, signedValue2, actualSignedValue)
 			}()
 			wg.Wait()
@@ -312,9 +334,9 @@ func TestResolver(t *testing.T) {
 					SizeBytes: 100000,
 				}.Build()),
 			)
-			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, false, nil)
+			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, nil).Return(signedValue1, false, false, nil)
 
-			_, _, err := smallResolver.ResolveTag(ctx, namespace, key1, nil)
+			_, _, _, err := smallResolver.ResolveTag(ctx, namespace, key1, nil)
 			testutil.RequirePrefixedStatus(t, status.Error(codes.InvalidArgument, "Failed to obtain lease for object with reference "), err)
 		})
 	}
@@ -326,6 +348,7 @@ func TestResolver(t *testing.T) {
 	require.Equal(t, map[string]uint64{
 		"Complete OK":            10,
 		"Outdated OK":            10,
+		"RenewalDue OK":          10,
 		"Renewed OK":             30,
 		"Incomplete OK":          10,
 		"Failed Unavailable":     10,

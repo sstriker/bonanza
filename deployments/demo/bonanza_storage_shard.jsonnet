@@ -48,6 +48,7 @@ local shard = std.extVar('SHARD');
     maximumPutAttempts: 64,
   },
   leaseRenewalFraction: 0.5,
+  leaseReadMarginFraction: 0.05,
   watermarkLookahead: '60s',
   objectStoreConcurrency: 100,
 

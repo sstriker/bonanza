@@ -94,7 +94,7 @@ func TestStoreRefreshObjectInOldRegion(t *testing.T) {
 	contents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, exampleData)
 
 	// Upload the object. It starts at location 0.
-	_, err := store.UploadObject(ctx, ref, contents, nil, false)
+	_, err := store.UploadObject(ctx, ref, contents, nil, false, false)
 	require.NoError(t, err)
 
 	state, _ := epochList.GetCurrentEpochState()
@@ -109,7 +109,7 @@ func TestStoreRefreshObjectInOldRegion(t *testing.T) {
 	fillerRef := object.MustNewSHA256V1FlatReference("cd2eb0837c9b4c962c22d2ff8b5441b7b45805887f051d39bf133b583baf6860", uint32(len(filler)))
 	fillerContents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, filler)
 
-	_, err = store.UploadObject(ctx, fillerRef, fillerContents, nil, false)
+	_, err = store.UploadObject(ctx, fillerRef, fillerContents, nil, false, false)
 	require.NoError(t, err)
 
 	// Download triggers refresh for objects in the "old" region.
@@ -119,7 +119,7 @@ func TestStoreRefreshObjectInOldRegion(t *testing.T) {
 
 	// After more writes, the object should still be accessible because
 	// it was refreshed to a new location.
-	_, err = store.UploadObject(ctx, fillerRef, fillerContents, nil, false)
+	_, err = store.UploadObject(ctx, fillerRef, fillerContents, nil, false, false)
 	require.NoError(t, err)
 
 	downloadedContents, err = store.DownloadObject(ctx, ref)
@@ -153,16 +153,22 @@ func TestStoreRenewLease(t *testing.T) {
 	ref := object.MustNewSHA256V1FlatReference("185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969", uint32(len(exampleData)))
 	contents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, exampleData)
 
-	result, err := store.UploadObject(ctx, ref, contents, nil, false)
+	result, err := store.UploadObject(ctx, ref, contents, nil, false, false)
 	require.NoError(t, err)
 	require.Equal(t, object.UploadObjectComplete[time.Time]{Lease: t0}, result)
 
-	// Uploading the object again causes it to be rewritten. As
-	// its lease is below the renewal cutoff, it gets a lease based on
-	// the current time.
+	// If the lease is only below the renewal cutoff, uploading the
+	// object again does not cause it to be rewritten.
 	now = t0.Add(20 * time.Second)
 	leaseCutoffs.Renewal = t0.Add(10 * time.Second)
-	result, err = store.UploadObject(ctx, ref, contents, nil, false)
+	result, err = store.UploadObject(ctx, ref, contents, nil, false, false)
+	require.NoError(t, err)
+	require.Equal(t, object.UploadObjectComplete[time.Time]{Lease: t0}, result)
+
+	// This is done when requesting that leases are renewed. As the
+	// existing lease is below the renewal cutoff, the object gets a
+	// lease based on the current time.
+	result, err = store.UploadObject(ctx, ref, contents, nil, false, true)
 	require.NoError(t, err)
 	require.Equal(t, object.UploadObjectComplete[time.Time]{Lease: now}, result)
 }
@@ -188,10 +194,10 @@ func TestStoreDownloadDoesNotWaitForWrites(t *testing.T) {
 	beforeFinalize = func() {}
 	exampleData := []byte("Hello")
 	ref := object.MustNewSHA256V1FlatReference("185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969", uint32(len(exampleData)))
-	_, err := store.UploadObject(ctx, ref, object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, exampleData), nil, false)
+	_, err := store.UploadObject(ctx, ref, object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, exampleData), nil, false, false)
 	require.NoError(t, err)
 	fillerContents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, make([]byte, 800))
-	_, err = store.UploadObject(ctx, fillerContents.GetLocalReference().Flatten(), fillerContents, nil, false)
+	_, err = store.UploadObject(ctx, fillerContents.GetLocalReference().Flatten(), fillerContents, nil, false, false)
 	require.NoError(t, err)
 
 	// While the object is being refreshed, it can still be
@@ -207,7 +213,7 @@ func TestStoreDownloadDoesNotWaitForWrites(t *testing.T) {
 	}, func() {
 		uploadErr := make(chan error, 1)
 		go func() {
-			_, err := store.UploadObject(ctx, ref, nil, nil, false)
+			_, err := store.UploadObject(ctx, ref, nil, nil, false, false)
 			uploadErr <- err
 		}()
 		<-finalizing
@@ -258,7 +264,7 @@ func TestStoreReferenceLocationMapPutFailure(t *testing.T) {
 	contents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, exampleData)
 
 	before := time.Now()
-	_, err := store.UploadObject(context.Background(), ref, contents, nil, false)
+	_, err := store.UploadObject(context.Background(), ref, contents, nil, false, false)
 	testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Disk on fire"), err)
 	require.False(t, epochList.GetLeaseCutoffs().Watermark.Before(before))
 }
@@ -318,6 +324,7 @@ func TestStoreWriteMetrics(t *testing.T) {
 	)
 	ctx := context.Background()
 	allDue := object.LeaseCutoffs{Renewal: time.Now().Add(time.Hour)}
+	allIncomplete := object.LeaseCutoffs{Completeness: allDue.Renewal, Renewal: allDue.Renewal}
 	allExpired := object.LeaseCutoffs{}.RaiseTo(allDue.Renewal)
 
 	exampleData := []byte("Hello")
@@ -330,7 +337,7 @@ func TestStoreWriteMetrics(t *testing.T) {
 			"bonanza_object_local_store_writes_total cause=new operation=upload":        1,
 			"bonanza_object_local_store_written_bytes_total cause=new operation=upload": 5,
 		}, func() {
-			_, err := store.UploadObject(ctx, ref, contents, nil, false)
+			_, err := store.UploadObject(ctx, ref, contents, nil, false, false)
 			require.NoError(t, err)
 		})
 	})
@@ -339,24 +346,40 @@ func TestStoreWriteMetrics(t *testing.T) {
 		// Objects that are present and don't need to be
 		// refreshed are not written.
 		requireStoreMetricDeltas(t, map[string]float64{}, func() {
-			_, err := store.UploadObject(ctx, ref, contents, nil, false)
+			_, err := store.UploadObject(ctx, ref, contents, nil, false, false)
 			require.NoError(t, err)
 			_, err = store.DownloadObject(ctx, ref)
 			require.NoError(t, err)
 		})
 	})
 
-	for cause, leaseCutoffs := range map[string]object.LeaseCutoffs{
-		"refresh_lease_due":     allDue,
-		"refresh_lease_expired": allExpired,
+	t.Run("RenewalNotRequested", func(t *testing.T) {
+		// Objects whose lease is merely due for renewal are not
+		// written if this was not requested.
+		leaseCutoffsValues = []object.LeaseCutoffs{allDue}
+		requireStoreMetricDeltas(t, map[string]float64{}, func() {
+			_, err := store.UploadObject(ctx, ref, nil, nil, false, false)
+			require.NoError(t, err)
+		})
+	})
+
+	for _, tc := range []struct {
+		cause        string
+		operation    string
+		leaseCutoffs object.LeaseCutoffs
+	}{
+		{"refresh_lease_due", "renew", allDue},
+		{"refresh_lease_due", "upload", allIncomplete},
+		{"refresh_lease_expired", "renew", allExpired},
+		{"refresh_lease_expired", "upload", allExpired},
 	} {
-		t.Run(cause, func(t *testing.T) {
-			leaseCutoffsValues = []object.LeaseCutoffs{leaseCutoffs}
+		t.Run(tc.cause+"_"+tc.operation, func(t *testing.T) {
+			leaseCutoffsValues = []object.LeaseCutoffs{tc.leaseCutoffs}
 			requireStoreMetricDeltas(t, map[string]float64{
-				"bonanza_object_local_store_writes_total cause=" + cause + " operation=upload":        1,
-				"bonanza_object_local_store_written_bytes_total cause=" + cause + " operation=upload": 5,
+				"bonanza_object_local_store_writes_total cause=" + tc.cause + " operation=" + tc.operation:        1,
+				"bonanza_object_local_store_written_bytes_total cause=" + tc.cause + " operation=" + tc.operation: 5,
 			}, func() {
-				_, err := store.UploadObject(ctx, ref, nil, nil, false)
+				_, err := store.UploadObject(ctx, ref, nil, nil, false, tc.operation == "renew")
 				require.NoError(t, err)
 			})
 		})
@@ -376,11 +399,11 @@ func TestStoreWriteMetrics(t *testing.T) {
 	t.Run("RedundantWriteSkipped", func(t *testing.T) {
 		// If the object no longer needs to be refreshed after
 		// acquiring the write lock, it is not written.
-		leaseCutoffsValues = []object.LeaseCutoffs{allDue, {}}
+		leaseCutoffsValues = []object.LeaseCutoffs{allExpired, {}}
 		requireStoreMetricDeltas(t, map[string]float64{
 			"bonanza_object_local_store_redundant_writes_skipped_total operation=upload": 1,
 		}, func() {
-			_, err := store.UploadObject(ctx, ref, contents, nil, false)
+			_, err := store.UploadObject(ctx, ref, contents, nil, false, false)
 			require.NoError(t, err)
 		})
 	})
@@ -394,7 +417,7 @@ func TestStoreWriteMetrics(t *testing.T) {
 		fillerRef := object.MustNewSHA256V1FlatReference("cd2eb0837c9b4c962c22d2ff8b5441b7b45805887f051d39bf133b583baf6860", uint32(len(filler)))
 		fillerContents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, filler)
 		leaseCutoffsValues = []object.LeaseCutoffs{{}}
-		_, err := store.UploadObject(ctx, fillerRef, fillerContents, nil, false)
+		_, err := store.UploadObject(ctx, fillerRef, fillerContents, nil, false, false)
 		require.NoError(t, err)
 
 		// The lease of the object is too low as well, but its
@@ -404,7 +427,7 @@ func TestStoreWriteMetrics(t *testing.T) {
 			"bonanza_object_local_store_writes_total cause=refresh_position operation=upload":        1,
 			"bonanza_object_local_store_written_bytes_total cause=refresh_position operation=upload": 5,
 		}, func() {
-			_, err := store.UploadObject(ctx, ref, nil, nil, false)
+			_, err := store.UploadObject(ctx, ref, nil, nil, false, false)
 			require.NoError(t, err)
 		})
 	})

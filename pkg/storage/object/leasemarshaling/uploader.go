@@ -38,7 +38,7 @@ func NewUploader[TReference, TLease any](base object.Uploader[TReference, TLease
 	}
 }
 
-func (u *uploader[TReference, TLease]) UploadObject(ctx context.Context, reference TReference, contents *object.Contents, childrenLeases [][]byte, wantContentsIfIncomplete bool) (object.UploadObjectResult[[]byte], error) {
+func (u *uploader[TReference, TLease]) UploadObject(ctx context.Context, reference TReference, contents *object.Contents, childrenLeases [][]byte, wantContentsIfIncomplete, renewLeases bool) (object.UploadObjectResult[[]byte], error) {
 	// Unmarshal the leases of child objects.
 	unmarshaledChildrenLeases := make([]TLease, 0, len(childrenLeases))
 	for i, marshaledLease := range childrenLeases {
@@ -53,7 +53,7 @@ func (u *uploader[TReference, TLease]) UploadObject(ctx context.Context, referen
 		unmarshaledChildrenLeases = append(unmarshaledChildrenLeases, unmarshaledLease)
 	}
 
-	result, err := u.base.UploadObject(ctx, reference, contents, unmarshaledChildrenLeases, wantContentsIfIncomplete)
+	result, err := u.base.UploadObject(ctx, reference, contents, unmarshaledChildrenLeases, wantContentsIfIncomplete, renewLeases)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +70,8 @@ func (u *uploader[TReference, TLease]) UploadObject(ctx context.Context, referen
 		}
 
 		return object.UploadObjectComplete[[]byte]{
-			Lease: marshaledLease,
+			Lease:      marshaledLease,
+			RenewalDue: resultType.RenewalDue,
 		}, nil
 	case object.UploadObjectIncomplete[TLease]:
 		return object.UploadObjectIncomplete[[]byte]{

@@ -29,7 +29,7 @@ var (
 			Namespace: "bonanza",
 			Subsystem: "tag",
 			Name:      "lease_renewing_resolver_duration_seconds",
-			Help:      "Amount of time spent per ResolveTag() operation, in seconds, labeled with whether the lease of the tag was valid (\"Complete\"), had to be renewed first (\"Renewed\"), could not be renewed because objects are absent (\"Incomplete\"), did not matter because the tag was older than requested (\"Outdated\"), or was not obtained because looking up the tag or renewing its lease returned an error (\"Failed\").",
+			Help:      "Amount of time spent per ResolveTag() operation, in seconds, labeled with whether the lease of the tag was valid (\"Complete\"), was valid but due for renewal (\"RenewalDue\"), had to be renewed first (\"Renewed\"), could not be renewed because objects are absent (\"Incomplete\"), did not matter because the tag was older than requested (\"Outdated\"), or was not obtained because looking up the tag or renewing its lease returned an error (\"Failed\").",
 			Buckets:   util.DecimalExponentialBuckets(-3, 6, 2),
 		},
 		[]string{"outcome", "grpc_code"},
@@ -120,11 +120,12 @@ func NewResolver[TNamespace Namespace[TReference], TReference Reference[TReferen
 
 // ResolveTag resolves a tag. If the tag's lease is expired or about to
 // expire, the leases of the DAG to which it points are renewed.
-func (r *Resolver[TNamespace, TReference, TLease]) ResolveTag(ctx context.Context, namespace TNamespace, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, bool, error) {
+func (r *Resolver[TNamespace, TReference, TLease]) ResolveTag(ctx context.Context, namespace TNamespace, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, bool, bool, error) {
 	timeStart := r.clock.Now()
-	signedValue, outcome, err := r.resolveTag(ctx, namespace, key, minimumTimestamp)
+	signedValue, outcome, renewalDue, err := r.resolveTag(ctx, namespace, key, minimumTimestamp)
 	resolverDurationSeconds.WithLabelValues(string(outcome), status.Code(err).String()).Observe(r.clock.Now().Sub(timeStart).Seconds())
-	return signedValue, outcome == resolveOutcomeComplete || outcome == resolveOutcomeRenewed, err
+	complete := outcome == resolveOutcomeComplete || outcome == resolveOutcomeRenewalDue || outcome == resolveOutcomeRenewed
+	return signedValue, complete, renewalDue, err
 }
 
 // resolveOutcome is the way in which a call to ResolveTag() completed.
@@ -133,28 +134,32 @@ type resolveOutcome string
 
 const (
 	resolveOutcomeComplete   resolveOutcome = "Complete"
+	resolveOutcomeRenewalDue resolveOutcome = "RenewalDue"
 	resolveOutcomeRenewed    resolveOutcome = "Renewed"
 	resolveOutcomeIncomplete resolveOutcome = "Incomplete"
 	resolveOutcomeOutdated   resolveOutcome = "Outdated"
 	resolveOutcomeFailed     resolveOutcome = "Failed"
 )
 
-func (r *Resolver[TNamespace, TReference, TLease]) resolveTag(ctx context.Context, namespace TNamespace, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, resolveOutcome, error) {
+func (r *Resolver[TNamespace, TReference, TLease]) resolveTag(ctx context.Context, namespace TNamespace, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, resolveOutcome, bool, error) {
 	resolverInFlightLookup.Inc()
-	signedValue, complete, err := r.tagStore.ResolveTag(ctx, namespace, key, minimumTimestamp)
+	signedValue, complete, renewalDue, err := r.tagStore.ResolveTag(ctx, namespace, key, minimumTimestamp)
 	resolverInFlightLookup.Dec()
 
 	// No need to renew leases if the current lease is already
 	// valid, or if the caller indicated that it doesn't care about
 	// tags above a certain age.
 	if err != nil {
-		return signedValue, resolveOutcomeFailed, err
+		return signedValue, resolveOutcomeFailed, false, err
 	}
 	if complete {
-		return signedValue, resolveOutcomeComplete, nil
+		if renewalDue {
+			return signedValue, resolveOutcomeRenewalDue, true, nil
+		}
+		return signedValue, resolveOutcomeComplete, false, nil
 	}
 	if minimumTimestamp != nil && signedValue.Value.Timestamp.Before(*minimumTimestamp) {
-		return signedValue, resolveOutcomeOutdated, nil
+		return signedValue, resolveOutcomeOutdated, false, nil
 	}
 
 	resolverInFlightRenewal.Inc()
@@ -163,47 +168,54 @@ func (r *Resolver[TNamespace, TReference, TLease]) resolveTag(ctx context.Contex
 	// Tag has an expired lease. Attempt to obtain a new lease on
 	// the root object referenced by the tag.
 	localReference := signedValue.Value.Reference
-	lease, complete, err := r.renewLease(ctx, namespace.WithLocalReference(localReference))
+	result, err := r.renewLease(ctx, namespace.WithLocalReference(localReference))
 	if err != nil {
 		var badSignedValue tag.SignedValue
-		return badSignedValue, resolveOutcomeFailed, util.StatusWrapf(err, "Failed to obtain lease for object with reference %s", localReference)
+		return badSignedValue, resolveOutcomeFailed, false, util.StatusWrapf(err, "Failed to obtain lease for object with reference %s", localReference)
 	}
-	if !complete {
-		return signedValue, resolveOutcomeIncomplete, nil
+	if result == nil {
+		return signedValue, resolveOutcomeIncomplete, false, nil
 	}
 
 	// Update the tag to use the new lease. This permits lookups for
 	// the same tag in the nearby future to go faster.
-	if err := r.tagStore.UpdateTag(ctx, namespace, key, signedValue, lease); err != nil {
+	if err := r.tagStore.UpdateTag(ctx, namespace, key, signedValue, result.Lease); err != nil {
 		var badSignedValue tag.SignedValue
-		return badSignedValue, resolveOutcomeFailed, util.StatusWrapf(err, "Failed to update tag with lease for object with reference %s", localReference)
+		return badSignedValue, resolveOutcomeFailed, false, util.StatusWrapf(err, "Failed to update tag with lease for object with reference %s", localReference)
 	}
-	return signedValue, resolveOutcomeRenewed, nil
+	return signedValue, resolveOutcomeRenewed, result.RenewalDue, nil
 }
 
 // renewLease obtains a lease for an object, renewing the leases of
 // objects underneath it if needed. If the object or any of the objects
-// underneath it are absent, complete is set to false.
-func (r *Resolver[TNamespace, TReference, TLease]) renewLease(ctx context.Context, reference TReference) (lease TLease, complete bool, err error) {
+// underneath it are absent, nil is returned.
+func (r *Resolver[TNamespace, TReference, TLease]) renewLease(ctx context.Context, reference TReference) (*object.UploadObjectComplete[TLease], error) {
 	localReference := reference.GetLocalReference()
 	if localReference.GetDegree() == 0 {
 		// Leaf objects have no leases of children that need
 		// to be renewed.
 		if err := util.AcquireSemaphore(ctx, r.objectStoreSemaphore, 1); err != nil {
-			return lease, false, err
+			return nil, err
 		}
-		result, err := r.objectUploader.UploadObject(ctx, reference, nil, nil, false)
+		result, err := r.objectUploader.UploadObject(
+			ctx,
+			reference,
+			/* contents = */ nil,
+			/* childrenLeases = */ nil,
+			/* wantContentsIfIncomplete = */ false,
+			/* renewLeases = */ false,
+		)
 		r.objectStoreSemaphore.Release(1)
 		if err != nil {
-			return lease, false, err
+			return nil, err
 		}
 		switch resultType := result.(type) {
 		case object.UploadObjectComplete[TLease]:
-			return resultType.Lease, true, nil
+			return &resultType, nil
 		case object.UploadObjectMissing[TLease]:
-			return lease, false, nil
+			return nil, nil
 		default:
-			return lease, false, status.Errorf(codes.Internal, "Storage reported leaf object with reference %s as being incomplete", reference)
+			return nil, status.Errorf(codes.Internal, "Storage reported leaf object with reference %s as being incomplete", reference)
 		}
 	}
 
@@ -211,7 +223,7 @@ func (r *Resolver[TNamespace, TReference, TLease]) renewLease(ctx context.Contex
 	// the limit. getPendingObject() would not be willing to
 	// dequeue them.
 	if !r.maximumUnfinalizedParentsLimit.CanAcquireParentAndChildren(localReference) {
-		return lease, false, status.Error(codes.InvalidArgument, "Height or maximum total parents size of the object exceeds the configured limit")
+		return nil, status.Error(codes.InvalidArgument, "Height or maximum total parents size of the object exceeds the configured limit")
 	}
 
 	// Enqueue the object for lease renewal, or join an existing
@@ -228,11 +240,11 @@ func (r *Resolver[TNamespace, TReference, TLease]) renewLease(ctx context.Contex
 
 	select {
 	case <-hasCallers.done:
-		return hasCallers.lease, hasCallers.complete, hasCallers.err
+		return hasCallers.result, hasCallers.err
 	case <-ctx.Done():
 		// Renewing continues in the background, so that
 		// subsequent calls may still benefit from it.
-		return lease, false, util.StatusFromContext(ctx)
+		return nil, util.StatusFromContext(ctx)
 	}
 }
 
@@ -304,6 +316,7 @@ func (r *Resolver[TNamespace, TReference, TLease]) ProcessSingleObject(ctx conte
 			/* contents = */ nil,
 			/* childrenLeases = */ nil,
 			/* wantContentsIfIncomplete = */ localReference.GetDegree() > 0,
+			/* renewLeases = */ false,
 		)
 		r.objectStoreSemaphore.Release(1)
 
@@ -311,7 +324,7 @@ func (r *Resolver[TNamespace, TReference, TLease]) ProcessSingleObject(ctx conte
 		if err == nil {
 			switch resultType := result.(type) {
 			case object.UploadObjectComplete[TLease]:
-				r.finalizeObjectLocked(o, &resultType.Lease, nil)
+				r.finalizeObjectLocked(o, &resultType, nil)
 			case object.UploadObjectIncomplete[TLease]:
 				// The leases of one or more children
 				// need to be renewed. Queue them. Only
@@ -351,17 +364,14 @@ func (r *Resolver[TNamespace, TReference, TLease]) ProcessSingleObject(ctx conte
 
 // finalizeObjectLocked is called when the lease of an object has been
 // obtained, or when it has been determined that no valid lease can be
-// obtained. A nil lease indicates that the object or one or more objects
-// underneath it are absent.
-func (r *Resolver[TNamespace, TReference, TLease]) finalizeObjectLocked(o *objectState[TReference, TLease], lease *TLease, err error) {
+// obtained. A nil result indicates that the object or one or more
+// objects underneath it are absent.
+func (r *Resolver[TNamespace, TReference, TLease]) finalizeObjectLocked(o *objectState[TReference, TLease], result *object.UploadObjectComplete[TLease], err error) {
 	r.detachObjectStateLocked(o)
 
 	// Unblock callers of ResolveTag() waiting for this object.
 	if hasCallers := o.hasCallers; hasCallers != nil {
-		if lease != nil {
-			hasCallers.lease = *lease
-			hasCallers.complete = true
-		}
+		hasCallers.result = result
 		hasCallers.err = err
 		close(hasCallers.done)
 	}
@@ -370,10 +380,10 @@ func (r *Resolver[TNamespace, TReference, TLease]) finalizeObjectLocked(o *objec
 	for _, unfinalizedParent := range o.unfinalizedParents {
 		oParent := unfinalizedParent.object
 		hasUnfinalizedChildren := oParent.hasUnfinalizedChildren
-		if lease == nil {
+		if result == nil {
 			hasUnfinalizedChildren.missingChildrenCount++
 		} else {
-			hasUnfinalizedChildren.leases[unfinalizedParent.leaseIndex] = *lease
+			hasUnfinalizedChildren.leases[unfinalizedParent.leaseIndex] = result.Lease
 		}
 		if err != nil && hasUnfinalizedChildren.childErr == nil {
 			// Prevent subsequent callers from joining an
@@ -419,6 +429,7 @@ func (r *Resolver[TNamespace, TReference, TLease]) finalizeParentLocked(o *objec
 			/* contents = */ nil,
 			hasUnfinalizedChildren.leases,
 			/* wantContentsIfIncomplete = */ false,
+			/* renewLeases = */ false,
 		)
 		r.objectStoreSemaphore.Release(1)
 
@@ -435,7 +446,7 @@ func (r *Resolver[TNamespace, TReference, TLease]) finalizeParentLocked(o *objec
 		}
 		switch resultType := result.(type) {
 		case object.UploadObjectComplete[TLease]:
-			r.finalizeObjectLocked(o, &resultType.Lease, nil)
+			r.finalizeObjectLocked(o, &resultType, nil)
 		case object.UploadObjectIncomplete[TLease]:
 			// The leases we obtained were not accepted, or
 			// objects that were previously complete became
@@ -474,10 +485,9 @@ type objectState[TReference Reference[TReference], TLease any] struct {
 // more callers waiting for renewal of leases of that object to
 // complete.
 type hasCallersState[TLease any] struct {
-	done     chan struct{}
-	lease    TLease
-	complete bool
-	err      error
+	done   chan struct{}
+	result *object.UploadObjectComplete[TLease]
+	err    error
 }
 
 type unfinalizedParent[TReference Reference[TReference], TLease any] struct {

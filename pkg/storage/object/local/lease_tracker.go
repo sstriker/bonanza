@@ -21,9 +21,11 @@ type LeaseTrackingConfiguration struct {
 	WatermarkLookahead time.Duration
 
 	// GetLeaseCutoffs returns the cutoffs of the cluster. Objects
-	// whose lease is below the renewal cutoff are rewritten when
-	// UploadObject() is called, so that they get a new lease. This
-	// is only used by Store.
+	// whose lease is below the completeness cutoff are rewritten
+	// when UploadObject() is called, so that they get a new lease.
+	// If the caller requests that leases are renewed, this is also
+	// done if the lease is below the renewal cutoff. This is only
+	// used by Store.
 	GetLeaseCutoffs func() object.LeaseCutoffs
 
 	// The renewal cutoff reported by EpochList.GetLeaseCutoffs() is
@@ -35,6 +37,12 @@ type LeaseTrackingConfiguration struct {
 	// enough free space, no data gets overwritten, and the cutoff
 	// is equal to the watermark.
 	LeaseRenewalFraction float64
+
+	// The completeness cutoff reported by
+	// EpochList.GetLeaseCutoffs() is computed in the same way, using
+	// this fraction of the capacity. It must not exceed
+	// LeaseRenewalFraction.
+	LeaseReadMarginFraction float64
 
 	// If set, the value returned by this function is persisted as
 	// part of a clean shutdown, and reported by GetIncarnation()
@@ -95,10 +103,11 @@ type leaseTracker struct {
 	// this amount.
 	maximumLocationSpan uint64
 
-	// The amount of data, beyond what is written during the
-	// watermark lookahead, that is assumed to be overwritten when
-	// computing the lease renewal cutoff.
-	leaseRenewalBytes uint64
+	// The amounts of data, beyond what is written during the
+	// watermark lookahead, that are assumed to be overwritten when
+	// computing the completeness and renewal cutoffs.
+	leaseReadMarginBytes uint64
+	leaseRenewalBytes    uint64
 
 	// The incarnation of the store, and the last incarnations hash
 	// that was persisted alongside it.
@@ -125,6 +134,7 @@ func newLeaseTracker(configuration *LeaseTrackingConfiguration, state *pb.LeaseT
 		watermarkLookahead:      configuration.WatermarkLookahead,
 		getLastIncarnationsHash: configuration.GetLastIncarnationsHash,
 		maximumLocationSpan:     maximumLocationSpan,
+		leaseReadMarginBytes:    uint64(configuration.LeaseReadMarginFraction * float64(maximumLocationSpan)),
 		leaseRenewalBytes:       uint64(configuration.LeaseRenewalFraction * float64(maximumLocationSpan)),
 		incarnation:             state.GetIncarnation(),
 		lastIncarnationsHash:    state.GetLastIncarnationsHash(),
@@ -174,25 +184,24 @@ func (lt *leaseTracker) update(minimumLocation, maximumLocation uint64) {
 		lt.locationTimeline.prune(minimumLocation)
 		// Account for the data that gets overwritten during the
 		// lookahead.
-		overwrittenLocation := minimumLocation
 		futureMaximumLocation := maximumLocation + lt.locationTimeline.getLookaheadBytes(maximumLocation, lt.watermarkLookahead, now)
-		if futureMaximumLocation > minimumLocation+lt.maximumLocationSpan {
-			overwrittenLocation = futureMaximumLocation - lt.maximumLocationSpan
+		getOverwrittenLocation := func(additionalBytes uint64) uint64 {
+			if l := futureMaximumLocation + additionalBytes; l > minimumLocation+lt.maximumLocationSpan {
+				return l - lt.maximumLocationSpan
+			}
+			return minimumLocation
 		}
-		watermark := lt.locationTimeline.getWatermark(overwrittenLocation, now)
+		watermark := lt.locationTimeline.getWatermark(getOverwrittenLocation(0), now)
 
-		// Compute the renewal cutoff in the same way, but
-		// assume that more data is overwritten. Objects that are
-		// not at risk of being overwritten in the near future
-		// don't need to have their leases renewed, regardless of
-		// how long ago they were written.
-		renewalOverwrittenLocation := minimumLocation
-		if renewalMaximumLocation := futureMaximumLocation + lt.leaseRenewalBytes; renewalMaximumLocation > minimumLocation+lt.maximumLocationSpan {
-			renewalOverwrittenLocation = renewalMaximumLocation - lt.maximumLocationSpan
-		}
+		// Compute the other cutoffs in the same way, but assume
+		// that more data is overwritten. Objects that are not at
+		// risk of being overwritten in the near future don't
+		// need to have their leases renewed, regardless of how
+		// long ago they were written.
 		lt.leaseCutoffs = object.LeaseCutoffs{
-			Watermark: watermark,
-			Renewal:   lt.locationTimeline.peekWatermark(renewalOverwrittenLocation, now),
+			Watermark:    watermark,
+			Completeness: lt.locationTimeline.peekWatermark(getOverwrittenLocation(lt.leaseReadMarginBytes), now),
+			Renewal:      lt.locationTimeline.peekWatermark(getOverwrittenLocation(lt.leaseRenewalBytes), now),
 		}.RaiseTo(watermark)
 	}
 }

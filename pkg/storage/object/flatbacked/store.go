@@ -40,10 +40,11 @@ type LeasesMap = lossymap.Map[object.LocalReference, Lease, Lease]
 // watermark of the cluster does not exceed it. The lease of a parent
 // object is the minimum of its own timestamp and that of its children.
 //
-// The watermark is provided by getLeaseCutoffs. Leases below the
-// renewal cutoff it returns are renewed proactively. This cutoff should
-// only exceed the watermark for objects that are at risk of being
-// overwritten in the near future.
+// Leases of children are compared against the cutoffs returned by
+// getLeaseCutoffs. Leases below the completeness cutoff need to be
+// renewed before the object is reported as being complete. Leases below
+// the renewal cutoff are only reported as being due for renewal, unless
+// the caller requests that leases are renewed.
 func NewStore(
 	base object.Store[object.FlatReference, time.Time],
 	clock clock.Clock,
@@ -70,7 +71,7 @@ func (s *store) DownloadObject(ctx context.Context, reference object.LocalRefere
 	return contents, nil
 }
 
-func (s *store) UploadObject(ctx context.Context, reference object.LocalReference, contents *object.Contents, childrenLeases []Lease, wantContentsIfIncomplete bool) (object.UploadObjectResult[Lease], error) {
+func (s *store) UploadObject(ctx context.Context, reference object.LocalReference, contents *object.Contents, childrenLeases []Lease, wantContentsIfIncomplete, renewLeases bool) (object.UploadObjectResult[Lease], error) {
 	leaseNow := Lease(s.clock.Now().UnixNano())
 
 	// Upload a flattened version of the object to the backing store.
@@ -78,32 +79,39 @@ func (s *store) UploadObject(ctx context.Context, reference object.LocalReferenc
 	if contents != nil {
 		flatContents = contents.FlattenContents()
 	}
-	result, err := s.base.UploadObject(ctx, reference.Flatten(), flatContents, nil, false)
+	result, err := s.base.UploadObject(ctx, reference.Flatten(), flatContents, nil, false, renewLeases)
 	if err != nil {
 		return nil, err
 	}
 
 	switch resultType := result.(type) {
 	case object.UploadObjectComplete[time.Time]:
-		lease := NewLeaseFromTime(resultType.Lease)
-		if degree := reference.GetDegree(); degree > 0 {
+		degree := reference.GetDegree()
+		if degree > 0 && contents == nil {
 			// The object has outgoing references. Make sure
 			// we have access to them if the caller did not
 			// provide the object contents explicitly.
-			if contents == nil {
-				contents, err = s.DownloadObject(ctx, reference)
-				if err != nil {
-					if status.Code(err) == codes.NotFound {
-						return nil, status.Error(codes.Internal, "Backend reported that the object does not exist, even though uploading it reported it as being complete")
-					}
-					return nil, err
+			contents, err = s.DownloadObject(ctx, reference)
+			if err != nil {
+				if status.Code(err) == codes.NotFound {
+					return nil, status.Error(codes.Internal, "Backend reported that the object does not exist, even though uploading it reported it as being complete")
 				}
+				return nil, err
 			}
+		}
 
+		// Obtain the cutoffs after uploading the object, as
+		// that may take long. Leases should not be checked
+		// against an old watermark.
+		leaseCutoffs := s.getLeaseCutoffs()
+		lease := NewLeaseFromTime(resultType.Lease)
+		if degree > 0 {
 			// Leases below the watermark are expired.
 			// Leases close to the watermark are reported
 			// as being incomplete, so that they get renewed
-			// before they expire.
+			// before they expire. If the caller is in the
+			// process of renewing leases, also do this for
+			// ones that are further away.
 			//
 			// Lease renewing involves calling UploadObject()
 			// without children leases first, followed by
@@ -113,11 +121,14 @@ func (s *store) UploadObject(ctx context.Context, reference object.LocalReferenc
 			// and we don't want to tell the caller that one or
 			// more children leases have expired, be less strict
 			// during the second call.
-			leaseCutoffs := s.getLeaseCutoffs()
 			leaseExpirationCutoff := NewLeaseFromTime(leaseCutoffs.Watermark)
-			leaseIncompleteCutoff := NewLeaseFromTime(leaseCutoffs.Renewal)
-			if len(childrenLeases) > 0 {
-				leaseIncompleteCutoff = leaseExpirationCutoff
+			leaseIncompleteCutoff := leaseExpirationCutoff
+			if len(childrenLeases) == 0 {
+				if renewLeases {
+					leaseIncompleteCutoff = NewLeaseFromTime(leaseCutoffs.Renewal)
+				} else {
+					leaseIncompleteCutoff = NewLeaseFromTime(leaseCutoffs.Completeness)
+				}
 			}
 
 			wantOutgoingReferencesLeases := make([]int, 0, degree)
@@ -172,7 +183,8 @@ func (s *store) UploadObject(ctx context.Context, reference object.LocalReferenc
 		}
 
 		return object.UploadObjectComplete[Lease]{
-			Lease: lease,
+			Lease:      lease,
+			RenewalDue: lease < NewLeaseFromTime(leaseCutoffs.Renewal),
 		}, nil
 	case object.UploadObjectMissing[time.Time]:
 		return object.UploadObjectMissing[Lease]{}, nil
