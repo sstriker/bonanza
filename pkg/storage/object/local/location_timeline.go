@@ -239,9 +239,23 @@ func (lt *locationTimeline) peekWatermark(minimumLocation uint64, now time.Time)
 // an object stored at a given location is discarded. Even though the
 // data of the object is still present, it can no longer be accessed.
 // Raise the floor of the watermark above the lease of the object.
+//
+// Entries may have been removed after the lease of the object was handed
+// out, meaning that it can be higher than the one getSafeSince() returns
+// now. It is always lower than the time of the next entry. The first
+// and last entry are never removed, so data preceding the timeline has
+// no lease, and leases of data stored after the last entry are exact.
 func (lt *locationTimeline) discardLocation(location uint64) {
-	if safeSince := lt.getSafeSince(location); !safeSince.IsZero() {
-		lt.raiseFloor(safeSince.Add(time.Nanosecond))
+	i := sort.Search(len(lt.entries), func(i int) bool {
+		return lt.entries[i].location > location
+	})
+	if i == 0 {
+		return
+	}
+	if i < len(lt.entries) {
+		lt.raiseFloor(lt.entries[i].time)
+	} else {
+		lt.raiseFloor(lt.entries[i-1].time.Add(time.Nanosecond))
 	}
 }
 

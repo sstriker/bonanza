@@ -63,6 +63,34 @@ func TestLocationTimeline(t *testing.T) {
 		require.False(t, lt.getSafeSince(200).Before(watermark))
 	})
 
+	t.Run("DiscardLocationAfterThinning", func(t *testing.T) {
+		// Fill up the timeline using entries that are spaced
+		// equally, except that one is followed more closely by
+		// the next. That entry is the first one to be removed.
+		lt := locationTimeline{bucketSizeBytes: 1}
+		const removedEntry = 100
+		for i := 0; i < locationTimelineMaximumEntries; i++ {
+			location := uint64(i * 1000)
+			if i == removedEntry+1 {
+				location -= 500
+			}
+			lt.record(location, t0.Add(time.Duration(i)*time.Second), time.Time{})
+		}
+		location := uint64(removedEntry * 1000)
+		safeSince := lt.getSafeSince(location)
+		require.Equal(t, t0.Add(removedEntry*time.Second), safeSince)
+		now := t0.Add(locationTimelineMaximumEntries * time.Second)
+		lt.record(locationTimelineMaximumEntries*1000, now, time.Time{})
+		require.True(t, lt.getSafeSince(location).Before(safeSince))
+
+		// Discarding the object should invalidate the lease that
+		// was handed out before the entry was removed.
+		lt.discardLocation(location)
+		watermark := lt.getWatermark(0, now)
+		require.True(t, safeSince.Before(watermark))
+		require.False(t, lt.getSafeSince(location+1000).Before(watermark))
+	})
+
 	t.Run("ThinningPreservesValidity", func(t *testing.T) {
 		// Reload a timeline that has an entry for every second,
 		// as written by older versions, and hand out leases

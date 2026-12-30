@@ -133,7 +133,7 @@ func TestLeaseTracking(t *testing.T) {
 				}
 				safeSince := el.GetSafeSince(5000 * objectSizeBytes)
 				el.DiscardLocation(5000 * objectSizeBytes)
-				require.Equal(t, safeSince.Add(time.Nanosecond), el.GetWatermark())
+				require.True(t, safeSince.Before(el.GetWatermark()))
 				require.False(t, el.GetSafeSince(5016*objectSizeBytes).Before(el.GetWatermark()))
 			})
 		})
