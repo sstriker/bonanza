@@ -10,19 +10,24 @@ import (
 	"time"
 
 	"bonanza.build/pkg/crypto"
+	buildqueuestate_pb "bonanza.build/pkg/proto/buildqueuestate"
 	encryptedaction_pb "bonanza.build/pkg/proto/encryptedaction"
 	remoteexecution_pb "bonanza.build/pkg/proto/remoteexecution"
 	remoteworker_pb "bonanza.build/pkg/proto/remoteworker"
 	"bonanza.build/pkg/scheduler"
+	"bonanza.build/pkg/scheduler/invocation"
 
 	"github.com/buildbarn/bb-storage/pkg/random"
 	"github.com/buildbarn/bb-storage/pkg/testutil"
+	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"go.uber.org/mock/gomock"
@@ -55,6 +60,24 @@ func (s fakeExecuteServer) Context() context.Context {
 
 func (fakeExecuteServer) Send(*remoteexecution_pb.ExecuteResponse) error {
 	panic("Send() should not be called")
+}
+
+// channelExecuteServer is an implementation of Execution_ExecuteServer
+// that forwards any responses to a channel, so that tests can observe
+// how execution progresses.
+type channelExecuteServer struct {
+	grpc.ServerStream
+	ctx       context.Context
+	responses chan<- *remoteexecution_pb.ExecuteResponse
+}
+
+func (s channelExecuteServer) Context() context.Context {
+	return s.ctx
+}
+
+func (s channelExecuteServer) Send(response *remoteexecution_pb.ExecuteResponse) error {
+	s.responses <- response
+	return nil
 }
 
 // synchronizeIdleWorker lets a worker announce itself to the scheduler,
@@ -151,4 +174,135 @@ func TestInMemoryBuildQueueExecuteAfterWorkersDisappeared(t *testing.T) {
 	// queue to be recreated.
 	clock.EXPECT().Now().Return(time.Unix(3001, 0)).Times(2)
 	synchronizeIdleWorker(ctx, t, buildQueue, privateKey, pkixPublicKey)
+}
+
+func TestInMemoryBuildQueueErrors(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	// Never let timers used to send periodic updates to the client
+	// expire.
+	clock := NewMockClock(ctrl)
+	clock.EXPECT().Now().Return(time.Unix(1000, 0)).AnyTimes()
+	timer := NewMockTimer(ctrl)
+	timer.EXPECT().Stop().Return(true).AnyTimes()
+	clock.EXPECT().NewTimer(gomock.Any()).Return(timer, nil).AnyTimes()
+
+	actionRouter := NewMockActionRouter(ctrl)
+	buildQueue := scheduler.NewInMemoryBuildQueue(
+		clock,
+		uuid.NewRandom,
+		random.CryptoThreadSafeGenerator,
+		&buildQueueConfigurationForTesting,
+		actionRouter,
+	)
+
+	privateKey, err := ecdh.P256().GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	pkixPublicKey, err := x509.MarshalPKIXPublicKey(privateKey.PublicKey())
+	require.NoError(t, err)
+	invocationKey, err := invocation.NewKey(util.Must(anypb.New(&emptypb.Empty{})))
+	require.NoError(t, err)
+
+	// execute a unique action, returning the responses that the
+	// client receives and the error with which the call
+	// terminates. If no learner is provided, no workers are
+	// expected to exist.
+	execute := func(ctx context.Context, nonce string, learner *MockLearner) (<-chan *remoteexecution_pb.ExecuteResponse, <-chan error) {
+		action := encryptedaction_pb.Action_builder{
+			PlatformPkixPublicKey: pkixPublicKey,
+			Nonce:                 []byte(nonce),
+		}.Build()
+		initialSizeClassSelector := NewMockSelector(ctrl)
+		actionRouter.EXPECT().RouteAction(gomock.Any(), testutil.EqProto(t, action)).
+			Return([]invocation.Key{invocationKey}, initialSizeClassSelector, nil)
+		if learner == nil {
+			initialSizeClassSelector.EXPECT().Abandoned()
+		} else {
+			initialSizeClassSelector.EXPECT().Select([]uint32{0}).
+				Return(0, time.Minute, time.Hour, learner)
+		}
+		responses := make(chan *remoteexecution_pb.ExecuteResponse, 10)
+		errs := make(chan error, 1)
+		go func() {
+			errs <- buildQueue.Execute(
+				remoteexecution_pb.ExecuteRequest_builder{
+					Action: action,
+				}.Build(),
+				channelExecuteServer{ctx: ctx, responses: responses},
+			)
+		}()
+		return responses, errs
+	}
+
+	// Errors that prevent an operation from being created or that
+	// terminate the stream are returned as errors of the RPC.
+	t.Run("NoWorkersAfterStartup", func(t *testing.T) {
+		// Clients may connect to a scheduler that just started
+		// before workers do, which is a transient error.
+		responses, errs := execute(ctx, "NoWorkersAfterStartup", nil)
+		testutil.RequirePrefixedStatus(t, status.Error(codes.Unavailable, "No workers exist for PKIX public key "), <-errs)
+		require.Empty(t, responses)
+	})
+
+	synchronizeIdleWorker(ctx, t, buildQueue, privateKey, pkixPublicKey)
+
+	t.Run("UnknownOperation", func(t *testing.T) {
+		testutil.RequireEqualStatus(
+			t,
+			status.Error(codes.NotFound, "Operation with name \"nonexistent\" not found"),
+			buildQueue.WaitExecution(
+				remoteexecution_pb.WaitExecutionRequest_builder{
+					Name: "nonexistent",
+				}.Build(),
+				fakeExecuteServer{ctx: ctx},
+			),
+		)
+	})
+
+	t.Run("ClientCanceled", func(t *testing.T) {
+		ctxWithCancel, cancel := context.WithCancel(ctx)
+		responses, errs := execute(ctxWithCancel, "ClientCanceled", NewMockLearner(ctrl))
+		require.True(t, (<-responses).HasQueued())
+		cancel()
+		testutil.RequireEqualStatus(t, status.Error(codes.Canceled, "context canceled"), <-errs)
+	})
+
+	// Failures of tasks are outcomes of execution, which are
+	// reported as part of the ExecuteResponse. This also applies
+	// to failures having code UNAVAILABLE, which clients would
+	// otherwise not be able to distinguish from losing the
+	// connection with the scheduler.
+	t.Run("OperationKilled", func(t *testing.T) {
+		learner := NewMockLearner(ctrl)
+		responses, errs := execute(ctx, "OperationKilled", learner)
+		queued := <-responses
+		require.True(t, queued.HasQueued())
+
+		killStatus := status.New(codes.Unavailable, "Operation was killed").Proto()
+		learner.EXPECT().Abandoned()
+		_, err := buildQueue.KillOperations(ctx, buildqueuestate_pb.KillOperationsRequest_builder{
+			Filter: buildqueuestate_pb.KillOperationsRequest_Filter_builder{
+				OperationName: proto.String(queued.GetName()),
+			}.Build(),
+			Status: killStatus,
+		}.Build())
+		require.NoError(t, err)
+		failed := remoteexecution_pb.ExecuteResponse_builder{
+			Name:   queued.GetName(),
+			Failed: killStatus,
+		}.Build()
+		require.NoError(t, <-errs)
+		testutil.RequireEqualProto(t, failed, <-responses)
+
+		// Clients that reattach to the operation should
+		// receive the same response.
+		waitResponses := make(chan *remoteexecution_pb.ExecuteResponse, 1)
+		require.NoError(t, buildQueue.WaitExecution(
+			remoteexecution_pb.WaitExecutionRequest_builder{
+				Name: queued.GetName(),
+			}.Build(),
+			channelExecuteServer{ctx: ctx, responses: waitResponses},
+		))
+		testutil.RequireEqualProto(t, failed, <-waitResponses)
+	})
 }

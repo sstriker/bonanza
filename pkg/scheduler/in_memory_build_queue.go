@@ -2284,11 +2284,16 @@ func (o *operation) waitExecution(bq *InMemoryBuildQueue, out remoteexecution_pb
 		done := false
 		if t.initialSizeClassLearner == nil {
 			if t.failureStatus != nil {
-				return t.failureStatus.Err()
+				// Report failures of the task as part
+				// of the response, so that clients can
+				// distinguish them from failures of the
+				// stream.
+				response.SetFailed(t.failureStatus.Proto())
+			} else {
+				response.SetCompleted(remoteexecution_pb.ExecuteResponse_Completed_builder{
+					CompletionEvent: t.lastExecutionEvent,
+				}.Build())
 			}
-			response.SetCompleted(remoteexecution_pb.ExecuteResponse_Completed_builder{
-				CompletionEvent: t.lastExecutionEvent,
-			}.Build())
 			done = true
 		} else if t.currentWorker != nil {
 			// Attach an execution event in case the worker

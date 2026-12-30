@@ -63,6 +63,13 @@ func completed(eventEncoder *encryptedaction.EventEncoder, result string) *remot
 	}.Build()
 }
 
+func failed(s *status.Status) *remoteexecution_pb.ExecuteResponse {
+	return remoteexecution_pb.ExecuteResponse_builder{
+		Name:   "my-operation",
+		Failed: s.Proto(),
+	}.Build()
+}
+
 func TestRemoteClient(t *testing.T) {
 	clientPrivateKey := util.Must(ecdh.X25519().GenerateKey(rand.Reader))
 	platformPrivateKey := util.Must(ecdh.X25519().GenerateKey(rand.Reader))
@@ -131,5 +138,32 @@ func TestRemoteClient(t *testing.T) {
 		})
 		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Scheduler closed the stream before the action completed"), err)
 		require.Equal(t, []string{"Event"}, events)
+	})
+
+	t.Run("Failed", func(t *testing.T) {
+		// If the scheduler reports that the action failed, the
+		// status should be returned as is.
+		failure := status.New(codes.Unavailable, "Worker cannot reach storage")
+		events, _, err := runAction(t, &fakeScheduler{
+			execute: func(eventEncoder *encryptedaction.EventEncoder) ([]*remoteexecution_pb.ExecuteResponse, error) {
+				return []*remoteexecution_pb.ExecuteResponse{
+					executing(eventEncoder, "Event"),
+					failed(failure),
+				}, nil
+			},
+		})
+		testutil.RequireEqualStatus(t, failure.Err(), err)
+		require.Equal(t, []string{"Event"}, events)
+	})
+
+	t.Run("FailedWithoutError", func(t *testing.T) {
+		_, _, err := runAction(t, &fakeScheduler{
+			execute: func(eventEncoder *encryptedaction.EventEncoder) ([]*remoteexecution_pb.ExecuteResponse, error) {
+				return []*remoteexecution_pb.ExecuteResponse{
+					failed(status.New(codes.OK, "")),
+				}, nil
+			},
+		})
+		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Action failed, but no error was returned"), err)
 	})
 }
