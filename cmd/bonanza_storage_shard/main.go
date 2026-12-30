@@ -74,6 +74,11 @@ func main() {
 			return util.StatusWrap(err, "Invalid watermark lookahead")
 		}
 
+		leaseRenewalBytesPerSecond := configuration.GetLeaseRenewalBytesPerSecond()
+		if leaseRenewalBytesPerSecond <= 0 {
+			return status.Error(codes.InvalidArgument, "Lease renewal bytes per second must be positive")
+		}
+
 		// Operations of all gRPC servers share the semaphore,
 		// so that the object store concurrency applies to the
 		// process as a whole.
@@ -148,9 +153,14 @@ func main() {
 			dependenciesGroup,
 			configuration.GetLocalObjectStore(),
 			&object_local.LeaseTrackingConfiguration{
-				Clock:                   clock.SystemClock,
-				WatermarkLookahead:      watermarkLookahead.AsDuration(),
-				GetLeaseCutoffs:         getLeaseCutoffs,
+				Clock:              clock.SystemClock,
+				WatermarkLookahead: watermarkLookahead.AsDuration(),
+				GetLeaseCutoffs:    getLeaseCutoffs,
+				LeaseRefreshBudget: object_local.NewTokenBucketLeaseRefreshBudget(
+					clock.SystemClock,
+					leaseRenewalBytesPerSecond,
+					objectStoreSemaphore,
+				),
 				LeaseRenewalFraction:    leaseRenewalFraction,
 				LeaseReadMarginFraction: leaseReadMarginFraction,
 				GetLastIncarnationsHash: func() []byte {

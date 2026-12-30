@@ -40,7 +40,9 @@ type uploaderServer struct {
 // Every operation received through UploadObjects() holds a unit of
 // objectStoreSemaphore from the moment it is received, until its result
 // has been sent. The semaphore is shared by all streams, and may also
-// be shared with other users of the object store.
+// be shared with other users of the object store. The uploader may
+// temporarily release the unit while it is waiting, so that other
+// operations can be performed in the meantime.
 func NewUploaderServer(uploader Uploader[GlobalReference, []byte], clusterWatermark *Watermark, getWatermark func() (watermark, now time.Time), objectStoreSemaphore *semaphore.Weighted) object.UploaderServer {
 	return &uploaderServer{
 		uploader:             uploader,
@@ -77,13 +79,7 @@ func (s *uploaderServer) UploadObjects(stream grpc.BidiStreamingServer[object.Up
 		slots:  s.objectStoreSemaphore,
 	}
 	sendErr := make(chan error, 1)
-	go func() {
-		err := results.sendAll(ctx, stream)
-		if err != nil {
-			cancel()
-		}
-		sendErr <- err
-	}()
+	go func() { sendErr <- results.sendAll(ctx, cancel, stream) }()
 
 	var workersWait sync.WaitGroup
 	receiveErr := s.receiveOperations(ctx, stream, namespace, &results, &workersWait)
@@ -93,12 +89,6 @@ func (s *uploaderServer) UploadObjects(stream grpc.BidiStreamingServer[object.Up
 	workersWait.Wait()
 	results.close()
 	err = <-sendErr
-
-	// Release the slots of operations whose results could not be
-	// sent, as they would otherwise be unavailable to other
-	// streams.
-	results.releaseUnsentSlots()
-
 	if receiveErr != nil {
 		return receiveErr
 	}
@@ -119,10 +109,12 @@ func (s *uploaderServer) UploadObjects(stream grpc.BidiStreamingServer[object.Up
 // without bound.
 //
 // A worker is only started if the stream holds more slots than there
-// are workers. As every operation that is being performed holds a slot,
-// this guarantees that an existing worker will pick up the operation
+// are workers. As every operation that is being performed counts as
+// holding a slot, even if the uploader temporarily released it, this
+// guarantees that an existing worker will pick up the operation
 // otherwise. The number of workers of a stream is thus bounded by the
-// capacity of the semaphore.
+// capacity of the semaphore, plus the number of slots that are
+// temporarily released.
 func (s *uploaderServer) receiveOperations(ctx context.Context, stream grpc.BidiStreamingServer[object.UploadObjectsRequest, object.UploadObjectsResponse], namespace Namespace, results *uploadObjectsResults, workersWait *sync.WaitGroup) error {
 	operations := make(chan indexedOperation)
 	defer close(operations)
@@ -188,6 +180,7 @@ func (s *uploaderServer) receiveOperations(ctx context.Context, stream grpc.Bidi
 			select {
 			case operations <- o:
 			case <-ctx.Done():
+				results.slots.Release(1)
 				return util.StatusFromContext(ctx)
 			}
 		}
@@ -291,8 +284,9 @@ type uploadObjectsResults struct {
 	wakeup  chan struct{}
 
 	// Slots shared by all streams. Every operation holds a slot from
-	// the moment it is received, until its result has been sent.
-	// slotsAcquired is only accessed by the goroutine receiving
+	// the moment it is received, until its result has been sent or
+	// discarded, except while the uploader has temporarily released
+	// it. slotsAcquired is only accessed by the goroutine receiving
 	// operations, while slotsReleased is only modified by the
 	// goroutine sending results.
 	slots         *semaphore.Weighted
@@ -310,10 +304,11 @@ func (r *uploadObjectsResults) acquireSlot(ctx context.Context) error {
 	return nil
 }
 
-// getSlotsHeld returns the number of slots held by the stream. It may
-// only be called by the goroutine receiving operations. The value may
-// be lower than the actual number of slots held, but never higher, as
-// slots are counted as released before they are actually released.
+// getSlotsHeld returns the number of slots held by the stream, including
+// ones that are temporarily released by the uploader. It may only be
+// called by the goroutine receiving operations. The value may be lower
+// than the actual number of slots held, but never higher, as slots are
+// counted as released before they are actually released.
 func (r *uploadObjectsResults) getSlotsHeld() int64 {
 	return r.slotsAcquired - r.slotsReleased.Load()
 }
@@ -343,13 +338,14 @@ func (r *uploadObjectsResults) wake() {
 // sendAll sends results to the client as they are added, until
 // close() is called. Results that are added while previous ones are
 // being sent are combined into a single message.
-func (r *uploadObjectsResults) sendAll(ctx context.Context, stream grpc.BidiStreamingServer[object.UploadObjectsRequest, object.UploadObjectsResponse]) error {
+//
+// If the stream fails, the remaining operations are canceled, and their
+// results are discarded. Slots are still released, as operations that
+// temporarily released theirs need to obtain one to complete.
+func (r *uploadObjectsResults) sendAll(ctx context.Context, cancel context.CancelFunc, stream grpc.BidiStreamingServer[object.UploadObjectsRequest, object.UploadObjectsResponse]) error {
+	var err error
 	for {
-		select {
-		case <-r.wakeup:
-		case <-ctx.Done():
-			return util.StatusFromContext(ctx)
-		}
+		<-r.wakeup
 
 		// Let workers that are about to complete operations add
 		// their results first, so that they are sent in the same
@@ -374,26 +370,24 @@ func (r *uploadObjectsResults) sendAll(ctx context.Context, stream grpc.BidiStre
 				sizeBytes += resultSizeBytes
 				count++
 			}
-			if err := stream.Send(object.UploadObjectsResponse_builder{
-				Results: results[:count],
-			}.Build()); err != nil {
-				return err
+			if err == nil && ctx.Err() != nil {
+				err = util.StatusFromContext(ctx)
+			}
+			if err == nil {
+				if err = stream.Send(object.UploadObjectsResponse_builder{
+					Results: results[:count],
+				}.Build()); err != nil {
+					cancel()
+				}
 			}
 			r.slotsReleased.Add(int64(count))
 			r.slots.Release(int64(count))
 			results = results[count:]
 		}
 		if closed {
-			return nil
+			return err
 		}
 	}
-}
-
-// releaseUnsentSlots releases the slots of operations whose results
-// have not been sent. It may only be called after the goroutines
-// receiving operations and sending results have both returned.
-func (r *uploadObjectsResults) releaseUnsentSlots() {
-	r.slots.Release(r.slotsAcquired - r.slotsReleased.Load())
 }
 
 func (s *uploaderServer) GetWatermark(ctx context.Context, request *emptypb.Empty) (*object.GetWatermarkResponse, error) {

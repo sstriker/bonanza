@@ -49,6 +49,9 @@ local shard = std.extVar('SHARD');
   },
   leaseRenewalFraction: 0.5,
   leaseReadMarginFraction: 0.05,
+  // Given the capacity and lookahead, writing 41 MB/s or more causes
+  // all leases to be due for renewal.
+  leaseRenewalBytesPerSecond: 20000000,
   watermarkLookahead: '60s',
   objectStoreConcurrency: 100,
 

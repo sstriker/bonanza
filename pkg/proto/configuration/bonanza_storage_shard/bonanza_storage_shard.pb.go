@@ -26,19 +26,27 @@ const (
 )
 
 type ApplicationConfiguration struct {
-	state                              protoimpl.MessageState         `protogen:"opaque.v1"`
-	xxx_hidden_Global                  *global.Configuration          `protobuf:"bytes,1,opt,name=global"`
-	xxx_hidden_GrpcServers             *[]*grpc.ServerConfiguration   `protobuf:"bytes,2,rep,name=grpc_servers,json=grpcServers"`
-	xxx_hidden_LocalObjectStore        *local.StoreConfiguration      `protobuf:"bytes,3,opt,name=local_object_store,json=localObjectStore"`
-	xxx_hidden_TagsMap                 *lossymap.HashMapConfiguration `protobuf:"bytes,4,opt,name=tags_map,json=tagsMap"`
-	xxx_hidden_LeasesMap               *lossymap.HashMapConfiguration `protobuf:"bytes,5,opt,name=leases_map,json=leasesMap"`
-	xxx_hidden_LeaseRenewalFraction    float64                        `protobuf:"fixed64,7,opt,name=lease_renewal_fraction,json=leaseRenewalFraction"`
-	xxx_hidden_LeaseReadMarginFraction float64                        `protobuf:"fixed64,10,opt,name=lease_read_margin_fraction,json=leaseReadMarginFraction"`
-	xxx_hidden_WatermarkLookahead      *durationpb.Duration           `protobuf:"bytes,8,opt,name=watermark_lookahead,json=watermarkLookahead"`
-	xxx_hidden_ObjectStoreConcurrency  int64                          `protobuf:"varint,9,opt,name=object_store_concurrency,json=objectStoreConcurrency"`
-	unknownFields                      protoimpl.UnknownFields
-	sizeCache                          protoimpl.SizeCache
+	state                                 protoimpl.MessageState         `protogen:"opaque.v1"`
+	xxx_hidden_Global                     *global.Configuration          `protobuf:"bytes,1,opt,name=global"`
+	xxx_hidden_GrpcServers                *[]*grpc.ServerConfiguration   `protobuf:"bytes,2,rep,name=grpc_servers,json=grpcServers"`
+	xxx_hidden_LocalObjectStore           *local.StoreConfiguration      `protobuf:"bytes,3,opt,name=local_object_store,json=localObjectStore"`
+	xxx_hidden_TagsMap                    *lossymap.HashMapConfiguration `protobuf:"bytes,4,opt,name=tags_map,json=tagsMap"`
+	xxx_hidden_LeasesMap                  *lossymap.HashMapConfiguration `protobuf:"bytes,5,opt,name=leases_map,json=leasesMap"`
+	xxx_hidden_LeaseRenewalFraction       float64                        `protobuf:"fixed64,7,opt,name=lease_renewal_fraction,json=leaseRenewalFraction"`
+	xxx_hidden_LeaseReadMarginFraction    float64                        `protobuf:"fixed64,10,opt,name=lease_read_margin_fraction,json=leaseReadMarginFraction"`
+	xxx_hidden_LeaseRenewalBytesPerSecond int64                          `protobuf:"varint,11,opt,name=lease_renewal_bytes_per_second,json=leaseRenewalBytesPerSecond,def=50000000"`
+	xxx_hidden_WatermarkLookahead         *durationpb.Duration           `protobuf:"bytes,8,opt,name=watermark_lookahead,json=watermarkLookahead"`
+	xxx_hidden_ObjectStoreConcurrency     int64                          `protobuf:"varint,9,opt,name=object_store_concurrency,json=objectStoreConcurrency"`
+	XXX_raceDetectHookData                protoimpl.RaceDetectHookData
+	XXX_presence                          [1]uint32
+	unknownFields                         protoimpl.UnknownFields
+	sizeCache                             protoimpl.SizeCache
 }
+
+// Default values for ApplicationConfiguration fields.
+const (
+	Default_ApplicationConfiguration_LeaseRenewalBytesPerSecond = int64(50000000)
+)
 
 func (x *ApplicationConfiguration) Reset() {
 	*x = ApplicationConfiguration{}
@@ -116,6 +124,15 @@ func (x *ApplicationConfiguration) GetLeaseReadMarginFraction() float64 {
 	return 0
 }
 
+func (x *ApplicationConfiguration) GetLeaseRenewalBytesPerSecond() int64 {
+	if x != nil {
+		if protoimpl.X.Present(&(x.XXX_presence[0]), 7) {
+			return x.xxx_hidden_LeaseRenewalBytesPerSecond
+		}
+	}
+	return Default_ApplicationConfiguration_LeaseRenewalBytesPerSecond
+}
+
 func (x *ApplicationConfiguration) GetWatermarkLookahead() *durationpb.Duration {
 	if x != nil {
 		return x.xxx_hidden_WatermarkLookahead
@@ -158,6 +175,11 @@ func (x *ApplicationConfiguration) SetLeaseReadMarginFraction(v float64) {
 	x.xxx_hidden_LeaseReadMarginFraction = v
 }
 
+func (x *ApplicationConfiguration) SetLeaseRenewalBytesPerSecond(v int64) {
+	x.xxx_hidden_LeaseRenewalBytesPerSecond = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 10)
+}
+
 func (x *ApplicationConfiguration) SetWatermarkLookahead(v *durationpb.Duration) {
 	x.xxx_hidden_WatermarkLookahead = v
 }
@@ -194,6 +216,13 @@ func (x *ApplicationConfiguration) HasLeasesMap() bool {
 	return x.xxx_hidden_LeasesMap != nil
 }
 
+func (x *ApplicationConfiguration) HasLeaseRenewalBytesPerSecond() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 7)
+}
+
 func (x *ApplicationConfiguration) HasWatermarkLookahead() bool {
 	if x == nil {
 		return false
@@ -217,6 +246,10 @@ func (x *ApplicationConfiguration) ClearLeasesMap() {
 	x.xxx_hidden_LeasesMap = nil
 }
 
+func (x *ApplicationConfiguration) ClearLeaseRenewalBytesPerSecond() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 7)
+}
+
 func (x *ApplicationConfiguration) ClearWatermarkLookahead() {
 	x.xxx_hidden_WatermarkLookahead = nil
 }
@@ -224,15 +257,16 @@ func (x *ApplicationConfiguration) ClearWatermarkLookahead() {
 type ApplicationConfiguration_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Global                  *global.Configuration
-	GrpcServers             []*grpc.ServerConfiguration
-	LocalObjectStore        *local.StoreConfiguration
-	TagsMap                 *lossymap.HashMapConfiguration
-	LeasesMap               *lossymap.HashMapConfiguration
-	LeaseRenewalFraction    float64
-	LeaseReadMarginFraction float64
-	WatermarkLookahead      *durationpb.Duration
-	ObjectStoreConcurrency  int64
+	Global                     *global.Configuration
+	GrpcServers                []*grpc.ServerConfiguration
+	LocalObjectStore           *local.StoreConfiguration
+	TagsMap                    *lossymap.HashMapConfiguration
+	LeasesMap                  *lossymap.HashMapConfiguration
+	LeaseRenewalFraction       float64
+	LeaseReadMarginFraction    float64
+	LeaseRenewalBytesPerSecond *int64
+	WatermarkLookahead         *durationpb.Duration
+	ObjectStoreConcurrency     int64
 }
 
 func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
@@ -246,6 +280,10 @@ func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
 	x.xxx_hidden_LeasesMap = b.LeasesMap
 	x.xxx_hidden_LeaseRenewalFraction = b.LeaseRenewalFraction
 	x.xxx_hidden_LeaseReadMarginFraction = b.LeaseReadMarginFraction
+	if b.LeaseRenewalBytesPerSecond != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 10)
+		x.xxx_hidden_LeaseRenewalBytesPerSecond = *b.LeaseRenewalBytesPerSecond
+	}
 	x.xxx_hidden_WatermarkLookahead = b.WatermarkLookahead
 	x.xxx_hidden_ObjectStoreConcurrency = b.ObjectStoreConcurrency
 	return m0
@@ -255,7 +293,7 @@ var File_bonanza_build_pkg_proto_configuration_bonanza_storage_shard_bonanza_sto
 
 const file_bonanza_build_pkg_proto_configuration_bonanza_storage_shard_bonanza_storage_shard_proto_rawDesc = "" +
 	"\n" +
-	"Wbonanza.build/pkg/proto/configuration/bonanza_storage_shard/bonanza_storage_shard.proto\x12+bonanza.configuration.bonanza_storage_shard\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aOgithub.com/buildbarn/bb-storage/pkg/proto/configuration/lossymap/lossymap.proto\x1a\x1egoogle/protobuf/duration.proto\"\xc8\x05\n" +
+	"Wbonanza.build/pkg/proto/configuration/bonanza_storage_shard/bonanza_storage_shard.proto\x12+bonanza.configuration.bonanza_storage_shard\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aOgithub.com/buildbarn/bb-storage/pkg/proto/configuration/lossymap/lossymap.proto\x1a\x1egoogle/protobuf/duration.proto\"\x9d\x06\n" +
 	"\x18ApplicationConfiguration\x12E\n" +
 	"\x06global\x18\x01 \x01(\v2-.buildbarn.configuration.global.ConfigurationR\x06global\x12T\n" +
 	"\fgrpc_servers\x18\x02 \x03(\v21.buildbarn.configuration.grpc.ServerConfigurationR\vgrpcServers\x12l\n" +
@@ -265,7 +303,8 @@ const file_bonanza_build_pkg_proto_configuration_bonanza_storage_shard_bonanza_s
 	"leases_map\x18\x05 \x01(\v26.buildbarn.configuration.lossymap.HashMapConfigurationR\tleasesMap\x124\n" +
 	"\x16lease_renewal_fraction\x18\a \x01(\x01R\x14leaseRenewalFraction\x12;\n" +
 	"\x1alease_read_margin_fraction\x18\n" +
-	" \x01(\x01R\x17leaseReadMarginFraction\x12J\n" +
+	" \x01(\x01R\x17leaseReadMarginFraction\x12S\n" +
+	"\x1elease_renewal_bytes_per_second\x18\v \x01(\x03:\b50000000B\x05\xaa\x01\x02\b\x01R\x1aleaseRenewalBytesPerSecond\x12J\n" +
 	"\x13watermark_lookahead\x18\b \x01(\v2\x19.google.protobuf.DurationR\x12watermarkLookahead\x128\n" +
 	"\x18object_store_concurrency\x18\t \x01(\x03R\x16objectStoreConcurrencyBBZ;bonanza.build/pkg/proto/configuration/bonanza_storage_shard\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 

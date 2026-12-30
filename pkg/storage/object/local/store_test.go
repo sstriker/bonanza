@@ -3,6 +3,8 @@ package local_test
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"sync"
@@ -33,7 +35,7 @@ func getZeroLeaseCutoffs() object.LeaseCutoffs {
 }
 
 // newTestStore creates a store with real in-memory implementations for testing.
-func newTestStore(t *testing.T, bufferSize, currentRegionSizeBytes, newRegionSizeBytes uint64, leaseTrackingClock clock.Clock, getLeaseCutoffs func() object.LeaseCutoffs) (object_local.Store, object_local.EpochList) {
+func newTestStore(t *testing.T, bufferSize, currentRegionSizeBytes, newRegionSizeBytes uint64, leaseTrackingClock clock.Clock, getLeaseCutoffs func() object.LeaseCutoffs, leaseRefreshBudget object_local.LeaseRefreshBudget) (object_local.Store, object_local.EpochList) {
 	var lock sync.RWMutex
 	randomNumberGenerator := random.NewFastSingleThreadedGenerator()
 	epochList := object_local.NewVolatileEpochList(bufferSize, randomNumberGenerator, &object_local.LeaseTrackingConfiguration{
@@ -69,6 +71,7 @@ func newTestStore(t *testing.T, bufferSize, currentRegionSizeBytes, newRegionSiz
 		currentRegionSizeBytes,
 		newRegionSizeBytes,
 		getLeaseCutoffs,
+		leaseRefreshBudget,
 	)
 
 	return store, epochList
@@ -85,6 +88,7 @@ func TestStoreRefreshObjectInOldRegion(t *testing.T) {
 		/* newRegionSizeBytes = */ 200,
 		clock.SystemClock,
 		getZeroLeaseCutoffs,
+		object_local.UnlimitedLeaseRefreshBudget,
 	)
 	ctx := context.Background()
 
@@ -146,6 +150,7 @@ func TestStoreRenewLease(t *testing.T) {
 		/* newRegionSizeBytes = */ 400000,
 		mockClock,
 		func() object.LeaseCutoffs { return leaseCutoffs },
+		object_local.UnlimitedLeaseRefreshBudget,
 	)
 	ctx := context.Background()
 
@@ -187,6 +192,7 @@ func TestStoreDownloadDoesNotWaitForWrites(t *testing.T) {
 			beforeFinalize()
 			return object.LeaseCutoffs{}
 		},
+		object_local.UnlimitedLeaseRefreshBudget,
 	)
 	ctx := context.Background()
 
@@ -257,6 +263,7 @@ func TestStoreReferenceLocationMapPutFailure(t *testing.T) {
 		/* currentRegionSizeBytes = */ 300,
 		/* newRegionSizeBytes = */ 200,
 		getZeroLeaseCutoffs,
+		object_local.UnlimitedLeaseRefreshBudget,
 	)
 
 	exampleData := []byte("Hello")
@@ -321,6 +328,7 @@ func TestStoreWriteMetrics(t *testing.T) {
 			}
 			return v
 		},
+		object_local.UnlimitedLeaseRefreshBudget,
 	)
 	ctx := context.Background()
 	allDue := object.LeaseCutoffs{Renewal: time.Now().Add(time.Hour)}
@@ -430,5 +438,127 @@ func TestStoreWriteMetrics(t *testing.T) {
 			_, err := store.UploadObject(ctx, ref, nil, nil, false, false)
 			require.NoError(t, err)
 		})
+	})
+}
+
+func TestStoreLeaseRefreshBudget(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	leaseRefreshBudget := NewMockLeaseRefreshBudget(ctrl)
+	now := time.Unix(1000, 0)
+	leaseTrackingClock := NewMockClock(ctrl)
+	leaseTrackingClock.EXPECT().Now().DoAndReturn(func() time.Time { return now }).AnyTimes()
+	var leaseCutoffs object.LeaseCutoffs
+	store, _ := newTestStore(
+		t,
+		/* bufferSizeBytes = */ 1000,
+		/* currentRegionSize = */ 300,
+		/* newRegionSizeBytes = */ 200,
+		leaseTrackingClock,
+		func() object.LeaseCutoffs { return leaseCutoffs },
+		leaseRefreshBudget,
+	)
+	ctx := context.Background()
+
+	exampleData := []byte("Hello")
+	ref := object.MustNewSHA256V1FlatReference("185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969", uint32(len(exampleData)))
+	contents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, exampleData)
+
+	// Writing new objects, or uploading ones that don't need to be
+	// refreshed does not require any budget.
+	for i := 0; i < 2; i++ {
+		_, err := store.UploadObject(ctx, ref, contents, nil, false, false)
+		require.NoError(t, err)
+	}
+
+	farFuture := now.Add(time.Hour)
+	allDue := object.LeaseCutoffs{Renewal: farFuture}
+	allExpired := object.LeaseCutoffs{}.RaiseTo(farFuture)
+
+	t.Run("Used", func(t *testing.T) {
+		// Clients wait for leases that prevent objects from being
+		// complete. Only renewing them proactively requires
+		// budget.
+		leaseCutoffs = allExpired
+		_, err := store.UploadObject(ctx, ref, nil, nil, false, false)
+		require.NoError(t, err)
+
+		leaseCutoffs = allDue
+		leaseRefreshBudget.EXPECT().Acquire(ctx, 5)
+		_, err = store.UploadObject(ctx, ref, nil, nil, false, true)
+		require.NoError(t, err)
+	})
+
+	filler := make([]byte, 800)
+	for i := range filler {
+		filler[i] = byte(i + 1)
+	}
+	fillerHash := sha256.Sum256(filler)
+	fillerRef := object.MustNewSHA256V1FlatReference(hex.EncodeToString(fillerHash[:]), uint32(len(filler)))
+	fillerContents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, filler)
+	uploadFiller := func() {
+		_, err := store.UploadObject(ctx, fillerRef, fillerContents, nil, false, false)
+		require.NoError(t, err)
+	}
+
+	t.Run("Position", func(t *testing.T) {
+		// Objects that are refreshed due to their position also
+		// require budget, even if their lease isn't due.
+		leaseCutoffs = object.LeaseCutoffs{}
+		uploadFiller()
+		leaseRefreshBudget.EXPECT().Acquire(ctx, 5)
+		requireStoreMetricDeltas(t, map[string]float64{
+			"bonanza_object_local_store_writes_total cause=refresh_position operation=renew":        1,
+			"bonanza_object_local_store_written_bytes_total cause=refresh_position operation=renew": 5,
+		}, func() {
+			_, err := store.UploadObject(ctx, ref, nil, nil, false, true)
+			require.NoError(t, err)
+		})
+	})
+
+	t.Run("Failure", func(t *testing.T) {
+		leaseCutoffs = allDue
+		leaseRefreshBudget.EXPECT().Acquire(ctx, 5).
+			Return(status.Error(codes.Canceled, "Request canceled"))
+		_, err := store.UploadObject(ctx, ref, nil, nil, false, true)
+		testutil.RequireEqualStatus(t, status.Error(codes.Canceled, "Failed to acquire budget for refreshing object: Request canceled"), err)
+	})
+
+	t.Run("RefreshedWhileWaiting", func(t *testing.T) {
+		// If another caller refreshes the object in the
+		// meantime, nothing should be written, and the budget
+		// should be returned.
+		now = now.Add(time.Minute)
+		leaseCutoffs = object.LeaseCutoffs{}.RaiseTo(now)
+		gomock.InOrder(
+			leaseRefreshBudget.EXPECT().Acquire(ctx, 5).
+				Do(func(context.Context, int) {
+					_, err := store.UploadObject(ctx, ref, nil, nil, false, false)
+					require.NoError(t, err)
+				}),
+			leaseRefreshBudget.EXPECT().Release(5),
+		)
+		requireStoreMetricDeltas(t, map[string]float64{
+			"bonanza_object_local_store_writes_total cause=refresh_lease_expired operation=upload":        1,
+			"bonanza_object_local_store_written_bytes_total cause=refresh_lease_expired operation=upload": 5,
+		}, func() {
+			result, err := store.UploadObject(ctx, ref, nil, nil, false, true)
+			require.NoError(t, err)
+			require.IsType(t, object.UploadObjectComplete[time.Time]{}, result)
+		})
+	})
+
+	t.Run("OverwrittenWhileWaiting", func(t *testing.T) {
+		leaseCutoffs = allDue
+		gomock.InOrder(
+			leaseRefreshBudget.EXPECT().Acquire(ctx, 5).
+				Do(func(context.Context, int) {
+					uploadFiller()
+					uploadFiller()
+				}),
+			leaseRefreshBudget.EXPECT().Release(5),
+		)
+		result, err := store.UploadObject(ctx, ref, nil, nil, false, true)
+		require.NoError(t, err)
+		require.Equal(t, object.UploadObjectMissing[time.Time]{}, result)
 	})
 }

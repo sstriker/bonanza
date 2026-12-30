@@ -243,8 +243,10 @@ func NewStoreFromConfiguration(terminationGroup program.Group, configuration *co
 	// Without lease tracking all leases are the zero time. Cutoffs
 	// that are also the zero time prevent them from being renewed.
 	getLeaseCutoffs := func() object.LeaseCutoffs { return object.LeaseCutoffs{} }
+	leaseRefreshBudget := UnlimitedLeaseRefreshBudget
 	if leaseTracking != nil {
 		getLeaseCutoffs = leaseTracking.GetLeaseCutoffs
+		leaseRefreshBudget = leaseTracking.LeaseRefreshBudget
 	}
 	return NewStore(
 		&globalLock,
@@ -254,5 +256,6 @@ func NewStoreFromConfiguration(terminationGroup program.Group, configuration *co
 		currentRegionSizeBytes,
 		newRegionSizeBytes,
 		getLeaseCutoffs,
+		leaseRefreshBudget,
 	), nil
 }

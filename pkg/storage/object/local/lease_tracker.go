@@ -28,6 +28,11 @@ type LeaseTrackingConfiguration struct {
 	// used by Store.
 	GetLeaseCutoffs func() object.LeaseCutoffs
 
+	// LeaseRefreshBudget limits the rate at which objects are
+	// rewritten as part of renewing leases in the background. This
+	// is only used by Store.
+	LeaseRefreshBudget LeaseRefreshBudget
+
 	// The renewal cutoff reported by EpochList.GetLeaseCutoffs() is
 	// computed as if, on top of the data that is overwritten
 	// within the watermark lookahead, this fraction of the capacity

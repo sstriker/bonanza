@@ -850,6 +850,62 @@ func TestUploaderServerUploadObjects(t *testing.T) {
 		}
 	})
 
+	t.Run("TemporarilyReleasedSlot", func(t *testing.T) {
+		// If a stream ends while an operation has temporarily
+		// released its slot, that operation needs to obtain it
+		// once again to complete. This must also succeed if
+		// all slots are held by results of the same stream that
+		// can no longer be sent.
+		released := make(chan struct{})
+		uploader.EXPECT().UploadObject(gomock.Any(), reference3, nil, nil, false, true).
+			DoAndReturn(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases [][]byte, wantContentsIfIncomplete, renewLeases bool) (object.UploadObjectResult[[]byte], error) {
+				objectStoreSemaphore.Release(1)
+				close(released)
+				<-ctx.Done()
+				require.NoError(t, objectStoreSemaphore.Acquire(context.Background(), 1))
+				return nil, util.StatusFromContext(ctx)
+			})
+		uploader.EXPECT().UploadObject(gomock.Any(), reference2, nil, nil, false, false).
+			Return(object.UploadObjectMissing[[]byte]{}, nil).
+			AnyTimes()
+
+		stream, cancel, done := startUnreadStream()
+		defer cancel()
+		stream.requests <- newPerformOperationsRequest(
+			leaseValidationContext,
+			object_pb.UploadObjectsRequest_Operation_builder{
+				Reference:   reference3.GetRawReference(),
+				RenewLeases: true,
+			}.Build(),
+		)
+		<-released
+		for i := 0; i < 2; i++ {
+			stream.requests <- newPerformOperationsRequest(
+				leaseValidationContext,
+				object_pb.UploadObjectsRequest_Operation_builder{
+					Reference: reference2.GetRawReference(),
+				}.Build(),
+			)
+		}
+		require.Eventually(t, func() bool {
+			if objectStoreSemaphore.TryAcquire(1) {
+				objectStoreSemaphore.Release(1)
+				return false
+			}
+			return true
+		}, 10*time.Second, time.Millisecond)
+
+		cancel()
+		select {
+		case err := <-done:
+			testutil.RequireEqualStatus(t, status.Error(codes.Canceled, "context canceled"), err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("Operation was unable to obtain its slot once again")
+		}
+		require.True(t, objectStoreSemaphore.TryAcquire(2))
+		objectStoreSemaphore.Release(2)
+	})
+
 	t.Run("SharedSemaphore", func(t *testing.T) {
 		// The semaphore may be shared with other users of the
 		// object store. Operations have to wait while those hold
