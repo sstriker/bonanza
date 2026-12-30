@@ -686,7 +686,234 @@
 <li>If that is not enough, the fallback is the old layout: one 212 GB ring, timeline, fraction 0.2, after another wipe.</li>
 </ol>
 
-<h2>12. Review</h2>
+<h2>12. Unclean restarts</h2>
+
+<p>Asked 30 Dec. The implementation (<code>origin/sstriker/20261230-lease-renewal</code>, <code>bbfd110c</code>) measured the kill case: recovery is no faster than on main, <code>ResolveTag</code> p99 3.1 s, 4.1 GB of refreshes <span class="r">[R, implementation session]</span>. This section reads the code at that commit. Line numbers refer to it. Nothing here was built or run.</p>
+
+<div class="box">
+<p><b>Decision.</b></p>
+<ul>
+<li>An unclean stop costs two things: every lease is void, and every sound object is rewritten to get a new one. The first is needed today. The second is not needed in principle.</li>
+<li><b>Mirrored: option R at the tag level. Do this first.</b> A peer's lease cannot be copied: it says nothing about this replica's disk. But a lookup can be answered from the replica that is complete, and the other repaired in the background. Frontend only, no protocol change. Uploads still wait for the recovering replica.</li>
+<li><b>Option L, new: a direction, not ready to build.</b> After an invalidation, lease sound data again in place, without rewriting. The core is safe. Keeping leases comparable between shards needs more than this note first assumed (12.2). Needs a design pass with Ed.</li>
+<li><b>Option P as asked: not now.</b> Syncing more often is not enough. P also needs a lease that knows its newest object, and a reference-location map that survives a crash. It is the largest change and has the most holes.</li>
+<li><b>Open:</b> questions for Ed (12.6); how long walks take without rewrites; whether a replica that is down should count as incomplete instead of failing the request.</li>
+</ul>
+</div>
+
+<figure>
+<svg viewBox="0 0 900 250" width="100%" role="img" aria-label="What is sound on disk after an unclean stop">
+  <text x="20" y="22" font-weight="bold">The ring after an unclean stop</text>
+  <rect x="20" y="40" width="90" height="50" fill="#f9dfc0" stroke="#963"/>
+  <rect x="110" y="40" width="610" height="50" fill="#d4ecd4" stroke="#363"/>
+  <rect x="720" y="40" width="160" height="50" fill="#f6d5cc" stroke="#933"/>
+  <line x1="720" y1="30" x2="720" y2="100" stroke="#000" stroke-width="2"/>
+  <text x="720" y="118" text-anchor="middle">last sync</text>
+  <text x="880" y="118" text-anchor="end">stop</text>
+  <text x="65" y="62" text-anchor="middle" font-weight="bold">oldest</text>
+  <text x="65" y="80" text-anchor="middle">may be overwritten</text>
+  <text x="415" y="62" text-anchor="middle" font-weight="bold">sound</text>
+  <text x="415" y="80" text-anchor="middle">synced, listed in the state file</text>
+  <text x="800" y="62" text-anchor="middle" font-weight="bold">lost</text>
+  <text x="800" y="80" text-anchor="middle">written, not synced</text>
+  <text x="20" y="150" font-weight="bold">Beside the ring</text>
+  <rect x="20" y="162" width="270" height="62" fill="#fdeebf" stroke="#963"/>
+  <rect x="315" y="162" width="270" height="62" fill="#f6d5cc" stroke="#933"/>
+  <rect x="610" y="162" width="270" height="62" fill="#f6d5cc" stroke="#933"/>
+  <text x="155" y="184" text-anchor="middle" font-weight="bold">reference-location map</text>
+  <text x="155" y="202" text-anchor="middle">records since the last sync are void;</text>
+  <text x="155" y="217" text-anchor="middle">some old objects are hidden behind them</text>
+  <text x="450" y="184" text-anchor="middle" font-weight="bold">timeline, watermark, incarnation</text>
+  <text x="450" y="202" text-anchor="middle">only written at a clean stop;</text>
+  <text x="450" y="217" text-anchor="middle">gone</text>
+  <text x="745" y="184" text-anchor="middle" font-weight="bold">leases map, tags map</text>
+  <text x="745" y="202" text-anchor="middle">only synced at a clean stop;</text>
+  <text x="745" y="217" text-anchor="middle">every lease in them is void</text>
+</svg>
+<figcaption>Figure 4. Most of the data is sound. What is lost is the newest data, and everything that says which leases are good.</figcaption>
+</figure>
+
+<h3>12.1 Why an unclean start invalidates every lease</h3>
+
+<table>
+<tr><th>State</th><th>After an unclean stop</th><th>Code</th></tr>
+<tr><td>Object data up to the last sync</td><td>Sound. The ring is synced and the epoch list written every <code>minimumEpochInterval</code> (300 s in the demo <span class="m">[M]</span>).</td><td><code>periodic_syncer.go:130-183</code>, <code>configuration.go:136-139</code></td></tr>
+<tr><td>Data written after the last sync</td><td>Lost by design. Its epochs are not in the state file, and the cursor restarts at the synced position, rounded up to a sector.</td><td><code>persistent_epoch_list.go:192-199, 299-308</code>, <code>configuration.go:132-135</code></td></tr>
+<tr><td>The oldest data</td><td>The lost writes may have overwritten it. The state file still lists it. Found only when a read fails its hash check.</td><td><code>store.go:266-292</code></td></tr>
+<tr><td>Reference-location map</td><td>Never synced while running. Records written since the last sync carry an epoch that is not in the state file. Its number is reused with a new seed, so they fail their checksum and are void. They also damage older records: a rewrite replaces the object's record in place; a displaced record is written again under the current epoch; a lookup stops at the first void record. So some old, synced objects cannot be found any more. After a host crash, older records may also never have reached the disk.</td><td><code>configuration.go:141-159</code>, <code>block_device_backed_reference_location_record_array.go:66-78, 110-119</code>, bb-storage <code>lossymap/hash_map.go:136-139, 175-197</code></td></tr>
+<tr><td>Timeline, watermark, incarnation</td><td>Gone. Written only at a clean stop, and removed from disk at every start.</td><td><code>persistent_epoch_list.go:313-316</code>, <code>lease_tracker.go:269-272</code>, <code>configuration.go:59-69</code></td></tr>
+<tr><td>Leases map, tags map</td><td>Synced only at a clean stop. They hold leases, not data.</td><td><code>cmd/bonanza_storage_shard/main.go:169-186</code></td></tr>
+</table>
+
+<p><b>Why losing five minutes voids everything.</b> A lease is one timestamp: the oldest write time under it (<code>flatbacked/lease.go:13-23</code>, <code>flatbacked/store.go:166-170</code>). It is valid while the watermark is not above it. So the watermark can only cut from the old side. The lost objects are the newest ones. A DAG lease from last week can cover an object written ten seconds before the stop. No watermark below "now" removes those leases and keeps the rest.</p>
+<ul>
+<li>So the shard raises its floor to now and takes a new incarnation (<code>lease_tracker.go:152-160</code>).</li>
+<li>The new incarnation changes the incarnations hash. Every shard of the replica then raises its own floor to its own "now" (<code>pkg/storage/object/watermark.go:219-227</code>). The same path covers a replaced server and a change of the key-space layout (<code>watermark.go:82-84</code>).</li>
+<li>Sound objects now have no lease, or one below the floor (<code>location_timeline.go:166-174</code>). The next upload call rewrites them (<code>store.go:257-258, 435-449</code>). That is the 4.1 GB.</li>
+<li>Every tag is incomplete, so every lookup is a blocking walk. That is the 3.1 s.</li>
+</ul>
+
+<h3>12.2 Option L: lease sound data again, in place</h3>
+
+<p>A lease is only an ordered token. The timeline maps ring positions to tokens, in order. After an invalidation the data is still there. Raise the tokens of the timeline above the floor, in the same order, and no object needs rewriting.</p>
+
+<p><b>The safe core.</b> Entry times may only go up, and their order is kept. Then any lease ever handed out for a position stays below the time of the next entry, which is the watermark once that position is overwritten (<code>location_timeline.go:216-222, 273-277</code>). So a shard may lift its entries at any time, for any reason, without breaking invariant 1. The first draft of this section shifted all shards to one common time E. That can lower an entry, and the review found a sequence where a lease for an overwritten object then stays valid. It is withdrawn.</p>
+
+<p><b>What L needs beyond the core.</b></p>
+<ul>
+<li><b>Each shard lifts from its own floor.</b> On an invalidation a shard raises its floor to its own "now", as today, and lifts every entry above it. That voids everything it handed out before, whatever its clock says.</li>
+<li><b>Tokens must stay comparable between shards.</b> The cluster watermark is the highest shard watermark, and a DAG lease is a minimum over shards. Tokens that are only a per-shard index mean nothing to the other shards: one shard's step would expire another's data wholesale. The token must be the same function of the original write time on every shard, on top of the same base.</li>
+<li><b>So the base travels.</b> Each shard reports the time of its last invalidation. The frontend passes on the highest. A shard that receives a higher one lifts again. One timestamp in the watermark response and in the lease validation context. A shard cannot use the watermark for this: it cannot tell an invalidation from an ordinary step of another ring.</li>
+<li><b>The restarted shard has no timeline.</b> So the timeline goes into every state write, as an ordering hint only. A stale hint cannot break safety: leases and watermark come from the same entries.</li>
+<li><b>Two times per entry,</b> in memory and in the state file: the token, and the write time. The lookahead estimate uses write times (<code>location_timeline.go:182-197</code>). With lifted times it would see the whole ring as written just now and pin the watermark to "now".</li>
+<li><b>The oldest data needs a bound.</b> The state file records a position the cursor will not pass before the next state write. At an unclean start the minimum location moves to that position minus the ring size. Without it a lease could be handed out for an overwritten leaf that nobody has read. Today's rewrite reads every object once; L does not.</li>
+</ul>
+
+<p><b>Costs and limits.</b></p>
+<ul>
+<li>Leases handed out between a shard's own lift and the arrival of the highest base are void again. Walks in that window, up to a poll interval (10 s in the demo <span class="m">[M]</span>), are redone.</li>
+<li>Leases are capped to the receiving shard's clock (<code>flatbacked/store.go:143-145</code>). A shard whose clock is behind the base rejects tokens until it catches up. That is a stall as long as the clock skew.</li>
+<li>Walks stay and stay blocking: one or two calls per object and two reads per parent (<code>flatbacked/store.go:90-94</code>). Position refreshes and renewals near the cutoff go on as before. What goes is the rewrite with cause "expired".</li>
+<li>Hidden or lost objects are not found, get no lease and are reported missing, as today.</li>
+</ul>
+<p>Size: about 6–8 days <span class="e">[E]</span>, after the design is agreed. How long the walks take without rewrites is not known.</p>
+
+<h3>12.3 Option P: persist the lease state at every sync</h3>
+
+<p><b>What to sync, in this order, every interval.</b></p>
+<ol>
+<li>Fix the epoch boundary. Copy the timeline, watermark and incarnation as they are at that boundary.</li>
+<li>Sync the ring. (Today.)</li>
+<li>Sync the reference-location map. (Today only at a clean stop.)</li>
+<li>Sync the leases map and the tags map. (Today only at a clean stop.)</li>
+<li>Write the state file, now with the lease state: timeline, incarnation, last incarnations hash, and the higher of the copied and the current floor. Last, because it is what makes the rest trusted.</li>
+</ol>
+<p>The rule: nothing reaches the state file before what it depends on is on disk. Cost per sync: three more device syncs. They write no bytes the kernel would not write back anyway, but the sync waits for them. The lease state is at most 1,024 timeline entries <span class="m">[M]</span>, tens of kilobytes <span class="e">[E]</span>.</p>
+
+<p><b>That is not enough.</b> Restoring the state of the last sync leaves at least five holes.</p>
+<table>
+<tr><th>Hole</th><th>Why</th><th>What closes it</th></tr>
+<tr><td>Leases handed out after the last sync</td><td>They cover lost objects, and their value can be old (12.1). The restored watermark does not remove them.</td><td>A lease becomes two times: oldest and newest write under it. The restarted shard reports a lost window, from the last completed state write to the restart plus the lookahead. Leases whose newest time is in the window are void, on every shard. So uploads are born expired for one lookahead after the restart. The window compares clocks of different shards. Lease format and protocol change.</td></tr>
+<tr><td>Old objects hidden in the reference-location map</td><td>P keeps their old leases, but they cannot be found (12.1).</td><td>Persist the hash seeds of the next two epochs ahead of time, so records of the lost epochs can still be read. Keep the previous position in a record when an object is rewritten (56 bytes <span class="m">[M]</span> to 64 <span class="e">[E]</span>). Let lookups continue past lost records. Skip the lost range of the ring. Not closed by this: after a host crash a displaced record may be gone while the record that displaced it is on disk (two separate writes, <code>hash_map.go:188-197</code>). That needs ordered writes inside the map, or "void all" after a host crash.</td></tr>
+<tr><td>Oldest data overwritten since the last sync</td><td>As in L.</td><td>The write bound of 12.2.</td></tr>
+<tr><td>Records dropped since the last sync</td><td>A dropped record raises the watermark in memory only (<code>location_timeline.go:278-290</code>).</td><td>Write the raised watermark to the state file before the displacing records reach the device. The map only knows about the drop after it has written them, so the record array must buffer.</td></tr>
+<tr><td>Other raises since the last sync</td><td>A failed map write invalidates all leases, and a failed hash check discards data (<code>store.go:354-360, 287-289</code>). Both live in memory until the next state write.</td><td>A state write at each of these events.</td></tr>
+</table>
+
+<p><b>Effect on recovery.</b> The best of the three: only leases with something written since the last sync are void. All other tags stay complete, with no walk. <b>Cost:</b> the largest change by far. It touches the lease format, the protocol, the record format and the lookup behaviour of a dependency.</p>
+
+<p>Rejected variant: hand out a lease only after its data is synced. Then nothing handed out can be lost. But every upload waits up to a sync interval for its lease. That is a performance regression on the normal path.</p>
+
+<h3>12.4 Option R: mirrored replicas</h3>
+
+<p><b>What a lease means per replica.</b></p>
+<ul>
+<li>Each replica has its own watermark poller, watermark and incarnations hash (<code>cmd/bonanza_storage_frontend/main.go:56, 70, 237-246</code>). An unclean restart in A leaves every lease of B valid.</li>
+<li>A mirrored lease is a pair, one per replica (<code>object/mirrored/uploader.go:85-89</code>).</li>
+<li>A's half is a time on A's clocks, checked against A's watermark, about positions in A's rings. B's half proves that the DAG is in B. It says nothing about A's disk.</li>
+</ul>
+<p>So A cannot recover leases from B. What B can give is the answer to the client now, and content for what A lost.</p>
+
+<p><b>Today.</b> A tag is complete only if it is complete in both (<code>tag/mirrored/resolver.go:83-84</code>). An object likewise (<code>object/mirrored/uploader.go:79-112</code>). While A recovers, everything is incomplete, the client waits for a walk, and A rewrites. While A is down, both calls must succeed, so requests fail.</p>
+
+<figure>
+<svg viewBox="0 0 900 230" width="100%" role="img" aria-label="Mirrored lookup while replica A recovers, today and with option R">
+  <text x="20" y="22" font-weight="bold">Today</text>
+  <rect x="20" y="34" width="120" height="40" fill="#eee" stroke="#666"/>
+  <text x="80" y="59" text-anchor="middle">lookup</text>
+  <rect x="200" y="34" width="180" height="40" fill="#f6d5cc" stroke="#933"/>
+  <text x="290" y="59" text-anchor="middle">A: incomplete</text>
+  <rect x="400" y="34" width="180" height="40" fill="#d4ecd4" stroke="#363"/>
+  <text x="490" y="59" text-anchor="middle">B: complete</text>
+  <rect x="640" y="34" width="240" height="40" fill="#f6d5cc" stroke="#933"/>
+  <text x="760" y="59" text-anchor="middle">client waits; A rewrites</text>
+  <line x1="140" y1="54" x2="200" y2="54" stroke="#000"/>
+  <line x1="580" y1="54" x2="640" y2="54" stroke="#000"/>
+  <text x="20" y="122" font-weight="bold">Option R</text>
+  <rect x="20" y="134" width="120" height="40" fill="#eee" stroke="#666"/>
+  <text x="80" y="159" text-anchor="middle">lookup</text>
+  <rect x="200" y="134" width="180" height="40" fill="#f6d5cc" stroke="#933"/>
+  <text x="290" y="159" text-anchor="middle">A: incomplete</text>
+  <rect x="400" y="134" width="180" height="40" fill="#d4ecd4" stroke="#363"/>
+  <text x="490" y="159" text-anchor="middle">B: complete</text>
+  <rect x="640" y="114" width="240" height="40" fill="#d4ecd4" stroke="#363"/>
+  <text x="760" y="139" text-anchor="middle">client: complete, at once</text>
+  <rect x="640" y="164" width="240" height="40" fill="#fdeebf" stroke="#963"/>
+  <text x="760" y="189" text-anchor="middle">queue: repair A, paced</text>
+  <line x1="140" y1="154" x2="200" y2="154" stroke="#000"/>
+  <line x1="580" y1="154" x2="640" y2="134" stroke="#000"/>
+  <line x1="580" y1="154" x2="640" y2="184" stroke="#000"/>
+</svg>
+<figcaption>Figure 5. A mirrored lookup while replica A recovers.</figcaption>
+</figure>
+
+<p><b>R, stage 1: a lookup is answered from one complete replica.</b></p>
+<ul>
+<li>Only in <code>ResolveTag</code>, and only when both replicas hold the same value. The tag is complete if it is complete in either replica. It is due for renewal if it is not complete in both, or due in either. This replaces <code>tag/mirrored/resolver.go:83-84</code>.</li>
+<li>Other cases stay as they are: different values, or a tag found in one replica only, are incomplete and walked.</li>
+<li>The background renewer of the implementation picks the due tag up. It walks with <code>renewLeases</code> true, through the same mirrored uploader, where both replicas are required. That repairs A at background priority (<code>store.go:214-218</code>) and ends with a tag update on both.</li>
+<li>What A lost is copied from B by code that exists (<code>object/mirrored/uploader.go:141-146, 184-200</code>).</li>
+<li>Changes: <code>tag/mirrored/resolver.go</code>, and the queue (below). No protocol change, no shard change.</li>
+</ul>
+
+<p><b>Not inside a walk.</b> The first draft applied "either replica" to objects too. The review found that it loops: with one child complete only in A and another only in B, the parent is incomplete in both, the walk ends in an internal error (<code>tag/leaserenewing/graph_renewer.go:346-353</code>), and nothing queues a repair. So objects keep today's rule.</p>
+
+<p><b>What stage 1 does not fix.</b></p>
+<ul>
+<li><b>Uploads.</b> <code>UploadDag</code> and blocking walks call both replicas and wait for both (<code>object/mirrored/uploader.go:41-61</code>). A's shard rewrites a void object inline, at blocking priority, before it answers (<code>store.go:409-449</code>). So uploads that touch existing objects still wait for A. L removes those rewrites. Returning on the first complete answer would too; that is a larger frontend change and is open.</li>
+<li><b>Reads</b> alternate between the replicas. A read falls back to the other replica only on "not found"; any other error from A fails it (<code>object/mirrored/downloader.go:48-51, 63-66</code>).</li>
+<li><b>While A is down</b> requests still fail.</li>
+</ul>
+
+<p><b>What "complete" then means for a tag.</b> One replica holds the whole DAG with a full reader margin. Before: both do. Invariant 1 is per replica and is untouched. Redundancy comes back in the background, and only for tags that are looked up. If B also stops uncleanly before A is repaired, lookups block as they do today.</p>
+
+<p><b>The queue.</b> It is one list, served in order, and holds 10,000 in the demo configuration <span class="m">[M]</span>; when full it drops (<code>tag/leaserenewing/background_renewer.go:157-161</code>) and the tag is queued again at its next lookup. After A restarts, every tag that is looked up is due. Tags that are really due in B would then wait behind A's repair, while B is the only replica answering. So tags due in the complete replica go first: a second queue, or a priority.</p>
+
+<p><b>Stage 2, open:</b> treat a replica that cannot be reached as incomplete, instead of failing the request. Then a restart of A is invisible to lookups. It means accepting writes that land in one replica only, for a while.</p>
+
+<h3>12.5 Comparison</h3>
+
+<table>
+<tr><th>After an unclean stop</th><th>Today</th><th>L</th><th>P</th><th>R stage 1 (mirrored)</th></tr>
+<tr><td>Leases void</td><td>all</td><td>all</td><td>those with writes since the last state write</td><td>all in A, none in B</td></tr>
+<tr><td>Lookups wait for</td><td>walks with rewrites</td><td>walks without rewrites</td><td>almost nothing</td><td>nothing, if complete in B</td></tr>
+<tr><td>Uploads wait for</td><td>rewrites of what they touch</td><td>no rewrites</td><td>almost nothing</td><td>as today</td></tr>
+<tr><td>Sound data rewritten</td><td>all that is touched (4.1 GB <span class="r">[R]</span>)</td><td>none for "expired"</td><td>none</td><td>as today, but in the background for lookups</td></tr>
+<tr><td>Protocol and formats</td><td>–</td><td>one timestamp; state file: timeline, second time per entry, write bound</td><td>lease format, lost windows, record format, map behaviour</td><td>none</td></tr>
+<tr><td>Size <span class="e">[E]</span></td><td>–</td><td>6–8 days</td><td>more than 10 days</td><td>1.5–2 days; stage 2 about 2 more</td></tr>
+</table>
+
+<h3>12.6 Recommendation, plan and reproduction</h3>
+
+<p><b>Recommend R stage 1 now, for mirrored deployments. L next, after a design pass with Ed. Not P.</b> A single replica gains nothing until L. L serves both: alone it turns rewrites into walks, and under R it makes the repair cheap. P would only be worth its size if walks without rewrites are still too long.</p>
+
+<ol>
+<li><b>U1. Baseline.</b> The kill case in the harness, on the mirrored demo (two replicas of four shards <span class="m">[M]</span>): kill one shard of A during a replay. Split the 3.1 s into waiting for budget, writing and walking.</li>
+<li><b>U2. R stage 1.</b> Frontend only. Target: <code>ResolveTag</code> p99 within 2× the idle run after the kill, for tags complete in B.</li>
+<li><b>U3. L.</b> Design with Ed first. Shard, state file and protocol. Target: no refresh bytes with cause "expired" after the kill.</li>
+<li><b>U4. R stage 2,</b> if wanted.</li>
+<li><b>U5.</b> Decide on P from the walk times of U3 on one replica.</li>
+</ol>
+
+<p><b>Needs Ed.</b></p>
+<ul>
+<li>R changes what "complete" means for a tag in his mirrored package. Is one replica enough to answer a lookup?</li>
+<li>L: was rewriting after an invalidation chosen for a reason this note misses? Is the token scheme of 12.2 acceptable: a base that travels, and tokens derived from write times?</li>
+<li>L: the timestamp field in the watermark response and the lease validation context, and the timeline in every state write.</li>
+</ul>
+
+<p><b>Reproduction.</b> Section 7, step 5: write a working set, kill one shard with SIGKILL, replay.</p>
+<table>
+<tr><th>Measure</th><th>Today <span class="r">[R]</span></th><th>Target</th></tr>
+<tr><td><code>ResolveTag</code> p99 after the kill</td><td>3.1 s</td><td>R: within 2× idle. L alone: to be measured.</td></tr>
+<tr><td>Upload latency after the kill</td><td>not measured</td><td>R: unchanged. L: within 2× idle.</td></tr>
+<tr><td>Refresh bytes after the kill, by cause</td><td>4.1 GB</td><td>L: none for "expired"</td></tr>
+<tr><td>Time until every replayed tag is complete in both replicas</td><td>not measured</td><td>R: report it; it is the window without redundancy</td></tr>
+<tr><td>Objects reported missing after the kill</td><td>not measured</td><td>Report it; it shows how many old objects the map hides (12.1)</td></tr>
+</table>
+<p>A kill tests the death of the process only. The page cache survives, so nothing unsynced is lost from the devices. The host-crash case needs a block device in a test that drops writes that were not synced.</p>
+
+<h2>13. Review</h2>
 
 <p>A fresh reviewer checked the note against the code, then a second one tried to refute each finding. No builds were run.</p>
 <ul>
@@ -695,6 +922,7 @@
 <li>Partly refuted, reworded: the 196 GB deadline is the conservative end of a range (3.6); loop 2 does disappear, but entries can still be forced by a threshold (3.7).</li>
 <li>The update in section 3 and the stopgap section (10) were added afterwards and went through a second review and refute pass. Confirmed and folded in: the credentials change is already deployed, so it does not make a wipe free; the drain is at most 33 GB; overwriting starts after 27.9 GB of writes, not earlier; running main further undoes what the incident copied forward; the timeline must be applied on the deployed revision; a position refresh does not renew a tag's lease, so walks in (d) are not cheap; the list of branches ahead of the deployment. Reworded after partial refutation: the reader margin under fraction 0, and how long (a) lasts.</li>
 <li>Section 11 went through a quick review with a refute step in the same pass. The thresholds, rewrite ratios, bucket sizes, the cluster watermark rule, the single-replica configuration and the metric names were confirmed. Folded in: a wide stagger leaves the largest shard without a reader margin; the worst-case burst scales with the touched set at 45 MB/s; the clean restart needs an idle disk and no kill timeout; fraction 0 only defers the walks to the wrap; one slow shard stalls all four; the per-shard paths, ports and concurrency; the counters restart with the process; smaller corrections to wording and line numbers.</li>
+<li>Section 12 went through a fresh review and a separate refute pass. No finding was refuted. The 12.1 facts and citations were confirmed. Withdrawn: the first form of option L, a common time E for all shards, which could leave a lease valid for an overwritten object; and "either replica" for objects in option R, which could loop. Folded in: tokens must stay comparable between shards; the second time per entry; uploads still wait under R; the queue order; more holes in option P; smaller corrections to 12.1.</li>
 <li>Not verified: the comparison used by the in-memory leases map, which lives in a dependency. The block-device one treats equal as valid.</li>
 </ul>
 
