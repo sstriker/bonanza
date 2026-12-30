@@ -167,6 +167,60 @@ func TestStoreRenewLease(t *testing.T) {
 	require.Equal(t, object.UploadObjectComplete[time.Time]{Lease: now}, result)
 }
 
+func TestStoreDownloadDoesNotWaitForWrites(t *testing.T) {
+	// Obtaining the cutoffs is the last thing that is done before a
+	// write is finalized. Use this to keep a write in progress.
+	var beforeFinalize func()
+	store, _ := newTestStore(
+		t,
+		/* bufferSizeBytes = */ 1000,
+		/* currentRegionSize = */ 300,
+		/* newRegionSizeBytes = */ 200,
+		clock.SystemClock,
+		func() object.LeaseCutoffs {
+			beforeFinalize()
+			return object.LeaseCutoffs{}
+		},
+	)
+	ctx := context.Background()
+
+	// Store an object, and move it into the old region.
+	beforeFinalize = func() {}
+	exampleData := []byte("Hello")
+	ref := object.MustNewSHA256V1FlatReference("185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969", uint32(len(exampleData)))
+	_, err := store.UploadObject(ctx, ref, object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, exampleData), nil, false)
+	require.NoError(t, err)
+	fillerContents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, make([]byte, 800))
+	_, err = store.UploadObject(ctx, fillerContents.GetLocalReference().Flatten(), fillerContents, nil, false)
+	require.NoError(t, err)
+
+	// While the object is being refreshed, it can still be
+	// downloaded. This should not cause it to be written again.
+	finalizing, finalize := make(chan struct{}), make(chan struct{})
+	beforeFinalize = func() {
+		close(finalizing)
+		<-finalize
+	}
+	requireStoreMetricDeltas(t, map[string]float64{
+		"bonanza_object_local_store_writes_total cause=refresh_position operation=upload":        1,
+		"bonanza_object_local_store_written_bytes_total cause=refresh_position operation=upload": 5,
+	}, func() {
+		uploadErr := make(chan error, 1)
+		go func() {
+			_, err := store.UploadObject(ctx, ref, nil, nil, false)
+			uploadErr <- err
+		}()
+		<-finalizing
+
+		downloadedContents, err := store.DownloadObject(ctx, ref)
+		require.NoError(t, err)
+		require.Equal(t, exampleData, downloadedContents.GetFullData())
+
+		close(finalize)
+		require.NoError(t, <-uploadErr)
+	})
+}
+
 // failingReferenceLocationMap is a reference-location map for which
 // all objects are absent, and for which inserting entries fails.
 type failingReferenceLocationMap struct{}
@@ -308,6 +362,17 @@ func TestStoreWriteMetrics(t *testing.T) {
 		})
 	}
 
+	t.Run("DownloadDoesNotRenewLease", func(t *testing.T) {
+		// Reads must not cause objects to be written for the
+		// sole purpose of renewing their lease.
+		leaseCutoffsValues = []object.LeaseCutoffs{allExpired}
+		requireStoreMetricDeltas(t, map[string]float64{}, func() {
+			downloadedContents, err := store.DownloadObject(ctx, ref)
+			require.NoError(t, err)
+			require.Equal(t, exampleData, downloadedContents.GetFullData())
+		})
+	})
+
 	t.Run("RedundantWriteSkipped", func(t *testing.T) {
 		// If the object no longer needs to be refreshed after
 		// acquiring the write lock, it is not written.
@@ -336,12 +401,11 @@ func TestStoreWriteMetrics(t *testing.T) {
 		// position takes precedence.
 		leaseCutoffsValues = []object.LeaseCutoffs{allExpired}
 		requireStoreMetricDeltas(t, map[string]float64{
-			"bonanza_object_local_store_writes_total cause=refresh_position operation=download":        1,
-			"bonanza_object_local_store_written_bytes_total cause=refresh_position operation=download": 5,
+			"bonanza_object_local_store_writes_total cause=refresh_position operation=upload":        1,
+			"bonanza_object_local_store_written_bytes_total cause=refresh_position operation=upload": 5,
 		}, func() {
-			downloadedContents, err := store.DownloadObject(ctx, ref)
+			_, err := store.UploadObject(ctx, ref, nil, nil, false)
 			require.NoError(t, err)
-			require.Equal(t, exampleData, downloadedContents.GetFullData())
 		})
 	})
 }

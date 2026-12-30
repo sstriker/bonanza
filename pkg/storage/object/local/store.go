@@ -120,12 +120,21 @@ func newStoreOperationMetrics(operation string) storeOperationMetrics {
 	return m
 }
 
+// storeOperation contains the properties of an operation of the store
+// that affect how it writes objects.
+type storeOperation struct {
+	// The cutoffs below which the operation refreshes leases.
+	getLeaseCutoffs func() object.LeaseCutoffs
+
+	metrics storeOperationMetrics
+}
+
 type store struct {
 	currentRegionSizeBytes uint64
 	newRegionSizeBytes     uint64
 	getLeaseCutoffs        func() object.LeaseCutoffs
-	downloadMetrics        storeOperationMetrics
-	uploadMetrics          storeOperationMetrics
+	downloadOperation      storeOperation
+	uploadOperation        storeOperation
 
 	lock                 *sync.RWMutex
 	referenceLocationMap ReferenceLocationMap
@@ -166,12 +175,23 @@ func NewStore(
 		currentRegionSizeBytes: currentRegionSizeBytes,
 		newRegionSizeBytes:     newRegionSizeBytes,
 		getLeaseCutoffs:        getLeaseCutoffs,
-		downloadMetrics:        newStoreOperationMetrics("download"),
-		uploadMetrics:          newStoreOperationMetrics("upload"),
+		downloadOperation: storeOperation{
+			// Leases are only handed out by
+			// UploadObject(). Don't let reads pay for
+			// renewing them.
+			getLeaseCutoffs: func() object.LeaseCutoffs { return object.LeaseCutoffs{} },
+			metrics:         newStoreOperationMetrics("download"),
+		},
+		uploadOperation: storeOperation{
+			getLeaseCutoffs: getLeaseCutoffs,
+			metrics:         newStoreOperationMetrics("upload"),
+		},
 	}
 }
 
-func (s *store) getObjectLocation(reference object.FlatReference) (uint64, refreshCause, time.Time, error) {
+// getObjectLocation returns the location of an object, whether an
+// operation needs to refresh it, and its lease.
+func (s *store) getObjectLocation(reference object.FlatReference, operation *storeOperation) (uint64, refreshCause, time.Time, error) {
 	s.lock.RLock()
 	location, err := s.referenceLocationMap.Get(reference, s.epochList)
 	var safeSince time.Time
@@ -203,7 +223,7 @@ func (s *store) getObjectLocation(reference object.FlatReference) (uint64, refre
 
 	// Also refresh the object if its lease is too low. Without
 	// this, leases of objects could not be renewed.
-	leaseCutoffs := s.getLeaseCutoffs()
+	leaseCutoffs := operation.getLeaseCutoffs()
 	if safeSince.Before(leaseCutoffs.Watermark) {
 		return location, refreshCauseLeaseExpired, safeSince, nil
 	}
@@ -242,29 +262,36 @@ func (s *store) readObjectAtLocation(reference object.FlatReference, location ui
 	return contents, nil
 }
 
+// getWriteLock returns the lock that must be held while writing an
+// object, to ensure that no data is written redundantly. Let the first
+// byte of the reference determine which lock to acquire, so that we can
+// still write objects in parallel.
+func (s *store) getWriteLock(reference object.FlatReference) *sync.Mutex {
+	return &s.writeLocks[reference.GetRawFlatReference()[0]]
+}
+
 // maybeWriteObject writes an object to storage, if and only if it does
 // not exist or needs to be refreshed. This filters out redundant object
 // uploads or refreshes, which may occur if multiple clients interact
 // with the same object.
-func (s *store) maybeWriteObject(reference object.FlatReference, contents *object.Contents, metrics *storeOperationMetrics) (time.Time, error) {
-	// Acquire a lock throughout the entire process to ensure that
-	// no data is written redundantly. Let the first byte of the
-	// reference determine which lock to acquire, so that we can
-	// still upload objects in parallel.
-	writeLock := &s.writeLocks[reference.GetRawFlatReference()[0]]
+func (s *store) maybeWriteObject(reference object.FlatReference, contents *object.Contents, operation *storeOperation) (time.Time, error) {
+	writeLock := s.getWriteLock(reference)
 	writeLock.Lock()
 	defer writeLock.Unlock()
+	return s.maybeWriteObjectLocked(reference, contents, operation)
+}
 
+func (s *store) maybeWriteObjectLocked(reference object.FlatReference, contents *object.Contents, operation *storeOperation) (time.Time, error) {
 	// Check whether the object exists or needs to be refreshed.
 	// Determine the cause of the write while holding the lock, as
 	// the state observed by the caller may be outdated.
-	_, cause, currentSafeSince, err := s.getObjectLocation(reference)
+	_, cause, currentSafeSince, err := s.getObjectLocation(reference, operation)
 	if err != nil {
 		if status.Code(err) != codes.NotFound {
 			return time.Time{}, err
 		}
 	} else if cause == refreshCauseNone {
-		metrics.redundantWritesSkippedTotal.Inc()
+		operation.metrics.redundantWritesSkippedTotal.Inc()
 		return currentSafeSince, nil
 	}
 
@@ -275,8 +302,8 @@ func (s *store) maybeWriteObject(reference object.FlatReference, contents *objec
 	if err != nil {
 		return time.Time{}, err
 	}
-	metrics.writesTotal[cause].Inc()
-	metrics.writtenBytesTotal[cause].Add(float64(len(data)))
+	operation.metrics.writesTotal[cause].Inc()
+	operation.metrics.writtenBytesTotal[cause].Add(float64(len(data)))
 
 	// Ensure that the object doesn't get a lease that needs to be
 	// renewed right away. Obtain the cutoffs before locking, as
@@ -305,7 +332,7 @@ func (s *store) maybeWriteObject(reference object.FlatReference, contents *objec
 }
 
 func (s *store) DownloadObject(ctx context.Context, reference object.FlatReference) (*object.Contents, error) {
-	location, cause, _, err := s.getObjectLocation(reference)
+	location, cause, _, err := s.getObjectLocation(reference, &s.downloadOperation)
 	if err != nil {
 		return nil, err
 	}
@@ -314,15 +341,21 @@ func (s *store) DownloadObject(ctx context.Context, reference object.FlatReferen
 		return nil, err
 	}
 	if cause != refreshCauseNone {
-		if _, err := s.maybeWriteObject(reference, contents, &s.downloadMetrics); err != nil {
-			return nil, err
+		// Refreshing can be done by any subsequent download of
+		// the object. Don't let reads wait for writes of other
+		// objects to complete.
+		if writeLock := s.getWriteLock(reference); writeLock.TryLock() {
+			defer writeLock.Unlock()
+			if _, err := s.maybeWriteObjectLocked(reference, contents, &s.downloadOperation); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return contents, nil
 }
 
 func (s *store) UploadObject(ctx context.Context, reference object.FlatReference, contents *object.Contents, childrenLeases []time.Time, wantContentsIfIncomplete bool) (object.UploadObjectResult[time.Time], error) {
-	location, cause, safeSince, err := s.getObjectLocation(reference)
+	location, cause, safeSince, err := s.getObjectLocation(reference, &s.uploadOperation)
 	if err != nil {
 		if status.Code(err) != codes.NotFound {
 			return nil, err
@@ -331,7 +364,7 @@ func (s *store) UploadObject(ctx context.Context, reference object.FlatReference
 		if contents == nil {
 			return object.UploadObjectMissing[time.Time]{}, nil
 		}
-		safeSince, err = s.maybeWriteObject(reference, contents, &s.uploadMetrics)
+		safeSince, err = s.maybeWriteObject(reference, contents, &s.uploadOperation)
 		if err != nil {
 			return nil, err
 		}
@@ -345,7 +378,7 @@ func (s *store) UploadObject(ctx context.Context, reference object.FlatReference
 				return object.UploadObjectMissing[time.Time]{}, nil
 			}
 		}
-		safeSince, err = s.maybeWriteObject(reference, contents, &s.uploadMetrics)
+		safeSince, err = s.maybeWriteObject(reference, contents, &s.uploadOperation)
 		if err != nil {
 			return nil, err
 		}
