@@ -599,6 +599,61 @@ func TestRuleCallBuildSetting(t *testing.T) {
 	})
 }
 
+func TestRuleCallInitializerNoneAttrs(t *testing.T) {
+	// Attrs whose value is None should not be provided to the
+	// initializer, so that it treats them as being absent.
+	ctrl, ctx := gomock.WithContext(t.Context(), t)
+	referenceFormat := util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1))
+	encoder := model_encoding.NewChainedDeterministicBinaryEncoder(nil)
+	targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
+		ctx,
+		model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
+		util.Must(chunking.NewParameters(16*1024, 8*(16*1024), referenceFormat)),
+		NewMockObjectManagerForTesting(ctrl),
+		&model_starlark.ValueReaders[object.LocalReference]{},
+		model_core.NewSimpleMessage[object.LocalReference](model_starlark_pb.InheritableAttrsView{}),
+	)
+	defer targetRegistrar.Discard()
+
+	thread := newTestThread(t)
+	thread.SetLocal(model_starlark.LabelResolverKey, NewMockLabelResolver(ctrl))
+	globals, err := execBzlFile(
+		thread,
+		util.Must(label.NewCanonicalLabel("@@rules+//:defs.bzl")),
+		`
+def _impl(ctx):
+    pass
+
+def _initializer(**kwargs):
+    if sorted(kwargs) != ["b", "name"]:
+        fail("got ", kwargs)
+    return kwargs
+
+my_rule = rule(
+    implementation = _impl,
+    initializer = _initializer,
+    attrs = {
+        "a": attr.string(),
+        "b": attr.string(),
+        "c": attr.string(),
+    },
+)
+`,
+		nil,
+	)
+	require.NoError(t, err)
+
+	thread.SetLocal(model_starlark.TargetRegistrarKey, targetRegistrar)
+	thread.SetLocal(model_starlark.CanonicalPackageKey, util.Must(label.NewCanonicalPackage("@@main+//foo")))
+	thread.SetLocal(model_starlark.ValueEncodingOptionsKey, &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{})
+	_, err = eval.Call(thread, globals["my_rule"], eval.Args{Named: []eval.NamedArg{
+		{Name: "name", Value: eval.String("t")},
+		{Name: "a", Value: eval.None},
+		{Name: "b", Value: eval.String("hello")},
+	}})
+	require.NoError(t, err)
+}
+
 func TestRuleCallDiscardsEncodedAttrsOnError(t *testing.T) {
 	// If an attribute of a rule target cannot be encoded (e.g.,
 	// because resolving a label requires a value that has not been

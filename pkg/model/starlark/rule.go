@@ -250,7 +250,9 @@ func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eva
 			Value: eval.String(name),
 		})
 		for i, attrName := range attrNames {
-			if v := values[i]; v != nil {
+			// Like in Bazel, attrs whose value is None are
+			// considered not to be provided.
+			if v := values[i]; v != nil && v != eval.None {
 				initializerKwargs = append(initializerKwargs, eval.NamedArg{
 					Name:  attrName.String(),
 					Value: v,
