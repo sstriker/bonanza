@@ -398,7 +398,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
 
 // ProcessNextUploadableKey processes one of the recently evaluated keys
 // and uploads its results into storage, so that subsequent builds can
-// reuse cached results.
+// reuse cached results. Failures to upload are wrapped in NestedError,
+// so that the key is included in stack traces.
 func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextUploadableKey(ctx context.Context) (bool, error) {
 	rc.lock.Lock()
 	for {
@@ -424,7 +425,10 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextUploadableKey(ctx
 
 	newValueState, err := valueState.upload(ctx, rc, ks, mustUploadGraphlet)
 	if err != nil {
-		return false, err
+		return false, NestedError[TReference, TMetadata]{
+			KeyState: ks,
+			Err:      util.StatusWrap(err, "Failed to upload evaluation results"),
+		}
 	}
 
 	rc.lock.Lock()
@@ -614,7 +618,34 @@ func (rc *RecursiveComputer[TReference, TMetadata]) GetKeyStateKeyMessage(ctx co
 	return ks.keyMessageFetcher.getAny(ctx, rc)
 }
 
-func (rc *RecursiveComputer[TReference, TMetadata]) computeDependenciesHashRecordReference(keyReference object.LocalReference, value model_core.TopLevelMessage[[]byte, TReference]) object.LocalReference {
+// checkValueObjectSizeBytes returns an error if an object embedding a
+// value, having a given number of outgoing references and a given
+// amount of data, is too large to be stored.
+//
+// TODO: This checks the size of the object prior to encoding. Encoders
+// may add padding and authentication tags, causing objects that are
+// slightly smaller than the maximum object size to still fail to be
+// uploaded. Values of keys with variable dependencies are also stored
+// in Evaluation and Graphlet objects, which may be larger than the
+// objects that are checked.
+func (rc *RecursiveComputer[TReference, TMetadata]) checkValueObjectSizeBytes(degree, dataSizeBytes int) error {
+	sizeBytes := degree*rc.referenceFormat.GetReferenceSizeBytes() + dataSizeBytes
+	if maximumSizeBytes := rc.referenceFormat.GetMaximumObjectSizeBytes(); sizeBytes > maximumSizeBytes {
+		return status.Errorf(
+			codes.InvalidArgument,
+			"Cannot store value: Size is %d bytes, which exceeds the maximum object size of %d bytes",
+			sizeBytes,
+			maximumSizeBytes,
+		)
+	}
+	return nil
+}
+
+// computeDependenciesHashRecordReference computes the reference of a
+// DependenciesHashRecord message containing the reference of a key and
+// its value. As the message embeds the value, this fails if the value
+// is too large to be stored in an object.
+func (rc *RecursiveComputer[TReference, TMetadata]) computeDependenciesHashRecordReference(keyReference object.LocalReference, value model_core.TopLevelMessage[[]byte, TReference]) (object.LocalReference, error) {
 	dependenciesHashRecord, _ := model_core.SortAndSetReferences(model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[model_core.NoopReferenceMetadata]) protorecord.Built[model_evaluation_cache_pb.DependenciesHashRecordView] {
 		return (&model_evaluation_cache_pb.DependenciesHashRecordBuilder{}).
 			SetKeyReference(patcher.AddReference(model_core.MetadataEntry[model_core.NoopReferenceMetadata]{
@@ -623,14 +654,24 @@ func (rc *RecursiveComputer[TReference, TMetadata]) computeDependenciesHashRecor
 			SetValue(model_core.EmbedTopLevelOpaque(patcher, model_core.NewDiscardingObjectCapturer[TReference](), value).Build()).
 			Build()
 	}))
-	return util.Must(object.NewLocalReferenceFromData(rc.referenceFormat, dependenciesHashRecord.OutgoingReferences, dependenciesHashRecord.Message.Raw()))
+	if err := rc.checkValueObjectSizeBytes(dependenciesHashRecord.OutgoingReferences.GetDegree(), len(dependenciesHashRecord.Message.Raw())); err != nil {
+		return object.LocalReference{}, err
+	}
+	dependenciesHashRecordReference, err := object.NewLocalReferenceFromData(rc.referenceFormat, dependenciesHashRecord.OutgoingReferences, dependenciesHashRecord.Message.Raw())
+	if err != nil {
+		return object.LocalReference{}, util.StatusWrap(err, "Cannot store value")
+	}
+	return dependenciesHashRecordReference, nil
 }
 
 // OverrideKeyState overrides the value for a given key. This prevents
 // the key from getting evaluated, and causes evaluation of keys that
 // depend on it to receive the injected value.
 func (rc *RecursiveComputer[TReference, TMetadata]) OverrideKeyState(keyReference object.LocalReference, value model_core.TopLevelMessage[[]byte, TReference]) error {
-	dependenciesHashRecordReference := rc.computeDependenciesHashRecordReference(keyReference, value)
+	dependenciesHashRecordReference, err := rc.computeDependenciesHashRecordReference(keyReference, value)
+	if err != nil {
+		return util.StatusWrapf(err, "Cannot override key with reference %s", keyReference)
+	}
 	rc.lock.Lock()
 	if _, ok := rc.keys[keyReference]; !ok {
 		rc.keys[keyReference] = &KeyState[TReference, TMetadata]{
@@ -1181,7 +1222,8 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getValueState(p
 	key := model_core.Unpatch(rc.objectManager, patchedKey)
 	keyReference, err := model_core.ComputeTopLevelMessageReference(key, rc.referenceFormat)
 	if err != nil {
-		panic(err)
+		e.setError(util.StatusWrapf(err, "Cannot compute reference of key of type %s", key.Message.GetType().String()))
+		return nil, nil, ""
 	}
 	keyMessageFetcher := &staticMessageFetcher[TReference, TMetadata]{
 		message: key,
@@ -1307,15 +1349,13 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getGraphletLayout(ks *KeySta
 	})
 }
 
-func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getVariableDependenciesComputedValueState(ks *KeyState[TReference, TMetadata], value model_core.TopLevelMessage[[]byte, TReference]) *variableDependenciesComputedValueState[TReference, TMetadata] {
-	return e.computer.newVariableDependenciesComputedValueState(ks, sortedKeyStates(e.directVariableDependencies), value)
-}
-
 // newVariableDependenciesComputedValueState creates the value state of
 // a key whose value has been obtained, and has a non-empty set of
 // direct variable dependencies. The list of direct variable
-// dependencies must be sorted by key reference.
-func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesComputedValueState(ks *KeyState[TReference, TMetadata], directVariableDependencies []*KeyState[TReference, TMetadata], value model_core.TopLevelMessage[[]byte, TReference]) *variableDependenciesComputedValueState[TReference, TMetadata] {
+// dependencies must be sorted by key reference. The caller computes
+// the reference of the DependenciesHashRecord, as doing so fails if the
+// value is too large to be stored.
+func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesComputedValueState(ks *KeyState[TReference, TMetadata], directVariableDependencies []*KeyState[TReference, TMetadata], value model_core.TopLevelMessage[[]byte, TReference], dependenciesHashRecordReference object.LocalReference) *variableDependenciesComputedValueState[TReference, TMetadata] {
 	if len(directVariableDependencies) == 0 {
 		panic("key does not have any direct variable dependencies")
 	}
@@ -1341,7 +1381,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesCompu
 
 	return &variableDependenciesComputedValueState[TReference, TMetadata]{
 		variableDependencyValueState: variableDependencyValueState[TReference, TMetadata]{
-			dependenciesHashRecordReference: rc.computeDependenciesHashRecordReference(ks.keyReference, value),
+			dependenciesHashRecordReference: dependenciesHashRecordReference,
 			graphletHeight:                  layout.Height,
 		},
 		computedValueState: computedValueState[TReference, TMetadata]{
@@ -2169,9 +2209,13 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			if err != nil {
 				return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
 			}
+			dependenciesHashRecordReference, err := rc.computeDependenciesHashRecordReference(ks.keyReference, value)
+			if err != nil {
+				return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
+			}
 			return &variableDependenciesUploadedValueState[TReference, TMetadata]{
 				variableDependencyValueState: variableDependencyValueState[TReference, TMetadata]{
-					dependenciesHashRecordReference: rc.computeDependenciesHashRecordReference(ks.keyReference, value),
+					dependenciesHashRecordReference: dependenciesHashRecordReference,
 					graphletHeight:                  hitGraphlet.Message.GetHeight(),
 				},
 				hitGraphletLookupResultReference: lookupResultReference,
@@ -2185,6 +2229,10 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			if err != nil {
 				return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
 			}
+			dependenciesHashRecordReference, err := rc.computeDependenciesHashRecordReference(ks.keyReference, value)
+			if err != nil {
+				return rc.fallBackCacheLookup(ctx, ks, vs.granularity)
+			}
 
 			if rc.hoistedKeys == nil {
 				// All dependencies are hoisted, meaning
@@ -2194,7 +2242,7 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 				// whenever it is needed.
 				return &variableDependenciesValueUploadedValueState[TReference, TMetadata]{
 					variableDependencyValueState: variableDependencyValueState[TReference, TMetadata]{
-						dependenciesHashRecordReference: rc.computeDependenciesHashRecordReference(ks.keyReference, value),
+						dependenciesHashRecordReference: dependenciesHashRecordReference,
 						graphletHeight:                  0,
 					},
 					hitValueLookupResultReference: lookupResultReference,
@@ -2207,7 +2255,7 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			// dependencies, the graphlet can be constructed
 			// locally. There is no need to upload the value
 			// to the cache once more.
-			newValueState := rc.newVariableDependenciesComputedValueState(ks, dependencies, value)
+			newValueState := rc.newVariableDependenciesComputedValueState(ks, dependencies, value, dependenciesHashRecordReference)
 			newValueState.valueIsCached = true
 			return newValueState, nil
 		case model_evaluation_cache_pb.LookupResult_MissingDependencies_case:
@@ -2295,14 +2343,42 @@ func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 		panic("evaluation function returned a value, even though one or more of its dependencies were missing or failed")
 	}
 	marshaledValue := model_core.UnpatchPayload(rc.objectManager, value)
+	// Values that are too large to be stored fail evaluation,
+	// instead of failing the upload into the cache.
 	if len(e.directVariableDependencies) == 0 {
+		// Check the size of the LookupResult that stores the
+		// value in the cache. Its size can be computed without
+		// marshaling it. This also applies to lookup keys,
+		// whose values are not uploaded, so that the same limit
+		// applies to every key.
+		lookupResult := (&model_evaluation_cache_pb.LookupResultBuilder{}).
+			SetHitValue(model_core.WrapTopLevelOpaque(marshaledValue).Message.Build()).
+			Build()
+		if err := rc.checkValueObjectSizeBytes(marshaledValue.OutgoingReferences.GetDegree(), int(lookupResult.SizeBytes())); err != nil {
+			return &evaluationFailedValueState[TReference, TMetadata]{
+				err: err,
+			}, nil
+		}
 		return &noDependenciesComputedValueState[TReference, TMetadata]{
 			computedValueState: computedValueState[TReference, TMetadata]{
 				value: marshaledValue,
 			},
 		}, nil
 	}
-	return e.getVariableDependenciesComputedValueState(ks, marshaledValue), nil
+
+	// The DependenciesHashRecord contains the value and the
+	// reference of the key, making it larger than the LookupResult
+	// that stores the value in the cache. Computing its reference
+	// therefore suffices to check the size of the value.
+	directVariableDependencies := sortedKeyStates(e.directVariableDependencies)
+	dependenciesHashRecordReference, err := rc.computeDependenciesHashRecordReference(ks.keyReference, marshaledValue)
+	if err != nil {
+		return &evaluationFailedValueState[TReference, TMetadata]{
+			err:                        err,
+			directVariableDependencies: directVariableDependencies,
+		}, nil
+	}
+	return rc.newVariableDependenciesComputedValueState(ks, directVariableDependencies, marshaledValue, dependenciesHashRecordReference), nil
 }
 
 func (vs *computingValueState[TReference, TMetadata]) getGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {

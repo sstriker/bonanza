@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -678,6 +679,234 @@ func TestRecursiveComputer(t *testing.T) {
 		)
 	})
 
+	t.Run("ValueTooLarge", func(t *testing.T) {
+		// Values that are too large to be stored in an object
+		// should cause evaluation of the key to fail. Keys that
+		// depend on it should fail as well, while unrelated
+		// keys should remain unaffected.
+		largeValue := &wrapperspb.StringValue{Value: strings.Repeat("x", 3<<20)}
+		computer := NewMockComputerForTesting(ctrl)
+		computer.EXPECT().IsLookup(gomock.Any()).Return(false).AnyTimes()
+		computer.EXPECT().ComputeValue(gomock.Any(), gomock.Any(), gomock.Any()).
+			DoAndReturn(func(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {
+				var dependency uint32
+				var value proto.Message
+				switch k := decodeTestKey(key).(*wrapperspb.UInt32Value); k.Value {
+				case 1:
+					dependency, value = 0, largeValue
+				case 2:
+					dependency, value = 1, &wrapperspb.UInt64Value{Value: 2}
+				case 3:
+					dependency, value = 0, &wrapperspb.UInt64Value{Value: 3}
+				case 4:
+					// No dependencies.
+					return protoValue(largeValue), nil
+				default:
+					panic("unexpected key")
+				}
+				if !e.GetValue(model_core.NewSimplePatchedMessage[model_core.ReferenceMetadata](newTestKey(&wrapperspb.UInt32Value{
+					Value: dependency,
+				})), uint64ValueUnmarshaler).IsSet() {
+					return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, model_evaluation.ErrMissingDependency
+				}
+				return protoValue(value), nil
+			}).
+			AnyTimes()
+		objectManager := NewMockObjectManagerForTesting(ctrl)
+		tagStore := NewMockBoundStoreForTesting(ctrl)
+		tagStore.EXPECT().ResolveTag(gomock.Any(), gomock.Any()).Return(object.LocalReference{}, status.Error(codes.NotFound, "Tag does not exist")).AnyTimes()
+		lookupResultReader := NewMockLookupResultReaderForTesting(ctrl)
+		lookupResultReader.EXPECT().GetDecodingParametersSizeBytes().Return(16).AnyTimes()
+
+		queuesFactory := model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](1)
+		queues := queuesFactory.NewQueues()
+		recursiveComputer := model_evaluation.NewRecursiveComputer(
+			computer,
+			queues,
+			object.SHA256V1ReferenceFormat,
+			testChunkingParameters,
+			objectManager,
+			tagStore,
+			/* valueGranularityTagKeyReference = */ object.MustNewSHA256V1LocalReference("f07997aa26d63ad33c8b2e6f920ae9b42c93bacb67c84ae529d065c6d572d342", 2323, 0, 0, 0),
+			/* graphletGranularityTagKeyReference = */ object.LocalReference{},
+			NewMockGraphletReaderForTesting(ctrl),
+			lookupResultReader,
+			NewMockLookupResultInitialReaderForTesting(ctrl),
+			NewMockKeysReaderForTesting(ctrl),
+			model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+			NewMockKeyedBinaryEncoder(ctrl),
+			clock.SystemClock,
+			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+			/* minimumCachedGraphletHeight = */ 6,
+			/* hoistedKeys = */ nil,
+		)
+
+		require.NoError(t, recursiveComputer.OverrideKeyState(
+			cacheTestKeyReference(0),
+			model_core.NewSimpleTopLevelMessage[object.LocalReference](marshalTestMessage(&wrapperspb.UInt64Value{Value: 7})),
+		))
+		waitForEvaluation := func(n uint32) error {
+			keyState, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(n))
+			require.NoError(t, err)
+			return program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+				queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
+				return recursiveComputer.WaitForEvaluation(ctx, keyState)
+			})
+		}
+		// For keys with variable dependencies, the size that is
+		// reported is that of the DependenciesHashRecord, which
+		// also contains the reference of the key.
+		errValueTooLarge := status.Error(codes.InvalidArgument, "Cannot store value: Size is 3145778 bytes, which exceeds the maximum object size of 2097152 bytes")
+
+		// Key 1 depends on key 0, and yields a value that is
+		// too large.
+		testutil.RequireEqualStatus(t, errValueTooLarge, waitForEvaluation(1))
+
+		// Key 2 depends on key 1, meaning it should fail with
+		// a stack trace that includes key 1.
+		var nestedErr model_evaluation.NestedError[object.LocalReference, model_core.ReferenceMetadata]
+		require.ErrorAs(t, waitForEvaluation(2), &nestedErr)
+		keyState1, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(1))
+		require.NoError(t, err)
+		require.Equal(t, keyState1, nestedErr.KeyState)
+		testutil.RequireEqualStatus(t, errValueTooLarge, nestedErr.Err)
+
+		// Key 3 also depends on key 0, but yields a small
+		// value. It should not be affected.
+		require.NoError(t, waitForEvaluation(3))
+
+		// Key 4 does not have any dependencies. Its value
+		// cannot be stored either. The size that is reported is
+		// that of the LookupResult that stores the value in the
+		// cache.
+		testutil.RequireEqualStatus(
+			t,
+			status.Error(codes.InvalidArgument, "Cannot store value: Size is 3145731 bytes, which exceeds the maximum object size of 2097152 bytes"),
+			waitForEvaluation(4),
+		)
+
+		// Overriding a key with a value that is too large
+		// should fail as well.
+		testutil.RequireEqualStatus(
+			t,
+			status.Errorf(codes.InvalidArgument, "Cannot override key with reference %s: %s", cacheTestKeyReference(5), status.Convert(errValueTooLarge).Message()),
+			recursiveComputer.OverrideKeyState(
+				cacheTestKeyReference(5),
+				model_core.NewSimpleTopLevelMessage[object.LocalReference](marshalTestMessage(largeValue)),
+			),
+		)
+	})
+
+	t.Run("KeyTooLarge", func(t *testing.T) {
+		// If a key depends on a key that is too large to be
+		// stored in an object, its reference cannot be
+		// computed. This should cause evaluation of the key to
+		// fail.
+		computer := NewMockComputerForTesting(ctrl)
+		computer.EXPECT().IsLookup(gomock.Any()).Return(false).AnyTimes()
+		computer.EXPECT().ComputeValue(gomock.Any(), gomock.Any(), gomock.Any()).
+			DoAndReturn(func(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {
+				if !e.GetValue(model_core.NewSimplePatchedMessage[model_core.ReferenceMetadata](newTestKey(&wrapperspb.StringValue{
+					Value: strings.Repeat("x", 3<<20),
+				})), uint64ValueUnmarshaler).IsSet() {
+					return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, model_evaluation.ErrMissingDependency
+				}
+				return protoValue(&wrapperspb.UInt64Value{Value: 1}), nil
+			})
+		tagStore := NewMockBoundStoreForTesting(ctrl)
+		tagStore.EXPECT().ResolveTag(gomock.Any(), gomock.Any()).Return(object.LocalReference{}, status.Error(codes.NotFound, "Tag does not exist")).AnyTimes()
+		lookupResultReader := NewMockLookupResultReaderForTesting(ctrl)
+		lookupResultReader.EXPECT().GetDecodingParametersSizeBytes().Return(16).AnyTimes()
+
+		queuesFactory := model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](1)
+		queues := queuesFactory.NewQueues()
+		recursiveComputer := model_evaluation.NewRecursiveComputer(
+			computer,
+			queues,
+			object.SHA256V1ReferenceFormat,
+			testChunkingParameters,
+			NewMockObjectManagerForTesting(ctrl),
+			tagStore,
+			/* valueGranularityTagKeyReference = */ object.MustNewSHA256V1LocalReference("f07997aa26d63ad33c8b2e6f920ae9b42c93bacb67c84ae529d065c6d572d342", 2323, 0, 0, 0),
+			/* graphletGranularityTagKeyReference = */ object.LocalReference{},
+			NewMockGraphletReaderForTesting(ctrl),
+			lookupResultReader,
+			NewMockLookupResultInitialReaderForTesting(ctrl),
+			NewMockKeysReaderForTesting(ctrl),
+			model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+			NewMockKeyedBinaryEncoder(ctrl),
+			clock.SystemClock,
+			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+			/* minimumCachedGraphletHeight = */ 6,
+			/* hoistedKeys = */ nil,
+		)
+
+		keyState, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(1))
+		require.NoError(t, err)
+		testutil.RequireEqualStatus(
+			t,
+			status.Error(codes.InvalidArgument, "Cannot compute reference of key of type google.protobuf.StringValue: Size is 3145762 bytes, which lies outside the permitted range of [1, 2097152] bytes"),
+			program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+				queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
+				return recursiveComputer.WaitForEvaluation(ctx, keyState)
+			}),
+		)
+	})
+
+	t.Run("UploadFailure", func(t *testing.T) {
+		// If uploading the results of a key fails, the key
+		// should be part of the error, so that it ends up in
+		// the stack trace.
+		computer := NewMockComputerForTesting(ctrl)
+		computer.EXPECT().IsLookup(gomock.Any()).Return(false).AnyTimes()
+		computer.EXPECT().ComputeValue(gomock.Any(), gomock.Any(), gomock.Any()).
+			Return(protoValue(&wrapperspb.UInt64Value{Value: 42}), nil)
+		objectManager := NewMockObjectManagerForTesting(ctrl)
+		objectManager.EXPECT().CaptureCreatedObject(gomock.Any(), gomock.Any()).
+			Return(nil, status.Error(codes.Unavailable, "Storage offline"))
+		tagStore := NewMockBoundStoreForTesting(ctrl)
+		tagStore.EXPECT().ResolveTag(gomock.Any(), gomock.Any()).Return(object.LocalReference{}, status.Error(codes.NotFound, "Tag does not exist")).AnyTimes()
+		lookupResultReader := NewMockLookupResultReaderForTesting(ctrl)
+		lookupResultReader.EXPECT().GetDecodingParametersSizeBytes().Return(16).AnyTimes()
+
+		queuesFactory := model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](1)
+		queues := queuesFactory.NewQueues()
+		recursiveComputer := model_evaluation.NewRecursiveComputer(
+			computer,
+			queues,
+			object.SHA256V1ReferenceFormat,
+			testChunkingParameters,
+			objectManager,
+			tagStore,
+			/* valueGranularityTagKeyReference = */ object.MustNewSHA256V1LocalReference("f07997aa26d63ad33c8b2e6f920ae9b42c93bacb67c84ae529d065c6d572d342", 2323, 0, 0, 0),
+			/* graphletGranularityTagKeyReference = */ object.LocalReference{},
+			NewMockGraphletReaderForTesting(ctrl),
+			lookupResultReader,
+			NewMockLookupResultInitialReaderForTesting(ctrl),
+			NewMockKeysReaderForTesting(ctrl),
+			model_encoding.NewChainedDeterministicBinaryEncoder(nil),
+			model_encoding.NewChainedKeyedBinaryEncoder(nil),
+			clock.SystemClock,
+			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+			/* minimumCachedGraphletHeight = */ 6,
+			/* hoistedKeys = */ nil,
+		)
+
+		keyState, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(1))
+		require.NoError(t, err)
+		require.NoError(t, program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+			queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
+			return recursiveComputer.WaitForEvaluation(ctx, keyState)
+		}))
+
+		recursiveComputer.GracefullyStopUploading([]*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{keyState})
+		_, err = recursiveComputer.ProcessNextUploadableKey(ctx)
+		var nestedErr model_evaluation.NestedError[object.LocalReference, model_core.ReferenceMetadata]
+		require.ErrorAs(t, err, &nestedErr)
+		require.Equal(t, keyState, nestedErr.KeyState)
+		testutil.RequireEqualStatus(t, status.Error(codes.Unavailable, "Failed to upload evaluation results: Storage offline"), nestedErr.Err)
+	})
+
 	t.Run("CacheLookupFailure", func(t *testing.T) {
 		// If reading from the cache fails, the key should fail
 		// without being evaluated. Its graphlet should still
@@ -1131,6 +1360,181 @@ func TestRecursiveComputer(t *testing.T) {
 				Value: 26,
 			}, value.Message)
 		*/
+	})
+
+	t.Run("CacheLookupHitValueTooLarge", func(t *testing.T) {
+		// If the cache contains a value that is too large to be
+		// stored in a DependenciesHashRecord, the cache entry
+		// cannot be used. The key should be evaluated instead.
+		// The LookupResult containing the value still fits in
+		// an object, as it would in storage.
+		hitValue := (&model_evaluation_cache_pb.LookupResultBuilder{}).
+			SetHitValue((&model_core_pb.OpaqueBuilder{}).
+				SetValue(marshalTestMessage(&wrapperspb.StringValue{Value: strings.Repeat("x", 2097140)})).Build())
+		require.LessOrEqual(t, int(hitValue.Build().SizeBytes()), object.SHA256V1ReferenceFormat.GetMaximumObjectSizeBytes())
+		computer := NewMockComputerForTesting(ctrl)
+		computer.EXPECT().IsLookup(gomock.Any()).Return(false).AnyTimes()
+		tagStore := NewMockBoundStoreForTesting(ctrl)
+		lookupResultReader := NewMockLookupResultReaderForTesting(ctrl)
+		lookupResultReader.EXPECT().GetDecodingParametersSizeBytes().Return(16).AnyTimes()
+
+		queuesFactory := model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](1)
+		queues := queuesFactory.NewQueues()
+		recursiveComputer := model_evaluation.NewRecursiveComputer(
+			computer,
+			queues,
+			object.SHA256V1ReferenceFormat,
+			testChunkingParameters,
+			NewMockObjectManagerForTesting(ctrl),
+			tagStore,
+			/* valueGranularityTagKeyReference = */ object.MustNewSHA256V1LocalReference("bf1b2cdd5f58461827eb9285ee37dd45fea02ebc4e278f28678ea2722f590337", 57483, 0, 0, 0),
+			/* graphletGranularityTagKeyReference = */ object.LocalReference{},
+			NewMockGraphletReaderForTesting(ctrl),
+			lookupResultReader,
+			NewMockLookupResultInitialReaderForTesting(ctrl),
+			NewMockKeysReaderForTesting(ctrl),
+			NewMockDeterministicBinaryEncoder(ctrl),
+			NewMockKeyedBinaryEncoder(ctrl),
+			clock.SystemClock,
+			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+			/* minimumCachedGraphletHeight = */ 6,
+			/* hoistedKeys = */ nil,
+		)
+
+		require.NoError(t, recursiveComputer.OverrideKeyState(
+			cacheTestKeyReference(16),
+			model_core.NewSimpleTopLevelMessage[object.LocalReference](marshalTestMessage(&wrapperspb.UInt64Value{Value: 7})),
+		))
+		keyState, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(18))
+		require.NoError(t, err)
+
+		// The initial lookup yields a dependency on key 16. The
+		// subsequent lookup yields a value that is too large.
+		tagStore.EXPECT().ResolveTag(gomock.Any(), gomock.Any()).
+			Return(object.MustNewSHA256V1LocalReference("cd897b5bbc720746ba0740100714e8f98f36e3c3cda42b3d3e8c0c26884c0780", 43984, 0, 0, 0), nil).
+			Times(2)
+		gomock.InOrder(
+			lookupResultReader.EXPECT().ReadObject(gomock.Any(), gomock.Any()).Return(lookupResultView(
+				(&model_evaluation_cache_pb.LookupResultBuilder{}).
+					SetInitial((&model_evaluation_cache_pb.LookupResult_InitialBuilder{}).
+						SetVariableDependencyKeys(
+							(&model_core_spill_pb.SpillableListBuilder[model_evaluation_cache_pb.LookupResult_InitialView, model_evaluation_pb.KeysView]{}).
+								SetInline((&list_pb.ListBuilder[model_evaluation_pb.KeysView]{}).SetElements(protorecord.BuildRepeatedMessage(
+									(&model_evaluation_pb.KeysBuilder{}).SetLeaf((&model_core_pb.AnyBuilder{}).
+										SetValue(protorecordtest.EmbedWithSameLinks(util.Must(marshalTestTopLevelAny(model_core.NewSimpleTopLevelMessage[object.LocalReference](proto.Message(&wrapperspb.UInt32Value{Value: 16})))).Message)).Build()).Build(),
+								)).Build()).
+								Build(),
+						).Build()),
+			), nil),
+			lookupResultReader.EXPECT().ReadObject(gomock.Any(), gomock.Any()).Return(lookupResultView(hitValue), nil),
+		)
+
+		computer.EXPECT().ComputeValue(gomock.Any(), gomock.Any(), gomock.Any()).
+			Return(protoValue(&wrapperspb.UInt64Value{Value: 26}), nil)
+
+		require.NoError(
+			t,
+			program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+				queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
+				return recursiveComputer.WaitForEvaluation(ctx, keyState)
+			}),
+		)
+	})
+
+	t.Run("CacheLookupHitGraphletTooLarge", func(t *testing.T) {
+		// If the cache contains a graphlet whose value is too
+		// large to be stored in a DependenciesHashRecord, the
+		// cache entry cannot be used. The value should be
+		// looked up instead, and the key should be evaluated if
+		// that fails as well. The LookupResult containing the
+		// graphlet still fits in an object, as it would in
+		// storage.
+		hitGraphlet := (&model_evaluation_cache_pb.LookupResultBuilder{}).
+			SetHitGraphlet((&model_evaluation_cache_pb.LookupResult_HitGraphletBuilder{}).
+				SetGraphlet((&model_evaluation_pb.GraphletBuilder{}).
+					SetEvaluation((&model_core_spill_pb.SpillableBuilder[model_evaluation_pb.GraphletView, model_evaluation_pb.EvaluationView]{}).
+						SetInline((&model_evaluation_pb.EvaluationBuilder{}).
+							SetValue((&model_core_pb.OpaqueBuilder{}).
+								SetValue(marshalTestMessage(&wrapperspb.StringValue{Value: strings.Repeat("x", 2097120)})).Build()).
+							Build()).
+						Build()).
+					Build()).
+				SetHeight(1).
+				Build())
+		require.LessOrEqual(t, int(hitGraphlet.Build().SizeBytes()), object.SHA256V1ReferenceFormat.GetMaximumObjectSizeBytes())
+		computer := NewMockComputerForTesting(ctrl)
+		computer.EXPECT().IsLookup(gomock.Any()).Return(false).AnyTimes()
+		tagStore := NewMockBoundStoreForTesting(ctrl)
+		lookupResultReader := NewMockLookupResultReaderForTesting(ctrl)
+		lookupResultReader.EXPECT().GetDecodingParametersSizeBytes().Return(16).AnyTimes()
+
+		queuesFactory := model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](1)
+		queues := queuesFactory.NewQueues()
+		recursiveComputer := model_evaluation.NewRecursiveComputer(
+			computer,
+			queues,
+			object.SHA256V1ReferenceFormat,
+			testChunkingParameters,
+			NewMockObjectManagerForTesting(ctrl),
+			tagStore,
+			/* valueGranularityTagKeyReference = */ object.MustNewSHA256V1LocalReference("bf1b2cdd5f58461827eb9285ee37dd45fea02ebc4e278f28678ea2722f590337", 57483, 0, 0, 0),
+			/* graphletGranularityTagKeyReference = */ object.MustNewSHA256V1LocalReference("8a2c5bf6e7c1d4f3a9b0e2d6c8f1a3b5d7e9f0a2c4b6d8e0f1a3c5e7b9d0f2a4", 61242, 0, 0, 0),
+			NewMockGraphletReaderForTesting(ctrl),
+			lookupResultReader,
+			NewMockLookupResultInitialReaderForTesting(ctrl),
+			NewMockKeysReaderForTesting(ctrl),
+			NewMockDeterministicBinaryEncoder(ctrl),
+			NewMockKeyedBinaryEncoder(ctrl),
+			clock.SystemClock,
+			/* cacheLookupResultIndirectionMaximumAge = */ 24*time.Hour,
+			/* minimumCachedGraphletHeight = */ 6,
+			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
+		)
+
+		require.NoError(t, recursiveComputer.OverrideKeyState(
+			cacheTestKeyReference(16),
+			model_core.NewSimpleTopLevelMessage[object.LocalReference](marshalTestMessage(&wrapperspb.UInt64Value{Value: 7})),
+		))
+		keyState, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(18))
+		require.NoError(t, err)
+
+		// The initial lookup of the graphlet yields a
+		// dependency on key 16. The subsequent lookup yields a
+		// graphlet whose value is too large. The value is not
+		// present in the cache.
+		gomock.InOrder(
+			tagStore.EXPECT().ResolveTag(gomock.Any(), gomock.Any()).
+				Return(object.MustNewSHA256V1LocalReference("cd897b5bbc720746ba0740100714e8f98f36e3c3cda42b3d3e8c0c26884c0780", 43984, 0, 0, 0), nil).
+				Times(2),
+			tagStore.EXPECT().ResolveTag(gomock.Any(), gomock.Any()).
+				Return(object.LocalReference{}, status.Error(codes.NotFound, "Tag does not exist")),
+		)
+		gomock.InOrder(
+			lookupResultReader.EXPECT().ReadObject(gomock.Any(), gomock.Any()).Return(lookupResultView(
+				(&model_evaluation_cache_pb.LookupResultBuilder{}).
+					SetInitial((&model_evaluation_cache_pb.LookupResult_InitialBuilder{}).
+						SetVariableDependencyKeys(
+							(&model_core_spill_pb.SpillableListBuilder[model_evaluation_cache_pb.LookupResult_InitialView, model_evaluation_pb.KeysView]{}).
+								SetInline((&list_pb.ListBuilder[model_evaluation_pb.KeysView]{}).SetElements(protorecord.BuildRepeatedMessage(
+									(&model_evaluation_pb.KeysBuilder{}).SetLeaf((&model_core_pb.AnyBuilder{}).
+										SetValue(protorecordtest.EmbedWithSameLinks(util.Must(marshalTestTopLevelAny(model_core.NewSimpleTopLevelMessage[object.LocalReference](proto.Message(&wrapperspb.UInt32Value{Value: 16})))).Message)).Build()).Build(),
+								)).Build()).
+								Build(),
+						).Build()),
+			), nil),
+			lookupResultReader.EXPECT().ReadObject(gomock.Any(), gomock.Any()).Return(lookupResultView(hitGraphlet), nil),
+		)
+
+		computer.EXPECT().ComputeValue(gomock.Any(), gomock.Any(), gomock.Any()).
+			Return(protoValue(&wrapperspb.UInt64Value{Value: 26}), nil)
+
+		require.NoError(
+			t,
+			program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+				queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
+				return recursiveComputer.WaitForEvaluation(ctx, keyState)
+			}),
+		)
 	})
 
 	t.Run("CacheLookupUnsortedKeys", func(t *testing.T) {

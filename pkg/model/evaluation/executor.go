@@ -530,7 +530,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				siblingsGroup.Go(func(ctx context.Context, siblingsGroup, group program.Group) error {
 					for {
 						if shouldContinue, err := recursiveComputer.ProcessNextUploadableKey(ctx); err != nil {
-							return util.StatusWrap(err, "Failed to upload evaluation results")
+							return err
 						} else if !shouldContinue {
 							return nil
 						}
