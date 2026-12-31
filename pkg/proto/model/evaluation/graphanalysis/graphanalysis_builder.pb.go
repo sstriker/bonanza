@@ -16,6 +16,7 @@ import (
 type RecordingBuilder struct {
 	f1    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[RecordedKeyView, wellknown.EmptyView]]]
 	f2    protorecord.Built[protorecord.RepeatedInt[evaluation.KeyReferenceType]]
+	f3    uint32
 	state uint8
 }
 
@@ -37,6 +38,19 @@ func (b *RecordingBuilder) SetKeyReferenceTypes(value protorecord.Built[protorec
 	return b
 }
 
+// SetMinimumCachedGraphletHeight sets field minimum_cached_graphlet_height.
+func (b *RecordingBuilder) SetMinimumCachedGraphletHeight(value uint32) *RecordingBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	b.state |= 0x10
+	return b
+}
+
+// GetMinimumCachedGraphletHeight returns the value of field minimum_cached_graphlet_height.
+func (b *RecordingBuilder) GetMinimumCachedGraphletHeight() uint32 {
+	return b.f3
+}
+
 // ComputeSize returns the size of the marshaled message, and its
 // flags.
 func (b *RecordingBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
@@ -55,14 +69,18 @@ func (b *RecordingBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		payloadsSize += uint64(elementsSize)
 		flags |= b.f2.Flags()
 	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f3)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *RecordingBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [2]int
-	var layouts [2]protorecord.FieldLayout
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -76,6 +94,11 @@ func (b *RecordingBuilder) AppendTo(dst []byte) []byte {
 		sizes[n], layouts[n] = int(size), layout
 		n++
 	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		sizes[n] = protorecord.SizeUint(uint64(b.f3))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -85,6 +108,9 @@ func (b *RecordingBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x8 != 0 {
 		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f3))
 	}
 	return dst
 }
@@ -416,6 +442,7 @@ type RecordingFromEvaluations_KeyBuilder struct {
 	f1    protorecord.Built[protorecord.RepeatedMessage[encoding.BinaryEncoderView]]
 	f2    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[core.AnyView, wellknown.EmptyView]]]
 	f3    protorecord.Built[core.DecodableReferenceView]
+	f4    uint32
 	state uint8
 }
 
@@ -444,9 +471,22 @@ func (b *RecordingFromEvaluations_KeyBuilder) SetOutcomesReference(value protore
 	return b
 }
 
+// SetMinimumCachedGraphletHeight sets field minimum_cached_graphlet_height.
+func (b *RecordingFromEvaluations_KeyBuilder) SetMinimumCachedGraphletHeight(value uint32) *RecordingFromEvaluations_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
+	b.state |= 0x20
+	return b
+}
+
 // HasOutcomesReference returns whether field outcomes_reference is set.
 func (b *RecordingFromEvaluations_KeyBuilder) HasOutcomesReference() bool {
 	return b.f3.IsSet()
+}
+
+// GetMinimumCachedGraphletHeight returns the value of field minimum_cached_graphlet_height.
+func (b *RecordingFromEvaluations_KeyBuilder) GetMinimumCachedGraphletHeight() uint32 {
+	return b.f4
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -472,14 +512,18 @@ func (b *RecordingFromEvaluations_KeyBuilder) ComputeSize() (uint32, protorecord
 		payloadsSize += uint64(b.f3.SizeBytes())
 		flags |= b.f3.Flags()
 	}
+	if b.state&0x20 != 0 {
+		mask |= 0x20
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f4)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *RecordingFromEvaluations_KeyBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [3]int
-	var layouts [3]protorecord.FieldLayout
+	var sizes [4]int
+	var layouts [4]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -501,6 +545,11 @@ func (b *RecordingFromEvaluations_KeyBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if b.state&0x20 != 0 {
+		mask |= 0x20
+		sizes[n] = protorecord.SizeUint(uint64(b.f4))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -513,6 +562,9 @@ func (b *RecordingFromEvaluations_KeyBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x10 != 0 {
 		dst = b.f3.AppendTo(dst)
+	}
+	if mask&0x20 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f4))
 	}
 	return dst
 }
@@ -983,6 +1035,664 @@ func (b *HoistedKeysFromRecordings_ReplayBuilder) Build() protorecord.Built[Hois
 	}
 	b.state |= 0x1
 	return protorecord.BuildPayload[HoistedKeysFromRecordings_ReplayView](b)
+}
+
+// FootprintsFromRecordingsBuilder constructs message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.
+type FootprintsFromRecordingsBuilder struct {
+}
+
+var _ protorecord.PayloadBuilder = (*FootprintsFromRecordingsBuilder)(nil)
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *FootprintsFromRecordingsBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *FootprintsFromRecordingsBuilder) AppendTo(dst []byte) []byte {
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *FootprintsFromRecordingsBuilder) Build() protorecord.Built[FootprintsFromRecordingsView] {
+	if b == nil {
+		return protorecord.Built[FootprintsFromRecordingsView]{}
+	}
+	return protorecord.BuildPayload[FootprintsFromRecordingsView](b)
+}
+
+// FootprintsFromRecordings_KeyBuilder constructs message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Key.
+type FootprintsFromRecordings_KeyBuilder struct {
+	f1    protorecord.Built[protorecord.RepeatedMessage[encoding.BinaryEncoderView]]
+	f2    protorecord.Built[protorecord.RepeatedMessage[core.DecodableReferenceView]]
+	f3    protorecord.Built[evaluation.HoistedKeysView]
+	f5    protorecord.Built[protorecord.RepeatedInt[uint64]]
+	f6    protorecord.Built[protorecord.RepeatedInt[uint64]]
+	f7    protorecord.Built[protorecord.RepeatedInt[uint64]]
+	f8    protorecord.Built[protorecord.RepeatedInt[uint64]]
+	f4    uint32
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*FootprintsFromRecordings_KeyBuilder)(nil)
+
+// SetEvaluationEncoders sets repeated field evaluation_encoders. Providing an
+// unset value clears the field.
+func (b *FootprintsFromRecordings_KeyBuilder) SetEvaluationEncoders(value protorecord.Built[protorecord.RepeatedMessage[encoding.BinaryEncoderView]]) *FootprintsFromRecordings_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetRecordingReferences sets repeated field recording_references. Providing an
+// unset value clears the field.
+func (b *FootprintsFromRecordings_KeyBuilder) SetRecordingReferences(value protorecord.Built[protorecord.RepeatedMessage[core.DecodableReferenceView]]) *FootprintsFromRecordings_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// SetHoistedKeys sets field hoisted_keys. Providing an unset value clears the field.
+func (b *FootprintsFromRecordings_KeyBuilder) SetHoistedKeys(value protorecord.Built[evaluation.HoistedKeysView]) *FootprintsFromRecordings_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	return b
+}
+
+// SetMaximumFootprintSourceKeys sets field maximum_footprint_source_keys.
+func (b *FootprintsFromRecordings_KeyBuilder) SetMaximumFootprintSourceKeys(value uint32) *FootprintsFromRecordings_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
+	return b
+}
+
+// SetTreeKeyTypeReferences sets repeated field tree_key_type_references. Providing an
+// unset value clears the field.
+func (b *FootprintsFromRecordings_KeyBuilder) SetTreeKeyTypeReferences(value protorecord.Built[protorecord.RepeatedInt[uint64]]) *FootprintsFromRecordings_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f5 = value
+	return b
+}
+
+// SetFootprintLeafKeyTypeReferences sets repeated field footprint_leaf_key_type_references. Providing an
+// unset value clears the field.
+func (b *FootprintsFromRecordings_KeyBuilder) SetFootprintLeafKeyTypeReferences(value protorecord.Built[protorecord.RepeatedInt[uint64]]) *FootprintsFromRecordings_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f6 = value
+	return b
+}
+
+// SetLookupKeyTypeReferences sets repeated field lookup_key_type_references. Providing an
+// unset value clears the field.
+func (b *FootprintsFromRecordings_KeyBuilder) SetLookupKeyTypeReferences(value protorecord.Built[protorecord.RepeatedInt[uint64]]) *FootprintsFromRecordings_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f7 = value
+	return b
+}
+
+// SetImpureKeyTypeReferences sets repeated field impure_key_type_references. Providing an
+// unset value clears the field.
+func (b *FootprintsFromRecordings_KeyBuilder) SetImpureKeyTypeReferences(value protorecord.Built[protorecord.RepeatedInt[uint64]]) *FootprintsFromRecordings_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f8 = value
+	return b
+}
+
+// HasHoistedKeys returns whether field hoisted_keys is set.
+func (b *FootprintsFromRecordings_KeyBuilder) HasHoistedKeys() bool {
+	return b.f3.IsSet()
+}
+
+// GetMaximumFootprintSourceKeys returns the value of field maximum_footprint_source_keys.
+func (b *FootprintsFromRecordings_KeyBuilder) GetMaximumFootprintSourceKeys() uint32 {
+	return b.f4
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *FootprintsFromRecordings_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		elementsSize, _ := b.f1.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f1.Flags()
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		elementsSize, _ := b.f2.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f2.Flags()
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		payloadsSize += uint64(b.f3.SizeBytes())
+		flags |= b.f3.Flags()
+	}
+	if !(b.f4 == 0) {
+		mask |= 0x20
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f4)))
+	}
+	if b.f5.IsSet() {
+		mask |= 0x40
+		elementsSize, _ := b.f5.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f5.Flags()
+	}
+	if b.f6.IsSet() {
+		mask |= 0x80
+		elementsSize, _ := b.f6.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f6.Flags()
+	}
+	if b.f7.IsSet() {
+		mask |= 0x100
+		elementsSize, _ := b.f7.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f7.Flags()
+	}
+	if b.f8.IsSet() {
+		mask |= 0x200
+		elementsSize, _ := b.f8.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f8.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *FootprintsFromRecordings_KeyBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [8]int
+	var layouts [8]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		size, layout := b.f1.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		size, layout := b.f2.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		sizes[n] = int(b.f3.SizeBytes())
+		if b.f3.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if !(b.f4 == 0) {
+		mask |= 0x20
+		sizes[n] = protorecord.SizeUint(uint64(b.f4))
+		n++
+	}
+	if b.f5.IsSet() {
+		mask |= 0x40
+		size, layout := b.f5.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if b.f6.IsSet() {
+		mask |= 0x80
+		size, layout := b.f6.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if b.f7.IsSet() {
+		mask |= 0x100
+		size, layout := b.f7.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if b.f8.IsSet() {
+		mask |= 0x200
+		size, layout := b.f8.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = b.f3.AppendTo(dst)
+	}
+	if mask&0x20 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f4))
+	}
+	if mask&0x40 != 0 {
+		dst = b.f5.AppendTo(dst)
+	}
+	if mask&0x80 != 0 {
+		dst = b.f6.AppendTo(dst)
+	}
+	if mask&0x100 != 0 {
+		dst = b.f7.AppendTo(dst)
+	}
+	if mask&0x200 != 0 {
+		dst = b.f8.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *FootprintsFromRecordings_KeyBuilder) Build() protorecord.Built[FootprintsFromRecordings_KeyView] {
+	if b == nil {
+		return protorecord.Built[FootprintsFromRecordings_KeyView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[FootprintsFromRecordings_KeyView](b)
+}
+
+// FootprintsFromRecordings_ValueBuilder constructs message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Value.
+type FootprintsFromRecordings_ValueBuilder struct {
+	f1    protorecord.Built[protorecord.RepeatedMessage[FootprintsFromRecordings_ReplayView]]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*FootprintsFromRecordings_ValueBuilder)(nil)
+
+// SetReplays sets repeated field replays. Providing an
+// unset value clears the field.
+func (b *FootprintsFromRecordings_ValueBuilder) SetReplays(value protorecord.Built[protorecord.RepeatedMessage[FootprintsFromRecordings_ReplayView]]) *FootprintsFromRecordings_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetFootprintsPayOff sets field footprints_pay_off.
+func (b *FootprintsFromRecordings_ValueBuilder) SetFootprintsPayOff(value bool) *FootprintsFromRecordings_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x8
+	} else {
+		b.state &^= 0x8
+	}
+	return b
+}
+
+// GetFootprintsPayOff returns the value of field footprints_pay_off.
+func (b *FootprintsFromRecordings_ValueBuilder) GetFootprintsPayOff() bool {
+	return (b.state&0x8 != 0)
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *FootprintsFromRecordings_ValueBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		elementsSize, _ := b.f1.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f1.Flags()
+	}
+	if b.state&0x8 != 0 {
+		mask |= 0x8
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x8 != 0)))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *FootprintsFromRecordings_ValueBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		size, layout := b.f1.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if b.state&0x8 != 0 {
+		mask |= 0x8
+		sizes[n] = protorecord.SizeBool((b.state&0x8 != 0))
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x8 != 0))
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *FootprintsFromRecordings_ValueBuilder) Build() protorecord.Built[FootprintsFromRecordings_ValueView] {
+	if b == nil {
+		return protorecord.Built[FootprintsFromRecordings_ValueView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[FootprintsFromRecordings_ValueView](b)
+}
+
+// FootprintsFromRecordings_EvaluationCostBuilder constructs message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.EvaluationCost.
+type FootprintsFromRecordings_EvaluationCostBuilder struct {
+	f4    uint64
+	f1    uint32
+	f2    uint32
+	f3    uint32
+	f5    uint32
+	f6    uint32
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*FootprintsFromRecordings_EvaluationCostBuilder)(nil)
+
+// SetTagResolves sets field tag_resolves.
+func (b *FootprintsFromRecordings_EvaluationCostBuilder) SetTagResolves(value uint32) *FootprintsFromRecordings_EvaluationCostBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetTagsWritten sets field tags_written.
+func (b *FootprintsFromRecordings_EvaluationCostBuilder) SetTagsWritten(value uint32) *FootprintsFromRecordings_EvaluationCostBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// SetRounds sets field rounds.
+func (b *FootprintsFromRecordings_EvaluationCostBuilder) SetRounds(value uint32) *FootprintsFromRecordings_EvaluationCostBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	return b
+}
+
+// SetBytesWritten sets field bytes_written.
+func (b *FootprintsFromRecordings_EvaluationCostBuilder) SetBytesWritten(value uint64) *FootprintsFromRecordings_EvaluationCostBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
+	return b
+}
+
+// SetObjectReads sets field object_reads.
+func (b *FootprintsFromRecordings_EvaluationCostBuilder) SetObjectReads(value uint32) *FootprintsFromRecordings_EvaluationCostBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f5 = value
+	return b
+}
+
+// SetKeyStates sets field key_states.
+func (b *FootprintsFromRecordings_EvaluationCostBuilder) SetKeyStates(value uint32) *FootprintsFromRecordings_EvaluationCostBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f6 = value
+	return b
+}
+
+// GetTagResolves returns the value of field tag_resolves.
+func (b *FootprintsFromRecordings_EvaluationCostBuilder) GetTagResolves() uint32 {
+	return b.f1
+}
+
+// GetTagsWritten returns the value of field tags_written.
+func (b *FootprintsFromRecordings_EvaluationCostBuilder) GetTagsWritten() uint32 {
+	return b.f2
+}
+
+// GetRounds returns the value of field rounds.
+func (b *FootprintsFromRecordings_EvaluationCostBuilder) GetRounds() uint32 {
+	return b.f3
+}
+
+// GetBytesWritten returns the value of field bytes_written.
+func (b *FootprintsFromRecordings_EvaluationCostBuilder) GetBytesWritten() uint64 {
+	return b.f4
+}
+
+// GetObjectReads returns the value of field object_reads.
+func (b *FootprintsFromRecordings_EvaluationCostBuilder) GetObjectReads() uint32 {
+	return b.f5
+}
+
+// GetKeyStates returns the value of field key_states.
+func (b *FootprintsFromRecordings_EvaluationCostBuilder) GetKeyStates() uint32 {
+	return b.f6
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *FootprintsFromRecordings_EvaluationCostBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(b.f1 == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f1)))
+	}
+	if !(b.f2 == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f2)))
+	}
+	if !(b.f3 == 0) {
+		mask |= 0x10
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f3)))
+	}
+	if !(b.f4 == 0) {
+		mask |= 0x20
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f4)))
+	}
+	if !(b.f5 == 0) {
+		mask |= 0x40
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f5)))
+	}
+	if !(b.f6 == 0) {
+		mask |= 0x80
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f6)))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *FootprintsFromRecordings_EvaluationCostBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [6]int
+	var layouts [6]protorecord.FieldLayout
+	n := 0
+	if !(b.f1 == 0) {
+		mask |= 0x4
+		sizes[n] = protorecord.SizeUint(uint64(b.f1))
+		n++
+	}
+	if !(b.f2 == 0) {
+		mask |= 0x8
+		sizes[n] = protorecord.SizeUint(uint64(b.f2))
+		n++
+	}
+	if !(b.f3 == 0) {
+		mask |= 0x10
+		sizes[n] = protorecord.SizeUint(uint64(b.f3))
+		n++
+	}
+	if !(b.f4 == 0) {
+		mask |= 0x20
+		sizes[n] = protorecord.SizeUint(uint64(b.f4))
+		n++
+	}
+	if !(b.f5 == 0) {
+		mask |= 0x40
+		sizes[n] = protorecord.SizeUint(uint64(b.f5))
+		n++
+	}
+	if !(b.f6 == 0) {
+		mask |= 0x80
+		sizes[n] = protorecord.SizeUint(uint64(b.f6))
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f1))
+	}
+	if mask&0x8 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f2))
+	}
+	if mask&0x10 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f3))
+	}
+	if mask&0x20 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f4))
+	}
+	if mask&0x40 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f5))
+	}
+	if mask&0x80 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f6))
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *FootprintsFromRecordings_EvaluationCostBuilder) Build() protorecord.Built[FootprintsFromRecordings_EvaluationCostView] {
+	if b == nil {
+		return protorecord.Built[FootprintsFromRecordings_EvaluationCostView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[FootprintsFromRecordings_EvaluationCostView](b)
+}
+
+// FootprintsFromRecordings_ReplayBuilder constructs message bonanza.model.evaluation.graphanalysis.FootprintsFromRecordings.Replay.
+type FootprintsFromRecordings_ReplayBuilder struct {
+	f1    protorecord.Built[FootprintsFromRecordings_EvaluationCostView]
+	f2    protorecord.Built[FootprintsFromRecordings_EvaluationCostView]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*FootprintsFromRecordings_ReplayBuilder)(nil)
+
+// SetWithoutFootprints sets field without_footprints. Providing an unset value clears the field.
+func (b *FootprintsFromRecordings_ReplayBuilder) SetWithoutFootprints(value protorecord.Built[FootprintsFromRecordings_EvaluationCostView]) *FootprintsFromRecordings_ReplayBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetWithFootprints sets field with_footprints. Providing an unset value clears the field.
+func (b *FootprintsFromRecordings_ReplayBuilder) SetWithFootprints(value protorecord.Built[FootprintsFromRecordings_EvaluationCostView]) *FootprintsFromRecordings_ReplayBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// HasWithoutFootprints returns whether field without_footprints is set.
+func (b *FootprintsFromRecordings_ReplayBuilder) HasWithoutFootprints() bool {
+	return b.f1.IsSet()
+}
+
+// HasWithFootprints returns whether field with_footprints is set.
+func (b *FootprintsFromRecordings_ReplayBuilder) HasWithFootprints() bool {
+	return b.f2.IsSet()
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *FootprintsFromRecordings_ReplayBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		payloadsSize += uint64(b.f2.SizeBytes())
+		flags |= b.f2.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *FootprintsFromRecordings_ReplayBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		sizes[n] = int(b.f2.SizeBytes())
+		if b.f2.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *FootprintsFromRecordings_ReplayBuilder) Build() protorecord.Built[FootprintsFromRecordings_ReplayView] {
+	if b == nil {
+		return protorecord.Built[FootprintsFromRecordings_ReplayView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[FootprintsFromRecordings_ReplayView](b)
 }
 
 // RecordedKeysBuilder is an alias of bonanza.model.core.btree.Node<bonanza.model.evaluation.graphanalysis.RecordedKey,google.protobuf.Empty>.

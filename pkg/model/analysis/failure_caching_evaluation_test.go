@@ -115,6 +115,18 @@ func (s *failureCachingTestStorage) UpdateTag(ctx context.Context, keyHash [sha2
 	return nil
 }
 
+// ClaimTag keeps the claim that was stored first.
+func (s *failureCachingTestStorage) ClaimTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) (object.LocalReference, error) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if kept, ok := s.tags[keyHash]; ok {
+		return kept, nil
+	}
+	s.tags[keyHash] = reference
+	s.updatedTagsCount++
+	return reference, nil
+}
+
 // failureCachingTestOutcome is the result that failureCachingTestWorker
 // yields for an action.
 type failureCachingTestOutcome struct {
@@ -349,15 +361,29 @@ func (c *failureCachingTestComputer) ComputeObject(keyTypeName string, value mod
 	return c.analysis.ComputeObject(keyTypeName, value)
 }
 
-func (c *failureCachingTestComputer) IsLookup(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
+func (c *failureCachingTestComputer) GetKeyProperties(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) evaluation.KeyProperties {
 	switch key.Message.GetType().String() {
 	case stringValueKeyTypeName, uint32ValueKeyTypeName:
 		// Like the functions they stand in for, stand-in keys
 		// compute values that are worth caching.
-		return false
+		return evaluation.KeyProperties{}
 	default:
-		return c.analysis.IsLookup(key)
+		return c.analysis.GetKeyProperties(key)
 	}
+}
+
+func (c *failureCachingTestComputer) NarrowedFrom(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) (model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], bool) {
+	switch key.Message.GetType().String() {
+	case stringValueKeyTypeName, uint32ValueKeyTypeName:
+		var badKey model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]
+		return badKey, false
+	default:
+		return c.analysis.NarrowedFrom(key)
+	}
+}
+
+func (c *failureCachingTestComputer) GetIdentity(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], value model_core.TopLevelMessage[[]byte, object.LocalReference], e evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (evaluation.IdentityKind, model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {
+	return c.analysis.GetIdentity(ctx, key, value, e)
 }
 
 // failureCachingTestHarness performs successive builds that share an
@@ -497,12 +523,32 @@ func newFailureCachingTestHarness(t *testing.T, actionCount int) *failureCaching
 					model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_evaluation_pb.KeysView]](),
 				),
 			),
+			model_parser.NewParsedObjectReader(
+				storage,
+				model_parser.NewChainedObjectParser(
+					model_parser.NewEncodedObjectParser[object.LocalReference](cacheDeterministicEncoder),
+					model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]](),
+				),
+			),
+			model_parser.NewParsedObjectReader(
+				storage,
+				model_parser.NewChainedObjectParser(
+					model_parser.NewEncodedObjectParser[object.LocalReference](cacheDeterministicEncoder),
+					model_parser.NewProtoObjectParser[object.LocalReference, model_evaluation_pb.EvaluationView](),
+				),
+			),
+			/* footprintHitReader = */ nil,
+			/* hoistedDependenciesReader = */ nil,
 			cacheDeterministicEncoder,
 			cacheKeyedEncoder,
 			clock.SystemClock,
 			time.Hour,
 			/* minimumCachedGraphletHeight = */ 0,
+			/* maximumAwaitingUploadKeys = */ 0,
+			/* maximumResidentKeys = */ 0,
+			evaluation.FootprintLimits{},
 			/* hoistedKeys = */ nil,
+			/* verifyListedClaims = */ false,
 		)
 		require.NoError(t, recursiveComputer.OverrideKeyState(actionEncodersKeyReference, actionEncodersValue))
 

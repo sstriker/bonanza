@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"maps"
@@ -51,6 +52,18 @@ type functionDefinition struct {
 	// Get${functionName}Identity() that computes it. If not set,
 	// a value identifies itself.
 	IdentifiedBy string `json:"identifiedBy"`
+	// Whether the keys of the function are paths in a tree, where
+	// the value of a path can be computed from the value of the
+	// path containing it. The computer needs to provide a method
+	// named Get${functionName}NarrowedFrom() that returns the key
+	// of the containing path, if any. Keys of such functions may
+	// not contain references.
+	IsTree bool `json:"isTree"`
+	// Whether the value of a key summarizes everything it read
+	// (e.g., the contents of a directory), so that comparing the
+	// value is cheaper than comparing what it read. Builds that use
+	// footprints compare such keys by value.
+	IsFootprintLeaf bool `json:"isFootprintLeaf"`
 }
 
 func getMessageName(s string) string {
@@ -159,8 +172,44 @@ func (fd functionDefinition) getObjectGetterTypeParameters(functionName string) 
 	return getTypeParameters(fd.getObjectGetterMethod(functionName), referenceConstraint)
 }
 
+// printKeyTypesPackage prints the body of a package that lists the
+// types of the keys of all functions, whether they are lookups or
+// impure, and whether they play a role in footprints. Tools that
+// analyze recordings of builds use it to identify keys and to determine
+// which values builds write without depending on the computer, as
+// recordings only contain the references of the types of keys.
+func printKeyTypesPackage(computerDefinition *computerDefinition, packageName string) {
+	fmt.Printf("package %s\n", packageName)
+	fmt.Printf("import pb %#v\n", computerDefinition.ProtoPackage)
+	fmt.Printf("// KeyTypes contains the types of the keys of all functions, sorted\n")
+	fmt.Printf("// by name.\n")
+	fmt.Printf("var KeyTypes = []KeyType{\n")
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		functionDefinition := computerDefinition.Functions[functionName]
+		lookupKind := "LookupPerKey"
+		if v := functionDefinition.IsLookup; v != nil {
+			lookupKind = "NotLookup"
+			if *v {
+				lookupKind = "Lookup"
+			}
+		}
+		fmt.Printf(
+			"\t{Name: %#v, Type: (pb.%s_KeyView{}).Type(), LookupKind: %s, IsImpure: %t, IsTree: %t, IsFootprintLeaf: %t},\n",
+			functionName,
+			getMessageName(functionName),
+			lookupKind,
+			functionDefinition.IsImpure,
+			functionDefinition.IsTree,
+			functionDefinition.IsFootprintLeaf,
+		)
+	}
+	fmt.Printf("}\n")
+}
+
 func main() {
-	computerDefinitionData, err := os.ReadFile(os.Args[1])
+	keyTypesPackage := flag.String("key_types_package", "", "Instead of a computer, print a package with this name that lists the types of the keys of all functions")
+	flag.Parse()
+	computerDefinitionData, err := os.ReadFile(flag.Arg(0))
 	if err != nil {
 		log.Fatal("Failed to read computer definition: ", err)
 	}
@@ -168,8 +217,17 @@ func main() {
 	if err := json.Unmarshal(computerDefinitionData, &computerDefinition); err != nil {
 		log.Fatal("Failed to unmarshal computer definition: ", err)
 	}
+	if *keyTypesPackage != "" {
+		printKeyTypesPackage(&computerDefinition, *keyTypesPackage)
+		return
+	}
 
 	checkImpureFunctions(computerDefinition.Functions)
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		if functionDefinition := computerDefinition.Functions[functionName]; functionDefinition.IsTree && functionDefinition.KeyContainsMessages {
+			log.Fatalf("Function %s is a tree, meaning its keys may not contain messages", functionName)
+		}
+	}
 
 	fmt.Printf("package %s\n", computerDefinition.GoPackage)
 
@@ -241,6 +299,17 @@ func main() {
 				getMessageName(functionName),
 				functionName,
 				identifiedBy,
+			)
+		}
+		if functionDefinition.IsTree {
+			fmt.Printf("\t// Get%sNarrowedFrom returns the key of the path that\n", functionName)
+			fmt.Printf("\t// contains the path of a given key, if its value can be\n")
+			fmt.Printf("\t// computed from the value of that key.\n")
+			fmt.Printf(
+				"\tGet%sNarrowedFrom(%s) (%s, bool)\n",
+				functionName,
+				functionDefinition.getKeyType(functionName, false),
+				functionDefinition.getKeyType(functionName, true),
 			)
 		}
 		if functionDefinition.IsLookup == nil {
@@ -406,6 +475,28 @@ func main() {
 	fmt.Printf("\t}\n")
 	fmt.Printf("}\n")
 
+	fmt.Printf("func (c *typedComputer[TReference, TMetadata]) NarrowedFrom(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) (model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], bool) {\n")
+	fmt.Printf("\tswitch key.Message.GetType().String() {\n")
+	for _, functionName := range slices.Sorted(maps.Keys(computerDefinition.Functions)) {
+		if !computerDefinition.Functions[functionName].IsTree {
+			continue
+		}
+		fmt.Printf("\tcase keyMessageName%s:\n", functionName)
+		fmt.Printf("\t\ttypedKey, err := model_core.NewViewUnmarshaler[pb.%s_KeyView]().Unmarshal(key.Message.GetValue(), key.OutgoingReferences.GetDegree())\n", getMessageName(functionName))
+		fmt.Printf("\t\tif err != nil {\n")
+		fmt.Printf("\t\t\treturn model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]{}, false\n")
+		fmt.Printf("\t\t}\n")
+		fmt.Printf("\t\tnarrowedFrom, ok := c.base.Get%sNarrowedFrom(typedKey)\n", functionName)
+		fmt.Printf("\t\tif !ok {\n")
+		fmt.Printf("\t\t\treturn model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]{}, false\n")
+		fmt.Printf("\t\t}\n")
+		fmt.Printf("\t\treturn model_core.NewSimpleTopLevelMessage[TReference](protorecord.ToView(model_core.NewTopLevelAny(keyMessageType%s, narrowedFrom))), true\n", functionName)
+	}
+	fmt.Printf("\tdefault:\n")
+	fmt.Printf("\t\treturn model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]{}, false\n")
+	fmt.Printf("\t}\n")
+	fmt.Printf("}\n")
+
 	identifyingFunctions := map[string]struct{}{}
 	for _, functionDefinition := range computerDefinition.Functions {
 		if identifiedBy := functionDefinition.IdentifiedBy; identifiedBy != "" {
@@ -418,7 +509,7 @@ func main() {
 		functionDefinition := computerDefinition.Functions[functionName]
 		_, identifiesImpure := identifyingFunctions[functionName]
 		isLookup := functionDefinition.IsLookup
-		if isLookup != nil && !*isLookup && !functionDefinition.IsImpure && !identifiesImpure {
+		if isLookup != nil && !*isLookup && !functionDefinition.IsImpure && !identifiesImpure && !functionDefinition.IsTree && !functionDefinition.IsFootprintLeaf {
 			continue
 		}
 		fmt.Printf("\tcase keyMessageName%s:\n", functionName)
@@ -431,6 +522,8 @@ func main() {
 		fmt.Printf("\t\t\tIsLookup: %s,\n", isLookupExpression)
 		fmt.Printf("\t\t\tIsImpure: %t,\n", functionDefinition.IsImpure)
 		fmt.Printf("\t\t\tIdentifiesImpure: %t,\n", identifiesImpure)
+		fmt.Printf("\t\t\tIsTree: %t,\n", functionDefinition.IsTree)
+		fmt.Printf("\t\t\tIsFootprintLeaf: %t,\n", functionDefinition.IsFootprintLeaf)
 		fmt.Printf("\t\t}\n")
 	}
 	fmt.Printf("\tdefault:\n")

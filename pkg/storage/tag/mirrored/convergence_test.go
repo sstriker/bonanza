@@ -22,7 +22,7 @@ import (
 func newConvergenceTestStore(watermark time.Time) tag.Store[object.Namespace, object_flatbacked.Lease] {
 	tagsMap := lossymap.NewHashMap(
 		tag_local.TagRecordArrayFactory.NewInMemoryRecordArray(16),
-		func(k *lossymap.RecordKey[tag.Key]) uint64 { return uint64(k.Key.Hash[0]) + uint64(k.Attempt) },
+		func(k *tag.Key) uint64 { return uint64(k.Hash[0]) },
 		16,
 		tag_local.CompareValuesWithLease,
 		4,

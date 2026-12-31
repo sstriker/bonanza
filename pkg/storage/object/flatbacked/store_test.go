@@ -499,12 +499,12 @@ func TestStore(t *testing.T) {
 func newLeasesHashMap(recordArray lossymap.RecordArray[object.LocalReference, object_flatbacked.Lease, object_flatbacked.Lease], recordCount uint64, name string) object_flatbacked.LeasesMap {
 	return lossymap.NewHashMap(
 		recordArray,
-		func(k *lossymap.RecordKey[object.LocalReference]) uint64 {
+		func(k *object.LocalReference) uint64 {
 			h := uint64(14695981039346656037)
-			for _, c := range k.Key.GetRawReference() {
+			for _, c := range k.GetRawReference() {
 				h = (h ^ uint64(c)) * 1099511628211
 			}
-			return (h ^ uint64(k.Attempt)) * 1099511628211
+			return h
 		},
 		recordCount,
 		func(a, b *object_flatbacked.Lease) int { return cmp.Compare(*a, *b) },

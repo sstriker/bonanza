@@ -1,5 +1,9 @@
 {
    "functions": {
+      "FootprintsFromRecordings": {
+         "isLookup": false,
+         "keyContainsMessages": true
+      },
       "HoistedKeysFromRecordings": {
          "isLookup": false,
          "keyContainsMessages": true

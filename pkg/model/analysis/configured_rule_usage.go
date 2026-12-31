@@ -285,7 +285,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeConfiguredRuleUsageValue(ct
 			(&model_analysis_pb.ConfiguredRule_KeyBuilder{}).
 				SetIdentifier(ruleIdentifier.String()).
 				SetConfigurationReference(patchedConfigurationReference.Message).
-				SetExecCompatibleWith(protorecord.NewEmbedded(key.Message.GetExecCompatibleWith(), noReferences)),
+				SetExecCompatibleWith(model_core.Patch(e, model_core.Nested(key, key.Message.GetExecCompatibleWith())).Merge(patchedConfigurationReference.Patcher)),
 			patchedConfigurationReference.Patcher,
 		),
 	)

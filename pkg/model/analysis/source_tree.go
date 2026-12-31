@@ -36,13 +36,9 @@ import (
 )
 
 func (c *baseComputer[TReference, TMetadata]) ComputeSourceTreeValue(ctx context.Context, key model_analysis_pb.SourceTree_KeyView, e SourceTreeEnvironment[TReference, TMetadata]) (PatchedSourceTreeValue[TMetadata], error) {
-	var keyPath path.ComponentPath
-	for component := range strings.SplitSeq(key.GetPath(), "/") {
-		validComponent, ok := path.NewComponent(component)
-		if !ok {
-			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("invalid path component %#v", component)
-		}
-		keyPath = append(keyPath, validComponent)
+	keyPath, err := parseSourceTreeKeyPath(key.GetPath())
+	if err != nil {
+		return PatchedSourceTreeValue[TMetadata]{}, err
 	}
 
 	if keyPath[0] == componentCopiedFromRepoPlatform {
@@ -70,6 +66,19 @@ func (c *baseComputer[TReference, TMetadata]) ComputeSourceTreeValue(ctx context
 	return c.narrowSourceTree(ctx, keyPath, e)
 }
 
+// parseSourceTreeKeyPath parses the path in a key of SourceTree.
+func parseSourceTreeKeyPath(keyPath string) (path.ComponentPath, error) {
+	var parsedPath path.ComponentPath
+	for component := range strings.SplitSeq(keyPath, "/") {
+		validComponent, ok := path.NewComponent(component)
+		if !ok {
+			return nil, fmt.Errorf("invalid path component %#v", component)
+		}
+		parsedPath = append(parsedPath, validComponent)
+	}
+	return parsedPath, nil
+}
+
 // IsSourceTreeLookup returns whether the key corresponds to a path inside
 // a repo. The values of such paths can be computed by narrowing the value
 // of the parent directory. All other keys require fetching a repo, or
@@ -77,6 +86,21 @@ func (c *baseComputer[TReference, TMetadata]) ComputeSourceTreeValue(ctx context
 func (*baseComputer[TReference, TMetadata]) IsSourceTreeLookup(key model_analysis_pb.SourceTree_KeyView) bool {
 	repoName, _, isNested := strings.Cut(key.GetPath(), "/")
 	return isNested && repoName != copiedFromRepoPlatformName
+}
+
+// GetSourceTreeNarrowedFrom returns the key of the parent directory of
+// a path inside a repo, as requested by narrowSourceTree(). The roots
+// of repos and paths on the repo platform are not narrowed from any
+// other key.
+func (*baseComputer[TReference, TMetadata]) GetSourceTreeNarrowedFrom(key model_analysis_pb.SourceTree_KeyView) (*model_analysis_pb.SourceTree_KeyBuilder, bool) {
+	keyPath, err := parseSourceTreeKeyPath(key.GetPath())
+	if err != nil || len(keyPath) < 2 || keyPath[0] == componentCopiedFromRepoPlatform {
+		return nil, false
+	}
+	if _, err := label.NewCanonicalRepo(keyPath[0].String()); err != nil {
+		return nil, false
+	}
+	return (&model_analysis_pb.SourceTree_KeyBuilder{}).SetPath(keyPath[:len(keyPath)-1].GetUNIXString()), true
 }
 
 // copiedFromRepoPlatformName is the name of the fictive repo

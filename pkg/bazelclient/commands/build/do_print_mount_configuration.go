@@ -57,7 +57,7 @@ import (
 // build without downloading it in its entirety.
 //
 // Like "record-build-graphs", the build is identified by the references
-// of its action and results. The output must be one that was built at
+// of its action and result. The output must be one that was built at
 // the top level (i.e., one that is part of the selected output groups
 // of a target matched by the target patterns). Source files cannot be
 // mounted, as they are not built.
@@ -72,7 +72,7 @@ func DoPrintMountConfiguration(args *arguments.PrintMountConfigurationCommand, w
 	commonFlags := &args.CommonFlags
 	logger := logging.NewLoggerFromFlags(commonFlags)
 	if len(args.Arguments) != 3 {
-		logger.Fatal(formatted.Text("The \"print-mount-configuration\" command requires a build in the form \"action:results\", the canonical label of an output file or directory, and the path at which to create the mount"))
+		logger.Fatal(formatted.Text("The \"print-mount-configuration\" command requires a build in the form \"action:result\", the canonical label of an output file or directory, and the path at which to create the mount"))
 	}
 	outcomesLoader := newOutcomesLoader(logger, commonFlags)
 	build, err := outcomesLoader.parseStoredBuild(args.Arguments[0])
@@ -192,9 +192,17 @@ func newMountConfiguration(
 	}
 
 	// Find the root directory of the output in the build results.
-	action, err := outcomesLoader.readAction(ctx, remoteCacheClient, build.actionReference)
+	action, err := readStoredMessage[model_evaluation_pb.ActionView](ctx, outcomesLoader, remoteCacheClient, build.actionReference)
 	if err != nil {
 		return nil, "", util.StatusWrap(err, "Failed to read action")
+	}
+	result, err := readStoredMessage[model_evaluation_pb.ResultView](ctx, outcomesLoader, remoteCacheClient, build.resultReference)
+	if err != nil {
+		return nil, "", util.StatusWrap(err, "Failed to read result")
+	}
+	outcomesReference, err := getOutcomesReference(result)
+	if err != nil {
+		return nil, "", err
 	}
 	readers := graphanalysis.NewOutcomesReaders(
 		model_parser.NewParsedObjectPoolIngester[object.LocalReference](
@@ -212,7 +220,7 @@ func newMountConfiguration(
 		),
 		outcomesLoader.evaluationEncoder,
 	)
-	outcomesList, err := readers.Evaluations.ReadObject(ctx, build.outcomesReference)
+	outcomesList, err := readers.Evaluations.ReadObject(ctx, outcomesReference)
 	if err != nil {
 		return nil, "", util.StatusWrap(err, "Failed to read results")
 	}

@@ -150,7 +150,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTestResultValue(ctx context
 	testBinary := executableRunfilesPath.RelativeToReversible(path.ComponentPath{mainRepoComponent}).GetUNIXString()
 	environment := map[string]protorecord.Built[model_command_pb.StringTemplateView]{}
 	for variable := range test.GetEnvironment().Values() {
-		environment[variable.GetName()] = protorecord.NewEmbedded(variable.GetValue(), noReferences)
+		environment[variable.GetName()] = protorecord.NewEmbedded(variable.GetValue(), func(int) *int { panic("string templates cannot contain references") })
 	}
 	for name, value := range map[string]string{
 		"TEST_BINARY":    testBinary,

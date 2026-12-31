@@ -499,6 +499,7 @@ type ActionBuilder struct {
 	f2    protorecord.Built[protorecord.RepeatedMessage[btree.NodeView[core.AnyView, wellknown.EmptyView]]]
 	f3    protorecord.Built[chunking.ParametersView]
 	f4    protorecord.Built[core.DecodableReferenceView]
+	f5    uint32
 	state uint8
 }
 
@@ -533,6 +534,13 @@ func (b *ActionBuilder) SetHoistedKeysReference(value protorecord.Built[core.Dec
 	return b
 }
 
+// SetMaximumFootprintSourceKeys sets field maximum_footprint_source_keys.
+func (b *ActionBuilder) SetMaximumFootprintSourceKeys(value uint32) *ActionBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f5 = value
+	return b
+}
+
 // HasOverridesReference returns whether field overrides_reference is set.
 func (b *ActionBuilder) HasOverridesReference() bool {
 	return b.f1.IsSet()
@@ -546,6 +554,11 @@ func (b *ActionBuilder) HasChunkingParameters() bool {
 // HasHoistedKeysReference returns whether field hoisted_keys_reference is set.
 func (b *ActionBuilder) HasHoistedKeysReference() bool {
 	return b.f4.IsSet()
+}
+
+// GetMaximumFootprintSourceKeys returns the value of field maximum_footprint_source_keys.
+func (b *ActionBuilder) GetMaximumFootprintSourceKeys() uint32 {
+	return b.f5
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -575,14 +588,18 @@ func (b *ActionBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		payloadsSize += uint64(b.f4.SizeBytes())
 		flags |= b.f4.Flags()
 	}
+	if !(b.f5 == 0) {
+		mask |= 0x40
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f5)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ActionBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [4]int
-	var layouts [4]protorecord.FieldLayout
+	var sizes [5]int
+	var layouts [5]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -614,6 +631,11 @@ func (b *ActionBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if !(b.f5 == 0) {
+		mask |= 0x40
+		sizes[n] = protorecord.SizeUint(uint64(b.f5))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -629,6 +651,9 @@ func (b *ActionBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x20 != 0 {
 		dst = b.f4.AppendTo(dst)
+	}
+	if mask&0x40 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f5))
 	}
 	return dst
 }
@@ -1046,6 +1071,7 @@ func (b *Progress_EvaluatingKeyBuilder) Build() protorecord.Built[Progress_Evalu
 type ResultBuilder struct {
 	f1    protorecord.Built[Result_FailureView]
 	f2    protorecord.Built[core.DecodableReferenceView]
+	f3    uint32
 	state uint8
 }
 
@@ -1065,6 +1091,14 @@ func (b *ResultBuilder) SetOutcomesReference(value protorecord.Built[core.Decoda
 	return b
 }
 
+// SetMinimumCachedGraphletHeight sets field minimum_cached_graphlet_height.
+func (b *ResultBuilder) SetMinimumCachedGraphletHeight(value uint32) *ResultBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	b.state |= 0x10
+	return b
+}
+
 // HasFailure returns whether field failure is set.
 func (b *ResultBuilder) HasFailure() bool {
 	return b.f1.IsSet()
@@ -1073,6 +1107,11 @@ func (b *ResultBuilder) HasFailure() bool {
 // HasOutcomesReference returns whether field outcomes_reference is set.
 func (b *ResultBuilder) HasOutcomesReference() bool {
 	return b.f2.IsSet()
+}
+
+// GetMinimumCachedGraphletHeight returns the value of field minimum_cached_graphlet_height.
+func (b *ResultBuilder) GetMinimumCachedGraphletHeight() uint32 {
+	return b.f3
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -1091,14 +1130,18 @@ func (b *ResultBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		payloadsSize += uint64(b.f2.SizeBytes())
 		flags |= b.f2.Flags()
 	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f3)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ResultBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [2]int
-	var layouts [2]protorecord.FieldLayout
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -1116,6 +1159,11 @@ func (b *ResultBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		sizes[n] = protorecord.SizeUint(uint64(b.f3))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -1125,6 +1173,9 @@ func (b *ResultBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x8 != 0 {
 		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f3))
 	}
 	return dst
 }

@@ -9,6 +9,8 @@ genrule(
     tools = ["//pkg/model/evaluation/generate_computer"],
 )
 
+exports_files(["computer.json"])
+
 go_library(
     name = "analysis",
     srcs = [
@@ -244,6 +246,7 @@ go_test(
         "module_or_repository_context_internal_test.go",
         "module_repo_mapping_internal_test.go",
         "module_rough_build_list_internal_test.go",
+        "narrowed_from_test.go",
         "package_dependencies_test.go",
         "package_group_contains_test.go",
         "package_targets_test.go",

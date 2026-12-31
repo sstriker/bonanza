@@ -80,6 +80,8 @@ type executor struct {
 	tagResolver                            tag.Resolver[object.Namespace]
 	cacheTagSignaturePrivateKey            ed25519.PrivateKey
 	uploadConcurrency                      uint32
+	maximumAwaitingUploadKeys              uint64
+	maximumResidentKeys                    uint64
 	cacheLookupResultIndirectionMaximumAge time.Duration
 	minimumCachedGraphletHeight            uint32
 	binaryEncoderFactory                   model_encoding.BinaryEncoderFactory
@@ -101,6 +103,8 @@ func NewExecutor(
 	tagResolver tag.Resolver[object.Namespace],
 	cacheTagSignaturePrivateKey ed25519.PrivateKey,
 	uploadConcurrency uint32,
+	maximumAwaitingUploadKeys uint64,
+	maximumResidentKeys uint64,
 	cacheLookupResultIndirectionMaximumAge time.Duration,
 	minimumCachedGraphletHeight uint32,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
@@ -123,6 +127,8 @@ func NewExecutor(
 		tagResolver:                            tagResolver,
 		cacheTagSignaturePrivateKey:            cacheTagSignaturePrivateKey,
 		uploadConcurrency:                      uploadConcurrency,
+		maximumAwaitingUploadKeys:              maximumAwaitingUploadKeys,
+		maximumResidentKeys:                    maximumResidentKeys,
 		cacheLookupResultIndirectionMaximumAge: cacheLookupResultIndirectionMaximumAge,
 		minimumCachedGraphletHeight:            minimumCachedGraphletHeight,
 		binaryEncoderFactory:                   binaryEncoderFactory,
@@ -195,7 +201,8 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 	objectManager := buffered.NewObjectManager(objectPool)
 	objectExporter := buffered.ObjectExporter
 	resultMessage := model_core.MustBuildPatchedMessage(func(resultPatcher *model_core.ReferencePatcher[buffered.ReferenceMetadata]) *model_evaluation_pb.ResultBuilder {
-		result := &model_evaluation_pb.ResultBuilder{}
+		result := (&model_evaluation_pb.ResultBuilder{}).
+			SetMinimumCachedGraphletHeight(e.minimumCachedGraphletHeight)
 		setFailure := func(s *status.Status) {
 			result.SetFailure((&model_evaluation_pb.Result_FailureBuilder{}).
 				SetStatus(wellknown.NewStatusBuilderFromProto(s.Proto()).Build()).Build())
@@ -283,9 +290,9 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			return result
 		}
 
-		// Load the set of keys that should be hoisted. If none
-		// is provided, all keys are hoisted.
-		var hoistedKeys *HoistedKeys
+		// Load the set of keys that should be hoisted. Actions
+		// leave the reference unset if the set is empty.
+		hoistedKeys := NewHoistedKeys(nil)
 		if hoistedKeysReference := actionMessage.Message.GetHoistedKeysReference(); hoistedKeysReference.IsSet() {
 			hoistedKeysMessage, err := model_parser.Dereference(
 				ctx,
@@ -309,6 +316,16 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			}
 		}
 
+		// Footprints are used if the client asks for them, with
+		// at most the number of source keys that builders
+		// permit. They are not part of any tag key, so that
+		// builds share graphlets and values regardless.
+		footprintLimits := FootprintLimits{
+			MaximumSourceKeys:  min(actionMessage.Message.GetMaximumFootprintSourceKeys(), MaximumFootprintSourceKeys),
+			MaximumValueLeaves: MaximumFootprintValueLeaves,
+			MaximumImpureKeys:  MaximumFootprintImpureKeys,
+		}
+
 		cacheTagSignaturePublicKey := e.cacheTagSignaturePrivateKey.Public().(ed25519.PublicKey)
 		commonTagKeyData := (&model_tag_pb.CommonKeyDataBuilder{}).
 			SetSignaturePublicKey(crypto.MarshalPKIXEd25519PublicKey(cacheTagSignaturePublicKey)).
@@ -321,10 +338,9 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 
 		// Compute the references of the GranularityTagKeyData messages
 		// from which tag key hashes of lookups of values and
-		// graphlets are derived. Graphlets are only looked up if
-		// a set of hoisted keys is provided. The set is rebuilt
-		// from its parsed form, so that different encodings of
-		// the same set yield the same tag keys.
+		// graphlets are derived. The set of hoisted keys is
+		// rebuilt from its parsed form, so that different
+		// encodings of the same set yield the same tag keys.
 		computeGranularityTagKeyReference := func(granularityTagKeyData *model_evaluation_cache_pb.GranularityTagKeyDataBuilder) (object.LocalReference, error) {
 			return object.NewLocalReferenceFromData(
 				referenceFormat,
@@ -340,16 +356,13 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 			setFailure(status.Convert(err))
 			return result
 		}
-		var graphletGranularityTagKeyReference object.LocalReference
-		if hoistedKeys != nil {
-			graphletGranularityTagKeyReference, err = computeGranularityTagKeyReference(
-				(&model_evaluation_cache_pb.GranularityTagKeyDataBuilder{}).
-					SetGraphlet(hoistedKeys.ToBuilder().Build()),
-			)
-			if err != nil {
-				setFailure(status.Convert(err))
-				return result
-			}
+		graphletGranularityTagKeyReference, err := computeGranularityTagKeyReference(
+			(&model_evaluation_cache_pb.GranularityTagKeyDataBuilder{}).
+				SetGraphlet(hoistedKeys.ToBuilder().Build()),
+		)
+		if err != nil {
+			setFailure(status.Convert(err))
+			return result
 		}
 
 		keysReader := model_parser.LookupParsedObjectReader(
@@ -447,18 +460,24 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 				chunkingParameters,
 				objectManager,
 				model_tag.NewBoundStore(
-					model_tag.NewObjectImportingBoundResolver(
-						model_tag.NewStorageBackedBoundResolver(
-							tag_namespacemapping.NewNamespaceAddingResolver(
-								e.tagResolver,
-								object.Namespace{
-									InstanceName:    instanceName,
-									ReferenceFormat: referenceFormat,
-								},
+					// Tags that this build updated resolve
+					// to their new values, even if storage
+					// has not finalized them yet.
+					buffered.NewTagBoundResolver(
+						model_tag.NewObjectImportingBoundResolver(
+							model_tag.NewStorageBackedBoundResolver(
+								tag_namespacemapping.NewNamespaceAddingResolver(
+									e.tagResolver,
+									object.Namespace{
+										InstanceName:    instanceName,
+										ReferenceFormat: referenceFormat,
+									},
+								),
+								*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
 							),
-							*(*[ed25519.PublicKeySize]byte)(cacheTagSignaturePublicKey),
+							objectExporter,
 						),
-						objectExporter,
+						objectPool,
 					),
 					buffered.NewTagBoundUpdater(
 						objectPool,
@@ -498,11 +517,28 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
 						model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_pb.EvaluationView](),
 					),
 				),
+				model_parser.LookupParsedObjectReader(
+					parsedObjectPoolIngester,
+					model_parser.NewChainedObjectParser(
+						model_parser.NewEncodedObjectParser[buffered.Reference](deterministicActionEncoder),
+						model_parser.NewProtoObjectParser[buffered.Reference, model_evaluation_cache_pb.LookupResult_FootprintHitView](),
+					),
+				),
+				model_parser.LookupParsedObjectReader(
+					parsedObjectPoolIngester,
+					model_parser.NewChainedObjectParser(
+						model_parser.NewEncodedObjectParser[buffered.Reference](deterministicActionEncoder),
+						model_parser.NewProtoObjectParser[buffered.Reference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_HoistedDependenciesView]](),
+					),
+				),
 				deterministicActionEncoder,
 				keyedActionEncoder,
 				e.clock,
 				e.cacheLookupResultIndirectionMaximumAge,
 				e.minimumCachedGraphletHeight,
+				e.maximumAwaitingUploadKeys,
+				e.maximumResidentKeys,
+				footprintLimits,
 				hoistedKeys,
 				verifyListedClaims,
 			)

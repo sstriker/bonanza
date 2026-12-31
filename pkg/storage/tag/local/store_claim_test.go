@@ -36,12 +36,12 @@ func (c *steppingClock) Now() time.Time {
 func newClaimTestStore(slots, getAttempts, putAttempts int, now, watermark time.Time) tag.Store[object.Namespace, object_flatbacked.Lease] {
 	tagsMap := lossymap.NewHashMap(
 		tag_local.TagRecordArrayFactory.NewInMemoryRecordArray(slots),
-		func(k *lossymap.RecordKey[tag.Key]) uint64 {
+		func(k *tag.Key) uint64 {
 			h := uint64(14695981039346656037)
-			for _, c := range k.Key.Hash {
+			for _, c := range k.Hash {
 				h = (h ^ uint64(c)) * 1099511628211
 			}
-			return (h ^ uint64(k.Attempt)) * 1099511628211
+			return h
 		},
 		uint64(slots),
 		tag_local.CompareValuesWithLease,

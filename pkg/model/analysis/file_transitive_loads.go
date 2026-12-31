@@ -37,7 +37,7 @@ func (*baseComputer[TReference, TMetadata]) ComputeFileTransitiveLoadsValue(ctx 
 	if err != nil {
 		return PatchedFileTransitiveLoadsValue[TMetadata]{}, fmt.Errorf("invalid file contents: %w", err)
 	}
-	contents, err := fileReader.FileReadAll(ctx, contentsEntry, 1<<23)
+	contents, err := fileReader.FileReadAll(ctx, contentsEntry)
 	if err != nil {
 		return PatchedFileTransitiveLoadsValue[TMetadata]{}, err
 	}

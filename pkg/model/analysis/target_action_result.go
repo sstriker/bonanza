@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"bonanza.build/pkg/encoding/protorecord"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/evaluation"
 	model_parser "bonanza.build/pkg/model/parser"
@@ -71,7 +70,7 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetActionResultValue(ctx c
 		}
 		return (&model_analysis_pb.SuccessfulActionResult_KeyBuilder{}).
 			SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
-				SetExecutionTimeout(protorecord.NewEmbedded(actionDefinition.GetExecutionTimeout(), noReferences)).
+				SetExecutionTimeout(model_core.Patch(e, model_core.Nested(action, actionDefinition.GetExecutionTimeout())).Merge(patcher)).
 				SetActionReference(actionReference.Build()).
 				SetPlatformPkixPublicKey(actionDefinition.GetPlatformPkixPublicKey()).Build()), nil
 	})

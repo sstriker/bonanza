@@ -40,10 +40,16 @@ var ErrMissingDependency = errors.New("missing dependency")
 // Values of an impure key are interchangeable if they have the same
 // identity. The environment provides the values of the dependencies
 // that computing the value used.
+//
+// NarrowedFrom returns the key of the path containing a key that is a
+// path in a tree, if its value is computed from the value of that key.
+// Paths at the root of a tree are not narrowed from anything. It may
+// only depend on the key.
 type Computer[TReference any, TMetadata model_core.ReferenceMetadata] interface {
 	ComputeValue(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], e Environment[TReference, TMetadata]) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata], error)
 	ComputeObject(keyTypeName string, value model_core.TopLevelMessage[[]byte, TReference]) (any, error)
 	GetKeyProperties(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) KeyProperties
+	NarrowedFrom(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference]) (model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], bool)
 	GetIdentity(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], value model_core.TopLevelMessage[[]byte, TReference], e Environment[TReference, TMetadata]) (IdentityKind, model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata], error)
 }
 
@@ -69,6 +75,15 @@ type KeyProperties struct {
 	// IdentifiesImpure indicates whether the key is the one through
 	// which all readers of an impure key observe its value.
 	IdentifiesImpure bool
+
+	// IsTree indicates whether the key is a path in a tree, whose
+	// value determines the values of the paths below it.
+	IsTree bool
+
+	// IsFootprintLeaf indicates whether the value of the key
+	// summarizes everything it read, so that builds that use
+	// footprints compare its value instead of what it read.
+	IsFootprintLeaf bool
 }
 
 // IdentityKind describes what Computer.GetIdentity() returned.

@@ -108,6 +108,12 @@ func (hk *HoistedKeys) All() iter.Seq2[model_evaluation_pb.KeyReferenceType, uin
 	}
 }
 
+// IsEmpty returns whether the set contains no references, meaning that
+// only keys that are overridden or have tall graphlets are hoisted.
+func (hk *HoistedKeys) IsEmpty() bool {
+	return len(hk.keyReferences) == 0
+}
+
 // HasType returns whether the set contains any references of a given
 // type. If not, there is no need to compute references of this type.
 func (hk *HoistedKeys) HasType(keyReferenceType model_evaluation_pb.KeyReferenceType) bool {

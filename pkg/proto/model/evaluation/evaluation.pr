@@ -197,7 +197,7 @@ message Action {
   // evaluations can be compared.
   bonanza.model.chunking.Parameters chunking_parameters = 3;
 
-  // If set, the keys that should be hoisted. This is used to decide how
+  // The keys that should be hoisted. This is used to decide how
   // the results of the evaluation are partitioned into graphlets.
   //
   // Whenever a key depends on another key, the evaluation of the
@@ -219,13 +219,24 @@ message Action {
   // set. Values of individual keys are shared regardless of the set
   // that is provided.
   //
-  // If not set, all keys are hoisted. This means that graphlets only
-  // contain the evaluation of a single key, and that cache lookups are
-  // only performed for the values of individual keys. Note that this
-  // differs from providing a set that is empty, which causes keys
-  // to be hoisted based on the height of their graphlets.
+  // If the set is empty, only keys that are overridden are hoisted,
+  // in addition to ones that are hoisted based on the height of their
+  // graphlets. As an empty set would be stored as an object of zero
+  // bytes, this field is left unset in that case.
   bonanza.model.core.DecodableReference hoisted_keys_reference = 4
       [(bonanza.model.core.object_type) = HoistedKeys];
+
+  // The maximum number of source keys of the footprints of keys, which
+  // builds compare to obtain graphlets without looking up their
+  // hoisted dependencies. Source keys are paths in the source trees of
+  // the modules that the client uploads. Footprints that read more
+  // are coarsened to the directories containing them.
+  //
+  // When set to zero, footprints are not used. Builders cap the
+  // number at a fixed limit (MaximumFootprintSourceKeys in package
+  // bonanza.build/pkg/model/evaluation), so that clients can't let
+  // them compute arbitrarily large footprints.
+  uint32 maximum_footprint_source_keys = 5;
 }
 
 message Progress {
@@ -310,6 +321,16 @@ message Result {
   // they depend on keys for which overrides are provided).
   bonanza.model.core.DecodableReference outcomes_reference = 2
       [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.evaluation.Evaluations>];
+
+  // The minimum height that graphlets needed to have to be written
+  // into the cache, as configured on the executor that performed the
+  // evaluation (e.g., the minimum_cached_graphlet_height configuration
+  // option of bonanza_builder). Recordings of the evaluation contain
+  // it, as the tags that evaluations write depend on it. Presence is
+  // tracked, as zero causes all graphlets to be written, and results
+  // of executors that don't state it should not be taken to mean that.
+  uint32 minimum_cached_graphlet_height = 3
+      [features.field_presence = EXPLICIT];
 }
 
 // HoistedKeys describes the keys that should be hoisted when storing the
