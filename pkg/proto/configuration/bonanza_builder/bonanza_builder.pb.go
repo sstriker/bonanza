@@ -54,8 +54,10 @@ type ApplicationConfiguration struct {
 	xxx_hidden_PermitUnencryptedBinaryEncoders        bool                                         `protobuf:"varint,24,opt,name=permit_unencrypted_binary_encoders,json=permitUnencryptedBinaryEncoders"`
 	xxx_hidden_MinimumCachedGraphletHeight            uint32                                       `protobuf:"varint,25,opt,name=minimum_cached_graphlet_height,json=minimumCachedGraphletHeight"`
 	xxx_hidden_CaptureMetadataStackTraces             bool                                         `protobuf:"varint,26,opt,name=capture_metadata_stack_traces,json=captureMetadataStackTraces"`
-	xxx_hidden_MaximumAwaitingUploadKeys              uint64                                       `protobuf:"varint,27,opt,name=maximum_awaiting_upload_keys,json=maximumAwaitingUploadKeys"`
-	xxx_hidden_MaximumResidentKeys                    uint64                                       `protobuf:"varint,28,opt,name=maximum_resident_keys,json=maximumResidentKeys"`
+	xxx_hidden_CredentialAuthorizationPkixPublicKeys  [][]byte                                     `protobuf:"bytes,27,rep,name=credential_authorization_pkix_public_keys,json=credentialAuthorizationPkixPublicKeys"`
+	xxx_hidden_CredentialServiceGrpcClient            *grpc.ClientConfiguration                    `protobuf:"bytes,28,opt,name=credential_service_grpc_client,json=credentialServiceGrpcClient"`
+	xxx_hidden_MaximumAwaitingUploadKeys              uint64                                       `protobuf:"varint,29,opt,name=maximum_awaiting_upload_keys,json=maximumAwaitingUploadKeys"`
+	xxx_hidden_MaximumResidentKeys                    uint64                                       `protobuf:"varint,30,opt,name=maximum_resident_keys,json=maximumResidentKeys"`
 	unknownFields                                     protoimpl.UnknownFields
 	sizeCache                                         protoimpl.SizeCache
 }
@@ -246,6 +248,20 @@ func (x *ApplicationConfiguration) GetCaptureMetadataStackTraces() bool {
 	return false
 }
 
+func (x *ApplicationConfiguration) GetCredentialAuthorizationPkixPublicKeys() [][]byte {
+	if x != nil {
+		return x.xxx_hidden_CredentialAuthorizationPkixPublicKeys
+	}
+	return nil
+}
+
+func (x *ApplicationConfiguration) GetCredentialServiceGrpcClient() *grpc.ClientConfiguration {
+	if x != nil {
+		return x.xxx_hidden_CredentialServiceGrpcClient
+	}
+	return nil
+}
+
 func (x *ApplicationConfiguration) GetMaximumAwaitingUploadKeys() uint64 {
 	if x != nil {
 		return x.xxx_hidden_MaximumAwaitingUploadKeys
@@ -352,6 +368,14 @@ func (x *ApplicationConfiguration) SetCaptureMetadataStackTraces(v bool) {
 	x.xxx_hidden_CaptureMetadataStackTraces = v
 }
 
+func (x *ApplicationConfiguration) SetCredentialAuthorizationPkixPublicKeys(v [][]byte) {
+	x.xxx_hidden_CredentialAuthorizationPkixPublicKeys = v
+}
+
+func (x *ApplicationConfiguration) SetCredentialServiceGrpcClient(v *grpc.ClientConfiguration) {
+	x.xxx_hidden_CredentialServiceGrpcClient = v
+}
+
 func (x *ApplicationConfiguration) SetMaximumAwaitingUploadKeys(v uint64) {
 	x.xxx_hidden_MaximumAwaitingUploadKeys = v
 }
@@ -430,6 +454,13 @@ func (x *ApplicationConfiguration) HasCacheLookupResultIndirectionMaximumAge() b
 	return x.xxx_hidden_CacheLookupResultIndirectionMaximumAge != nil
 }
 
+func (x *ApplicationConfiguration) HasCredentialServiceGrpcClient() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_CredentialServiceGrpcClient != nil
+}
+
 func (x *ApplicationConfiguration) ClearGlobal() {
 	x.xxx_hidden_Global = nil
 }
@@ -470,6 +501,10 @@ func (x *ApplicationConfiguration) ClearCacheLookupResultIndirectionMaximumAge()
 	x.xxx_hidden_CacheLookupResultIndirectionMaximumAge = nil
 }
 
+func (x *ApplicationConfiguration) ClearCredentialServiceGrpcClient() {
+	x.xxx_hidden_CredentialServiceGrpcClient = nil
+}
+
 type ApplicationConfiguration_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -496,6 +531,8 @@ type ApplicationConfiguration_builder struct {
 	PermitUnencryptedBinaryEncoders        bool
 	MinimumCachedGraphletHeight            uint32
 	CaptureMetadataStackTraces             bool
+	CredentialAuthorizationPkixPublicKeys  [][]byte
+	CredentialServiceGrpcClient            *grpc.ClientConfiguration
 	MaximumAwaitingUploadKeys              uint64
 	MaximumResidentKeys                    uint64
 }
@@ -527,6 +564,8 @@ func (b0 ApplicationConfiguration_builder) Build() *ApplicationConfiguration {
 	x.xxx_hidden_PermitUnencryptedBinaryEncoders = b.PermitUnencryptedBinaryEncoders
 	x.xxx_hidden_MinimumCachedGraphletHeight = b.MinimumCachedGraphletHeight
 	x.xxx_hidden_CaptureMetadataStackTraces = b.CaptureMetadataStackTraces
+	x.xxx_hidden_CredentialAuthorizationPkixPublicKeys = b.CredentialAuthorizationPkixPublicKeys
+	x.xxx_hidden_CredentialServiceGrpcClient = b.CredentialServiceGrpcClient
 	x.xxx_hidden_MaximumAwaitingUploadKeys = b.MaximumAwaitingUploadKeys
 	x.xxx_hidden_MaximumResidentKeys = b.MaximumResidentKeys
 	return m0
@@ -536,7 +575,7 @@ var File_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_p
 
 const file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_rawDesc = "" +
 	"\n" +
-	"Kbonanza.build/pkg/proto/configuration/bonanza_builder/bonanza_builder.proto\x12%bonanza.configuration.bonanza_builder\x1a?bonanza.build/pkg/proto/configuration/model/parser/parser.proto\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1a\\github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/filesystem.proto\x1aOgithub.com/buildbarn/bb-storage/pkg/proto/configuration/eviction/eviction.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/x509/x509.proto\x1a\x1egoogle/protobuf/duration.proto\"\xa5\x11\n" +
+	"Kbonanza.build/pkg/proto/configuration/bonanza_builder/bonanza_builder.proto\x12%bonanza.configuration.bonanza_builder\x1a?bonanza.build/pkg/proto/configuration/model/parser/parser.proto\x1aFbonanza.build/pkg/proto/configuration/storage/object/local/local.proto\x1a3bonanza.build/pkg/proto/storage/object/object.proto\x1a\\github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/filesystem.proto\x1aOgithub.com/buildbarn/bb-storage/pkg/proto/configuration/eviction/eviction.proto\x1aKgithub.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto\x1aGgithub.com/buildbarn/bb-storage/pkg/proto/configuration/x509/x509.proto\x1a\x1egoogle/protobuf/duration.proto\"\xf7\x12\n" +
 	"\x18ApplicationConfiguration\x12E\n" +
 	"\x06global\x18\x01 \x01(\v2-.buildbarn.configuration.global.ConfigurationR\x06global\x12a\n" +
 	"\x13storage_grpc_client\x18\x03 \x01(\v21.buildbarn.configuration.grpc.ClientConfigurationR\x11storageGrpcClient\x12V\n" +
@@ -561,9 +600,11 @@ const file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder
 	"+cache_lookup_result_indirection_maximum_age\x18\x17 \x01(\v2\x19.google.protobuf.DurationR&cacheLookupResultIndirectionMaximumAge\x12K\n" +
 	"\"permit_unencrypted_binary_encoders\x18\x18 \x01(\bR\x1fpermitUnencryptedBinaryEncoders\x12C\n" +
 	"\x1eminimum_cached_graphlet_height\x18\x19 \x01(\rR\x1bminimumCachedGraphletHeight\x12A\n" +
-	"\x1dcapture_metadata_stack_traces\x18\x1a \x01(\bR\x1acaptureMetadataStackTraces\x12?\n" +
-	"\x1cmaximum_awaiting_upload_keys\x18\x1b \x01(\x04R\x19maximumAwaitingUploadKeys\x122\n" +
-	"\x15maximum_resident_keys\x18\x1c \x01(\x04R\x13maximumResidentKeys\x1a;\n" +
+	"\x1dcapture_metadata_stack_traces\x18\x1a \x01(\bR\x1acaptureMetadataStackTraces\x12X\n" +
+	")credential_authorization_pkix_public_keys\x18\x1b \x03(\fR%credentialAuthorizationPkixPublicKeys\x12v\n" +
+	"\x1ecredential_service_grpc_client\x18\x1c \x01(\v21.buildbarn.configuration.grpc.ClientConfigurationR\x1bcredentialServiceGrpcClient\x12?\n" +
+	"\x1cmaximum_awaiting_upload_keys\x18\x1d \x01(\x04R\x19maximumAwaitingUploadKeys\x122\n" +
+	"\x15maximum_resident_keys\x18\x1e \x01(\x04R\x13maximumResidentKeys\x1a;\n" +
 	"\rWorkerIdEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B<Z5bonanza.build/pkg/proto/configuration/bonanza_builder\x92\x03\x02\b\x02b\beditionsp\xe9\a"
@@ -595,11 +636,12 @@ var file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_p
 	8,  // 9: bonanza.configuration.bonanza_builder.ApplicationConfiguration.buffered_objects_limit:type_name -> bonanza.storage.object.Limit
 	9,  // 10: bonanza.configuration.bonanza_builder.ApplicationConfiguration.buffered_objects_cache_replacement_policy:type_name -> buildbarn.configuration.eviction.CacheReplacementPolicy
 	10, // 11: bonanza.configuration.bonanza_builder.ApplicationConfiguration.cache_lookup_result_indirection_maximum_age:type_name -> google.protobuf.Duration
-	12, // [12:12] is the sub-list for method output_type
-	12, // [12:12] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	3,  // 12: bonanza.configuration.bonanza_builder.ApplicationConfiguration.credential_service_grpc_client:type_name -> buildbarn.configuration.grpc.ClientConfiguration
+	13, // [13:13] is the sub-list for method output_type
+	13, // [13:13] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_bonanza_build_pkg_proto_configuration_bonanza_builder_bonanza_builder_proto_init() }

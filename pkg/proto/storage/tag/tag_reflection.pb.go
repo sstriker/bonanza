@@ -10,7 +10,7 @@ import (
 )
 
 const rawTagFileDescriptor = "" +
-	"\x16\xd4\n\x0e\x00v\x00\f\x01\x88\x01<\x028\x03\xce\x03\xd6\x04" +
+	"\x16\x14\v\x0e\x00v\x00\f\x01\x88\x01<\x028\x03\xee\x03\xf6\x04" +
 	"\f^bonanza.storage.tag.Key\x02." +
 	"\x1cHLsignaturePublicKey\x01\v" +
 	"\x1c\x10\x14hash\x02\v" +
@@ -30,9 +30,10 @@ const rawTagFileDescriptor = "" +
 	"\x1c\f\x10key\x02\r" +
 	"\\@DHminimumTimestamp\x03\r\x02" +
 	"\xdc\x01X\\`dleaseValidationContext\x04\r\x01\x0e" +
-	"\f\x9a\x00bonanza.storage.tag.ResolveTagResponse\x02&" +
+	"\f\x9a\x00bonanza.storage.tag.ResolveTagResponse\x04&@" +
 	"\x9c\x01,04signedValue\x01\r\x02" +
 	"\x1c $complete\x02\x01" +
+	"\x1c(,renewalDue\x03\x01" +
 	"\f\x92\x00bonanza.storage.tag.UpdateTagRequest\b&6\\p" +
 	"\xdc\x01$(,0namespace\x01\r\x01\x01" +
 	"\x1c\f\x10key\x02\r" +
