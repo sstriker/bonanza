@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"context"
 	"sort"
 	"testing"
 
@@ -1196,6 +1197,207 @@ def _map_each(part):
 				}, fileRoot)
 				fileRoot.Discard()
 			})
+		})
+	})
+
+	t.Run("Compose", func(t *testing.T) {
+		// chunkContents returns the contents of a file consisting
+		// of a single chunk.
+		chunkContents := func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree], data []byte) protorecord.Built[model_filesystem_pb.FileContentsView] {
+			return (&model_filesystem_pb.FileContentsBuilder{}).SetLeaf((&model_filesystem_pb.FilePartBuilder{}).SetChunkReference(attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[wellknown.BytesValueView] {
+				return (&wellknown.BytesValueBuilder{}).SetValue(data).Build()
+			})).Build()).SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).SetTotalSizeBytes(uint64(len(data))).Build()).Build()).Build()
+		}
+
+		// sourceTree returns the SourceTree value of a source file
+		// in @@myrepo+ containing a single chunk.
+		sourceTree := func(name string, data []byte) func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.SourceTree_ValueBuilder {
+			return func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.SourceTree_ValueBuilder {
+				return setTestMessages(&model_analysis_pb.SourceTree_ValueBuilder{}, singleChildDirectoryContents(
+					"myrepo+",
+					newTestDirectory(&testLeaves{
+						Files: []*testFileNode{
+							{
+								Name:       name,
+								Properties: (&model_filesystem_pb.FilePropertiesBuilder{}).SetContents(chunkContents(patcher, data)),
+							},
+						},
+					}),
+				), (*model_analysis_pb.SourceTree_ValueBuilder).SetRootDirectory)
+			}
+		}
+		// The output file and the target output that declares it.
+		outputFile := func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_starlark_pb.FileBuilder {
+			return (&model_starlark_pb.FileBuilder{}).
+				SetLabel("@@myrepo+//:output").
+				SetOwner((&model_starlark_pb.File_OwnerBuilder{}).
+					SetVariant((&model_starlark_pb.TargetVariantBuilder{}).
+						SetConfigurationReference(attachObject(patcher, exampleConfiguration).Build()).Build()).
+					SetTargetName("link").
+					SetType(model_starlark_pb.File_Owner_FILE).Build())
+		}
+		targetOutputKey := eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.TargetOutput_KeyBuilder {
+			return (&model_analysis_pb.TargetOutput_KeyBuilder{}).
+				SetLabel("@@myrepo+//:link").
+				SetVariant((&model_starlark_pb.TargetVariantBuilder{}).
+					SetConfigurationReference(attachObject(patcher, exampleConfiguration).Build()).Build()).
+				SetPackageRelativePath("output")
+		})
+		// The segment list, and the list of source files of
+		// the output file.
+		segmentsFile := func() protorecord.Built[model_starlark_pb.FileView] {
+			return (&model_starlark_pb.FileBuilder{}).SetLabel("@@myrepo+//:segments").Build()
+		}
+		// ownedSegmentsFile returns a segment list that is an
+		// output file, which refers to its configuration.
+		ownedSegmentsFile := func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[model_starlark_pb.FileView] {
+			return (&model_starlark_pb.FileBuilder{}).
+				SetLabel("@@myrepo+//:segments").
+				SetOwner((&model_starlark_pb.File_OwnerBuilder{}).
+					SetVariant((&model_starlark_pb.TargetVariantBuilder{}).
+						SetConfigurationReference(attachObject(patcher, exampleConfiguration).Build()).Build()).
+					SetTargetName("generate_segments").
+					SetType(model_starlark_pb.File_Owner_FILE).Build()).
+				Build()
+		}
+		sourcesList := func(sources ...string) protorecord.Built[protorecord.RepeatedMessage[model_starlark_pb.ValueListView]] {
+			sourceLeaves := make([]protorecord.Built[model_starlark_pb.ValueListView], 0, len(sources))
+			for _, source := range sources {
+				sourceLeaves = append(sourceLeaves, (&model_starlark_pb.ValueListBuilder{}).
+					SetLeaf((&model_starlark_pb.ValueBuilder{}).
+						SetFile((&model_starlark_pb.FileBuilder{}).
+							SetLabel("@@myrepo+//:"+source).Build()).Build()).Build())
+			}
+			return protorecord.BuildRepeatedMessage(sourceLeaves...)
+		}
+		// targetOutput returns the definition of an output file
+		// that is composed of the provided source files.
+		targetOutput := func(sources ...string) model_core.Message[model_analysis_pb.TargetOutput_ValueView, model_core.CreatedObjectTree] {
+			return testMessageBuilderView[model_analysis_pb.TargetOutput_ValueView](newMessage(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.TargetOutput_ValueBuilder {
+				return (&model_analysis_pb.TargetOutput_ValueBuilder{}).
+					SetDefinition((&model_analysis_pb.TargetOutputDefinitionBuilder{}).
+						SetCompose((&model_analysis_pb.TargetOutputDefinition_ComposeBuilder{}).
+							SetSegments(ownedSegmentsFile(patcher)).
+							SetSources(sourcesList(sources...)).
+							SetIsExecutable(true).Build()).Build())
+			}))
+		}
+		composedFileContentsKey := func(segments protorecord.Built[model_starlark_pb.FileView], sources ...string) *model_analysis_pb.ComposedFileContents_KeyBuilder {
+			return (&model_analysis_pb.ComposedFileContents_KeyBuilder{}).
+				SetSegments(segments).
+				SetSources(sourcesList(sources...))
+		}
+
+		t.Run("FileRoot", func(t *testing.T) {
+			// FileRoot should place the contents of the
+			// composed file in the requested directory
+			// layout.
+			e := NewMockFileRootEnvironmentForTesting(ctrl)
+			bct.expectCaptureExistingObject(e).AnyTimes()
+			bct.expectGetDirectoryCreationParametersObject(t, e)
+			e.EXPECT().GetTargetOutputValue(targetOutputKey).Return(targetOutput("a", "b", "a"))
+			e.EXPECT().GetComposedFileContentsValue(
+				eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.ComposedFileContents_KeyBuilder {
+					return composedFileContentsKey(ownedSegmentsFile(patcher), "a", "b", "a")
+				}),
+			).Return(testMessageBuilderView[model_analysis_pb.ComposedFileContents_ValueView](newMessage(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.ComposedFileContents_ValueBuilder {
+				return (&model_analysis_pb.ComposedFileContents_ValueBuilder{}).SetContents(chunkContents(patcher, []byte("Albert")))
+			})))
+			bct.expectCaptureCreatedObject(e).AnyTimes()
+
+			fileRoot, err := bct.computer.ComputeFileRootValue(
+				ctx,
+				testMessageBuilderView[model_analysis_pb.FileRoot_KeyView](newMessage(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.FileRoot_KeyBuilder {
+					return (&model_analysis_pb.FileRoot_KeyBuilder{}).
+						SetDirectoryLayout(model_analysis_pb.DirectoryLayout_RUNFILES).
+						SetFile(outputFile(patcher).Build())
+				})),
+				e,
+			)
+			require.NoError(t, err)
+			requireEqualPatchedBuilders(t, func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.FileRoot_ValueBuilder {
+				return setTestMessages(&model_analysis_pb.FileRoot_ValueBuilder{}, singleChildDirectoryContents(
+					"myrepo+",
+					newTestDirectory(&testLeaves{
+						Files: []*testFileNode{
+							{
+								Name: "output",
+								Properties: (&model_filesystem_pb.FilePropertiesBuilder{}).
+									SetContents(chunkContents(patcher, []byte("Albert"))).
+									SetIsExecutable(true),
+							},
+						},
+					}),
+				), (*model_analysis_pb.FileRoot_ValueBuilder).SetRootDirectory)
+			}, fileRoot)
+			fileRoot.Discard()
+		})
+
+		// newEnvironment returns the environment of
+		// ComposedFileContents, providing the segment list and
+		// the source files.
+		newEnvironment := func(segments []byte) *MockComposedFileContentsEnvironmentForTesting {
+			e := NewMockComposedFileContentsEnvironmentForTesting(ctrl)
+			e.EXPECT().CaptureExistingObject(gomock.Any()).
+				DoAndReturn(func(reference model_core.CreatedObjectTree) model_core.CreatedObjectTree { return reference }).AnyTimes()
+			e.EXPECT().CaptureCreatedObject(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, createdObject model_core.CreatedObject[model_core.CreatedObjectTree]) (model_core.CreatedObjectTree, error) {
+					return model_core.CreatedObjectTree(createdObject), nil
+				}).AnyTimes()
+			e.EXPECT().GetDirectoryAccessParametersObject(gomock.Any()).Return(bct.newDirectoryReaders(), true).AnyTimes()
+			e.EXPECT().GetFileCreationParametersObject(gomock.Any()).Return(bct.newFileCreationParameters(), true)
+			e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(bct.newFileReader(), true)
+			e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+			for name, data := range map[string][]byte{
+				"segments": segments,
+				"a":        []byte("Albert"),
+				"b":        []byte("Einstein"),
+			} {
+				e.EXPECT().GetSourceTreeValue(
+					eqKey((&model_analysis_pb.SourceTree_KeyBuilder{}).SetPath("myrepo+/" + name)),
+				).Return(newBuilderView[model_analysis_pb.SourceTree_ValueView](sourceTree(name, data))).AnyTimes()
+			}
+			return e
+		}
+		computeComposedFileContents := func(segments []byte, sources ...string) (model_analysis.PatchedComposedFileContentsValue[model_core.CreatedObjectTree], error) {
+			return bct.computer.ComputeComposedFileContentsValue(
+				ctx,
+				testMessageBuilderView[model_analysis_pb.ComposedFileContents_KeyView](newMessage(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.ComposedFileContents_KeyBuilder {
+					return composedFileContentsKey(segmentsFile(), sources...)
+				})),
+				newEnvironment(segments),
+			)
+		}
+
+		// Magic, version 1, total size 6, 3 inputs of sizes 6,
+		// 8 and 6, 1 segment: slice of input 2 at offset 0 with
+		// size 6.
+		segments := []byte{'B', 'S', 'L', 1, 6, 3, 6, 8, 6, 1, 0, 2, 0, 6}
+
+		t.Run("ComposedFileContents", func(t *testing.T) {
+			// The segment list consists of a single slice
+			// covering the entirety of the third source,
+			// which is the same file as the first source.
+			// The output file should thus be identical to
+			// the first source.
+			composedFileContents, err := computeComposedFileContents(segments, "a", "b", "a")
+			require.NoError(t, err)
+			requireEqualPatchedBuilders(t, func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.ComposedFileContents_ValueBuilder {
+				return (&model_analysis_pb.ComposedFileContents_ValueBuilder{}).SetContents(chunkContents(patcher, []byte("Albert")))
+			}, composedFileContents)
+			composedFileContents.Discard()
+		})
+
+		t.Run("SourcesInWrongOrder", func(t *testing.T) {
+			// The sizes of the sources don't match the ones
+			// in the segment list.
+			_, err := computeComposedFileContents(segments, "b", "a", "b")
+			require.EqualError(t, err, "failed to compose output file: rpc error: code = InvalidArgument desc = Input 0 has a size of 8 bytes, while the segment list expects 6 bytes")
+		})
+
+		t.Run("InvalidSegmentList", func(t *testing.T) {
+			_, err := computeComposedFileContents(append([]byte{'B', 'S', 'X'}, segments[3:]...), "a", "b", "a")
+			require.EqualError(t, err, "failed to compose output file: rpc error: code = InvalidArgument desc = Segment list does not start with magic \"BSL\"")
 		})
 	})
 

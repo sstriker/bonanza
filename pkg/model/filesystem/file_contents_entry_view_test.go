@@ -1,8 +1,10 @@
 package filesystem_test
 
 import (
+	"bytes"
 	"testing"
 
+	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	model_core "bonanza.build/pkg/model/core"
 	model_filesystem "bonanza.build/pkg/model/filesystem"
@@ -10,6 +12,7 @@ import (
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	"bonanza.build/pkg/storage/object"
 
+	"github.com/buildbarn/bb-storage/pkg/testutil"
 	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
 
@@ -63,6 +66,54 @@ func TestNewFileContentsEntryFromView(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, uint64(1000), entry.GetEndBytes())
 		require.Nil(t, entry.GetReference())
+	})
+
+	t.Run("ListContainingSlices", func(t *testing.T) {
+		// Whether a list contains slices must be preserved when
+		// converting the entry to its binary representation
+		// and back, and when reconstructing file contents.
+		entry, err := newEntry((&model_filesystem_pb.FileContentsBuilder{}).SetParent((&model_filesystem_pb.FileContents_ParentBuilder{}).SetReference(decodableReference(1).Build()).SetSummary((&model_filesystem_pb.FileSummaryBuilder{}).SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).SetTotalSizeBytes(300).Build()).SetSparse(true).SetContainsSlices(true).Build()).Build()))
+		require.NoError(t, err)
+
+		decodedEntry, err := model_filesystem.NewFileContentsEntryFromBinary(
+			bytes.NewReader(entry.AppendBinary(nil)),
+			func(isFileContentsList bool) int {
+				require.True(t, isFileContentsList)
+				return len("params")
+			},
+		)
+		require.NoError(t, err)
+		require.Equal(t, entry, decodedEntry)
+
+		fileContents, _ := model_core.SortAndSetReferences(model_filesystem.FileContentsEntryToBuilder(&decodedEntry))
+		summary := fileContents.Message.GetParent().GetSummary()
+		require.True(t, summary.GetSparse())
+		require.True(t, summary.GetContainsSlices())
+		rebuiltEntry, err := model_filesystem.NewFileContentsEntry(fileContents.Decay())
+		require.NoError(t, err)
+		require.Equal(t, entry, rebuiltEntry)
+	})
+
+	t.Run("SliceOfListContainingSlices", func(t *testing.T) {
+		// Reading a byte of a file may require following at
+		// most one slice. Slices of files that contain slices
+		// themselves must therefore be rejected.
+		_, err := model_filesystem.NewFileContentsList(
+			model_core.NewMessage(
+				model_core.MustBuildRepeatedMessage[model_filesystem_pb.FileContentsView](
+					(&model_filesystem_pb.FileContentsBuilder{}).SetLeaf((&model_filesystem_pb.FilePartBuilder{}).
+						SetSlice((&model_filesystem_pb.FilePart_SliceBuilder{}).
+							SetSource((&model_filesystem_pb.FileContentsBuilder{}).SetParent((&model_filesystem_pb.FileContents_ParentBuilder{}).SetReference(decodableReference(1).Build()).SetSummary((&model_filesystem_pb.FileSummaryBuilder{}).SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).SetTotalSizeBytes(300).Build()).SetContainsSlices(true).Build()).Build()).Build()).
+							SetRanges(protorecord.BuildRepeatedMessage(
+								(&model_filesystem_pb.FilePart_Slice_RangeBuilder{}).SetOffsetBytes(0).SetSizeBytes(100).Build(),
+							)).Build()).
+						SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).SetTotalSizeBytes(100).Build()).Build()),
+					(&model_filesystem_pb.FileContentsBuilder{}).SetLeaf((&model_filesystem_pb.FilePartBuilder{}).SetChunkReference(decodableReference(0).Build()).SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).SetTotalSizeBytes(100).Build()).Build()),
+				),
+				outgoingReferences,
+			),
+		)
+		testutil.RequireEqualStatus(t, status.Error(codes.InvalidArgument, "Part at index 0: Slice source contains slices"), err)
 	})
 
 	t.Run("Invalid", func(t *testing.T) {

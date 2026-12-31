@@ -279,6 +279,43 @@ func (c *fileAndDependenciesCopier[TReference, TMetadata]) scanDirectoryDependen
 	return nil
 }
 
+// newSingleFileRootValue creates a FileRoot value whose root directory
+// only contains a single regular file at the provided path.
+func newSingleFileRootValue[TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	capturer model_core.CreatedObjectCapturer[TMetadata],
+	directoryCreationParameters *model_filesystem.DirectoryCreationParameters,
+	components path.ComponentPath,
+	isExecutable bool,
+	fileContents model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], TMetadata],
+) (PatchedFileRootValue[TMetadata], error) {
+	var createdDirectory model_filesystem.CreatedDirectory[TMetadata]
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.Go(func() error {
+		return model_filesystem.CreateDirectoryMerkleTree(
+			groupCtx,
+			semaphore.NewWeighted(1),
+			group,
+			directoryCreationParameters,
+			&singleFileDirectory[TMetadata, TMetadata]{
+				components:   components,
+				isExecutable: isExecutable,
+				file:         model_filesystem.NewSimpleCapturableFile(fileContents),
+			},
+			model_filesystem.NewSimpleDirectoryMerkleTreeCapturer(capturer),
+			&createdDirectory,
+		)
+	})
+	if err := group.Wait(); err != nil {
+		return PatchedFileRootValue[TMetadata]{}, err
+	}
+
+	patcher := model_core.NewReferencePatcher[TMetadata]()
+	value := &model_analysis_pb.FileRoot_ValueBuilder{}
+	model_filesystem.SetCreatedDirectoryEntries(&createdDirectory, patcher, value.SetRootDirectory)
+	return model_core.NewPatchedMessage(value, patcher), nil
+}
+
 func (c *baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.Context, key model_core.Message[model_analysis_pb.FileRoot_KeyView, TReference], e FileRootEnvironment[TReference, TMetadata]) (PatchedFileRootValue[TMetadata], error) {
 	f := model_core.Nested(key, key.Message.GetFile())
 	if !f.Message.IsSet() {
@@ -527,33 +564,46 @@ func (c *baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.C
 			if err != nil {
 				return PatchedFileRootValue[TMetadata]{}, err
 			}
-
-			// Place the output file in a directory structure.
-			var createdDirectory model_filesystem.CreatedDirectory[TMetadata]
-			group, groupCtx = errgroup.WithContext(ctx)
-			group.Go(func() error {
-				return model_filesystem.CreateDirectoryMerkleTree(
-					groupCtx,
-					semaphore.NewWeighted(1),
-					group,
-					directoryCreationParameters,
-					&singleFileDirectory[TMetadata, TMetadata]{
-						components:   append(outputDirectoryPath, fileLabel.GetTargetName().ToComponentPath()...),
-						isExecutable: source.GetExpandTemplate().GetIsExecutable(),
-						file:         model_filesystem.NewSimpleCapturableFile(outputFileContents),
-					},
-					model_filesystem.NewSimpleDirectoryMerkleTreeCapturer(e),
-					&createdDirectory,
-				)
-			})
-			if err := group.Wait(); err != nil {
-				return PatchedFileRootValue[TMetadata]{}, err
+			return newSingleFileRootValue(
+				ctx,
+				e,
+				directoryCreationParameters,
+				append(outputDirectoryPath, fileLabel.GetTargetName().ToComponentPath()...),
+				source.GetExpandTemplate().GetIsExecutable(),
+				outputFileContents,
+			)
+		case model_analysis_pb.TargetOutputDefinition_Compose_case:
+			// The contents of the output file are computed
+			// separately, as they don't depend on the
+			// directory layout.
+			directoryCreationParameters, gotDirectoryCreationParameters := e.GetDirectoryCreationParametersObject(&model_analysis_pb.DirectoryCreationParameters_KeyBuilder{})
+			compose := source.GetCompose()
+			composedFileContentsPatcher := model_core.NewReferencePatcher[TMetadata]()
+			createMetadata := model_core.NewExistingObjectMetadataCreator(output.OutgoingReferences, e)
+			composedFileContents := e.GetComposedFileContentsValue(
+				model_core.NewPatchedMessage(
+					(&model_analysis_pb.ComposedFileContents_KeyBuilder{}).
+						SetSegments(model_core.EmbedView(composedFileContentsPatcher, model_core.Nested(output, compose.GetSegments()), createMetadata)).
+						SetSources(model_core.EmbedView(composedFileContentsPatcher, model_core.Nested(output, compose.GetSources()), createMetadata)),
+					composedFileContentsPatcher,
+				),
+			)
+			if !gotDirectoryCreationParameters || !composedFileContents.IsSet() {
+				return PatchedFileRootValue[TMetadata]{}, evaluation.ErrMissingDependency
 			}
 
-			patcher := model_core.NewReferencePatcher[TMetadata]()
-			value := &model_analysis_pb.FileRoot_ValueBuilder{}
-			model_filesystem.SetCreatedDirectoryEntries(&createdDirectory, patcher, value.SetRootDirectory)
-			return model_core.NewPatchedMessage(value, patcher), nil
+			outputDirectoryPath, err := getPackageOutputDirectoryPath(model_core.Nested(variant, variant.Message.GetConfigurationReference()), fileLabel.GetCanonicalPackage(), key.Message.GetDirectoryLayout())
+			if err != nil {
+				return PatchedFileRootValue[TMetadata]{}, err
+			}
+			return newSingleFileRootValue(
+				ctx,
+				e,
+				directoryCreationParameters,
+				append(outputDirectoryPath, fileLabel.GetTargetName().ToComponentPath()...),
+				source.GetCompose().GetIsExecutable(),
+				model_core.Patch(e, model_core.Nested(composedFileContents, composedFileContents.Message.GetContents())),
+			)
 		case model_analysis_pb.TargetOutputDefinition_StaticPackageDirectory_case:
 			// Output file was already computed during configuration.
 			// For example by calling ctx.actions.write() or

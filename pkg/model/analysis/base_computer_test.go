@@ -225,12 +225,18 @@ func (bct *baseComputerTester) newStarlarkValueEncoders() *model_analysis.Starla
 func (bct *baseComputerTester) expectGetDirectoryAccessParametersObject(t *testing.T, e *MockFileRootEnvironmentForTesting) *gomock.Call {
 	return e.EXPECT().GetDirectoryAccessParametersObject(
 		eqKey(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{}),
-	).Return(&model_analysis.DirectoryReaders[model_core.CreatedObjectTree]{
+	).Return(bct.newDirectoryReaders(), true)
+}
+
+// newDirectoryReaders returns the readers of directories that analysis
+// functions obtain from DirectoryAccessParameters.
+func (bct *baseComputerTester) newDirectoryReaders() *model_analysis.DirectoryReaders[model_core.CreatedObjectTree] {
+	return &model_analysis.DirectoryReaders[model_core.CreatedObjectTree]{
 		DirectoryEntries: model_parser.LookupParsedObjectReader(
 			bct.parsedObjectPoolIngester,
 			model_parser.NewProtoObjectParser[model_core.CreatedObjectTree, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](),
 		),
-	}, true)
+	}
 }
 
 // newMessage creates a new message as part of tests.
