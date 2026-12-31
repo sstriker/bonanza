@@ -1,6 +1,8 @@
 package protorecord_test
 
 import (
+	"math"
+	"math/rand/v2"
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -208,4 +210,133 @@ func TestTemplate(t *testing.T) {
 		))
 		require.Equal(t, "second", key.View().GetSecond().GetText())
 	})
+}
+
+// requireSameField checks that a function that is generated to obtain a
+// field of an instance of a template returns the same value as accessing
+// the field through the getters of the view.
+func requireSameField[TView protorecord.ParsableView[TView], TValue any](t *testing.T, data []byte, generated, getters func(TView) (TValue, bool)) bool {
+	view, err := protorecord.Parse[TView](data, 2)
+	if err != nil {
+		return false
+	}
+	expectedValue, expectedOK := getters(view)
+	actualValue, actualOK := generated(view)
+	require.Equal(t, expectedOK, actualOK, "message %x", data)
+	require.Equal(t, expectedValue, actualValue, "message %x", data)
+	return expectedOK
+}
+
+func TestTemplateAliasGetters(t *testing.T) {
+	// The number of times the fields were found to be set.
+	var scalarsLeafCount, firstCount, secondCount int
+	requireSame := func(data []byte) {
+		// Scalars contains multiple fields, so its view should
+		// be returned.
+		if requireSameField(t, data, testtemplates.GetScalarsTreeLeaf, func(v testtemplates.ScalarsTreeView) (testmessages.ScalarsView, bool) {
+			return v.GetLeaf(), v.GetLeaf().IsSet()
+		}) {
+			scalarsLeafCount++
+		}
+		// Annotation only contains a string, so it should be
+		// returned directly.
+		if requireSameField(t, data, testtemplates.GetContainer_AnnotationPairFirst, func(v testtemplates.Container_AnnotationPairView) (string, bool) {
+			return v.GetFirst().GetText(), v.GetFirst().IsSet()
+		}) {
+			firstCount++
+		}
+		if requireSameField(t, data, testtemplates.GetContainer_AnnotationPairSecond, func(v testtemplates.Container_AnnotationPairView) (string, bool) {
+			return v.GetSecond().GetText(), v.GetSecond().IsSet()
+		}) {
+			secondCount++
+		}
+		// Scalars of other types.
+		requireSameField(t, data, testtemplates.GetBoolBytesPairFirst, func(v testtemplates.BoolBytesPairView) (bool, bool) {
+			return v.GetFirst().GetValue(), v.GetFirst().IsSet()
+		})
+		requireSameField(t, data, testtemplates.GetBoolBytesPairSecond, func(v testtemplates.BoolBytesPairView) ([]byte, bool) {
+			return v.GetSecond().GetValue(), v.GetSecond().IsSet()
+		})
+		requireSameField(t, data, testtemplates.GetInt64FloatPairFirst, func(v testtemplates.Int64FloatPairView) (int64, bool) {
+			return v.GetFirst().GetValue(), v.GetFirst().IsSet()
+		})
+		// Compare the bits of floating point numbers, as NaN is
+		// not equal to itself.
+		requireSameField(t, data, func(v testtemplates.Int64FloatPairView) (uint32, bool) {
+			value, ok := testtemplates.GetInt64FloatPairSecond(v)
+			return math.Float32bits(value), ok
+		}, func(v testtemplates.Int64FloatPairView) (uint32, bool) {
+			return math.Float32bits(v.GetSecond().GetValue()), v.GetSecond().IsSet()
+		})
+		requireSameField(t, data, testtemplates.GetColorExplicitPresencePairFirst, func(v testtemplates.ColorExplicitPresencePairView) (testmessages.Color, bool) {
+			return v.GetFirst().GetColor(), v.GetFirst().IsSet()
+		})
+		// The value of a field having explicit presence does not
+		// indicate whether it is set, so the view should be
+		// returned.
+		requireSameField(t, data, testtemplates.GetColorExplicitPresencePairSecond, func(v testtemplates.ColorExplicitPresencePairView) (testtemplates.OnlyExplicitPresenceView, bool) {
+			return v.GetSecond(), v.GetSecond().IsSet()
+		})
+	}
+
+	// All messages of up to two bytes, and ones consisting of three
+	// bytes that hold either of the fields.
+	requireSame(nil)
+	for c := range 256 {
+		requireSame([]byte{byte(c)})
+		for d := range 256 {
+			requireSame([]byte{byte(c), byte(d)})
+			requireSame([]byte{0x04, byte(c), byte(d)})
+			requireSame([]byte{0x08, byte(c), byte(d)})
+		}
+	}
+
+	annotation := func(s string) protorecord.Built[testmessages.AnnotationView] {
+		return (&testmessages.AnnotationBuilder{}).SetText(s).Build()
+	}
+	messages := [][]byte{
+		// An annotation whose text is stored using a schema in
+		// which the field is repeated.
+		protorecord.AppendList(
+			[]byte{0x04, 0x04 | byte(protorecord.FieldLayoutListOfFlaggedElements)},
+			[]int{5, 5},
+			protorecord.NoLinks,
+			func(dst []byte, i int) []byte {
+				return append(dst, []string{"Hello", "world"}[i]...)
+			},
+		),
+		// An annotation that contains an unknown field.
+		util.Must(protorecord.Marshal(
+			(&testtemplates.PairBuilder[testtemplates.Container_AnnotationPairView, testmessages.AnnotationView]{}).
+				SetFirst((&testtemplates.Container_AnnotationPairBuilder{}).
+					SetFirst(annotation("Hello")).
+					SetSecond(annotation("world")).
+					Build()).
+				Build(),
+		)),
+		util.Must(protorecord.Marshal((&testtemplates.Container_AnnotationPairBuilder{}).SetFirst(annotation("Hello")).Build())),
+		util.Must(protorecord.Marshal((&testtemplates.Container_AnnotationPairBuilder{}).SetSecond(annotation("Hello")).Build())),
+		util.Must(protorecord.Marshal((&testtemplates.Container_AnnotationPairBuilder{}).SetFirst(annotation("Hello")).SetSecond(annotation("world")).Build())),
+		util.Must(protorecord.Marshal((&testtemplates.ScalarsTreeBuilder{}).SetLeaf((&testmessages.ScalarsBuilder{}).SetBool(true).Build()).Build())),
+		util.Must(protorecord.Marshal((&testtemplates.ScalarsTreeBuilder{}).SetLeaf((&testmessages.ScalarsBuilder{}).SetInt32(5).SetString_("Hello").Build()).Build())),
+	}
+	for i, message := range messages[:2] {
+		oldFirstCount := firstCount
+		requireSame(message)
+		require.Equal(t, oldFirstCount+1, firstCount, "message %d", i)
+	}
+
+	// Corrupt messages, so that all kinds of malformed records are
+	// covered as well.
+	random := rand.New(rand.NewPCG(1, 2))
+	for range 100000 {
+		data := append([]byte(nil), messages[random.IntN(len(messages))]...)
+		for range random.IntN(4) {
+			data[random.IntN(len(data))] = byte(random.Uint32())
+		}
+		requireSame(data)
+	}
+	require.Greater(t, scalarsLeafCount, 1000)
+	require.Greater(t, firstCount, 1000)
+	require.Greater(t, secondCount, 1000)
 }

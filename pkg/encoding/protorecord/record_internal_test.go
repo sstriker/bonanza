@@ -1,6 +1,7 @@
 package protorecord
 
 import (
+	"bytes"
 	"math/rand/v2"
 	"testing"
 
@@ -84,6 +85,26 @@ func requireRecordMatchesHeader(t *testing.T, b []byte) {
 			require.Equal(t, GetRecordMessage(r.ValidatedMessage(), num).Region(), message, "record %x", b)
 		} else {
 			require.False(t, ok, "record %x", b)
+		}
+	}
+
+	// GetOnlyNestedRecordField() should be identical to calling
+	// GetOnlyRecordMessage() twice.
+	for outer := FieldNumber(1); outer <= 7; outer++ {
+		message, isMessage := GetOnlyRecordMessage(r, outer)
+		for inner := FieldNumber(1); inner <= 7; inner++ {
+			var expectedPayload []byte
+			expectedOK := false
+			if isMessage {
+				if payload, ok := GetOnlyRecordMessage(message, inner); ok {
+					expectedPayload, expectedOK = payload.Raw(), true
+				}
+			}
+			// Only call into the assertion library upon failure, as
+			// doing so for every pair of fields is slow.
+			if payload, ok := GetOnlyNestedRecordField(r, outer, inner); ok != expectedOK || !bytes.Equal(expectedPayload, payload) {
+				require.Failf(t, "Unexpected nested field", "record %x, fields %d and %d", b, outer, inner)
+			}
 		}
 	}
 }

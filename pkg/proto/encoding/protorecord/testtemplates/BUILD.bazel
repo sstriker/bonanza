@@ -9,6 +9,7 @@ pr_library(
     deps = [
         "//pkg/proto/encoding/protorecord/testlinks:testlinks_pr",
         "//pkg/proto/encoding/protorecord/testmessages:testmessages_proto",
+        "@protobuf//:wrappers_proto",
     ],
 )
 

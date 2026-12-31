@@ -580,6 +580,24 @@ func GetOnlyRecordMessage(r Region, num FieldNumber) (Region, bool) {
 	return r.nested(span{offset: 1, length: r.span.length - 1}), true
 }
 
+// GetOnlyNestedRecordField returns the payload of a scalar field that is
+// contained in a message, which is itself contained in a validated
+// record. It only does so if both fields are the only field in their
+// record, their numbers are at most 5, and they hold a single value.
+// Otherwise, it returns false, in which case the fields need to be
+// obtained one by one. This makes it cheap to obtain scalars from records
+// that nearly always have this form, as only the first two bytes need to
+// be inspected. It is used by generated code.
+func GetOnlyNestedRecordField(r Region, outer, inner FieldNumber) ([]byte, bool) {
+	if r.span.length >= 2 {
+		b := r.span.slice(r.buffer.data)
+		if isOnlyField(b[0], outer) && isOnlyField(b[1], inner) {
+			return b[2:], true
+		}
+	}
+	return nil, false
+}
+
 // ForEachRecordField calls a function for every field that is present
 // in a validated record, providing the offset of the field's payload
 // relative to the start of the enclosing object and the field's link

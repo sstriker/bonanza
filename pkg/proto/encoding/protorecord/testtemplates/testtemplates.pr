@@ -3,6 +3,7 @@ package bonanza.encoding.protorecord.testtemplates;
 
 import "bonanza.build/pkg/proto/encoding/protorecord/testlinks/testlinks.pr";
 import "bonanza.build/pkg/proto/encoding/protorecord/testmessages/testmessages.proto";
+import "google/protobuf/wrappers.proto";
 
 // A pair of messages of arbitrary types.
 message Pair<TFirst, TSecond> {
@@ -28,6 +29,21 @@ message Tree<TLeaf, TSummary> {
 }
 
 alias ScalarsTree = Tree<testmessages.Scalars, testmessages.Annotation>;
+
+// A message that only contains an enumeration.
+message OnlyColor {
+  testmessages.Color color = 1;
+}
+
+// A message that only contains a scalar field having explicit presence.
+message OnlyExplicitPresence {
+  string text = 1 [features.field_presence = EXPLICIT];
+}
+
+// Aliases whose type arguments only contain a single scalar field.
+alias BoolBytesPair = Pair<google.protobuf.BoolValue, google.protobuf.BytesValue>;
+alias Int64FloatPair = Pair<google.protobuf.Int64Value, google.protobuf.FloatValue>;
+alias ColorExplicitPresencePair = Pair<OnlyColor, OnlyExplicitPresence>;
 
 // A message holding instances of templates.
 message Container {

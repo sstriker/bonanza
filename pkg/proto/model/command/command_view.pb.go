@@ -1535,3 +1535,33 @@ type PathPattern_ChildNodeView = btree.NodeView[PathPattern_ChildView, wellknown
 
 // PathPattern_ChildNode_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.command.PathPattern.Child,google.protobuf.Empty>.Parent.
 type PathPattern_ChildNode_ParentView = btree.Node_ParentView[PathPattern_ChildView, wellknown.EmptyView]
+
+// GetEnvironmentVariableListLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetEnvironmentVariableListLeaf(v EnvironmentVariableListView) (EnvironmentVariableView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return EnvironmentVariableView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetCommand_ArgumentNodeLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetCommand_ArgumentNodeLeaf(v Command_ArgumentNodeView) (StringTemplateView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return StringTemplateView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetPathPattern_ChildNodeLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetPathPattern_ChildNodeLeaf(v PathPattern_ChildNodeView) (PathPattern_ChildView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return PathPattern_ChildView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}

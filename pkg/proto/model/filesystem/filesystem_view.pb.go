@@ -1806,3 +1806,23 @@ type FileContentsView = btree.NodeView[FilePartView, FileSummaryView]
 
 // FileContents_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.filesystem.FilePart,bonanza.model.filesystem.FileSummary>.Parent.
 type FileContents_ParentView = btree.Node_ParentView[FilePartView, FileSummaryView]
+
+// GetDirectoryEntryLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetDirectoryEntryLeaf(v DirectoryEntryView) (DirectoryLeafView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return DirectoryLeafView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetFileContentsLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetFileContentsLeaf(v FileContentsView) (FilePartView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return FilePartView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}

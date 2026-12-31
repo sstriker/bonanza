@@ -34743,3 +34743,133 @@ type ModuleExtensionRepos_Value_RepoNodeView = btree.NodeView[starlark.RepoView,
 
 // ModuleExtensionRepos_Value_RepoNode_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.starlark.Repo,bonanza.model.analysis.RepoListSummary>.Parent.
 type ModuleExtensionRepos_Value_RepoNode_ParentView = btree.Node_ParentView[starlark.RepoView, RepoListSummaryView]
+
+// GetTargetListLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetTargetListLeaf(v TargetListView) (starlark.TargetView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return starlark.TargetView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetQueryTargetListLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetQueryTargetListLeaf(v QueryTargetListView) (QueryTargetView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return QueryTargetView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetRegisteredToolchainNodeLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetRegisteredToolchainNodeLeaf(v RegisteredToolchainNodeView) (RegisteredToolchainView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return RegisteredToolchainView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetRegisteredToolchainTypeNodeLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetRegisteredToolchainTypeNodeLeaf(v RegisteredToolchainTypeNodeView) (RegisteredToolchainTypeView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return RegisteredToolchainTypeView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetTargetDependenciesListLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetTargetDependenciesListLeaf(v TargetDependenciesListView) (TargetDependenciesView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return TargetDependenciesView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetTargetLabelListLeaf returns the value of field value of the message stored
+// in field leaf, and whether the latter is set.
+func GetTargetLabelListLeaf(v TargetLabelListView) (string, bool) {
+	if payload, ok := protorecord.GetOnlyNestedRecordField(v.Region(), 1, 1); ok {
+		return protorecord.StringFromBytes(payload), true
+	}
+	message := v.GetLeaf()
+	return message.GetValue(), message.IsSet()
+}
+
+// GetArgs_FormattedValuesNodeLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetArgs_FormattedValuesNodeLeaf(v Args_FormattedValuesNodeView) (FormattedValuesView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return FormattedValuesView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetTargetActionDefinition_FilesToRunProviderNodeLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetTargetActionDefinition_FilesToRunProviderNodeLeaf(v TargetActionDefinition_FilesToRunProviderNodeView) (FilesToRunProviderView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return FilesToRunProviderView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetTargetActionDefinition_ArgsNodeLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetTargetActionDefinition_ArgsNodeLeaf(v TargetActionDefinition_ArgsNodeView) (ArgsView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return ArgsView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetConfiguredTarget_Value_ActionNodeLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetConfiguredTarget_Value_ActionNodeLeaf(v ConfiguredTarget_Value_ActionNodeView) (ConfiguredTarget_Value_ActionView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return ConfiguredTarget_Value_ActionView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetConfiguredTarget_Value_OutputNodeLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetConfiguredTarget_Value_OutputNodeLeaf(v ConfiguredTarget_Value_OutputNodeView) (ConfiguredTarget_Value_OutputView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return ConfiguredTarget_Value_OutputView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetModuleExtensionRepoMapping_Value_RepoMappingNodeLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetModuleExtensionRepoMapping_Value_RepoMappingNodeLeaf(v ModuleExtensionRepoMapping_Value_RepoMappingNodeView) (RepoMappingView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return RepoMappingView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetModuleExtensionRepos_Value_RepoNodeLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetModuleExtensionRepos_Value_RepoNodeLeaf(v ModuleExtensionRepos_Value_RepoNodeView) (starlark.RepoView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return starlark.RepoView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}

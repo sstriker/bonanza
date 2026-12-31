@@ -5,6 +5,7 @@ package testtemplates
 
 import (
 	protorecord "bonanza.build/pkg/encoding/protorecord"
+	wellknown "bonanza.build/pkg/encoding/protorecord/wellknown"
 	messagetype "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	testlinks "bonanza.build/pkg/proto/encoding/protorecord/testlinks"
 	testmessages "bonanza.build/pkg/proto/encoding/protorecord/testmessages"
@@ -355,6 +356,141 @@ func (b *Tree_ParentBuilder[TLeaf, TSummary]) Build() protorecord.Built[Tree_Par
 	return protorecord.BuildPayload[Tree_ParentView[TLeaf, TSummary]](b)
 }
 
+// OnlyColorBuilder constructs message bonanza.encoding.protorecord.testtemplates.OnlyColor.
+type OnlyColorBuilder struct {
+	f1    testmessages.Color
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*OnlyColorBuilder)(nil)
+
+// SetColor sets field color.
+func (b *OnlyColorBuilder) SetColor(value testmessages.Color) *OnlyColorBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// GetColor returns the value of field color.
+func (b *OnlyColorBuilder) GetColor() testmessages.Color {
+	return b.f1
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *OnlyColorBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(b.f1 == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(protorecord.SizeInt(int64(b.f1)))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *OnlyColorBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if !(b.f1 == 0) {
+		mask |= 0x4
+		sizes[n] = protorecord.SizeInt(int64(b.f1))
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = protorecord.AppendInt(dst, int64(b.f1))
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *OnlyColorBuilder) Build() protorecord.Built[OnlyColorView] {
+	if b == nil {
+		return protorecord.Built[OnlyColorView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[OnlyColorView](b)
+}
+
+// OnlyExplicitPresenceBuilder constructs message bonanza.encoding.protorecord.testtemplates.OnlyExplicitPresence.
+type OnlyExplicitPresenceBuilder struct {
+	f1    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*OnlyExplicitPresenceBuilder)(nil)
+
+// SetText sets field text.
+func (b *OnlyExplicitPresenceBuilder) SetText(value string) *OnlyExplicitPresenceBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	b.state |= 0x4
+	return b
+}
+
+// GetText returns the value of field text.
+func (b *OnlyExplicitPresenceBuilder) GetText() string {
+	return b.f1
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *OnlyExplicitPresenceBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.state&0x4 != 0 {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *OnlyExplicitPresenceBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.state&0x4 != 0 {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *OnlyExplicitPresenceBuilder) Build() protorecord.Built[OnlyExplicitPresenceView] {
+	if b == nil {
+		return protorecord.Built[OnlyExplicitPresenceView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[OnlyExplicitPresenceView](b)
+}
+
 // ContainerBuilder constructs message bonanza.encoding.protorecord.testtemplates.Container.
 type ContainerBuilder struct {
 	f1    protorecord.Built[TreeView[testmessages.ScalarsView, testmessages.AnnotationView]]
@@ -542,6 +678,15 @@ type ScalarsTreeBuilder = TreeBuilder[testmessages.ScalarsView, testmessages.Ann
 
 // ScalarsTree_ParentBuilder is an alias of bonanza.encoding.protorecord.testtemplates.Tree<bonanza.encoding.protorecord.testmessages.Scalars,bonanza.encoding.protorecord.testmessages.Annotation>.Parent.
 type ScalarsTree_ParentBuilder = Tree_ParentBuilder[testmessages.ScalarsView, testmessages.AnnotationView]
+
+// BoolBytesPairBuilder is an alias of bonanza.encoding.protorecord.testtemplates.Pair<google.protobuf.BoolValue,google.protobuf.BytesValue>.
+type BoolBytesPairBuilder = PairBuilder[wellknown.BoolValueView, wellknown.BytesValueView]
+
+// Int64FloatPairBuilder is an alias of bonanza.encoding.protorecord.testtemplates.Pair<google.protobuf.Int64Value,google.protobuf.FloatValue>.
+type Int64FloatPairBuilder = PairBuilder[wellknown.Int64ValueView, wellknown.FloatValueView]
+
+// ColorExplicitPresencePairBuilder is an alias of bonanza.encoding.protorecord.testtemplates.Pair<bonanza.encoding.protorecord.testtemplates.OnlyColor,bonanza.encoding.protorecord.testtemplates.OnlyExplicitPresence>.
+type ColorExplicitPresencePairBuilder = PairBuilder[OnlyColorView, OnlyExplicitPresenceView]
 
 // Container_AnnotationPairBuilder is an alias of bonanza.encoding.protorecord.testtemplates.Pair<bonanza.encoding.protorecord.testmessages.Annotation,bonanza.encoding.protorecord.testmessages.Annotation>.
 type Container_AnnotationPairBuilder = PairBuilder[testmessages.AnnotationView, testmessages.AnnotationView]

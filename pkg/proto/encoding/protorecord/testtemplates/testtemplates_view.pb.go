@@ -5,6 +5,7 @@ package testtemplates
 
 import (
 	protorecord "bonanza.build/pkg/encoding/protorecord"
+	wellknown "bonanza.build/pkg/encoding/protorecord/wellknown"
 	messagetype "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	testlinks "bonanza.build/pkg/proto/encoding/protorecord/testlinks"
 	testmessages "bonanza.build/pkg/proto/encoding/protorecord/testmessages"
@@ -373,6 +374,195 @@ func (v Tree_ParentView[TLeaf, TSummary]) HasUnknownFields() bool {
 	})
 }
 
+// OnlyColorView is a read-only view of message bonanza.encoding.protorecord.testtemplates.OnlyColor.
+type OnlyColorView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (OnlyColorView) FromValidatedRegion(r protorecord.Region) OnlyColorView {
+	return OnlyColorView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.encoding.protorecord.testtemplates.OnlyColor. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (OnlyColorView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.encoding.protorecord.testtemplates").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("OnlyColor").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.encoding.protorecord.testtemplates.OnlyColor
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v OnlyColorView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (OnlyColorView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return OnlyColorView{}, err
+	}
+	return OnlyColorView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.encoding.protorecord.testtemplates.OnlyColor.
+func (OnlyColorView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateInt(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedInt(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.encoding.protorecord.testtemplates.OnlyColor", "color", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetColor returns the value of field color.
+func (v OnlyColorView) GetColor() testmessages.Color {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return testmessages.Color(protorecord.DecodeInt(payload))
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v OnlyColorView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v OnlyColorView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v OnlyColorView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
+}
+
+// OnlyExplicitPresenceView is a read-only view of message bonanza.encoding.protorecord.testtemplates.OnlyExplicitPresence.
+type OnlyExplicitPresenceView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (OnlyExplicitPresenceView) FromValidatedRegion(r protorecord.Region) OnlyExplicitPresenceView {
+	return OnlyExplicitPresenceView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.encoding.protorecord.testtemplates.OnlyExplicitPresence. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (OnlyExplicitPresenceView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.encoding.protorecord.testtemplates").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("OnlyExplicitPresence").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.encoding.protorecord.testtemplates.OnlyExplicitPresence
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v OnlyExplicitPresenceView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (OnlyExplicitPresenceView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return OnlyExplicitPresenceView{}, err
+	}
+	return OnlyExplicitPresenceView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.encoding.protorecord.testtemplates.OnlyExplicitPresence.
+func (OnlyExplicitPresenceView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.encoding.protorecord.testtemplates.OnlyExplicitPresence", "text", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetText returns the value of field text.
+func (v OnlyExplicitPresenceView) GetText() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// HasText returns whether field text is set.
+func (v OnlyExplicitPresenceView) HasText() bool {
+	return protorecord.HasRecordField(v.Region(), 1)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v OnlyExplicitPresenceView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v OnlyExplicitPresenceView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v OnlyExplicitPresenceView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
+}
+
 // ContainerView is a read-only view of message bonanza.encoding.protorecord.testtemplates.Container.
 type ContainerView struct {
 	protorecord.Message
@@ -515,5 +705,104 @@ type ScalarsTreeView = TreeView[testmessages.ScalarsView, testmessages.Annotatio
 // ScalarsTree_ParentView is an alias of bonanza.encoding.protorecord.testtemplates.Tree<bonanza.encoding.protorecord.testmessages.Scalars,bonanza.encoding.protorecord.testmessages.Annotation>.Parent.
 type ScalarsTree_ParentView = Tree_ParentView[testmessages.ScalarsView, testmessages.AnnotationView]
 
+// BoolBytesPairView is an alias of bonanza.encoding.protorecord.testtemplates.Pair<google.protobuf.BoolValue,google.protobuf.BytesValue>.
+type BoolBytesPairView = PairView[wellknown.BoolValueView, wellknown.BytesValueView]
+
+// Int64FloatPairView is an alias of bonanza.encoding.protorecord.testtemplates.Pair<google.protobuf.Int64Value,google.protobuf.FloatValue>.
+type Int64FloatPairView = PairView[wellknown.Int64ValueView, wellknown.FloatValueView]
+
+// ColorExplicitPresencePairView is an alias of bonanza.encoding.protorecord.testtemplates.Pair<bonanza.encoding.protorecord.testtemplates.OnlyColor,bonanza.encoding.protorecord.testtemplates.OnlyExplicitPresence>.
+type ColorExplicitPresencePairView = PairView[OnlyColorView, OnlyExplicitPresenceView]
+
 // Container_AnnotationPairView is an alias of bonanza.encoding.protorecord.testtemplates.Pair<bonanza.encoding.protorecord.testmessages.Annotation,bonanza.encoding.protorecord.testmessages.Annotation>.
 type Container_AnnotationPairView = PairView[testmessages.AnnotationView, testmessages.AnnotationView]
+
+// GetScalarsTreeLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetScalarsTreeLeaf(v ScalarsTreeView) (testmessages.ScalarsView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return testmessages.ScalarsView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetBoolBytesPairFirst returns the value of field value of the message stored
+// in field first, and whether the latter is set.
+func GetBoolBytesPairFirst(v BoolBytesPairView) (bool, bool) {
+	if payload, ok := protorecord.GetOnlyNestedRecordField(v.Region(), 1, 1); ok {
+		return protorecord.DecodeLastBool(payload), true
+	}
+	message := v.GetFirst()
+	return message.GetValue(), message.IsSet()
+}
+
+// GetBoolBytesPairSecond returns the value of field value of the message stored
+// in field second, and whether the latter is set.
+func GetBoolBytesPairSecond(v BoolBytesPairView) ([]byte, bool) {
+	if payload, ok := protorecord.GetOnlyNestedRecordField(v.Region(), 2, 1); ok {
+		return payload, true
+	}
+	message := v.GetSecond()
+	return message.GetValue(), message.IsSet()
+}
+
+// GetInt64FloatPairFirst returns the value of field value of the message stored
+// in field first, and whether the latter is set.
+func GetInt64FloatPairFirst(v Int64FloatPairView) (int64, bool) {
+	if payload, ok := protorecord.GetOnlyNestedRecordField(v.Region(), 1, 1); ok {
+		return int64(protorecord.DecodeInt(payload)), true
+	}
+	message := v.GetFirst()
+	return message.GetValue(), message.IsSet()
+}
+
+// GetInt64FloatPairSecond returns the value of field value of the message stored
+// in field second, and whether the latter is set.
+func GetInt64FloatPairSecond(v Int64FloatPairView) (float32, bool) {
+	if payload, ok := protorecord.GetOnlyNestedRecordField(v.Region(), 2, 1); ok {
+		return protorecord.NarrowFloat64(protorecord.DecodeFloat(payload)), true
+	}
+	message := v.GetSecond()
+	return message.GetValue(), message.IsSet()
+}
+
+// GetColorExplicitPresencePairFirst returns the value of field color of the message stored
+// in field first, and whether the latter is set.
+func GetColorExplicitPresencePairFirst(v ColorExplicitPresencePairView) (testmessages.Color, bool) {
+	if payload, ok := protorecord.GetOnlyNestedRecordField(v.Region(), 1, 1); ok {
+		return testmessages.Color(protorecord.DecodeInt(payload)), true
+	}
+	message := v.GetFirst()
+	return message.GetColor(), message.IsSet()
+}
+
+// GetColorExplicitPresencePairSecond returns the message stored in field second, and whether it
+// is set.
+func GetColorExplicitPresencePairSecond(v ColorExplicitPresencePairView) (OnlyExplicitPresenceView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 2); ok {
+		return OnlyExplicitPresenceView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetSecond()
+	return message, message.IsSet()
+}
+
+// GetContainer_AnnotationPairFirst returns the value of field text of the message stored
+// in field first, and whether the latter is set.
+func GetContainer_AnnotationPairFirst(v Container_AnnotationPairView) (string, bool) {
+	if payload, ok := protorecord.GetOnlyNestedRecordField(v.Region(), 1, 1); ok {
+		return protorecord.StringFromBytes(payload), true
+	}
+	message := v.GetFirst()
+	return message.GetText(), message.IsSet()
+}
+
+// GetContainer_AnnotationPairSecond returns the value of field text of the message stored
+// in field second, and whether the latter is set.
+func GetContainer_AnnotationPairSecond(v Container_AnnotationPairView) (string, bool) {
+	if payload, ok := protorecord.GetOnlyNestedRecordField(v.Region(), 2, 1); ok {
+		return protorecord.StringFromBytes(payload), true
+	}
+	message := v.GetSecond()
+	return message.GetText(), message.IsSet()
+}

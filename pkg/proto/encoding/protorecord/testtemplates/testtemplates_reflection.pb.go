@@ -5,12 +5,13 @@ package testtemplates
 
 import (
 	reflection "bonanza.build/pkg/encoding/protorecord/reflection"
+	wellknown "bonanza.build/pkg/encoding/protorecord/wellknown"
 	testlinks "bonanza.build/pkg/proto/encoding/protorecord/testlinks"
 	testmessages "bonanza.build/pkg/proto/encoding/protorecord/testmessages"
 )
 
 const rawTesttemplatesFileDescriptor = "" +
-	"\x16\x90\a\x06\x00\xa4\x00x\x01T\x02" +
+	"\x16\xd8\t\n\x00\xa4\x00x\x01T\x02\xda\x02p\x03" +
 	"\x8c\x01\xbe\x00,\x01bonanza.encoding.protorecord.testtemplates.Pair\x02\x18" +
 	"\x9c\x04\x14\x18\x1cfirst\x01\r" +
 	"\x9c\x04\x18\x1c second\x02\r\x01\x02" +
@@ -26,6 +27,11 @@ const rawTesttemplatesFileDescriptor = "" +
 	"\x10\x01" +
 	"\x9c\x04\x1c $summary\x02\r\x01" +
 	"\\\x10\x14\x18link\x03\r\x01" +
+	"\f\xd0\x00bonanza.encoding.protorecord.testtemplates.OnlyColor" +
+	"\\\x14\x18\x1ccolor\x01\f\x02" +
+	"\f\xfc\x00bonanza.encoding.protorecord.testtemplates.OnlyExplicitPresen" +
+	"ce" +
+	"\x1c\x10\x14text\x01\n" +
 	"\f\xd2\x00bonanza.encoding.protorecord.testtemplates.Container\b*h\x96\xce" +
 	"\x9c\t\x10\x14\x18\x1etree\x01\r\x01\x02\b" +
 	"\f\x04\x02\x03" +
@@ -46,4 +52,4 @@ const rawTesttemplatesFileDescriptor = "" +
 	"\xdc\x01\x14\x18\x1c plain\x05\r\x02\x03bonanza.encoding.protorecord.testtemplates"
 
 // TesttemplatesFileDescriptor contains the schema of bonanza.build/pkg/proto/encoding/protorecord/testtemplates/testtemplates.pr.
-var TesttemplatesFileDescriptor = reflection.NewFileDescriptor(rawTesttemplatesFileDescriptor, testlinks.TestlinksFileDescriptor, testmessages.TestmessagesFileDescriptor)
+var TesttemplatesFileDescriptor = reflection.NewFileDescriptor(rawTesttemplatesFileDescriptor, testlinks.TestlinksFileDescriptor, testmessages.TestmessagesFileDescriptor, wellknown.WrappersFileDescriptor)

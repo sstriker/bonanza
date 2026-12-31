@@ -1486,3 +1486,23 @@ type EvaluationsView = btree.NodeView[EvaluatedKeyView, EvaluationsSummaryView]
 
 // Evaluations_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.evaluation.EvaluatedKey,bonanza.model.evaluation.EvaluationsSummary>.Parent.
 type Evaluations_ParentView = btree.Node_ParentView[EvaluatedKeyView, EvaluationsSummaryView]
+
+// GetKeysLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetKeysLeaf(v KeysView) (core.AnyView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return core.AnyView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetEvaluationsLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetEvaluationsLeaf(v EvaluationsView) (EvaluatedKeyView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return EvaluatedKeyView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}

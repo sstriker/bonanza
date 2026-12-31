@@ -1161,3 +1161,13 @@ type RecordedKeysView = btree.NodeView[RecordedKeyView, wellknown.EmptyView]
 
 // RecordedKeys_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.evaluation.graphanalysis.RecordedKey,google.protobuf.Empty>.Parent.
 type RecordedKeys_ParentView = btree.Node_ParentView[RecordedKeyView, wellknown.EmptyView]
+
+// GetRecordedKeysLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetRecordedKeysLeaf(v RecordedKeysView) (RecordedKeyView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return RecordedKeyView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}

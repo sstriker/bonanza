@@ -12640,3 +12640,83 @@ type TestSuite_TestNodeView = btree.NodeView[wellknown.StringValueView, wellknow
 
 // TestSuite_TestNode_ParentView is an alias of bonanza.model.core.btree.Node<google.protobuf.StringValue,google.protobuf.Empty>.Parent.
 type TestSuite_TestNode_ParentView = btree.Node_ParentView[wellknown.StringValueView, wellknown.EmptyView]
+
+// GetBuildSettingOverrideListLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetBuildSettingOverrideListLeaf(v BuildSettingOverrideListView) (BuildSettingOverrideView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return BuildSettingOverrideView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetValueListLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetValueListLeaf(v ValueListView) (ValueView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return ValueView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetMacroExpansionContextListLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetMacroExpansionContextListLeaf(v MacroExpansionContextListView) (MacroExpansionContextView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return MacroExpansionContextView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetCompiledProgram_FunctionNodeLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetCompiledProgram_FunctionNodeLeaf(v CompiledProgram_FunctionNodeView) (CompiledProgram_FunctionEntryView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return CompiledProgram_FunctionEntryView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetDict_EntryNodeLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetDict_EntryNodeLeaf(v Dict_EntryNodeView) (Dict_EntryView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return Dict_EntryView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetMacroExpansionContext_Definition_MacroInstanceNodeLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetMacroExpansionContext_Definition_MacroInstanceNodeLeaf(v MacroExpansionContext_Definition_MacroInstanceNodeView) (MacroInstanceView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return MacroInstanceView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetPackageGroup_PackageNodeLeaf returns the message stored in field leaf, and whether it
+// is set.
+func GetPackageGroup_PackageNodeLeaf(v PackageGroup_PackageNodeView) (PackageGroup_PackageView, bool) {
+	if message, ok := protorecord.GetOnlyRecordMessage(v.Region(), 1); ok {
+		return PackageGroup_PackageView{Message: message.ValidatedMessage()}, true
+	}
+	message := v.GetLeaf()
+	return message, message.IsSet()
+}
+
+// GetTestSuite_TestNodeLeaf returns the value of field value of the message stored
+// in field leaf, and whether the latter is set.
+func GetTestSuite_TestNodeLeaf(v TestSuite_TestNodeView) (string, bool) {
+	if payload, ok := protorecord.GetOnlyNestedRecordField(v.Region(), 1, 1); ok {
+		return protorecord.StringFromBytes(payload), true
+	}
+	message := v.GetLeaf()
+	return message.GetValue(), message.IsSet()
+}

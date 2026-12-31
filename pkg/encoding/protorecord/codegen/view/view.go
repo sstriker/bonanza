@@ -57,6 +57,9 @@ func GenerateFile(plugin *protogen.Plugin, file *schema.File, packages *codegen.
 		return err
 	}
 	packages.GenerateAliases(g, file, "View")
+	if err := gen.generateAliasGetters(file); err != nil {
+		return err
+	}
 
 	// The descriptor of the file is emitted into a separate file,
 	// so that views can be generated without it.
@@ -373,6 +376,77 @@ func (gen *generator) generateMessage(message *schema.Message) error {
 		}
 	}
 	return nil
+}
+
+// generateAliasGetters emits functions for the aliases declared in a
+// file that obtain the values of fields whose types are type parameters
+// of the template. The getters of the views of templates are shared by
+// all instances, and return views of messages whose types are only known
+// at run time. As the types are known for aliases, these functions can
+// be specialized: if the message only consists of a single scalar field,
+// the value of that field is returned. This allows lists whose elements
+// are instances of templates to be iterated efficiently.
+//
+// Aliases declaring type parameters are skipped, as these don't have
+// type arguments that are known.
+func (gen *generator) generateAliasGetters(file *schema.File) error {
+	g := gen.g
+	for _, alias := range codegen.AllAliases(file) {
+		if len(alias.TypeParameters) > 0 {
+			continue
+		}
+		viewName := alias.GoIdent.GoName + "View"
+		for _, field := range alias.Type.Message.Fields {
+			if field.TypeParameter == nil || field.IsList {
+				continue
+			}
+			argument := alias.Type.Arguments[field.TypeParameter.Index]
+			name := "Get" + alias.GoIdent.GoName + field.GoName
+			if valueField := onlyScalarField(argument.Message); valueField != nil {
+				s, err := gen.fieldRecordScalar(valueField)
+				if err != nil {
+					return err
+				}
+				g.P("// ", name, " returns the value of field ", valueField.Name, " of the message stored")
+				g.P("// in field ", field.Name, ", and whether the latter is set.")
+				g.P("func ", name, "(v ", viewName, ") (", s.goType, ", bool) {")
+				g.P("if payload, ok := ", gen.pv("GetOnlyNestedRecordField"), "(v.Region(), ", field.Number, ", ", valueField.Number, "); ok {")
+				g.P("return ", s.decode("payload"), ", true")
+				g.P("}")
+				g.P("message := v.Get", field.GoName, "()")
+				g.P("return message.Get", valueField.GoName, "(), message.IsSet()")
+			} else {
+				argumentView := gen.packages.GeneratedType(g, argument, "View")
+				g.P("// ", name, " returns the message stored in field ", field.Name, ", and whether it")
+				g.P("// is set.")
+				g.P("func ", name, "(v ", viewName, ") (", argumentView, ", bool) {")
+				g.P("if message, ok := ", gen.pv("GetOnlyRecordMessage"), "(v.Region(), ", field.Number, "); ok {")
+				g.P("return ", argumentView, "{Message: message.ValidatedMessage()}, true")
+				g.P("}")
+				g.P("message := v.Get", field.GoName, "()")
+				g.P("return message, message.IsSet()")
+			}
+			g.P("}")
+			g.P()
+		}
+	}
+	return nil
+}
+
+// onlyScalarField returns the field of a message that wraps a scalar
+// value, meaning that the message does not declare any other fields. If
+// the message does not have this form, nil is returned. Fields having
+// explicit presence are not considered, as their value alone does not
+// indicate whether they are set.
+func onlyScalarField(message *schema.Message) *schema.Field {
+	if len(message.Fields) != 1 {
+		return nil
+	}
+	field := message.Fields[0]
+	if field.IsList || field.HasPresence {
+		return nil
+	}
+	return field
 }
 
 // generateLink emits the type of a link. Links don't have views, as

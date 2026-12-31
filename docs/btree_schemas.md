@@ -466,6 +466,18 @@ ValueListSummaryView]`). It does not affect the name under which the
 instance is known in stored data (see
 [Canonical names](#canonical-names)).
 
+As the types of the type arguments are known for aliases, code that is
+specialized for them can be generated, whereas the methods of views of
+templates are shared by all instances. For every alias that does not
+have type parameters itself, a function is generated for every singular
+field of the template (but not of messages nested in it) whose type is a
+type parameter. It returns the value of the field, and whether it is
+set. If the type argument only contains a single scalar field that has
+implicit presence, such as `google.protobuf.StringValue`, the value of
+that field is returned, as opposed to a view of the message. For
+example, `GetTargetLabelListLeaf()` returns the leaf of a
+`Node<google.protobuf.StringValue, TargetLabelListSummary>` as a string.
+
 Aliases may also be nested in messages that are not templates, which
 keeps aliases that are only used by a single message next to it. They
 are lowered to Go type aliases named like nested messages (e.g.,
