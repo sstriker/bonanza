@@ -221,8 +221,8 @@ func (LocalReference) WithLocalReference(localReference LocalReference) LocalRef
 // comes after another reference. 0 is returned if both references are
 // equal.
 //
-// This order can be used to perform bounded parallel traversal of DAGs
-// in such a way that forward progress is guaranteed.
+// This order is used by TraversalQueue to perform bounded parallel
+// traversal of DAGs.
 func (r LocalReference) CompareByHeight(other LocalReference) int {
 	if c := cmp.Compare(r.GetHeight(), other.GetHeight()); c != 0 {
 		return c

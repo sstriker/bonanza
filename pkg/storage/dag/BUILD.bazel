@@ -12,7 +12,6 @@ go_library(
     importpath = "bonanza.build/pkg/storage/dag",
     visibility = ["//visibility:public"],
     deps = [
-        "//pkg/ds",
         "//pkg/proto/storage/dag",
         "//pkg/proto/storage/tag",
         "//pkg/storage/object",
