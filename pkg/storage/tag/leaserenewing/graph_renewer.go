@@ -1,14 +1,11 @@
 package leaserenewing
 
 import (
-	"container/heap"
 	"context"
 	"fmt"
 	"sync"
 
-	"bonanza.build/pkg/ds"
 	"bonanza.build/pkg/storage/object"
-	pg_sync "bonanza.build/pkg/sync"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
 
@@ -44,11 +41,9 @@ type GraphRenewer[TReference Reference[TReference], TLease any] struct {
 	renewLeases                    bool
 
 	// Fields protected by lock.
-	lock                             sync.Mutex
-	remainingUnfinalizedParentsLimit object.Limit
-	objectsByReference               map[TReference]*objectState[TReference, TLease]
-	pendingObjects                   pendingObjectsHeap[TReference, TLease]
-	pendingObjectsWakeup             pg_sync.ConditionVariable
+	lock               sync.Mutex
+	objectsByReference map[TReference]*objectState[TReference, TLease]
+	pendingObjects     object.TraversalQueue[*objectState[TReference, TLease]]
 }
 
 // NewGraphRenewer creates a GraphRenewer that does not have any objects
@@ -70,8 +65,8 @@ func NewGraphRenewer[TReference Reference[TReference], TLease any](
 		maximumUnfinalizedParentsLimit: maximumUnfinalizedParentsLimit,
 		renewLeases:                    renewLeases,
 
-		remainingUnfinalizedParentsLimit: maximumUnfinalizedParentsLimit,
-		objectsByReference:               map[TReference]*objectState[TReference, TLease]{},
+		objectsByReference: map[TReference]*objectState[TReference, TLease]{},
+		pendingObjects:     object.NewTraversalQueue[*objectState[TReference, TLease]](maximumUnfinalizedParentsLimit),
 	}
 }
 
@@ -147,8 +142,7 @@ func (gr *GraphRenewer[TReference, TLease]) getOrCreateObjectStateLocked(referen
 			reference: reference,
 		}
 		gr.objectsByReference[reference] = o
-		heap.Push(&gr.pendingObjects, o)
-		gr.pendingObjectsWakeup.Broadcast()
+		gr.pendingObjects.Enqueue(o)
 	}
 	return o
 }
@@ -177,13 +171,12 @@ func (gr *GraphRenewer[TReference, TLease]) getPendingObject(ctx context.Context
 			gr.lock.Unlock()
 			return nil, util.StatusFromContext(ctx)
 		}
-		if len(gr.pendingObjects.Slice) > 0 && gr.remainingUnfinalizedParentsLimit.AcquireParentAndChildren(gr.pendingObjects.Slice[0].reference.GetLocalReference()) {
-			o := heap.Pop(&gr.pendingObjects).(*objectState[TReference, TLease])
+		if o, ok := gr.pendingObjects.TryDequeue(); ok {
 			gr.lock.Unlock()
 			return o, nil
 		}
 		// Upon failure, Wait() returns with the lock released.
-		if err := gr.pendingObjectsWakeup.Wait(ctx, &gr.lock); err != nil {
+		if err := gr.pendingObjects.Wait(ctx, &gr.lock); err != nil {
 			return nil, err
 		}
 	}
@@ -251,8 +244,7 @@ func (gr *GraphRenewer[TReference, TLease]) ProcessSingleObject(ctx context.Cont
 
 		// Now that all children have been queued, release the
 		// capacity that was reserved for them.
-		gr.remainingUnfinalizedParentsLimit.ReleaseChildren(localReference)
-		gr.pendingObjectsWakeup.Broadcast()
+		gr.pendingObjects.ReleaseChildren(localReference)
 		gr.lock.Unlock()
 	}()
 	return true
@@ -295,8 +287,7 @@ func (gr *GraphRenewer[TReference, TLease]) finalizeObjectLocked(o *objectState[
 		}
 	}
 
-	gr.remainingUnfinalizedParentsLimit.ReleaseParent(o.reference.GetLocalReference())
-	gr.pendingObjectsWakeup.Broadcast()
+	gr.pendingObjects.ReleaseParent(o.reference.GetLocalReference())
 }
 
 // finalizeParentLocked is called when an object is no longer waiting
@@ -315,6 +306,7 @@ func (gr *GraphRenewer[TReference, TLease]) finalizeParentLocked(o *objectState[
 	// This is also done if one or more children are absent, as
 	// this reduces the amount of work that needs to be performed
 	// when retrying after the absent objects have been uploaded.
+	gr.pendingObjects.StartWriting()
 	go func() {
 		if err := util.AcquireSemaphore(context.Background(), gr.objectStoreSemaphore, 1); err != nil {
 			panic(err)
@@ -331,6 +323,7 @@ func (gr *GraphRenewer[TReference, TLease]) finalizeParentLocked(o *objectState[
 
 		gr.lock.Lock()
 		defer gr.lock.Unlock()
+		gr.pendingObjects.FinishWriting()
 		if err != nil {
 			gr.finalizeObjectLocked(o, nil, util.StatusWrapf(err, "Failed to update leases for object with reference %s", o.reference))
 			return
@@ -377,6 +370,14 @@ type objectState[TReference Reference[TReference], TLease any] struct {
 	hasUnfinalizedChildren *hasUnfinalizedChildrenState[TLease]
 }
 
+func (o *objectState[TReference, TLease]) GetLocalReference() object.LocalReference {
+	return o.reference.GetLocalReference()
+}
+
+func (o *objectState[TReference, TLease]) HasUnfinalizedParents() bool {
+	return len(o.unfinalizedParents) > 0
+}
+
 // hasCallersState is attached to the state of an object that has one or
 // more callers waiting for renewal of leases of that object to
 // complete.
@@ -399,18 +400,4 @@ type hasUnfinalizedChildrenState[TLease any] struct {
 	missingChildrenCount     int
 	childErr                 error
 	unfinalizedChildrenCount int
-}
-
-// pendingObjectsHeap is a binary heap of objects whose leases still
-// need to be renewed. Objects are processed in order of increasing
-// height, so that objects lower in the graph are given precedence.
-// This ensures that the limit on the number and total size of parent
-// objects can't be exhausted by objects higher up in the graph.
-type pendingObjectsHeap[TReference Reference[TReference], TLease any] struct {
-	ds.Slice[*objectState[TReference, TLease]]
-}
-
-func (h pendingObjectsHeap[TReference, TLease]) Less(i, j int) bool {
-	ri, rj := h.Slice[i].reference.GetLocalReference(), h.Slice[j].reference.GetLocalReference()
-	return ri.CompareByHeight(rj) < 0
 }

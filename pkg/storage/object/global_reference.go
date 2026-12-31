@@ -36,8 +36,8 @@ func (r GlobalReference) GetNamespace() Namespace {
 // comes after another reference. 0 is returned if both references are
 // equal.
 //
-// This order can be used to perform bounded parallel traversal of DAGs
-// in such a way that forward progress is guaranteed.
+// This order is used by TraversalQueue to perform bounded parallel
+// traversal of DAGs.
 func (r GlobalReference) CompareByHeight(other GlobalReference) int {
 	if cmp := r.LocalReference.CompareByHeight(other.LocalReference); cmp != 0 {
 		return cmp
