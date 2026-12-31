@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"os"
 
+	"bonanza.build/pkg/credentials"
 	"bonanza.build/pkg/crypto"
 	"bonanza.build/pkg/encoding/protorecord/reflection"
 	model_analysis "bonanza.build/pkg/model/analysis"
@@ -16,6 +18,7 @@ import (
 	model_parser "bonanza.build/pkg/model/parser"
 	model_starlark "bonanza.build/pkg/model/starlark"
 	"bonanza.build/pkg/proto/configuration/bonanza_builder"
+	credentials_pb "bonanza.build/pkg/proto/credentials"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_executewithstorage_pb "bonanza.build/pkg/proto/model/executewithstorage"
 	remoteexecution_pb "bonanza.build/pkg/proto/remoteexecution"
@@ -132,6 +135,37 @@ func main() {
 			return util.StatusWrap(err, "Failed to marshal worker ID")
 		}
 
+		credentialAuthorizationPublicKeys := make([]ed25519.PublicKey, 0, len(configuration.GetCredentialAuthorizationPkixPublicKeys()))
+		for i, pkixPublicKey := range configuration.GetCredentialAuthorizationPkixPublicKeys() {
+			publicKey, err := crypto.ParsePKIXEd25519PublicKey(pkixPublicKey)
+			if err != nil {
+				return util.StatusWrapf(err, "Invalid credential authorization public key at index %d", i)
+			}
+			credentialAuthorizationPublicKeys = append(credentialAuthorizationPublicKeys, publicKey)
+		}
+
+		// The builder renews the statements of builds that carry
+		// a grant.
+		buildAuthorizationFactory := credentials.UnavailableBuildAuthorizationFactory
+		credentialServiceGRPCClient := configuration.GetCredentialServiceGrpcClient()
+		if (credentialServiceGRPCClient != nil) != (len(credentialAuthorizationPublicKeys) > 0) {
+			return status.Error(codes.InvalidArgument, "Credential authorization public keys and a credential service gRPC client must be configured together")
+		}
+		if credentialServiceGRPCClient != nil {
+			if err := credentials.CheckClientTransportSecurity(credentialServiceGRPCClient); err != nil {
+				return util.StatusWrap(err, "Invalid credential service gRPC client")
+			}
+			credentialServiceConnection, err := grpcClientFactory.NewClientFromConfiguration(credentialServiceGRPCClient, dependenciesGroup)
+			if err != nil {
+				return util.StatusWrap(err, "Failed to create credential service gRPC client")
+			}
+			buildAuthorizationFactory = credentials.NewGRPCBuildAuthorizationFactory(
+				credentials_pb.NewCredentialsClient(credentialServiceConnection),
+				credentialAuthorizationPublicKeys,
+				clock.SystemClock,
+			)
+		}
+
 		cacheTagSignaturePrivateKey, err := crypto.ParsePEMWithEd25519PrivateKey([]byte(configuration.GetCacheTagSignaturePrivateKey()))
 		if err != nil {
 			return util.StatusWrap(err, "Failed to create cache tag signature private key")
@@ -179,6 +213,7 @@ func main() {
 							buildFileBuiltins,
 							semaphore.NewWeighted(configuration.GetObjectStoreConcurrency()),
 							binaryEncoderFactory,
+							buildAuthorizationFactory,
 						),
 						&queuesFactory[buffered.Reference, buffered.ReferenceMetadata]{
 							local:  model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[buffered.Reference, buffered.ReferenceMetadata](configuration.GetLocalEvaluationConcurrency()),

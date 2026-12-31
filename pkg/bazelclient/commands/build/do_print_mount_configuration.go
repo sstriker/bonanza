@@ -68,13 +68,13 @@ import (
 // stored with the same seed. The root directory of the output is
 // uploaded to storage as a separate object, which requires write
 // access.
-func DoPrintMountConfiguration(args *arguments.PrintMountConfigurationCommand, workingDirectoryPath path.Parser) {
+func DoPrintMountConfiguration(args *arguments.PrintMountConfigurationCommand, workspacePath, workingDirectoryPath path.Parser) {
 	commonFlags := &args.CommonFlags
 	logger := logging.NewLoggerFromFlags(commonFlags)
 	if len(args.Arguments) != 3 {
 		logger.Fatal(formatted.Text("The \"print-mount-configuration\" command requires a build in the form \"action:result\", the canonical label of an output file or directory, and the path at which to create the mount"))
 	}
-	outcomesLoader := newOutcomesLoader(logger, commonFlags)
+	outcomesLoader := newOutcomesLoader(logger, commonFlags, commands.NewCredentialHelperProviderFromFlags(logger, commonFlags, workspacePath))
 	build, err := outcomesLoader.parseStoredBuild(args.Arguments[0])
 	if err != nil {
 		logger.Fatal(formatted.Textf("Invalid build %#v: %s", args.Arguments[0], err))
@@ -186,7 +186,7 @@ func newMountConfiguration(
 	if err != nil {
 		return nil, "", util.StatusWrap(err, "Failed to obtain mount path")
 	}
-	remoteCacheClient, err := commands.NewGRPCClientFromConfiguration(grpcClientConfiguration)
+	remoteCacheClient, err := commands.NewGRPCClient(commonFlags.RemoteCache, outcomesLoader.credentialHelpers)
 	if err != nil {
 		return nil, "", util.StatusWrapf(err, "Failed to create gRPC client for --remote_cache=%#v", commonFlags.RemoteCache)
 	}

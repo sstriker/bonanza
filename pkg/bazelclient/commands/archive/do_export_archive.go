@@ -20,6 +20,7 @@ import (
 	"bonanza.build/pkg/storage/tag"
 	tag_grpc "bonanza.build/pkg/storage/tag/grpc"
 
+	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 	"github.com/buildbarn/bb-storage/pkg/util"
 
 	"golang.org/x/sync/semaphore"
@@ -31,7 +32,7 @@ import (
 // copies DAGs of objects and the tags referencing them from storage to a
 // Bonanza Archive (BAR). See docs/bar_file_format.md for a description
 // of the file format.
-func DoExportArchive(args *arguments.ExportArchiveCommand) {
+func DoExportArchive(args *arguments.ExportArchiveCommand, workspacePath path.Parser) {
 	logger := logging.NewLoggerFromFlags(&args.CommonFlags)
 	if len(args.Arguments) != 1 {
 		logger.Fatal(formatted.Text("The \"export-archive\" command requires the path of the archive to create as its only argument"))
@@ -39,7 +40,7 @@ func DoExportArchive(args *arguments.ExportArchiveCommand) {
 	archivePath := args.Arguments[0]
 	if err := exportArchive(
 		newInterruptibleContext(),
-		newStorageClientFromFlags(logger, &args.CommonFlags),
+		newStorageClientFromFlags(logger, &args.CommonFlags, workspacePath),
 		archivePath,
 		args.ExportArchiveFlags.Root,
 		args.ExportArchiveFlags.Tag,

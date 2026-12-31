@@ -6,9 +6,12 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
+	"errors"
 	"hash"
 	"io"
+	"maps"
 	"math"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -41,6 +44,8 @@ type localExecutor struct {
 	fetcher          Fetcher
 	filePool         pool.FilePool
 
+	credentialSourceFactory CredentialSourceFactory
+
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory
 	clock                clock.Clock
 }
@@ -49,12 +54,17 @@ type localExecutor struct {
 // capable of processing "fetch" actions. URLs listed in the action are
 // fetched using a HTTP client, and the resulting file is uploaded to
 // storage.
+//
+// If an action carries a credential grant, credentials for the hosts
+// that are accessed are obtained through credentialSourceFactory.
+// Credentials are never part of the action itself.
 func NewLocalExecutor(
 	objectDownloader object.Downloader[object.GlobalReference],
 	parsedObjectPool *model_parser.ParsedObjectPool,
 	dagUploader dag.Uploader[object.InstanceName, object.GlobalReference],
 	fetcher Fetcher,
 	filePool pool.FilePool,
+	credentialSourceFactory CredentialSourceFactory,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
 	clock clock.Clock,
 ) remoteworker.Executor[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]] {
@@ -64,6 +74,8 @@ func NewLocalExecutor(
 		dagUploader:      dagUploader,
 		fetcher:          fetcher,
 		filePool:         filePool,
+
+		credentialSourceFactory: credentialSourceFactory,
 
 		binaryEncoderFactory: binaryEncoderFactory,
 		clock:                clock,
@@ -180,6 +192,20 @@ func (e *localExecutor) Execute(ctx context.Context, namespacedAction *model_exe
 	if namespacedAction.Type != actionObjectType {
 		return nil, 0, 0, status.Error(codes.InvalidArgument, "This worker cannot execute actions of this type")
 	}
+
+	// A fetch of a build that carries a grant may need
+	// credentials for the hosts that the action lists. Fetching
+	// without them would produce a result that is cached under
+	// keys of builds that have access, which is why the credential
+	// source factory rejects grants that it can't serve.
+	if (len(namespacedAction.CredentialGrant) == 0) != (len(namespacedAction.CredentialHosts) == 0) {
+		return nil, 0, 0, status.Error(codes.InvalidArgument, "A credential grant and the hosts for which it may be used must be provided together")
+	}
+	credentials, err := e.credentialSourceFactory.NewCredentialSource(namespacedAction.CredentialGrant, namespacedAction.CredentialHosts)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+
 	namespace := namespacedAction.Namespace
 	referenceFormat := namespace.ReferenceFormat
 	actionEncoder, err := e.binaryEncoderFactory.NewDeterministicBinaryEncoder(
@@ -200,6 +226,7 @@ func (e *localExecutor) Execute(ctx context.Context, namespacedAction *model_exe
 	)
 
 	var virtualExecutionDuration time.Duration
+	var errCredentials error
 	result := model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) *model_fetch_pb.ResultBuilder {
 		result := &model_fetch_pb.ResultBuilder{}
 		actionReader := model_parser.LookupParsedObjectReader[object.LocalReference](
@@ -235,6 +262,9 @@ func (e *localExecutor) Execute(ctx context.Context, namespacedAction *model_exe
 		headers := target.GetHeaders()
 
 		var downloadErrors []error
+		var errCredentialsRejected error
+		accessDeniedCode := codes.OK
+		realmHostsWithoutCredentials := map[string]struct{}{}
 	ProcessURLs:
 		for url := range target.GetUrls().Values() {
 			downloadedFile, err := e.filePool.NewFile(pool.ZeroHoleSource, 0)
@@ -242,10 +272,45 @@ func (e *localExecutor) Execute(ctx context.Context, namespacedAction *model_exe
 				result.SetFailure(wellknown.NewStatusBuilderFromProto(status.Convert(util.StatusWrapWithCode(err, codes.Internal, "Failed to create temporary file for download")).Proto()).Build())
 				return result
 			}
-			body, sizeBytes, err := e.fetcher.Fetch(ctx, url, headers)
+			body, sizeBytes, err := e.fetcher.Fetch(ctx, url, headers, credentials)
 			if err != nil {
 				downloadedFile.Close()
-				if status.Code(err) != codes.NotFound {
+				var accessDenied accessDeniedError
+				if errors.As(err, &credentialsError{}) {
+					// Credentials could not be
+					// obtained, so the result would
+					// depend on the availability of
+					// the credential service. Unlike
+					// for answers of servers, no
+					// other URLs are tried.
+					errCredentials = util.StatusWrapf(err, "Failed to download file %#v", url)
+					return result
+				} else if errors.As(err, &credentialsRejectedError{}) {
+					// Like in Bazel, fall back to
+					// other URLs on any answer of a
+					// server. Unlike Bazel, if none
+					// provides the file, fail the
+					// execution even if the build
+					// permits the download to fail,
+					// as the result would depend on
+					// whether the credentials were
+					// valid.
+					if errCredentialsRejected == nil {
+						errCredentialsRejected = util.StatusWrapf(err, "Failed to download file %#v", url)
+					}
+				} else if errors.As(err, &accessDenied) {
+					// Report that the server denied
+					// access, so that the builder can
+					// explain how to provide credentials.
+					accessDeniedCode = status.Code(accessDenied)
+					if host := accessDenied.realmHostWithoutCredentials; host != "" {
+						realmHostsWithoutCredentials[host] = struct{}{}
+					}
+					downloadErrors = append(
+						downloadErrors,
+						util.StatusWrapf(accessDenied, "Failed to download file %#v", url),
+					)
+				} else if status.Code(err) != codes.NotFound {
 					downloadErrors = append(
 						downloadErrors,
 						util.StatusWrapfWithCode(err, codes.Internal, "Failed to download file %#v", url),
@@ -302,6 +367,13 @@ func (e *localExecutor) Execute(ctx context.Context, namespacedAction *model_exe
 				sha256 = hash
 			} else if !bytes.Equal(hash, integrity.GetHash()) {
 				downloadedFile.Close()
+				if errCredentialsRejected != nil {
+					// A URL that rejected the
+					// credentials may have provided
+					// the expected file.
+					errCredentials = errCredentialsRejected
+					return result
+				}
 				result.SetFailure(wellknown.NewStatusBuilderFromProto(status.Newf(codes.InvalidArgument, "File has hash %s, while %s was expected", hex.EncodeToString(hash), hex.EncodeToString(integrity.GetHash())).Proto()).Build())
 				return result
 			}
@@ -322,13 +394,28 @@ func (e *localExecutor) Execute(ctx context.Context, namespacedAction *model_exe
 			return result
 		}
 
+		if errCredentialsRejected != nil {
+			errCredentials = errCredentialsRejected
+			return result
+		}
 		if len(downloadErrors) > 0 {
-			result.SetFailure(wellknown.NewStatusBuilderFromProto(status.Convert(util.StatusFromMultiple(downloadErrors)).Proto()).Build())
+			failure := status.Convert(util.StatusFromMultiple(downloadErrors)).Proto()
+			if accessDeniedCode != codes.OK {
+				// At least one server denied access.
+				failure.Code = int32(accessDeniedCode)
+			}
+			result.SetFailure(wellknown.NewStatusBuilderFromProto(failure).Build())
+			result.SetRealmHostsWithoutCredentials(protorecord.BuildRepeatedString(slices.Sorted(maps.Keys(realmHostsWithoutCredentials))...))
 		} else {
 			result.SetFailure(wellknown.NewStatusBuilderFromProto(status.New(codes.NotFound, "File not found").Proto()).Build())
 		}
 		return result
 	})
+
+	if errCredentials != nil {
+		result.Discard()
+		return nil, 0, 0, errCredentials
+	}
 
 	// Store the result in an object.
 	resultReference, err := uploadMessage(ctx, e, namespace, resultCreator, model_core.BuildPatched(result))

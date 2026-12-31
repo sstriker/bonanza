@@ -34,19 +34,31 @@ import (
 var commandActionObjectType = util.Must(protorecord.NewKey(model_command_pb.ActionView{}.Type()))
 
 func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx context.Context, key model_core.Message[model_analysis_pb.RawActionResult_KeyView, TReference], e RawActionResultEnvironment[TReference, TMetadata]) (PatchedRawActionResultValue[TMetadata], error) {
+	executeRequest := model_core.Nested(key, key.Message.GetExecuteRequest())
+	if !executeRequest.Message.IsSet() {
+		return PatchedRawActionResultValue[TMetadata]{}, errors.New("no execute request specified")
+	}
+
+	// The command may obtain credentials for the hosts listed in
+	// the execute request, if the build may obtain them. Depend on
+	// whether it may, so that results are only reused by builds
+	// with the same access, even if the command didn't use them.
+	// Only send the hosts the build may access to the worker.
+	credentialHosts := executeRequest.Message.GetCredentialHosts()
+	if err := validateCredentialHosts(credentialHosts.Values()); err != nil {
+		return PatchedRawActionResultValue[TMetadata]{}, err
+	}
+	credentialGrant, authorizedCredentialHosts, gotAllAccess := c.getCredentialHostAccess(e, credentialHosts.Values())
+
 	actionEncodersValue := e.GetActionEncodersValue(&model_analysis_pb.ActionEncoders_KeyBuilder{})
 	actionEncoders, gotActionEncoders := e.GetActionEncodersObject(&model_analysis_pb.ActionEncoders_KeyBuilder{})
-	if !actionEncodersValue.IsSet() || !gotActionEncoders {
+	if !actionEncodersValue.IsSet() || !gotActionEncoders || !gotAllAccess {
 		return PatchedRawActionResultValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
 	// Obtain the public key of the target platform, which is used
 	// to route the request to the right worker and to encrypt the
 	// action.
-	executeRequest := model_core.Nested(key, key.Message.GetExecuteRequest())
-	if !executeRequest.Message.IsSet() {
-		return PatchedRawActionResultValue[TMetadata]{}, errors.New("no execute request specified")
-	}
 	platformECDHPublicKey, err := crypto.ParsePKIXECDHPublicKey(executeRequest.Message.GetPlatformPkixPublicKey())
 	if err != nil {
 		return PatchedRawActionResultValue[TMetadata]{}, fmt.Errorf("invalid platform PKIX public key: %w", err)
@@ -80,6 +92,9 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 			Reference: &actionReference,
 			Encoders:  actionEncodersValue.Message.GetActionEncoders(),
 			Type:      commandActionObjectType,
+
+			CredentialGrant: credentialGrant,
+			CredentialHosts: authorizedCredentialHosts,
 		},
 		encryptedaction_pb.Action_AdditionalData_builder{
 			StableFingerprint: commandReferenceSHA256[:],
@@ -313,3 +328,7 @@ func newArgumentsBuilder[TMetadata model_core.ReferenceMetadata](ctx context.Con
 		btree.Summarizer[model_command_pb.StringTemplateView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_command_pb.StringTemplateView]{}),
 	)
 }
+
+// RawActionResultEnvironmentForTesting is used to generate mocks for
+// testing ComputeRawActionResultValue().
+type RawActionResultEnvironmentForTesting RawActionResultEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

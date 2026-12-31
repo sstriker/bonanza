@@ -5,10 +5,12 @@ import (
 	"encoding/base64"
 	"os"
 	"slices"
+	"time"
 	"unicode/utf8"
 
 	"bonanza.build/pkg/bazelclient/arguments"
 	"bonanza.build/pkg/bazelclient/commands"
+	"bonanza.build/pkg/bazelclient/credentialhelper"
 	"bonanza.build/pkg/bazelclient/formatted"
 	"bonanza.build/pkg/bazelclient/logging"
 	"bonanza.build/pkg/crypto"
@@ -68,6 +70,7 @@ type evaluationRequest struct {
 	workerPKIXPublicKeyFlagName string
 
 	remoteCacheClient  grpc.ClientConnInterface
+	credentialHelpers  *credentialhelper.Provider
 	referenceFormat    object.ReferenceFormat
 	evaluationEncoders protorecord.RepeatedMessage[model_encoding_pb.BinaryEncoderView]
 	evaluationEncoder  model_encoding.DeterministicBinaryEncoder
@@ -95,6 +98,13 @@ type evaluationRequest struct {
 	// least one. Objects that are referenced by the keys are
 	// uploaded together with the action.
 	requestedKeys []model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], dag.ObjectContentsWalker]
+
+	// The maximum amount of time the worker may spend on performing
+	// the evaluation.
+	executionTimeout time.Duration
+	// If set, a grant that allows workers to obtain credentials for
+	// hosts on behalf of the evaluation.
+	credentialGrant []byte
 
 	// Encoders of objects that may be created as part of the
 	// evaluation, which are embedded into links to the Bonanza
@@ -261,7 +271,7 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 		logger.Fatal(formatted.Textf("Failed to parse --remote_executor_client_certificate_chain=%#v: %s", commonFlags.RemoteExecutorClientCertificateChain, err))
 	}
 
-	remoteExecutorClient, err := commands.NewGRPCClient(commonFlags.RemoteExecutor, commonFlags)
+	remoteExecutorClient, err := commands.NewGRPCClient(commonFlags.RemoteExecutor, request.credentialHelpers)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to create gRPC client for --remote_executor=%#v: %s", commonFlags.RemoteExecutor, err))
 	}
@@ -360,9 +370,11 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 			Reference: &decodableActionReference,
 			Encoders:  evaluationEncoders,
 			Type:      util.Must(protorecord.NewKey(evaluationActionType)),
+
+			CredentialGrant: request.credentialGrant,
 		},
 		encryptedaction_pb.Action_AdditionalData_builder{
-			ExecutionTimeout: &durationpb.Duration{Seconds: 24 * 60 * 60},
+			ExecutionTimeout: durationpb.New(request.executionTimeout),
 		}.Build(),
 		&resultReference,
 		&errEvaluation,

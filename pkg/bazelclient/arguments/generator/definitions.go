@@ -94,6 +94,11 @@ var startupFlags = []flag{
 
 var commonFlags = []flag{
 	{
+		longName:    "action_credential_hosts",
+		description: "Names hosts for which the commands of build actions having a given mnemonic may obtain credentials from the worker, in the form of <mnemonic>=<host>[,<host>...]. Like Bazel's --strategy, the mnemonic is the only thing that identifies the actions, and any rule may create actions with any mnemonic. Unlike --strategy, the mnemonic is required, and there is no counterpart of --strategy_regexp. If a mnemonic is provided multiple times, the last value wins. The results of actions depend on whether the build may obtain credentials for each of the hosts listed, and so do the outputs built from them. Requires --credential_service.",
+		flagType:    stringListFlagType{},
+	},
+	{
 		longName:    "browser_url",
 		description: "URL at which the Bonanza Browser service is hosted. This causes command line output to contain clickable links to the Bonanza Browser service.",
 		flagType:    stringFlagType{},
@@ -110,6 +115,31 @@ var commonFlags = []flag{
 			enumType:     "Color",
 			defaultValue: "auto",
 		},
+	},
+	{
+		longName:    "credential_helper",
+		description: "Configures a credential helper conforming to the Credential Helper Specification, in the form [scope=]path, to use for obtaining credentials for connections to the remote cache, remote executor and credential service. The scope is a host name, optionally prefixed with \"*.\" to also match its subdomains. Helpers for a more specific scope take precedence, and a helper without a scope applies to all other endpoints. The path may be absolute, start with %workspace%, or be looked up through $PATH. May be specified multiple times.",
+		flagType:    stringListFlagType{},
+	},
+	{
+		longName:    "credential_helper_cache_duration",
+		description: "How long to cache credentials for if the credential helper doesn't return an expiration time.",
+		flagType:    stringFlagType{defaultValue: "30m"},
+	},
+	{
+		longName:    "credential_helper_timeout",
+		description: "Configures the timeout for a credential helper. Credential helpers failing to respond within this timeout will fail the invocation.",
+		flagType:    stringFlagType{defaultValue: "10s"},
+	},
+	{
+		longName:    "credential_host",
+		description: "Name of a host for which credentials are obtained from the credential helper configured for it (see --credential_helper) if it returns any, or otherwise read from the user's .netrc file (located through $NETRC, or at ~/.netrc), and handed to the credential service, which only gives them to workers that its policy permits to receive them. Credentials are never sent to the builder, nor placed in actions. May be provided multiple times. Requires --credential_service.",
+		flagType:    stringListFlagType{},
+	},
+	{
+		longName:    "credential_service",
+		description: "A URI of a bonanza_credential_service endpoint, from which a grant is obtained that the build carries. Workers present the grant to obtain credentials for the hosts they access. The supported schemas are grpcs (grpc with TLS enabled), unix (local UNIX sockets) and grpc to loopback addresses, as the user's credentials are sent to it.",
+		flagType:    stringFlagType{},
 	},
 	{
 		longName:    "enable_platform_specific_config",
@@ -216,6 +246,11 @@ var commonFlags = []flag{
 		longName:    "remote_instance_name",
 		description: "Value to pass as instance_name in the remote execution API.",
 		flagType:    stringFlagType{},
+	},
+	{
+		longName:    "repo_credential_hosts",
+		description: "Names hosts for which the commands that module extensions and repository rules run through execute() may obtain credentials from the worker, in the form of [<rule>=]<host>[,<host>...]. <rule> is either the canonical Starlark identifier of a single module extension or repository rule (e.g., \"@@bazel_tools+//tools/build_defs/repo:git.bzl%git_repository\"), or just its name (e.g., \"git_repository\"), which applies to all module extensions and repository rules having that name, including those of dependencies. Prefer the former, as it prevents dependencies from obtaining credentials by declaring a rule having the same name. They may still do so by using the rule itself, if its attributes can make it run commands (e.g., patch_cmds of git_repository). The identifier takes precedence over the name, which takes precedence over the value without <rule>, which applies to all module extensions and repository rules, including those of dependencies. As identifiers contain the canonical name of a repo, they need to be updated if that repo is renamed (e.g., by using multiple versions of a module); if they are not, the value for the name or the one without <rule> applies. Without such a value, commands may not obtain credentials for any host. Lists of hosts are not merged: if a rule is provided multiple times, the last value wins, and an empty list gives a rule no hosts. The results of commands depend on whether the build may obtain credentials for each of the hosts listed, so listing fewer hosts lets more results be shared. Hosts that are only accessed through download() need not be listed. Requires --credential_service.",
+		flagType:    stringListFlagType{},
 	},
 	{
 		longName:    "repo_env",

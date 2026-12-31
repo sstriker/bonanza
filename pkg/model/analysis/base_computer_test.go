@@ -81,6 +81,8 @@ func newBaseComputerTester(ctrl *gomock.Controller) *baseComputerTester {
 			buildFileBuiltins,
 			semaphore.NewWeighted(1),
 			model_encoding.NewBinaryEncoderFactory(true),
+			/* credentialGrant = */ nil,
+			/* buildAuthorization = */ nil,
 		),
 		parsedObjectPoolIngester: parsedObjectPoolIngester,
 		filePool:                 filePool,
@@ -233,17 +235,6 @@ func (bct *baseComputerTester) expectGetDirectoryAccessParametersObject(t *testi
 
 // newDirectoryReaders returns the readers of directories that analysis
 // functions obtain from DirectoryAccessParameters.
-func (bct *baseComputerTester) newDirectoryReaders() *model_analysis.DirectoryReaders[model_core.CreatedObjectTree] {
-	return &model_analysis.DirectoryReaders[model_core.CreatedObjectTree]{
-		DirectoryEntries: model_parser.LookupParsedObjectReader(
-			bct.parsedObjectPoolIngester,
-			model_parser.NewProtoObjectParser[model_core.CreatedObjectTree, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](),
-		),
-	}
-}
-
-// newDirectoryReaders creates the readers that analysis functions
-// obtain through DirectoryAccessParameters.
 func (bct *baseComputerTester) newDirectoryReaders() *model_analysis.DirectoryReaders[model_core.CreatedObjectTree] {
 	return &model_analysis.DirectoryReaders[model_core.CreatedObjectTree]{
 		DirectoryEntries: model_parser.LookupParsedObjectReader(

@@ -12,12 +12,15 @@ import (
 	"strconv"
 	"time"
 
+	"bonanza.build/pkg/credentials"
+	"bonanza.build/pkg/credentials/endpoint"
 	model_command "bonanza.build/pkg/model/command"
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_executewithstorage "bonanza.build/pkg/model/executewithstorage"
 	model_filesystem_virtual "bonanza.build/pkg/model/filesystem/virtual"
 	model_parser "bonanza.build/pkg/model/parser"
 	"bonanza.build/pkg/proto/configuration/bonanza_worker"
+	credentials_pb "bonanza.build/pkg/proto/credentials"
 	remoteworker_pb "bonanza.build/pkg/proto/remoteworker"
 	dag_pb "bonanza.build/pkg/proto/storage/dag"
 	object_pb "bonanza.build/pkg/proto/storage/object"
@@ -114,6 +117,32 @@ func main() {
 			return util.StatusWrap(err, "Failed to create file pool")
 		}
 
+		// Credential service from which credentials are obtained
+		// on behalf of commands of builds that carry a grant.
+		// Commands can only be offered credentials by runners that
+		// have a credential helper. Reject configurations in which
+		// either is missing, as actions that carry a grant would
+		// fail at execution time.
+		var credentialsClient credentials_pb.CredentialsClient
+		credentialServiceGRPCClient := configuration.GetCredentialServiceGrpcClient()
+		for _, buildDirectoryConfiguration := range configuration.GetBuildDirectories() {
+			for i, runnerConfiguration := range buildDirectoryConfiguration.GetRunners() {
+				if (credentialServiceGRPCClient != nil) != (runnerConfiguration.GetCredentialHelperPath() != "") {
+					return status.Errorf(codes.InvalidArgument, "Runner at index %d of build directory %#v: a credential service gRPC client and a credential helper path must be configured together", i, buildDirectoryConfiguration.GetMount().GetMountPath())
+				}
+			}
+		}
+		if credentialServiceGRPCClient != nil {
+			if err := credentials.CheckClientTransportSecurity(credentialServiceGRPCClient); err != nil {
+				return util.StatusWrap(err, "Invalid credential service gRPC client")
+			}
+			credentialServiceConnection, err := grpcClientFactory.NewClientFromConfiguration(credentialServiceGRPCClient, dependenciesGroup)
+			if err != nil {
+				return util.StatusWrap(err, "Failed to create credential service gRPC client")
+			}
+			credentialsClient = credentials_pb.NewCredentialsClient(credentialServiceConnection)
+		}
+
 		objectStoreSemaphore := semaphore.NewWeighted(configuration.GetObjectStoreConcurrency())
 		for _, buildDirectoryConfiguration := range configuration.GetBuildDirectories() {
 			mount, handleAllocator, err := virtual_configuration.NewMountFromConfiguration(
@@ -198,6 +227,19 @@ func main() {
 				}
 				runnerClient := runner_pb.NewRunnerClient(runnerConnection)
 
+				credentialEndpointFactory := endpoint.UnavailableFactory
+				if credentialHelperPath := runnerConfiguration.GetCredentialHelperPath(); credentialHelperPath != "" {
+					buildDirectoriesPath, scopeWalker := path.EmptyBuilder.Join(path.VoidScopeWalker)
+					if err := path.Resolve(path.LocalFormat.NewParser(buildDirectoryConfiguration.GetMount().GetMountPath()), scopeWalker); err != nil {
+						return util.StatusWrap(err, "Failed to resolve build directory mount path")
+					}
+					credentialEndpointFactory = endpoint.NewFactory(
+						credentialsClient,
+						buildDirectoriesPath,
+						path.LocalFormat.NewParser(credentialHelperPath),
+					)
+				}
+
 				for threadID := uint64(0); threadID < runnerConfiguration.GetConcurrency(); threadID++ {
 					suspendableClock := re_clock.NewSuspendableClock(
 						clock.SystemClock,
@@ -240,6 +282,7 @@ func main() {
 						maximumExecutionTimeoutCompensation,
 						workerID,
 						model_encoding.NewBinaryEncoderFactory(configuration.GetPermitUnencryptedBinaryEncoders()),
+						credentialEndpointFactory,
 					)
 
 					client, err := remoteworker.NewClient(

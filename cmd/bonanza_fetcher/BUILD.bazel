@@ -8,11 +8,13 @@ go_library(
     importpath = "bonanza.build/cmd/bonanza_fetcher",
     visibility = ["//visibility:private"],
     deps = [
+        "//pkg/credentials",
         "//pkg/model/encoding",
         "//pkg/model/executewithstorage",
         "//pkg/model/fetch",
         "//pkg/model/parser",
         "//pkg/proto/configuration/bonanza_fetcher",
+        "//pkg/proto/credentials",
         "//pkg/proto/remoteworker",
         "//pkg/proto/storage/dag",
         "//pkg/proto/storage/object",

@@ -14,6 +14,7 @@ func TestGetRepoPlatforms(t *testing.T) {
 	}
 
 	noVariables := map[string]string{}
+	noNames := map[string]struct{}{}
 	lookupEnv := func(name string) (string, bool) {
 		value, ok := map[string]string{"CLIENT": "from client"}[name]
 		return value, ok
@@ -39,10 +40,10 @@ func TestGetRepoPlatforms(t *testing.T) {
 		}, noVariables, lookupEnv)
 		require.NoError(t, err)
 		require.Equal(t, []repoPlatform{
-			{name: path.MustNewComponent("linux"), execPKIXPublicKey: []byte("linux key"), osArch: "amd64", osName: "linux", environment: noVariables},
-			{name: path.MustNewComponent("macos"), execPKIXPublicKey: []byte("macos key!"), osArch: "aarch64", osName: "mac os x", environment: noVariables},
-			{name: path.MustNewComponent("none"), environment: noVariables},
-			{name: path.MustNewComponent("riscv host+"), execPKIXPublicKey: []byte("riscv key"), environment: noVariables},
+			{name: path.MustNewComponent("linux"), execPKIXPublicKey: []byte("linux key"), osArch: "amd64", osName: "linux", environment: noVariables, platformEnvironmentNames: noNames},
+			{name: path.MustNewComponent("macos"), execPKIXPublicKey: []byte("macos key!"), osArch: "aarch64", osName: "mac os x", environment: noVariables, platformEnvironmentNames: noNames},
+			{name: path.MustNewComponent("none"), environment: noVariables, platformEnvironmentNames: noNames},
+			{name: path.MustNewComponent("riscv host+"), execPKIXPublicKey: []byte("riscv key"), environment: noVariables, platformEnvironmentNames: noNames},
 		}, platforms)
 	})
 
@@ -55,8 +56,8 @@ func TestGetRepoPlatforms(t *testing.T) {
 		}, noVariables, lookupEnv)
 		require.NoError(t, err)
 		require.Equal(t, []repoPlatform{
-			{name: path.MustNewComponent("linux"), execPKIXPublicKey: []byte("new"), osArch: "amd64", osName: "linux", environment: noVariables},
-			{name: path.MustNewComponent("macos"), execPKIXPublicKey: []byte("new"), osArch: "aarch64", osName: "macos", environment: noVariables},
+			{name: path.MustNewComponent("linux"), execPKIXPublicKey: []byte("new"), osArch: "amd64", osName: "linux", environment: noVariables, platformEnvironmentNames: noNames},
+			{name: path.MustNewComponent("macos"), execPKIXPublicKey: []byte("new"), osArch: "aarch64", osName: "macos", environment: noVariables, platformEnvironmentNames: noNames},
 		}, platforms)
 	})
 
@@ -82,19 +83,22 @@ func TestGetRepoPlatforms(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []repoPlatform{
 			{
-				name:              path.MustNewComponent("linux"),
-				execPKIXPublicKey: []byte("linux key"),
-				environment:       map[string]string{"PATH": "/usr/bin", "UNSET": "global", "CLIENT": "global"},
+				name:                     path.MustNewComponent("linux"),
+				execPKIXPublicKey:        []byte("linux key"),
+				environment:              map[string]string{"PATH": "/usr/bin", "UNSET": "global", "CLIENT": "global"},
+				platformEnvironmentNames: noNames,
 			},
 			{
-				name:              path.MustNewComponent("macos"),
-				execPKIXPublicKey: []byte("macos key"),
-				environment:       map[string]string{"PATH": "/usr/bin", "UNSET": "global", "CLIENT": "global", "EXTRA": "1"},
+				name:                     path.MustNewComponent("macos"),
+				execPKIXPublicKey:        []byte("macos key"),
+				environment:              map[string]string{"PATH": "/usr/bin", "UNSET": "global", "CLIENT": "global", "EXTRA": "1"},
+				platformEnvironmentNames: map[string]struct{}{"EXTRA": {}},
 			},
 			{
-				name:              path.MustNewComponent("windows"),
-				execPKIXPublicKey: []byte("windows key"),
-				environment:       map[string]string{"PATH": "C:\\Windows;C:\\a=b", "UNSET": "global", "CLIENT": "from client", "EMPTY": ""},
+				name:                     path.MustNewComponent("windows"),
+				execPKIXPublicKey:        []byte("windows key"),
+				environment:              map[string]string{"PATH": "C:\\Windows;C:\\a=b", "UNSET": "global", "CLIENT": "from client", "EMPTY": ""},
+				platformEnvironmentNames: map[string]struct{}{"PATH": {}, "CLIENT": {}, "EMPTY": {}},
 			},
 		}, platforms)
 		require.Equal(t, map[string]string{"PATH": "/usr/bin", "UNSET": "global", "CLIENT": "global"}, repoEnvironment)
