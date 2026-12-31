@@ -7,6 +7,7 @@ import (
 	"bonanza.build/pkg/bazelclient/formatted"
 	"bonanza.build/pkg/encoding/protorecord/reflection"
 	model_core "bonanza.build/pkg/model/core"
+	model_evaluation "bonanza.build/pkg/model/evaluation"
 	"bonanza.build/pkg/model/render"
 	"bonanza.build/pkg/storage/object"
 )
@@ -114,21 +115,59 @@ func (mf *messageFormatter) formatSegments(segments []render.Segment) formatted.
 			node = formatted.Text(segment.Text)
 		}
 
-		if link := segment.Link; link != nil {
-			pathComponents := slices.Concat(
-				mf.objectPathPrefix,
-				[]string{
-					model_core.DecodableLocalReferenceToString(link.Reference),
-					link.ObjectType,
-				},
-			)
-			if linkURL, ok := mf.browser.getURL(pathComponents...); ok {
-				node = formatted.Link(linkURL, node)
-			}
+		if segment.Link != nil {
+			node = mf.formatLink(segment.Link, node)
 		}
 		parts = append(parts, node)
 	}
 	return formatted.Join(parts...)
+}
+
+// formatLink lets text link to the page of an object in the Bonanza
+// Browser. If the location of the Bonanza Browser is not known, the text
+// is returned as is.
+func (mf *messageFormatter) formatLink(link *render.LinkTarget, node formatted.Node) formatted.Node {
+	pathComponents := slices.Concat(
+		mf.objectPathPrefix,
+		[]string{
+			model_core.DecodableLocalReferenceToString(link.Reference),
+			link.ObjectType,
+		},
+	)
+	if linkURL, ok := mf.browser.getURL(pathComponents...); ok {
+		return formatted.Link(linkURL, node)
+	}
+	return node
+}
+
+// formatKeyDescription converts a human readable description of an
+// evaluation key to formatted text. If the description does not contain
+// any of the key's fields, it is identical for all keys of the same
+// type. Let it link to the first object to which the key refers. For
+// actions, this makes it possible to tell them apart.
+func (mf *messageFormatter) formatKeyDescription(description model_evaluation.MessageDescription, key model_core.Message[reflection.DynamicMessage, object.LocalReference]) formatted.Node {
+	node := formatMessageDescription(description)
+	for _, segment := range description.Segments {
+		if segment.IsField {
+			return node
+		}
+	}
+	for _, block := range render.Layout(mf.message(key), render.LayoutOptions{SingleLine: true}) {
+		rows := [][][]render.Segment{{block.Segments}}
+		if block.Table != nil {
+			rows = block.Table.Rows
+		}
+		for _, row := range rows {
+			for _, cell := range row {
+				for _, segment := range cell {
+					if segment.Link != nil {
+						return mf.formatLink(segment.Link, node)
+					}
+				}
+			}
+		}
+	}
+	return node
 }
 
 // abbreviateReference shortens a quoted reference to an object. As
