@@ -350,6 +350,21 @@ the repos root directory. Neither causes fetching the repo to fail.
 `maximum_symlink_escapement_levels` is used to skip subtrees that
 cannot contain any escaping symbolic links.
 
+**Outputs of targets.** Repo rules may call `repository_ctx.build()`,
+which is an extension that Bazel does not provide. It takes a list of
+labels of targets, builds these using an empty configuration, and
+returns a dict that maps each label to the paths of the files in
+`DefaultInfo.files`. Like when evaluating actions, `FileRoot` is
+requested for each output file, and `SourceTree` for each source file.
+Output files are placed in `bazel-out/` in the input root, next to
+`external/`. Commands run through `repository_ctx.execute()` can
+therefore use software that is built as part of the same build. As a
+consequence, `SourceTree` and `ConfiguredTarget` may depend on each
+other. If a repo rule builds a target that needs the repo itself, the
+evaluator reports a cyclic dependency. Module extensions don't provide
+this function, as all of them need to be evaluated before any target can
+be configured.
+
 **Other repos.** Repos fetched from a registry, overridden using local
 overrides, and the main repo are placed into an empty repos root
 directory as is. These practically never contain symbolic links
