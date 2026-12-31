@@ -18194,6 +18194,7 @@ func (b *RawActionResultBuilder) Build() protorecord.Built[RawActionResultView] 
 // RawActionResult_KeyBuilder constructs message bonanza.model.analysis.RawActionResult.Key.
 type RawActionResult_KeyBuilder struct {
 	f1    protorecord.Built[ExecuteRequestView]
+	f2    FailureDeclaration
 	state uint8
 }
 
@@ -18206,9 +18207,21 @@ func (b *RawActionResult_KeyBuilder) SetExecuteRequest(value protorecord.Built[E
 	return b
 }
 
+// SetFailureDeclaration sets field failure_declaration.
+func (b *RawActionResult_KeyBuilder) SetFailureDeclaration(value FailureDeclaration) *RawActionResult_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
 // HasExecuteRequest returns whether field execute_request is set.
 func (b *RawActionResult_KeyBuilder) HasExecuteRequest() bool {
 	return b.f1.IsSet()
+}
+
+// GetFailureDeclaration returns the value of field failure_declaration.
+func (b *RawActionResult_KeyBuilder) GetFailureDeclaration() FailureDeclaration {
+	return b.f2
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -18222,14 +18235,18 @@ func (b *RawActionResult_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadF
 		payloadsSize += uint64(b.f1.SizeBytes())
 		flags |= b.f1.Flags()
 	}
+	if !(b.f2 == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(protorecord.SizeInt(int64(b.f2)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *RawActionResult_KeyBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [1]int
-	var layouts [1]protorecord.FieldLayout
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -18239,12 +18256,20 @@ func (b *RawActionResult_KeyBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if !(b.f2 == 0) {
+		mask |= 0x8
+		sizes[n] = protorecord.SizeInt(int64(b.f2))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
 	if mask&0x4 != 0 {
 		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = protorecord.AppendInt(dst, int64(b.f2))
 	}
 	return dst
 }

@@ -27,6 +27,8 @@ import (
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
+
+	"google.golang.org/grpc/status"
 )
 
 var commandActionObjectType = util.Must(protorecord.NewKey(model_command_pb.ActionView{}.Type()))
@@ -96,6 +98,33 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 		return PatchedRawActionResultValue[TMetadata]{}, errors.New("worker did not return a result")
 	}
 
+	result, err := actionEncoders.Readers.CommandResult.ReadObject(ctx, *resultReference)
+	if err != nil {
+		return PatchedRawActionResultValue[TMetadata]{}, fmt.Errorf("failed to read result: %w", err)
+	}
+
+	// Workers report that the command did not run to completion
+	// (e.g., due to a timeout, or a failure to download inputs, to
+	// start the command or to capture its outputs) through the
+	// status of the result. Such results say more about the worker
+	// than about the action. Return them to the caller, so that it
+	// can report the failure (e.g., a test that timed out), but
+	// don't let them be written to the evaluation cache, so that
+	// subsequent builds run the action again. This is in line with
+	// the remote execution API, which says that results having a
+	// status other than OK must not be cached.
+	//
+	// Results of commands that ran to completion with a non-zero
+	// exit code are only written to the evaluation cache if the
+	// requester reads the exit code as data. Otherwise the result is
+	// a failure (e.g., a compilation error or a failed test), which
+	// subsequent builds need to retry. A cache hit of this key or of
+	// any key depending on it would prevent that.
+	if status.ErrorProto(result.Message.GetStatus().ToProto()) != nil ||
+		(result.Message.GetExitCode() != 0 && key.Message.GetFailureDeclaration() != model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA) {
+		e.TaintValue()
+	}
+
 	return model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_analysis_pb.RawActionResult_ValueBuilder {
 		return (&model_analysis_pb.RawActionResult_ValueBuilder{}).SetResultReference(patcher.AddDecodableReference(
 			model_core.CopyDecodable(
@@ -105,6 +134,10 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 		).Build())
 	}), nil
 }
+
+// RawActionResultEnvironmentForTesting is used to generate mocks for
+// unit testing ComputeRawActionResultValue().
+type RawActionResultEnvironmentForTesting RawActionResultEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
 
 // convertDictToEnvironmentVariableList converts a map of environment
 // variables to a B-tree that can be embedded into a Command.

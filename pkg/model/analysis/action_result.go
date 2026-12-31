@@ -15,7 +15,9 @@ import (
 
 func (baseComputer[TReference, TMetadata]) ComputeActionResultValue(ctx context.Context, key model_core.Message[model_analysis_pb.ActionResult_KeyView, TReference], e ActionResultEnvironment[TReference, TMetadata]) (PatchedActionResultValue[TMetadata], error) {
 	// Reject requests that don't declare how failures are treated
-	// before executing anything.
+	// before executing anything. The declaration is part of the key
+	// of RawActionResult, which uses it to determine whether its
+	// value may be cached.
 	failureDeclaration := key.Message.GetFailureDeclaration()
 	switch failureDeclaration {
 	case model_analysis_pb.FailureDeclaration_FAILURE_IS_ERROR,
@@ -29,7 +31,8 @@ func (baseComputer[TReference, TMetadata]) ComputeActionResultValue(ctx context.
 	rawActionResultValue := e.GetRawActionResultValue(
 		model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_analysis_pb.RawActionResult_KeyBuilder {
 			return (&model_analysis_pb.RawActionResult_KeyBuilder{}).
-				SetExecuteRequest(model_core.Patch(e, model_core.Nested(key, key.Message.GetExecuteRequest())).Merge(patcher))
+				SetExecuteRequest(model_core.Patch(e, model_core.Nested(key, key.Message.GetExecuteRequest())).Merge(patcher)).
+				SetFailureDeclaration(failureDeclaration)
 		}),
 	)
 	if !gotActionEncoders || !rawActionResultValue.IsSet() {

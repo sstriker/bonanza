@@ -146,7 +146,7 @@
             "StarlarkValueEncoders"
          ],
          "isLookup": false,
-         "keyContainsReferences": true
+         "keyContainsMessages": true
       },
       "ConfiguredAspect": {
          "dependsOn": [
@@ -694,7 +694,8 @@
          ],
          "hasProgress": true,
          "isLookup": false,
-         "keyContainsMessages": true
+         "keyContainsMessages": true,
+         "taintsValue": true
       },
       "RegisteredExecutionPlatforms": {
          "dependsOn": [
@@ -1077,7 +1078,7 @@
             "SourceTree"
          ],
          "isLookup": false,
-         "keyContainsReferences": true
+         "keyContainsMessages": true
       },
       "TestSuiteTests": {
          "dependsOn": [

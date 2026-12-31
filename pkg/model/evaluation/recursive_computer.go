@@ -1172,6 +1172,11 @@ type recursivelyComputingEnvironment[TReference object.BasicReference, TMetadata
 	err                        error
 	missingDependencies        map[*KeyState[TReference, TMetadata]]struct{}
 	directVariableDependencies map[*KeyState[TReference, TMetadata]]struct{}
+
+	// Set if the evaluation function called TaintValue(), or if it
+	// obtained the value of a tainted dependency. The value of the
+	// key then cannot be written to the cache.
+	tainted bool
 }
 
 func (e *recursivelyComputingEnvironment[TReference, TMetadata]) setError(err error) {
@@ -1251,6 +1256,9 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getValueState(p
 	}
 	if ks.valueState.isVariableDependency() {
 		e.directVariableDependencies[ks] = struct{}{}
+		if isTainted(ks.valueState) {
+			e.tainted = true
+		}
 	}
 	return ks, ks.valueState, key.Message.GetType().String()
 }
@@ -1287,6 +1295,10 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) GetValue(patche
 		return model_core.TopLevelMessage[any, TReference]{}
 	}
 	return model_core.NewTopLevelMessage(value, marshaledValue.OutgoingReferences)
+}
+
+func (e *recursivelyComputingEnvironment[TReference, TMetadata]) TaintValue() {
+	e.tainted = true
 }
 
 func (e *recursivelyComputingEnvironment[TReference, TMetadata]) GetObject(patchedKey model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], TMetadata]) (any, bool) {
@@ -1565,7 +1577,7 @@ func sortedKeyStates[TReference object.BasicReference, TMetadata model_core.Refe
 //
 // This function must be called with the RecursiveComputer's lock held,
 // and may only be called against dependencies that have been evaluated
-// successfully and are variable.
+// successfully, are variable, and are not tainted.
 func computeDependenciesHash[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](dependencies []*KeyState[TReference, TMetadata], granularity cacheLookupGranularity) [sha256.Size]byte {
 	hasher := sha256.New()
 	for _, ksDep := range dependencies {
@@ -1705,18 +1717,20 @@ type valueState[TReference object.BasicReference, TMetadata model_core.Reference
 	// Get a reference of a DependenciesHashRecord message
 	// containing the key and value. This reference is necessary
 	// when performing cache lookups for keys that depend on this
-	// one.
+	// one. This method may only be called if the key is not
+	// tainted.
 	getDependenciesHashRecordReference() object.LocalReference
 	// Get the number of levels of graphlets contained in the one
 	// returned by getGraphlet(), including the graphlet itself. This
 	// is used to prevent graphlets of keys that depend on this one
 	// from becoming too tall. This method may only be called if
-	// isVariableDependency() returns true.
+	// isVariableDependency() returns true and the key is not
+	// tainted.
 	getGraphletHeight() uint32
 
 	// Returns true if the value state is an
-	// injectedValueState, or transitively depends on at
-	// least one injectedValueState.
+	// injectedValueState, transitively depends on at
+	// least one injectedValueState, or is a taintedValueState.
 	//
 	// If this method returns false, it means that the evaluated
 	// value is constant for the current set of injected keys, and
@@ -1778,8 +1792,10 @@ func (computingValueState[TReference, TMetadata]) disableCacheLookup() valueStat
 
 func (vs *computingValueState[TReference, TMetadata]) gotFailedDependency(err NestedError[TReference, TMetadata]) valueState[TReference, TMetadata] {
 	return &evaluationFailedValueState[TReference, TMetadata]{
-		err:                        err,
-		directVariableDependencies: vs.previousDirectVariableDependencies,
+		hoistingValueState: hoistingValueState[TReference, TMetadata]{
+			directVariableDependencies: vs.previousDirectVariableDependencies,
+		},
+		err: err,
 	}
 }
 
@@ -1853,9 +1869,9 @@ func (earlyFailedValueState[TReference, TMetadata]) getHoistedDependencies() []*
 
 type evaluationFailedValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	evaluatedValueState[TReference, TMetadata]
+	hoistingValueState[TReference, TMetadata]
 
-	err                        error
-	directVariableDependencies []*KeyState[TReference, TMetadata]
+	err error
 }
 
 func (vs *evaluationFailedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) (valueState[TReference, TMetadata], error) {
@@ -1883,23 +1899,81 @@ func (evaluationFailedValueState[TReference, TMetadata]) isVariableDependency() 
 }
 
 func (vs *evaluationFailedValueState[TReference, TMetadata]) getGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
+	graphlet, err := vs.buildHoistingGraphlet(ctx, rc, model_core.TopLevelMessage[[]byte, TReference]{})
+	return vs, graphlet, err
+}
+
+// hoistingValueState is embedded into value states of keys whose value
+// is never stored in the cache. As there is no point in giving the
+// graphlets of such keys nested dependencies, all dependencies are
+// hoisted.
+type hoistingValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	directVariableDependencies []*KeyState[TReference, TMetadata]
+}
+
+// buildHoistingGraphlet builds a graphlet containing a given value, in
+// which all dependencies are hoisted. Keys whose evaluation failed
+// have no value, in which case the value is left empty.
+func (vs *hoistingValueState[TReference, TMetadata]) buildHoistingGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], value model_core.TopLevelMessage[[]byte, TReference]) (model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
 	patchedGraphlet, err := rc.buildGraphlet(
 		ctx,
-		model_core.TopLevelMessage[[]byte, TReference]{},
+		value,
 		vs.directVariableDependencies,
 		model_core.PatchedMessage[[]evaluationsNode, TMetadata]{},
 	)
 	if err != nil {
-		return vs, model_core.Message[model_evaluation_pb.GraphletView, TReference]{}, err
+		return model_core.Message[model_evaluation_pb.GraphletView, TReference]{}, err
 	}
-	return vs, model_core.Unpatch(rc.objectManager, model_core.BuildPatched(patchedGraphlet)).Decay(), nil
+	return model_core.Unpatch(rc.objectManager, model_core.BuildPatched(patchedGraphlet)).Decay(), nil
 }
 
-func (vs *evaluationFailedValueState[TReference, TMetadata]) getHoistedDependencies() []*KeyState[TReference, TMetadata] {
-	// Given that errors are never stored in the cache, there is no
-	// point in giving these nodes nested dependencies. Hoist
-	// everything.
+func (vs *hoistingValueState[TReference, TMetadata]) getHoistedDependencies() []*KeyState[TReference, TMetadata] {
 	return vs.directVariableDependencies
+}
+
+// taintedValueState is the value state of a key whose evaluation
+// function called TaintValue(), or that obtained the value of a tainted
+// key. Its value is returned to the keys that depend on it, but neither
+// it nor anything derived from it is written to the cache: no initial
+// lookup result, graphlet or value is uploaded, and no tag is written.
+// It also cannot be used to look up cache entries of keys that depend
+// on it, as subsequent builds would then obtain these entries without
+// evaluating the tainted key.
+type taintedValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	evaluatedValueState[TReference, TMetadata]
+	computedValueState[TReference, TMetadata]
+	hoistingValueState[TReference, TMetadata]
+}
+
+// isTainted returns whether the value of a key is tainted, meaning that
+// it may not be written to the cache, nor be used to look up cache
+// entries of keys that depend on it.
+func isTainted[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](vs valueState[TReference, TMetadata]) bool {
+	_, ok := vs.(*taintedValueState[TReference, TMetadata])
+	return ok
+}
+
+func (vs *taintedValueState[TReference, TMetadata]) upload(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata], mustUploadGraphlet bool) (valueState[TReference, TMetadata], error) {
+	return vs, nil
+}
+
+func (vs *taintedValueState[TReference, TMetadata]) getGraphlet(ctx context.Context, rc *RecursiveComputer[TReference, TMetadata], ks *KeyState[TReference, TMetadata]) (valueState[TReference, TMetadata], model_core.Message[model_evaluation_pb.GraphletView, TReference], error) {
+	// The graphlet is only needed to return the value to the
+	// client, as it is never written to the cache.
+	graphlet, err := vs.buildHoistingGraphlet(ctx, rc, vs.value)
+	return vs, graphlet, err
+}
+
+func (taintedValueState[TReference, TMetadata]) getDependenciesHashRecordReference() object.LocalReference {
+	panic("tainted keys cannot be used to look up cache entries")
+}
+
+func (taintedValueState[TReference, TMetadata]) getGraphletHeight() uint32 {
+	panic("tainted keys cannot be nested into graphlets of keys that depend on them")
+}
+
+func (taintedValueState[TReference, TMetadata]) isVariableDependency() bool {
+	return true
 }
 
 type noDependenciesValueState[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
@@ -2158,7 +2232,13 @@ func (vs *lookingUpValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 		for _, ksDep := range dependencies {
 			if vsDep := ksDep.valueState; !vsDep.isEvaluated() {
 				unevaluatedDependencies = append(unevaluatedDependencies, ksDep)
-			} else if vsDep.getError() != nil || !vsDep.isVariableDependency() {
+			} else if vsDep.getError() != nil || !vsDep.isVariableDependency() || isTainted(vsDep) {
+				// Tainted dependencies have a value that
+				// may not be used to look up cache
+				// entries. Fall back to a lookup at
+				// value granularity, or to computing the
+				// key, in which case it gets tainted as
+				// well.
 				usable = false
 				break
 			}
@@ -2321,16 +2401,20 @@ func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 			missingDependencies, err := e.getMissingDependenciesOrError()
 			if err != nil {
 				return &evaluationFailedValueState[TReference, TMetadata]{
-					err:                        err,
-					directVariableDependencies: sortedKeyStates(e.directVariableDependencies),
+					hoistingValueState: hoistingValueState[TReference, TMetadata]{
+						directVariableDependencies: sortedKeyStates(e.directVariableDependencies),
+					},
+					err: err,
 				}, nil
 			}
 			vs.previousDirectVariableDependencies = sortedKeyStates(e.directVariableDependencies)
 			return vs, missingDependencies
 		}
 		return &evaluationFailedValueState[TReference, TMetadata]{
-			err:                        err,
-			directVariableDependencies: sortedKeyStates(e.directVariableDependencies),
+			hoistingValueState: hoistingValueState[TReference, TMetadata]{
+				directVariableDependencies: sortedKeyStates(e.directVariableDependencies),
+			},
+			err: err,
 		}, nil
 	}
 	if e.err != nil || len(e.missingDependencies) != 0 {
@@ -2345,6 +2429,26 @@ func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 	marshaledValue := model_core.UnpatchPayload(rc.objectManager, value)
 	// Values that are too large to be stored fail evaluation,
 	// instead of failing the upload into the cache.
+	if e.tainted {
+		// Tainted values are not written to the cache, but are
+		// still part of the graphlet that is returned to the
+		// client. Apply the same limit as for other keys.
+		hoistingValueState := hoistingValueState[TReference, TMetadata]{
+			directVariableDependencies: sortedKeyStates(e.directVariableDependencies),
+		}
+		if _, err := rc.computeDependenciesHashRecordReference(ks.keyReference, marshaledValue); err != nil {
+			return &evaluationFailedValueState[TReference, TMetadata]{
+				hoistingValueState: hoistingValueState,
+				err:                err,
+			}, nil
+		}
+		return &taintedValueState[TReference, TMetadata]{
+			computedValueState: computedValueState[TReference, TMetadata]{
+				value: marshaledValue,
+			},
+			hoistingValueState: hoistingValueState,
+		}, nil
+	}
 	if len(e.directVariableDependencies) == 0 {
 		// Check the size of the LookupResult that stores the
 		// value in the cache. Its size can be computed without
@@ -2374,8 +2478,10 @@ func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Conte
 	dependenciesHashRecordReference, err := rc.computeDependenciesHashRecordReference(ks.keyReference, marshaledValue)
 	if err != nil {
 		return &evaluationFailedValueState[TReference, TMetadata]{
-			err:                        err,
-			directVariableDependencies: directVariableDependencies,
+			hoistingValueState: hoistingValueState[TReference, TMetadata]{
+				directVariableDependencies: directVariableDependencies,
+			},
+			err: err,
 		}, nil
 	}
 	return rc.newVariableDependenciesComputedValueState(ks, directVariableDependencies, marshaledValue, dependenciesHashRecordReference), nil
