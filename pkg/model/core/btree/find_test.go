@@ -10,6 +10,38 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// parentOnlySummarizer is a summarizer that does not permit computing
+// the summaries of leaves.
+type parentOnlySummarizer struct {
+	btree.NoSummarizer[wellknown.StringValueView]
+}
+
+func (parentOnlySummarizer) LeafFromView(wellknown.StringValueView) (struct{}, error) {
+	panic("summaries of leaves should not be computed")
+}
+
+func TestFind(t *testing.T) {
+	// Computing the summary of a leaf may be expensive. As the
+	// summaries of nodes preceding the leaf are not returned, they
+	// should not be computed.
+	for _, value := range []string{"b", "d", "f", "h", "j"} {
+		leaf, err := btree.Find(
+			t.Context(),
+			nil,
+			newStringNodes("b", "d", "f", "h", "j"),
+			btree.Summarizer[wellknown.StringValueView, wellknown.EmptyView, struct{}](parentOnlySummarizer{}),
+			func(leaf wellknown.StringValueView) int {
+				return strings.Compare(value, leaf.GetValue())
+			},
+			func(struct{}) int {
+				panic("B-tree does not contain any parent nodes")
+			},
+		)
+		require.NoError(t, err)
+		require.Equal(t, value, leaf.Message.GetValue())
+	}
+}
+
 func TestFindWithPredecessors(t *testing.T) {
 	nodes := newStringNodes("b", "d", "f", "h", "j")
 	find := func(value string) (wellknown.StringValueView, int) {
