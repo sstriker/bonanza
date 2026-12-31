@@ -10,6 +10,7 @@ go_library(
     deps = [
         "//pkg/credentials",
         "//pkg/credentials/endpoint",
+        "//pkg/jobserver",
         "//pkg/model/command",
         "//pkg/model/encoding",
         "//pkg/model/executewithstorage",

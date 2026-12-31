@@ -2,7 +2,9 @@ package command
 
 import (
 	"context"
+	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"bonanza.build/pkg/credentials/endpoint"
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
+	"bonanza.build/pkg/jobserver"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
 	"bonanza.build/pkg/model/core/spill"
@@ -59,6 +62,8 @@ var (
 	temporaryDirectoryComponent = path.MustNewComponent("tmp")
 	checkReadinessComponent     = path.MustNewComponent("check_readiness")
 	stableInputRootComponent    = path.MustNewComponent("stable")
+	jobserverDirectoryComponent = path.MustNewComponent("jobserver")
+	jobserverFIFOComponent      = path.MustNewComponent("fifo")
 )
 
 // capturingErrorLogger is an error logger that stores up to a single
@@ -123,6 +128,8 @@ type localExecutor struct {
 	workerID                            map[string]string
 	binaryEncoderFactory                model_encoding.BinaryEncoderFactory
 	credentialEndpointFactory           endpoint.Factory
+	jobserverPool                       *jobserver.Pool
+	mountPath                           string
 }
 
 // NewLocalExecutor creates an executor of command actions, running them
@@ -135,6 +142,11 @@ type localExecutor struct {
 // through an endpoint created by credentialEndpointFactory. The
 // credentials themselves are never placed in the environment or the
 // file system of the command.
+//
+// If a jobserver pool is provided, actions are given access to it
+// through a FIFO that is stored in their build directory. To be able to
+// open it, the path at which the virtual file system is mounted needs to
+// be provided as well.
 func NewLocalExecutor(
 	objectDownloader object.Downloader[object.GlobalReference],
 	objectStoreSemaphore *semaphore.Weighted,
@@ -157,6 +169,8 @@ func NewLocalExecutor(
 	workerID map[string]string,
 	binaryEncoderFactory model_encoding.BinaryEncoderFactory,
 	credentialEndpointFactory endpoint.Factory,
+	jobserverPool *jobserver.Pool,
+	mountPath string,
 ) remoteworker.Executor[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]] {
 	e := &localExecutor{
 		objectDownloader:               objectDownloader,
@@ -186,6 +200,8 @@ func NewLocalExecutor(
 		workerID:                            workerID,
 		binaryEncoderFactory:                binaryEncoderFactory,
 		credentialEndpointFactory:           credentialEndpointFactory,
+		jobserverPool:                       jobserverPool,
+		mountPath:                           mountPath,
 	}
 	// TODO: Allow passing in StringTemplate through configuration.
 	for name, value := range environmentVariables {
@@ -459,6 +475,26 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 			return result
 		}
 
+		// Let the action know how to obtain slots from the
+		// jobserver. As this is not part of the action itself,
+		// the number of slots does not affect whether results of
+		// previous executions can be reused.
+		jobserverFIFOPath := buildDirectoryPath.
+			Append(jobserverDirectoryComponent).
+			Append(jobserverFIFOComponent).
+			GetUNIXString()
+		_, hasMakeflags := environmentVariables[makeflagsEnvironmentVariable]
+		useJobserver := e.jobserverPool != nil && !hasMakeflags
+		if useJobserver {
+			if environmentVariables == nil {
+				environmentVariables = map[string]*runner_pb.StringTemplate{}
+			}
+			environmentVariables[makeflagsEnvironmentVariable] = newJobserverMakeflags(
+				e.jobserverPool.Slots(),
+				jobserverFIFOPath,
+			)
+		}
+
 		// Error logger to terminate execution and capture I/O error events.
 		ctxWithIOError, cancelIOError := context.WithCancel(ctx)
 		defer cancelIOError()
@@ -602,12 +638,43 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 			setStatus(status.Convert(util.StatusWrap(err, "Failed to create initial children of build directory")))
 			return result
 		}
+		if useJobserver {
+			// Place the FIFO in a directory of its own, so that
+			// actions that create sandboxes of their own can
+			// easily mount it.
+			var attributes virtual.Attributes
+			jobserverDirectory, _, s := buildDirectory.VirtualMkdir(ctx, jobserverDirectoryComponent, &virtual.Attributes{}, 0, &attributes)
+			if s == virtual.StatusOK {
+				_, _, s = jobserverDirectory.VirtualMknod(
+					ctx,
+					jobserverFIFOComponent,
+					(&virtual.Attributes{}).SetFileType(filesystem.FileTypeFIFO),
+					0,
+					&attributes,
+				)
+			}
+			if s != virtual.StatusOK {
+				setStatus(status.New(codes.Internal, "Failed to create jobserver FIFO"))
+				return result
+			}
+		}
 
 		if err := e.topLevelDirectory.AddChild(ctx, buildDirectoryName, virtual.DirectoryChild{}.FromDirectory(buildDirectory)); err != nil {
 			setStatus(status.Convert(util.StatusWrap(err, "Failed to attach build directory")))
 			return result
 		}
 		defer e.topLevelDirectory.RemoveChild(buildDirectoryName)
+
+		if useJobserver {
+			releaseJobserver, err := e.jobserverPool.AddFIFO(
+				filepath.Join(e.mountPath, filepath.FromSlash(jobserverFIFOPath)),
+			)
+			if err != nil {
+				setStatus(status.Convert(util.StatusWrap(err, "Failed to provide access to jobserver")))
+				return result
+			}
+			defer releaseJobserver()
+		}
 
 		// TODO: This is currently needed, because NFSv4 caches
 		// directory entries even if we fully disable any form of
@@ -1148,4 +1215,22 @@ func newRunnerStringTemplate(template model_command_pb.StringTemplateView, input
 		}
 	}
 	return runnerTemplate, nil
+}
+
+// makeflagsEnvironmentVariable is the environment variable through which
+// GNU make and compatible tools discover the jobserver.
+const makeflagsEnvironmentVariable = "MAKEFLAGS"
+
+// newJobserverMakeflags creates the value of the MAKEFLAGS environment
+// variable that causes tools to use a given jobserver.
+func newJobserverMakeflags(slots int, fifoPath string) *runner_pb.StringTemplate {
+	return &runner_pb.StringTemplate{
+		Prefix: fmt.Sprintf("-j%d --jobserver-auth=fifo:", slots),
+		Parts: []*runner_pb.StringTemplate_Part{{
+			Directive: &runner_pb.StringTemplate_Part_BuildDirectoryAbsolutePath{
+				BuildDirectoryAbsolutePath: &emptypb.Empty{},
+			},
+			Suffix: "/" + fifoPath,
+		}},
+	}
 }

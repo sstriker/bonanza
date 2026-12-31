@@ -16,6 +16,7 @@ go_library(
         "//pkg/credentials/endpoint",
         "//pkg/encoding/protorecord",
         "//pkg/encoding/protorecord/wellknown",
+        "//pkg/jobserver",
         "//pkg/model/core",
         "//pkg/model/core/btree",
         "//pkg/model/core/spill",
