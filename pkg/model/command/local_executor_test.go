@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 
 	"bonanza.build/pkg/credentials/endpoint"
 	"bonanza.build/pkg/encoding/protorecord"
+	"bonanza.build/pkg/jobserver"
 	model_command "bonanza.build/pkg/model/command"
 	model_core "bonanza.build/pkg/model/core"
 	model_encoding "bonanza.build/pkg/model/encoding"
@@ -50,6 +52,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	"go.uber.org/mock/gomock"
 )
@@ -246,6 +249,8 @@ func TestLocalExecutorModifiedInputFile(t *testing.T) {
 		/* workerID = */ nil,
 		binaryEncoderFactory,
 		endpoint.UnavailableFactory,
+		/* jobserverPool = */ nil,
+		/* mountPath = */ "",
 	)
 
 	actionReference := model_core.CopyDecodable(action, action.Value.GetLocalReference())
@@ -374,6 +379,8 @@ func TestLocalExecutorExecutionTimings(t *testing.T) {
 		/* workerID = */ nil,
 		model_encoding.NewBinaryEncoderFactory(true),
 		endpoint.UnavailableFactory,
+		/* jobserverPool = */ nil,
+		/* mountPath = */ "",
 	)
 
 	// execute runs an action and returns the Result it uploaded.
@@ -523,7 +530,7 @@ type localExecutorTester struct {
 	executor          remoteworker.Executor[*model_executewithstorage.NamespacedAction, *model_core.Decodable[object.LocalReference], *model_core.Decodable[object.LocalReference]]
 }
 
-func newLocalExecutorTester(t *testing.T) *localExecutorTester {
+func newLocalExecutorTester(t *testing.T, jobserverPool *jobserver.Pool, mountPath string) *localExecutorTester {
 	// Create an action that has a command, but no input root.
 	storage := &fakeStorage{objects: map[object.LocalReference]*object.Contents{}}
 	referenceFormat := object.SHA256V1ReferenceFormat
@@ -620,6 +627,8 @@ func newLocalExecutorTester(t *testing.T) *localExecutorTester {
 			/* workerID = */ nil,
 			model_encoding.NewBinaryEncoderFactory(true),
 			endpoint.UnavailableFactory,
+			jobserverPool,
+			mountPath,
 		),
 	}
 }
@@ -645,7 +654,7 @@ func TestLocalExecutor(t *testing.T) {
 		// running. Because the build directory may be reused by
 		// the next action, it must remain attached until the
 		// command has terminated.
-		et := newLocalExecutorTester(t)
+		et := newLocalExecutorTester(t /* jobserverPool = */, nil /* mountPath = */, "")
 		executeCtx, cancel := context.WithCancel(ctx)
 		var logsDirectoryName string
 		var stdout virtual.Leaf
@@ -704,7 +713,7 @@ func TestLocalExecutor(t *testing.T) {
 	t.Run("InvalidCommandIsReportedInResult", func(t *testing.T) {
 		// Errors that are caused by the action should be part of
 		// its result, so that they are cached.
-		et := newLocalExecutorTester(t)
+		et := newLocalExecutorTester(t /* jobserverPool = */, nil /* mountPath = */, "")
 		et.runner.run = func(ctx context.Context, request *runner_pb.RunRequest) (*runner_pb.RunResponse, error) {
 			return nil, status.Error(codes.InvalidArgument, "Insufficient number of command arguments")
 		}
@@ -724,12 +733,54 @@ func TestLocalExecutor(t *testing.T) {
 			status.Error(codes.Unavailable, "connection refused"),
 			status.Error(codes.ResourceExhausted, "No free sectors available"),
 		} {
-			et := newLocalExecutorTester(t)
+			et := newLocalExecutorTester(t /* jobserverPool = */, nil /* mountPath = */, "")
 			et.runner.run = func(ctx context.Context, request *runner_pb.RunRequest) (*runner_pb.RunResponse, error) {
 				return nil, runErr
 			}
 			_, _, _, err := et.executor.Execute(ctx, et.action, time.Hour, nil)
 			testutil.RequireEqualStatus(t, util.StatusWrap(runErr, "Failed to run command"), err)
 		}
+	})
+
+	t.Run("Jobserver", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Jobservers are not supported on this platform")
+		}
+
+		// All commands should be told how to access the
+		// jobserver. As the virtual file system is not mounted,
+		// create the file through which it is accessed.
+		mountPath := t.TempDir()
+		jobserverPath := filepath.Join(mountPath, stableInputRootPathUUID, "jobserver")
+		require.NoError(t, os.MkdirAll(jobserverPath, 0o777))
+		require.NoError(t, os.WriteFile(filepath.Join(jobserverPath, "fifo"), nil, 0o666))
+		et := newLocalExecutorTester(t, jobserver.NewPool(4, time.Second), mountPath)
+		et.runner.run = func(ctx context.Context, request *runner_pb.RunRequest) (*runner_pb.RunResponse, error) {
+			testutil.RequireEqualProto(t, &runner_pb.StringTemplate{
+				Prefix: "-j4 --jobserver-auth=fifo:",
+				Parts: []*runner_pb.StringTemplate_Part{{
+					Directive: &runner_pb.StringTemplate_Part_BuildDirectoryAbsolutePath{
+						BuildDirectoryAbsolutePath: &emptypb.Empty{},
+					},
+					Suffix: "/" + stableInputRootPathUUID + "/jobserver/fifo",
+				}},
+			}, request.EnvironmentVariables["MAKEFLAGS"])
+			return nil, status.Error(codes.InvalidArgument, "Insufficient number of command arguments")
+		}
+		_, _, resultCode, err := et.executor.Execute(ctx, et.action, time.Hour, nil)
+		require.NoError(t, err)
+		require.Equal(t, remoteworker_pb.CurrentState_Completed_FAILED, resultCode)
+	})
+
+	t.Run("JobserverFailureIsNotReportedInResult", func(t *testing.T) {
+		// Being unable to access the jobserver is caused by the
+		// worker, meaning that it should not end up in the cache.
+		et := newLocalExecutorTester(t, jobserver.NewPool(4, time.Second), t.TempDir())
+		et.runner.run = func(ctx context.Context, request *runner_pb.RunRequest) (*runner_pb.RunResponse, error) {
+			t.Error("Command should not be run")
+			return nil, status.Error(codes.Internal, "Unexpected call")
+		}
+		_, _, _, err := et.executor.Execute(ctx, et.action, time.Hour, nil)
+		require.ErrorContains(t, err, "Failed to provide access to jobserver")
 	})
 }

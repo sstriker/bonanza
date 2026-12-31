@@ -31,6 +31,7 @@ local ncpu = std.parseInt(std.extVar('NCPU'));
     sizeBytes: 1e9 * ncpu,
   } } },
   objectStoreConcurrency: std.extVar('NCPU'),
+  jobserverSlots: ncpu,
 
   // Credential service from which credentials are obtained on behalf of
   // commands of builds that carry a grant. The worker identifies itself
@@ -50,7 +51,6 @@ local ncpu = std.parseInt(std.extVar('NCPU'));
         address: 'unix://%s/bb_runner.sock' % statePath,
       },
       concurrency: ncpu,
-      jobserverSlots: ncpu,
       platformPrivateKeys: [
         |||
           -----BEGIN PRIVATE KEY-----
