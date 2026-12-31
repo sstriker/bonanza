@@ -119,11 +119,10 @@ func packageGroupNodeToBuilder[TMetadata model_core.ReferenceMetadata](ctx conte
 		}
 		if err := overridesBuilder.PushLeaf(
 			model_core.NewPatchedMessage(
-				(&model_starlark_pb.PackageGroup_PackageBuilder{}).
+				*(&model_starlark_pb.PackageGroup_PackageBuilder{}).
 					SetComponent(component).
 					SetIncludePackage(nChild.includePackage).
-					SetSubpackages(childSubpackages.Message.Build()).
-					Build(),
+					SetSubpackages(childSubpackages.Message.Build()),
 				childSubpackages.Patcher,
 			),
 			component,

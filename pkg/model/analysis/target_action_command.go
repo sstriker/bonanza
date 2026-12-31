@@ -530,12 +530,16 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTargetActionCommandValue(ct
 		environment:      e,
 		directoryReaders: directoryReaders,
 	}
+	patcher := model_core.NewReferencePatcher[TMetadata]()
 	var errIterArgs error
 	for argsView := range btree.AllLeaves(ctx, analysisReaders.Args, actionArguments, &errIterArgs) {
 		var errIterAdd error
 		for addView := range btree.AllLeaves(ctx, analysisReaders.FormattedValues, model_core.Nested(argsView, argsView.Message.GetAdds()), &errIterAdd) {
 			if err := expandFormattedValues(expander, thread, addView, func(argument string) error {
-				return argumentsBuilder.PushChild(model_core.NewSimplePatchedMessage[TMetadata](newArgumentListLeaf(argument)))
+				return argumentsBuilder.PushLeaf(
+					model_core.NewPatchedMessage(model_command.NewPlainStringTemplate(argument), patcher),
+					struct{}{},
+				)
 			}); err != nil {
 				return PatchedTargetActionCommandValue[TMetadata]{}, err
 			}

@@ -59,10 +59,9 @@ func newPathPattern[TMetadata model_core.ReferenceMetadata](
 	for i, child := range children {
 		if err := childrenBuilder.PushLeaf(
 			model_core.NewPatchedMessage(
-				(&model_command_pb.PathPattern_ChildBuilder{}).
+				*(&model_command_pb.PathPattern_ChildBuilder{}).
 					SetName(child.name.String()).
-					SetPattern(child.pattern.Message).
-					Build(),
+					SetPattern(child.pattern.Message),
 				child.pattern.Patcher,
 			),
 			struct{}{},

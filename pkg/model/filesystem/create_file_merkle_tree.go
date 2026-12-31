@@ -32,16 +32,20 @@ func isAllNullBytes(chunk []byte) bool {
 	return true
 }
 
-// fileContentsNode is a node of the B-tree containing the contents of
-// a file that is under construction.
-type fileContentsNode = btree.Node[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView, fileContentsSummary]
-
-// newFileContentsPart creates a leaf of the B-tree containing the
+// pushFileContentsPart inserts a leaf into the B-tree containing the
 // contents of a file that is under construction.
-func newFileContentsPart(part *model_filesystem_pb.FilePartBuilder, totalSizeBytes uint64, utf8Stat utf8stat.Stat) fileContentsNode {
-	isHole := part.HasHole()
-	return btree.NewLeaf[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView](
-		part.SetStats(newFileContentsStats(totalSizeBytes, utf8Stat)).Build(),
+func pushFileContentsPart[T model_core.ReferenceMetadata](
+	treeBuilder btree.Builder[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView, fileContentsSummary, T],
+	part model_core.PatchedMessage[model_filesystem_pb.FilePartBuilder, T],
+	totalSizeBytes uint64,
+	utf8Stat utf8stat.Stat,
+) error {
+	isHole := part.Message.HasHole()
+	return treeBuilder.PushLeaf(
+		model_core.NewPatchedMessage(
+			*part.Message.SetStats(newFileContentsStats(totalSizeBytes, utf8Stat)),
+			part.Patcher,
+		),
 		fileContentsSummary{
 			totalSizeBytes: totalSizeBytes,
 			utf8Stat:       utf8Stat,
@@ -54,15 +58,14 @@ func newFileContentsPart(part *model_filesystem_pb.FilePartBuilder, totalSizeByt
 // only consisted of null bytes.
 func maybeWriteHole[T model_core.ReferenceMetadata](treeBuilder btree.Builder[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView, fileContentsSummary, T], holeSizeBytes uint64) error {
 	if holeSizeBytes > 0 {
-		if err := treeBuilder.PushChild(
-			model_core.NewSimplePatchedMessage[T](newFileContentsPart(
-				(&model_filesystem_pb.FilePartBuilder{}).SetHole((&wellknown.EmptyBuilder{}).Build()),
-				holeSizeBytes,
-				0,
-			)),
-		); err != nil {
-			return err
-		}
+		return pushFileContentsPart(
+			treeBuilder,
+			model_core.NewSimplePatchedMessage[T](
+				*(&model_filesystem_pb.FilePartBuilder{}).SetHole((&wellknown.EmptyBuilder{}).Build()),
+			),
+			holeSizeBytes,
+			0,
+		)
 	}
 	return nil
 }
@@ -84,6 +87,7 @@ func CreateFileMerkleTree[T model_core.ReferenceMetadata](ctx context.Context, p
 	)
 	defer treeBuilder.Discard()
 
+	patcher := model_core.NewReferencePatcher[T]()
 	currentHoleSizeBytes := uint64(0)
 	for {
 		// Permit cancelation.
@@ -125,15 +129,15 @@ func CreateFileMerkleTree[T model_core.ReferenceMetadata](ctx context.Context, p
 			}
 
 			// Insert a FileContents message for it into the B-tree.
-			if err := treeBuilder.PushChild(
-				model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[T]) fileContentsNode {
-					return newFileContentsPart(
-						(&model_filesystem_pb.FilePartBuilder{}).
-							SetChunkReference(patcher.AddDecodableReference(capturedChunk).Build()),
-						uint64(len(chunk)),
-						utf8stat.Compute(chunk),
-					)
-				}),
+			if err := pushFileContentsPart(
+				treeBuilder,
+				model_core.NewPatchedMessage(
+					*(&model_filesystem_pb.FilePartBuilder{}).
+						SetChunkReference(patcher.AddDecodableReference(capturedChunk).Build()),
+					patcher,
+				),
+				uint64(len(chunk)),
+				utf8stat.Compute(chunk),
 			); err != nil {
 				return model_core.PatchedMessage[protorecord.Built[model_filesystem_pb.FileContentsView], T]{}, err
 			}

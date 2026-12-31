@@ -772,7 +772,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getEvaluationsForSortedList(
 	defer evaluationsBuilder.Discard()
 
 	for _, ks := range sortedKeyStates {
-		evaluations, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (evaluationsNode, error) {
+		keyReference := ks.keyReference.GetRawReference()
+		evaluation, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (model_evaluation_pb.EvaluatedKeyBuilder, error) {
 			rc.lock.RLock()
 			valueState := ks.valueState
 			rc.lock.RUnlock()
@@ -792,21 +793,16 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getEvaluationsForSortedList(
 			}
 			rc.lock.Unlock()
 			if err != nil {
-				return evaluationsNode{}, err
+				return model_evaluation_pb.EvaluatedKeyBuilder{}, err
 			}
-			keyReference := ks.keyReference.GetRawReference()
-			return btree.NewLeaf[model_evaluation_pb.EvaluatedKeyView, model_evaluation_pb.EvaluationsSummaryView](
-				(&model_evaluation_pb.EvaluatedKeyBuilder{}).
-					SetKeyReference(keyReference).
-					SetGraphlet(model_core.Patch(rc.objectManager, graphlet).Merge(patcher)).
-					Build(),
-				keyReference,
-			), nil
+			return *(&model_evaluation_pb.EvaluatedKeyBuilder{}).
+				SetKeyReference(keyReference).
+				SetGraphlet(model_core.Patch(rc.objectManager, graphlet).Merge(patcher)), nil
 		})
 		if err != nil {
 			return model_core.PatchedMessage[[]evaluationsNode, TMetadata]{}, err
 		}
-		if err := evaluationsBuilder.PushChild(evaluations); err != nil {
+		if err := evaluationsBuilder.PushLeaf(evaluation, keyReference); err != nil {
 			return model_core.PatchedMessage[[]evaluationsNode, TMetadata]{}, err
 		}
 	}
@@ -824,20 +820,17 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getKeysForSortedList(ctx con
 	defer keysBuilder.Discard()
 
 	for _, ks := range sortedKeyStates {
-		directDependency, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (keysNode, error) {
+		directDependency, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (model_core_pb.AnyBuilder, error) {
 			key, err := ks.keyMessageFetcher.getAny(ctx, rc)
 			if err != nil {
-				return keysNode{}, err
+				return model_core_pb.AnyBuilder{}, err
 			}
-			return btree.NewLeaf[model_core_pb.AnyView, wellknown.EmptyView](
-				model_core.EmbedTopLevelAny(patcher, rc.objectManager, key).Build(),
-				struct{}{},
-			), nil
+			return *model_core.EmbedTopLevelAny(patcher, rc.objectManager, key), nil
 		})
 		if err != nil {
 			return model_core.PatchedMessage[[]keysNode, TMetadata]{}, err
 		}
-		if err := keysBuilder.PushChild(directDependency); err != nil {
+		if err := keysBuilder.PushLeaf(directDependency, struct{}{}); err != nil {
 			return model_core.PatchedMessage[[]keysNode, TMetadata]{}, err
 		}
 	}

@@ -64,9 +64,10 @@ func (c *baseComputer[TReference, TMetadata]) ComputeModuleExtensionRepoMappingV
 		btree.Summarizer[model_analysis_pb.RepoMappingView, model_analysis_pb.RepoMappingListSummaryView, string](repoMappingListSummarizer),
 	)
 	defer treeBuilder.Discard()
+	patcher := model_core.NewReferencePatcher[TMetadata]()
 	for _, mapping := range mappings {
 		if err := treeBuilder.PushLeaf(
-			model_core.NewSimplePatchedMessage[TMetadata](mapping.Build()),
+			model_core.NewPatchedMessage(mapping.Build(), patcher),
 			mapping.GetFromApparentRepo(),
 		); err != nil {
 			return PatchedModuleExtensionRepoMappingValue[TMetadata]{}, err

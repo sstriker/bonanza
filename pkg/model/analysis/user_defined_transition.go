@@ -366,10 +366,9 @@ func (c *baseComputer[TReference, TMetadata]) applyTransition(
 			if !model_core.ViewsEqual(encodedView, buildSettingValueToApply.defaultValue) {
 				if err := treeBuilder.PushLeaf(
 					model_core.NewPatchedMessage(
-						(&model_starlark_pb.BuildSettingOverrideBuilder{}).
+						*(&model_starlark_pb.BuildSettingOverrideBuilder{}).
 							SetLabel(buildSettingValueToApply.label).
-							SetValue(encodedValue.Message).
-							Build(),
+							SetValue(encodedValue.Message),
 						encodedValue.Patcher,
 					),
 					buildSettingValueToApply.label,

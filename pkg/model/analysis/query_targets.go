@@ -47,12 +47,6 @@ func pruneQueryTargetDefinition(definition model_starlark_pb.Target_DefinitionVi
 // is under construction.
 type queryTargetNode = btree.Node[model_analysis_pb.QueryTargetView, wellknown.EmptyView, struct{}]
 
-// newQueryTargetNode creates a leaf node of a B-tree of type
-// QueryTargetList that is under construction.
-func newQueryTargetNode(queryTarget protorecord.Built[model_analysis_pb.QueryTargetView]) queryTargetNode {
-	return btree.NewLeaf[model_analysis_pb.QueryTargetView, wellknown.EmptyView](queryTarget, struct{}{})
-}
-
 // newQueryTargetTreeBuilder creates a B-tree builder for storing lists
 // of QueryTarget messages, as used by the values of QueryResult and
 // QueryTargets.
@@ -79,39 +73,35 @@ func (c *baseComputer[TReference, TMetadata]) newQueryTargetLeaf(
 	analysisReaders *Readers[TReference],
 	targetLabel string,
 	definitionDetail model_analysis_pb.QueryTarget_DefinitionDetail,
-) (model_core.PatchedMessage[queryTargetNode, TMetadata], error) {
+) (model_core.PatchedMessage[model_analysis_pb.QueryTargetBuilder, TMetadata], error) {
 	if definitionDetail == model_analysis_pb.QueryTarget_NONE {
 		// Only the label is needed, meaning there is no need to
 		// load the target.
 		return model_core.NewSimplePatchedMessage[TMetadata](
-			newQueryTargetNode(
-				(&model_analysis_pb.QueryTargetBuilder{}).SetLabel(targetLabel).Build(),
-			),
+			*(&model_analysis_pb.QueryTargetBuilder{}).SetLabel(targetLabel),
 		), nil
 	}
 
 	canonicalLabel, err := label.NewCanonicalLabel(targetLabel)
 	if err != nil {
-		return model_core.PatchedMessage[queryTargetNode, TMetadata]{}, fmt.Errorf("invalid target label: %w", err)
+		return model_core.PatchedMessage[model_analysis_pb.QueryTargetBuilder, TMetadata]{}, fmt.Errorf("invalid target label: %w", err)
 	}
 	definition, err := c.lookupTargetDefinitionInPackage(ctx, e, analysisReaders, canonicalLabel)
 	if err != nil {
-		return model_core.PatchedMessage[queryTargetNode, TMetadata]{}, err
+		return model_core.PatchedMessage[model_analysis_pb.QueryTargetBuilder, TMetadata]{}, err
 	}
 	if !definition.IsSet() {
-		return model_core.PatchedMessage[queryTargetNode, TMetadata]{}, fmt.Errorf("target %#v does not exist", targetLabel)
+		return model_core.PatchedMessage[model_analysis_pb.QueryTargetBuilder, TMetadata]{}, fmt.Errorf("target %#v does not exist", targetLabel)
 	}
 	if definitionDetail == model_analysis_pb.QueryTarget_KIND {
 		prunedDefinition, err := pruneQueryTargetDefinition(definition.Message)
 		if err != nil {
-			return model_core.PatchedMessage[queryTargetNode, TMetadata]{}, err
+			return model_core.PatchedMessage[model_analysis_pb.QueryTargetBuilder, TMetadata]{}, err
 		}
 		return model_core.NewSimplePatchedMessage[TMetadata](
-			newQueryTargetNode(
-				(&model_analysis_pb.QueryTargetBuilder{}).
-					SetLabel(targetLabel).
-					SetDefinition(prunedDefinition.Build()).Build(),
-			),
+			*(&model_analysis_pb.QueryTargetBuilder{}).
+				SetLabel(targetLabel).
+				SetDefinition(prunedDefinition.Build()),
 		), nil
 	}
 
@@ -123,11 +113,11 @@ func (c *baseComputer[TReference, TMetadata]) newQueryTargetLeaf(
 		identifier := ruleTarget.GetRuleIdentifier()
 		ruleIdentifier, err := label.NewCanonicalStarlarkIdentifier(identifier)
 		if err != nil {
-			return model_core.PatchedMessage[queryTargetNode, TMetadata]{}, fmt.Errorf("invalid rule identifier %#v: %w", identifier, err)
+			return model_core.PatchedMessage[model_analysis_pb.QueryTargetBuilder, TMetadata]{}, fmt.Errorf("invalid rule identifier %#v: %w", identifier, err)
 		}
 		ruleDefinition, err := getQueryRuleDefinition(e, ruleIdentifier)
 		if err != nil {
-			return model_core.PatchedMessage[queryTargetNode, TMetadata]{}, err
+			return model_core.PatchedMessage[model_analysis_pb.QueryTargetBuilder, TMetadata]{}, err
 		}
 		for namedAttr := range ruleDefinition.Message.GetAttrs().Values() {
 			name := namedAttr.GetName()
@@ -138,12 +128,10 @@ func (c *baseComputer[TReference, TMetadata]) newQueryTargetLeaf(
 	}
 	patchedDefinition := model_core.Patch(e, definition)
 	return model_core.NewPatchedMessage(
-		newQueryTargetNode(
-			(&model_analysis_pb.QueryTargetBuilder{}).
-				SetLabel(targetLabel).
-				SetDefinition(patchedDefinition.Message).
-				SetPublicAttrNames(protorecord.BuildRepeatedString(publicAttrNames...)).Build(),
-		),
+		*(&model_analysis_pb.QueryTargetBuilder{}).
+			SetLabel(targetLabel).
+			SetDefinition(patchedDefinition.Message).
+			SetPublicAttrNames(protorecord.BuildRepeatedString(publicAttrNames...)),
 		patchedDefinition.Patcher,
 	), nil
 }
@@ -198,7 +186,7 @@ func (c *baseComputer[TReference, TMetadata]) buildQueryTargets(
 				queryTarget.Discard()
 				continue
 			}
-			if err := treeBuilder.PushChild(queryTarget); err != nil {
+			if err := treeBuilder.PushLeaf(queryTarget, struct{}{}); err != nil {
 				return model_core.PatchedMessage[[]queryTargetNode, TMetadata]{}, err
 			}
 		case model_core_btree_pb.Node_Parent_case:

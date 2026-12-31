@@ -75,10 +75,7 @@ func EncodeCompiledProgram[TReference any, TMetadata model_core.ReferenceMetadat
 				return model_core.PatchedMessage[*model_starlark_pb.CompiledProgramBuilder, TMetadata]{}, fmt.Errorf("global %#v: %w", name, err)
 			}
 			globalsKeys = append(globalsKeys, name)
-			if err := globalsValuesBuilder.PushChild(model_core.NewPatchedMessage(
-				NewListElementLeaf(encodedValue.Message),
-				encodedValue.Patcher,
-			)); err != nil {
+			if err := globalsValuesBuilder.PushLeaf(encodedValue, 1); err != nil {
 				return model_core.PatchedMessage[*model_starlark_pb.CompiledProgramBuilder, TMetadata]{}, err
 			}
 		}
@@ -216,6 +213,7 @@ func encodeCompiledProgramFunctions[TReference any, TMetadata model_core.Referen
 	})
 
 	lines := make([]uint32, 0, len(funcodes))
+	patcher := model_core.NewReferencePatcher[TMetadata]()
 	for _, f := range funcodes {
 		lines = append(lines, uint32(f.funcode.Pos.Line))
 		encodedFuncode, err := encodeFuncode(f.funcode)
@@ -225,10 +223,12 @@ func encodeCompiledProgramFunctions[TReference any, TMetadata model_core.Referen
 		name := encodeFunctionName(f.name)
 		builtName := name.Build()
 		if err := treeBuilder.PushLeaf(
-			model_core.NewSimplePatchedMessage[TMetadata]((&model_starlark_pb.CompiledProgram_FunctionEntryBuilder{}).
-				SetName(builtName).
-				SetCode(encodedFuncode.Build()).
-				Build()),
+			model_core.NewPatchedMessage(
+				*(&model_starlark_pb.CompiledProgram_FunctionEntryBuilder{}).
+					SetName(builtName).
+					SetCode(encodedFuncode.Build()),
+				patcher,
+			),
 			compiledFunctionSummary{firstName: builtName, count: 1},
 		); err != nil {
 			return model_core.PatchedMessage[[]compiledFunctionEntry, TMetadata]{}, nil, err

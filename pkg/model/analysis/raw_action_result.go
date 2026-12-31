@@ -123,13 +123,14 @@ func convertDictToEnvironmentVariableList[TMetadata model_core.ReferenceMetadata
 		btree.Summarizer[model_command_pb.EnvironmentVariableView, model_command_pb.EnvironmentVariableListSummaryView, string](model_command.EnvironmentVariableListSummarizer),
 	)
 	defer environmentVariablesBuilder.Discard()
+	patcher := model_core.NewReferencePatcher[TMetadata]()
 	for _, name := range slices.Sorted(maps.Keys(environment)) {
 		if err := environmentVariablesBuilder.PushLeaf(
-			model_core.NewSimplePatchedMessage[TMetadata](
-				(&model_command_pb.EnvironmentVariableBuilder{}).
+			model_core.NewPatchedMessage(
+				*(&model_command_pb.EnvironmentVariableBuilder{}).
 					SetName(name).
-					SetValue(model_command.NewPlainStringTemplate(environment[name])).
-					Build(),
+					SetValue(model_command.NewPlainStringTemplate(environment[name])),
+				patcher,
 			),
 			name,
 		); err != nil {
@@ -175,7 +176,7 @@ func newActionSpillOptions[TMetadata model_core.ReferenceMetadata](referenceForm
 func newPlainArgumentList[TMetadata model_core.ReferenceMetadata](arguments ...string) model_core.PatchedMessage[protorecord.Built[protorecord.RepeatedMessage[model_command_pb.Command_ArgumentNodeView]], TMetadata] {
 	elements := make([]protorecord.Built[model_command_pb.Command_ArgumentNodeView], 0, len(arguments))
 	for _, argument := range arguments {
-		elements = append(elements, newArgumentListLeaf(argument).Built)
+		elements = append(elements, (&model_command_pb.Command_ArgumentNodeBuilder{}).SetLeaf(model_command.NewPlainStringTemplate(argument)).Build())
 	}
 	return model_core.NewSimplePatchedMessage[TMetadata](protorecord.BuildRepeatedMessage(elements...))
 }
@@ -212,15 +213,6 @@ func buildCommand[TReference object.BasicReference, TMetadata model_core.Referen
 	)
 }
 
-type (
-	// argumentListNode is a node of a B-tree of type
-	// Command.ArgumentNode that is under construction.
-	argumentListNode = btree.Node[model_command_pb.StringTemplateView, wellknown.EmptyView, struct{}]
-	// environmentVariableListNode is a node of a B-tree of type
-	// EnvironmentVariableList that is under construction.
-	environmentVariableListNode = btree.Node[model_command_pb.EnvironmentVariableView, model_command_pb.EnvironmentVariableListSummaryView, string]
-)
-
 // buildAllPatched converts the nodes of the root of a B-tree to their
 // built form, so that they can be provided to spill.NewListField().
 // Ownership of the references is transferred to the returned message.
@@ -231,12 +223,6 @@ func buildAllPatched[
 	TMetadata model_core.ReferenceMetadata,
 ](nodes model_core.PatchedMessage[[]btree.Node[TLeafView, TSummaryView, TSummary], TMetadata]) model_core.PatchedMessage[protorecord.Built[protorecord.RepeatedMessage[model_core_btree_pb.NodeView[TLeafView, TSummaryView]]], TMetadata] {
 	return model_core.NewPatchedMessage(btree.BuildAll(nodes.Message), nodes.Patcher)
-}
-
-// newArgumentListLeaf creates a leaf of a B-tree of type Command.ArgumentNode
-// that is under construction.
-func newArgumentListLeaf(argument string) argumentListNode {
-	return btree.NewLeaf[model_command_pb.StringTemplateView, wellknown.EmptyView](model_command.NewPlainStringTemplate(argument), struct{}{})
 }
 
 func newArgumentsBuilder[TMetadata model_core.ReferenceMetadata](ctx context.Context, actionCreators *ActionCreators[TMetadata], referenceFormat object.ReferenceFormat, objectCapturer model_core.CreatedObjectCapturer[TMetadata]) btree.Builder[model_command_pb.StringTemplateView, wellknown.EmptyView, struct{}, TMetadata] {

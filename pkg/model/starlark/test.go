@@ -304,8 +304,9 @@ func buildTestSuiteTests[TReference any, TMetadata model_core.ReferenceMetadata]
 
 	treeBuilder := NewStringListBuilder(options)
 	defer treeBuilder.Discard()
+	patcher := model_core.NewReferencePatcher[TMetadata]()
 	for _, test := range sortedTests {
-		if err := treeBuilder.PushLeaf(model_core.NewSimplePatchedMessage[TMetadata](wellknown.NewStringValue(test)), struct{}{}); err != nil {
+		if err := treeBuilder.PushLeaf(model_core.NewPatchedMessage(*(&wellknown.StringValueBuilder{}).SetValue(test), patcher), struct{}{}); err != nil {
 			return model_core.PatchedMessage[[]StringListEntry, TMetadata]{}, err
 		}
 	}

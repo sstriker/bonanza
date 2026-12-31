@@ -58,12 +58,6 @@ func (targetLabelListSummarizer) ParentFromView(summary model_analysis_pb.Target
 // is under construction.
 type targetLabelNode = btree.Node[wellknown.StringValueView, model_analysis_pb.TargetLabelListSummaryView, targetLabelListSummary]
 
-// newTargetLabelValue creates the leaf of a B-tree of type
-// TargetLabelList containing a label.
-func newTargetLabelValue(l label.CanonicalLabel) protorecord.Built[wellknown.StringValueView] {
-	return wellknown.NewStringValue(l.String())
-}
-
 // newTargetLabelNodeFromProto converts an existing node of a B-tree of
 // type TargetLabelList to a node that can be added to a B-tree that is
 // under construction.
@@ -77,7 +71,7 @@ func newTargetLabelNodeFromProto[TReference object.BasicReference, TMetadata mod
 func newTargetLabelLeafViews[TReference any](labels []label.CanonicalLabel) model_core.Message[protorecord.RepeatedMessage[model_analysis_pb.TargetLabelListView], TReference] {
 	leaves := make([]protorecord.Built[model_analysis_pb.TargetLabelListView], 0, len(labels))
 	for _, l := range labels {
-		leaves = append(leaves, (&model_analysis_pb.TargetLabelListBuilder{}).SetLeaf(newTargetLabelValue(l)).Build())
+		leaves = append(leaves, (&model_analysis_pb.TargetLabelListBuilder{}).SetLeaf(wellknown.NewStringValue(l.String())).Build())
 	}
 	return model_core.NewSimpleMessage[TReference](protorecord.ToView((&list_pb.ListBuilder[model_analysis_pb.TargetLabelListView]{}).SetElements(protorecord.BuildRepeatedMessage(leaves...)).Build()).GetElements())
 }
@@ -98,12 +92,10 @@ func (c *baseComputer[TReference, TMetadata]) newTargetLabelTreeBuilder(ctx cont
 // TargetLabelList.
 func pushTargetLabel[TMetadata model_core.ReferenceMetadata](treeBuilder btree.Builder[wellknown.StringValueView, model_analysis_pb.TargetLabelListSummaryView, targetLabelListSummary, TMetadata], l label.CanonicalLabel) error {
 	labelStr := l.String()
-	return treeBuilder.PushChild(model_core.NewSimplePatchedMessage[TMetadata](
-		btree.NewLeaf[wellknown.StringValueView, model_analysis_pb.TargetLabelListSummaryView](
-			newTargetLabelValue(l),
-			targetLabelListSummary{first: labelStr, last: labelStr},
-		),
-	))
+	return treeBuilder.PushLeaf(
+		model_core.NewSimplePatchedMessage[TMetadata](*(&wellknown.StringValueBuilder{}).SetValue(labelStr)),
+		targetLabelListSummary{first: labelStr, last: labelStr},
+	)
 }
 
 // pushTargetLabelNodes adds existing nodes of a B-tree of TargetLabel

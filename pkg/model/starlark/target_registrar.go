@@ -595,10 +595,9 @@ func (tr *TargetRegistrar[TReference, TMetadata]) buildNestedMacroInstances(oute
 		}
 		if err := treeBuilder.PushLeaf(
 			model_core.NewPatchedMessage(
-				(&model_starlark_pb.MacroInstanceBuilder{}).
+				*(&model_starlark_pb.MacroInstanceBuilder{}).
 					SetNameSuffix(name[len(outerName):]).
-					SetDefinition(definition.Message).
-					Build(),
+					SetDefinition(definition.Message),
 				definition.Patcher,
 			),
 			struct{}{},

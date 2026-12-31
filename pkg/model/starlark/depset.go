@@ -240,7 +240,7 @@ func (e *depsetChildrenEncoder[TReference, TMetadata]) encode(children any) erro
 			return err
 		}
 		if err := e.pushUniqueElement(
-			model_core.NewPatchedMessage(NewListElementLeaf(encodedValue.Message), encodedValue.Patcher),
+			model_core.NewPatchedMessage(newListElementLeaf(encodedValue.Message), encodedValue.Patcher),
 		); err != nil {
 			return err
 		}

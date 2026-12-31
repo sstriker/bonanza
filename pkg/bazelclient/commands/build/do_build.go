@@ -725,13 +725,14 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 			model_core.NewDeterministicMessageObjectCreator[dag.ObjectContentsWalker, list_pb.ListView[model_command_pb.EnvironmentVariableListView]](referenceFormat, actionEncoder),
 			btree.Summarizer[model_command_pb.EnvironmentVariableView, model_command_pb.EnvironmentVariableListSummaryView, string](model_command.EnvironmentVariableListSummarizer),
 		)
+		patcher := model_core.NewReferencePatcher[dag.ObjectContentsWalker]()
 		for _, name := range slices.Sorted(maps.Keys(repoPlatform.environment)) {
 			if err := environmentBuilder.PushLeaf(
-				model_core.NewSimplePatchedMessage[dag.ObjectContentsWalker](
-					(&model_command_pb.EnvironmentVariableBuilder{}).
+				model_core.NewPatchedMessage(
+					*(&model_command_pb.EnvironmentVariableBuilder{}).
 						SetName(name).
-						SetValue(model_command.NewPlainStringTemplate(repoPlatform.environment[name])).
-						Build(),
+						SetValue(model_command.NewPlainStringTemplate(repoPlatform.environment[name])),
+					patcher,
 				),
 				name,
 			); err != nil {

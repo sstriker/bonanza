@@ -384,11 +384,16 @@ func NewDirectoryNodeFromView[TReference object.BasicReference, TDirectory model
 // entry that are needed to compute the parent nodes of the B-tree.
 type directoryEntry = btree.Node[model_filesystem_pb.DirectoryLeafView, model_filesystem_pb.DirectorySummaryView, directoryEntrySummary]
 
-// newDirectoryEntryLeaf creates a leaf of the B-tree of a directory
+// pushDirectoryEntryLeaf inserts a leaf into the B-tree of a directory
 // that is under construction.
-func newDirectoryEntryLeaf(entry *model_filesystem_pb.DirectoryLeafBuilder, info directoryEntryInfo, escapementLevels maximumSymlinkEscapementLevels) directoryEntry {
-	return btree.NewLeaf[model_filesystem_pb.DirectoryLeafView, model_filesystem_pb.DirectorySummaryView](
-		entry.Build(),
+func pushDirectoryEntryLeaf[TDirectory model_core.ReferenceMetadata](
+	treeBuilder btree.Builder[model_filesystem_pb.DirectoryLeafView, model_filesystem_pb.DirectorySummaryView, directoryEntrySummary, TDirectory],
+	entry model_core.PatchedMessage[model_filesystem_pb.DirectoryLeafBuilder, TDirectory],
+	info directoryEntryInfo,
+	escapementLevels maximumSymlinkEscapementLevels,
+) error {
+	return treeBuilder.PushLeaf(
+		entry,
 		directoryEntrySummary{
 			info:             info,
 			escapementLevels: escapementLevels,
@@ -456,19 +461,18 @@ func CreateDirectory[TDirectory model_core.ReferenceMetadata](
 		// The top level of the subdirectory's B-tree is bounded
 		// in size, meaning it can be embedded as is.
 		directoryContents := createdDirectory.entries.Move()
-		if err := treeBuilder.PushChild(
+		if err := pushDirectoryEntryLeaf(
+			treeBuilder,
 			model_core.NewPatchedMessage(
-				newDirectoryEntryLeaf(
-					(&model_filesystem_pb.DirectoryLeafBuilder{}).
-						SetDirectoryContents(newDirectoryContents(directoryContents.Message).Build()),
-					directoryEntryInfo{
-						kind:   directoryEntryKindDirectoryContents,
-						counts: directoryEntryCounts{directoryContents: 1},
-					},
-					childContribution,
-				),
+				*(&model_filesystem_pb.DirectoryLeafBuilder{}).
+					SetDirectoryContents(newDirectoryContents(directoryContents.Message).Build()),
 				directoryContents.Patcher,
 			),
+			directoryEntryInfo{
+				kind:   directoryEntryKindDirectoryContents,
+				counts: directoryEntryCounts{directoryContents: 1},
+			},
+			childContribution,
 		); err != nil {
 			return CreatedDirectory[TDirectory]{}, err
 		}
@@ -478,44 +482,36 @@ func CreateDirectory[TDirectory model_core.ReferenceMetadata](
 	// subdirectories, in alphabetical order.
 	for i := range nodes {
 		node := &nodes[i]
-		var entry directoryEntry
-		var patcher *model_core.ReferencePatcher[TDirectory]
+		var entry model_core.PatchedMessage[model_filesystem_pb.DirectoryLeafBuilder, TDirectory]
+		info := directoryEntryInfo{
+			kind:   directoryEntryKindNode,
+			key:    node.name,
+			counts: directoryEntryCounts{nodes: 1},
+		}
+		var escapementLevels maximumSymlinkEscapementLevels
 		if node.directory != nil {
-			entry = newDirectoryEntryLeaf(
-				(&model_filesystem_pb.DirectoryLeafBuilder{}).
+			entry = model_core.NewSimplePatchedMessage[TDirectory](
+				*(&model_filesystem_pb.DirectoryLeafBuilder{}).
 					SetNode(
 						(&model_filesystem_pb.DirectoryLeaf_NodeBuilder{}).
 							SetName(node.name).
 							SetDirectory((&model_filesystem_pb.DirectoryPropertiesBuilder{}).
 								SetDirectoriesCount(node.directory.DirectoriesCount).Build()).Build(),
 					),
-				directoryEntryInfo{
-					kind:   directoryEntryKindNode,
-					key:    node.name,
-					counts: directoryEntryCounts{nodes: 1, directoryNodes: 1},
-				},
-				maximumSymlinkEscapementLevels{},
 			)
-			patcher = model_core.NewReferencePatcher[TDirectory]()
+			info.counts.directoryNodes = 1
 		} else {
 			leaf := node.leaf.Move()
-			var escapementLevels maximumSymlinkEscapementLevels
 			if node.isSymlink {
 				// Errors were already reported above.
 				_ = escapementLevels.raiseSymlinkTarget(node.symlinkTarget)
 			}
-			entry = newDirectoryEntryLeaf(
-				(&model_filesystem_pb.DirectoryLeafBuilder{}).SetNode(leaf.Message),
-				directoryEntryInfo{
-					kind:   directoryEntryKindNode,
-					key:    node.name,
-					counts: directoryEntryCounts{nodes: 1},
-				},
-				escapementLevels,
+			entry = model_core.NewPatchedMessage(
+				*(&model_filesystem_pb.DirectoryLeafBuilder{}).SetNode(leaf.Message),
+				leaf.Patcher,
 			)
-			patcher = leaf.Patcher
 		}
-		if err := treeBuilder.PushChild(model_core.NewPatchedMessage(entry, patcher)); err != nil {
+		if err := pushDirectoryEntryLeaf(treeBuilder, entry, info, escapementLevels); err != nil {
 			return CreatedDirectory[TDirectory]{}, err
 		}
 	}

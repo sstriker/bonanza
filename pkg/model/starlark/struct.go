@@ -355,10 +355,7 @@ func (s *Struct[TReference, TMetadata]) EncodeStructFields(thread *eval.Thread, 
 		default:
 			panic("unknown value type")
 		}
-		if err := listBuilder.PushChild(model_core.NewPatchedMessage(
-			NewListElementLeaf(encodedValue.Message),
-			encodedValue.Patcher,
-		)); err != nil {
+		if err := listBuilder.PushLeaf(encodedValue, 1); err != nil {
 			return model_core.PatchedMessage[*model_starlark_pb.Struct_FieldsBuilder, TMetadata]{}, err
 		}
 	}

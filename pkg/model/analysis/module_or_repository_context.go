@@ -981,15 +981,16 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) newCommandEnvironme
 
 	// Merge both lists, which are both sorted by name.
 	names := slices.Sorted(maps.Keys(environment))
+	patcher := model_core.NewReferencePatcher[TMetadata]()
 	pushExplicit := func() error {
 		name := names[0]
 		names = names[1:]
 		return builder.PushLeaf(
-			model_core.NewSimplePatchedMessage[TMetadata](
-				(&model_command_pb.EnvironmentVariableBuilder{}).
+			model_core.NewPatchedMessage(
+				*(&model_command_pb.EnvironmentVariableBuilder{}).
 					SetName(name).
-					SetValue(model_command.NewPlainStringTemplate(environment[name])).
-					Build(),
+					SetValue(model_command.NewPlainStringTemplate(environment[name])),
+				patcher,
 			),
 			name,
 		)
@@ -1088,6 +1089,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 	// be attached to the Command message.
 	referenceFormat := mrc.computer.referenceFormat
 	argumentsBuilder := newArgumentsBuilder(mrc.context, mrc.actionCreators, referenceFormat, mrc.environment)
+	patcher := model_core.NewReferencePatcher[TMetadata]()
 	for _, argument := range arguments {
 		var argumentStr string
 		switch typedArgument := argument.(type) {
@@ -1098,8 +1100,9 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 		default:
 			panic("unexpected argument type")
 		}
-		if err := argumentsBuilder.PushChild(
-			model_core.NewSimplePatchedMessage[TMetadata](newArgumentListLeaf(argumentStr)),
+		if err := argumentsBuilder.PushLeaf(
+			model_core.NewPatchedMessage(model_command.NewPlainStringTemplate(argumentStr), patcher),
+			struct{}{},
 		); err != nil {
 			return nil, err
 		}

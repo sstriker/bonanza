@@ -251,9 +251,9 @@ func (ValueListSummarizer) ParentFromView(summary model_starlark_pb.ValueListSum
 // construction, as created by NewListBuilder().
 type ListElement = btree.Node[model_starlark_pb.ValueView, model_starlark_pb.ValueListSummaryView, uint64]
 
-// NewListElementLeaf creates a leaf element of a Starlark list under
+// newListElementLeaf creates a leaf element of a Starlark list under
 // construction, containing a single encoded value.
-func NewListElementLeaf(value protorecord.Built[model_starlark_pb.ValueView]) ListElement {
+func newListElementLeaf(value protorecord.Built[model_starlark_pb.ValueView]) ListElement {
 	return btree.NewLeaf[model_starlark_pb.ValueView, model_starlark_pb.ValueListSummaryView](value, uint64(1))
 }
 
@@ -450,10 +450,7 @@ func EncodeListElements[TReference any, TMetadata model_core.ReferenceMetadata](
 			errEncode = fmt.Errorf("at index %d: %w", i, err)
 			break
 		}
-		if err := listBuilder.PushChild(model_core.NewPatchedMessage(
-			NewListElementLeaf(encodedValue.Message),
-			encodedValue.Patcher,
-		)); err != nil {
+		if err := listBuilder.PushLeaf(encodedValue, 1); err != nil {
 			errEncode = err
 			break
 		}
@@ -490,10 +487,9 @@ func encodeDict[TReference any, TMetadata model_core.ReferenceMetadata](thread *
 		encodedKey.Patcher.Merge(encodedValue.Patcher)
 		if err := treeBuilder.PushLeaf(
 			model_core.NewPatchedMessage(
-				(&model_starlark_pb.Dict_EntryBuilder{}).
+				*(&model_starlark_pb.Dict_EntryBuilder{}).
 					SetKey(encodedKey.Message).
-					SetValue(encodedValue.Message).
-					Build(),
+					SetValue(encodedValue.Message),
 				encodedKey.Patcher,
 			),
 			struct{}{},

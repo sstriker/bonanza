@@ -63,6 +63,7 @@ func NewRecording[TMetadata model_core.ReferenceMetadata](ctx context.Context, o
 		btree.Summarizer[model_graphanalysis_pb.RecordedKeyView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_graphanalysis_pb.RecordedKeyView]{}),
 	)
 	defer keysBuilder.Discard()
+	patcher := model_core.NewReferencePatcher[TMetadata]()
 	for _, key := range slices.Sorted(maps.Keys(outcomes.Keys)) {
 		outcome := outcomes.Keys[key]
 		if len(outcome.KeyReferences) != len(outcomes.KeyReferenceTypes) {
@@ -71,16 +72,16 @@ func NewRecording[TMetadata model_core.ReferenceMetadata](ctx context.Context, o
 		if Key(outcome.KeyReferences[0]) != key {
 			return bad, status.Errorf(codes.InvalidArgument, "References of key %016x do not start with that of the key itself", uint64(key))
 		}
-		if err := keysBuilder.PushChild(model_core.NewSimplePatchedMessage[TMetadata](
-			btree.NewLeaf[model_graphanalysis_pb.RecordedKeyView, wellknown.EmptyView](
-				(&model_graphanalysis_pb.RecordedKeyBuilder{}).
+		if err := keysBuilder.PushLeaf(
+			model_core.NewPatchedMessage(
+				*(&model_graphanalysis_pb.RecordedKeyBuilder{}).
 					SetKeyReferences(protorecord.BuildRepeatedInt(outcome.KeyReferences...)).
 					SetValueReference(outcome.ValueReference).
-					SetDependencyReferences(buildKeys(outcome.Dependencies)).
-					Build(),
-				struct{}{},
+					SetDependencyReferences(buildKeys(outcome.Dependencies)),
+				patcher,
 			),
-		)); err != nil {
+			struct{}{},
+		); err != nil {
 			return bad, err
 		}
 	}

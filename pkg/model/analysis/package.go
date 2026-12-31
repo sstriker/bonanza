@@ -241,10 +241,9 @@ func (c *baseComputer[TReference, TMetadata]) buildPackageDeclarations(ctx conte
 		}
 		if err := targetsBuilder.PushLeaf(
 			model_core.NewPatchedMessage(
-				(&model_starlark_pb.TargetBuilder{}).
+				*(&model_starlark_pb.TargetBuilder{}).
 					SetName(name).
-					SetDefinition(target.Message.Build()).
-					Build(),
+					SetDefinition(target.Message.Build()),
 				target.Patcher,
 			),
 			targetListSummary{firstName: name, lastName: name},

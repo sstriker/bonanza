@@ -145,10 +145,7 @@ func (rr *repositoryRule[TReference, TMetadata]) CallInternal(thread *eval.Threa
 				return nil, err
 			}
 			attrKeys = append(attrKeys, attrName)
-			if err := attrValuesBuilder.PushChild(model_core.NewPatchedMessage(
-				NewListElementLeaf(encodedValue.Message),
-				encodedValue.Patcher,
-			)); err != nil {
+			if err := attrValuesBuilder.PushLeaf(encodedValue, 1); err != nil {
 				return nil, err
 			}
 		}

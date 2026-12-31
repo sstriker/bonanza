@@ -1184,10 +1184,9 @@ func (c *baseComputer[TReference, TMetadata]) encodeTargetOutputsAndActions(
 		definition := output.definition.Move()
 		if err := outputsTreeBuilder.PushLeaf(
 			model_core.NewPatchedMessage(
-				(&model_analysis_pb.ConfiguredTarget_Value_OutputBuilder{}).
+				*(&model_analysis_pb.ConfiguredTarget_Value_OutputBuilder{}).
 					SetPackageRelativePath(packageRelativePath).
-					SetDefinition(definition.Message.Build()).
-					Build(),
+					SetDefinition(definition.Message.Build()),
 				definition.Patcher,
 			),
 			packageRelativePath,
@@ -2008,19 +2007,6 @@ func (rca *targetContextActions[TReference, TMetadata]) doExpandTemplate(thread 
 	)
 }
 
-type (
-	// argsListNode is a node of a B-tree of type
-	// TargetActionDefinition.ArgsNode that is under construction.
-	argsListNode = btree.Node[model_analysis_pb.ArgsView, wellknown.EmptyView, struct{}]
-	// formattedValuesListNode is a node of a B-tree of type Args.FormattedValuesNode
-	// that is under construction.
-	formattedValuesListNode = btree.Node[model_analysis_pb.FormattedValuesView, wellknown.EmptyView, struct{}]
-	// filesToRunProviderListNode is a node of a B-tree of type
-	// TargetActionDefinition.FilesToRunProviderNode that is under
-	// construction.
-	filesToRunProviderListNode = btree.Node[model_analysis_pb.FilesToRunProviderView, wellknown.EmptyView, struct{}]
-)
-
 // promoteStringArgumentsToArgs promotes a non-empty list of strings to
 // an Args object that when evaluated expands to the same values.
 func promoteStringArgumentsToArgs[TMetadata model_core.ReferenceMetadata](
@@ -2036,11 +2022,11 @@ func promoteStringArgumentsToArgs[TMetadata model_core.ReferenceMetadata](
 		SetValues((&model_starlark_pb.ValueBuilder{}).SetList(list.Build()).Build()).
 		SetFormatEach("%s").
 		SetSeparate((&model_analysis_pb.FormattedValues_SeparateBuilder{}).Build())
-	return argsList.PushChild(model_core.NewPatchedMessage(
-		btree.NewLeaf[model_analysis_pb.ArgsView, wellknown.EmptyView]((&model_analysis_pb.ArgsBuilder{}).
-			SetAdds(protorecord.BuildRepeatedMessage((&model_analysis_pb.Args_FormattedValuesNodeBuilder{}).SetLeaf(add.Build()).Build())).Build(), struct{}{}),
+	return argsList.PushLeaf(model_core.NewPatchedMessage(
+		*(&model_analysis_pb.ArgsBuilder{}).
+			SetAdds(protorecord.BuildRepeatedMessage((&model_analysis_pb.Args_FormattedValuesNodeBuilder{}).SetLeaf(add.Build()).Build())),
 		elements.Patcher,
-	))
+	), struct{}{})
 }
 
 // newFilesToRunProviderFromStruct converts a Starlark
@@ -2207,12 +2193,7 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 			if err != nil {
 				return nil, fmt.Errorf("executable: %w", err)
 			}
-			if err := toolsBuilder.PushChild(
-				model_core.NewPatchedMessage(
-					btree.NewLeaf[model_analysis_pb.FilesToRunProviderView, wellknown.EmptyView](patchedFilesToRun.Message.Build(), struct{}{}),
-					patchedFilesToRun.Patcher,
-				),
-			); err != nil {
+			if err := toolsBuilder.PushLeaf(model_core.NewPatchedMessage(*patchedFilesToRun.Message, patchedFilesToRun.Patcher), struct{}{}); err != nil {
 				return nil, fmt.Errorf("executable: %w", err)
 			}
 		}
@@ -2249,9 +2230,7 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 	if err != nil {
 		return nil, err
 	}
-	if err := stringArgumentsListBuilder.PushChild(
-		model_core.NewPatchedMessage(model_starlark.NewListElementLeaf(encodedArgv0.Message), encodedArgv0.Patcher),
-	); err != nil {
+	if err := stringArgumentsListBuilder.PushLeaf(encodedArgv0, 1); err != nil {
 		return nil, err
 	}
 
@@ -2278,12 +2257,7 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 			if err != nil {
 				return nil, err
 			}
-			if err := argsListBuilder.PushChild(
-				model_core.NewPatchedMessage(
-					btree.NewLeaf[model_analysis_pb.ArgsView, wellknown.EmptyView](encodedArgs.Message.Build(), struct{}{}),
-					encodedArgs.Patcher,
-				),
-			); err != nil {
+			if err := argsListBuilder.PushLeaf(model_core.NewPatchedMessage(*encodedArgs.Message, encodedArgs.Patcher), struct{}{}); err != nil {
 				return nil, err
 			}
 		case string:
@@ -2295,9 +2269,7 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 			if err != nil {
 				return nil, err
 			}
-			if err := stringArgumentsListBuilder.PushChild(
-				model_core.NewPatchedMessage(model_starlark.NewListElementLeaf(encodedTypedArgument.Message), encodedTypedArgument.Patcher),
-			); err != nil {
+			if err := stringArgumentsListBuilder.PushLeaf(encodedTypedArgument, 1); err != nil {
 				return nil, err
 			}
 		default:
@@ -2425,12 +2397,7 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 				if err != nil {
 					return nil, fmt.Errorf("tool at index %d: %w", i, err)
 				}
-				if err := toolsBuilder.PushChild(
-					model_core.NewPatchedMessage(
-						btree.NewLeaf[model_analysis_pb.FilesToRunProviderView, wellknown.EmptyView](patchedFilesToRun.Message.Build(), struct{}{}),
-						patchedFilesToRun.Patcher,
-					),
-				); err != nil {
+				if err := toolsBuilder.PushLeaf(model_core.NewPatchedMessage(*patchedFilesToRun.Message, patchedFilesToRun.Patcher), struct{}{}); err != nil {
 					return nil, fmt.Errorf("tool at index %d: %w", i, err)
 				}
 			}
@@ -2998,17 +2965,13 @@ func (a *args[TReference, TMetadata]) Encode(thread *eval.Thread, options *model
 
 	valueEncodingContext := model_starlark.NewValueEncodingContext(options)
 	for _, add := range a.adds {
-		node, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (formattedValuesListNode, error) {
-			leaf, err := add.encode(thread, valueEncodingContext, patcher)
-			if err != nil {
-				return formattedValuesListNode{}, err
-			}
-			return btree.NewLeaf[model_analysis_pb.FormattedValuesView, wellknown.EmptyView](leaf.Build(), struct{}{}), nil
-		})
+		patcher := model_core.NewReferencePatcher[TMetadata]()
+		leaf, err := add.encode(thread, valueEncodingContext, patcher)
 		if err != nil {
+			patcher.Discard()
 			return model_core.PatchedMessage[*model_analysis_pb.ArgsBuilder, TMetadata]{}, err
 		}
-		if err := addsListBuilder.PushChild(node); err != nil {
+		if err := addsListBuilder.PushLeaf(model_core.NewPatchedMessage(*leaf, patcher), struct{}{}); err != nil {
 			return model_core.PatchedMessage[*model_analysis_pb.ArgsBuilder, TMetadata]{}, err
 		}
 	}
