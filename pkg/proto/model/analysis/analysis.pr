@@ -3685,6 +3685,15 @@ message UsedModuleExtension {
   }
 }
 
+// Summary of the module extensions contained in parent nodes of
+// UsedModuleExtensions.Value.ModuleExtensionNode.
+message ModuleExtensionListSummary {
+  // The name of the first module extension contained in this B-tree.
+  // This field can be used to efficiently look up module extensions
+  // contained in the B-tree.
+  string first_module_extension = 1;
+}
+
 message UsedModuleExtensions {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
@@ -3693,11 +3702,15 @@ message UsedModuleExtensions {
   }
 
   message Value {
-    // List of module extensions that has one or more users. Module
-    // extensions are sorted by module extension name, which can be
-    // derived from the canonical Starlark identifier of the
+    // A node of a B-tree containing module extensions, sorted by
+    // module extension name.
+    alias ModuleExtensionNode = bonanza.model.core.btree.Node<ModuleExtension, ModuleExtensionListSummary>;
+
+    // B-tree of module extensions that have one or more users.
+    // Module extensions are sorted by module extension name, which
+    // can be derived from the canonical Starlark identifier of the
     // module_extension() object.
-    repeated ModuleExtension module_extensions = 1;
+    repeated ModuleExtensionNode module_extensions = 1;
   }
 }
 

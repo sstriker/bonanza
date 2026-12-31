@@ -399,6 +399,7 @@ gomock(
         "TargetTransitiveReposEnvironmentForTesting",
         "TestSuiteTestsEnvironmentForTesting",
         "ToolRootEnvironmentForTesting",
+        "UsedModuleExtensionEnvironmentForTesting",
         "UsedModuleExtensionsEnvironmentForTesting",
         "VisibleTargetEnvironmentForTesting",
     ],

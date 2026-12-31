@@ -34408,6 +34408,98 @@ func (v UsedModuleExtension_ValueView) HasUnknownFields() bool {
 	})
 }
 
+// ModuleExtensionListSummaryView is a read-only view of message bonanza.model.analysis.ModuleExtensionListSummary.
+type ModuleExtensionListSummaryView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (ModuleExtensionListSummaryView) FromValidatedRegion(r protorecord.Region) ModuleExtensionListSummaryView {
+	return ModuleExtensionListSummaryView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.ModuleExtensionListSummary. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (ModuleExtensionListSummaryView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("ModuleExtensionListSummary").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.ModuleExtensionListSummary
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v ModuleExtensionListSummaryView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (ModuleExtensionListSummaryView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return ModuleExtensionListSummaryView{}, err
+	}
+	return ModuleExtensionListSummaryView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.ModuleExtensionListSummary.
+func (ModuleExtensionListSummaryView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ModuleExtensionListSummary", "first_module_extension", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetFirstModuleExtension returns the value of field first_module_extension.
+func (v ModuleExtensionListSummaryView) GetFirstModuleExtension() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v ModuleExtensionListSummaryView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v ModuleExtensionListSummaryView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v ModuleExtensionListSummaryView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
+}
+
 // UsedModuleExtensionsView is a read-only view of message bonanza.model.analysis.UsedModuleExtensions.
 type UsedModuleExtensionsView struct {
 	protorecord.Message
@@ -34610,7 +34702,7 @@ func (UsedModuleExtensions_ValueView) validate(r protorecord.Region, maximumDept
 	for num, field := range record.Fields() {
 		switch num {
 		case 1:
-			if err := protorecord.ValidateMessageField[ModuleExtensionView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+			if err := protorecord.ValidateMessageField[btree.NodeView[ModuleExtensionView, ModuleExtensionListSummaryView]](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.UsedModuleExtensions.Value", "module_extensions", err)
 			}
 		default:
@@ -34625,8 +34717,8 @@ func (UsedModuleExtensions_ValueView) validate(r protorecord.Region, maximumDept
 }
 
 // GetModuleExtensions returns the value of field module_extensions.
-func (v UsedModuleExtensions_ValueView) GetModuleExtensions() protorecord.RepeatedMessage[ModuleExtensionView] {
-	return protorecord.NewRepeatedMessageFromValidatedField[ModuleExtensionView](v.Message, 1)
+func (v UsedModuleExtensions_ValueView) GetModuleExtensions() protorecord.RepeatedMessage[btree.NodeView[ModuleExtensionView, ModuleExtensionListSummaryView]] {
+	return protorecord.NewRepeatedMessageFromValidatedField[btree.NodeView[ModuleExtensionView, ModuleExtensionListSummaryView]](v.Message, 1)
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -34648,7 +34740,7 @@ func (v UsedModuleExtensions_ValueView) HasUnknownFields() bool {
 	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
-			return ModuleExtensionView{Message: element}.HasUnknownFields()
+			return btree.NodeView[ModuleExtensionView, ModuleExtensionListSummaryView]{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -35565,3 +35657,9 @@ type ModuleExtensionRepos_Value_RepoNodeView = btree.NodeView[starlark.RepoView,
 
 // ModuleExtensionRepos_Value_RepoNode_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.starlark.Repo,bonanza.model.analysis.RepoListSummary>.Parent.
 type ModuleExtensionRepos_Value_RepoNode_ParentView = btree.Node_ParentView[starlark.RepoView, RepoListSummaryView]
+
+// UsedModuleExtensions_Value_ModuleExtensionNodeView is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.ModuleExtension,bonanza.model.analysis.ModuleExtensionListSummary>.
+type UsedModuleExtensions_Value_ModuleExtensionNodeView = btree.NodeView[ModuleExtensionView, ModuleExtensionListSummaryView]
+
+// UsedModuleExtensions_Value_ModuleExtensionNode_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.ModuleExtension,bonanza.model.analysis.ModuleExtensionListSummary>.Parent.
+type UsedModuleExtensions_Value_ModuleExtensionNode_ParentView = btree.Node_ParentView[ModuleExtensionView, ModuleExtensionListSummaryView]

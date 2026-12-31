@@ -45,6 +45,7 @@ type Readers[TReference any] struct {
 	TargetFilesToRun                       model_parser.MessageObjectReader[TReference, model_analysis_pb.TargetFilesToRun_ValueView]
 	TargetLabel                            model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.TargetLabelListView]]
 	TestSuiteTest                          model_parser.MessageObjectReader[TReference, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]]
+	UsedModuleExtensionsModuleExtension    model_parser.MessageObjectReader[TReference, list_pb.ListView[model_analysis_pb.UsedModuleExtensions_Value_ModuleExtensionNodeView]]
 }
 
 // Creators contains MessageObjectCreators that can be used to create
@@ -69,6 +70,7 @@ type Creators[TMetadata model_core.ReferenceMetadata] struct {
 	TargetFilesToRun                       model_core.DeterministicMessageObjectCreator[TMetadata, model_analysis_pb.TargetFilesToRun_ValueView]
 	TargetLabel                            model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.TargetLabelListView]]
 	TestSuiteTest                          model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]]
+	UsedModuleExtensionsModuleExtension    model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.UsedModuleExtensions_Value_ModuleExtensionNodeView]]
 }
 
 // Encoders contains readers and creators for accessing and creating
@@ -229,6 +231,13 @@ func (c *baseComputer[TReference, TMetadata]) ComputeAnalysisEncodersObject(valu
 					model_parser.NewProtoObjectParser[TReference, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]](),
 				),
 			),
+			UsedModuleExtensionsModuleExtension: model_parser.LookupParsedObjectReader(
+				c.parsedObjectPoolIngester,
+				model_parser.NewChainedObjectParser(
+					encodedObjectParser,
+					model_parser.NewProtoObjectParser[TReference, list_pb.ListView[model_analysis_pb.UsedModuleExtensions_Value_ModuleExtensionNodeView]](),
+				),
+			),
 		},
 		Creators: Creators[TMetadata]{
 			Args:                                   model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.TargetActionDefinition_ArgsNodeView]](c.referenceFormat, encoder),
@@ -250,6 +259,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeAnalysisEncodersObject(valu
 			TargetFilesToRun:                       model_core.NewDeterministicMessageObjectCreator[TMetadata, model_analysis_pb.TargetFilesToRun_ValueView](c.referenceFormat, encoder),
 			TargetLabel:                            model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.TargetLabelListView]](c.referenceFormat, encoder),
 			TestSuiteTest:                          model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]](c.referenceFormat, encoder),
+			UsedModuleExtensionsModuleExtension:    model_core.NewDeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.UsedModuleExtensions_Value_ModuleExtensionNodeView]](c.referenceFormat, encoder),
 		},
 	}, nil
 }
