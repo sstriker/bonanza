@@ -86,22 +86,45 @@ func ValidateFieldElements(payload Region, layout FieldLayout, validateElement f
 	case FieldLayoutValueWithoutLinks, FieldLayoutLinkOrMessageWithLinks:
 		return validateElement(0, payload, layout == FieldLayoutLinkOrMessageWithLinks)
 	case FieldLayoutListOfFlaggedElements:
-		l, err := ParseList(payload)
+		l, err := parseFieldList(payload)
 		if err != nil {
 			return err
 		}
-		if l.count < 2 {
-			return errSingletonList
-		}
 		for i := range l.count {
 			if err := validateElement(i, l.At(i), l.elementHasLinks(i)); err != nil {
-				return fmt.Errorf("element %d: %w", i, err)
+				return elementError(i, err)
 			}
 		}
 		return nil
 	default:
-		return fmt.Errorf("field has field layout %d, while a single element or a list was expected", layout)
+		return elementsLayoutError(layout)
 	}
+}
+
+// parseFieldList validates the header of the list stored in a field
+// holding two or more strings, byte sequences or messages.
+func parseFieldList(payload Region) (List, error) {
+	l, err := ParseList(payload)
+	if err != nil {
+		return List{}, err
+	}
+	if l.count < 2 {
+		return List{}, errSingletonList
+	}
+	return l, nil
+}
+
+// elementError annotates an error that occurred while validating an
+// element of a list.
+func elementError(index int, err error) error {
+	return fmt.Errorf("element %d: %w", index, err)
+}
+
+// elementsLayoutError returns an error indicating that a field has a
+// field layout that can't be used to store strings, byte sequences or
+// messages.
+func elementsLayoutError(layout FieldLayout) error {
+	return fmt.Errorf("field has field layout %d, while a single element or a list was expected", layout)
 }
 
 // ValidatePackedField validates the payload of a field holding one or
@@ -156,24 +179,58 @@ func NewRepeatedMessageFromValidatedField[T RepeatedMessageElement[T]](m Message
 	return RepeatedMessage[T]{repeatedList: newRepeatedListFromValidatedField(m, num)}
 }
 
+// validatableMessage is the constraint for the types of messages that
+// ValidateMessageField() can validate. It is implemented by all
+// generated views.
+type validatableMessage[TView any] interface {
+	ParsableView[TView]
+	ContainsLinks() bool
+}
+
 // ValidateMessageField validates the elements of a field holding
 // messages, and checks that the flags indicating whether elements
 // contain links match their contents. As messages of any type may
 // contain links in fields that are unknown to the schema, the contents
 // of each element are inspected. It is used by generated code.
-func ValidateMessageField[TView interface {
-	ParsableView[TView]
-	ContainsLinks() bool
-}](payload Region, layout FieldLayout, maximumDepth, linkTableSize int) error {
-	return ValidateFieldElements(payload, layout, func(_ int, element Region, flagged bool) error {
-		var zero TView
-		view, err := zero.Parse(element, maximumDepth, linkTableSize)
-		if err != nil {
-			return err
+//
+// It does not call ValidateFieldElements(), as calling Parse() through
+// a callback makes validating messages measurably slower.
+func ValidateMessageField[TView validatableMessage[TView]](payload Region, layout FieldLayout, maximumDepth, linkTableSize int) error {
+	switch layout {
+	case FieldLayoutValueWithoutLinks, FieldLayoutLinkOrMessageWithLinks:
+		return validateMessage[TView](payload, layout == FieldLayoutLinkOrMessageWithLinks, maximumDepth, linkTableSize)
+	case FieldLayoutListOfFlaggedElements:
+		return validateMessageList[TView](payload, maximumDepth, linkTableSize)
+	default:
+		return elementsLayoutError(layout)
+	}
+}
+
+// validateMessageList validates the messages stored in a field holding
+// two or more of them.
+func validateMessageList[TView validatableMessage[TView]](payload Region, maximumDepth, linkTableSize int) error {
+	l, err := parseFieldList(payload)
+	if err != nil {
+		return err
+	}
+	for i := range l.count {
+		if err := validateMessage[TView](l.At(i), l.elementHasLinks(i), maximumDepth, linkTableSize); err != nil {
+			return elementError(i, err)
 		}
-		if flagged != view.ContainsLinks() {
-			return ErrLinkFlagMismatch
-		}
-		return nil
-	})
+	}
+	return nil
+}
+
+// validateMessage validates a single message stored in a field, given
+// whether it is flagged as containing links.
+func validateMessage[TView validatableMessage[TView]](message Region, flagged bool, maximumDepth, linkTableSize int) error {
+	var zero TView
+	view, err := zero.Parse(message, maximumDepth, linkTableSize)
+	if err != nil {
+		return err
+	}
+	if flagged != view.ContainsLinks() {
+		return ErrLinkFlagMismatch
+	}
+	return nil
 }
