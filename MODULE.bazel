@@ -117,6 +117,8 @@ single_version_override(
     patches = [
         # https://github.com/bazelbuild/rules_cc/pull/1012
         "//:patches/rules_cc/repo_name.diff",
+        # https://github.com/bazelbuild/rules_cc/pull/999
+        "//:patches/rules_cc/toolchain_type.diff",
     ],
 )
 
