@@ -35,7 +35,6 @@ func TestTraversalQueue(t *testing.T) {
 		require.False(t, ok)
 	}
 
-	require.True(t, q.IsEmpty())
 	requireNoDequeue()
 
 	// Dequeue an object that uses up most of the capacity.
@@ -100,5 +99,4 @@ func TestTraversalQueue(t *testing.T) {
 	requireDequeue(smallRoot)
 	requireDequeue(child4)
 	requireDequeue(child3)
-	require.True(t, q.IsEmpty())
 }

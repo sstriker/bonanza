@@ -68,11 +68,6 @@ func (q *TraversalQueue[T]) Enqueue(o T) {
 	q.Wakeup()
 }
 
-// IsEmpty returns whether there are no objects left to dequeue.
-func (q *TraversalQueue[T]) IsEmpty() bool {
-	return q.pendingObjects.Len() == 0 && len(q.overtakingObjects) == 0
-}
-
 // TryDequeue returns the next object to process, if any.
 //
 // Dequeueing an object not only acquires the capacity needed to process
