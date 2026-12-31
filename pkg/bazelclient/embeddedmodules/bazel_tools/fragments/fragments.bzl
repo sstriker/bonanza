@@ -112,6 +112,7 @@ def _cpp_fragment_impl(ctx):
     cs_fdo_instrument = ctx.attr._cs_fdo_instrument[BuildSettingInfo].value or None
     dynamic_mode = ctx.attr._dynamic_mode[BuildSettingInfo].value.upper()
     experimental_cc_implementation_deps = ctx.attr._cc_implementation_deps[BuildSettingInfo].value
+    experimental_link_static_libraries_once = ctx.attr._link_static_libraries_once[BuildSettingInfo].value
     experimental_starlark_compiling = ctx.attr._starlark_compiling[BuildSettingInfo].value
     experimental_starlark_linking = ctx.attr._starlark_linking[BuildSettingInfo].value
     fdo_instrument = ctx.attr._fdo_instrument[BuildSettingInfo].value or None
@@ -151,6 +152,7 @@ def _cpp_fragment_impl(ctx):
         do_not_use_macos_set_install_name = ctx.attr._macos_set_install_name[BuildSettingInfo].value,
         dynamic_mode = lambda: dynamic_mode,
         experimental_cc_implementation_deps = lambda: experimental_cc_implementation_deps,
+        experimental_link_static_libraries_once = lambda: experimental_link_static_libraries_once,
         experimental_starlark_compiling = lambda: experimental_starlark_compiling,
         experimental_starlark_linking = lambda: experimental_starlark_linking,
         fdo_instrument = lambda: fdo_instrument,
@@ -196,6 +198,7 @@ cpp_fragment = rule(
         "_force_pic": attr.label(default = "//command_line_option:force_pic"),
         "_generate_llvm_lcov": attr.label(default = "//command_line_option:experimental_generate_llvm_lcov"),
         "_grte_top": attr.label(default = "//command_line_option:grte_top"),
+        "_link_static_libraries_once": attr.label(default = "//command_line_option:experimental_link_static_libraries_once"),
         "_linkopt": attr.label(default = "//command_line_option:linkopt"),
         "_macos_set_install_name": attr.label(default = "//command_line_option:incompatible_macos_set_install_name"),
         "_minimum_os_version": attr.label(default = "//command_line_option:minimum_os_version"),

@@ -845,6 +845,13 @@ def feature_expand_environment(feature, action, variables, enabled_feature_names
             env_builder,
         )
 
+def builtins_internal_cc_common_check_experimental_cc_shared_library():
+    # In Bazel this is controlled by the command line option
+    # --experimental_cc_shared_library, which defaults to false. Report
+    # the same. rules_cc only uses this to reject the attributes "roots"
+    # and "static_deps" of cc_shared_library().
+    return False
+
 def builtins_internal_cc_common_empty_variables():
     return {}
 
@@ -1659,6 +1666,7 @@ exported_toplevels["_builtins"] = struct(
         ),
         cc_common = struct(
             action_is_enabled = builtins_internal_cc_common_action_is_enabled,
+            check_experimental_cc_shared_library = builtins_internal_cc_common_check_experimental_cc_shared_library,
             do_not_use_tools_cpp_compiler_present = None,
             empty_variables = builtins_internal_cc_common_empty_variables,
             get_environment_variables = builtins_internal_cc_common_get_environment_variables,
