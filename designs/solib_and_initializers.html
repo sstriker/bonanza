@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>_solib location and rule initializer differences</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 62rem; margin: 2rem auto; padding: 0 1rem; color: #1b1f24; }
+  h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; margin-top: 2.2rem; border-bottom: 1px solid #d0d7de; padding-bottom: .2rem; }
+  h3 { font-size: 1.05rem; margin-top: 1.5rem; }
+  code, pre { font: 13px/1.45 ui-monospace, monospace; background: #f3f4f6; border-radius: 3px; }
+  code { padding: .05rem .25rem; } pre { padding: .6rem .8rem; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: .8rem 0; font-size: 14px; }
+  th, td { border: 1px solid #d0d7de; padding: .35rem .5rem; vertical-align: top; text-align: left; }
+  th { background: #f3f4f6; }
+  .rec { background: #e8f5e9; } .no { color: #b42318; } .ok { color: #1a7f37; }
+  .box { border-left: 4px solid #0969da; background: #f0f6ff; padding: .5rem .8rem; margin: 1rem 0; }
+  small { color: #57606a; }
+</style>
+</head>
+<body>
+<h1><code>_solib</code> location and rule initializer differences</h1>
+<p><small>Design note, no production code. Based on <code>sstriker/20261231-cc-shared-library</code> (PR #184, head <code>1e6ccf1</code>);
+everything below also holds on <code>main</code> (<code>f5f5db3</code>). Compared against Bazel 9.4.0 and rules_cc 0.2.22 / HEAD <code>cda3724</code>.
+Findings come from reading the sources; no builds were run for this note.</small></p>
+
+<div class="box">
+<b>Recommendations.</b>
+<ol>
+<li><b><code>_solib</code>:</b> keep the symlinks in the package of the target that declares them, name them as rules_cc expects, and fix the rpath computation in rules_cc
+(option B) with a carried patch that is also sent upstream. It is a close call against bin-root-relative files (option A), which becomes the answer if the
+O(packages) rpath length is too slow at startup, or if placing rules_cc's root-relative paths in a package is not acceptable.</li>
+<li><b>Initializers:</b> one PR for the three contract fixes in <code>rule.CallInternal()</code> (name change, mandatory attrs, and the decision on <code>None</code>),
+one PR for label resolution, and one unrelated PR for <code>cc_internal.rule_class</code>.</li>
+</ol>
+</div>
+
+<h2>1. <code>_solib</code> location</h2>
+
+<h3>1.1 Facts</h3>
+<table>
+<tr><th></th><th>Bazel 9.4 + rules_cc</th><th>Bonanza</th></tr>
+<tr><td>Directory name</td>
+<td><code>"_solib_" + target_cpu</code> (rules_cc <code>cc_toolchain_provider_helper.bzl:196</code>); toolchain runtime libraries use <code>_solib__&lt;escaped toolchain label&gt;</code> (<code>cc_toolchain.bzl:139</code>).</td>
+<td>Same strings; they are computed by rules_cc.</td></tr>
+<tr><td>Where the symlink is declared</td>
+<td>Relative to the <em>root of bin</em>, not the package: <code>getShareableArtifact(symlinkName, getBinDirectory())</code> (<code>SolibSymlinkAction.java:241</code>);
+rules_cc HEAD does the same with <code>ctx.actions.declare_shareable_artifact()</code> (<code>dynamic_library_symlink.bzl:128,157,183</code>).
+Path: <code>bazel-out/&lt;cfg&gt;/bin/_solib_k8/&lt;mangled&gt;</code>, for libraries of every repo.</td>
+<td><code>cc_internal.dynamic_library_symlink</code> calls <code>actions.declare_file("_solib_k8/…")</code> (<code>exports.bzl:1427</code>, with the TODO),
+so the file lands in the declaring target's package: <code>bazel-out/&lt;cfg&gt;/bin/external/&lt;repo&gt;/&lt;pkg&gt;/_solib_k8/&lt;mangled&gt;</code>.
+rules_cc reaches this builtin because Bonanza has no <code>cc_internal.maybe_hash_preserve_extension</code> (<code>dynamic_library_symlink.bzl:112</code>).</td></tr>
+<tr><td>Runfiles path</td>
+<td>Root-relative path under the workspace directory (<code>Artifact.getRunfilesPath()</code>): <code>&lt;runfiles&gt;/_main/_solib_k8/&lt;mangled&gt;</code>.</td>
+<td><code>FileGetRunfilesPath()</code> is the label's external-relative path (<code>file.go:327</code>): <code>&lt;runfiles&gt;/&lt;repo&gt;/&lt;pkg&gt;/_solib_k8/&lt;mangled&gt;</code>.
+<code>&lt;runfiles&gt;/_main</code> exists but is empty (<code>target_action_input_root.go:148</code>).</td></tr>
+<tr><td>rpath</td>
+<td colspan="2">Computed in Starlark by rules_cc (<code>collect_solib_dirs.bzl</code>, since at least 0.2.22); Bonanza's <code>cc_internal.collect_libraries_to_link</code> stub is no longer called.
+Three "solib parents" are derived from the output's <code>short_path</code> (<code>:355–371</code>): up to the root of bin, <code>&lt;bin&gt;.runfiles/&lt;workspace&gt;/</code>, and up to the runfiles root then <code>&lt;workspace&gt;/</code>.
+If a library's directory is the solib directory, the entries are <code>&lt;parent&gt;/_solib_k8/</code> (three in total).
+Otherwise (<code>:231–255</code>) each library directory gets three entries, formed as <code>&lt;parent&gt;/&lt;directory relative to the root of bin&gt;</code>.</td></tr>
+</table>
+
+<p>Worked example: <code>@@app+//pkg:bin</code> links <code>@@lib+//lpkg:foo</code> dynamically. In Bonanza the library directory is not the solib directory, so rules_cc takes the
+second branch and emits:</p>
+<table>
+<tr><th>RUNPATH entry (<code>$ORIGIN/…</code>)</th><th>Meant for</th><th>Resolves in Bonanza?</th></tr>
+<tr><td><code>../../../external/lib+/lpkg/_solib_k8</code></td><td>binary run from the bin tree</td><td class="ok">Yes, if the library is in the bin tree of the input root.</td></tr>
+<tr><td><code>bin.runfiles/_main/external/lib+/lpkg/_solib_k8</code></td><td>binary next to its own runfiles (genrule tool, test)</td><td class="no">No. The file is at <code>bin.runfiles/lib+/lpkg/_solib_k8</code>.</td></tr>
+<tr><td><code>../../_main/external/lib+/lpkg/_solib_k8</code></td><td>binary inside another target's runfiles</td><td class="no">No. The file is at <code>../../lib+/lpkg/_solib_k8</code>.</td></tr>
+</table>
+<p>This agrees with the RUNPATH reported for the failing binary (derived here by hand, not read from a binary) and explains the failure: a genrule tool's libraries are only staged under <code>bin.runfiles/</code>
+(<code>target_action_input_root.go:120–141</code>). It is independent of <code>cc_shared_library</code>, hence it also fails for <code>cc_binary(linkstatic = False)</code> on <code>main</code>.</p>
+
+<svg viewBox="0 0 920 250" width="100%" role="img" aria-label="Where the library is and where the rpath looks">
+  <style>
+    .t { font: 12px ui-monospace, monospace; fill: #1b1f24; } .h { font: bold 13px system-ui, sans-serif; fill: #1b1f24; }
+    .f { fill: #e8f5e9; stroke: #1a7f37; } .m { fill: #fdecea; stroke: #b42318; stroke-dasharray: 4 3; } .b { fill: #f3f4f6; stroke: #8c959f; }
+  </style>
+  <text class="h" x="10" y="18">Bazel: one directory at the root, three rpath entries</text>
+  <rect class="b" x="10" y="30" width="420" height="24" rx="3"/><text class="t" x="18" y="46">bazel-out/cfg/bin/external/app+/pkg/bin</text>
+  <rect class="f" x="10" y="60" width="420" height="24" rx="3"/><text class="t" x="18" y="76">bazel-out/cfg/bin/_solib_k8/libfoo.so</text>
+  <rect class="f" x="10" y="90" width="420" height="24" rx="3"/><text class="t" x="18" y="106">…/bin.runfiles/_main/_solib_k8/libfoo.so</text>
+  <text class="t" x="10" y="140">$ORIGIN/../../../_solib_k8</text>
+  <text class="t" x="10" y="158">$ORIGIN/bin.runfiles/_main/_solib_k8</text>
+  <text class="t" x="10" y="176">$ORIGIN/../../_main/_solib_k8</text>
+
+  <text class="h" x="480" y="18">Bonanza: one directory per package, same tree in bin and runfiles</text>
+  <rect class="b" x="480" y="30" width="430" height="24" rx="3"/><text class="t" x="488" y="46">bazel-out/cfg/bin/external/app+/pkg/bin</text>
+  <rect class="f" x="480" y="60" width="430" height="24" rx="3"/><text class="t" x="488" y="76">bazel-out/cfg/bin/external/lib+/lpkg/_solib_k8/libfoo.so</text>
+  <rect class="f" x="480" y="90" width="430" height="24" rx="3"/><text class="t" x="488" y="106">…/bin.runfiles/lib+/lpkg/_solib_k8/libfoo.so</text>
+  <rect class="m" x="480" y="120" width="430" height="24" rx="3"/><text class="t" x="488" y="136">…/bin.runfiles/_main/external/lib+/lpkg/_solib_k8  (rpath, absent)</text>
+  <text class="t" x="480" y="170">needed: $ORIGIN/../../lib+/lpkg/_solib_k8          (bin tree and runfiles)</text>
+  <text class="t" x="480" y="188">        $ORIGIN/bin.runfiles/lib+/lpkg/_solib_k8   (own runfiles)</text>
+  <text class="t" x="10" y="230" style="fill:#57606a">Green: file exists. Dashed red: where rules_cc points. In Bonanza, &lt;bin&gt;/external/&lt;repo&gt;/&lt;pkg&gt; and &lt;runfiles&gt;/&lt;repo&gt;/&lt;pkg&gt; have the same shape,</text>
+  <text class="t" x="10" y="246" style="fill:#57606a">so one relative path serves both; files are never symlinks into an execroot, which removes four of Bazel's eight cases.</text>
+</svg>
+
+<p>Other observations that the decision affects:</p>
+<ul>
+<li>Bonanza's <code>declare_shareable_artifact</code> wrapper only accepts paths inside the caller's package (<code>wrappers.bzl:13–24</code>).
+rules_cc HEAD already calls it with a root-relative path for toolchain runtime libraries (<code>solib_symlink_action</code>), and will do so for all solib symlinks
+once its Bazel 9 fallback is removed (comment at <code>dynamic_library_symlink.bzl:69</code>). Today that fails with "path … does not start with …".</li>
+<li><code>cc_internal.dynamic_library_symlink2</code> (custom symlink paths of <code>cc_import</code>) is not provided.</li>
+<li><b>Name mismatch (inferred, not reproduced).</b> rules_cc sets the SONAME from <code>root_relative_path(output)</code> (<code>cpp_link_action.bzl:192</code>, <code>cc_linking_helper.bzl:316</code>),
+but Bonanza names the symlink from <code>library.path</code> (<code>exports.bzl:1432</code>), which also contains <code>bazel-out/&lt;configuration reference&gt;/bin/</code>.
+Where the toolchain sets a SONAME, <code>DT_NEEDED</code> then names a file that is not in the solib directory, whatever the rpath. The symlink must be named from the root-relative path, as in Bazel. The long name can also exceed <code>NAME_MAX</code>; Bazel hashes long names.</li>
+<li><code>prefix_consumer</code> is ignored (second TODO).</li>
+<li>Why the directory exists at all (rules_cc docstring): to keep the number of rpath entries small, "since we will be paying quadratic price for each additional entry".</li>
+</ul>
+
+<h3>1.2 Options</h3>
+<table>
+<tr><th>Option</th><th>Bonanza changes</th><th>rules_cc patch</th><th>rpath entries</th><th>Caching; tools vs runfiles</th></tr>
+<tr><td><b>A. Root-level <code>_solib</code></b>: files declared relative to the root of bin, as Bazel has.</td>
+<td><code>File</code> can no longer be "canonical package + name": it needs a bin-relative location, and <code>File.Owner</code> needs the full label of the declaring target
+(<code>starlark.pr</code>, <code>TargetOutput.Key</code>, <code>FileGetInputRootPath()</code>, <code>FileGetRunfilesPath()</code>, the wrapper). Runfiles place such files under <code>_main/</code>.
+Two targets can then declare the same path; that is only detected when an input root is merged.</td>
+<td class="ok">None, for any rules_cc version, including runtime libraries and <code>symlink2</code>.</td>
+<td>3, as in Bazel.</td>
+<td>RUNPATH no longer depends on which packages the dependencies live in. Tools and runfiles both work through rules_cc's existing cases.</td></tr>
+<tr class="rec"><td><b>B. rpaths that match the layout</b> (recommended): symlinks stay in the package.</td>
+<td>No change to the data model. In <code>exports.bzl</code>/<code>wrappers.bzl</code>: name the symlink from the root-relative path (the mismatch above), honour <code>prefix_consumer</code>,
+and let <code>declare_shareable_artifact()</code> place a root-relative path in the caller's package ("Unlike Bazel, …"), which covers runtime libraries and future rules_cc.</td>
+<td>Yes, about 15 lines in <code>collect_solib_dirs.bzl</code>, see 1.3. It fixes a path that is wrong in Bazel too, but one Bazel rarely takes, so upstream may not want it; it may stay a carried patch.</td>
+<td>3 per package that contains a dynamic dependency.</td>
+<td>Neutral: a dependent relinks when a dependency moves package, which the changed name causes anyway. Fixes genrule tools, tests and nested runfiles alike.</td></tr>
+<tr><td><b>C1. Runfiles alias</b>: make <code>&lt;runfiles&gt;/_main/external</code> a symlink to <code>..</code>.</td>
+<td>A few lines next to the existing <code>_main</code> directory.</td>
+<td class="ok">None.</td>
+<td>3 per package.</td>
+<td>Neutral. Works for tools and runfiles.</td></tr>
+<tr><td><b>C2. Runfiles symlinks</b>: keep bin as is, add <code>runfiles(symlinks = {"_solib_k8/…": file})</code>.</td>
+<td>Runfiles symlinks in input roots (currently "TODO: add runfiles symlinks to the input root").</td>
+<td>Yes, twice: to add the symlinks and to emit the solib rpath, as <code>include_solib_dir</code> stays false.</td>
+<td>3, plus 1 per package for the bin tree.</td>
+<td>Two layouts for one file.</td></tr>
+<tr><td><b>D. Collect at the consumer</b>: each binary symlinks its libraries into its own package (like <code>copy_dynamic_libraries_to_binary</code>).</td>
+<td>None.</td>
+<td>Large restructuring of who creates the symlinks.</td>
+<td>2.</td>
+<td>One symlink action per (binary, library) pair.</td></tr>
+</table>
+
+<p><b>Why not A.</b> It gives up "files are addressed by package" and the collision-free output namespace that follows from it, for an undocumented layout that only rules_cc relies on
+("don't trade core properties for a ruleset quirk"). It is the larger change, and it starts with the data model. What speaks for it, and it is a close call: no patch for any user, constant rpath length, and it follows where rules_cc is heading (all solib symlinks through root-relative <code>declare_shareable_artifact()</code>).
+Collisions are not a strong counter-argument: rules_cc's mangled names encode the library path or the consumer's label, so they are unique by construction.</p>
+<p><b>Why not C1.</b> It needs no patch and is tiny, but it is a shim: it recreates <code>--legacy_external_runfiles</code>, which Bazel 9 itself no longer has, and it only works because rules_cc's fallback path happens to prefix <code>external/</code>.</p>
+<p><b>Why not C2 and D.</b> C2 needs more of everything than B and keeps two layouts. D cannot be sent upstream.</p>
+
+<h3>1.3 Recommended: option B</h3>
+<p>In <code>_collect_solib_dirs_from_libraries()</code>, a library outside the solib directory gets <code>&lt;parent&gt;/&lt;exec path relative to bin&gt;</code> for all three parents.
+For the two runfiles parents that is only right for the main repository: for <code>external/&lt;repo&gt;/…</code> it yields <code>&lt;runfiles&gt;/_main/external/&lt;repo&gt;/…</code>, which does not exist in Bazel 9 either.
+Bazel rarely notices, because its libraries are almost always in the solib directory. The fix is to use the runfiles path for the runfiles parents:</p>
+<pre># sketch, untested
+exec_parents, runfiles_parents = _find_potential_solib_parents(...)   # split what is one list today
+...
+for parent in exec_parents:      # exactly today's computation (the walk up from solib_dir, :235-248)
+    rpaths[paths.normalize(parent + solib + dotdots + relativize(lib_dir, common_parent))] = None
+for parent in runfiles_parents:  # parent ends in "&lt;workspace&gt;/"; short_path is relative to it
+    rpaths[paths.normalize(parent + paths.dirname(input_file.short_path))] = None</pre>
+<p>With Bonanza's short path <code>../lib+/lpkg/_solib_k8/libfoo.so</code> this gives <code>bin.runfiles/lib+/lpkg/_solib_k8</code> and <code>../../lib+/lpkg/_solib_k8</code>, the two entries the diagram asks for.
+In Bazel, main-repository libraries in the same configuration keep today's entries and external ones get correct ones. Entries for libraries from a transitioned configuration change (the configuration no longer appears in the runfiles entries),
+and under <code>--experimental_sibling_repository_layout</code> the second parent is the binary's repository, which the sketch does not handle; upstream tests would need updating.
+Runtime libraries need no separate change: once placed in a package their directory differs from <code>toolchain_libraries_solib_dir</code>, so they take the same branch (inferred).</p>
+<ul>
+<li><b>Delivery:</b> send upstream; carry it in <code>patches/rules_cc/</code> meanwhile. Until it lands, every project built with Bonanza needs the patch, like the two existing ones.</li>
+<li><b>Test:</b> a <code>cc_binary(linkstatic = False)</code> depending on a <code>cc_library</code> in another package and another repo, run (a) as a genrule tool, (b) as a <code>data</code> dependency of a test, (c) as a test itself; plus a <code>cc_shared_library</code> that depends on another one. Upstream: an analysis test on the <code>-rpath</code> flags in <code>cc_binary_configured_target_tests.bzl</code>.</li>
+<li><b>Cost to watch:</b> rpath length grows with the number of packages. With P packages and N libraries the loader does up to 3·P·N failed lookups at startup, and <code>cc_test</code> links dynamically by default. Measure on a large test before settling; if it hurts, A is the answer, not C or D.</li>
+<li><b>Strongest argument against B:</b> rules_cc is removing the <code>cc_internal.dynamic_library_symlink</code> fallback. After that, B rests on Bonanza reinterpreting root-relative shareable paths as package-relative, plus a patch upstream may never take. If that reinterpretation is not acceptable as a deliberate deviation, A is the consistent choice.</li>
+<li><b>Evidence not gathered:</b> CONTRIBUTING's "reach" count (who else relies on root-level <code>_solib</code> or on <code>declare_shareable_artifact()</code>); GitHub search from this session is limited to the fork.</li>
+</ul>
+
+<h2>2. Rule initializer differences</h2>
+<p>Bazel: <code>StarlarkRuleFunction.call()</code>, <code>StarlarkRuleClassFunctions.java:1797–1884</code>. Bonanza: <code>rule.CallInternal()</code>, <code>pkg/model/starlark/rule.go:86–320</code>.
+Documentation: the <code>initializer</code> parameter of <code>rule()</code>.</p>
+<table>
+<tr><th>#</th><th>Difference</th><th>Bazel 9.4</th><th>Bonanza</th><th>Fix</th><th>Test (<code>rule_test.go</code>)</th></tr>
+<tr><td>1</td><td>Labels</td>
+<td>Values are converted to their attr type <em>before</em> the initializer runs, with the BUILD package's converter, so it receives <code>Label</code>s (<code>:1820–1828</code>).
+Returned values are converted with the converter of the .bzl file that called <code>rule()</code>, except output attrs, which use the BUILD package (<code>:1870–1880</code>).</td>
+<td>Raw arguments are passed in. Everything, including returned strings, is resolved against <code>currentPackage</code> afterwards (<code>:345</code>).
+The two cancel out for strings passed through unchanged, e.g. <code>all_deps += kwargs["deps"]</code> in rules_cc's <code>dynamic_deps_initializer</code>; strings the initializer adds itself resolve against the wrong package and repo mapping.</td>
+<td>Canonicalize public attr values against the BUILD package before the call, and returned values against the package and repo of <code>r.Identifier</code> (BUILD package for outputs). Both halves must land together.</td>
+<td>Initializer in <code>@@rules+//:defs.bzl</code> returns <code>{"deps": kwargs["deps"] + [":x", "@other//:y"]}</code>, called from <code>@@main+//foo</code> with <code>deps = [":a"]</code>: expect <code>@@main+//foo:a</code>, <code>@@rules+//:x</code>, and <code>@other</code> resolved through the repo mapping of <code>rules+</code>. Assert <code>type(kwargs["deps"][0]) == "Label"</code>.</td></tr>
+<tr><td>2</td><td>Changing <code>name</code></td>
+<td>"Initializer can't change the name of the target"; returning the same name is fine (<code>:1844–1848</code>).</td>
+<td>Silently ignored (<code>:290–293</code>).</td>
+<td>Compare with the given name and fail on a difference.</td>
+<td>Returns <code>{"name": "other"}</code>: error. Returns <code>kwargs</code>: no error.</td></tr>
+<tr><td>3</td><td>Returning <code>None</code></td>
+<td>Treated as <code>{}</code> (<code>:1838–1841</code>). The documentation says it "has to return a dictionary"; no test named for the <code>None</code> case was found in <code>StarlarkRuleClassFunctionsTest</code>.</td>
+<td>"failed to unpack initializer return value: got NoneType, want dict" (<code>:281–284</code>).</td>
+<td>Keep failing: this is Bazel's documented definition, though it does add a check that only forbids something. Add "Unlike Bazel, …" to the code. Accepting it instead is one line if a real ruleset needs it.</td>
+<td>Returns <code>None</code>: assert the error.</td></tr>
+<tr><td>4</td><td>Mandatory attrs</td>
+<td>Checked when the rule is created, after the initializers; an absent attr is simply not passed, so the initializer may supply it (<code>createAndAddRule()</code> at <code>:1892</code>). The documentation only hints at this: it recommends leaving mandatory settings to the initializer's signature.</td>
+<td>Attrs without a default are mandatory arguments of <code>UnpackArgs()</code>, before the initializer runs (<code>:147–150</code>, <code>:249</code>).</td>
+<td>Unpack every public attr as optional, and check for missing mandatory values in one place after the initializer step, with or without an initializer.</td>
+<td>Mandatory <code>srcs</code>, initializer sets it: no error. No initializer, or one that doesn't set it: "missing value for mandatory attribute".</td></tr>
+<tr><td>5</td><td><code>cc_internal.rule_class</code></td>
+<td>Returns the rule class of <code>ctx</code> (<code>CcStarlarkInternal.java:506</code>). rules_cc calls it only if <code>alwayslink</code> is true, to exempt <code>swift_library</code> (<code>create_linking_context_from_compilation_outputs.bzl:97</code>, 0.2.22 and HEAD).</td>
+<td>Not in the <code>cc_internal</code> struct (<code>exports.bzl:1670</code>), so <code>cc_library(alwayslink = True)</code> should fail with "no field rule_class". Not reproduced here.</td>
+<td>Provide it. Bonanza's <code>ctx</code> has no rule name today, so the analysis code would have to record it next to <code>native.current_ctx()</code>. Separately, ask upstream to remove the exemption (its own TODO, b/202252560).</td>
+<td>Build a <code>cc_library(alwayslink = True)</code> and a dependent binary; check for <code>.lo</code> or whole-archive linking.</td></tr>
+</table>
+
+<h3>PR split</h3>
+<ol>
+<li><b>Initializer contract (2, 3, 4):</b> one small PR. All three are in the same block of <code>CallInternal()</code> and extend the same test helper; one commit each.</li>
+<li><b>Initializer labels (1):</b> its own PR. It changes what initializers receive, and needs care for selects and output attrs.</li>
+<li><b><code>cc_internal.rule_class</code> (5):</b> its own PR, or a commit in #184; it has nothing to do with initializers.</li>
+<li><b><code>_solib</code>:</b> first the symlink name and <code>declare_shareable_artifact()</code> placement in Bonanza, then the rules_cc patch with the test targets.</li>
+</ol>
+
+<h2>3. Open questions</h2>
+<ol>
+<li>Is package-addressed <code>_solib</code> with O(packages) rpath entries acceptable (B), or does <code>_solib</code> justify bin-relative files (A)?</li>
+<li>If B: is placing root-relative <code>declare_shareable_artifact()</code> paths in the caller's package an acceptable deliberate deviation? If not, A.</li>
+<li>Should an initializer that returns <code>None</code> keep failing?</li>
+<li>For <code>rule_class</code>: is exposing the rule's name to the builtins acceptable, or should rules_cc be patched to drop the <code>swift_library</code> exemption? Whether rules_swift still depends on it was not checked.</li>
+<li>Not covered: Bazel also blocks load-time functions such as <code>native.existing_rules()</code> inside initializers (<code>:1793</code>); Bonanza's behaviour was not checked. Nor whether <code>rule(parent = …)</code> is supported; Bazel runs the initializers of all ancestors, child first.</li>
+</ol>
+</body>
+</html>
