@@ -32,6 +32,15 @@ const minimumScore = 0.5
 // a minimum, these would take up all of the available space.
 const minimumPredictedScore = 100
 
+// maximumSavedLookupsRounds is the number of times getSavedLookups()
+// divides lookups among the keys that absorbed a change. Each round
+// visits every distinct set of absorbers once, which costs no more than
+// the single round that visits every key. Rounds beyond the second only
+// matter if keys start saving sufficient lookups due to ones that were
+// found during the round before it, which is rare. Limiting the number
+// of rounds ensures a change can't take arbitrarily long to observe.
+const maximumSavedLookupsRounds = 4
+
 // trainedClassCounts keeps track of what happened to the keys belonging
 // to an equivalence class when one of their dependencies changed.
 type trainedClassCounts struct {
@@ -179,6 +188,21 @@ func (t *HoistedKeysTrainer) Observe(newOutcomes *Outcomes) error {
 // them. Without this, changes that are absorbed by many keys would cause
 // all of those to be preferred over the few keys that are needed to deal
 // with another change.
+//
+// Dividing evenly undervalues keys that share the graphlets above them
+// with keys that are worth hoisting regardless. For example, every
+// source file of a package may be absorbed by a key of its own, while
+// the actions that consume these files also depend on a handful of keys
+// belonging to the toolchain that absorb the same change. The latter
+// save many lookups each, as all actions depend on them. The former
+// only receive a small fraction of the lookups of their own actions,
+// even though hoisting them is all that is still needed to reuse those.
+//
+// Lookups are therefore divided in rounds. Keys that save at least
+// minimumScore lookups keep what they were given, and are assumed to be
+// hoisted. The lookups of graphlets that could then be reused are
+// divided among the keys that remain. This is repeated until a round
+// yields no further keys, up to maximumSavedLookupsRounds times.
 func getSavedLookups(oldOutcomes, newOutcomes *Outcomes, executedKeys map[Key]struct{}, absorbers []Key) []float64 {
 	absorberIndices := make(map[Key]int, len(absorbers))
 	for i, key := range absorbers {
@@ -231,9 +255,17 @@ func getSavedLookups(oldOutcomes, newOutcomes *Outcomes, executedKeys map[Key]st
 		return bitmap
 	}
 
-	// Process keys in a fixed order, so that rounding errors don't
-	// cause results to differ.
-	savedLookups := make([]float64, len(absorbers))
+	// Gather the sets of all keys that are not affected by the
+	// change. As many of them are shared, only store each of them
+	// once, together with the number of keys using it. Process keys in
+	// a fixed order, so that rounding errors don't cause results to
+	// differ.
+	type blockedGraphlets struct {
+		absorbers []uint64
+		count     float64
+	}
+	var blocked []blockedGraphlets
+	blockedIndices := map[*uint64]int{}
 	for _, key := range slices.Sorted(maps.Keys(newOutcomes.Keys)) {
 		if _, ok := oldOutcomes.Keys[key]; !ok {
 			continue
@@ -242,17 +274,55 @@ func getSavedLookups(oldOutcomes, newOutcomes *Outcomes, executedKeys map[Key]st
 			continue
 		}
 		bitmap := getBlockingAbsorbers(key)
-		count := 0
-		for _, word := range bitmap {
-			count += bits.OnesCount64(word)
+		if bitmap == nil {
+			continue
 		}
-		for i, word := range bitmap {
-			for ; word != 0; word &= word - 1 {
-				savedLookups[i*64+bits.TrailingZeros64(word)] += 1 / float64(count)
-			}
+		if index, ok := blockedIndices[&bitmap[0]]; ok {
+			blocked[index].count++
+		} else {
+			blockedIndices[&bitmap[0]] = len(blocked)
+			blocked = append(blocked, blockedGraphlets{
+				absorbers: bitmap,
+				count:     1,
+			})
 		}
 	}
-	return savedLookups
+
+	savedLookups := make([]float64, len(absorbers))
+	roundSavedLookups := make([]float64, len(absorbers))
+	assumedHoisted := make([]uint64, (len(absorbers)+63)/64)
+	for round := 1; ; round++ {
+		// Divide the lookups among absorbers that are not
+		// assumed to be hoisted.
+		clear(roundSavedLookups)
+		for _, b := range blocked {
+			count := 0
+			for i, word := range b.absorbers {
+				count += bits.OnesCount64(word &^ assumedHoisted[i])
+			}
+			for i, word := range b.absorbers {
+				for word &^= assumedHoisted[i]; word != 0; word &= word - 1 {
+					roundSavedLookups[i*64+bits.TrailingZeros64(word)] += b.count / float64(count)
+				}
+			}
+		}
+
+		// Absorbers that save sufficient lookups keep them. All
+		// others may still save more during the next round.
+		progress := false
+		for i, roundSavedLookup := range roundSavedLookups {
+			if assumedHoisted[i/64]&(1<<(i%64)) == 0 {
+				savedLookups[i] = roundSavedLookup
+				if roundSavedLookup >= minimumScore {
+					assumedHoisted[i/64] |= 1 << (i % 64)
+					progress = true
+				}
+			}
+		}
+		if !progress || round == maximumSavedLookupsRounds {
+			return savedLookups
+		}
+	}
 }
 
 // getChangeProbability estimates the probability that a key yields a

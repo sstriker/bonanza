@@ -205,6 +205,38 @@ func TestHoistedKeysTrainer(t *testing.T) {
 		require.Equal(t, newErasedKeys(19), train(t, 1000, newBuild(0, 0), newBuild(1, 0), newBuild(1, 1)))
 	})
 
+	t.Run("SharedAbsorbers", func(t *testing.T) {
+		// Keys 2 to 6 absorb changes to key 1. Each of keys 7 to
+		// 9 can only be reused if keys 2 and 3 are hoisted,
+		// together with one of keys 4 to 6. This resembles
+		// actions that depend on a toolchain and a source file
+		// of their own.
+		//
+		// Keys 2 and 3 save a lookup each, as all three depend on
+		// them. Keys 4 to 6 only receive a third of a lookup at
+		// first. As hoisting them is all that is needed to reuse
+		// their dependents once keys 2 and 3 are hoisted, each of
+		// them saves a full lookup.
+		newBuild := func(version uint64) *graphanalysis.Outcomes {
+			return newOutcomes(
+				newOutcome(1, 11, 100, 1000+version),
+				newOutcome(2, 12, 101, 2000, 1),
+				newOutcome(3, 13, 101, 3000, 1),
+				newOutcome(4, 14, 102, 4000, 1),
+				newOutcome(5, 15, 102, 5000, 1),
+				newOutcome(6, 16, 102, 6000, 1),
+				newOutcome(7, 17, 103, 7000, 2, 3, 4),
+				newOutcome(8, 18, 103, 8000, 2, 3, 5),
+				newOutcome(9, 19, 103, 9000, 2, 3, 6),
+			)
+		}
+		require.Equal(t, newErasedKeys(12, 13, 14, 15, 16), train(t, 1000, newBuild(0), newBuild(1)))
+
+		// Keys 2 and 3 save more, and are thus preferred if not
+		// all of them fit.
+		require.Equal(t, newErasedKeys(12, 13), train(t, 2, newBuild(0), newBuild(1)))
+	})
+
 	t.Run("MaximumHoistedKeysCount", func(t *testing.T) {
 		// Key 2 absorbs two changes, while having a single
 		// dependent. Key 3 absorbs one change, and has three. Keys
