@@ -1109,12 +1109,12 @@ written next to the summarizer.
 Generated code can't walk over B-trees, as it must not depend on the
 object store. It only provides functions for obtaining the leaf of a
 node (see [Instances and aliases](#instances-and-aliases)), which can be
-passed to `btree.AllLeafValues()`. If
+passed to `btree.AllLeafValues()` and `btree.CollectLeafValues()`. If
 leaves consist of a single scalar, this is faster than obtaining it from
 the views returned by `btree.AllLeaves()`:
 
 ```go
-tests := btree.AllLeafValues(ctx, reader, nodes, model_starlark_pb.GetTestSuite_TestNodeLeaf, &errIter)
+tests, err := btree.CollectLeafValues(ctx, reader, nodes, model_starlark_pb.GetTestSuite_TestNodeLeaf)
 ```
 
 `btree.AllLeavesSkippingDuplicateParents()` is a variant of

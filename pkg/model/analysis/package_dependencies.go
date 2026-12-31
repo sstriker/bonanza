@@ -229,8 +229,8 @@ func newQueryTargetDependencies[TReference any](e queryTargetDependenciesEnviron
 // TargetLabel messages, as stored in TargetDependencies, to a list.
 func (q *queryTargetDependencies[TReference]) appendLabels(ctx context.Context, labels []label.CanonicalLabel, targetLabels model_core.Message[protorecord.RepeatedMessage[model_analysis_pb.TargetLabelListView], TReference]) ([]label.CanonicalLabel, error) {
 	var errIter error
-	for leaf := range btree.AllLeaves(ctx, q.analysisReaders.TargetLabel, targetLabels, &errIter) {
-		labelStr := leaf.Message.GetValue()
+	for leaf := range btree.AllLeafValues(ctx, q.analysisReaders.TargetLabel, targetLabels, model_analysis_pb.GetTargetLabelListLeaf, &errIter) {
+		labelStr := leaf.Message
 		l, ok := q.labels[labelStr]
 		if !ok {
 			var err error

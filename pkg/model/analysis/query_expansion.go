@@ -373,13 +373,9 @@ func getQueryRuleTarget[TReference any](
 // to be loaded into memory to provide it as the value of the "tests"
 // attribute.
 func (*baseComputer[TReference, TMetadata]) getQueryTestSuiteTarget(ctx context.Context, analysisReaders *Readers[TReference], valueReaders *model_starlark.ValueReaders[TReference], targetLabel label.CanonicalLabel, testSuite model_core.Message[model_starlark_pb.TestSuiteView, TReference]) (*queryRuleTarget[TReference], error) {
-	var tests []string
-	var errIter error
-	for test := range allTestSuiteTests(ctx, analysisReaders, model_core.Nested(testSuite, testSuite.Message.GetTests()), &errIter) {
-		tests = append(tests, test)
-	}
-	if errIter != nil {
-		return nil, fmt.Errorf("failed to read tests: %w", errIter)
+	tests, err := btree.CollectLeafValues(ctx, analysisReaders.TestSuiteTest, model_core.Nested(testSuite, testSuite.Message.GetTests()), model_starlark_pb.GetTestSuite_TestNodeLeaf)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read tests: %w", err)
 	}
 
 	tags := model_starlark.GetTestSuiteQueryTags(testSuite.Message)

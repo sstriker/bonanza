@@ -148,6 +148,39 @@ func AllLeafValues[
 	)
 }
 
+// CollectLeafValues returns the values of all leaves contained in a
+// B-tree as a slice, using getLeaf to obtain them (see AllLeafValues()).
+// The values should not refer to other objects, as the outgoing
+// references needed to resolve these are not returned.
+func CollectLeafValues[
+	TLeafView messagetype.TemplateArgument[TLeafView],
+	TSummaryView messagetype.TemplateArgument[TSummaryView],
+	TValue, TReference any,
+](
+	ctx context.Context,
+	reader model_parser.MessageObjectReader[TReference, list_pb.ListView[model_core_btree_pb.NodeView[TLeafView, TSummaryView]]],
+	root model_core.Message[protorecord.RepeatedMessage[model_core_btree_pb.NodeView[TLeafView, TSummaryView]], TReference],
+	getLeaf func(model_core_btree_pb.NodeView[TLeafView, TSummaryView]) (TValue, bool),
+) ([]TValue, error) {
+	var values []TValue
+	if !root.Message.IsEmpty() {
+		// Small B-trees consist of a root that only holds leaves,
+		// meaning that the number of leaves is known up front. If
+		// the root holds parents, it is not.
+		if _, ok := getLeaf(root.Message.At(0)); ok {
+			values = make([]TValue, 0, root.Message.Len())
+		}
+	}
+	var errIter error
+	for value := range AllLeafValues(ctx, reader, root, getLeaf, &errIter) {
+		values = append(values, value.Message)
+	}
+	if errIter != nil {
+		return nil, errIter
+	}
+	return values, nil
+}
+
 // AllLeavesSkippingDuplicateParents is identical to AllLeaves(), except
 // that it only traverses the first occurrence of a parent object. This
 // can be used to traverse structures that contain a large amount of

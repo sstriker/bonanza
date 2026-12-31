@@ -457,15 +457,15 @@ func TestAllLeafValuesEquivalence(t *testing.T) {
 	r := rand.New(rand.NewPCG(3, 4))
 	forEachRandomBTree(r, randomNodes.newStringLeaf, func(objects map[object.LocalReference]model_core.Message[stringListView, object.LocalReference], list model_core.Message[stringListView, object.LocalReference], isCorrupted bool) {
 		root := model_core.Nested(list, list.Message.GetElements())
-		allValuesCount := 0
+		var allValues []string
 		var errAll error
 		for _, maximumLeavesCount := range []int{1 + r.IntN(5), math.MaxInt} {
 			expectedReader := &recordingListReader[stringListView]{objects: objects}
 			var expectedEvents []valueEvent
 			var errExpected error
-			allValuesCount = 0
+			allValues = nil
 			for leaf := range btree.AllLeaves(t.Context(), expectedReader, root, &errExpected) {
-				allValuesCount++
+				allValues = append(allValues, leaf.Message.GetValue())
 				expectedEvents = append(expectedEvents, valueEvent{
 					value:              leaf.Message.GetValue(),
 					outgoingReferences: leaf.OutgoingReferences,
@@ -495,14 +495,18 @@ func TestAllLeafValuesEquivalence(t *testing.T) {
 			require.True(t, slices.Equal(expectedReader.events, actualReader.events))
 		}
 
+		values, err := btree.CollectLeafValues(t.Context(), &recordingListReader[stringListView]{objects: objects}, root, model_starlark_pb.GetTestSuite_TestNodeLeaf)
+		require.Equal(t, errAll, err)
 		if errAll != nil {
 			outcomesCount[errAll.Error()]++
+			require.Nil(t, values)
 			return
 		}
+		require.Equal(t, allValues, values)
 		if isCorrupted {
 			outcomesCount["Corrupted list iterated"]++
 		}
-		if allValuesCount > root.Message.Len() {
+		if len(allValues) > root.Message.Len() {
 			outcomesCount["Objects read"]++
 		}
 	})

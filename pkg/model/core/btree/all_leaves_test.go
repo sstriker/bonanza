@@ -219,5 +219,21 @@ func BenchmarkAllLeaves(b *testing.B) {
 				}
 			}
 		})
+
+		// The same, but letting CollectLeafValues() gather the
+		// values.
+		b.Run(fmt.Sprintf("GeneratedCollect/%d", leavesCount), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				list, err := protorecord.Parse[list_pb.ListView[stringNodeView]](data, len(objects))
+				if err != nil {
+					b.Fatal(err)
+				}
+				valuesSeen, err := btree.CollectLeafValues(b.Context(), reader, model_core.NewMessage(list.GetElements(), outgoingReferences), model_starlark_pb.GetTestSuite_TestNodeLeaf)
+				if err != nil || len(valuesSeen) != leavesCount {
+					b.Fatalf("Saw %d leaves with error %v", len(valuesSeen), err)
+				}
+			}
+		})
 	}
 }

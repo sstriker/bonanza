@@ -546,18 +546,14 @@ func (b *existingRuleBuilder[TReference, TMetadata]) addTestSuiteAttrs(testSuite
 		return err
 	}
 
-	var tests []string
-	var errIter error
-	for test := range btree.AllLeaves(
+	tests, err := btree.CollectLeafValues(
 		b.thread.Context(),
 		b.testSuiteTestReader,
 		model_core.Nested(testSuite, testSuite.Message.GetTests()),
-		&errIter,
-	) {
-		tests = append(tests, test.Message.GetValue())
-	}
-	if errIter != nil {
-		return errIter
+		model_starlark_pb.GetTestSuite_TestNodeLeaf,
+	)
+	if err != nil {
+		return err
 	}
 	testsTuple, err := b.labelStringsToTuple(tests)
 	if err != nil {
