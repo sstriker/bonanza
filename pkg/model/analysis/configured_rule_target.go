@@ -883,6 +883,34 @@ func (c *baseComputer[TReference, TMetadata]) configureRuleTargetAttrs(
 		propagatedAspects:        propagatedAspects,
 	}
 
+	// Resolve the constraints that the target places on the default
+	// exec group. Do this here, as opposed to letting ConfiguredRule
+	// do it, as labels are relative to the package of the target.
+	//
+	// Rules like toolchain() don't have a default exec group, meaning
+	// that constraints don't affect any properties of the rule.
+	var execCompatibleWith []*model_analysis_pb.ConstraintBuilder
+	if execGroups := ruleDefinition.Message.GetExecGroups(); execGroups.Len() > 0 && execGroups.At(0).GetName() == "" {
+		execCompatibleWith, err = constraintValuesToConstraints(
+			ctx,
+			e,
+			&starlarkValueEncoders.Readers,
+			targetLabel.GetCanonicalPackage(),
+			ruleTarget.Message.GetExecCompatibleWith().ToSlice(),
+		)
+		if err != nil {
+			if !errors.Is(err, evaluation.ErrMissingDependency) {
+				return nil, model_core.Message[model_analysis_pb.ConfiguredRule_ValueView, TReference]{}, nil, fmt.Errorf("invalid exec_compatible_with: %w", err)
+			}
+			// Attrs that use select() don't depend on the
+			// constraints, so already request them.
+			if err := a.configureNonLabelAttrs(); err != nil {
+				return nil, model_core.Message[model_analysis_pb.ConfiguredRule_ValueView, TReference]{}, nil, err
+			}
+			return nil, model_core.Message[model_analysis_pb.ConfiguredRule_ValueView, TReference]{}, nil, evaluation.ErrMissingDependency
+		}
+	}
+
 	// Obtain properties of the rule that are shared with other
 	// targets, and the values of non-label attrs that use
 	// select(). These are all independent of each other, so
@@ -896,7 +924,8 @@ func (c *baseComputer[TReference, TMetadata]) configureRuleTargetAttrs(
 				(&model_analysis_pb.ConfiguredRuleUsage_KeyBuilder{}).
 					SetIdentifier(ruleIdentifier.String()).
 					SetConfigurationReference(patchedConfigurationReference.Message).
-					SetExplicitPublicAttrIndices(protorecord.BuildRepeatedInt[uint32](explicitPublicAttrIndices...)),
+					SetExplicitPublicAttrIndices(protorecord.BuildRepeatedInt[uint32](explicitPublicAttrIndices...)).
+					SetExecCompatibleWith(protorecord.BuildAll(execCompatibleWith)),
 				patchedConfigurationReference.Patcher,
 			),
 		)
@@ -911,7 +940,8 @@ func (c *baseComputer[TReference, TMetadata]) configureRuleTargetAttrs(
 		model_core.NewPatchedMessage(
 			(&model_analysis_pb.ConfiguredRule_KeyBuilder{}).
 				SetIdentifier(ruleIdentifier.String()).
-				SetConfigurationReference(patchedConfigurationReference.Message),
+				SetConfigurationReference(patchedConfigurationReference.Message).
+				SetExecCompatibleWith(protorecord.BuildAll(execCompatibleWith)),
 			patchedConfigurationReference.Patcher,
 		),
 	)

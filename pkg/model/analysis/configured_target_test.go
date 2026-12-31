@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
+	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/evaluation"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
@@ -128,5 +129,107 @@ func TestConfiguredTargetWithAspects(t *testing.T) {
 		value, err := compute(e, "@@main+//:foo.out", aspect1, aspect2, aspect3)
 		require.NoError(t, err)
 		requireEqualBuilders(t, setTestMessages(&model_analysis_pb.ConfiguredTarget_ValueBuilder{}, ownerProviderInstances, (*model_analysis_pb.ConfiguredTarget_ValueBuilder).SetProviderInstances), value.Message)
+	})
+}
+
+func TestConfiguredTargetExecCompatibleWith(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(t.Context(), t)
+	bct := newBaseComputerTester(ctrl)
+
+	// newEnvironment creates a target of a rule having a label attr
+	// with a default value, so that it depends on both
+	// ConfiguredRule and ConfiguredRuleUsage. These should be
+	// requested with the provided constraints.
+	const ruleIdentifier = "@@rules+//:defs.bzl%my_rule"
+	newEnvironment := func(execGroups []*model_starlark_pb.NamedExecGroupBuilder, constraints ...*model_analysis_pb.ConstraintBuilder) *MockConfiguredTargetEnvironmentForTesting {
+		e := NewMockConfiguredTargetEnvironmentForTesting(ctrl)
+		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true)
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true)
+		e.EXPECT().GetActionEncodersObject(gomock.Any()).Return(bct.newActionEncoders(), true)
+		e.EXPECT().GetDirectoryCreationParametersObject(gomock.Any()).Return(bct.newDirectoryCreationParameters(), true)
+		e.EXPECT().GetFileCreationParametersObject(gomock.Any()).Return(bct.newFileCreationParameters(), true).MinTimes(1)
+		e.EXPECT().GetEmptyDefaultInfoValue(gomock.Any()).
+			Return(testMessageBuilderView[model_analysis_pb.EmptyDefaultInfo_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](&model_analysis_pb.EmptyDefaultInfo_ValueBuilder{})))
+		e.EXPECT().GetBuiltinsModuleNamesValue(gomock.Any()).
+			Return(testMessageBuilderView[model_analysis_pb.BuiltinsModuleNames_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](&model_analysis_pb.BuiltinsModuleNames_ValueBuilder{})))
+		e.EXPECT().GetRuleImplementationWrappersValue(gomock.Any()).
+			Return(testMessageBuilderView[model_analysis_pb.RuleImplementationWrappers_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](&model_analysis_pb.RuleImplementationWrappers_ValueBuilder{})))
+		e.EXPECT().GetCompiledBzlFileGlobalValue(
+			eqKey((&model_analysis_pb.CompiledBzlFileGlobal_KeyBuilder{}).SetIdentifier(ruleIdentifier)),
+		).Return(testMessageBuilderView[model_analysis_pb.CompiledBzlFileGlobal_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.CompiledBzlFileGlobal_ValueBuilder{}).
+			SetGlobal((&model_starlark_pb.ValueBuilder{}).
+				SetRule((&model_starlark_pb.RuleBuilder{}).
+					SetDefinition(setTestMessages(&model_starlark_pb.Rule_DefinitionBuilder{}, execGroups, (*model_starlark_pb.Rule_DefinitionBuilder).SetExecGroups).
+						SetAttrs(protorecord.BuildRepeatedMessage((&model_starlark_pb.NamedAttrBuilder{}).
+							SetName("dep").
+							SetAttr((&model_starlark_pb.AttrBuilder{}).
+								SetDefault(labelValue("@@rules+//:dep").Build()).
+								SetLabel((&model_starlark_pb.Attr_LabelTypeBuilder{}).
+									SetValueOptions((&model_starlark_pb.Attr_LabelOptionsBuilder{}).Build()).Build()).Build()).Build())).Build()).Build()).Build()))))
+		e.EXPECT().GetTargetValue(
+			eqKey((&model_analysis_pb.Target_KeyBuilder{}).SetLabel("@@main+//pkg:foo")),
+		).Return(testMessageBuilderView[model_analysis_pb.Target_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.Target_ValueBuilder{}).
+			SetDefinition((&model_starlark_pb.Target_DefinitionBuilder{}).
+				SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
+					SetRuleIdentifier(ruleIdentifier).
+					SetPublicAttrValues(protorecord.BuildRepeatedMessage((&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+						SetValueParts(protorecord.BuildRepeatedMessage((&model_starlark_pb.Select_GroupBuilder{}).
+							SetNoMatchValue((&model_starlark_pb.ValueBuilder{}).SetNone((&wellknown.EmptyBuilder{}).Build()).Build()).Build())).Build())).
+					SetExecCompatibleWith(protorecord.BuildRepeatedString("@@platforms//os:linux")).Build()).Build()))))
+
+		e.EXPECT().GetConfiguredRuleUsageValue(
+			eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.ConfiguredRuleUsage_KeyBuilder {
+				return setTestMessages(
+					(&model_analysis_pb.ConfiguredRuleUsage_KeyBuilder{}).SetIdentifier(ruleIdentifier),
+					constraints,
+					(*model_analysis_pb.ConfiguredRuleUsage_KeyBuilder).SetExecCompatibleWith,
+				)
+			}),
+		).Return(model_core.Message[model_analysis_pb.ConfiguredRuleUsage_ValueView, model_core.CreatedObjectTree]{})
+		e.EXPECT().GetConfiguredRuleValue(
+			eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.ConfiguredRule_KeyBuilder {
+				return setTestMessages(
+					(&model_analysis_pb.ConfiguredRule_KeyBuilder{}).SetIdentifier(ruleIdentifier),
+					constraints,
+					(*model_analysis_pb.ConfiguredRule_KeyBuilder).SetExecCompatibleWith,
+				)
+			}),
+		).Return(model_core.Message[model_analysis_pb.ConfiguredRule_ValueView, model_core.CreatedObjectTree]{})
+		return e
+	}
+	compute := func(e *MockConfiguredTargetEnvironmentForTesting) error {
+		_, err := bct.computer.ComputeConfiguredTargetValue(
+			ctx,
+			testMessageBuilderView[model_analysis_pb.ConfiguredTarget_KeyView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.ConfiguredTarget_KeyBuilder{}).
+				SetLabel("@@main+//pkg:foo"))),
+			e,
+		)
+		return err
+	}
+
+	t.Run("DefaultExecGroup", func(t *testing.T) {
+		// The constraints should be resolved relative to the
+		// package of the target, and be part of both keys.
+		e := newEnvironment(
+			[]*model_starlark_pb.NamedExecGroupBuilder{
+				(&model_starlark_pb.NamedExecGroupBuilder{}).SetExecGroup((&model_starlark_pb.ExecGroupBuilder{}).Build()),
+			},
+			(&model_analysis_pb.ConstraintBuilder{}).
+				SetSetting("@@platforms//os:os").
+				SetValue("@@platforms//os:linux"),
+		)
+		targetPlatformRecorder{
+			getVisibleTargetValue:  func(key any) *gomock.Call { return e.EXPECT().GetVisibleTargetValue(key) },
+			getTargetProviderValue: func(key any) *gomock.Call { return e.EXPECT().GetTargetProviderValue(key) },
+		}.expectConstraintValue("@@main+//pkg", "@@platforms//os:os", "@@platforms//os:linux")
+
+		require.Equal(t, evaluation.ErrMissingDependency, compute(e))
+	})
+
+	t.Run("NoDefaultExecGroup", func(t *testing.T) {
+		// Rules like toolchain() don't have a default exec
+		// group. The constraints should not prevent properties
+		// of the rule from being shared between targets.
+		require.Equal(t, evaluation.ErrMissingDependency, compute(newEnvironment(nil)))
 	})
 }

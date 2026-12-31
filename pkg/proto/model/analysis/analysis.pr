@@ -1262,10 +1262,11 @@ message IndexedConfiguredLabelAttr {
 }
 
 // ConfiguredRule contains properties of a rule that only depend on the
-// rule definition and the configuration in which it is evaluated, but
-// not on the values of any of its public attrs. These properties are
-// shared by all targets of the same rule that are configured in the
-// same configuration.
+// rule definition, the configuration in which it is evaluated, and the
+// constraints that targets place on the execution platform, but not on
+// the values of any of its public attrs. These properties are shared by
+// all targets of the same rule that are configured in the same
+// configuration and have the same constraints.
 message ConfiguredRule {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
@@ -1278,6 +1279,15 @@ message ConfiguredRule {
     // incoming edge transition has been applied.
     bonanza.model.core.DecodableReference configuration_reference = 2
         [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.starlark.BuildSettingOverrideList>];
+
+    // Constraints that the target places on the execution platform of
+    // the default exec group through exec_compatible_with, sorted by
+    // setting. These are in addition to the ones placed by the rule.
+    // This list is empty if the rule has no default exec group.
+    //
+    // Constraints for which the value is equal to the default value of
+    // the setting have their value set to the empty string.
+    repeated Constraint exec_compatible_with = 3;
   }
 
   message Value {
@@ -1305,10 +1315,11 @@ message ConfiguredRule {
 }
 
 // ConfiguredRuleUsage contains properties of a rule that only depend on
-// the rule definition, the configuration in which it is evaluated, and
-// the set of public attrs that are explicitly set by a target. Targets
-// that leave the same set of public attrs at their default values can
-// share these properties.
+// the rule definition, the configuration in which it is evaluated, the
+// constraints that targets place on the execution platform, and the set
+// of public attrs that are explicitly set by a target. Targets that
+// have the same constraints and leave the same set of public attrs at
+// their default values can share these properties.
 //
 // This function only computes properties that ConfiguredRule can't
 // compute: outgoing edge transitions that read the values of public
@@ -1343,6 +1354,11 @@ message ConfiguredRuleUsage {
     // other attrs does not affect the value. This permits more targets
     // to share the same value.
     repeated uint32 explicit_public_attr_indices = 3;
+
+    // Constraints that the target places on the execution platform of
+    // the default exec group, identical to
+    // ConfiguredRule.Key.exec_compatible_with.
+    repeated Constraint exec_compatible_with = 4;
   }
 
   message Value {
