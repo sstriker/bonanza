@@ -128,6 +128,21 @@ func BenchmarkAllLeaves(b *testing.B) {
 			}
 		})
 
+		// The same, but also obtain the value of every leaf.
+		b.Run(fmt.Sprintf("Values/%d", leavesCount), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				var errIter error
+				sizeBytes := 0
+				for leaf := range btree.AllLeaves(b.Context(), nil, nodes, &errIter) {
+					sizeBytes += len(leaf.Message.GetValue())
+				}
+				if errIter != nil || sizeBytes < leavesCount {
+					b.Fatalf("Saw %d bytes with error %v", sizeBytes, errIter)
+				}
+			}
+		})
+
 		// Parse a list that is part of another message, and
 		// gather its values. Large lists are stored in objects
 		// of their own, which are only parsed once.
