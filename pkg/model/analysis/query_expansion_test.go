@@ -2186,6 +2186,92 @@ func TestQueryExpansion(t *testing.T) {
 		require.Equal(t, []string{"@@main+//:a", "@@other+//:x"}, labels)
 	})
 
+	t.Run("TestTagFiltersAfterTestsExpansion", func(t *testing.T) {
+		// "bazel test" applies --test_tag_filters to the results
+		// of tests(), so that tests contained in a test suite
+		// are filtered by their own tags, as opposed to those
+		// of the test suite. Running "bazel test
+		// --test_tag_filters=-flaky //pkg:suite" should thus
+		// skip the flaky test in the suite.
+		newTestDefinition := func(tags ...string) *model_starlark_pb.Target_DefinitionBuilder {
+			return (&model_starlark_pb.Target_DefinitionBuilder{}).
+				SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
+					SetRuleIdentifier("@@rules+//:defs.bzl%my_test").
+					SetTags(protorecord.BuildRepeatedString(tags...)).
+					SetTest((&model_starlark_pb.RuleTarget_TestBuilder{}).Build()).Build())
+		}
+		newEnvironment := func() *MockQueryExpansionEnvironmentForTesting {
+			e := NewMockQueryExpansionEnvironmentForTesting(ctrl)
+			e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+			e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+			e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(nil, true).AnyTimes()
+			return e
+		}
+		testsQuery := normalizeCanonicalQuery("tests(@@main+//pkg:suite)")
+		flakyTestsQuery := normalizeCanonicalQuery("tag(flaky, tests(@@main+//pkg:suite))")
+
+		t.Run("Tag", func(t *testing.T) {
+			// The tags of the tests are matched, even
+			// though the test suite itself is not tagged.
+			e := newEnvironment()
+			targetDefinitions := expectTargetDefinitions(e.EXPECT())
+			expectQueryExpansion(e, testsQuery, newQueryExpansionValue("@@main+//pkg:flaky_test", "@@main+//pkg:stable_test"))
+			targetDefinitions.add("@@main+//pkg:flaky_test", newTestDefinition("flaky").Build())
+			targetDefinitions.add("@@main+//pkg:stable_test", newTestDefinition().Build())
+
+			labels, err := computeQueryExpansion(e, flakyTestsQuery)
+			require.NoError(t, err)
+			require.Equal(t, []string{"@@main+//pkg:flaky_test"}, labels)
+		})
+
+		t.Run("Exclude", func(t *testing.T) {
+			// The query constructed by "bazel test"
+			// should yield the tests in the suite that
+			// are not tagged.
+			e := newEnvironment()
+			expectQueryExpansion(e, testsQuery, newQueryExpansionValue("@@main+//pkg:flaky_test", "@@main+//pkg:stable_test"))
+			expectQueryExpansion(e, flakyTestsQuery, newQueryExpansionValue("@@main+//pkg:flaky_test"))
+
+			labels, err := computeQueryExpansion(e, label.QueryToString(label.NewTagFilteredQuery(
+				label.NewTestsQuery(util.Must(label.NewQuery("@@main+//pkg:suite", label.NewCanonicalTargetPattern))),
+				[]string{"-flaky"},
+			)))
+			require.NoError(t, err)
+			require.Equal(t, []string{"@@main+//pkg:stable_test"}, labels)
+		})
+
+		t.Run("IncludeMultiple", func(t *testing.T) {
+			// With multiple tags to include, tests need to
+			// have at least one of them.
+			e := newEnvironment()
+			expectQueryExpansion(e, normalizeCanonicalQuery("tag(a, tests(@@main+//pkg:suite))"), newQueryExpansionValue("@@main+//pkg:a_test", "@@main+//pkg:ab_test", "@@main+//pkg:ac_test"))
+			expectQueryExpansion(e, normalizeCanonicalQuery("tag(b, tests(@@main+//pkg:suite))"), newQueryExpansionValue("@@main+//pkg:ab_test", "@@main+//pkg:b_test"))
+
+			labels, err := computeQueryExpansion(e, label.QueryToString(label.NewTagFilteredQuery(
+				label.NewTestsQuery(util.Must(label.NewQuery("@@main+//pkg:suite", label.NewCanonicalTargetPattern))),
+				[]string{"b", "a"},
+			)))
+			require.NoError(t, err)
+			require.Equal(t, []string{"@@main+//pkg:a_test", "@@main+//pkg:ab_test", "@@main+//pkg:ac_test", "@@main+//pkg:b_test"}, labels)
+		})
+
+		t.Run("IncludeAndExclude", func(t *testing.T) {
+			// Tests having any of the tags to exclude
+			// should be removed from the tests having any
+			// of the tags to include.
+			e := newEnvironment()
+			expectQueryExpansion(e, normalizeCanonicalQuery("let v0 = tests(@@main+//pkg:suite) in tag(a, $v0) + tag(b, $v0)"), newQueryExpansionValue("@@main+//pkg:a_test", "@@main+//pkg:ab_test", "@@main+//pkg:ac_test", "@@main+//pkg:b_test"))
+			expectQueryExpansion(e, normalizeCanonicalQuery("tag(c, tests(@@main+//pkg:suite))"), newQueryExpansionValue("@@main+//pkg:ac_test", "@@main+//pkg:c_test"))
+
+			labels, err := computeQueryExpansion(e, label.QueryToString(label.NewTagFilteredQuery(
+				label.NewTestsQuery(util.Must(label.NewQuery("@@main+//pkg:suite", label.NewCanonicalTargetPattern))),
+				[]string{"b", "-c", "a"},
+			)))
+			require.NoError(t, err)
+			require.Equal(t, []string{"@@main+//pkg:a_test", "@@main+//pkg:ab_test", "@@main+//pkg:b_test"}, labels)
+		})
+	})
+
 	t.Run("TestSuiteAttrs", func(t *testing.T) {
 		// tag() and attr(tags, ...) should only consider the
 		// positive tags of test suites and "manual". Negative

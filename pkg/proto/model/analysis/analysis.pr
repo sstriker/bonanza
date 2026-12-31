@@ -83,12 +83,44 @@ message AnalysisEncoders {
   }
 }
 
+// How the requester of an action result treats the action failing,
+// either by completing with a non-zero exit code or by not completing
+// within its execution timeout. Failures to execute the action for any
+// other reason always yield an error.
+//
+// Results of all declarations are cached alike.
+enum FailureDeclaration {
+  // No declaration was provided. Requests for action results without
+  // a declaration are rejected.
+  FAILURE_DECLARATION_UNSPECIFIED = 0;
+
+  // The requester needs the action to succeed, as is the case for
+  // SuccessfulActionResult. A timeout yields an error.
+  FAILURE_IS_ERROR = 1;
+
+  // The requester reads the exit code of the action as data, as is
+  // the case for repository_ctx.execute(), repository_ctx.which(), and
+  // probes of paths that are not part of the input root. A timeout
+  // yields an error.
+  EXIT_CODE_IS_DATA = 2;
+
+  // The action executes a test. The exit code is read as data, and a
+  // timeout is reported through the timed_out field of the value, as
+  // opposed to yielding an error. This gives access to the logs and
+  // outputs that were captured up to that point.
+  TEST = 3;
+}
+
 message ActionResult {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
       template: "Executing action"
     };
     ExecuteRequest execute_request = 1;
+
+    // How the requester treats the action failing. This field MUST
+    // be set to a value other than FAILURE_DECLARATION_UNSPECIFIED.
+    FailureDeclaration failure_declaration = 2;
   }
 
   message Value {
@@ -96,6 +128,10 @@ message ActionResult {
 
     bonanza.model.core.DecodableReference outputs_reference = 2
         [(bonanza.model.core.object_type) = .bonanza.model.command.Outputs];
+
+    // Set if the action did not complete within its execution
+    // timeout. Only set if the failure declaration is TEST.
+    bool timed_out = 3;
   }
 }
 
@@ -410,30 +446,32 @@ message OutputSelection {
   repeated string output_groups = 2;
 }
 
+// CommandLineConfiguration is a configuration that is specified on the
+// command line, in terms of overrides of build settings.
+message CommandLineConfiguration {
+  message BuildSettingOverride {
+    // The apparent label of the build setting target.
+    string label = 1;
+
+    // The value to assign to the build setting.
+    string value = 2;
+  }
+
+  // Build settings for which overrides are provided on the command
+  // line. The client SHOULD NOT attempt to perform any normalization
+  // (e.g., sorting or collapsing overrides using the same label), as
+  // labels may be aliases and build settings may accept lists of
+  // values.
+  repeated BuildSettingOverride build_setting_overrides = 1;
+}
+
 message BuildResult {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
       template: "Building {query}"
     };
-    message BuildSettingOverride {
-      // The apparent label of the build setting target.
-      string label = 1;
-
-      // The value to assign to the build setting.
-      string value = 2;
-    }
-
-    message Configuration {
-      // Build settings for which overrides are provided on the command
-      // line. The client SHOULD NOT attempt to perform any normalization
-      // (e.g., sorting or collapsing overrides using the same label), as
-      // labels may be aliases and build settings may accept lists of
-      // values.
-      repeated BuildSettingOverride build_setting_overrides = 1;
-    }
-
     // Configurations for which builds should take place.
-    repeated Configuration configurations = 1;
+    repeated CommandLineConfiguration configurations = 1;
 
     // Query expression yielding the targets that should be built.
     // Target patterns contained in the query expression MUST either be
@@ -1178,6 +1216,31 @@ message ConfiguredTarget {
     // are not checked against the providers specified in
     // attr.label(providers = ...).
     bool is_file_target = 4;
+
+    message Test {
+      // The executable of the test and its runfiles, as provided by
+      // the rule through DefaultInfo. Unset if the rule did not
+      // provide an executable.
+      FilesToRunProvider files_to_run = 1;
+
+      // The public key of the platform on which the test needs to be
+      // executed, being the execution platform of the "test"
+      // execution group.
+      bytes platform_pkix_public_key = 2;
+
+      // Environment variables that need to be set when executing the
+      // test, as provided by the rule through RunEnvironmentInfo,
+      // sorted by name.
+      repeated bonanza.model.command.EnvironmentVariable environment = 3;
+
+      // The size and timeout of the test.
+      bonanza.model.starlark.TestSize size = 4;
+      bonanza.model.starlark.TestTimeout timeout = 5;
+    }
+
+    // If the target is a test rule, the properties that are needed to
+    // execute the test.
+    Test test = 5;
   }
 }
 
@@ -3662,6 +3725,43 @@ message TargetProviders {
   }
 }
 
+// TestResult executes a test rule target, and returns its result.
+message TestResult {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Testing {label}"
+    };
+    // The canonical label of the test rule target.
+    string label = 1;
+
+    // The configuration in which the test is executed, being the
+    // configuration yielded by the target's incoming edge transition.
+    // Callers are responsible for applying the incoming edge
+    // transition, so that a test reached through different
+    // configurations that transition to the same configuration is
+    // only executed once.
+    bonanza.model.core.DecodableReference configuration_reference = 2
+        [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.starlark.BuildSettingOverrideList>];
+  }
+
+  message Value {
+    // The exit code of the test, as returned by ActionResult. The
+    // test passed if it exited with exit code zero, and did not time
+    // out.
+    int64 exit_code = 1;
+
+    // Whether the test did not complete within its timeout, as
+    // returned by ActionResult.
+    bool timed_out = 2;
+
+    // The outputs of the action that executed the test, as returned
+    // by ActionResult. These contain the full standard output and
+    // standard error of the test.
+    bonanza.model.core.DecodableReference outputs_reference = 3
+        [(bonanza.model.core.object_type) = .bonanza.model.command.Outputs];
+  }
+}
+
 // TestSuiteTests returns the labels of the tests that are part of a
 // test suite, after recursively expanding any test suites contained
 // within, and applying the test suite's filters on tags and sizes.
@@ -3677,6 +3777,57 @@ message TestSuiteTests {
   message Value {
     // Canonical labels of the tests that are part of the test suite.
     repeated TargetLabelList target_labels = 1;
+  }
+}
+
+// TestSummary executes the tests yielded by a query, and returns their
+// results. This is used to implement "bazel test". Each test is
+// executed by its own TestResult. The tests are not built as part of
+// TestSummary, though building them is a prerequisite for executing
+// them. Clients wanting to build the tests as well can request a
+// BuildResult whose query includes them, with the same configurations,
+// as part of the same evaluation.
+message TestSummary {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Testing {query}"
+    };
+
+    // Configurations in which tests should be executed.
+    repeated CommandLineConfiguration configurations = 1;
+
+    // Query expression yielding the tests that should be executed.
+    // Every target yielded by the query MUST be a test rule target.
+    // Queries can be wrapped in tests() to expand test suites and to
+    // ignore targets that are not tests, and in tag() to filter tests
+    // by tag. The requirements on the query expression are otherwise
+    // the same as for BuildResult.Key.query.
+    string query = 2;
+  }
+
+  message Value {
+    message Test {
+      // The canonical label of the test.
+      string label = 1;
+
+      // The result of executing the test.
+      TestResult.Value result = 2;
+
+      // The configuration in which the test was executed, being the
+      // configuration yielded by the test's incoming edge transition.
+      bonanza.model.core.DecodableReference configuration_reference = 3
+          [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.starlark.BuildSettingOverrideList>];
+    }
+
+    // A node of a B-tree containing the results of tests, sorted by
+    // label in the order defined by label.CanonicalLabel.Compare(),
+    // and subsequently by the order of the configurations in the key
+    // through which each test was first reached. Each combination of
+    // label and configuration_reference occurs at most once.
+    alias TestNode = bonanza.model.core.btree.Node<Test, google.protobuf.Empty>;
+
+    // The results of the tests that were executed.
+    repeated TestNode tests = 1;
   }
 }
 

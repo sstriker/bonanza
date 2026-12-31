@@ -18,6 +18,7 @@ import (
 	model_core "bonanza.build/pkg/model/core"
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_executewithstorage "bonanza.build/pkg/model/executewithstorage"
+	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_parser "bonanza.build/pkg/model/parser"
 	"bonanza.build/pkg/model/render"
 	browser_pb "bonanza.build/pkg/proto/browser"
@@ -83,9 +84,10 @@ type evaluationRequest struct {
 	createdOverrides *model_core.Decodable[model_core.CreatedObject[dag.ObjectContentsWalker]]
 	// If set, the keys that should be hoisted when storing results.
 	createdHoistedKeys *model_core.Decodable[model_core.CreatedObject[dag.ObjectContentsWalker]]
-	// The key that should be evaluated. Objects that are
-	// referenced by the key are uploaded together with the action.
-	requestedKey model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], dag.ObjectContentsWalker]
+	// The keys that should be evaluated, of which there must be at
+	// least one. Objects that are referenced by the keys are
+	// uploaded together with the action.
+	requestedKeys []model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], dag.ObjectContentsWalker]
 
 	// Encoders of objects that may be created as part of the
 	// evaluation, which are embedded into links to the Bonanza
@@ -95,9 +97,12 @@ type evaluationRequest struct {
 	// are evaluated, which are used to display keys.
 	keyFileDescriptors []*reflection.FileDescriptor
 
-	// Encoders that are made available through the resulting
-	// Evaluation. These may be left unset if the evaluation does
-	// not use them.
+	// Encoders and parameters for accessing objects created as part
+	// of the evaluation, which are made available through the
+	// resulting Evaluation. These may be left unset if the
+	// evaluation does not use them.
+	directoryEncoder     model_encoding.DeterministicBinaryEncoder
+	fileAccessParameters *model_filesystem.FileAccessParameters
 	analysisEncoder      model_encoding.DeterministicBinaryEncoder
 	starlarkValueEncoder model_encoding.DeterministicBinaryEncoder
 }
@@ -115,18 +120,22 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 	createdOverrides := request.createdOverrides
 	createdHoistedKeys := request.createdHoistedKeys
 
-	// Create a marshaled copy of the requested key, as we need to
-	// embed that into the bonanza_browser URL to link to the
-	// results.
-	requestedKeyAny, requestedKeyWalkers := model_core.SortAndSetReferences(request.requestedKey)
-	requestedKeyWalkersByReference := make(map[object.LocalReference]dag.ObjectContentsWalker, len(requestedKeyWalkers))
-	for i, walker := range requestedKeyWalkers {
-		requestedKeyWalkersByReference[requestedKeyAny.OutgoingReferences.GetOutgoingReference(i)] = walker
+	// Create marshaled copies of the requested keys, as we need to
+	// embed those into bonanza_browser URLs to link to the results.
+	requestedKeys := make([]model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], 0, len(request.requestedKeys))
+	marshaledRequestedKeys := make([][]byte, 0, len(request.requestedKeys))
+	requestedKeyWalkersByReference := map[object.LocalReference]dag.ObjectContentsWalker{}
+	for _, requestedKey := range request.requestedKeys {
+		requestedKeyAny, requestedKeyWalkers := model_core.SortAndSetReferences(requestedKey)
+		for i, walker := range requestedKeyWalkers {
+			requestedKeyWalkersByReference[requestedKeyAny.OutgoingReferences.GetOutgoingReference(i)] = walker
+		}
+		requestedKeys = append(requestedKeys, requestedKeyAny)
+		marshaledRequestedKeys = append(marshaledRequestedKeys, model_core.MarshalTopLevelMessage(requestedKeyAny))
 	}
 	requestedKeyCapturer := model_core.ExistingObjectCapturerFunc[object.LocalReference, dag.ObjectContentsWalker](func(reference object.LocalReference) dag.ObjectContentsWalker {
 		return requestedKeyWalkersByReference[reference]
 	})
-	marshaledRequestedKey := model_core.MarshalTopLevelMessage(requestedKeyAny)
 
 	instanceName, err := object.NewInstanceName(commonFlags.RemoteInstanceName)
 	if err != nil {
@@ -149,12 +158,18 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 
 	// Construct an Action message.
 	actionMessage, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) (*model_evaluation_pb.ActionBuilder, error) {
+		requestedKeyNodes := make([]protorecord.Built[model_evaluation_pb.KeysView], 0, len(requestedKeys))
+		for _, requestedKey := range requestedKeys {
+			requestedKeyNodes = append(requestedKeyNodes, (&model_evaluation_pb.KeysBuilder{}).
+				SetLeaf(model_core.EmbedTopLevelAny(patcher, requestedKeyCapturer, requestedKey).Build()).
+				Build())
+		}
+
 		// Keep these parameters constant, so that the
 		// graphlets that are returned remain comparable
 		// across evaluations.
 		action := (&model_evaluation_pb.ActionBuilder{}).
-			SetRequestedKeys(protorecord.BuildRepeatedMessage((&model_evaluation_pb.KeysBuilder{}).
-				SetLeaf(model_core.EmbedTopLevelAny(patcher, requestedKeyCapturer, requestedKeyAny).Build()).Build())).
+			SetRequestedKeys(protorecord.BuildRepeatedMessage(requestedKeyNodes...)).
 			SetChunkingParameters(chunkingParameters.ToProto())
 		if createdOverrides != nil {
 			overridesReference, err := patcher.CaptureAndAddDecodableReference(ctx, *createdOverrides, model_core.WalkableCreatedObjectCapturer)
@@ -471,19 +486,24 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 		browser:                  browser,
 		referenceFormat:          referenceFormat,
 		parsedObjectPoolIngester: parsedObjectPoolIngester,
+		fileChunkReaderSemaphore: semaphore.NewWeighted(fileChunkReaderConcurrency),
 		evaluationEncoder:        evaluationEncoder,
+		directoryEncoder:         request.directoryEncoder,
+		fileAccessParameters:     request.fileAccessParameters,
 		analysisEncoder:          request.analysisEncoder,
 		starlarkValueEncoder:     request.starlarkValueEncoder,
-		requestedKey:             requestedKeyAny,
-		marshaledRequestedKey:    marshaledRequestedKey,
+		requestedKeys:            requestedKeys,
+		marshaledRequestedKeys:   marshaledRequestedKeys,
 		outcomesReference:        outcomesReference,
 	}
 
 	if f := result.Message.GetFailure(); f.IsSet() {
 		// Even if evaluation failed, there may be outcomes of
 		// keys that were evaluated. Allow these to be inspected.
-		if outcomesLink, ok := evaluation.GetOutcomesLink(); ok {
-			logger.Info(formatted.Join(formatted.Text("Got partial results "), outcomesLink))
+		for i := range requestedKeys {
+			if outcomesLink, ok := evaluation.GetOutcomesLink(i); ok {
+				logger.Info(formatted.Join(formatted.Text("Got partial results "), outcomesLink))
+			}
 		}
 		printStackTrace(namespace, model_core.Nested(result, f.GetStackTraceKeys()), logger, &messageFormatter, browser, outcomesReference)
 		logger.Fatal(formatted.Textf("Failed to perform %s: %s", commandName, status.FromProto(f.GetStatus().ToProto())))

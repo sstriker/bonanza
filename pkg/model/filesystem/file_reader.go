@@ -59,6 +59,18 @@ func NewFileReaderFromView[TReference object.BasicReference](
 	if err != nil {
 		return nil, err
 	}
+	return NewFileReaderFromAccessParameters(fileAccessParameters, parsedObjectPoolIngester, fileChunkReaderConcurrency), nil
+}
+
+// NewFileReaderFromAccessParameters creates a FileReader that is
+// capable of reading files whose objects are encoded according to the
+// provided file access parameters. Objects are parsed through the
+// provided ParsedObjectPoolIngester, so that they may be cached.
+func NewFileReaderFromAccessParameters[TReference object.BasicReference](
+	fileAccessParameters *FileAccessParameters,
+	parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[TReference],
+	fileChunkReaderConcurrency *semaphore.Weighted,
+) *FileReader[TReference] {
 	return NewFileReader(
 		model_parser.LookupParsedObjectReader(
 			parsedObjectPoolIngester,
@@ -75,7 +87,7 @@ func NewFileReaderFromView[TReference object.BasicReference](
 			),
 		),
 		fileChunkReaderConcurrency,
-	), nil
+	)
 }
 
 // GetDecodingParametersSizeBytes returns the expected size of the

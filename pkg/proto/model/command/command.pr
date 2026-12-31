@@ -125,6 +125,15 @@ message StringTemplate {
       // format that is native to the operating system. The path does
       // not have a trailing pathname separator.
       google.protobuf.Empty input_root_absolute_path = 2;
+
+      // The absolute path of an empty directory that the worker
+      // creates for each action, and which the command may use to
+      // store temporary files. The directory resides outside of the
+      // input root, meaning that its contents are discarded after the
+      // command completes. The path is in the pathname format that is
+      // native to the operating system, and does not have a trailing
+      // pathname separator.
+      google.protobuf.Empty temporary_directory_absolute_path = 3;
     }
 
     // Literal text to place after the expanded directive.

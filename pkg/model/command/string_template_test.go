@@ -63,4 +63,23 @@ func TestExpandStringTemplate(t *testing.T) {
 		)
 		require.EqualError(t, err, "not available")
 	})
+
+	t.Run("TemporaryDirectoryAbsolutePath", func(t *testing.T) {
+		_, err := model_command.ExpandStringTemplate(
+			protorecord.ToView(
+				(&model_command_pb.StringTemplateBuilder{}).
+					SetParts(protorecord.BuildRepeatedMessage(
+						(&model_command_pb.StringTemplate_PartBuilder{}).
+							SetTemporaryDirectoryAbsolutePath((&wellknown.EmptyBuilder{}).Build()).
+							Build(),
+					)).
+					Build(),
+			),
+			func() (string, error) {
+				t.Fatal("Input root path should not be requested")
+				return "", nil
+			},
+		)
+		require.EqualError(t, err, "part at index 0 refers to the temporary directory of an action, which is only known while the action executes")
+	})
 }

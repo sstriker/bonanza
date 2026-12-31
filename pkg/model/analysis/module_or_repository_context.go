@@ -1206,7 +1206,8 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 			SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
 				SetPlatformPkixPublicKey(execPKIXPublicKey).
 				SetActionReference(actionReference.Build()).
-				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(timeout).Build()).Build()), nil
+				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(timeout).Build()).Build()).
+			SetFailureDeclaration(model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA), nil
 	})
 	actionResult := mrc.environment.GetActionResultValue(actionResultKey)
 	if !actionResult.IsSet() {
@@ -1822,7 +1823,8 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doWhich(thread *eva
 			SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
 				SetPlatformPkixPublicKey(execPKIXPublicKey).
 				SetActionReference(actionReference.Build()).
-				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(60).Build()).Build()), nil
+				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(60).Build()).Build()).
+			SetFailureDeclaration(model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA), nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create action key: %w", err)
@@ -1913,7 +1915,8 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) Exists(p *model_sta
 	actionResult := mrc.environment.GetActionResultValue(
 		model_core.NewPatchedMessage(
 			(&model_analysis_pb.ActionResult_KeyBuilder{}).
-				SetExecuteRequest(executeRequest.Message.Build()),
+				SetExecuteRequest(executeRequest.Message.Build()).
+				SetFailureDeclaration(model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA),
 			executeRequest.Patcher,
 		),
 	)
@@ -2064,7 +2067,8 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) IsDir(p *model_star
 	actionResult := mrc.environment.GetActionResultValue(
 		model_core.NewPatchedMessage(
 			(&model_analysis_pb.ActionResult_KeyBuilder{}).
-				SetExecuteRequest(executeRequest.Message.Build()),
+				SetExecuteRequest(executeRequest.Message.Build()).
+				SetFailureDeclaration(model_analysis_pb.FailureDeclaration_EXIT_CODE_IS_DATA),
 			executeRequest.Patcher,
 		),
 	)

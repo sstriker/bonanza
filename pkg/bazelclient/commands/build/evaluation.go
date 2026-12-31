@@ -14,32 +14,44 @@ import (
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_evaluation "bonanza.build/pkg/model/evaluation"
 	"bonanza.build/pkg/model/evaluation/graphanalysis"
+	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_parser "bonanza.build/pkg/model/parser"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	"bonanza.build/pkg/storage/object"
+
+	"golang.org/x/sync/semaphore"
 )
 
-// Evaluation contains the results of the successful evaluation of a
-// key, as performed by Evaluate().
+// fileChunkReaderConcurrency is the maximum number of chunks of files
+// that FileReaders returned by Evaluation.GetFileReader() read from
+// storage concurrently.
+const fileChunkReaderConcurrency = 10
+
+// Evaluation contains the results of the successful evaluation of one
+// or more keys, as performed by Evaluate().
 type Evaluation struct {
 	namespace                object.Namespace
 	browser                  *browserLinker
 	referenceFormat          object.ReferenceFormat
 	parsedObjectPoolIngester *model_parser.ParsedObjectPoolIngester[object.LocalReference]
+	fileChunkReaderSemaphore *semaphore.Weighted
 	evaluationEncoder        model_encoding.DeterministicBinaryEncoder
+	directoryEncoder         model_encoding.DeterministicBinaryEncoder
+	fileAccessParameters     *model_filesystem.FileAccessParameters
 	analysisEncoder          model_encoding.DeterministicBinaryEncoder
 	starlarkValueEncoder     model_encoding.DeterministicBinaryEncoder
-	requestedKey             model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]
-	marshaledRequestedKey    []byte
+	requestedKeys            []model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]
+	marshaledRequestedKeys   [][]byte
 	outcomesReference        *model_core.Decodable[object.LocalReference]
 }
 
 // GetOutcomesLink returns a reference to the outcomes of the
 // evaluation. If the URL of the Bonanza Browser is known, the
 // reference links to the page displaying the value of the requested
-// key.
-func (e *Evaluation) GetOutcomesLink() (formatted.Node, bool) {
+// key at a given index, in the order in which keys were returned by
+// the getRequestedKeys function provided to Evaluate().
+func (e *Evaluation) GetOutcomesLink(index int) (formatted.Node, bool) {
 	if e.outcomesReference == nil {
 		return nil, false
 	}
@@ -50,11 +62,24 @@ func (e *Evaluation) GetOutcomesLink() (formatted.Node, bool) {
 		e.namespace.InstanceName.AsURLSafeComponent(),
 		e.namespace.ReferenceFormat.ToProto().String(),
 		outcomesReferenceStr,
-		base64.RawURLEncoding.EncodeToString(e.marshaledRequestedKey),
+		base64.RawURLEncoding.EncodeToString(e.marshaledRequestedKeys[index]),
 	); ok {
 		node = formatted.Link(evaluationURL, node)
 	}
 	return node, true
+}
+
+// GetDirectoryEncoder returns the encoder that was used to create
+// objects containing directories, such as the outputs of commands.
+func (e *Evaluation) GetDirectoryEncoder() model_encoding.DeterministicBinaryEncoder {
+	return e.directoryEncoder
+}
+
+// GetFileReader returns a FileReader that can be used to read the
+// contents of files created as part of the evaluation, such as the
+// logs of commands.
+func (e *Evaluation) GetFileReader() *model_filesystem.FileReader[object.LocalReference] {
+	return model_filesystem.NewFileReaderFromAccessParameters(e.fileAccessParameters, e.parsedObjectPoolIngester, e.fileChunkReaderSemaphore)
 }
 
 // GetAnalysisEncoder returns the encoder that was used by analysis
@@ -78,14 +103,16 @@ func (e *Evaluation) GetParsedObjectPoolIngester() *model_parser.ParsedObjectPoo
 	return e.parsedObjectPoolIngester
 }
 
-// GetRequestedValue returns the value of the requested key. As values
-// are stored without type information, the caller is responsible for
+// GetRequestedValue returns the value of the requested key at a given
+// index, in the order in which keys were returned by the
+// getRequestedKeys function provided to Evaluate(). As values are
+// stored without type information, the caller is responsible for
 // unmarshaling it into a message of the right type.
-func (e *Evaluation) GetRequestedValue(ctx context.Context) (model_core.Message[model_core_pb.OpaqueView, object.LocalReference], error) {
+func (e *Evaluation) GetRequestedValue(ctx context.Context, index int) (model_core.Message[model_core_pb.OpaqueView, object.LocalReference], error) {
 	if e.outcomesReference == nil {
 		return model_core.Message[model_core_pb.OpaqueView, object.LocalReference]{}, errors.New("evaluation did not yield any outcomes")
 	}
-	keyReference, err := model_core.ComputeTopLevelMessageReference(e.requestedKey, e.referenceFormat)
+	keyReference, err := model_core.ComputeTopLevelMessageReference(e.requestedKeys[index], e.referenceFormat)
 	if err != nil {
 		return model_core.Message[model_core_pb.OpaqueView, object.LocalReference]{}, fmt.Errorf("failed to compute reference of requested key: %w", err)
 	}

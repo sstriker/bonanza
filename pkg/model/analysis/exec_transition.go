@@ -45,7 +45,7 @@ func (c *baseComputer[TReference, TMetadata]) createInitialConfiguration(
 	starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata],
 	thread *eval.Thread,
 	rootPackage label.CanonicalPackage,
-	configuration model_analysis_pb.BuildResult_Key_ConfigurationView,
+	configuration model_analysis_pb.CommandLineConfigurationView,
 ) (model_core.PatchedMessage[*model_core_pb.DecodableReferenceBuilder, TMetadata], error) {
 	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
 	if err != nil {
