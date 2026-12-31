@@ -1,20 +1,29 @@
 package analysis_test
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/label"
 	model_analysis "bonanza.build/pkg/model/analysis"
+	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
+	model_encoding "bonanza.build/pkg/model/encoding"
+	"bonanza.build/pkg/model/evaluation"
+	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_starlark "bonanza.build/pkg/model/starlark"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
+	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
+
+	"golang.org/x/sync/semaphore"
 
 	"go.uber.org/mock/gomock"
 )
@@ -149,5 +158,165 @@ ext.tag(values = ["`+strings.Repeat("x", 100)+`"] * 1000)
 		}
 		require.NoError(t, errIter)
 		require.Equal(t, 1000, elementsCount)
+	})
+}
+
+// leakCheckingUsedModuleExtensionsEnvironment is an environment for
+// computing UsedModuleExtensions that keeps track of the reference
+// metadata of all objects that are created. MODULE.bazel files that are
+// not provided are reported as not being available yet.
+type leakCheckingUsedModuleExtensionsEnvironment struct {
+	missingUsedModuleExtensionsEnvironment
+	*model_core.LeakCheckingObjectManager[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
+	baseComputerTester    *baseComputerTester
+	starlarkValueEncoders *model_analysis.StarlarkValueEncoders[model_core.CreatedObjectTree, leakCheckingMetadata]
+	moduleDotBazels       map[string]string
+}
+
+type (
+	leakCheckingMetadata = *model_core.LeakCheckingReferenceMetadata[model_core.CreatedObjectTree]
+
+	// missingUsedModuleExtensionsEnvironment embeds the interface at
+	// one level deeper, so that the methods of
+	// leakCheckingUsedModuleExtensionsEnvironment take precedence.
+	missingUsedModuleExtensionsEnvironment struct {
+		model_analysis.UsedModuleExtensionsEnvironment[model_core.CreatedObjectTree, leakCheckingMetadata]
+	}
+)
+
+func (e *leakCheckingUsedModuleExtensionsEnvironment) GetStarlarkValueEncodersObject(*model_analysis_pb.StarlarkValueEncoders_KeyBuilder) (*model_analysis.StarlarkValueEncoders[model_core.CreatedObjectTree, leakCheckingMetadata], bool) {
+	return e.starlarkValueEncoders, true
+}
+
+func (e *leakCheckingUsedModuleExtensionsEnvironment) GetFileAccessParametersObject(*model_analysis_pb.FileAccessParameters_KeyBuilder) (*model_filesystem.FileReader[model_core.CreatedObjectTree], bool) {
+	return e.baseComputerTester.newFileReader(), true
+}
+
+func (e *leakCheckingUsedModuleExtensionsEnvironment) GetFileCreationParametersObject(*model_analysis_pb.FileCreationParameters_KeyBuilder) (*model_filesystem.FileCreationParameters, bool) {
+	return e.baseComputerTester.newFileCreationParameters(), true
+}
+
+func (leakCheckingUsedModuleExtensionsEnvironment) GetModulesWithMultipleVersionsObject(*model_analysis_pb.ModulesWithMultipleVersions_KeyBuilder) (map[label.Module]model_analysis.OverrideVersions, bool) {
+	return map[label.Module]model_analysis.OverrideVersions{}, true
+}
+
+func (leakCheckingUsedModuleExtensionsEnvironment) GetRootModuleValue(*model_analysis_pb.RootModule_KeyBuilder) model_core.Message[model_analysis_pb.RootModule_ValueView, model_core.CreatedObjectTree] {
+	return testMessageBuilderView[model_analysis_pb.RootModule_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](
+		(&model_analysis_pb.RootModule_ValueBuilder{}).SetRootModuleName("my_module"),
+	))
+}
+
+func (e *leakCheckingUsedModuleExtensionsEnvironment) GetModuleDotBazelContentsValue(key *model_analysis_pb.ModuleDotBazelContents_KeyBuilder) model_core.Message[model_analysis_pb.ModuleDotBazelContents_ValueView, model_core.CreatedObjectTree] {
+	contents, ok := e.moduleDotBazels[testBuilderView[model_analysis_pb.ModuleDotBazelContents_KeyView](key).GetModuleInstance()]
+	if !ok {
+		return model_core.Message[model_analysis_pb.ModuleDotBazelContents_ValueView, model_core.CreatedObjectTree]{}
+	}
+	return newTestModuleDotBazelContentsValue(contents)
+}
+
+var errCaptureFailed = errors.New("failed to capture object")
+
+// failingCreatedObjectTreeCapturer is identical to
+// createdObjectTreeCapturer, except that it fails to capture one of the
+// objects that is created.
+type failingCreatedObjectTreeCapturer struct {
+	createdObjectTreeCapturer
+	capturesUntilFailure int
+}
+
+func (c *failingCreatedObjectTreeCapturer) CaptureCreatedObject(ctx context.Context, createdObject model_core.CreatedObject[model_core.CreatedObjectTree]) (model_core.CreatedObjectTree, error) {
+	c.capturesUntilFailure--
+	if c.capturesUntilFailure == 0 {
+		return model_core.CreatedObjectTree{}, errCaptureFailed
+	}
+	return c.createdObjectTreeCapturer.CaptureCreatedObject(ctx, createdObject)
+}
+
+func TestUsedModuleExtensionsLeaks(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(t.Context(), t)
+	bct := newBaseComputerTester(ctrl)
+	bzlFileBuiltins, buildFileBuiltins := model_starlark.GetBuiltins[model_core.CreatedObjectTree, leakCheckingMetadata]()
+	computer := model_analysis.NewBaseComputer[model_core.CreatedObjectTree, leakCheckingMetadata](
+		bct.parsedObjectPoolIngester,
+		object.SHA256V1ReferenceFormat,
+		util.Must(chunking.NewParameters(32*1024, 8*32*1024, object.SHA256V1ReferenceFormat)),
+		bct.filePool,
+		NewMockExecutionClientForTesting(ctrl),
+		bzlFileBuiltins,
+		buildFileBuiltins,
+		semaphore.NewWeighted(1),
+		model_encoding.NewBinaryEncoderFactory(true),
+	)
+	starlarkValueEncoders, err := computer.ComputeStarlarkValueEncodersObject(
+		model_core.NewSimpleMessage[model_core.CreatedObjectTree](
+			testBuilderView[model_analysis_pb.StarlarkValueEncoders_ValueView](
+				(&model_analysis_pb.StarlarkValueEncoders_ValueBuilder{}).SetFileAccessParameters((&model_filesystem_pb.FileAccessParametersBuilder{}).Build()),
+			),
+		),
+	)
+	require.NoError(t, err)
+
+	// The attribute of the tag is too large to be stored inline,
+	// meaning that the tag references objects.
+	rootModuleDotBazel := `module(name = "my_module")
+ext = use_extension("//:extensions.bzl", "ext")
+ext.tag(values = ["` + strings.Repeat("x", 100) + `"] * 1000)
+`
+	compute := func(base model_core.ObjectManager[model_core.CreatedObjectTree, model_core.CreatedObjectTree], moduleDotBazels map[string]string) (*model_core.LeakCheckingObjectManager[model_core.CreatedObjectTree, model_core.CreatedObjectTree], model_analysis.PatchedUsedModuleExtensionsValue[leakCheckingMetadata], error) {
+		objectManager := model_core.NewLeakCheckingObjectManager[model_core.CreatedObjectTree, model_core.CreatedObjectTree](base, true)
+		value, err := computer.ComputeUsedModuleExtensionsValue(
+			ctx,
+			testBuilderView[model_analysis_pb.UsedModuleExtensions_KeyView](&model_analysis_pb.UsedModuleExtensions_KeyBuilder{}),
+			&leakCheckingUsedModuleExtensionsEnvironment{
+				LeakCheckingObjectManager: objectManager,
+				baseComputerTester:        bct,
+				starlarkValueEncoders:     starlarkValueEncoders,
+				moduleDotBazels:           moduleDotBazels,
+			},
+		)
+		return objectManager, value, err
+	}
+
+	t.Run("Success", func(t *testing.T) {
+		// All objects should be referenced by the value.
+		objectManager, value, err := compute(createdObjectTreeCapturer{}, map[string]string{
+			"my_module+":   rootModuleDotBazel,
+			"bazel_tools+": "module(name = \"bazel_tools\")\n",
+		})
+		require.NoError(t, err)
+		require.NotEqual(t, 0, objectManager.GetCurrentValidMetadataCount())
+		value.Discard()
+		require.Equal(t, 0, objectManager.GetCurrentValidMetadataCount(), objectManager.FormatLeaks())
+	})
+
+	t.Run("MissingDependency", func(t *testing.T) {
+		// If some MODULE.bazel files are not available yet, the
+		// tags of modules that were visited should be
+		// discarded. Otherwise the leak checker turns the
+		// restart into a failure.
+		objectManager, _, err := compute(createdObjectTreeCapturer{}, map[string]string{
+			"my_module+": rootModuleDotBazel,
+		})
+		require.ErrorIs(t, err, evaluation.ErrMissingDependency)
+		require.Equal(t, 0, objectManager.GetCurrentValidMetadataCount(), objectManager.FormatLeaks())
+	})
+
+	t.Run("CaptureFailure", func(t *testing.T) {
+		// Fail to capture each of the objects that is created.
+		// Objects that were captured up to that point should be
+		// discarded.
+		for attempt := 1; ; attempt++ {
+			objectManager, value, err := compute(&failingCreatedObjectTreeCapturer{capturesUntilFailure: attempt}, map[string]string{
+				"my_module+":   rootModuleDotBazel,
+				"bazel_tools+": "module(name = \"bazel_tools\")\n",
+			})
+			if err == nil {
+				value.Discard()
+				require.Greater(t, attempt, 1)
+				return
+			}
+			require.ErrorContains(t, err, errCaptureFailed.Error())
+			require.Equal(t, 0, objectManager.GetCurrentValidMetadataCount(), objectManager.FormatLeaks())
+		}
 	})
 }
