@@ -65,6 +65,15 @@ func TestTargetIncomingEdgeTransition(t *testing.T) {
 					SetNone((&wellknown.EmptyBuilder{}).Build())).Build())).Build(), (&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
 				// Explicitly set.
 				SetValueParts(protorecord.BuildRepeatedMessage(valueSelectGroup(labelValue("@@main+//:dep")).Build())).Build())).Build())
+	ruleDefinitionWithTransition := (&model_starlark_pb.Rule_DefinitionBuilder{}).
+		SetAttrs(protorecord.BuildRepeatedMessage(
+			(&model_starlark_pb.NamedAttrBuilder{}).SetName("_private").Build(),
+			(&model_starlark_pb.NamedAttrBuilder{}).SetName("default").Build(),
+			(&model_starlark_pb.NamedAttrBuilder{}).SetName("explicit").Build(),
+		)).
+		SetCfgTransition((&model_starlark_pb.TransitionBuilder{}).
+			SetUserDefined((&model_starlark_pb.Transition_UserDefinedBuilder{}).
+				SetIdentifier("@@rules+//:defs.bzl%my_transition").Build()).Build())
 	compute := func(e *MockTargetIncomingEdgeTransitionEnvironmentForTesting, label string) (model_core.PatchedMessage[*model_analysis_pb.TargetIncomingEdgeTransition_ValueBuilder, model_core.CreatedObjectTree], error) {
 		return bct.computer.ComputeTargetIncomingEdgeTransitionValue(
 			ctx,
@@ -196,18 +205,15 @@ func TestTargetIncomingEdgeTransition(t *testing.T) {
 	t.Run("RuleTargetWithTransition", func(t *testing.T) {
 		// Rules with an incoming edge transition should apply it
 		// through RuleUsageIncomingEdgeTransition, providing the
-		// indices of the public attrs that are explicitly set.
+		// indices of the attrs that are explicitly set.
 		e := newEnvironment()
 		expectTarget(e, "@@main+//:foo", ruleTargetDefinition)
-		expectRule(e, (&model_starlark_pb.Rule_DefinitionBuilder{}).
-			SetCfgTransition((&model_starlark_pb.TransitionBuilder{}).
-				SetUserDefined((&model_starlark_pb.Transition_UserDefinedBuilder{}).
-					SetIdentifier("@@rules+//:defs.bzl%my_transition").Build()).Build()))
+		expectRule(e, ruleDefinitionWithTransition)
 		e.EXPECT().GetRuleUsageIncomingEdgeTransitionValue(
 			eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RuleUsageIncomingEdgeTransition_KeyBuilder {
 				return setTestIntList((&model_analysis_pb.RuleUsageIncomingEdgeTransition_KeyBuilder{}).
 					SetIdentifier("@@rules+//:defs.bzl%my_rule").
-					SetConfigurationReference(attachObject(patcher, requestedConfiguration).Build()), []uint32{1}, (*model_analysis_pb.RuleUsageIncomingEdgeTransition_KeyBuilder).SetExplicitPublicAttrIndices)
+					SetConfigurationReference(attachObject(patcher, requestedConfiguration).Build()), []uint32{2}, (*model_analysis_pb.RuleUsageIncomingEdgeTransition_KeyBuilder).SetExplicitAttrIndices)
 			}),
 		).Return(testMessageBuilderView[model_analysis_pb.RuleUsageIncomingEdgeTransition_ValueView](newMessage(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RuleUsageIncomingEdgeTransition_ValueBuilder {
 			return (&model_analysis_pb.RuleUsageIncomingEdgeTransition_ValueBuilder{}).
@@ -225,10 +231,7 @@ func TestTargetIncomingEdgeTransition(t *testing.T) {
 		// should be applied for the target itself.
 		e := newEnvironment()
 		expectTarget(e, "@@main+//:foo", ruleTargetDefinition)
-		expectRule(e, (&model_starlark_pb.Rule_DefinitionBuilder{}).
-			SetCfgTransition((&model_starlark_pb.TransitionBuilder{}).
-				SetUserDefined((&model_starlark_pb.Transition_UserDefinedBuilder{}).
-					SetIdentifier("@@rules+//:defs.bzl%my_transition").Build()).Build()))
+		expectRule(e, ruleDefinitionWithTransition)
 		e.EXPECT().GetRuleUsageIncomingEdgeTransitionValue(gomock.Any()).
 			Return(testMessageBuilderView[model_analysis_pb.RuleUsageIncomingEdgeTransition_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](
 				(&model_analysis_pb.RuleUsageIncomingEdgeTransition_ValueBuilder{}).
@@ -253,10 +256,7 @@ func TestTargetIncomingEdgeTransition(t *testing.T) {
 	t.Run("RuleTargetWithTransitionMissingDependency", func(t *testing.T) {
 		e := newEnvironment()
 		expectTarget(e, "@@main+//:foo", ruleTargetDefinition)
-		expectRule(e, (&model_starlark_pb.Rule_DefinitionBuilder{}).
-			SetCfgTransition((&model_starlark_pb.TransitionBuilder{}).
-				SetUserDefined((&model_starlark_pb.Transition_UserDefinedBuilder{}).
-					SetIdentifier("@@rules+//:defs.bzl%my_transition").Build()).Build()))
+		expectRule(e, ruleDefinitionWithTransition)
 		e.EXPECT().GetRuleUsageIncomingEdgeTransitionValue(gomock.Any()).
 			Return(model_core.Message[model_analysis_pb.RuleUsageIncomingEdgeTransition_ValueView, model_core.CreatedObjectTree]{})
 

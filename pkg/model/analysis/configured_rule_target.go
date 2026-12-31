@@ -870,16 +870,20 @@ func (c *baseComputer[TReference, TMetadata]) configureRuleTargetAttrs(
 	// targets, and the values of non-label attrs that use
 	// select(). These are all independent of each other, so
 	// request them at the same time.
+	explicitAttrIndices, needsConfiguredRuleUsage, err := getConfiguredRuleUsageExplicitAttrIndices(ruleDefinition.Message, ruleTarget)
+	if err != nil {
+		return nil, model_core.Message[model_analysis_pb.ConfiguredRule_ValueView, TReference]{}, nil, err
+	}
 	missingConfiguredRuleUsage := false
 	var usageLabelAttrs model_core.Message[protorecord.RepeatedMessage[model_analysis_pb.IndexedConfiguredLabelAttrView], TReference]
-	if explicitPublicAttrIndices, needed := getConfiguredRuleUsageExplicitPublicAttrIndices(ruleDefinition.Message, ruleTarget.Message.GetPublicAttrValues()); needed {
+	if needsConfiguredRuleUsage {
 		patchedConfigurationReference := model_core.Patch(e, configurationReference)
 		configuredRuleUsage := e.GetConfiguredRuleUsageValue(
 			model_core.NewPatchedMessage(
 				(&model_analysis_pb.ConfiguredRuleUsage_KeyBuilder{}).
 					SetIdentifier(ruleIdentifier.String()).
 					SetConfigurationReference(patchedConfigurationReference.Message).
-					SetExplicitPublicAttrIndices(protorecord.BuildRepeatedInt[uint32](explicitPublicAttrIndices...)),
+					SetExplicitAttrIndices(protorecord.BuildRepeatedInt[uint32](explicitAttrIndices...)),
 				patchedConfigurationReference.Patcher,
 			),
 		)

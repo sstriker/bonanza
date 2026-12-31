@@ -222,9 +222,9 @@ func (c *baseComputer[TReference, TMetadata]) configureRuleLabelAttr(
 // attrs.
 func getAllPublicAttrIndices(ruleDefinition model_starlark_pb.Rule_DefinitionView) []uint32 {
 	var indices []uint32
-	for namedAttr := range ruleDefinition.GetAttrs().Values() {
+	for attrIndex, namedAttr := range ruleDefinition.GetAttrs().All() {
 		if !strings.HasPrefix(namedAttr.GetName(), "_") {
-			indices = append(indices, uint32(len(indices)))
+			indices = append(indices, uint32(attrIndex))
 		}
 	}
 	return indices

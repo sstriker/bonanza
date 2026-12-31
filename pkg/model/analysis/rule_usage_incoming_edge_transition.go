@@ -33,7 +33,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRuleUsageIncomingEdgeTransi
 	}
 	configurationReference := model_core.Nested(key, key.Message.GetConfigurationReference())
 
-	transitionAttr, err := newRuleUsageTransitionAttr[TReference, TMetadata](ruleDefinition, key.Message.GetExplicitPublicAttrIndices().ToSlice(), starlarkValueEncoders)
+	transitionAttr, err := newRuleUsageTransitionAttr[TReference, TMetadata](ruleDefinition, key.Message.GetExplicitAttrIndices().ToSlice(), starlarkValueEncoders)
 	if err != nil {
 		return PatchedRuleUsageIncomingEdgeTransitionValue[TMetadata]{}, err
 	}

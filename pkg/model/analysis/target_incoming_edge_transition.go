@@ -88,7 +88,11 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetIncomingEdgeTransitionV
 
 		// Attempt to apply the incoming edge transition in a way that
 		// can be shared by all targets of the same rule that leave the
-		// same set of public attrs at their default values.
+		// same set of attrs at their default values.
+		explicitAttrIndices, err := getExplicitAttrIndices(ruleDefinition.Message, ruleTarget)
+		if err != nil {
+			return PatchedTargetIncomingEdgeTransitionValue[TMetadata]{}, err
+		}
 		configurationReference := model_core.Nested(key, key.Message.GetConfigurationReference())
 		patchedConfigurationReference := model_core.Patch(e, configurationReference)
 		incomingEdgeTransition := e.GetRuleUsageIncomingEdgeTransitionValue(
@@ -96,7 +100,7 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetIncomingEdgeTransitionV
 				(&model_analysis_pb.RuleUsageIncomingEdgeTransition_KeyBuilder{}).
 					SetIdentifier(ruleIdentifier.String()).
 					SetConfigurationReference(patchedConfigurationReference.Message).
-					SetExplicitPublicAttrIndices(protorecord.BuildRepeatedInt[uint32](getExplicitPublicAttrIndices(ruleTarget.Message.GetPublicAttrValues())...)),
+					SetExplicitAttrIndices(protorecord.BuildRepeatedInt[uint32](explicitAttrIndices...)),
 				patchedConfigurationReference.Patcher,
 			),
 		)
