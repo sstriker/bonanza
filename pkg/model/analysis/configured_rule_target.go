@@ -1374,6 +1374,39 @@ func (c *baseComputer[TReference, TMetadata]) encodeRuleTargetValue(
 	})
 }
 
+// getSelectGroupsValueParts evaluates the select() expressions of which
+// the value of an attr of a rule target consists. The parts that are
+// returned need to be concatenated to obtain the value of the attr.
+func getSelectGroupsValueParts[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	e getValueFromSelectGroupEnvironment[TReference, TMetadata],
+	configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference],
+	ruleTargetPackage label.CanonicalPackage,
+	selectGroups model_core.Message[protorecord.RepeatedMessage[model_starlark_pb.Select_GroupView], TReference],
+) ([]model_core.Message[model_starlark_pb.ValueView, TReference], error) {
+	valueParts := make([]model_core.Message[model_starlark_pb.ValueView, TReference], 0, selectGroups.Message.Len())
+	missingDependencies := false
+	for selectGroup := range selectGroups.Message.Values() {
+		valuePart, err := getValueFromSelectGroup(
+			e,
+			configurationReference,
+			ruleTargetPackage,
+			model_core.Nested(selectGroups, selectGroup),
+			false,
+		)
+		if err == nil {
+			valueParts = append(valueParts, valuePart)
+		} else if errors.Is(err, evaluation.ErrMissingDependency) {
+			missingDependencies = true
+		} else {
+			return nil, err
+		}
+	}
+	if missingDependencies {
+		return nil, evaluation.ErrMissingDependency
+	}
+	return valueParts, nil
+}
+
 // getAttrValueParts returns the value of an attr, in the form of a
 // sequence of values that need to be summed/concatenated. selectGroups
 // is the value that is set by the rule target, as returned by
@@ -1387,26 +1420,9 @@ func getAttrValueParts[TReference object.BasicReference, TMetadata model_core.Re
 	selectGroups model_core.Message[protorecord.RepeatedMessage[model_starlark_pb.Select_GroupView], TReference],
 ) (valueParts []model_core.Message[model_starlark_pb.ValueView, TReference], usedDefaultValue bool, err error) {
 	if !selectGroups.Message.IsEmpty() {
-		valueParts := make([]model_core.Message[model_starlark_pb.ValueView, TReference], 0, selectGroups.Message.Len())
-		missingDependencies := false
-		for selectGroup := range selectGroups.Message.Values() {
-			valuePart, err := getValueFromSelectGroup(
-				e,
-				configurationReference,
-				ruleTargetPackage,
-				model_core.Nested(selectGroups, selectGroup),
-				false,
-			)
-			if err == nil {
-				valueParts = append(valueParts, valuePart)
-			} else if errors.Is(err, evaluation.ErrMissingDependency) {
-				missingDependencies = true
-			} else {
-				return nil, false, err
-			}
-		}
-		if missingDependencies {
-			return nil, false, evaluation.ErrMissingDependency
+		valueParts, err := getSelectGroupsValueParts(e, configurationReference, ruleTargetPackage, selectGroups)
+		if err != nil {
+			return nil, false, err
 		}
 
 		// Use the value from the rule target, unless it's a
