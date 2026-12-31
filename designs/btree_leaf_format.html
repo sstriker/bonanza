@@ -20,24 +20,24 @@ svg text { font: 12px system-ui, sans-serif; }
 <h1>B-tree leaf format: making small lists cheap</h1>
 <p class="note">Design note, before any code. Base: #183 (<code>095543b3</code>) on top of #182.
 Prototype and raw benchmark live in <code>pkg/model/core/btree/leafformat</code> on this branch and are throwaway.
-All numbers: medians of 3 runs, 4-core x86-64, Bazel <code>-c fastbuild</code> test binaries, paths
+All numbers: medians of 2&ndash;3 runs, 4-core x86-64, Bazel <code>-c fastbuild</code> test binaries, paths
 <code>include/d%04d/source_file_%06d.h</code> (36 bytes), chunking 8&nbsp;KiB / 64&nbsp;KiB.</p>
 
 <h2>Summary</h2>
 <ul>
 <li>With #182, reading a small Glob result costs 2.1&ndash;2.8&times; what main's <code>repeated string</code> costs
-(100 paths: 14.8 vs 5.3&nbsp;&micro;s). 64% of that is validating one <code>Node</code> record plus one
+(100 paths: 14.8 vs 5.3&nbsp;&micro;s). About 60% of that is validating one <code>Node</code> record plus one
 <code>StringValue</code> record per element; 30% is walking them.</li>
 <li>The byte format is not the problem: a hand-specialised reader of <em>today's</em> bytes reads 100 paths in
 3.4&nbsp;&micro;s, faster than plain (4.2). The cost is the generic per-record machinery, paid twice per element.</li>
 <li>Two independent changes help, and they stack:
-<b>S</b>, a fast path for single-field records in the protorecord runtime (no schema change), &minus;32% at 100 paths;
+<b>S</b>, a fast path for single-field records in the protorecord runtime (no schema change), about &minus;30% at 100 paths;
 <b>P</b>, storing consecutive leaves as one run (<code>List&lt;TLeaf&gt; leaves</code> in the oneof), a further &minus;21%,
 and &minus;23% read / &minus;19% build / &minus;2.6% bytes at 60,000 paths.</li>
 <li>P+S still leaves string lists at 1.8&times; plain at 100 paths. The rest is the <code>StringValue</code> wrapper;
 runs of scalars (needs scalar template arguments) get to 1.24&times; (1.12&times; against a plain reader that also appends).</li>
 <li><b>Recommendation:</b> land S first as its own PR; propose P to Ed as a separate PR; do not block or rebuild #182/#183 on either
-(they only use the generic helpers). Build cost (+4..15% on Glob Compute) is in the builder's per-leaf allocations, not the leaf format,
+(they only use the generic helpers). Build cost (+2..10% on Glob Compute here) is in the builder's per-leaf allocations, not the leaf format,
 and needs its own change.</li>
 </ul>
 
@@ -63,6 +63,7 @@ re-validates only the root; that is why the ratio collapses. Small lists are sto
 <tr><td>iterate: <code>At</code> 10, <code>GetLeaf</code> 9, <code>GetValue</code> + append 16, rest 8</td><td>43 ns</td><td>21 ns (<code>ToSlice</code>)</td></tr>
 <tr><td>slice growth</td><td>9 ns</td><td>0 (length known)</td></tr>
 </table>
+<p class="note">The rows add up to 142 of the 148&nbsp;ns; the rest is spread over the benchmark harness.</p>
 <p><b>Build, per element:</b> 3 allocations per leaf (reference patcher 16&nbsp;B, <code>NewStringValue</code> 23&nbsp;B,
 <code>NodeBuilder</code> 47&nbsp;B), plus chunker bookkeeping (&asymp;173&nbsp;B/leaf) and the <code>BuildAll</code> copy (32&nbsp;B/leaf):
 +2.1 allocations and +274&nbsp;B per path over main. In isolation: 100 paths build in 23.6&nbsp;&micro;s as a B-tree
@@ -103,20 +104,30 @@ parsing a list of small <code>Node</code> messages 73&nbsp;ns/node.</p>
   }
 }</pre>
 <ul>
-<li><b>One encoding:</b> runs are maximal: a list never holds two adjacent runs, and never an empty run. A given sequence of
-leaves and parents then has exactly one encoding. The builder produces it (runs are formed when a list of nodes is emitted:
-in <code>BuildAll</code> and in the node merger); readers can check adjacency for free while walking.</li>
+<li><b>One encoding, by convention only:</b> runs must be maximal: a list never holds two adjacent runs, and never an empty run.
+A given sequence of leaves and parents then has exactly one encoding, but unlike today the schema can also express the
+non-canonical ones (adjacent runs, an empty run). Generated <code>Parse()</code> cannot reject adjacent runs; <code>AllLeaves</code> can
+while walking, <code>Find()</code> cannot, as its binary search never looks at neighbours. The rule therefore lives in the builder
+(runs are formed when a list of nodes is emitted: in <code>BuildAll</code> and in the node merger), and the four places that build
+leaf lists by hand today (<code>target_label_tree.go:80</code>, <code>query_expansion.go:129</code>, <code>build_setting_value.go:212</code>,
+<code>configured_rule_target.go:2041</code>) must go through a helper. This is the weakest point of P against CONTRIBUTING.md.</li>
 <li><b>Chunking:</b> unchanged in spirit. The chunker still sizes, hashes and cuts between individual leaves; a run is only
-the storage form of the leaves that ended up next to each other in one object. Cut points therefore do not move when a neighbour changes.</li>
+the storage form of the leaves that ended up next to each other in one object, so a cut point still does not move when a neighbour changes.
+All cut points do move once at migration, as the hashed and sized bytes per leaf change (209 &rarr; 198 objects at 60,000 paths),
+and the size model has to account for the 2&ndash;3 bytes per run.</li>
 <li><b><code>Find()</code> and first-key summaries:</b> binary search over nodes as today, taking the key of a run from its first
 leaf; then a second binary search inside the run. Same O(log n) comparisons. <code>FirstKeySummarizer</code> is unchanged
-(a parent's summary is still the first key below it).</li>
+(a parent's summary is still the first key below it). <code>FindWithPredecessors</code> has to report a position inside a run.
+<b>Not prototyped:</b> the prototype has no summaries and no <code>Find</code>; this paragraph is design, not measurement.</li>
 <li><b>Planned cumulative values</b> (<code>docs/btree_schemas.md</code>): a run knows its length, so a count-based
 <code>Positioner</code> can skip a run in O(1) and index into it; other positioners fold over the run.</li>
 <li><b>References, <code>Patch</code>/<code>Nested</code>, reference sorting:</b> a run is an ordinary message field of the
 existing list type, so patching and <code>Nested</code> go through existing code. Outgoing references are still sorted per object
 at creation; leaves appear in the same order as today, so indices are assigned the same way.</li>
-<li><b><code>NewNodeFromView</code></b> (re-pushing existing nodes) yields one builder node per leaf of a run.</li>
+<li><b><code>NewNodeFromView</code></b> (re-pushing existing nodes) has to yield one builder node per leaf of a run: a signature
+change at its 7 non-test call sites. <code>FinalizeSingle</code> for a single leaf returns a run of one.</li>
+<li><b>Mixed-height trees:</b> where leaves hold references and alternate with parents, runs are short; a run of one costs a byte and
+a third record to validate per leaf compared to today. Not measured, nor were keyed trees or leaves with references.</li>
 <li><b>Size:</b> 1 byte less per leaf, +2&ndash;3 per run. 100 paths: 3,801 &rarr; 3,703 bytes (plain: 3,601).
 60,000 paths: 2,290,401 &rarr; 2,230,245 bytes (&minus;2.6%), 209 &rarr; 198 objects.</li>
 </ul>
@@ -152,7 +163,7 @@ arguments in the <code>.pr</code> language, and only makes sense on top of P.</p
 
 <h2>3. Prototype measurements</h2>
 <p><code>BenchmarkLeafFormat</code> stores the Glob paths in each format and reads them back into a <code>[]string</code>,
-the same operation as Glob Read. Its &ldquo;Node&rdquo; column reproduces <code>BenchmarkGlob</code> Read at head within 10%
+the same operation as Glob Read. Its &ldquo;Node&rdquo; column reproduces <code>BenchmarkGlob</code> Read at head within 11%
 (1.77/14.0/48.6/4,000 vs 1.88/14.8/48.1/3,610&nbsp;&micro;s), and &ldquo;Plain&rdquo; is the code main runs. Glob itself was not rewired.</p>
 <table>
 <tr><th>Read, &micro;s</th><th>Plain (main)</th><th>Node (#182)</th><th>Node + S</th><th>P</th><th class="rec">P + S</th><th>P + S, scalar</th><th>T floor</th></tr>
@@ -160,7 +171,7 @@ the same operation as Glob Read. Its &ldquo;Node&rdquo; column reproduces <code>
 <tr><td>100</td><td>4.23</td><td>14.0</td><td>9.57</td><td>9.67</td><td class="rec">7.58</td><td>5.26</td><td>3.39</td></tr>
 <tr><td>1,000</td><td>37.3</td><td>48.6</td><td>33.8</td><td>36.7</td><td class="rec">33.6</td><td>&ndash;</td><td>&ndash;</td></tr>
 <tr><td>60,000</td><td>2,307</td><td>4,000</td><td>3,567</td><td>2,980</td><td class="rec">2,761</td><td>&ndash;</td><td>&ndash;</td></tr>
-<tr><td>100, vs plain</td><td>1.0&times;</td><td>3.3&times;</td><td>2.3&times;</td><td>2.3&times;</td><td class="rec">1.8&times;</td><td>1.24&times;</td><td>0.8&times;</td></tr>
+<tr><td>100, vs plain</td><td>1.0&times;</td><td>3.1&ndash;3.3&times;</td><td>2.3&times;</td><td>2.3&times;</td><td class="rec">1.8&times;</td><td>1.24&times;</td><td>0.8&times;</td></tr>
 </table>
 
 <svg viewBox="0 0 640 190" width="640" height="190" role="img" aria-label="Read cost per path at 100 paths">
@@ -178,8 +189,11 @@ the same operation as Glob Read. Its &ldquo;Node&rdquo; column reproduces <code>
 
 <p class="note">Plain uses <code>ToSlice</code> with a known length; a plain reader that appends, as any B-tree reader must across
 objects, takes 0.63/4.68/43.0/3,435&nbsp;&micro;s, so at 60,000 paths P+S is 20% faster than that and 20% slower than <code>ToSlice</code>.
-The P reader in the prototype allocates 9 times more per read than Node (iterator closures); it was not tuned, which is why P barely
-moves at 10 paths. Scalar and T were only built for lists that fit the root (&le;100).</p>
+Columns without S come from one run of the benchmark, columns with S from a second run with the patch applied; formats S does not
+touch were 6&ndash;13% faster in the second run (Plain 4.49 &rarr; 4.23, T floor 3.71 &rarr; 3.39 at 100), so read S as roughly
+&minus;25..&minus;32% for Node. The P reader was also switched between the runs from indexed access to a closure-based iterator that
+allocates (14 vs 5 allocations at 10 paths, 821 vs 28 at 60,000), so P&nbsp;+&nbsp;S is pessimistic, visibly so at 10 paths.
+Scalar and T were only built for lists that fit the root (&le;100). Only lists of strings without references were measured.</p>
 
 <table>
 <tr><th>other, &micro;s</th><th>Plain</th><th>Node (#182)</th><th>P</th><th>P vs Node</th></tr>
@@ -191,7 +205,7 @@ moves at 10 paths. Scalar and T were only built for lists that fit the root (&le
 <tr><td>Build, 60,000</td><td>1,583</td><td>28,116</td><td>22,877</td><td>&minus;19%</td></tr>
 </table>
 <p>Build improves only because fewer bytes are assembled and hashed; allocations per leaf are unchanged (334 vs 336 at 100).
-P does not make any measured size worse.</p>
+P does not make any measured size worse; only homogeneous lists were measured.</p>
 
 <h2>4. Migration</h2>
 <ul>
@@ -212,7 +226,7 @@ small-list regression those PRs introduce.</li>
 <h2>5. Recommendation and what needs Ed</h2>
 <ol>
 <li><b>S now</b>, as its own PR against upstream. Expected on Glob Read: 10 paths 1.88 &rarr; &asymp;1.2&nbsp;&micro;s, 100 paths 14.8 &rarr; &asymp;10&nbsp;&micro;s.</li>
-<li><b>P next</b>, as its own PR, if Ed agrees with the format. Expected with S: 100 paths &asymp;7.6&nbsp;&micro;s, 60,000 paths &asymp;2.8&nbsp;ms (below main's 2.96 in <code>BenchmarkGlob</code> terms).</li>
+<li><b>P next</b>, as its own PR, if Ed agrees with the format. Expected with S: 100 paths &asymp;7.6&nbsp;&micro;s, 60,000 paths &asymp;3.0 &rarr; 2.8&nbsp;ms in the prototype, where plain is 2.3.</li>
 <li><b>Not solved by either:</b> string lists of 10&ndash;100 elements stay at 1.8&ndash;2&times; plain on read until leaves can be scalars,
 and build stays 6&ndash;7&times; a repeated field in isolation (+2..10% on Glob Compute). &ldquo;No performance regression&rdquo; for #182 at small sizes is therefore not reachable with
 the leaf format alone; it needs scalar leaves and a builder that does not allocate per leaf.</li>
@@ -222,7 +236,8 @@ the leaf format alone; it needs scalar leaves and a builder that does not alloca
 <li>Whether a fast path keyed on the mask byte belongs in the protorecord runtime, in generated code, or both.</li>
 <li>P's shape: <code>List&lt;TLeaf&gt; leaves</code> in the oneof (works today, costs one record per run and has a rejectable empty-run state)
 against allowing <code>repeated</code> members in a oneof (one byte less per run, a single leaf encodes exactly as today, no empty state, but a schema-language change).</li>
-<li>The maximal-run rule as the canonical form, and where it is enforced (builder only, or also rejected by readers).</li>
+<li>Whether a canonical form that the schema does not enforce (maximal runs) is acceptable at all, and where it is enforced (builder only, or also rejected by readers). If it is not, S alone is the proposal.</li>
+<li>Whether the generic layer should change for what is, so far, a regression of small inline string lists only.</li>
 <li>How runs meet the planned <code>Positioner</code>/<code>CumulativeList</code>/<code>Seek</code> work, and whether P should wait for it.</li>
 <li>Scalar template arguments (<code>Node&lt;string, Empty&gt;</code>), which decide whether string B-trees can ever match <code>repeated string</code>.</li>
 <li>Whether per-instance generated readers (T) are on his roadmap; if they are, S may be subsumed.</li>
