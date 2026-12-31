@@ -23,21 +23,22 @@ today's bytes beats a plain repeated field, so the cost is in the code, not the 
 (a) readers that know the shape of a list type, and (b) a builder entry point without per-leaf allocations.
 <b>Neither changes a byte or a digest</b>: the prototype's values and objects are asserted equal to #182's at 10 to 60,000 paths, and the
 existing analysis and B-tree tests pass with it applied. The prototype is
-<code>pkg/model/core/btree/leafformat/specialized_reader_and_builder.patch</code> (678 added lines, not applied on this branch).</p>
+<code>pkg/model/core/btree/leafformat/specialized_reader_and_builder.patch</code> (685 added lines, not applied on this branch).</p>
 <p class="note">Numbers: medians of 4 interleaved rounds of the five binaries (main <code>4b73bc7a</code>, #182/#183 head, head + S, prototype,
 prototype + S) on one 4-core machine. This is a different, slower and noisier machine than the first note used (individual runs spread
 &plusmn;10%), so compare within this note only. S is the single-field record fast path from the first note.</p>
 
 <h2>Summary</h2>
 <ul>
-<li><b>Glob Read</b> with the prototype is faster than main's plain repeated field at every size:
+<li><b>Glob Read</b> with the prototype is faster than main's plain repeated field at every size measured in <code>BenchmarkGlob</code>
+(in the standalone benchmark it is a tie at 10&ndash;100 paths and depends on pre-sizing the result):
 10 paths 1.01 vs 1.42&nbsp;&micro;s, 100 paths 5.9 vs 8.3, 1,000 paths 42 vs 74, 60,000 paths 2.70 vs 3.79&nbsp;ms. #182 is 3.2 / 26 / 73 / 5.24.</li>
 <li><b>Build</b> in isolation halves for small lists (100 paths: 37.0 &rarr; 17.3&nbsp;&micro;s, 334 &rarr; 29 allocations) and drops 31% at 60,000,
-but stays about 4&times; a repeated field at 10&ndash;100 paths. <b>Glob Compute</b> ends at +5..12% over main against +10..20% for #182, with
-fewer allocations than main from 100 paths up (408 vs 483 at 100).</li>
+but stays about 4&times; a repeated field at 10&ndash;100 paths. <b>Glob Compute</b> ends at +5..20% over main against +9..20% for #182: the time difference between the two is
+inside the noise of this machine; what is established is the allocation count, which drops below main's from 100 paths up (408 vs 483 at 100).</li>
 <li>Most of the read gain does not need generated per-type readers. A generic sequential <code>AllLeaves()</code> plus a shape hint during
-validation gets 100 paths from 24.1 to 9.3&nbsp;&micro;s; the per-type reader adds a further 20% (7.4), and pre-sizing the result slice
-another 17% (6.1, plain: 6.5&ndash;7.0).</li>
+validation gets 100 paths from 19.3 to 9.3&nbsp;&micro;s; the per-type reader adds a further 20% (7.4), and pre-sizing the result slice
+another 17% (6.1, plain: 6.2&ndash;7.0).</li>
 <li><b>Recommendation:</b> take the generic pieces first (list cursor, sequential <code>AllLeaves()</code>, shape-aware validation,
 the three builder changes); treat per-alias generated readers as an optional last step. S stays worthwhile: it is what speeds up everything
 that is not specialised.</li>
@@ -64,15 +65,20 @@ that is not specialised.</li>
 <p><b>Read into <code>[]string</code>, standalone benchmark</b> (same bytes as Glob; &micro;s):</p>
 <table>
 <tr><th>paths</th><th>Plain (main)</th><th>#182</th><th>#182 + S</th><th>shape validation only</th><th>+ generic sequential</th><th>+ per-alias reader</th><th class="rec">+ pre-sized slice</th></tr>
-<tr><td>10</td><td>1.0</td><td>2.6</td><td>1.8</td><td>1.5</td><td>1.4</td><td>1.25</td><td class="rec">1.08</td></tr>
-<tr><td>100</td><td>6.5</td><td>24.1</td><td>14.8</td><td>10.7</td><td>9.3</td><td>7.4</td><td class="rec">6.1</td></tr>
-<tr><td>1,000</td><td>59</td><td>65</td><td>55</td><td>68</td><td>49</td><td>30</td><td class="rec">39*</td></tr>
-<tr><td>60,000</td><td>3,200</td><td>5,370</td><td>4,950</td><td>4,890</td><td>3,760</td><td>3,030</td><td class="rec">2,790</td></tr>
+<tr><td>10</td><td>1.00</td><td>3.03</td><td>1.81</td><td>1.46</td><td>1.37</td><td>1.25</td><td class="rec">1.08</td></tr>
+<tr><td>100</td><td>7.0</td><td>19.3</td><td>14.8</td><td>10.7</td><td>9.3</td><td>7.4</td><td class="rec">6.1</td></tr>
+<tr><td>1,000</td><td>61</td><td>66</td><td>55</td><td>68</td><td>49</td><td>30</td><td class="rec">39</td></tr>
+<tr><td>60,000</td><td>3,480</td><td>5,520</td><td>4,950</td><td>4,890</td><td>3,760</td><td>3,030</td><td class="rec">2,790</td></tr>
 </table>
-<p class="note">Each column adds to the one on its left. * Pre-sizing uses the number of nodes in the root, which is exact when the list fits
-the root and useless once the root only holds parents; 39 vs 30 at 1,000 is that plus noise. Pre-sizing is available to any reader:
-on #182 alone it is worth 24.1 &rarr; 20.1 at 100 paths. Iterating without building a slice, 60,000 paths: plain 2.7&ndash;3.6&nbsp;ms,
-#182 3.6, generic sequential 1.5, per-alias 0.61. Reads allocate 3 times with the per-alias reader (plain: 5).</p>
+<p class="note">All columns but &ldquo;#182 + S&rdquo; are formats within the prototype binary, so they share one run; &ldquo;#182 + S&rdquo; is the same
+format in the prototype + S binary (its Plain: 1.01 / 6.2 / 57 / 3,620). The #182 binary itself measured its format at 2.6 / 24.1 / 65 / 5,370,
+which shows the spread between binaries. From &ldquo;shape validation only&rdquo; on, each column adds to the one on its left;
+sequential iteration without shape validation was not measured separately.
+<b>Pre-sizing</b> uses the number of nodes in the root. It is exact when the list fits the root and it is a regression once the root
+only holds parents: 30 &rarr; 39 at 1,000 paths in all four rounds (49.8 vs 35.3&nbsp;kB allocated). The prototype's Glob reader has this flaw;
+a real reader should only pre-size when the root holds no parents. On #182's own reader pre-sizing gave no gain (19.3 vs 20.1 at 100).
+Iterating without building a slice, 60,000 paths: plain 2.7&ndash;3.6&nbsp;ms, #182 2.4&ndash;3.6, generic sequential 1.5, per-alias 0.61.
+The pre-sized per-alias reader allocates 3 times per read at 10&ndash;100 paths (plain: 5); unsized it allocates 7&ndash;10, more than #182's 5&ndash;8.</p>
 
 <p><b>How it fits the generator and the generics.</b></p>
 <ul>
@@ -168,7 +174,7 @@ becomes the fallback rather than redundant.</li>
 <ol>
 <li><b>S</b>, as already planned, on its own.</li>
 <li><b>Generic read path:</b> <code>ListCursor</code>, <code>AllLeaves()</code> on it with the leaf-mask shortcut, and pre-sizing in callers that build slices.
-No generator change. Gets #182 from 24.1 to about 9&nbsp;&micro;s at 100 paths (about 7 with S; plain 6.5).</li>
+No generator change. Measured together with step 3: 19.3 &rarr; 9.3&nbsp;&micro;s at 100 paths (9.0 with S; plain 6.2&ndash;7.0). Without step 3 it was not measured.</li>
 <li><b>Shape-aware validation</b>, with the shape derived by the generator.</li>
 <li><b>Builder:</b> the two chunker fixes first (they are independent and help every B-tree), then the arena entry point and the small-list bypass.</li>
 <li><b>Per-alias generated readers</b> only if the last 20% on read matters for a specific list type.</li>
@@ -188,6 +194,22 @@ bypassing is invisible (same size formula; flushing early is always safe).</li>
 <li>A shared reference patcher for reference-free leaves, relying on <code>Merge()</code> of an empty patcher being a no-op.</li>
 <li>An arena in protorecord whose blocks stay alive while any payload in them is referenced.</li>
 <li>If per-alias readers are wanted: generated code that depends on <code>model_parser</code>, or a typed cursor with a generic walk.</li>
+</ul>
+<p><b>Known weaknesses of the prototype</b> (from the independent review; none is a bug that was found, all need fixing before real code):</p>
+<ul>
+<li>Arena blocks are mutable buffers that earlier payloads read from. That is safe on one goroutine, and a data race if a node is marshaled
+on another goroutine while leaves are still pushed.</li>
+<li><code>Arena.Commit()</code> trusts its caller: a callback returning another or a truncated slice is not detected, and the bytes are stored
+without validation as &ldquo;no links, no unknown fields&rdquo;. A debug-mode <code>Parse</code> of the appended leaf would make this fail loudly.</li>
+<li>The size formula of the small-list bypass duplicates the chunker's, and the <code>0x04</code> mask appears as a literal in three places.</li>
+<li>Byte equality with #182 is asserted for <code>PushLeafFunc</code> + <code>FinalizeList</code> with string leaves only. Mixing with
+<code>PushLeaf</code>/<code>PushChild</code>, and <code>FinalizeSingle</code>, are implemented but untested. There is no differential test of
+the two validation paths on invalid input; their equivalence is an argument.</li>
+<li>There are two of several things that CONTRIBUTING.md wants once: <code>PushLeafFunc</code> next to <code>PushLeaf</code>,
+<code>AllLeavesSequential</code> next to <code>AllLeaves</code> (and no sequential <code>AllLeavesSkippingDuplicateParents</code>), a copied tree
+walk in <code>path_tree.go</code>. Real code should replace <code>AllLeaves()</code> rather than add a sibling, and the reference-free
+restriction of the entry point needs a reason or a removal.</li>
+<li>The generator hook matches the type by string suffix and <code>ReadPathNodes</code> is exported only for the benchmark.</li>
 </ul>
 <p class="note"><b>Not covered by the prototype:</b> leaf types other than <code>StringValue</code>; leaves with references; <code>Find()</code>
 (it can use the same mask shortcut, not measured); PackagesAtAndBelow and module extensions read paths (they share <code>readPathNodes()</code>
