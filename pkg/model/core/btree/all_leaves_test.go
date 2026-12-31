@@ -15,7 +15,11 @@ import (
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_parser "bonanza.build/pkg/model/parser"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
+	"bonanza.build/pkg/proto/encoding/protorecord/messagetype"
+	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
+	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
+	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/eviction"
@@ -168,4 +172,64 @@ func BenchmarkAllLeaves(b *testing.B) {
 			}
 		})
 	}
+}
+
+// benchmarkReadLeaves measures how long it takes to parse a list of
+// leaves that is part of another message, and to iterate it. The leaves
+// are created by calling newLeaf with their index.
+func benchmarkReadLeaves[
+	TLeafView messagetype.TemplateArgument[TLeafView],
+	TSummaryView messagetype.TemplateArgument[TSummaryView],
+](b *testing.B, name string, newLeaf func(index int) protorecord.Built[TLeafView]) {
+	type nodeView = model_core_btree_pb.NodeView[TLeafView, TSummaryView]
+	for _, leavesCount := range []int{2, 10, 100, 1000} {
+		nodes := make([]protorecord.Built[nodeView], 0, leavesCount)
+		for i := range leavesCount {
+			nodes = append(nodes, (&model_core_btree_pb.NodeBuilder[TLeafView, TSummaryView]{}).SetLeaf(newLeaf(i)).Build())
+		}
+		data := util.Must(protorecord.Marshal((&list_pb.ListBuilder[nodeView]{}).SetElements(protorecord.BuildRepeatedMessage(nodes...)).Build()))
+		b.Run(fmt.Sprintf("%s/%d", name, leavesCount), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				list, err := protorecord.Parse[list_pb.ListView[nodeView]](data, leavesCount)
+				if err != nil {
+					b.Fatal(err)
+				}
+				var errIter error
+				leavesSeen := 0
+				for range btree.AllLeaves(b.Context(), nil, model_core.NewSimpleMessage[object.LocalReference](list.GetElements()), &errIter) {
+					leavesSeen++
+				}
+				if errIter != nil || leavesSeen != leavesCount {
+					b.Fatalf("Saw %d leaves with error %v", leavesSeen, errIter)
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkReadLeafTypes measures how long it takes to read B-trees
+// whose leaves are more complex than a single string.
+func BenchmarkReadLeafTypes(b *testing.B) {
+	newValue := func(s string) protorecord.Built[model_starlark_pb.ValueView] {
+		return (&model_starlark_pb.ValueBuilder{}).
+			SetStr((&model_filesystem_pb.MaybeInlineFileContentsBuilder{}).SetContentsInline([]byte(s)).Build()).
+			Build()
+	}
+	benchmarkReadLeaves[model_starlark_pb.ValueView, model_starlark_pb.ValueListSummaryView](b, "StarlarkList", func(index int) protorecord.Built[model_starlark_pb.ValueView] {
+		return newValue(fmt.Sprintf("value_%d", index))
+	})
+	benchmarkReadLeaves[model_starlark_pb.Dict_EntryView, wellknown.EmptyView](b, "StarlarkDict", func(index int) protorecord.Built[model_starlark_pb.Dict_EntryView] {
+		return (&model_starlark_pb.Dict_EntryBuilder{}).
+			SetKey(newValue(fmt.Sprintf("key_%d", index))).
+			SetValue(newValue(fmt.Sprintf("value_%d", index))).
+			Build()
+	})
+	benchmarkReadLeaves[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView](b, "FileContents", func(index int) protorecord.Built[model_filesystem_pb.FilePartView] {
+		// Every leaf refers to an object.
+		return (&model_filesystem_pb.FilePartBuilder{}).
+			SetChunkReference((&model_core_pb.DecodableReferenceBuilder{}).SetReference(new(model_core_pb.Reference(index))).Build()).
+			SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).SetTotalSizeBytes(65536).SetUtf8Stat(12345).Build()).
+			Build()
+	})
 }

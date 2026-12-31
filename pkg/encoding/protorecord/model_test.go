@@ -9,6 +9,7 @@ import (
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
+	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
 	model_core_spill_pb "bonanza.build/pkg/proto/model/core/spill"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
@@ -147,30 +148,52 @@ func BenchmarkCompiledProgramGlobalLookup(b *testing.B) {
 }
 
 // BenchmarkParseSmallMessages measures the cost of validating a list
-// of many small messages, such as the leaves of a B-tree whose leaves
+// of many small messages, such as the nodes of a B-tree whose leaves
 // hold a single string.
 func BenchmarkParseSmallMessages(b *testing.B) {
 	type nodeView = model_core_btree_pb.NodeView[wellknown.StringValueView, wellknown.EmptyView]
-	for _, count := range []int{10, 100, 1000} {
-		nodes := make([]protorecord.Built[nodeView], 0, count)
-		for i := range count {
-			nodes = append(nodes, (&model_core_btree_pb.NodeBuilder[wellknown.StringValueView, wellknown.EmptyView]{}).
-				SetLeaf((&wellknown.StringValueBuilder{}).SetValue(fmt.Sprintf("include/source_file_%05d.h", i)).Build()).
-				Build())
-		}
-		data := util.Must(protorecord.Marshal(
-			(&list_pb.ListBuilder[nodeView]{}).
-				SetElements(protorecord.BuildRepeatedMessage(nodes...)).
-				Build(),
-		))
-
-		b.Run(fmt.Sprintf("Nodes/%d", count), func(b *testing.B) {
-			b.ReportAllocs()
-			for b.Loop() {
-				if _, err := protorecord.Parse[list_pb.ListView[nodeView]](data, 0); err != nil {
-					b.Fatal(err)
-				}
+	for _, nodeType := range []struct {
+		name    string
+		newNode func(index int) protorecord.Built[nodeView]
+	}{
+		{
+			name: "Nodes",
+			newNode: func(index int) protorecord.Built[nodeView] {
+				return (&model_core_btree_pb.NodeBuilder[wellknown.StringValueView, wellknown.EmptyView]{}).
+					SetLeaf((&wellknown.StringValueBuilder{}).SetValue(fmt.Sprintf("include/source_file_%05d.h", index)).Build()).
+					Build()
+			},
+		},
+		{
+			name: "Parents",
+			newNode: func(index int) protorecord.Built[nodeView] {
+				return (&model_core_btree_pb.NodeBuilder[wellknown.StringValueView, wellknown.EmptyView]{}).
+					SetParent((&model_core_btree_pb.Node_ParentBuilder[wellknown.StringValueView, wellknown.EmptyView]{}).
+						SetReference((&model_core_pb.DecodableReferenceBuilder{}).SetReference(new(model_core_pb.Reference(index))).Build()).
+						Build()).
+					Build()
+			},
+		},
+	} {
+		for _, count := range []int{2, 10, 100, 1000} {
+			nodes := make([]protorecord.Built[nodeView], 0, count)
+			for i := range count {
+				nodes = append(nodes, nodeType.newNode(i))
 			}
-		})
+			data := util.Must(protorecord.Marshal(
+				(&list_pb.ListBuilder[nodeView]{}).
+					SetElements(protorecord.BuildRepeatedMessage(nodes...)).
+					Build(),
+			))
+
+			b.Run(fmt.Sprintf("%s/%d", nodeType.name, count), func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					if _, err := protorecord.Parse[list_pb.ListView[nodeView]](data, count); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
 	}
 }
