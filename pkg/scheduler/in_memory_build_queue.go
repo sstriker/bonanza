@@ -1687,10 +1687,15 @@ func (scq *sizeClassQueue) removeStaleWorker(bq *InMemoryBuildQueue, workerKey w
 		scq.workersRemovedIdleTotal.Inc()
 	} else {
 		scq.workersRemovedExecutingTotal.Inc()
+		// Let clients know that the task may succeed if it is
+		// executed again.
 		t.fail(
 			bq,
 			"WorkerDisappeared",
-			status.Errorf(codes.Unavailable, "Worker %s disappeared while task was executing", workerKey),
+			util.Must(
+				status.Newf(codes.Unavailable, "Worker %s disappeared while task was executing", workerKey).
+					WithDetails(&remoteexecution_pb.WorkerDisappeared{}),
+			).Err(),
 			/* completedByWorker = */ false,
 		)
 	}
@@ -2284,11 +2289,16 @@ func (o *operation) waitExecution(bq *InMemoryBuildQueue, out remoteexecution_pb
 		done := false
 		if t.initialSizeClassLearner == nil {
 			if err := t.failureErr; err != nil {
-				return err
+				// Report failures of the task as part
+				// of the response, so that clients can
+				// distinguish them from failures of the
+				// stream.
+				response.SetFailed(status.Convert(err).Proto())
+			} else {
+				response.SetCompleted(remoteexecution_pb.ExecuteResponse_Completed_builder{
+					CompletionEvent: t.lastExecutionEvent,
+				}.Build())
 			}
-			response.SetCompleted(remoteexecution_pb.ExecuteResponse_Completed_builder{
-				CompletionEvent: t.lastExecutionEvent,
-			}.Build())
 			done = true
 		} else if t.currentWorker != nil {
 			// Attach an execution event in case the worker
