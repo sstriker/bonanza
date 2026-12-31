@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -61,8 +63,9 @@ func newTestPathsPusher(count int) testLeavesPusher[wellknown.StringValueView, w
 		paths = append(paths, fmt.Sprintf("include/source_file_%06d.h", i))
 	}
 	return func(tb testing.TB, builder btree.Builder[wellknown.StringValueView, wellknown.EmptyView, struct{}, model_core.NoopReferenceMetadata]) {
+		patcher := model_core.NewReferencePatcher[model_core.NoopReferenceMetadata]()
 		for _, path := range paths {
-			if err := builder.PushLeaf(model_core.NewSimplePatchedMessage[model_core.NoopReferenceMetadata](wellknown.NewStringValue(path)), struct{}{}); err != nil {
+			if err := builder.PushLeaf(model_core.NewPatchedMessage(*(&wellknown.StringValueBuilder{}).SetValue(path), patcher), struct{}{}); err != nil {
 				tb.Fatal(err)
 			}
 		}
@@ -74,10 +77,12 @@ func newTestPathsPusher(count int) testLeavesPusher[wellknown.StringValueView, w
 // google.protobuf.UInt64Value.
 func newTestIntegersPusher(count int) testLeavesPusher[wellknown.UInt64ValueView, wellknown.EmptyView, struct{}] {
 	return func(tb testing.TB, builder btree.Builder[wellknown.UInt64ValueView, wellknown.EmptyView, struct{}, model_core.NoopReferenceMetadata]) {
+		patcher := model_core.NewReferencePatcher[model_core.NoopReferenceMetadata]()
 		for i := range count {
 			if err := builder.PushLeaf(
-				model_core.NewSimplePatchedMessage[model_core.NoopReferenceMetadata](
-					(&wellknown.UInt64ValueBuilder{}).SetValue(uint64(i)*uint64(i)).Build(),
+				model_core.NewPatchedMessage(
+					*(&wellknown.UInt64ValueBuilder{}).SetValue(uint64(i) * uint64(i)),
+					patcher,
 				),
 				struct{}{},
 			); err != nil {
@@ -104,31 +109,27 @@ func newTestFilePartsPusherFactory(getChunk func(index int) (int, bool)) func(co
 			}
 		}
 		return func(tb testing.TB, builder btree.Builder[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView, uint64, model_core.NoopReferenceMetadata]) {
+			patcher := model_core.NewReferencePatcher[model_core.NoopReferenceMetadata]()
 			for i, reference := range references {
 				chunk, ok := getChunk(i)
 				sizeBytes := uint64(i + 1)
 				if ok {
 					sizeBytes = uint64(chunk + 1)
 				}
-				if err := builder.PushLeaf(
-					model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[model_core.NoopReferenceMetadata]) protorecord.Built[model_filesystem_pb.FilePartView] {
-						part := (&model_filesystem_pb.FilePartBuilder{}).
-							SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).
-								SetTotalSizeBytes(sizeBytes).
-								Build())
-						if ok {
-							part.SetChunkReference((&model_core_pb.DecodableReferenceBuilder{}).
-								SetReference(patcher.AddReference(model_core.MetadataEntry[model_core.NoopReferenceMetadata]{
-									LocalReference: reference,
-								})).
-								Build())
-						} else {
-							part.SetHole((&wellknown.EmptyBuilder{}).Build())
-						}
-						return part.Build()
-					}),
-					sizeBytes,
-				); err != nil {
+				part := (&model_filesystem_pb.FilePartBuilder{}).
+					SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).
+						SetTotalSizeBytes(sizeBytes).
+						Build())
+				if ok {
+					part.SetChunkReference((&model_core_pb.DecodableReferenceBuilder{}).
+						SetReference(patcher.AddReference(model_core.MetadataEntry[model_core.NoopReferenceMetadata]{
+							LocalReference: reference,
+						})).
+						Build())
+				} else {
+					part.SetHole((&wellknown.EmptyBuilder{}).Build())
+				}
+				if err := builder.PushLeaf(model_core.NewPatchedMessage(*part, patcher), sizeBytes); err != nil {
 					tb.Fatal(err)
 				}
 			}
@@ -239,6 +240,121 @@ func TestBuilderRootDigest(t *testing.T) {
 		return index / 7, index%7 >= 3
 	}), map[int]string{
 		5000: "086890bcabbf398828bc3ec97f6e330524ffc3bcc4849a3ab57f8e7204871b29",
+	})
+}
+
+func TestBuilderPushLeaf(t *testing.T) {
+	// PushLeaf() stores leaves differently, depending on their size
+	// and whether they contain references. This should not affect
+	// the B-tree that is built. Compare against B-trees that are
+	// built by calling PushChild(), which always keeps leaves in the
+	// form in which they are provided.
+	type fileBuilder = btree.Builder[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView, uint64, model_core.NoopReferenceMetadata]
+	type leaf struct {
+		sizeBytes                   uint64
+		hasReference                bool
+		decodingParametersSizeBytes int
+	}
+	newLeaf := func(l leaf, patcher *model_core.ReferencePatcher[model_core.NoopReferenceMetadata]) *model_filesystem_pb.FilePartBuilder {
+		part := (&model_filesystem_pb.FilePartBuilder{}).
+			SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).
+				SetTotalSizeBytes(l.sizeBytes).
+				Build())
+		if !l.hasReference {
+			return part.SetHole((&wellknown.EmptyBuilder{}).Build())
+		}
+		digest := sha256.Sum256(binary.LittleEndian.AppendUint64(nil, l.sizeBytes))
+		return part.SetChunkReference((&model_core_pb.DecodableReferenceBuilder{}).
+			SetReference(patcher.AddReference(model_core.MetadataEntry[model_core.NoopReferenceMetadata]{
+				LocalReference: object.MustNewSHA256V1LocalReference(hex.EncodeToString(digest[:]), uint32(l.sizeBytes), 0, 0, 0),
+			})).
+			SetDecodingParameters(make([]byte, l.decodingParametersSizeBytes)).
+			Build())
+	}
+
+	newBuilder := newTestBuilderFactory(1024, filePartsSummarizer)
+	random := rand.New(rand.NewPCG(1, 2))
+	for _, leavesCount := range []int{0, 1, 2, 3, 10, 100, 1000, 10000} {
+		for _, referencesPercentage := range []int{0, 10, 90, 100} {
+			t.Run(fmt.Sprintf("Leaves%d/References%d", leavesCount, referencesPercentage), func(t *testing.T) {
+				expectedList, expectedSingle := newBuilder(t.Context()), newBuilder(t.Context())
+				actualList, actualSingle := newBuilder(t.Context()), newBuilder(t.Context())
+				actualBuilders := []fileBuilder{actualList, actualSingle}
+				reusedPatcher := model_core.NewReferencePatcher[model_core.NoopReferenceMetadata]()
+				for i := range leavesCount {
+					l := leaf{
+						sizeBytes:                   uint64(i + 1),
+						hasReference:                random.IntN(100) < referencesPercentage,
+						decodingParametersSizeBytes: random.IntN(50),
+					}
+					pushNode := func(builder fileBuilder) {
+						patcher := model_core.NewReferencePatcher[model_core.NoopReferenceMetadata]()
+						node := btree.NewLeaf[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView](newLeaf(l, patcher).Build(), l.sizeBytes)
+						require.NoError(t, builder.PushChild(model_core.NewPatchedMessage(node, patcher)))
+					}
+					pushNode(expectedList)
+					pushNode(expectedSingle)
+
+					// Alternate between the ways in which
+					// leaves can be inserted.
+					method := random.IntN(10)
+					for _, builder := range actualBuilders {
+						switch method {
+						case 0:
+							pushNode(builder)
+						case 1:
+							patcher := model_core.NewReferencePatcher[model_core.NoopReferenceMetadata]()
+							require.NoError(t, builder.PushLeaf(model_core.NewPatchedMessage(newLeaf(l, patcher).Build(), patcher), l.sizeBytes))
+						default:
+							require.NoError(t, builder.PushLeaf(model_core.NewPatchedMessage(*newLeaf(l, reusedPatcher), reusedPatcher), l.sizeBytes))
+							require.Zero(t, reusedPatcher.GetHeight())
+						}
+					}
+				}
+				require.Equal(t, getRootDigest(t, expectedList), getRootDigest(t, actualList))
+
+				expectedNode, err := expectedSingle.FinalizeSingle()
+				require.NoError(t, err)
+				actualNode, err := actualSingle.FinalizeSingle()
+				require.NoError(t, err)
+				expectedReferences, _ := expectedNode.Patcher.SortAndSetReferences()
+				actualReferences, _ := actualNode.Patcher.SortAndSetReferences()
+				require.Equal(t, expectedReferences, actualReferences)
+				require.Equal(t, expectedNode.Message.AppendTo(nil), actualNode.Message.AppendTo(nil))
+			})
+		}
+	}
+
+	t.Run("Large", func(t *testing.T) {
+		// Leaves whose sizes are close to the maximum size for
+		// marshaling them immediately. Those below the limit
+		// are marshaled, while others are kept as is.
+		newBuilder := newTestBuilderFactory(1024, pathsSummarizer)
+		expected, actual := newBuilder(t.Context()), newBuilder(t.Context())
+		patcher := model_core.NewReferencePatcher[model_core.NoopReferenceMetadata]()
+		for i := range 1000 {
+			value := strings.Repeat("x", 1000+i%50) + fmt.Sprintf("%d", i)
+			require.NoError(t, expected.PushChild(model_core.NewSimplePatchedMessage[model_core.NoopReferenceMetadata](
+				btree.NewLeaf[wellknown.StringValueView, wellknown.EmptyView](wellknown.NewStringValue(value), struct{}{}),
+			)))
+			require.NoError(t, actual.PushLeaf(model_core.NewPatchedMessage(*(&wellknown.StringValueBuilder{}).SetValue(value), patcher), struct{}{}))
+		}
+		require.Equal(t, getRootDigest(t, expected), getRootDigest(t, actual))
+	})
+
+	t.Run("Allocations", func(t *testing.T) {
+		// Building B-trees should not require memory to be
+		// allocated for every leaf, if these are small and
+		// don't contain any references.
+		newBuilder := newTestBuilderFactory(8*1024, pathsSummarizer)
+		pushLeaves := newTestPathsPusher(1000)
+		require.Less(t, testing.AllocsPerRun(10, func() {
+			builder := newBuilder(t.Context())
+			pushLeaves(t, builder)
+			if _, err := builder.FinalizeList(); err != nil {
+				t.Fatal(err)
+			}
+		}), 500.0)
 	})
 }
 

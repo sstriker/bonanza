@@ -1006,7 +1006,7 @@ type Node[
 }
 ```
 
-Nodes are created using `NewLeaf()`, or using `NewNodeFromView()` when
+Nodes are created by `PushLeaf()`, or using `NewNodeFromView()` when
 copying an existing node. The latter obtains the summary using the
 summarizer.
 
@@ -1081,7 +1081,8 @@ target, err := btree.Find(
 
 // Writing.
 builder := btree.NewBuilder(ctx, btreeOptions, model_starlark.ValueListSummarizer{})
-err := builder.PushLeaf(leaf, 1)
+leaf := (&model_starlark_pb.ValueBuilder{}).SetBool(true)
+err := builder.PushLeaf(model_core.NewPatchedMessage(*leaf, patcher), 1)
 root, err := builder.FinalizeList()
 ```
 

@@ -176,6 +176,19 @@ func (p *ReferencePatcher[TMetadata]) Merge(other *ReferencePatcher[TMetadata]) 
 		// cycles, and discard metadata that is still in use.
 		panic("attempted to merge a reference patcher into itself")
 	}
+	if len(other.references) == 0 {
+		return
+	}
+	if len(p.references) == 0 {
+		// Take over all references at once. This is common, as
+		// it also happens when moving the references of a
+		// single message.
+		p.references, other.references = other.references, p.references
+		p.maybeIncreaseHeight(other.height)
+		other.height = 0
+		return
+	}
+
 	// Reduce the worst-case time complexity by always merging the
 	// small map into the larger one.
 	if len(p.references) < len(other.references) {

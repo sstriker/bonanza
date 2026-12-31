@@ -20,7 +20,14 @@ type heightAwareBuilder[TNode builderNode, TMetadata model_core.ReferenceMetadat
 // stored at higher levels in the tree, depending on their own height.
 // This ensures that the overall height of the tree is minimized.
 func NewHeightAwareBuilder[TNode builderNode, TMetadata model_core.ReferenceMetadata](chunkerFactory ChunkerFactory[TNode, TMetadata], nodeMerger NodeMerger[TNode, TMetadata]) TreeBuilder[TNode, TMetadata] {
-	return &heightAwareBuilder[TNode, TMetadata]{
+	b := newHeightAwareBuilder(chunkerFactory, nodeMerger)
+	return &b
+}
+
+// newHeightAwareBuilder is identical to NewHeightAwareBuilder, except
+// that it allows the B-tree builder to be embedded into another type.
+func newHeightAwareBuilder[TNode builderNode, TMetadata model_core.ReferenceMetadata](chunkerFactory ChunkerFactory[TNode, TMetadata], nodeMerger NodeMerger[TNode, TMetadata]) heightAwareBuilder[TNode, TMetadata] {
+	return heightAwareBuilder[TNode, TMetadata]{
 		chunkerFactory: chunkerFactory,
 		nodeMerger:     nodeMerger,
 	}

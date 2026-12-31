@@ -199,6 +199,12 @@ func (m Built[TView]) AppendTo(dst []byte) []byte {
 	}
 }
 
+// Build returns the payload itself. This permits payloads that have
+// already been built to be provided to code that accepts builders.
+func (m Built[TView]) Build() Built[TView] {
+	return m
+}
+
 // Untyped converts a payload to a Built[[]byte], so that it can be
 // processed by code that is not aware of its type.
 func (m Built[TView]) Untyped() Built[[]byte] {
