@@ -7,6 +7,7 @@ go_library(
         "browser_linker.go",
         "credential_grant.go",
         "do_build.go",
+        "do_download_outputs.go",
         "do_print_mount_configuration.go",
         "do_record_build_graphs.go",
         "do_train_hoisted_keys.go",
@@ -113,6 +114,7 @@ go_test(
     srcs = [
         "action_credential_hosts_internal_test.go",
         "browser_linker_internal_test.go",
+        "do_download_outputs_internal_test.go",
         "do_print_mount_configuration_internal_test.go",
         "credential_grant_internal_test.go",
         "do_record_build_graphs_internal_test.go",
@@ -142,6 +144,7 @@ go_test(
         "//pkg/dotbazel",
         "//pkg/encoding/protorecord",
         "//pkg/encoding/protorecord/reflection",
+        "//pkg/encoding/protorecord/wellknown",
         "//pkg/glob",
         "//pkg/label",
         "//pkg/model/chunking",
@@ -174,5 +177,6 @@ go_test(
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
         "@org_golang_google_protobuf//proto",
+        "@org_golang_x_sync//semaphore",
     ],
 )
