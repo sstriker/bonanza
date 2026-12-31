@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"iter"
 	"maps"
 	"slices"
 	"sort"
@@ -204,27 +203,6 @@ func (a *ruleTargetAnalysis[TReference, TMetadata]) getLabelAttrAspects(namedAtt
 	return model_core.Nested(aspects, deduplicatedAspects), nil
 }
 
-// attrs iterates over all attrs of the rule, providing the value of the
-// attr in the rule target if the attr is public.
-func (a *ruleTargetAnalysis[TReference, TMetadata]) attrs() iter.Seq2[model_starlark_pb.NamedAttrView, model_core.Message[model_starlark_pb.RuleTarget_PublicAttrValueView, TReference]] {
-	return func(yield func(model_starlark_pb.NamedAttrView, model_core.Message[model_starlark_pb.RuleTarget_PublicAttrValueView, TReference]) bool) {
-		// The number of public attr values has already been
-		// validated by getConfigurationFreeAttrValues().
-		publicAttrValues := a.ruleTarget.Message.GetPublicAttrValues()
-		publicAttrValuesIndex := 0
-		for namedAttr := range a.ruleDefinition.Message.GetAttrs().Values() {
-			var publicAttrValue model_starlark_pb.RuleTarget_PublicAttrValueView
-			if !strings.HasPrefix(namedAttr.GetName(), "_") {
-				publicAttrValue = publicAttrValues.At(publicAttrValuesIndex)
-				publicAttrValuesIndex++
-			}
-			if !yield(namedAttr, model_core.Nested(a.ruleTarget, publicAttrValue)) {
-				return
-			}
-		}
-	}
-}
-
 // configureNonLabelAttrs computes the values of attrs that are not
 // label attrs, but whose values depend on the configuration due to them
 // using select(). Values of output attrs are registered as outputs of
@@ -232,7 +210,8 @@ func (a *ruleTargetAnalysis[TReference, TMetadata]) attrs() iter.Seq2[model_star
 func (a *ruleTargetAnalysis[TReference, TMetadata]) configureNonLabelAttrs() error {
 	targetPackage := a.targetLabel.GetCanonicalPackage()
 	thread := a.thread
-	for namedAttr, publicAttrValue := range a.attrs() {
+	var errIter error
+	for namedAttr, selectGroups := range model_starlark.AllRuleTargetAttrs(a.ruleDefinition.Message, a.ruleTarget, &errIter) {
 		if _, ok := a.attrValues[namedAttr.GetName()]; ok {
 			// Attr was already computed previously.
 			continue
@@ -246,7 +225,7 @@ func (a *ruleTargetAnalysis[TReference, TMetadata]) configureNonLabelAttrs() err
 			a.configurationReference,
 			targetPackage,
 			model_core.Nested(a.ruleDefinition, namedAttr),
-			publicAttrValue,
+			selectGroups,
 		)
 		if err != nil {
 			if errors.Is(err, evaluation.ErrMissingDependency) {
@@ -311,7 +290,7 @@ func (a *ruleTargetAnalysis[TReference, TMetadata]) configureNonLabelAttrs() err
 			a.outputsValues[namedAttr.GetName()] = eval.NewList(attrOutputs)
 		}
 	}
-	return nil
+	return errIter
 }
 
 // stringsToStarlarkList converts a list of Go strings to a Starlark
@@ -408,7 +387,8 @@ func (a *ruleTargetAnalysis[TReference, TMetadata]) configureLabelAttrs(
 	usageLabelAttrsCursor := newIndexedConfiguredLabelAttrCursor(usageLabelAttrs)
 	edgeTransitionAttrValuesStruct := model_starlark.NewStructFromDict[TReference, TMetadata](nil, a.edgeTransitionAttrValues)
 	attrIndex := -1
-	for namedAttr, publicAttrValue := range a.attrs() {
+	var errIter error
+	for namedAttr, selectGroups := range model_starlark.AllRuleTargetAttrs(a.ruleDefinition.Message, a.ruleTarget, &errIter) {
 		attrIndex++
 		labelOptions, isScalar, isLabelAttr := getLabelAttrOptions(namedAttr.GetAttr())
 		if !isLabelAttr {
@@ -468,9 +448,12 @@ func (a *ruleTargetAnalysis[TReference, TMetadata]) configureLabelAttrs(
 			)
 		}
 
-		if err := a.configureLabelAttr(namedAttr, isScalar, publicAttrValue, &configuration); err != nil {
+		if err := a.configureLabelAttr(namedAttr, isScalar, selectGroups, &configuration); err != nil {
 			return err
 		}
+	}
+	if errIter != nil {
+		return errIter
 	}
 	if err := usageLabelAttrsCursor.finish(); err != nil {
 		return fmt.Errorf("configured rule usage: %w", err)
@@ -487,7 +470,7 @@ func (a *ruleTargetAnalysis[TReference, TMetadata]) configureLabelAttrs(
 func (a *ruleTargetAnalysis[TReference, TMetadata]) configureLabelAttr(
 	namedAttr model_starlark_pb.NamedAttrView,
 	isScalar bool,
-	publicAttrValue model_core.Message[model_starlark_pb.RuleTarget_PublicAttrValueView, TReference],
+	selectGroups model_core.Message[protorecord.RepeatedMessage[model_starlark_pb.Select_GroupView], TReference],
 	configuration *labelAttrConfiguration[TReference],
 ) error {
 	filesCollector := a.files.newAttr(namedAttr)
@@ -518,7 +501,7 @@ func (a *ruleTargetAnalysis[TReference, TMetadata]) configureLabelAttr(
 			model_core.NewSimpleMessage[TReference](model_core_pb.DecodableReferenceView{}),
 			targetPackage,
 			model_core.Nested(a.ruleDefinition, namedAttr),
-			publicAttrValue,
+			selectGroups,
 		)
 		if err != nil {
 			if errors.Is(err, evaluation.ErrMissingDependency) {
@@ -571,7 +554,7 @@ func (a *ruleTargetAnalysis[TReference, TMetadata]) configureLabelAttr(
 					entry.outputConfigurationReference,
 					targetPackage,
 					model_core.Nested(a.ruleDefinition, namedAttr),
-					publicAttrValue,
+					selectGroups,
 				)
 				if err != nil {
 					if errors.Is(err, evaluation.ErrMissingDependency) {
@@ -1309,28 +1292,27 @@ func (c *baseComputer[TReference, TMetadata]) encodeRuleTargetValue(
 	})
 }
 
+// getAttrValueParts returns the value of an attr, in the form of a
+// sequence of values that need to be summed/concatenated. selectGroups
+// is the value that is set by the rule target, as returned by
+// AllRuleTargetAttrs(). If the attr is left at its default value, the
+// value is obtained from the rule definition instead.
 func getAttrValueParts[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
 	e getValueFromSelectGroupEnvironment[TReference, TMetadata],
 	configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference],
 	ruleTargetPackage label.CanonicalPackage,
 	namedAttr model_core.Message[model_starlark_pb.NamedAttrView, TReference],
-	publicAttrValue model_core.Message[model_starlark_pb.RuleTarget_PublicAttrValueView, TReference],
+	selectGroups model_core.Message[protorecord.RepeatedMessage[model_starlark_pb.Select_GroupView], TReference],
 ) (valueParts []model_core.Message[model_starlark_pb.ValueView, TReference], usedDefaultValue bool, err error) {
-	if !strings.HasPrefix(namedAttr.Message.GetName(), "_") {
-		// Attr is public. Extract the value from the rule target.
-		selectGroups := publicAttrValue.Message.GetValueParts()
-		if selectGroups.IsEmpty() {
-			return nil, false, fmt.Errorf("attr %#v has no select groups", namedAttr.Message.GetName())
-		}
-
-		valueParts := make([]model_core.Message[model_starlark_pb.ValueView, TReference], 0, selectGroups.Len())
+	if !selectGroups.Message.IsEmpty() {
+		valueParts := make([]model_core.Message[model_starlark_pb.ValueView, TReference], 0, selectGroups.Message.Len())
 		missingDependencies := false
-		for selectGroup := range selectGroups.Values() {
+		for selectGroup := range selectGroups.Message.Values() {
 			valuePart, err := getValueFromSelectGroup(
 				e,
 				configurationReference,
 				ruleTargetPackage,
-				model_core.Nested(publicAttrValue, selectGroup),
+				model_core.Nested(selectGroups, selectGroup),
 				false,
 			)
 			if err == nil {
@@ -1345,7 +1327,8 @@ func getAttrValueParts[TReference object.BasicReference, TMetadata model_core.Re
 			return nil, false, evaluation.ErrMissingDependency
 		}
 
-		// Use the value from the rule target if it's not None.
+		// Use the value from the rule target, unless it's a
+		// select() that yields None.
 		if len(valueParts) > 1 || valueParts[0].Message.WhichKind() != model_starlark_pb.Value_None_case {
 			return valueParts, false, nil
 		}
@@ -1421,48 +1404,22 @@ func getConfigurationFreeAttrValues[TReference object.BasicReference, TMetadata 
 		edgeTransitionAttrValues[k] = v
 	}
 
-	ruleTargetPublicAttrValues := ruleTarget.Message.GetPublicAttrValues()
-	ruleTargetPublicAttrValuesIndex := 0
+	var errIter error
 GetConfigurationFreeAttrValues:
-	for namedAttr := range ruleDefinition.Message.GetAttrs().Values() {
-		var publicAttrValue model_starlark_pb.RuleTarget_PublicAttrValueView
-		if !strings.HasPrefix(namedAttr.GetName(), "_") {
-			if ruleTargetPublicAttrValuesIndex >= ruleTargetPublicAttrValues.Len() {
-				return nil, nil, errors.New("rule target has fewer public attr values than the rule definition has public attrs")
+	for namedAttr, selectGroups := range model_starlark.AllRuleTargetAttrs(ruleDefinition.Message, ruleTarget, &errIter) {
+		valueParts := make([]model_core.Message[model_starlark_pb.ValueView, TReference], 0, selectGroups.Message.Len())
+		for selectGroup := range selectGroups.Message.Values() {
+			if !selectGroup.GetConditions().IsEmpty() {
+				// Conditions are present, meaning the
+				// value depends on a configuration.
+				continue GetConfigurationFreeAttrValues
 			}
-			publicAttrValue = ruleTargetPublicAttrValues.At(ruleTargetPublicAttrValuesIndex)
-			ruleTargetPublicAttrValuesIndex++
-		}
-
-		var valueParts []model_core.Message[model_starlark_pb.ValueView, TReference]
-		if !strings.HasPrefix(namedAttr.GetName(), "_") {
-			// Attr is public. Extract the value from the
-			// rule target.
-			selectGroups := publicAttrValue.GetValueParts()
-			if selectGroups.IsEmpty() {
-				return nil, nil, fmt.Errorf("attr %#v has no select groups", namedAttr.GetName())
+			noMatch := selectGroup.GetNoMatchValue()
+			if !noMatch.IsSet() {
+				// No default value provided.
+				continue GetConfigurationFreeAttrValues
 			}
-			for selectGroup := range selectGroups.Values() {
-				if !selectGroup.GetConditions().IsEmpty() {
-					// Conditions are present, meaning the
-					// value depends on a configuration.
-					continue GetConfigurationFreeAttrValues
-				}
-				noMatch := selectGroup.GetNoMatchValue()
-				if !noMatch.IsSet() {
-					// No default value provided.
-					continue GetConfigurationFreeAttrValues
-				}
-				valueParts = append(valueParts, model_core.Nested(ruleTarget, selectGroup.GetNoMatchValue()))
-			}
-
-			// If the value is None, fall back to the default
-			// value from the rule definition.
-			if len(valueParts) == 1 {
-				if valueParts[0].Message.GetNone().IsSet() {
-					valueParts = valueParts[:0]
-				}
-			}
+			valueParts = append(valueParts, model_core.Nested(ruleTarget, noMatch))
 		}
 
 		// No value provided. Use the default value from the rule
@@ -1491,8 +1448,8 @@ GetConfigurationFreeAttrValues:
 
 		edgeTransitionAttrValues[namedAttr.GetName()] = attrValue
 	}
-	if l := ruleTargetPublicAttrValues.Len() - ruleTargetPublicAttrValuesIndex; l != 0 {
-		return nil, nil, fmt.Errorf("rule target has %d more public attr values than the rule definition has public attrs", l)
+	if errIter != nil {
+		return nil, nil, errIter
 	}
 	return attrValues, edgeTransitionAttrValues, nil
 }

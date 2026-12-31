@@ -377,23 +377,15 @@ func (b *existingRuleBuilder[TReference, TMetadata]) addRuleTargetAttrs(ruleTarg
 		return fmt.Errorf("identifier %#v: %w", ruleIdentifier.String(), err)
 	}
 
-	publicAttrValues := ruleTarget.Message.GetPublicAttrValues()
-	publicAttrValuesIndex := 0
-	for namedAttr := range ruleDefinition.Message.GetAttrs().Values() {
+	var errIter error
+	for namedAttr, valueParts := range AllRuleTargetAttrs(ruleDefinition.Message, ruleTarget, &errIter) {
 		name := namedAttr.GetName()
 		if strings.HasPrefix(name, "_") {
 			continue
 		}
 		attr := namedAttr.GetAttr()
-		if publicAttrValuesIndex >= publicAttrValues.Len() {
-			return errors.New("rule target has fewer public attr values than the rule definition has public attrs")
-		}
-		valueParts := model_core.Nested(ruleTarget, publicAttrValues.At(publicAttrValuesIndex).GetValueParts())
-		publicAttrValuesIndex++
 
-		if groups := valueParts.Message; groups.Len() == 1 && groups.At(0).GetConditions().IsEmpty() &&
-			groups.At(0).WhichNoMatch() == model_starlark_pb.Select_Group_NoMatchValue_case &&
-			groups.At(0).GetNoMatchValue().WhichKind() == model_starlark_pb.Value_None_case {
+		if valueParts.Message.IsEmpty() {
 			// No value provided. Use the
 			// default value of the attribute,
 			// unless it is computed.
@@ -422,8 +414,8 @@ func (b *existingRuleBuilder[TReference, TMetadata]) addRuleTargetAttrs(ruleTarg
 			return err
 		}
 	}
-	if publicAttrValuesIndex < publicAttrValues.Len() {
-		return errors.New("rule target has more public attr values than the rule definition has public attrs")
+	if errIter != nil {
+		return errIter
 	}
 
 	// Attributes that are common to all rule targets.

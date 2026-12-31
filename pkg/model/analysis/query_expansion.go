@@ -312,42 +312,16 @@ func getQueryRuleTarget[TReference any](
 		)
 	}
 
-	// Attributes declared by the rule. Values of public attributes
-	// are stored in the rule target, in the same order as the
-	// attributes in the rule definition.
-	publicAttrValues := ruleTarget.Message.GetPublicAttrValues()
-	publicAttrValuesIndex := 0
-	for namedAttr := range ruleDefinition.Message.GetAttrs().Values() {
+	// Attributes declared by the rule.
+	var errIter error
+	for namedAttr, valueParts := range model_starlark.AllRuleTargetAttrs(ruleDefinition.Message, ruleTarget, &errIter) {
 		attr := queryAttr[TReference]{name: namedAttr.GetName()}
 		switch namedAttr.GetAttr().WhichType() {
 		case model_starlark_pb.Attr_Output_case, model_starlark_pb.Attr_OutputList_case:
 			attr.isOutput = true
 		}
 
-		if !strings.HasPrefix(namedAttr.GetName(), "_") {
-			if publicAttrValuesIndex >= publicAttrValues.Len() {
-				return nil, errors.New("rule target has fewer public attr values than the rule definition has public attrs")
-			}
-			valueParts := publicAttrValues.At(publicAttrValuesIndex).GetValueParts()
-			publicAttrValuesIndex++
-
-			// Values that are None cause the default value
-			// to be used.
-			isNone := false
-			if valueParts.Len() == 1 && valueParts.At(0).GetConditions().IsEmpty() {
-				if noMatch := valueParts.At(0).GetNoMatchValue(); noMatch.IsSet() {
-					isNone = noMatch.GetNone().IsSet()
-				}
-			}
-			if !isNone {
-				attr.isExplicit = true
-				for selectGroup := range valueParts.Values() {
-					attr.appendSelectGroup(model_core.Nested(ruleTarget, selectGroup))
-				}
-			}
-		}
-
-		if !attr.isExplicit {
+		if valueParts.Message.IsEmpty() {
 			defaultValue := namedAttr.GetAttr().GetDefault()
 			if !defaultValue.IsSet() {
 				// Mandatory attribute without a value.
@@ -356,11 +330,16 @@ func getQueryRuleTarget[TReference any](
 			attr.parts = [][]model_core.Message[model_starlark_pb.ValueView, TReference]{{
 				model_core.Nested(ruleDefinition, defaultValue),
 			}}
+		} else {
+			attr.isExplicit = true
+			for selectGroup := range valueParts.Message.Values() {
+				attr.appendSelectGroup(model_core.Nested(ruleTarget, selectGroup))
+			}
 		}
 		t.attrs = append(t.attrs, attr)
 	}
-	if l := publicAttrValues.Len() - publicAttrValuesIndex; l != 0 {
-		return nil, fmt.Errorf("rule target has %d more public attr values than the rule definition has public attrs", l)
+	if errIter != nil {
+		return nil, errIter
 	}
 	return t, nil
 }
