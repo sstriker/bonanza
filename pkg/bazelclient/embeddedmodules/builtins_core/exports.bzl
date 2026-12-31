@@ -1435,13 +1435,42 @@ def builtins_internal_cc_internal_dynamic_library_soname(actions, path, preserve
     # TODO: This should include the name of the configuration.
     return "lib" + _escaped_path(path)
 
+def _escaped_consumer():
+    # Unlike Bazel, labels of targets in the main repository are not
+    # shortened to "//package:name", as canonical repo names are never
+    # empty.
+    return _escaped_path("_" + str(native.current_ctx().label))
+
 def builtins_internal_cc_internal_dynamic_library_symlink(actions, library, solib_directory, preserve_name, prefix_consumer):
-    # TODO: The symlink is likely not created in the right location.
-    # TODO: Respect prefix_consumer.
-    symlink = actions.declare_file("%s/%s" % (
-        solib_directory,
-        builtins_internal_cc_internal_dynamic_library_soname(actions, library.path, preserve_name),
-    ))
+    # Name the symlink after the path of the library relative to
+    # bazel-out/.../bin. rules_cc sets the SONAME of the library to
+    # builtins_internal_cc_internal_dynamic_library_soname() of the
+    # same path, so that the dynamic linker is able to find the
+    # symlink.
+    library_path = library.path.removeprefix(library.root.path + "/")
+    if preserve_name:
+        # As the name of the library needs to be kept, place the
+        # symlink in a directory that is unique for the library.
+        library_dirname, _, filename = library_path.rpartition("/")
+        directory = solib_directory + "/"
+        if prefix_consumer:
+            directory += _escaped_consumer() + "__"
+        directory += _escaped_path("_" + library_dirname) + "/"
+    else:
+        directory = solib_directory + "/"
+        filename = builtins_internal_cc_internal_dynamic_library_soname(actions, library_path, preserve_name)
+        if prefix_consumer:
+            filename = _escaped_consumer() + "__" + filename
+
+    # Unlike Bazel, the symlink is not placed in a single directory
+    # at the root of bazel-out/.../bin that is shared by all targets,
+    # as files are always addressed by the package of the target that
+    # creates them. rules_cc adds an rpath entry for each directory
+    # containing libraries.
+    #
+    # TODO: Hash names that exceed the maximum filename length, like
+    # Bazel does.
+    symlink = actions.declare_file(directory + filename)
     actions.symlink(symlink, target_file = library)
     return symlink
 
