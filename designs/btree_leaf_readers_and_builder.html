@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>B-trees with today's format: specialised readers and a cheaper builder</title>
+<style>
+body { font: 15px/1.45 system-ui, sans-serif; max-width: 60em; margin: 2em auto; padding: 0 1em; color: #1b1f24; }
+h1 { font-size: 1.6em; } h2 { font-size: 1.2em; margin-top: 2em; border-bottom: 1px solid #d0d7de; }
+table { border-collapse: collapse; margin: .8em 0; }
+th, td { border: 1px solid #d0d7de; padding: .25em .6em; text-align: right; }
+th:first-child, td:first-child { text-align: left; }
+th { background: #f6f8fa; }
+code, pre { font: 13px ui-monospace, monospace; background: #f6f8fa; }
+pre { padding: .7em; overflow-x: auto; }
+.rec { background: #ddf4e4; } .note { color: #57606a; font-size: .92em; }
+svg text { font: 12px system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<h1>B-trees with today's format: specialised readers and a cheaper builder</h1>
+<p class="note">Companion to <a href="btree_leaf_format.html">btree_leaf_format.html</a>. That note found that a hand-written reader of
+today's bytes beats a plain repeated field, so the cost is in the code, not the format. This note prototypes the two code-side changes:
+(a) readers that know the shape of a list type, and (b) a builder entry point without per-leaf allocations.
+<b>Neither changes a byte or a digest</b>: the prototype's values and objects are asserted equal to #182's at 10 to 60,000 paths, and the
+existing analysis and B-tree tests pass with it applied. The prototype is
+<code>pkg/model/core/btree/leafformat/specialized_reader_and_builder.patch</code> (678 added lines, not applied on this branch).</p>
+<p class="note">Numbers: medians of 4 interleaved rounds of the five binaries (main <code>4b73bc7a</code>, #182/#183 head, head + S, prototype,
+prototype + S) on one 4-core machine. This is a different, slower and noisier machine than the first note used (individual runs spread
+&plusmn;10%), so compare within this note only. S is the single-field record fast path from the first note.</p>
+
+<h2>Summary</h2>
+<ul>
+<li><b>Glob Read</b> with the prototype is faster than main's plain repeated field at every size:
+10 paths 1.01 vs 1.42&nbsp;&micro;s, 100 paths 5.9 vs 8.3, 1,000 paths 42 vs 74, 60,000 paths 2.70 vs 3.79&nbsp;ms. #182 is 3.2 / 26 / 73 / 5.24.</li>
+<li><b>Build</b> in isolation halves for small lists (100 paths: 37.0 &rarr; 17.3&nbsp;&micro;s, 334 &rarr; 29 allocations) and drops 31% at 60,000,
+but stays about 4&times; a repeated field at 10&ndash;100 paths. <b>Glob Compute</b> ends at +5..12% over main against +10..20% for #182, with
+fewer allocations than main from 100 paths up (408 vs 483 at 100).</li>
+<li>Most of the read gain does not need generated per-type readers. A generic sequential <code>AllLeaves()</code> plus a shape hint during
+validation gets 100 paths from 24.1 to 9.3&nbsp;&micro;s; the per-type reader adds a further 20% (7.4), and pre-sizing the result slice
+another 17% (6.1, plain: 6.5&ndash;7.0).</li>
+<li><b>Recommendation:</b> take the generic pieces first (list cursor, sequential <code>AllLeaves()</code>, shape-aware validation,
+the three builder changes); treat per-alias generated readers as an optional last step. S stays worthwhile: it is what speeds up everything
+that is not specialised.</li>
+</ul>
+
+<h2>(a) Readers that know the shape of the list</h2>
+<p>Almost every element of a <code>repeated PathNode</code> is the same 2-byte prefix followed by a string:</p>
+<svg viewBox="0 0 700 86" width="700" height="86" role="img" aria-label="Bytes of a leaf node holding a string">
+<g stroke="#57606a"><rect x="0" y="20" width="70" height="28" fill="#fff8c5"/><rect x="70" y="20" width="70" height="28" fill="#fff8c5"/><rect x="140" y="20" width="330" height="28" fill="#ddf4e4"/></g>
+<text x="22" y="38">0x04</text><text x="92" y="38">0x04</text><text x="150" y="38">include/d0000/source_file_000000.h</text>
+<text x="0" y="66">Node: only <tspan font-family="monospace">leaf</tspan>, no links</text><text x="200" y="66">StringValue: only <tspan font-family="monospace">value</tspan></text>
+<text x="0" y="82" fill="#57606a">A single-field record has no size table: its payload is everything after the presence mask.</text>
+</svg>
+<p>The prototype uses this in three places, each of which falls back to the existing generic code for any element that looks different
+(parents, leaves with unknown fields, flagged elements), so the set of accepted messages and the errors reported are unchanged by construction.</p>
+<table>
+<tr><th>piece</th><th style="text-align:left">where</th><th style="text-align:left">what it does</th></tr>
+<tr><td><code>ListCursor</code></td><td style="text-align:left">protorecord runtime, 60 lines</td><td style="text-align:left">Sequential iteration of a validated list as a struct with <code>Next()</code>: each header integer read once, no closure, usable in a stack of positions.</td></tr>
+<tr><td><code>ValidateMessageFieldWithShape</code></td><td style="text-align:left">protorecord runtime, 35 lines; emitted by the view generator instead of <code>ValidateMessageField</code></td><td style="text-align:left">Elements that are unflagged and start with the prefix are validated by checking the tail (UTF-8). Everything else: <code>TView.Parse</code> as today. Validation stays once per node, in <code>Parse()</code>.</td></tr>
+<tr><td><code>AllLeavesSequential</code></td><td style="text-align:left">btree, generic, 60 lines</td><td style="text-align:left"><code>AllLeaves()</code> on a cursor; a node whose first byte is the &ldquo;only leaf, no links&rdquo; mask yields the leaf without decoding the node's header. No type-specific code.</td></tr>
+<tr><td>per-alias reader</td><td style="text-align:left">hand-written in <code>path_tree.go</code> as the generator would emit it for <code>alias PathNode</code>, 45 lines</td><td style="text-align:left">Same walk, monomorphic, also matches the leaf's mask and returns the string directly. No iterator closure, no views.</td></tr>
+</table>
+
+<p><b>Read into <code>[]string</code>, standalone benchmark</b> (same bytes as Glob; &micro;s):</p>
+<table>
+<tr><th>paths</th><th>Plain (main)</th><th>#182</th><th>#182 + S</th><th>shape validation only</th><th>+ generic sequential</th><th>+ per-alias reader</th><th class="rec">+ pre-sized slice</th></tr>
+<tr><td>10</td><td>1.0</td><td>2.6</td><td>1.8</td><td>1.5</td><td>1.4</td><td>1.25</td><td class="rec">1.08</td></tr>
+<tr><td>100</td><td>6.5</td><td>24.1</td><td>14.8</td><td>10.7</td><td>9.3</td><td>7.4</td><td class="rec">6.1</td></tr>
+<tr><td>1,000</td><td>59</td><td>65</td><td>55</td><td>68</td><td>49</td><td>30</td><td class="rec">39*</td></tr>
+<tr><td>60,000</td><td>3,200</td><td>5,370</td><td>4,950</td><td>4,890</td><td>3,760</td><td>3,030</td><td class="rec">2,790</td></tr>
+</table>
+<p class="note">Each column adds to the one on its left. * Pre-sizing uses the number of nodes in the root, which is exact when the list fits
+the root and useless once the root only holds parents; 39 vs 30 at 1,000 is that plus noise. Pre-sizing is available to any reader:
+on #182 alone it is worth 24.1 &rarr; 20.1 at 100 paths. Iterating without building a slice, 60,000 paths: plain 2.7&ndash;3.6&nbsp;ms,
+#182 3.6, generic sequential 1.5, per-alias 0.61. Reads allocate 3 times with the per-alias reader (plain: 5).</p>
+
+<p><b>How it fits the generator and the generics.</b></p>
+<ul>
+<li><b>The shape must come from the schema.</b> The prototype hard-codes it: the view generator emits the prefix <code>"\x04\x04"</code> and
+<code>ValidateUTF8</code> when the element type is <code>Node&lt;StringValue, Empty&gt;</code> (12 lines). The real rule: for the element type of a
+repeated message field, follow the chain &ldquo;record with exactly one field set, no links&rdquo; while it is statically known
+(<code>Node.leaf</code> &rarr; <code>StringValue.value</code>), emit one mask byte per level and the validator of what is left. For a leaf with
+several fields the chain stops after <code>Node.leaf</code> and the tail validator is the leaf's own <code>validate</code>, called directly.
+Aliases (<code>alias PathNode = ...</code>) are where instances get a name, so that is where per-instance code would be emitted.</li>
+<li><b>Templates stay generic.</b> <code>NodeView[TLeaf, TSummary]</code>, <code>btree.AllLeaves</code>, <code>Find</code> and the builder are untouched.
+The shape is a property of a field's type known at the use site (<code>repeated PathNode matched_paths</code>), which is not generic.
+What stays on the slow path: objects parsed as <code>List&lt;T&gt;</code>, where <code>T</code> is a type parameter. Those are parsed once and
+cached, so Read does not see it; a cold read of a large tree does. Giving views a generated <code>Shape()</code> method that
+<code>ValidateMessageField[T]</code> asks once per list would cover it without per-alias code (not prototyped).</li>
+<li><b>Where the per-alias tree walk lives</b> is the awkward part: it needs <code>model_parser</code> and <code>model_core</code>, which generated
+schema packages do not import today. Options: generate only a typed cursor and keep the walk generic over it (a dictionary call per
+element, not measured), or generate the walk into the package that declares the reader.</li>
+</ul>
+
+<h2>(b) Builder entry point without per-leaf allocations</h2>
+<pre>// Marshals the leaf immediately; nothing is retained per leaf.
+treeBuilder.PushLeafFunc(func(dst []byte) []byte {
+    var leaf wellknown.StringValueBuilder
+    return leaf.SetValue(path).AppendTo(dst)
+}, summary)</pre>
+<table>
+<tr><th>change</th><th style="text-align:left">what it removes</th></tr>
+<tr><td><code>protorecord.Arena</code> (60 lines)</td><td style="text-align:left">The leaf builder and <code>NodeBuilder</code> kept per leaf (2 allocations, &asymp;70&nbsp;B). Nodes are marshaled into blocks that double from 512&nbsp;B to 64&nbsp;KiB; a <code>Built</code> refers to its bytes through the existing verbatim-payload mechanism.</td></tr>
+<tr><td>shared empty <code>ReferencePatcher</code></td><td style="text-align:left">One 16&nbsp;B patcher per leaf. Leaves pushed this way have no references; merging an empty patcher is a no-op.</td></tr>
+<tr><td>small lists skip the chunker</td><td style="text-align:left">Leaves are held back until they reach the minimum object size (same size formula as the chunker); below it the chunker would return them as the root anyway. <code>Builder</code> overrides <code>PushChild</code>/<code>FinalizeList</code>/<code>FinalizeSingle</code> to flush first.</td></tr>
+<tr><td>inline FNV-1a in the chunker</td><td style="text-align:left"><code>fnv.New64a()</code> allocated once per hashed node (60,000 of the 243,000 allocations at 60,000 paths). Same hash values, so the same cuts. Benefits every B-tree.</td></tr>
+<tr><td>early-out in <code>getFirstCutPoint()</code></td><td style="text-align:left">Two binary searches per push while a level is below the minimum size. Benefits every B-tree.</td></tr>
+</table>
+<p><b>Build, standalone</b> (&micro;s; allocations):</p>
+<table>
+<tr><th>paths</th><th>Plain (main)</th><th>#182</th><th class="rec">prototype</th><th>prototype, typed variant</th></tr>
+<tr><td>10</td><td>0.60 (14)</td><td>4.07 (55)</td><td class="rec">2.15 (17)</td><td>2.56 (27)</td></tr>
+<tr><td>100</td><td>4.6 (104)</td><td>37.0 (334)</td><td class="rec">17.3 (29)</td><td>21.0 (129)</td></tr>
+<tr><td>1,000</td><td>39 (1,004)</td><td>549 (3,899)</td><td class="rec">452 (144)</td><td>499 (1,144)</td></tr>
+<tr><td>60,000</td><td>2,140 (60,004)</td><td>35,700 (243,311)</td><td class="rec">24,500 (3,652)</td><td>26,300 (63,652)</td></tr>
+</table>
+<p class="note">Plain allocates once per string because the benchmark clones nothing but builds a <code>repeated string</code>; from 1,000 paths the B-tree columns
+include creating, hashing and encoding objects, which the plain column never does, so those rows are not like for like.
+The typed variant, <code>btree.PushLeafBuilder(builder, leafBuilder, summary)</code>, checks at compile time that the leaf is of the tree's leaf type,
+and costs one allocation per leaf because the builder escapes through the generic call.</p>
+<p>Per-leaf allocations are gone, but at 10&ndash;100 paths the build is still about 4&times; plain: what remains is a 40-byte <code>Node</code>
+per leaf in a growing slice, the copy in <code>BuildAll()</code>, and the list header. Closing that needs the root list to be emitted straight
+from the arena (a <code>Finalize</code> that returns the built repeated field instead of <code>[]Node</code>); not prototyped.</p>
+
+<h2>Glob, end to end</h2>
+<table>
+<tr><th>Read, &micro;s</th><th>main</th><th>#182</th><th>#182 + S</th><th class="rec">prototype</th><th>prototype + S</th></tr>
+<tr><td>10</td><td>1.42</td><td>3.19</td><td>2.21</td><td class="rec">1.01</td><td>0.93</td></tr>
+<tr><td>100</td><td>8.27</td><td>26.1</td><td>16.7</td><td class="rec">5.89</td><td>6.37</td></tr>
+<tr><td>1,000</td><td>74.3</td><td>72.9</td><td>58.3</td><td class="rec">41.8</td><td>39.4</td></tr>
+<tr><td>60,000</td><td>3,789</td><td>5,240</td><td>4,137</td><td class="rec">2,699</td><td>2,533</td></tr>
+</table>
+<table>
+<tr><th>Compute, &micro;s (allocations)</th><th>main</th><th>#182</th><th>#182 + S</th><th class="rec">prototype</th><th>prototype + S</th></tr>
+<tr><td>10</td><td>53.7 (120)</td><td>59.0 (161)</td><td>60.8</td><td class="rec">64.3 (123)</td><td>60.2</td></tr>
+<tr><td>100</td><td>412 (483)</td><td>460 (713)</td><td>452</td><td class="rec">431 (408)</td><td>455</td></tr>
+<tr><td>1,000</td><td>4,022 (4,203)</td><td>4,810 (6,313)</td><td>4,476</td><td class="rec">4,502 (3,343)</td><td>4,527</td></tr>
+<tr><td>60,000</td><td>230,863 (247,888)</td><td>251,422 (371,410)</td><td>253,794</td><td class="rec">246,036 (191,536)</td><td>246,066</td></tr>
+</table>
+<p class="note">Glob Read in the prototype goes through the production <code>readPathNodes()</code> (per-alias reader, pre-sized); the benchmark was
+changed to call it instead of <code>btree.AllLeaves</code>. Compute differences below about 8% are inside the run-to-run spread on this
+machine (Compute/10 ranged 53&ndash;66 for the prototype and 52&ndash;64 for main); the allocation counts are exact. Building the list is
+roughly a tenth of Compute, which is why halving it moves Compute by a few percent.</p>
+
+<h2>Does S stay useful?</h2>
+<ul>
+<li><b>On specialised paths, no:</b> they never decode a record header for the common shape. Glob Read with the prototype is the same with and
+without S, within noise.</li>
+<li><b>Everywhere else, yes:</b> #182 as it stands gains 31&ndash;36% on small reads from S alone (100 paths: 26.1 &rarr; 16.7), the generic
+sequential <code>AllLeaves()</code> gains another 20&ndash;25% on iteration from it (100 paths: 7.9 &rarr; 5.9, because the caller's
+<code>GetValue()</code> still decodes the leaf), and it applies to every small message, not only B-tree nodes. S needs no schema knowledge,
+so it is also what covers <code>List&lt;T&gt;</code> objects and leaf types nobody specialised.</li>
+<li>S and shape-aware validation are the same idea at two levels: S recognises a single-field record at run time, the shape hint tells
+validation at generation time which single-field records to expect. If the generator later emits the mask checks inline, S in the runtime
+becomes the fallback rather than redundant.</li>
+</ul>
+
+<h2>Alternatives considered</h2>
+<table>
+<tr><th>alternative</th><th style="text-align:left">why not (now)</th></tr>
+<tr><td>Fully monomorphic generated code per template instance</td><td style="text-align:left">Largest generator change, duplicates <code>NodeView</code> per instance, and the measured gain over generic sequential + shape is 20% on read. Keep as an option.</td></tr>
+<tr><td>Single-pass validate-and-read (the 0.8&times; floor of the first note)</td><td style="text-align:left">Views are validated in <code>Parse()</code> before readers run; fusing the passes means readers handle invalid data. Two passes already match plain.</td></tr>
+<tr><td><code>PushLeaf</code> unchanged, pool the builders</td><td style="text-align:left">Still keeps a builder graph per leaf until the object is created; the arena removes the graph instead of recycling it.</td></tr>
+<tr><td>Leaf runs (P from the first note)</td><td style="text-align:left">Changes bytes and digests and needs a canonical-form rule; with these changes #182's format is already faster than plain to read. P is no longer needed for the read goal.</td></tr>
+</table>
+
+<h2>Recommendation and what needs Ed</h2>
+<ol>
+<li><b>S</b>, as already planned, on its own.</li>
+<li><b>Generic read path:</b> <code>ListCursor</code>, <code>AllLeaves()</code> on it with the leaf-mask shortcut, and pre-sizing in callers that build slices.
+No generator change. Gets #182 from 24.1 to about 9&nbsp;&micro;s at 100 paths (about 7 with S; plain 6.5).</li>
+<li><b>Shape-aware validation</b>, with the shape derived by the generator.</li>
+<li><b>Builder:</b> the two chunker fixes first (they are independent and help every B-tree), then the arena entry point and the small-list bypass.</li>
+<li><b>Per-alias generated readers</b> only if the last 20% on read matters for a specific list type.</li>
+</ol>
+<p>None of this requires rebuilding #182/#183; steps 2&ndash;4 can land before or after them.</p>
+<p><b>What Ed would have to accept:</b></p>
+<ul>
+<li>A second validation path whose equivalence with the generic one rests on the fallback and on tests, and a generator rule that derives
+shapes from the schema (single-field chains). The prototype's hard-coded type check is not acceptable as is.</li>
+<li>The btree package knowing the presence mask of &ldquo;Node with only a leaf, without links&rdquo; (<code>0x04</code>). It should be a
+generated constant or helper next to <code>NodeBuilder</code>, not a literal.</li>
+<li><code>PushLeafFunc</code> is not type safe: the callback must append a valid message of the leaf type. The typed variant costs one
+allocation per leaf. Generated <code>Append&lt;Message&gt;(dst, fields...)</code> helpers would give both, at the cost of more generated code.</li>
+<li>Only leaves without references can use the entry point; leaves with references keep <code>PushLeaf</code>.</li>
+<li><code>Builder</code> holding state and overriding three <code>TreeBuilder</code> methods for the small-list bypass, and the argument that
+bypassing is invisible (same size formula; flushing early is always safe).</li>
+<li>A shared reference patcher for reference-free leaves, relying on <code>Merge()</code> of an empty patcher being a no-op.</li>
+<li>An arena in protorecord whose blocks stay alive while any payload in them is referenced.</li>
+<li>If per-alias readers are wanted: generated code that depends on <code>model_parser</code>, or a typed cursor with a generic walk.</li>
+</ul>
+<p class="note"><b>Not covered by the prototype:</b> leaf types other than <code>StringValue</code>; leaves with references; <code>Find()</code>
+(it can use the same mask shortcut, not measured); PackagesAtAndBelow and module extensions read paths (they share <code>readPathNodes()</code>
+or generic code and were only exercised by the existing tests); the cold-read cost of <code>List&lt;T&gt;</code> objects; race tests.</p>
+</body>
+</html>

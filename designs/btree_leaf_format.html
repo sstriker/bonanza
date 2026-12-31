@@ -23,6 +23,8 @@ Prototype and raw benchmark live in <code>pkg/model/core/btree/leafformat</code>
 All numbers: medians of 2&ndash;3 runs, 4-core x86-64, Bazel <code>-c fastbuild</code> test binaries, paths
 <code>include/d%04d/source_file_%06d.h</code> (36 bytes), chunking 8&nbsp;KiB / 64&nbsp;KiB.</p>
 
+<p class="note"><b>Follow-up:</b> <a href="btree_leaf_readers_and_builder.html">btree_leaf_readers_and_builder.html</a> prototypes readers and a builder entry point that keep today's format; with those, #182's format reads faster than a plain repeated field and P below is no longer needed for the read goal.</p>
+
 <h2>Summary</h2>
 <ul>
 <li>With #182, reading a small Glob result costs 2.1&ndash;2.8&times; what main's <code>repeated string</code> costs
