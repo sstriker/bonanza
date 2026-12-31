@@ -16,6 +16,7 @@ import (
 	model_parser "bonanza.build/pkg/model/parser"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
+	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/eviction"
@@ -25,7 +26,7 @@ import (
 
 // stringNodeView is the type of the nodes of B-trees containing
 // strings, which are used by these tests.
-type stringNodeView = model_core_btree_pb.NodeView[wellknown.StringValueView, wellknown.EmptyView]
+type stringNodeView = model_starlark_pb.TestSuite_TestNodeView
 
 // newStringNodes creates the top level of a B-tree that only consists
 // of leaves containing the provided strings.
@@ -143,6 +144,22 @@ func BenchmarkAllLeaves(b *testing.B) {
 			}
 		})
 
+		// The same, but using the getter that is generated for
+		// the type of the nodes.
+		b.Run(fmt.Sprintf("GeneratedValues/%d", leavesCount), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				var errIter error
+				sizeBytes := 0
+				for leaf := range btree.AllLeafValues(b.Context(), nil, nodes, model_starlark_pb.GetTestSuite_TestNodeLeaf, &errIter) {
+					sizeBytes += len(leaf.Message)
+				}
+				if errIter != nil || sizeBytes < leavesCount {
+					b.Fatalf("Saw %d bytes with error %v", sizeBytes, errIter)
+				}
+			}
+		})
+
 		// Parse a list that is part of another message, and
 		// gather its values. Large lists are stored in objects
 		// of their own, which are only parsed once.
@@ -176,6 +193,26 @@ func BenchmarkAllLeaves(b *testing.B) {
 				var errIter error
 				for leaf := range btree.AllLeaves(b.Context(), reader, model_core.NewMessage(list.GetElements(), outgoingReferences), &errIter) {
 					valuesSeen = append(valuesSeen, leaf.Message.GetValue())
+				}
+				if errIter != nil || len(valuesSeen) != leavesCount {
+					b.Fatalf("Saw %d leaves with error %v", len(valuesSeen), errIter)
+				}
+			}
+		})
+
+		// The same, but using the getter that is generated for
+		// the type of the nodes.
+		b.Run(fmt.Sprintf("GeneratedRead/%d", leavesCount), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				list, err := protorecord.Parse[list_pb.ListView[stringNodeView]](data, len(objects))
+				if err != nil {
+					b.Fatal(err)
+				}
+				var valuesSeen []string
+				var errIter error
+				for leaf := range btree.AllLeafValues(b.Context(), reader, model_core.NewMessage(list.GetElements(), outgoingReferences), model_starlark_pb.GetTestSuite_TestNodeLeaf, &errIter) {
+					valuesSeen = append(valuesSeen, leaf.Message)
 				}
 				if errIter != nil || len(valuesSeen) != leavesCount {
 					b.Fatalf("Saw %d leaves with error %v", len(valuesSeen), errIter)

@@ -17,6 +17,7 @@ import (
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
+	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
@@ -410,6 +411,107 @@ func TestAllLeavesEquivalence(t *testing.T) {
 		"rpc error: code = InvalidArgument desc = List is empty",
 		"rpc error: code = InvalidArgument desc = No decodable reference message provided",
 		"rpc error: code = InvalidArgument desc = No reference provided",
+	} {
+		require.Greater(t, outcomesCount[outcome], 1000, outcome)
+	}
+}
+
+// newStringLeaf creates a message that is used as a leaf, which is a
+// StringValue. Its value may be absent, empty, or be stored using a schema
+// in which the field is repeated, and it may contain unknown fields.
+func (r randomNodes) newStringLeaf() []byte {
+	newString := func() []byte {
+		return []byte("abcdefghijklmnopqrst"[:r.IntN(20)])
+	}
+	var fields []rawField
+	switch n := r.IntN(20); {
+	case n < 15:
+		fields = append(fields, rawField{num: 1, payload: newString()})
+	case n < 18:
+		values := [][]byte{newString(), newString()}
+		fields = append(fields, rawField{
+			num:    1,
+			layout: protorecord.FieldLayoutListOfFlaggedElements,
+			payload: protorecord.AppendList(nil, []int{len(values[0]), len(values[1])}, protorecord.NoLinks, func(dst []byte, i int) []byte {
+				return append(dst, values[i]...)
+			}),
+		})
+	}
+	return newRawRecord(r.maybeAddUnknownField(fields)...)
+}
+
+func TestAllLeafValuesEquivalence(t *testing.T) {
+	// Getters that are generated for aliases should cause the same
+	// values to be returned, the same objects to be read, and the same
+	// errors to be reported as when obtaining the values from the
+	// views returned by AllLeaves().
+	type stringListView = list_pb.ListView[stringNodeView]
+	type valueEvent struct {
+		value              string
+		outgoingReferences object.OutgoingReferences[object.LocalReference]
+		// The number of objects that had been read at the time
+		// the value was returned.
+		objectsReadCount int
+	}
+	outcomesCount := map[string]int{}
+	r := rand.New(rand.NewPCG(3, 4))
+	forEachRandomBTree(r, randomNodes.newStringLeaf, func(objects map[object.LocalReference]model_core.Message[stringListView, object.LocalReference], list model_core.Message[stringListView, object.LocalReference], isCorrupted bool) {
+		root := model_core.Nested(list, list.Message.GetElements())
+		allValuesCount := 0
+		var errAll error
+		for _, maximumLeavesCount := range []int{1 + r.IntN(5), math.MaxInt} {
+			expectedReader := &recordingListReader[stringListView]{objects: objects}
+			var expectedEvents []valueEvent
+			var errExpected error
+			allValuesCount = 0
+			for leaf := range btree.AllLeaves(t.Context(), expectedReader, root, &errExpected) {
+				allValuesCount++
+				expectedEvents = append(expectedEvents, valueEvent{
+					value:              leaf.Message.GetValue(),
+					outgoingReferences: leaf.OutgoingReferences,
+					objectsReadCount:   len(expectedReader.events),
+				})
+				if len(expectedEvents) == maximumLeavesCount {
+					break
+				}
+			}
+			errAll = errExpected
+
+			actualReader := &recordingListReader[stringListView]{objects: objects}
+			var actualEvents []valueEvent
+			var errActual error
+			for value := range btree.AllLeafValues(t.Context(), actualReader, root, model_starlark_pb.GetTestSuite_TestNodeLeaf, &errActual) {
+				actualEvents = append(actualEvents, valueEvent{
+					value:              value.Message,
+					outgoingReferences: value.OutgoingReferences,
+					objectsReadCount:   len(actualReader.events),
+				})
+				if len(actualEvents) == maximumLeavesCount {
+					break
+				}
+			}
+			require.Equal(t, errExpected, errActual)
+			require.True(t, slices.Equal(expectedEvents, actualEvents), "expected %v, got %v", expectedEvents, actualEvents)
+			require.True(t, slices.Equal(expectedReader.events, actualReader.events))
+		}
+
+		if errAll != nil {
+			outcomesCount[errAll.Error()]++
+			return
+		}
+		if isCorrupted {
+			outcomesCount["Corrupted list iterated"]++
+		}
+		if allValuesCount > root.Message.Len() {
+			outcomesCount["Objects read"]++
+		}
+	})
+
+	for _, outcome := range []string{
+		"Objects read",
+		"Corrupted list iterated",
+		"node is neither a leaf nor a parent",
+		"object not found",
 	} {
 		require.Greater(t, outcomesCount[outcome], 1000, outcome)
 	}

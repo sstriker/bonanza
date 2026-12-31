@@ -16,9 +16,33 @@ import (
 
 var errInvalidNode = errors.New("node is neither a leaf nor a parent")
 
-// allLeaves walks over a B-tree and yields all leaves contained in it.
-// getChildren is called to obtain the children of every parent node. It
-// may return an empty list to skip them.
+// newNodeLeafGetter creates a function that returns the leaf stored in a
+// node of a B-tree, and whether the node is a leaf. It works for any type
+// of leaves.
+//
+// This is a function returning a closure, as using a generic function as
+// a value would cause every call to go through an additional function.
+func newNodeLeafGetter[
+	TLeafView messagetype.TemplateArgument[TLeafView],
+	TSummaryView messagetype.TemplateArgument[TSummaryView],
+]() func(model_core_btree_pb.NodeView[TLeafView, TSummaryView]) (TLeafView, bool) {
+	return func(node model_core_btree_pb.NodeView[TLeafView, TSummaryView]) (TLeafView, bool) {
+		// Nearly all nodes only hold a leaf. Obtain it directly,
+		// so that the header of the node only needs to be
+		// inspected once.
+		var leaf TLeafView
+		if region, ok := protorecord.GetOnlyRecordMessage(node.Region(), protorecord.FieldNumber(model_core_btree_pb.Node_Leaf_case)); ok {
+			return leaf.FromValidatedRegion(region), true
+		}
+		leaf = node.GetLeaf()
+		return leaf, leaf.IsSet()
+	}
+}
+
+// allLeaves walks over a B-tree and yields the values of all leaves
+// contained in it. getLeaf is called to obtain the value of every node
+// that is a leaf. getChildren is called to obtain the children of every
+// parent node. It may return an empty list to skip them.
 //
 // The function that is returned is kept small enough for the compiler to
 // inline it into the loops of callers, as iterating short lists would
@@ -26,17 +50,18 @@ var errInvalidNode = errors.New("node is neither a leaf nor a parent")
 func allLeaves[
 	TLeafView messagetype.TemplateArgument[TLeafView],
 	TSummaryView messagetype.TemplateArgument[TSummaryView],
-	TReference any,
+	TValue, TReference any,
 ](
 	root model_core.Message[protorecord.RepeatedMessage[model_core_btree_pb.NodeView[TLeafView, TSummaryView]], TReference],
+	getLeaf func(model_core_btree_pb.NodeView[TLeafView, TSummaryView]) (TValue, bool),
 	getChildren func(model_core.Message[model_core_btree_pb.Node_ParentView[TLeafView, TSummaryView], TReference]) (model_core.Message[protorecord.RepeatedMessage[model_core_btree_pb.NodeView[TLeafView, TSummaryView]], TReference], error),
 	errOut *error,
-) iter.Seq[model_core.Message[TLeafView, TReference]] {
+) iter.Seq[model_core.Message[TValue, TReference]] {
 	type position struct {
 		nodes              protorecord.ListCursor
 		outgoingReferences object.OutgoingReferences[TReference]
 	}
-	return func(yield func(model_core.Message[TLeafView, TReference]) bool) {
+	return func(yield func(model_core.Message[TValue, TReference]) bool) {
 		stack := []position{{nodes: root.Message.Cursor(), outgoingReferences: root.OutgoingReferences}}
 		for len(stack) > 0 {
 			top := &stack[len(stack)-1]
@@ -46,35 +71,26 @@ func allLeaves[
 				continue
 			}
 
-			// Nearly all nodes only hold a leaf. Obtain it
-			// directly, so that the header of the node only
-			// needs to be inspected once.
-			var leaf TLeafView
-			if leafRegion, ok := protorecord.GetOnlyRecordMessage(region, protorecord.FieldNumber(model_core_btree_pb.Node_Leaf_case)); ok {
-				leaf = leaf.FromValidatedRegion(leafRegion)
-			} else {
-				node := model_core_btree_pb.NodeView[TLeafView, TSummaryView]{}.FromValidatedRegion(region)
-				switch node.WhichLevel() {
-				case model_core_btree_pb.Node_Leaf_case:
-					leaf = node.GetLeaf()
-				case model_core_btree_pb.Node_Parent_case:
-					children, err := getChildren(model_core.NewMessage(node.GetParent(), top.outgoingReferences))
-					if err != nil {
-						*errOut = err
-						return
-					}
-					if children.Message.IsEmpty() {
-						continue
-					}
-					stack = append(stack, position{nodes: children.Message.Cursor(), outgoingReferences: children.OutgoingReferences})
-					continue
-				default:
-					*errOut = errInvalidNode
+			node := model_core_btree_pb.NodeView[TLeafView, TSummaryView]{}.FromValidatedRegion(region)
+			if leaf, ok := getLeaf(node); ok {
+				if !yield(model_core.NewMessage(leaf, top.outgoingReferences)) {
 					return
 				}
+				continue
 			}
-			if !yield(model_core.NewMessage(leaf, top.outgoingReferences)) {
+
+			parent := node.GetParent()
+			if !parent.IsSet() {
+				*errOut = errInvalidNode
 				return
+			}
+			children, err := getChildren(model_core.NewMessage(parent, top.outgoingReferences))
+			if err != nil {
+				*errOut = err
+				return
+			}
+			if !children.Message.IsEmpty() {
+				stack = append(stack, position{nodes: children.Message.Cursor(), outgoingReferences: children.OutgoingReferences})
 			}
 		}
 	}
@@ -97,8 +113,29 @@ func AllLeaves[
 	root model_core.Message[protorecord.RepeatedMessage[model_core_btree_pb.NodeView[TLeafView, TSummaryView]], TReference],
 	errOut *error,
 ) iter.Seq[model_core.Message[TLeafView, TReference]] {
+	return AllLeafValues(ctx, reader, root, newNodeLeafGetter[TLeafView, TSummaryView](), errOut)
+}
+
+// AllLeafValues is identical to AllLeaves(), except that it calls
+// getLeaf to obtain the values of the leaves. getLeaf must return false
+// if the node is not a leaf. The functions that are generated for every
+// alias of Node, such as model_analysis_pb.GetTargetLabelListLeaf(), can
+// be used for this purpose. If leaves consist of a single scalar, this is
+// faster than obtaining it from the views returned by AllLeaves().
+func AllLeafValues[
+	TLeafView messagetype.TemplateArgument[TLeafView],
+	TSummaryView messagetype.TemplateArgument[TSummaryView],
+	TValue, TReference any,
+](
+	ctx context.Context,
+	reader model_parser.MessageObjectReader[TReference, list_pb.ListView[model_core_btree_pb.NodeView[TLeafView, TSummaryView]]],
+	root model_core.Message[protorecord.RepeatedMessage[model_core_btree_pb.NodeView[TLeafView, TSummaryView]], TReference],
+	getLeaf func(model_core_btree_pb.NodeView[TLeafView, TSummaryView]) (TValue, bool),
+	errOut *error,
+) iter.Seq[model_core.Message[TValue, TReference]] {
 	return allLeaves(
 		root,
+		getLeaf,
 		func(parent model_core.Message[model_core_btree_pb.Node_ParentView[TLeafView, TSummaryView], TReference]) (model_core.Message[protorecord.RepeatedMessage[model_core_btree_pb.NodeView[TLeafView, TSummaryView]], TReference], error) {
 			return model_parser.DereferenceList(
 				ctx,
@@ -131,6 +168,7 @@ func AllLeavesSkippingDuplicateParents[
 ) iter.Seq[model_core.Message[TLeafView, TReference]] {
 	return allLeaves(
 		root,
+		newNodeLeafGetter[TLeafView, TSummaryView](),
 		func(parent model_core.Message[model_core_btree_pb.Node_ParentView[TLeafView, TSummaryView], TReference]) (model_core.Message[protorecord.RepeatedMessage[model_core_btree_pb.NodeView[TLeafView, TSummaryView]], TReference], error) {
 			reference := model_core.Nested(parent, parent.Message.GetReference())
 			parentReference, err := model_core.FlattenDecodableReference(reference)

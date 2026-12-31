@@ -1106,6 +1106,17 @@ accessors like `At()` and `Len()` for a specific B-tree can become thin
 wrappers around `Seek()` (see [Cumulative values](#cumulative-values)),
 written next to the summarizer.
 
+Generated code can't walk over B-trees, as it must not depend on the
+object store. It only provides functions for obtaining the leaf of a
+node (see [Instances and aliases](#instances-and-aliases)), which can be
+passed to `btree.AllLeafValues()`. If
+leaves consist of a single scalar, this is faster than obtaining it from
+the views returned by `btree.AllLeaves()`:
+
+```go
+tests := btree.AllLeafValues(ctx, reader, nodes, model_starlark_pb.GetTestSuite_TestNodeLeaf, &errIter)
+```
+
 `btree.AllLeavesSkippingDuplicateParents()` is a variant of
 `AllLeaves()` that only traverses the first occurrence of every parent
 object, which is used for depsets.
