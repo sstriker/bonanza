@@ -80,6 +80,12 @@ func (NodeView[TLeaf, TSummary]) validate(r protorecord.Region, maximumDepth, li
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field leaf
+// is set, and that hold a single scalar value.
+func (NodeView[TLeaf, TSummary]) ScalarShape() protorecord.ScalarShape {
+	return (*new(TLeaf)).ScalarShape().Nest("\x04")
+}
+
 // case_Node_Level indicates which member of oneof bonanza.model.core.btree.Node.level is set.
 type case_Node_Level protorecord.FieldNumber
 

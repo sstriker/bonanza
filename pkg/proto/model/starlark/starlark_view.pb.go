@@ -2129,6 +2129,14 @@ func (BuildSettingOverrideListSummaryView) validate(r protorecord.Region, maximu
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field first_label
+// is set, and that hold a single scalar value.
+func (BuildSettingOverrideListSummaryView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetFirstLabel returns the value of field first_label.
 func (v BuildSettingOverrideListSummaryView) GetFirstLabel() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -2632,6 +2640,14 @@ func (Attr_AllowFilesView) validate(r protorecord.Region, maximumDepth, linkTabl
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field filename_pattern
+// is set, and that hold a single scalar value.
+func (Attr_AllowFilesView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return nil
+	})
+}
+
 // GetFilenamePattern returns the value of field filename_pattern.
 func (v Attr_AllowFilesView) GetFilenamePattern() []byte {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -2846,6 +2862,14 @@ func (Attr_CompositeOptionsView) validate(r protorecord.Region, maximumDepth, li
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field allow_empty
+// is set, and that hold a single scalar value.
+func (Attr_CompositeOptionsView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateBoolField(value, protorecord.FieldLayoutValueWithoutLinks)
+	})
 }
 
 // GetAllowEmpty returns the value of field allow_empty.
@@ -3452,6 +3476,14 @@ func (Attr_OutputTypeView) validate(r protorecord.Region, maximumDepth, linkTabl
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field filename_template
+// is set, and that hold a single scalar value.
+func (Attr_OutputTypeView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
 }
 
 // GetFilenameTemplate returns the value of field filename_template.
@@ -4287,6 +4319,14 @@ func (BuildSetting_ListTypeView) validate(r protorecord.Region, maximumDepth, li
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field repeatable
+// is set, and that hold a single scalar value.
+func (BuildSetting_ListTypeView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateBoolField(value, protorecord.FieldLayoutValueWithoutLinks)
+	})
 }
 
 // GetRepeatable returns the value of field repeatable.
@@ -6370,6 +6410,14 @@ func (ValueListSummaryView) validate(r protorecord.Region, maximumDepth, linkTab
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field count
+// is set, and that hold a single scalar value.
+func (ValueListSummaryView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUint(value, 64)
+	})
+}
+
 // GetCount returns the value of field count.
 func (v ValueListSummaryView) GetCount() uint64 {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -6950,6 +6998,14 @@ func (MacroExpansionContextListSummaryView) validate(r protorecord.Region, maxim
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field first_name_suffix
+// is set, and that hold a single scalar value.
+func (MacroExpansionContextListSummaryView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetFirstNameSuffix returns the value of field first_name_suffix.
 func (v MacroExpansionContextListSummaryView) GetFirstNameSuffix() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -7492,6 +7548,14 @@ func (PredeclaredOutputFileTargetView) validate(r protorecord.Region, maximumDep
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field owner_target_name
+// is set, and that hold a single scalar value.
+func (PredeclaredOutputFileTargetView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetOwnerTargetName returns the value of field owner_target_name.
 func (v PredeclaredOutputFileTargetView) GetOwnerTargetName() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -7582,6 +7646,14 @@ func (PackageGroupPackageNodeSummaryView) validate(r protorecord.Region, maximum
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field first_component
+// is set, and that hold a single scalar value.
+func (PackageGroupPackageNodeSummaryView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
 }
 
 // GetFirstComponent returns the value of field first_component.

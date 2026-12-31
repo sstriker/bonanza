@@ -559,6 +559,14 @@ func (LookupTagKeyData_SubsequentLookupView) validate(r protorecord.Region, maxi
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field dependencies_hash
+// is set, and that hold a single scalar value.
+func (LookupTagKeyData_SubsequentLookupView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return nil
+	})
+}
+
 // GetDependenciesHash returns the value of field dependencies_hash.
 func (v LookupTagKeyData_SubsequentLookupView) GetDependenciesHash() []byte {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)

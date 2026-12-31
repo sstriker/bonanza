@@ -76,6 +76,14 @@ func (DoubleValueView) validate(r protorecord.Region, maximumDepth, linkTableSiz
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field value
+// is set, and that hold a single scalar value.
+func (DoubleValueView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateFloat(value, 64)
+	})
+}
+
 // GetValue returns the value of field value.
 func (v DoubleValueView) GetValue() float64 {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -177,6 +185,14 @@ func (FloatValueView) validate(r protorecord.Region, maximumDepth, linkTableSize
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field value
+// is set, and that hold a single scalar value.
+func (FloatValueView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateFloat(value, 32)
+	})
 }
 
 // GetValue returns the value of field value.
@@ -282,6 +298,14 @@ func (Int64ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field value
+// is set, and that hold a single scalar value.
+func (Int64ValueView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateInt(value, 64)
+	})
+}
+
 // GetValue returns the value of field value.
 func (v Int64ValueView) GetValue() int64 {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -383,6 +407,14 @@ func (UInt64ValueView) validate(r protorecord.Region, maximumDepth, linkTableSiz
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field value
+// is set, and that hold a single scalar value.
+func (UInt64ValueView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUint(value, 64)
+	})
 }
 
 // GetValue returns the value of field value.
@@ -488,6 +520,14 @@ func (Int32ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field value
+// is set, and that hold a single scalar value.
+func (Int32ValueView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateInt(value, 32)
+	})
+}
+
 // GetValue returns the value of field value.
 func (v Int32ValueView) GetValue() int32 {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -591,6 +631,14 @@ func (UInt32ValueView) validate(r protorecord.Region, maximumDepth, linkTableSiz
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field value
+// is set, and that hold a single scalar value.
+func (UInt32ValueView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUint(value, 32)
+	})
+}
+
 // GetValue returns the value of field value.
 func (v UInt32ValueView) GetValue() uint32 {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -688,6 +736,14 @@ func (BoolValueView) validate(r protorecord.Region, maximumDepth, linkTableSize 
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field value
+// is set, and that hold a single scalar value.
+func (BoolValueView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateBoolField(value, protorecord.FieldLayoutValueWithoutLinks)
+	})
 }
 
 // GetValue returns the value of field value.
@@ -793,6 +849,14 @@ func (StringValueView) validate(r protorecord.Region, maximumDepth, linkTableSiz
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field value
+// is set, and that hold a single scalar value.
+func (StringValueView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetValue returns the value of field value.
 func (v StringValueView) GetValue() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -894,6 +958,14 @@ func (BytesValueView) validate(r protorecord.Region, maximumDepth, linkTableSize
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field value
+// is set, and that hold a single scalar value.
+func (BytesValueView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return nil
+	})
 }
 
 // GetValue returns the value of field value.

@@ -3969,6 +3969,14 @@ func (CanonicalRepoName_ValueView) validate(r protorecord.Region, maximumDepth, 
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field to_canonical_repo
+// is set, and that hold a single scalar value.
+func (CanonicalRepoName_ValueView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetToCanonicalRepo returns the value of field to_canonical_repo.
 func (v CanonicalRepoName_ValueView) GetToCanonicalRepo() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -4948,6 +4956,14 @@ func (CompiledBzlFileGlobal_KeyView) validate(r protorecord.Region, maximumDepth
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field identifier
+// is set, and that hold a single scalar value.
+func (CompiledBzlFileGlobal_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
 }
 
 // GetIdentifier returns the value of field identifier.
@@ -7827,6 +7843,14 @@ func (ConfiguredTargetOutputListSummaryView) validate(r protorecord.Region, maxi
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field first_package_relative_path
+// is set, and that hold a single scalar value.
+func (ConfiguredTargetOutputListSummaryView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetFirstPackageRelativePath returns the value of field first_package_relative_path.
 func (v ConfiguredTargetOutputListSummaryView) GetFirstPackageRelativePath() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -7917,6 +7941,14 @@ func (ConfiguredTargetActionListSummaryView) validate(r protorecord.Region, maxi
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field first_id
+// is set, and that hold a single scalar value.
+func (ConfiguredTargetActionListSummaryView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return nil
+	})
 }
 
 // GetFirstId returns the value of field first_id.
@@ -11229,6 +11261,14 @@ func (DeclaredToolchain_KeyView) validate(r protorecord.Region, maximumDepth, li
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field label
+// is set, and that hold a single scalar value.
+func (DeclaredToolchain_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetLabel returns the value of field label.
 func (v DeclaredToolchain_KeyView) GetLabel() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -11503,6 +11543,14 @@ func (DeclaredToolchainsForPattern_KeyView) validate(r protorecord.Region, maxim
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field target_pattern
+// is set, and that hold a single scalar value.
+func (DeclaredToolchainsForPattern_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
 }
 
 // GetTargetPattern returns the value of field target_pattern.
@@ -13548,6 +13596,14 @@ func (FilesInPackage_KeyView) validate(r protorecord.Region, maximumDepth, linkT
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field package
+// is set, and that hold a single scalar value.
+func (FilesInPackage_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetPackage returns the value of field package.
 func (v FilesInPackage_KeyView) GetPackage() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -15481,6 +15537,14 @@ func (ModuleDotBazelContents_KeyView) validate(r protorecord.Region, maximumDept
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field module_instance
+// is set, and that hold a single scalar value.
+func (ModuleDotBazelContents_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetModuleInstance returns the value of field module_instance.
 func (v ModuleDotBazelContents_KeyView) GetModuleInstance() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -15987,6 +16051,14 @@ func (ModuleRepoMapping_KeyView) validate(r protorecord.Region, maximumDepth, li
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field module_instance
+// is set, and that hold a single scalar value.
+func (ModuleRepoMapping_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetModuleInstance returns the value of field module_instance.
 func (v ModuleRepoMapping_KeyView) GetModuleInstance() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -16248,6 +16320,14 @@ func (ModuleExtensionRepo_KeyView) validate(r protorecord.Region, maximumDepth, 
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field canonical_repo
+// is set, and that hold a single scalar value.
+func (ModuleExtensionRepo_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetCanonicalRepo returns the value of field canonical_repo.
 func (v ModuleExtensionRepo_KeyView) GetCanonicalRepo() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -16432,6 +16512,14 @@ func (RepoMappingListSummaryView) validate(r protorecord.Region, maximumDepth, l
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field first_from_apparent_repo
+// is set, and that hold a single scalar value.
+func (RepoMappingListSummaryView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetFirstFromApparentRepo returns the value of field first_from_apparent_repo.
 func (v RepoMappingListSummaryView) GetFirstFromApparentRepo() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -16599,6 +16687,14 @@ func (ModuleExtensionRepoMapping_KeyView) validate(r protorecord.Region, maximum
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field module_extension
+// is set, and that hold a single scalar value.
+func (ModuleExtensionRepoMapping_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
 }
 
 // GetModuleExtension returns the value of field module_extension.
@@ -16860,6 +16956,14 @@ func (ModuleExtensionRepoOverrides_KeyView) validate(r protorecord.Region, maxim
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field module_extension
+// is set, and that hold a single scalar value.
+func (ModuleExtensionRepoOverrides_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
 }
 
 // GetModuleExtension returns the value of field module_extension.
@@ -17164,6 +17268,14 @@ func (RepoListSummaryView) validate(r protorecord.Region, maximumDepth, linkTabl
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field first_name
+// is set, and that hold a single scalar value.
+func (RepoListSummaryView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetFirstName returns the value of field first_name.
 func (v RepoListSummaryView) GetFirstName() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -17331,6 +17443,14 @@ func (ModuleExtensionRepos_KeyView) validate(r protorecord.Region, maximumDepth,
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field module_extension
+// is set, and that hold a single scalar value.
+func (ModuleExtensionRepos_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
 }
 
 // GetModuleExtension returns the value of field module_extension.
@@ -18054,6 +18174,14 @@ func (FinalBuildListModuleDefinition_KeyView) validate(r protorecord.Region, max
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field module_name
+// is set, and that hold a single scalar value.
+func (FinalBuildListModuleDefinition_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetModuleName returns the value of field module_name.
 func (v FinalBuildListModuleDefinition_KeyView) GetModuleName() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -18667,6 +18795,14 @@ func (ModuleWithLocalOverride_KeyView) validate(r protorecord.Region, maximumDep
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field module_name
+// is set, and that hold a single scalar value.
+func (ModuleWithLocalOverride_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetModuleName returns the value of field module_name.
 func (v ModuleWithLocalOverride_KeyView) GetModuleName() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -18753,6 +18889,14 @@ func (ModuleWithLocalOverride_ValueView) validate(r protorecord.Region, maximumD
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field has_local_override
+// is set, and that hold a single scalar value.
+func (ModuleWithLocalOverride_ValueView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateBoolField(value, protorecord.FieldLayoutValueWithoutLinks)
+	})
 }
 
 // GetHasLocalOverride returns the value of field has_local_override.
@@ -20416,6 +20560,14 @@ func (ModuleOverrideDefinition_KeyView) validate(r protorecord.Region, maximumDe
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field module_name
+// is set, and that hold a single scalar value.
+func (ModuleOverrideDefinition_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetModuleName returns the value of field module_name.
 func (v ModuleOverrideDefinition_KeyView) GetModuleName() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -21446,6 +21598,14 @@ func (PackageGroupContains_ValueView) validate(r protorecord.Region, maximumDept
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field contains
+// is set, and that hold a single scalar value.
+func (PackageGroupContains_ValueView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateBoolField(value, protorecord.FieldLayoutValueWithoutLinks)
+	})
 }
 
 // GetContains returns the value of field contains.
@@ -23237,6 +23397,14 @@ func (RawActionResult_ProgressView) validate(r protorecord.Region, maximumDepth,
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field stage
+// is set, and that hold a single scalar value.
+func (RawActionResult_ProgressView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateInt(value, 32)
+	})
+}
+
 // GetStage returns the value of field stage.
 func (v RawActionResult_ProgressView) GetStage() RawActionResult_Progress_Stage {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -24050,6 +24218,14 @@ func (RegisteredFetchPlatform_ValueView) validate(r protorecord.Region, maximumD
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field fetch_platform_pkix_public_key
+// is set, and that hold a single scalar value.
+func (RegisteredFetchPlatform_ValueView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return nil
+	})
+}
+
 // GetFetchPlatformPkixPublicKey returns the value of field fetch_platform_pkix_public_key.
 func (v RegisteredFetchPlatform_ValueView) GetFetchPlatformPkixPublicKey() []byte {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -24217,6 +24393,14 @@ func (RegisteredRepoPlatform_KeyView) validate(r protorecord.Region, maximumDept
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field name
+// is set, and that hold a single scalar value.
+func (RegisteredRepoPlatform_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
 }
 
 // GetName returns the value of field name.
@@ -24732,6 +24916,14 @@ func (RegisteredToolchainTypeListSummaryView) validate(r protorecord.Region, max
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field first_toolchain_type
+// is set, and that hold a single scalar value.
+func (RegisteredToolchainTypeListSummaryView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
 }
 
 // GetFirstToolchainType returns the value of field first_toolchain_type.
@@ -25394,6 +25586,14 @@ func (RegisteredToolchainsForType_KeyView) validate(r protorecord.Region, maximu
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field toolchain_type
+// is set, and that hold a single scalar value.
+func (RegisteredToolchainsForType_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetToolchainType returns the value of field toolchain_type.
 func (v RegisteredToolchainsForType_KeyView) GetToolchainType() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -25760,6 +25960,14 @@ func (RepoDefaultAttrs_KeyView) validate(r protorecord.Region, maximumDepth, lin
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field canonical_repo
+// is set, and that hold a single scalar value.
+func (RepoDefaultAttrs_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
 }
 
 // GetCanonicalRepo returns the value of field canonical_repo.
@@ -26631,6 +26839,14 @@ func (RepoPlatformExecPkixPublicKey_KeyView) validate(r protorecord.Region, maxi
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field repo_platform_name
+// is set, and that hold a single scalar value.
+func (RepoPlatformExecPkixPublicKey_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetRepoPlatformName returns the value of field repo_platform_name.
 func (v RepoPlatformExecPkixPublicKey_KeyView) GetRepoPlatformName() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -26721,6 +26937,14 @@ func (RepoPlatformExecPkixPublicKey_ValueView) validate(r protorecord.Region, ma
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field exec_pkix_public_key
+// is set, and that hold a single scalar value.
+func (RepoPlatformExecPkixPublicKey_ValueView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return nil
+	})
 }
 
 // GetExecPkixPublicKey returns the value of field exec_pkix_public_key.
@@ -27168,6 +27392,14 @@ func (RepoPlatformOperatingSystem_KeyView) validate(r protorecord.Region, maximu
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field repo_platform_name
+// is set, and that hold a single scalar value.
+func (RepoPlatformOperatingSystem_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetRepoPlatformName returns the value of field repo_platform_name.
 func (v RepoPlatformOperatingSystem_KeyView) GetRepoPlatformName() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -27429,6 +27661,14 @@ func (RepoStrategy_KeyView) validate(r protorecord.Region, maximumDepth, linkTab
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field starlark_identifier
+// is set, and that hold a single scalar value.
+func (RepoStrategy_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetStarlarkIdentifier returns the value of field starlark_identifier.
 func (v RepoStrategy_KeyView) GetStarlarkIdentifier() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -27519,6 +27759,14 @@ func (RepoStrategy_ValueView) validate(r protorecord.Region, maximumDepth, linkT
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field repo_platform_name
+// is set, and that hold a single scalar value.
+func (RepoStrategy_ValueView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
 }
 
 // GetRepoPlatformName returns the value of field repo_platform_name.
@@ -29092,6 +29340,14 @@ func (StableInputRootPath_KeyView) validate(r protorecord.Region, maximumDepth, 
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field repo_platform_name
+// is set, and that hold a single scalar value.
+func (StableInputRootPath_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetRepoPlatformName returns the value of field repo_platform_name.
 func (v StableInputRootPath_KeyView) GetRepoPlatformName() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -29182,6 +29438,14 @@ func (StableInputRootPath_ValueView) validate(r protorecord.Region, maximumDepth
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field input_root_path
+// is set, and that hold a single scalar value.
+func (StableInputRootPath_ValueView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
 }
 
 // GetInputRootPath returns the value of field input_root_path.
@@ -29351,6 +29615,14 @@ func (SourceTree_KeyView) validate(r protorecord.Region, maximumDepth, linkTable
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field path
+// is set, and that hold a single scalar value.
+func (SourceTree_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
 }
 
 // GetPath returns the value of field path.
@@ -30130,6 +30402,14 @@ func (Target_KeyView) validate(r protorecord.Region, maximumDepth, linkTableSize
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field label
+// is set, and that hold a single scalar value.
+func (Target_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
 }
 
 // GetLabel returns the value of field label.
@@ -31914,6 +32194,14 @@ func (TargetDependenciesListSummaryView) validate(r protorecord.Region, maximumD
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field first_target_name
+// is set, and that hold a single scalar value.
+func (TargetDependenciesListSummaryView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetFirstTargetName returns the value of field first_target_name.
 func (v TargetDependenciesListSummaryView) GetFirstTargetName() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -32768,6 +33056,14 @@ func (TestSuiteTests_KeyView) validate(r protorecord.Region, maximumDepth, linkT
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field label
+// is set, and that hold a single scalar value.
+func (TestSuiteTests_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetLabel returns the value of field label.
 func (v TestSuiteTests_KeyView) GetLabel() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -33473,6 +33769,14 @@ func (UsedModuleExtension_KeyView) validate(r protorecord.Region, maximumDepth, 
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field module_extension
+// is set, and that hold a single scalar value.
+func (UsedModuleExtension_KeyView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
 }
 
 // GetModuleExtension returns the value of field module_extension.
@@ -34639,6 +34943,14 @@ func (VisibleTarget_ValueView) validate(r protorecord.Region, maximumDepth, link
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field label
+// is set, and that hold a single scalar value.
+func (VisibleTarget_ValueView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
 }
 
 // GetLabel returns the value of field label.

@@ -45,6 +45,12 @@ enum Color {
   COLOR_GREEN = 2;
 }
 
+// A message that only holds an enum, stored in a field whose number is
+// too high to be part of the first byte of a record.
+message SingleColor {
+  Color color = 20;
+}
+
 // Scalar fields of all kinds, having implicit presence.
 message Scalars {
   bool bool = 1;

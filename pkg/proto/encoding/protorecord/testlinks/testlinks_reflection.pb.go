@@ -14,7 +14,7 @@ const rawTestlinksFileDescriptor = "" +
 	"\f\xb2\x00bonanza.encoding.protorecord.testlinks.Links\n\x1a,Zx\x8a" +
 	"\x9c\x01\x14\x18\x1cchild\x01\r\x01" +
 	"\x1c\x10\x14text\x02\n" +
-	"\xdc\x0148<@choiceScalars\x03\r\x01\x03" +
+	"\xdc\x0148<@choiceScalars\x03\r\x01\x04" +
 	"\x1c(,choiceLink\x04\r" +
 	"\x1c\x10\x14link\x05\r" +
 	"<\x14\x18\x1clinks\x06\r\x01bonanza.encoding.protorecord.testlinks"

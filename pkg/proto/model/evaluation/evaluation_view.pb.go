@@ -483,6 +483,14 @@ func (EvaluationsSummaryView) validate(r protorecord.Region, maximumDepth, linkT
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field first_key_reference
+// is set, and that hold a single scalar value.
+func (EvaluationsSummaryView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return nil
+	})
+}
+
 // GetFirstKeyReference returns the value of field first_key_reference.
 func (v EvaluationsSummaryView) GetFirstKeyReference() []byte {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)

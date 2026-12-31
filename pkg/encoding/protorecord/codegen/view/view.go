@@ -314,6 +314,9 @@ func (gen *generator) generateMessage(message *schema.Message) error {
 	if err := gen.generateRecordValidate(message, viewType); err != nil {
 		return err
 	}
+	if err := gen.generateRecordScalarShape(message, viewType); err != nil {
+		return err
+	}
 
 	// Oneof case types.
 	for _, oneof := range message.Oneofs {

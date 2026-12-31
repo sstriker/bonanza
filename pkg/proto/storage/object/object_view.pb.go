@@ -405,6 +405,14 @@ func (DownloadObjectResponseView) validate(r protorecord.Region, maximumDepth, l
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field contents
+// is set, and that hold a single scalar value.
+func (DownloadObjectResponseView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return nil
+	})
+}
+
 // GetContents returns the value of field contents.
 func (v DownloadObjectResponseView) GetContents() []byte {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -1315,6 +1323,14 @@ func (UploadObjectsResponse_Result_CompleteView) validate(r protorecord.Region, 
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field lease
+// is set, and that hold a single scalar value.
+func (UploadObjectsResponse_Result_CompleteView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return nil
+	})
 }
 
 // GetLease returns the value of field lease.

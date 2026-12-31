@@ -75,6 +75,14 @@ func (MessageDescriptionView) validate(r protorecord.Region, maximumDepth, linkT
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field template
+// is set, and that hold a single scalar value.
+func (MessageDescriptionView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetTemplate returns the value of field template.
 func (v MessageDescriptionView) GetTemplate() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)

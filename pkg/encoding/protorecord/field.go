@@ -185,6 +185,7 @@ func NewRepeatedMessageFromValidatedField[T RepeatedMessageElement[T]](m Message
 type validatableMessage[TView any] interface {
 	ParsableView[TView]
 	ContainsLinks() bool
+	ScalarShape() ScalarShape
 }
 
 // ValidateMessageField validates the elements of a field holding
@@ -192,6 +193,10 @@ type validatableMessage[TView any] interface {
 // contain links match their contents. As messages of any type may
 // contain links in fields that are unknown to the schema, the contents
 // of each element are inspected. It is used by generated code.
+//
+// Elements of lists that have the shape returned by ScalarShape() only
+// need to have their value validated. All others are parsed, including
+// ones whose value is invalid, so that the same error is returned.
 //
 // It does not call ValidateFieldElements(), as calling Parse() through
 // a callback makes validating messages measurably slower.
@@ -207,14 +212,31 @@ func ValidateMessageField[TView validatableMessage[TView]](payload Region, layou
 }
 
 // validateMessageList validates the messages stored in a field holding
-// two or more of them.
+// two or more of them. It is not part of ValidateMessageField(), as the
+// size of its stack frame makes validating single messages slower.
 func validateMessageList[TView validatableMessage[TView]](payload Region, maximumDepth, linkTableSize int) error {
 	l, err := parseFieldList(payload)
 	if err != nil {
 		return err
 	}
+	// Messages containing links don't have a shape. Only obtain it
+	// once it is needed, as lists often solely consist of such
+	// messages (e.g., parent nodes of B-trees).
+	var shape ScalarShape
+	shapeObtained := false
 	for i := range l.count {
-		if err := validateMessage[TView](l.At(i), l.elementHasLinks(i), maximumDepth, linkTableSize); err != nil {
+		element, hasLinks := l.At(i), l.elementHasLinks(i)
+		if !hasLinks {
+			if !shapeObtained {
+				var zero TView
+				shape = zero.ScalarShape()
+				shapeObtained = true
+			}
+			if shape.matches(element.Raw(), maximumDepth) {
+				continue
+			}
+		}
+		if err := validateMessage[TView](element, hasLinks, maximumDepth, linkTableSize); err != nil {
 			return elementError(i, err)
 		}
 	}

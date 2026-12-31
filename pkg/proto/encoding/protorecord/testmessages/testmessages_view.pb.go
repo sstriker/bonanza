@@ -75,6 +75,14 @@ func (AnnotationView) validate(r protorecord.Region, maximumDepth, linkTableSize
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field text
+// is set, and that hold a single scalar value.
+func (AnnotationView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetText returns the value of field text.
 func (v AnnotationView) GetText() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -310,6 +318,117 @@ func (v ContainsNotDirectlyEmbeddableView) ToProto() *ContainsNotDirectlyEmbedda
 	if value := v.GetField().ToProto(); value != nil {
 		m.SetField(value)
 	}
+	return m
+}
+
+// SingleColorView is a read-only view of message bonanza.encoding.protorecord.testmessages.SingleColor.
+type SingleColorView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (SingleColorView) FromValidatedRegion(r protorecord.Region) SingleColorView {
+	return SingleColorView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.encoding.protorecord.testmessages.SingleColor. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (SingleColorView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.encoding.protorecord.testmessages").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("SingleColor").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.encoding.protorecord.testmessages.SingleColor
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v SingleColorView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (SingleColorView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return SingleColorView{}, err
+	}
+	return SingleColorView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.encoding.protorecord.testmessages.SingleColor.
+func (SingleColorView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 20:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateInt(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedInt(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.encoding.protorecord.testmessages.SingleColor", "color", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field color
+// is set, and that hold a single scalar value.
+func (SingleColorView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x00\x0e", func(value []byte) error {
+		return protorecord.ValidateInt(value, 32)
+	})
+}
+
+// GetColor returns the value of field color.
+func (v SingleColorView) GetColor() Color {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 20)
+	return Color(protorecord.DecodeInt(payload))
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v SingleColorView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v SingleColorView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v SingleColorView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x200000, 0, nil)
+}
+
+// ToProto converts the view to a regular message, copying all data
+// out of the view. If the view is not set, nil is returned.
+func (v SingleColorView) ToProto() *SingleColor {
+	if !v.IsSet() {
+		return nil
+	}
+	m := &SingleColor{}
+	m.SetColor(v.GetColor())
 	return m
 }
 

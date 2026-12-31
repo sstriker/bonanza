@@ -8,7 +8,7 @@ import (
 )
 
 const rawTestmessagesFileDescriptor = "" +
-	"\x1e\xf8\x13\xa8\x14\f\x00~\x00\x14\x01\xc2\x01Z\x04r\x05\xc8\a" +
+	"\x1e\b\x15\xb8\x15\x0e\x00~\x00\x14\x01\xc2\x01F\x02\xde\x04\xf6\x05L\b" +
 	"\f\xd0bonanza.encoding.protorecord.testmessages.Annotation" +
 	"\x1c\x10\x14text\x01\n" +
 	"\f\xfc\x00bonanza.encoding.protorecord.testmessages.NotDirectlyEmbeddab" +
@@ -17,6 +17,8 @@ const rawTestmessagesFileDescriptor = "" +
 	"\f\x1c\x01bonanza.encoding.protorecord.testmessages.ContainsNotDirectly" +
 	"Embeddable" +
 	"\x9c\x01\x14\x18\x1cfield\x01\r\x01" +
+	"\f\xd4\x00bonanza.encoding.protorecord.testmessages.SingleColor" +
+	"\x1c\x14\x18color\x14\f" +
 	"\f\xc6\x00bonanza.encoding.protorecord.testmessages.Scalars\x1e\x00\x12\x00&\x00<\x00P\x00f\x00" +
 	"|\x00\x92\x00\xaa\x00\xc4\x00\xdc\x00\xf6\x00\n\x01 \x01\xc8\x01\xdc\x01" +
 	"\x1c\x10\x14bool\x01\x01" +
@@ -66,14 +68,14 @@ const rawTestmessagesFileDescriptor = "" +
 	"<\x14\x18\x1ccolor\x10\f\x01" +
 	"\f\xc2\x00bonanza.encoding.protorecord.testmessages.Nested\x0e\x00\x1e\x00N\x00|\x00\x18\x01<\x01N" +
 	"\x01x\x01" +
-	"\x9c\x01\x1c $scalars\x01\r\x03" +
-	"\x9c\x01@DHexplicitPresence\x02\r\x04" +
-	"\x9c\x01<@DrepeatedScalars\x03\r\x05" +
-	"\x9c\x03\x14\x00\x18\x00\x1c\x00 \x00child\x04\r\x06" +
+	"\x9c\x01\x1c $scalars\x01\r\x04" +
+	"\x9c\x01@DHexplicitPresence\x02\r\x05" +
+	"\x9c\x01<@DrepeatedScalars\x03\r\x06" +
+	"\x9c\x03\x14\x00\x18\x00\x1c\x00 \x00child\x04\r\a" +
 	"\f\xd0bonanza.encoding.protorecord.testmessages.annotation\x04child" +
-	"\xbc\x01 $(,children\x05\r\x01\x06" +
+	"\xbc\x01 $(,children\x05\r\x01\a" +
 	"\x1c\x10\x14text\t\n" +
-	"\x9c\x0148<choiceScalars\n\r\x03" +
+	"\x9c\x0148<choiceScalars\n\r\x04" +
 	"<\x18\x1c secret\x0f\n\x02" +
 	"\x06\x04\x1c4" +
 	"\x04COLOR_UNKNOWN" +

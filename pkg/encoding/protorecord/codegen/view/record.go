@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/codegen"
 	"bonanza.build/pkg/encoding/protorecord/schema"
 
@@ -244,6 +245,82 @@ func (gen *generator) generateRecordValidateField(field *schema.Field, fieldErro
 		g.P("return ", fieldError("err"))
 		g.P("}")
 	}
+	return nil
+}
+
+// scalarShapeField returns the field through which messages of a given
+// type are expected to hold a scalar value without holding any other
+// fields, if any. Only messages in which at most one field can be set
+// are considered, using either:
+//
+//   - The only field of the message, if it is a singular scalar.
+//   - The only field whose type is a type parameter of a template, such
+//     as the leaf of a node of a B-tree. Whether it holds a scalar
+//     depends on the type argument.
+//
+// This choice only affects performance, as messages that turn out to
+// have a different form are parsed.
+func scalarShapeField(message *schema.Message) *schema.Field {
+	if message.NotDirectlyEmbeddable {
+		// Can't be used as elements of lists.
+		return nil
+	}
+	var candidate *schema.Field
+	for _, field := range message.Fields {
+		if len(message.Fields) > 1 && (field.Oneof == nil || field.Oneof != message.Fields[0].Oneof) {
+			return nil
+		}
+		if field.TypeParameter != nil || (len(message.Fields) == 1 && field.Kind != protoreflect.MessageKind) {
+			if candidate != nil {
+				return nil
+			}
+			candidate = field
+		}
+	}
+	if candidate == nil || candidate.IsList {
+		return nil
+	}
+	return candidate
+}
+
+// generateRecordScalarShape generates a method that returns the shape
+// of messages that only hold a single scalar value, which permits lists
+// of them to be validated quickly. Other views inherit an implementation
+// from protorecord.Message that returns no shape.
+func (gen *generator) generateRecordScalarShape(message *schema.Message, viewName string) error {
+	field := scalarShapeField(message)
+	if field == nil {
+		return nil
+	}
+	g := gen.g
+	header := strconv.Quote(string(protorecord.AppendRecordHeader(
+		nil,
+		protorecord.RecordFieldBit(protorecord.FieldNumber(field.Number)),
+		[]int{0},
+		[]protorecord.FieldLayout{protorecord.FieldLayoutValueWithoutLinks},
+	)))
+	g.P("// ScalarShape returns the shape of messages in which only field ", field.Name)
+	g.P("// is set, and that hold a single scalar value.")
+	g.P("func (", viewName, ") ScalarShape() ", gen.pv("ScalarShape"), " {")
+	if field.TypeParameter != nil {
+		g.P("return (*new(", field.TypeParameter.Name, ")).ScalarShape().Nest(", header, ")")
+	} else {
+		s, err := gen.fieldRecordScalar(field)
+		if err != nil {
+			return err
+		}
+		validate := s.validate
+		if s.validateField != nil {
+			validate = func(b string) string {
+				return s.validateField(b, gen.pv("FieldLayoutValueWithoutLinks"))
+			}
+		}
+		g.P("return ", gen.pv("NewScalarShape"), "(", header, ", func(value []byte) error {")
+		g.P("return ", validate("value"))
+		g.P("})")
+	}
+	g.P("}")
+	g.P()
 	return nil
 }
 

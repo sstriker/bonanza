@@ -248,6 +248,84 @@ func NewContainsNotDirectlyEmbeddableBuilderFromProto(m *ContainsNotDirectlyEmbe
 	return b
 }
 
+// SingleColorBuilder constructs message bonanza.encoding.protorecord.testmessages.SingleColor.
+type SingleColorBuilder struct {
+	f20   Color
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*SingleColorBuilder)(nil)
+
+// SetColor sets field color.
+func (b *SingleColorBuilder) SetColor(value Color) *SingleColorBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f20 = value
+	return b
+}
+
+// GetColor returns the value of field color.
+func (b *SingleColorBuilder) GetColor() Color {
+	return b.f20
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *SingleColorBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(b.f20 == 0) {
+		mask |= 0x200000
+		payloadsSize += uint64(protorecord.SizeInt(int64(b.f20)))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *SingleColorBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if !(b.f20 == 0) {
+		mask |= 0x200000
+		sizes[n] = protorecord.SizeInt(int64(b.f20))
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x200000 != 0 {
+		dst = protorecord.AppendInt(dst, int64(b.f20))
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *SingleColorBuilder) Build() protorecord.Built[SingleColorView] {
+	if b == nil {
+		return protorecord.Built[SingleColorView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[SingleColorView](b)
+}
+
+// NewSingleColorBuilderFromProto converts a regular message to a builder. If
+// the message is nil, nil is returned.
+func NewSingleColorBuilderFromProto(m *SingleColor) *SingleColorBuilder {
+	if m == nil {
+		return nil
+	}
+	b := &SingleColorBuilder{}
+	b.f20 = m.GetColor()
+	return b
+}
+
 // ScalarsBuilder constructs message bonanza.encoding.protorecord.testmessages.Scalars.
 type ScalarsBuilder struct {
 	f4    int64

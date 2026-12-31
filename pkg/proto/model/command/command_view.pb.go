@@ -805,6 +805,14 @@ func (EnvironmentVariableListSummaryView) validate(r protorecord.Region, maximum
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field first_name
+// is set, and that hold a single scalar value.
+func (EnvironmentVariableListSummaryView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetFirstName returns the value of field first_name.
 func (v EnvironmentVariableListSummaryView) GetFirstName() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)

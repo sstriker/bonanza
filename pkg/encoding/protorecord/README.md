@@ -338,6 +338,15 @@ their zero value.
 Fields that are unknown to the reader are permitted. They are only
 validated to the extent needed to locate the links contained in them.
 
+Lists of messages that hold nothing but a single scalar value, such as
+the nodes of a B-tree whose leaves hold a string, can be validated
+quickly. As such messages all start with the same bytes, it suffices to
+compare these bytes and to validate the value that follows them.
+protoc-gen-go-view generates a method `ScalarShape()` that provides these
+bytes for messages that only declare a single scalar field, and for
+templates that wrap such messages. Elements that look any different are
+validated as usual.
+
 The Parse() methods of views take the maximum number of levels of
 nested messages that may be present below the message being parsed.
 protorecord.Parse() permits up to 10,000 levels (DefaultMaximumDepth). Callers

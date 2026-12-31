@@ -185,6 +185,14 @@ func (SymlinkPropertiesView) validate(r protorecord.Region, maximumDepth, linkTa
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field target
+// is set, and that hold a single scalar value.
+func (SymlinkPropertiesView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUTF8(value)
+	})
+}
+
 // GetTarget returns the value of field target.
 func (v SymlinkPropertiesView) GetTarget() string {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
@@ -275,6 +283,14 @@ func (DirectoryPropertiesView) validate(r protorecord.Region, maximumDepth, link
 		}
 	}
 	return nil
+}
+
+// ScalarShape returns the shape of messages in which only field directories_count
+// is set, and that hold a single scalar value.
+func (DirectoryPropertiesView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return protorecord.ValidateUint(value, 32)
+	})
 }
 
 // GetDirectoriesCount returns the value of field directories_count.

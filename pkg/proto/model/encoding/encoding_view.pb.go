@@ -77,6 +77,14 @@ func (EncryptingBinaryEncoderView) validate(r protorecord.Region, maximumDepth, 
 	return nil
 }
 
+// ScalarShape returns the shape of messages in which only field encryption_key
+// is set, and that hold a single scalar value.
+func (EncryptingBinaryEncoderView) ScalarShape() protorecord.ScalarShape {
+	return protorecord.NewScalarShape("\x04", func(value []byte) error {
+		return nil
+	})
+}
+
 // GetEncryptionKey returns the value of field encryption_key.
 func (v EncryptingBinaryEncoderView) GetEncryptionKey() []byte {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)

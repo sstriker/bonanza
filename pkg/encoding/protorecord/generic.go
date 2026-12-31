@@ -10,6 +10,7 @@ type TemplateArgument[TView any] interface {
 	ParsableView[TView]
 	UnknownFieldsReporter
 	IsSet() bool
+	ScalarShape() ScalarShape
 }
 
 // ViewFromValidatedRegion creates a view of a message contained in a
