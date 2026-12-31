@@ -351,6 +351,17 @@
          "isLookup": false,
          "keyContainsMessages": true
       },
+      "FileTransitiveLoads": {
+         "dependsOn": [
+            "CanonicalRepoName",
+            "DirectoryAccessParameters",
+            "FileAccessParameters",
+            "FileTransitiveLoads",
+            "RootModule",
+            "SourceTree"
+         ],
+         "isLookup": false
+      },
       "FilesInPackage": {
          "dependsOn": [
             "DirectoryAccessParameters",
@@ -630,14 +641,17 @@
          "dependsOn": [
             "AnalysisEncoders",
             "CompiledBzlFileGlobal",
+            "DirectoryAccessParameters",
             "FileAccessParameters",
             "FileCreationParameters",
+            "FileTransitiveLoads",
             "Package",
             "PackageDependencies",
             "PackageGroupContains",
             "PackageTargets",
             "PackagesAtAndBelow",
             "QueryExpansion",
+            "SourceTree",
             "StarlarkValueEncoders",
             "TestSuiteTests"
          ],
@@ -648,12 +662,15 @@
             "AnalysisEncoders",
             "CanonicalRepoName",
             "CompiledBzlFileGlobal",
+            "DirectoryAccessParameters",
             "FileAccessParameters",
             "FileCreationParameters",
             "Package",
+            "PackageDependencies",
             "QueryExpansion",
             "QueryTargets",
-            "RootModule"
+            "RootModule",
+            "SourceTree"
          ],
          "isLookup": false
       },
@@ -661,10 +678,12 @@
          "dependsOn": [
             "AnalysisEncoders",
             "CompiledBzlFileGlobal",
+            "DirectoryAccessParameters",
             "FileAccessParameters",
             "FileCreationParameters",
             "Package",
-            "QueryTargets"
+            "QueryTargets",
+            "SourceTree"
          ],
          "isLookup": false,
          "keyContainsMessages": true

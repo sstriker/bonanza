@@ -10928,6 +10928,199 @@ func (b *FileRoot_ValueBuilder) Build() protorecord.Built[FileRoot_ValueView] {
 	return protorecord.BuildPayload[FileRoot_ValueView](b)
 }
 
+// FileTransitiveLoadsBuilder constructs message bonanza.model.analysis.FileTransitiveLoads.
+type FileTransitiveLoadsBuilder struct {
+}
+
+var _ protorecord.PayloadBuilder = (*FileTransitiveLoadsBuilder)(nil)
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *FileTransitiveLoadsBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *FileTransitiveLoadsBuilder) AppendTo(dst []byte) []byte {
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *FileTransitiveLoadsBuilder) Build() protorecord.Built[FileTransitiveLoadsView] {
+	if b == nil {
+		return protorecord.Built[FileTransitiveLoadsView]{}
+	}
+	return protorecord.BuildPayload[FileTransitiveLoadsView](b)
+}
+
+// FileTransitiveLoads_KeyBuilder constructs message bonanza.model.analysis.FileTransitiveLoads.Key.
+type FileTransitiveLoads_KeyBuilder struct {
+	f1    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*FileTransitiveLoads_KeyBuilder)(nil)
+
+// SetLabel sets field label.
+func (b *FileTransitiveLoads_KeyBuilder) SetLabel(value string) *FileTransitiveLoads_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// GetLabel returns the value of field label.
+func (b *FileTransitiveLoads_KeyBuilder) GetLabel() string {
+	return b.f1
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *FileTransitiveLoads_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *FileTransitiveLoads_KeyBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *FileTransitiveLoads_KeyBuilder) Build() protorecord.Built[FileTransitiveLoads_KeyView] {
+	if b == nil {
+		return protorecord.Built[FileTransitiveLoads_KeyView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[FileTransitiveLoads_KeyView](b)
+}
+
+// FileTransitiveLoads_ValueBuilder constructs message bonanza.model.analysis.FileTransitiveLoads.Value.
+type FileTransitiveLoads_ValueBuilder struct {
+	f2    protorecord.Built[protorecord.RepeatedString]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*FileTransitiveLoads_ValueBuilder)(nil)
+
+// SetExists sets field exists.
+func (b *FileTransitiveLoads_ValueBuilder) SetExists(value bool) *FileTransitiveLoads_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x4
+	} else {
+		b.state &^= 0x4
+	}
+	return b
+}
+
+// SetTransitiveLoads sets repeated field transitive_loads. Providing an
+// unset value clears the field.
+func (b *FileTransitiveLoads_ValueBuilder) SetTransitiveLoads(value protorecord.Built[protorecord.RepeatedString]) *FileTransitiveLoads_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// GetExists returns the value of field exists.
+func (b *FileTransitiveLoads_ValueBuilder) GetExists() bool {
+	return (b.state&0x4 != 0)
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *FileTransitiveLoads_ValueBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.state&0x4 != 0 {
+		mask |= 0x4
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x4 != 0)))
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		elementsSize, _ := b.f2.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f2.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *FileTransitiveLoads_ValueBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if b.state&0x4 != 0 {
+		mask |= 0x4
+		sizes[n] = protorecord.SizeBool((b.state&0x4 != 0))
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		size, layout := b.f2.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x4 != 0))
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *FileTransitiveLoads_ValueBuilder) Build() protorecord.Built[FileTransitiveLoads_ValueView] {
+	if b == nil {
+		return protorecord.Built[FileTransitiveLoads_ValueView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[FileTransitiveLoads_ValueView](b)
+}
+
 // FilesInPackageBuilder constructs message bonanza.model.analysis.FilesInPackage.
 type FilesInPackageBuilder struct {
 }
@@ -17145,6 +17338,7 @@ func (b *QueryResultBuilder) Build() protorecord.Built[QueryResultView] {
 type QueryResult_KeyBuilder struct {
 	f1    string
 	f3    QueryTarget_DefinitionDetail
+	f4    QueryResult_Order
 	state uint8
 }
 
@@ -17175,6 +17369,13 @@ func (b *QueryResult_KeyBuilder) SetDefinitionDetail(value QueryTarget_Definitio
 	return b
 }
 
+// SetOrder sets field order.
+func (b *QueryResult_KeyBuilder) SetOrder(value QueryResult_Order) *QueryResult_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
+	return b
+}
+
 // GetQuery returns the value of field query.
 func (b *QueryResult_KeyBuilder) GetQuery() string {
 	return b.f1
@@ -17188,6 +17389,11 @@ func (b *QueryResult_KeyBuilder) GetIncludeImplicitDeps() bool {
 // GetDefinitionDetail returns the value of field definition_detail.
 func (b *QueryResult_KeyBuilder) GetDefinitionDetail() QueryTarget_DefinitionDetail {
 	return b.f3
+}
+
+// GetOrder returns the value of field order.
+func (b *QueryResult_KeyBuilder) GetOrder() QueryResult_Order {
+	return b.f4
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -17208,14 +17414,18 @@ func (b *QueryResult_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFlags
 		mask |= 0x10
 		payloadsSize += uint64(protorecord.SizeInt(int64(b.f3)))
 	}
+	if !(b.f4 == 0) {
+		mask |= 0x20
+		payloadsSize += uint64(protorecord.SizeInt(int64(b.f4)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *QueryResult_KeyBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [3]int
-	var layouts [3]protorecord.FieldLayout
+	var sizes [4]int
+	var layouts [4]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
@@ -17232,6 +17442,11 @@ func (b *QueryResult_KeyBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = protorecord.SizeInt(int64(b.f3))
 		n++
 	}
+	if !(b.f4 == 0) {
+		mask |= 0x20
+		sizes[n] = protorecord.SizeInt(int64(b.f4))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -17244,6 +17459,9 @@ func (b *QueryResult_KeyBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x10 != 0 {
 		dst = protorecord.AppendInt(dst, int64(b.f3))
+	}
+	if mask&0x20 != 0 {
+		dst = protorecord.AppendInt(dst, int64(b.f4))
 	}
 	return dst
 }
@@ -17332,6 +17550,8 @@ type QueryTargetBuilder struct {
 	f1    string
 	f2    protorecord.Built[starlark.Target_DefinitionView]
 	f3    protorecord.Built[protorecord.RepeatedString]
+	f4    protorecord.Built[protorecord.RepeatedString]
+	f5    protorecord.Built[protorecord.RepeatedString]
 	state uint8
 }
 
@@ -17356,6 +17576,22 @@ func (b *QueryTargetBuilder) SetDefinition(value protorecord.Built[starlark.Targ
 func (b *QueryTargetBuilder) SetPublicAttrNames(value protorecord.Built[protorecord.RepeatedString]) *QueryTargetBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f3 = value
+	return b
+}
+
+// SetPublicOutputAttrNames sets repeated field public_output_attr_names. Providing an
+// unset value clears the field.
+func (b *QueryTargetBuilder) SetPublicOutputAttrNames(value protorecord.Built[protorecord.RepeatedString]) *QueryTargetBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f4 = value
+	return b
+}
+
+// SetPublicPredeclaredOutputAttrNames sets repeated field public_predeclared_output_attr_names. Providing an
+// unset value clears the field.
+func (b *QueryTargetBuilder) SetPublicPredeclaredOutputAttrNames(value protorecord.Built[protorecord.RepeatedString]) *QueryTargetBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f5 = value
 	return b
 }
 
@@ -17390,14 +17626,26 @@ func (b *QueryTargetBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		payloadsSize += uint64(elementsSize)
 		flags |= b.f3.Flags()
 	}
+	if b.f4.IsSet() {
+		mask |= 0x20
+		elementsSize, _ := b.f4.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f4.Flags()
+	}
+	if b.f5.IsSet() {
+		mask |= 0x40
+		elementsSize, _ := b.f5.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f5.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *QueryTargetBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [3]int
-	var layouts [3]protorecord.FieldLayout
+	var sizes [5]int
+	var layouts [5]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
@@ -17418,6 +17666,18 @@ func (b *QueryTargetBuilder) AppendTo(dst []byte) []byte {
 		sizes[n], layouts[n] = int(size), layout
 		n++
 	}
+	if b.f4.IsSet() {
+		mask |= 0x20
+		size, layout := b.f4.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if b.f5.IsSet() {
+		mask |= 0x40
+		size, layout := b.f5.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -17430,6 +17690,12 @@ func (b *QueryTargetBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x10 != 0 {
 		dst = b.f3.AppendTo(dst)
+	}
+	if mask&0x20 != 0 {
+		dst = b.f4.AppendTo(dst)
+	}
+	if mask&0x40 != 0 {
+		dst = b.f5.AppendTo(dst)
 	}
 	return dst
 }

@@ -543,6 +543,25 @@ func getSourceFileProperties[TReference object.BasicReference](
 	return fileProperties, nil
 }
 
+// getBuildFileProperties returns the label and the properties of the
+// file declaring a package, which is BUILD.bazel, or BUILD if
+// BUILD.bazel does not exist. If neither exists, the directory is not a
+// package, and an unset message is returned.
+func getBuildFileProperties[TReference object.BasicReference](
+	ctx context.Context,
+	e getSourceFilePropertiesEnvironment[TReference],
+	canonicalPackage label.CanonicalPackage,
+) (label.CanonicalLabel, model_core.Message[model_filesystem_pb.FilePropertiesView, TReference], error) {
+	for _, buildFileName := range dotbazel.BuildTargetNames {
+		buildFileLabel := canonicalPackage.AppendTargetName(buildFileName)
+		buildFileProperties, err := getSourceFileProperties(ctx, e, buildFileLabel)
+		if err != nil || buildFileProperties.IsSet() {
+			return buildFileLabel, buildFileProperties, err
+		}
+	}
+	return label.CanonicalLabel{}, model_core.Message[model_filesystem_pb.FilePropertiesView, TReference]{}, nil
+}
+
 type jsonOrderedMapEntry[T any] struct {
 	key   string
 	value T
