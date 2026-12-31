@@ -73,10 +73,7 @@ func NewProllyChunkerFactory[TNode builderNode, TMetadata model_core.ReferenceMe
 }
 
 func (cf *prollyChunkerFactory[TNode, TMetadata]) NewChunker() Chunker[TNode, TMetadata] {
-	return &prollyChunker[TNode, TMetadata]{
-		factory:              cf,
-		cumulativeSizesBytes: []int{0},
-	}
+	return &prollyChunker[TNode, TMetadata]{factory: cf}
 }
 
 type prollyChunker[TNode builderNode, TMetadata model_core.ReferenceMetadata] struct {
@@ -85,14 +82,23 @@ type prollyChunker[TNode builderNode, TMetadata model_core.ReferenceMetadata] st
 	// Nodes that have been pushed, but not popped yet.
 	nodes model_core.PatchedMessageList[TNode, TMetadata]
 
+	// The total size of all nodes.
+	sizeBytes int
+
 	// The total size of nodes[:i] is stored at index i. This list
-	// is thus one element longer than the list of nodes.
+	// is guaranteed to be complete (i.e., one element longer than
+	// the list of nodes) only if the nodes combined have the
+	// minimum size. No cuts can be placed otherwise, meaning that
+	// levels of the B-tree that only consist of a small number of
+	// nodes don't need it.
 	cumulativeSizesBytes []int
 
 	// The hash of the node at index i, which is used to determine
 	// the suitability of placing a cut after it, and the ones
 	// before it. Hashes are only computed if the nodes are going to
-	// be stored in at least two objects.
+	// be stored in at least two objects. Just like
+	// cumulativeSizesBytes, this list may be shorter if the nodes
+	// don't have the minimum size.
 	hashes []uint64
 
 	// The number of leading nodes for which there is no need to
@@ -105,6 +111,13 @@ type prollyChunker[TNode builderNode, TMetadata model_core.ReferenceMetadata] st
 	marshaledNode []byte
 }
 
+// getNodeSizeBytes returns the size that a node contributes to the size
+// of the object in which it is stored.
+func (c *prollyChunker[TNode, TMetadata]) getNodeSizeBytes(node model_core.PatchedMessage[TNode, TMetadata]) int {
+	messageSizeBytes, _ := node.Message.ComputeSize()
+	return node.Patcher.GetReferencesSizeBytes() + c.factory.elementOverheadBytes + int(messageSizeBytes)
+}
+
 // isLargeEnough returns true if the nodes in range [start, end) may be
 // stored in an object. This is the case if the nodes have the minimum
 // size, and the object does not consist of a single parent node, as
@@ -112,15 +125,22 @@ type prollyChunker[TNode builderNode, TMetadata model_core.ReferenceMetadata] st
 func (c *prollyChunker[TNode, TMetadata]) isLargeEnough(start, end int) bool {
 	cf := c.factory
 	count := end - start
-	return c.cumulativeSizesBytes[end]-c.cumulativeSizesBytes[start] >= cf.minimumSizeBytes &&
-		(count >= 2 || (count == 1 && !c.nodes[start].Message.IsParent()))
+	return c.sizeBytes >= cf.minimumSizeBytes &&
+		(count >= 2 || (count == 1 && !c.nodes[start].Message.IsParent())) &&
+		c.cumulativeSizesBytes[end]-c.cumulativeSizesBytes[start] >= cf.minimumSizeBytes
 }
 
 // getFirstCutPoint returns the first position at which a cut may be
 // placed, such that the nodes preceding it are large enough to be
-// stored in an object.
+// stored in an object. It returns false if there is no such position.
 func (c *prollyChunker[TNode, TMetadata]) getFirstCutPoint() (int, bool) {
 	cf := c.factory
+	if c.sizeBytes < cf.minimumSizeBytes {
+		// All nodes combined are not large enough. As this is
+		// the case for most nodes that are pushed into small
+		// B-trees, don't search for the cut point.
+		return 0, false
+	}
 	firstCutPoint := max(
 		sort.SearchInts(c.cumulativeSizesBytes, cf.minimumSizeBytes),
 		1,
@@ -146,11 +166,22 @@ func (c *prollyChunker[TNode, TMetadata]) PushSingle(node model_core.PatchedMess
 	// cuts are placed at the most optimal position, and the final
 	// object on this level respects the minimum number of objects
 	// and size.
-	messageSizeBytes32, _ := node.Message.ComputeSize()
-	messageSizeBytes := int(messageSizeBytes32)
-	sizeBytes := node.Patcher.GetReferencesSizeBytes() + c.factory.elementOverheadBytes + messageSizeBytes
 	c.nodes = append(c.nodes, node)
-	c.cumulativeSizesBytes = append(c.cumulativeSizesBytes, c.cumulativeSizesBytes[len(c.cumulativeSizesBytes)-1]+sizeBytes)
+	c.sizeBytes += c.getNodeSizeBytes(node)
+	if c.sizeBytes < c.factory.minimumSizeBytes {
+		return nil
+	}
+
+	// Compute the cumulative sizes of all nodes, including the ones
+	// that were pushed while they did not have the minimum size.
+	if len(c.cumulativeSizesBytes) == 0 {
+		c.cumulativeSizesBytes = append(c.cumulativeSizesBytes, 0)
+	}
+	for i := len(c.cumulativeSizesBytes) - 1; i < len(c.nodes)-1; i++ {
+		c.cumulativeSizesBytes = append(c.cumulativeSizesBytes, c.cumulativeSizesBytes[i]+c.getNodeSizeBytes(c.nodes[i]))
+		c.hashes = append(c.hashes, 0)
+	}
+	c.cumulativeSizesBytes = append(c.cumulativeSizesBytes, c.sizeBytes)
 	c.hashes = append(c.hashes, 0)
 
 	// Compute hashes of nodes that may need to be compared to
@@ -302,12 +333,16 @@ func (c *prollyChunker[TNode, TMetadata]) PopMultiple(threshold PopThreshold) mo
 	cutPoint := c.findCutPoint()
 	nodes := c.nodes[:cutPoint]
 	c.nodes = c.nodes[cutPoint:]
-	c.cumulativeSizesBytes = c.cumulativeSizesBytes[cutPoint:]
-	cutSizeBytes := c.cumulativeSizesBytes[0]
-	for i := range c.cumulativeSizesBytes {
-		c.cumulativeSizesBytes[i] -= cutSizeBytes
+	c.cumulativeSizesBytes = c.cumulativeSizesBytes[min(cutPoint, len(c.cumulativeSizesBytes)):]
+	c.sizeBytes = 0
+	if len(c.cumulativeSizesBytes) > 0 {
+		cutSizeBytes := c.cumulativeSizesBytes[0]
+		for i := range c.cumulativeSizesBytes {
+			c.cumulativeSizesBytes[i] -= cutSizeBytes
+		}
+		c.sizeBytes = c.cumulativeSizesBytes[len(c.cumulativeSizesBytes)-1]
 	}
-	c.hashes = c.hashes[cutPoint:]
+	c.hashes = c.hashes[min(cutPoint, len(c.hashes)):]
 	c.hashesComputed = max(c.hashesComputed-cutPoint, 0)
 	return nodes
 }
