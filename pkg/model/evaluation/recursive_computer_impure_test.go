@@ -841,6 +841,116 @@ func testRecursiveComputerImpure(t *testing.T, residentKeys cacheTestResidentKey
 		require.Equal(t, firstClaim.reference, storage.tags[firstClaim.keyHash])
 	})
 
+	t.Run("TaintedListedKeyAdopts", func(t *testing.T) {
+		// Like the above, but computing I taints its value.
+		// Claims can't be written for tainted values. As I is
+		// bound to the claim that X's graphlet lists, it takes
+		// the value of that claim.
+		storage := newCacheTestStorage()
+		h, getFirstClaim := newHoistingTestHarness(storage)
+		var runs atomic.Uint32
+		value, _ := h.build(ctx, t, hoistingTestFunctions(&runs, nil), hoistingTestOverrides(1), keyX)
+		require.Equal(t, uint32(2003), value)
+		firstClaim := getFirstClaim()
+		delete(storage.tags, firstClaim.keyHash)
+
+		iComputed := make(chan struct{})
+		var closeIComputed sync.Once
+		functions := hoistingTestFunctions(&runs, func() { <-iComputed })
+		functions[keyI] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			closeIComputed.Do(func() { close(iComputed) })
+			waitForEvaluation(h, keyX)
+			return 0, true
+		}
+		h.requestedKeys = []uint32{keyI}
+		h.taintedKeys = map[uint32]bool{keyI: true}
+		value, evaluations := h.build(ctx, t, functions, hoistingTestOverrides(2), keyR)
+		require.Equal(t, uint32(2003*10000+2001), value)
+		require.Equal(t, 1, evaluations[keyI])
+		require.Zero(t, evaluations[keyX])
+		require.Equal(t, firstClaim.reference, storage.tags[firstClaim.keyHash])
+	})
+
+	t.Run("TaintedKeyIsNotClaimed", func(t *testing.T) {
+		// If the value of an impure key is tainted, no claim is
+		// written for it. It is computed once by every build,
+		// until its value is no longer tainted.
+		storage := newCacheTestStorage()
+		h := newImpureTestHarness(residentKeys, storage)
+		var claims atomic.Uint32
+		storage.onClaimTag = func([sha256.Size]byte, object.LocalReference) {
+			claims.Add(1)
+		}
+		overrides := map[uint32]uint32{impureTestKeyA: 1, impureTestKeyB: 2}
+		var runs atomic.Uint32
+		h.taintedKeys = map[uint32]bool{impureTestKeyI: true}
+		for i := uint32(1); i <= 2; i++ {
+			value, evaluations := h.build(ctx, t, impureTestFunctions(&runs), overrides, impureTestKeyR)
+			require.Equal(t, impureTestRootValue(2000+runs.Load(), 1), value)
+			if residentKeys == (cacheTestResidentKeys{}) {
+				require.Equal(t, i, runs.Load())
+				require.Equal(t, 1, evaluations[impureTestKeyI])
+			}
+			require.NotZero(t, evaluations[impureTestKeyD1])
+			require.NotZero(t, evaluations[impureTestKeyD2])
+			require.Zero(t, claims.Load())
+		}
+
+		h.taintedKeys = nil
+		value, _ := h.build(ctx, t, impureTestFunctions(&runs), overrides, impureTestKeyR)
+		require.NotZero(t, claims.Load())
+		runsBefore := runs.Load()
+		value2, evaluations := h.build(ctx, t, impureTestFunctions(&runs), overrides, impureTestKeyR)
+		require.Equal(t, value, value2)
+		require.Empty(t, evaluations)
+		require.Equal(t, runsBefore, runs.Load())
+	})
+
+	t.Run("AdoptWithTaintedDependency", func(t *testing.T) {
+		// I depends on key P. A build that obtains a hit on X's
+		// graphlet binds I to the claim that the graphlet lists.
+		// If P is tainted by the time I is needed, I still takes
+		// the value of the claim, so that it is consistent with
+		// X. As the tag of the claim depends on the value of P,
+		// the claim is not written back.
+		const keyP = 12
+		newFunctions := func(runs *atomic.Uint32) map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool) {
+			functions := listTestFunctions(runs)
+			functions[keyP] = func(get func(uint32) (uint32, bool)) (uint32, bool) { return get(impureTestKeyB) }
+			functions[keyI] = func(get func(uint32) (uint32, bool)) (uint32, bool) {
+				p, ok := get(keyP)
+				return p*1000 + runs.Add(1), ok
+			}
+			return functions
+		}
+		storage := newCacheTestStorage()
+		h, getFirstClaim := newListTestHarness(storage)
+		var runs atomic.Uint32
+		h.build(ctx, t, newFunctions(&runs), listTestOverrides, keyP)
+		tagsOfP := slices.Collect(maps.Keys(storage.tags))
+		value, _ := h.build(ctx, t, newFunctions(&runs), listTestOverrides, keyX)
+		claimedI := value - 1
+		firstClaim := getFirstClaim()
+		delete(storage.tags, firstClaim.keyHash)
+		delete(storage.claimTimestamps, firstClaim.keyHash)
+
+		// P is evaluated by every build, as it is no longer
+		// cached.
+		for _, keyHash := range tagsOfP {
+			delete(storage.tags, keyHash)
+		}
+		h.taintedKeys = map[uint32]bool{keyP: true}
+		for i := 0; i < 2; i++ {
+			value, evaluations := h.build(ctx, t, newFunctions(&runs), listTestOverrides, keyZ)
+			require.Equal(t, 2*claimedI+1, value)
+			require.Zero(t, evaluations[keyI])
+			require.Zero(t, evaluations[keyX])
+			require.NotZero(t, evaluations[keyP])
+			require.NotZero(t, evaluations[keyZ])
+			require.NotContains(t, storage.tags, firstClaim.keyHash)
+		}
+	})
+
 	t.Run("IdentifyingKeyOtherIdentity", func(t *testing.T) {
 		// P is the identifying key of I. If the identity in the
 		// claim of I is not P's value, the claim is corrupt.

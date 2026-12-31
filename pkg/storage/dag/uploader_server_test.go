@@ -773,7 +773,7 @@ func TestUploaderServer(t *testing.T) {
 				Return(object.UploadObjectIncomplete[any]{
 					WantOutgoingReferencesLeases: []int{0},
 				}, nil),
-			tagUpdater.EXPECT().UpdateTag(gomock.Any(), namespace, key, signedValue, nil),
+			tagUpdater.EXPECT().UpdateTag(gomock.Any(), namespace, key, signedValue, nil).DoAndReturn(returnProvidedSignedValue),
 			leaseRenewalQueue.EXPECT().EnqueueLeaseRenewal(namespace, key, signedValue),
 		)
 

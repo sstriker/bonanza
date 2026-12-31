@@ -465,6 +465,33 @@ func newFailureCachingTestHarness(t *testing.T, actionCount int) *failureCaching
 			Build(),
 	)))
 
+	// If actions fail, their outputs are read to include the output
+	// of the command in the error message.
+	directoryAccessParametersKeyReference := util.Must(model_core.ComputeTopLevelMessageReference(
+		model_core.NewSimpleTopLevelMessage[object.LocalReference](model_core.PackAny(
+			model_analysis_pb.DirectoryAccessParameters_KeyView{}.Type(),
+			&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{},
+		)),
+		object.SHA256V1ReferenceFormat,
+	))
+	directoryAccessParametersValue := model_core.NewSimpleTopLevelMessage[object.LocalReference](util.Must(protorecord.Marshal(
+		(&model_analysis_pb.DirectoryAccessParameters_ValueBuilder{}).
+			SetDirectoryAccessParameters((&model_filesystem_pb.DirectoryAccessParametersBuilder{}).Build()).
+			Build(),
+	)))
+	fileAccessParametersKeyReference := util.Must(model_core.ComputeTopLevelMessageReference(
+		model_core.NewSimpleTopLevelMessage[object.LocalReference](model_core.PackAny(
+			model_analysis_pb.FileAccessParameters_KeyView{}.Type(),
+			&model_analysis_pb.FileAccessParameters_KeyBuilder{},
+		)),
+		object.SHA256V1ReferenceFormat,
+	))
+	fileAccessParametersValue := model_core.NewSimpleTopLevelMessage[object.LocalReference](util.Must(protorecord.Marshal(
+		(&model_analysis_pb.FileAccessParameters_ValueBuilder{}).
+			SetFileAccessParameters((&model_filesystem_pb.FileAccessParametersBuilder{}).Build()).
+			Build(),
+	)))
+
 	builds := 0
 	build := func(requested ...uint32) failureCachingTestBuildResult {
 		storage.takeUpdatedTagsCount()
@@ -549,10 +576,12 @@ func newFailureCachingTestHarness(t *testing.T, actionCount int) *failureCaching
 			/* maximumAwaitingUploadKeys = */ 0,
 			/* maximumResidentKeys = */ 0,
 			evaluation.FootprintLimits{},
-			/* hoistedKeys = */ nil,
+			/* hoistedKeys = */ evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
 		require.NoError(t, recursiveComputer.OverrideKeyState(actionEncodersKeyReference, actionEncodersValue))
+		require.NoError(t, recursiveComputer.OverrideKeyState(directoryAccessParametersKeyReference, directoryAccessParametersValue))
+		require.NoError(t, recursiveComputer.OverrideKeyState(fileAccessParametersKeyReference, fileAccessParametersValue))
 
 		// Request a key that is different for every build, so
 		// that it is always evaluated.

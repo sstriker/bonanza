@@ -146,7 +146,9 @@ func TestBlockDeviceBackedReferenceTagRecordArray(t *testing.T) {
 		// looked up.
 		tagsMap := lossymap.NewHashMap(
 			recordArray,
-			func(k *tag.Key) uint64 { return uint64(k.Hash[0]) },
+			// Hash for which the first attempt uses index 1,
+			// and the second one uses index 0.
+			func(k *tag.Key) uint64 { return 0 },
 			2,
 			tag_local.CompareValuesWithLease,
 			2,

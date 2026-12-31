@@ -793,7 +793,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumAwaitingUploadKeys = */ 0,
 			/* maximumResidentKeys = */ 0,
 			model_evaluation.FootprintLimits{},
-			/* hoistedKeys = */ nil,
+			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
 
@@ -901,7 +901,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumAwaitingUploadKeys = */ 0,
 			/* maximumResidentKeys = */ 0,
 			model_evaluation.FootprintLimits{},
-			/* hoistedKeys = */ nil,
+			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
 
@@ -960,7 +960,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumAwaitingUploadKeys = */ 0,
 			/* maximumResidentKeys = */ 0,
 			model_evaluation.FootprintLimits{},
-			/* hoistedKeys = */ nil,
+			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
 
@@ -1561,7 +1561,7 @@ func TestRecursiveComputer(t *testing.T) {
 			/* maximumAwaitingUploadKeys = */ 0,
 			/* maximumResidentKeys = */ 0,
 			model_evaluation.FootprintLimits{},
-			/* hoistedKeys = */ nil,
+			/* hoistedKeys = */ model_evaluation.NewHoistedKeys(nil),
 			/* verifyListedClaims = */ false,
 		)
 
@@ -1572,11 +1572,17 @@ func TestRecursiveComputer(t *testing.T) {
 		keyState, err := recursiveComputer.GetOrCreateKeyState(cacheTestKey(18))
 		require.NoError(t, err)
 
-		// The initial lookup yields a dependency on key 16. The
-		// subsequent lookup yields a value that is too large.
-		tagStore.EXPECT().ResolveTag(gomock.Any(), gomock.Any()).
-			Return(object.MustNewSHA256V1LocalReference("cd897b5bbc720746ba0740100714e8f98f36e3c3cda42b3d3e8c0c26884c0780", 43984, 0, 0, 0), nil).
-			Times(2)
+		// The graphlet of the key is looked up first, which
+		// yields a miss. The initial lookup of the value yields
+		// a dependency on key 16. The subsequent lookup yields
+		// a value that is too large.
+		gomock.InOrder(
+			tagStore.EXPECT().ResolveTag(gomock.Any(), gomock.Any()).
+				Return(object.LocalReference{}, status.Error(codes.NotFound, "Tag does not exist")),
+			tagStore.EXPECT().ResolveTag(gomock.Any(), gomock.Any()).
+				Return(object.MustNewSHA256V1LocalReference("cd897b5bbc720746ba0740100714e8f98f36e3c3cda42b3d3e8c0c26884c0780", 43984, 0, 0, 0), nil).
+				Times(2),
+		)
 		gomock.InOrder(
 			lookupResultReader.EXPECT().ReadObject(gomock.Any(), gomock.Any()).Return(lookupResultView(
 				(&model_evaluation_cache_pb.LookupResultBuilder{}).

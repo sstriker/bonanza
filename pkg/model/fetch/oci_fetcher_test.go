@@ -109,7 +109,7 @@ func TestOCIFetcher(t *testing.T) {
 			"oci://registry.example.com/library/../blobs/" + testOCIDigest,
 			"oci://registry.example.com/library/ubuntu/blobs/" + testOCIDigest + "?x=y",
 		} {
-			_, err := fetchAll(t, fetcher, rawURL, nil)
+			_, err := fetchAll(t, fetcher, rawURL, model_fetch.EmptyCredentialSource)
 			require.Equal(t, codes.InvalidArgument, status.Code(err), rawURL)
 		}
 	})
@@ -122,7 +122,7 @@ func TestOCIFetcher(t *testing.T) {
 		registry.requireToken = true
 		fetcher := model_fetch.NewOCIFetcher(nil, testOCIClient(registry))
 		for i := 0; i < 2; i++ {
-			data, err := fetchAll(t, fetcher, "oci://"+registry.host+"/library/ubuntu/manifests/"+testOCIDigest, nil)
+			data, err := fetchAll(t, fetcher, "oci://"+registry.host+"/library/ubuntu/manifests/"+testOCIDigest, model_fetch.EmptyCredentialSource)
 			require.NoError(t, err)
 			require.Equal(t, testOCIContents, data)
 		}
@@ -133,7 +133,7 @@ func TestOCIFetcher(t *testing.T) {
 	t.Run("BlobWithoutToken", func(t *testing.T) {
 		registry := newTestOCIRegistry(t, "p/img")
 		fetcher := model_fetch.NewOCIFetcher(nil, testOCIClient(registry))
-		data, err := fetchAll(t, fetcher, "oci://"+registry.host+"/p/img/blobs/"+testOCIDigest, nil)
+		data, err := fetchAll(t, fetcher, "oci://"+registry.host+"/p/img/blobs/"+testOCIDigest, model_fetch.EmptyCredentialSource)
 		require.NoError(t, err)
 		require.Equal(t, testOCIContents, data)
 		require.Equal(t, "", registry.lastAccept.Load())
@@ -148,7 +148,7 @@ func TestOCIFetcher(t *testing.T) {
 		fetcher := model_fetch.NewOCIFetcher(map[string][]model_fetch.OCIRegistryMirror{
 			registry.host: {{Host: mirror.host, RepositoryPrefix: "proxy-dockerhub"}},
 		}, testOCIClient(registry, mirror))
-		data, err := fetchAll(t, fetcher, "oci://"+registry.host+"/library/ubuntu/blobs/"+testOCIDigest, nil)
+		data, err := fetchAll(t, fetcher, "oci://"+registry.host+"/library/ubuntu/blobs/"+testOCIDigest, model_fetch.EmptyCredentialSource)
 		require.NoError(t, err)
 		require.Equal(t, testOCIContents, data)
 		require.Equal(t, int32(0), registry.requests.Load())
@@ -166,7 +166,7 @@ func TestOCIFetcher(t *testing.T) {
 			fetcher := model_fetch.NewOCIFetcher(map[string][]model_fetch.OCIRegistryMirror{
 				registry.host: {{Host: mirror.host}},
 			}, testOCIClient(registry, mirror))
-			data, err := fetchAll(t, fetcher, "oci://"+registry.host+"/library/ubuntu/blobs/"+testOCIDigest, nil)
+			data, err := fetchAll(t, fetcher, "oci://"+registry.host+"/library/ubuntu/blobs/"+testOCIDigest, model_fetch.EmptyCredentialSource)
 			require.NoError(t, err, statusCode)
 			require.Equal(t, testOCIContents, data)
 			require.NotZero(t, mirror.requests.Load(), statusCode)
@@ -184,7 +184,7 @@ func TestOCIFetcher(t *testing.T) {
 		fetcher := model_fetch.NewOCIFetcher(map[string][]model_fetch.OCIRegistryMirror{
 			registry.host: {{Host: mirror.host}},
 		}, testOCIClient(registry, mirror))
-		_, err := fetchAll(t, fetcher, "oci://"+registry.host+"/library/ubuntu/blobs/"+testOCIDigest, nil)
+		_, err := fetchAll(t, fetcher, "oci://"+registry.host+"/library/ubuntu/blobs/"+testOCIDigest, model_fetch.EmptyCredentialSource)
 		require.EqualError(t, err, "rpc error: code = Internal desc = "+
 			"Endpoint \"https://"+mirror.host+"/v2/library/ubuntu/blobs/"+testOCIDigest+"\": File not found, "+
 			"Endpoint \"https://"+registry.host+"/v2/library/ubuntu/blobs/"+testOCIDigest+"\": Received unexpected HTTP response \"429 Too Many Requests\"")
@@ -192,7 +192,7 @@ func TestOCIFetcher(t *testing.T) {
 		// If all endpoints report that the file does not
 		// exist, NOT_FOUND is returned.
 		registry.statusCode = http.StatusNotFound
-		_, err = fetchAll(t, fetcher, "oci://"+registry.host+"/library/ubuntu/blobs/"+testOCIDigest, nil)
+		_, err = fetchAll(t, fetcher, "oci://"+registry.host+"/library/ubuntu/blobs/"+testOCIDigest, model_fetch.EmptyCredentialSource)
 		require.Equal(t, codes.NotFound, status.Code(err))
 	})
 
@@ -206,7 +206,7 @@ func TestOCIFetcher(t *testing.T) {
 		fetcher := model_fetch.NewOCIFetcher(map[string][]model_fetch.OCIRegistryMirror{
 			registry.host: {{Host: mirror.host}},
 		}, testOCIClient(registry, mirror))
-		_, err := fetchAll(t, fetcher, "oci://"+registry.host+"/library/ubuntu/blobs/"+testOCIDigest, nil)
+		_, err := fetchAll(t, fetcher, "oci://"+registry.host+"/library/ubuntu/blobs/"+testOCIDigest, model_fetch.EmptyCredentialSource)
 		otherDigest := sha256.Sum256([]byte("other contents"))
 		require.EqualError(t, err, "rpc error: code = InvalidArgument desc = Endpoint \"https://"+mirror.host+"/v2/library/ubuntu/blobs/"+testOCIDigest+"\" returned contents with SHA-256 hash "+hex.EncodeToString(otherDigest[:])+", while "+testOCIDigest[len("sha256:"):]+" was expected")
 	})
@@ -222,7 +222,7 @@ func TestOCIFetcher(t *testing.T) {
 		fetcher := model_fetch.NewOCIFetcher(map[string][]model_fetch.OCIRegistryMirror{
 			registry.host: {{Host: mirror.host}},
 		}, testOCIClient(registry, mirror))
-		_, err := fetchAll(t, fetcher, "oci://"+registry.host+"/library/ubuntu/blobs/"+testOCIDigest, nil)
+		_, err := fetchAll(t, fetcher, "oci://"+registry.host+"/library/ubuntu/blobs/"+testOCIDigest, model_fetch.EmptyCredentialSource)
 		require.Equal(t, codes.PermissionDenied, status.Code(err))
 		require.EqualError(t, err, "rpc error: code = PermissionDenied desc = Received HTTP response \"403 Forbidden\"")
 	})

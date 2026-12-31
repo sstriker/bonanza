@@ -53,6 +53,8 @@ func TestTargetActionResultExecutionTimeout(t *testing.T) {
 	e.EXPECT().GetActionEncodersObject(gomock.Any()).Return(bct.newActionEncoders(), true)
 	e.EXPECT().GetDirectoryAccessParametersObject(gomock.Any()).
 		Return(&model_analysis.DirectoryReaders[model_core.CreatedObjectTree]{}, true)
+	e.EXPECT().GetActionCredentialHostsValue(gomock.Any()).
+		Return(testMessageBuilderView[model_analysis_pb.ActionCredentialHosts_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](&model_analysis_pb.ActionCredentialHosts_ValueBuilder{})))
 	e.EXPECT().GetSuccessfulActionResultValue(gomock.Any()).
 		DoAndReturn(func(key model_core.PatchedMessage[*model_analysis_pb.SuccessfulActionResult_KeyBuilder, model_core.CreatedObjectTree]) model_core.Message[model_analysis_pb.SuccessfulActionResult_ValueView, model_core.CreatedObjectTree] {
 			key.Patcher.SortAndSetReferences()

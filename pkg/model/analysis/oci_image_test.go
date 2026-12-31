@@ -70,6 +70,15 @@ func testOCIFileContentsKey(kind string, hash []byte) *model_analysis_pb.HttpFil
 			Build())
 }
 
+// eqOCIFileContentsKey matches the key of HTTPFileContents for a
+// manifest or blob of a registry, which contains a message and is thus
+// accompanied by its outgoing references.
+func eqOCIFileContentsKey(kind string, hash []byte) gomock.Matcher {
+	return eqPatchedBuilder(func(*model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.HttpFileContents_KeyBuilder {
+		return testOCIFileContentsKey(kind, hash)
+	})
+}
+
 // newOCIFileContentsValue returns the value of HTTPFileContents for a
 // manifest or blob of a registry, as the fetcher would.
 func (bct *baseComputerTester) newOCIFileContentsValue(ctx context.Context, t *testing.T, data []byte) model_core.Message[model_analysis_pb.HttpFileContents_ValueView, model_core.CreatedObjectTree] {
@@ -145,7 +154,7 @@ func TestOciImageManifest(t *testing.T) {
 			Return(bct.newFileReader(), true)
 		var hashArray [sha256.Size]byte
 		copy(hashArray[:], hash)
-		e.EXPECT().GetHTTPFileContentsValue(eqKey(testOCIFileContentsKey("manifests", hash))).
+		e.EXPECT().GetHTTPFileContentsValue(eqOCIFileContentsKey("manifests", hash)).
 			Return(bct.newOCIFileContentsValue(ctx, t, registry[hashArray]))
 		key := (&model_analysis_pb.OciImageManifest_KeyBuilder{}).
 			SetImage(testOCIImageReference(hash).Build())
@@ -339,11 +348,11 @@ func TestOciImageContents(t *testing.T) {
 	t.Run("MissingLayers", func(t *testing.T) {
 		// All layers should be requested at once.
 		e := newEnvironment(t, manifestHash)
-		e.EXPECT().GetHTTPFileContentsValue(eqKey(testOCIFileContentsKey("manifests", manifestHash))).
+		e.EXPECT().GetHTTPFileContentsValue(eqOCIFileContentsKey("manifests", manifestHash)).
 			Return(bct.newOCIFileContentsValue(ctx, t, registry[[sha256.Size]byte(manifestHash)]))
 		for _, layer := range layers {
 			hash := sha256.Sum256(layer.data)
-			e.EXPECT().GetHTTPFileContentsValue(eqKey(testOCIFileContentsKey("blobs", hash[:]))).
+			e.EXPECT().GetHTTPFileContentsValue(eqOCIFileContentsKey("blobs", hash[:])).
 				Return(model_core.Message[model_analysis_pb.HttpFileContents_ValueView, model_core.CreatedObjectTree]{})
 		}
 		_, err := computeOCIImageContents(e, manifestHash)
@@ -352,12 +361,12 @@ func TestOciImageContents(t *testing.T) {
 
 	t.Run("Success", func(t *testing.T) {
 		e := newEnvironment(t, manifestHash)
-		e.EXPECT().GetHTTPFileContentsValue(eqKey(testOCIFileContentsKey("manifests", manifestHash))).
+		e.EXPECT().GetHTTPFileContentsValue(eqOCIFileContentsKey("manifests", manifestHash)).
 			Return(bct.newOCIFileContentsValue(ctx, t, registry[[sha256.Size]byte(manifestHash)]))
 		for _, layer := range layers {
 			hash := sha256.Sum256(layer.data)
 			layerFile := bct.newOCIFileContentsValue(ctx, t, layer.data)
-			e.EXPECT().GetHTTPFileContentsValue(eqKey(testOCIFileContentsKey("blobs", hash[:]))).
+			e.EXPECT().GetHTTPFileContentsValue(eqOCIFileContentsKey("blobs", hash[:])).
 				Return(layerFile)
 
 			// Layers should be extracted with whiteouts
@@ -395,7 +404,7 @@ func TestOciImageContents(t *testing.T) {
 			"manifests": []any{map[string]any{"digest": testOCIDigest(manifestHash), "platform": map[string]any{"os": "linux", "architecture": "amd64"}}},
 		})
 		e := newEnvironment(t, indexHash)
-		e.EXPECT().GetHTTPFileContentsValue(eqKey(testOCIFileContentsKey("manifests", indexHash))).
+		e.EXPECT().GetHTTPFileContentsValue(eqOCIFileContentsKey("manifests", indexHash)).
 			Return(bct.newOCIFileContentsValue(ctx, t, registry[[sha256.Size]byte(indexHash)]))
 		_, err := computeOCIImageContents(e, indexHash)
 		require.EqualError(t, err, "manifest registry.example.com/p/img@"+testOCIDigest(indexHash)+" is an image index, while an image manifest was expected")
@@ -407,7 +416,7 @@ func TestOciImageContents(t *testing.T) {
 			"layers":    []any{map[string]any{"mediaType": "application/vnd.oci.image.layer.v1.tar+bzip2", "digest": testOCIDigest(manifestHash)}},
 		})
 		e := newEnvironment(t, hash)
-		e.EXPECT().GetHTTPFileContentsValue(eqKey(testOCIFileContentsKey("manifests", hash))).
+		e.EXPECT().GetHTTPFileContentsValue(eqOCIFileContentsKey("manifests", hash)).
 			Return(bct.newOCIFileContentsValue(ctx, t, registry[[sha256.Size]byte(hash)]))
 		_, err := computeOCIImageContents(e, hash)
 		require.EqualError(t, err, "manifest registry.example.com/p/img@"+testOCIDigest(hash)+": layer 0 has unsupported media type \"application/vnd.oci.image.layer.v1.tar+bzip2\"")
@@ -419,7 +428,7 @@ func TestOciImageContents(t *testing.T) {
 			"layers":    []any{map[string]any{"mediaType": "application/vnd.oci.image.layer.v1.tar", "digest": "sha512:0123"}},
 		})
 		e := newEnvironment(t, hash)
-		e.EXPECT().GetHTTPFileContentsValue(eqKey(testOCIFileContentsKey("manifests", hash))).
+		e.EXPECT().GetHTTPFileContentsValue(eqOCIFileContentsKey("manifests", hash)).
 			Return(bct.newOCIFileContentsValue(ctx, t, registry[[sha256.Size]byte(hash)]))
 		_, err := computeOCIImageContents(e, hash)
 		require.EqualError(t, err, "manifest registry.example.com/p/img@"+testOCIDigest(hash)+": layer 0: digest \"sha512:0123\" does not use SHA-256")
@@ -449,12 +458,12 @@ func TestOciImageConfig(t *testing.T) {
 			Return(bct.newActionEncoders(), true)
 		e.EXPECT().GetFileAccessParametersObject(eqKey(&model_analysis_pb.FileAccessParameters_KeyBuilder{})).
 			Return(bct.newFileReader(), true)
-		e.EXPECT().GetHTTPFileContentsValue(eqKey(testOCIFileContentsKey("manifests", manifestHash))).
+		e.EXPECT().GetHTTPFileContentsValue(eqOCIFileContentsKey("manifests", manifestHash)).
 			Return(bct.newOCIFileContentsValue(ctx, t, registry[[sha256.Size]byte(manifestHash)]))
 		return e
 	}
 	computeImageConfig := func(e *MockOciImageConfigEnvironmentForTesting, configHash, manifestHash []byte) (model_analysis.PatchedOciImageConfigValue[model_core.CreatedObjectTree], error) {
-		e.EXPECT().GetHTTPFileContentsValue(eqKey(testOCIFileContentsKey("blobs", configHash))).
+		e.EXPECT().GetHTTPFileContentsValue(eqOCIFileContentsKey("blobs", configHash)).
 			Return(bct.newOCIFileContentsValue(ctx, t, registry[[sha256.Size]byte(configHash)]))
 		return bct.computer.ComputeOciImageConfigValue(
 			ctx,
@@ -506,7 +515,7 @@ func TestOciImageConfig(t *testing.T) {
 	t.Run("MissingDependency", func(t *testing.T) {
 		configHash, manifestHash := addImage(newConfig([]string{"PATH=/usr/bin"}))
 		e := newEnvironment(manifestHash)
-		e.EXPECT().GetHTTPFileContentsValue(eqKey(testOCIFileContentsKey("blobs", configHash))).
+		e.EXPECT().GetHTTPFileContentsValue(eqOCIFileContentsKey("blobs", configHash)).
 			Return(model_core.Message[model_analysis_pb.HttpFileContents_ValueView, model_core.CreatedObjectTree]{})
 		_, err := bct.computer.ComputeOciImageConfigValue(
 			ctx,

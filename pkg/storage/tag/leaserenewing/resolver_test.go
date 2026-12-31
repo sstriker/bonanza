@@ -429,8 +429,8 @@ func TestResolver(t *testing.T) {
 		"Complete OK":            10,
 		"Outdated OK":            10,
 		"RenewalDue OK":          10,
-		"Renewed OK":             40,
-		"Incomplete OK":          10,
+		"Renewed OK":             50,
+		"Incomplete OK":          20,
 		"Failed Unavailable":     10,
 		"Failed InvalidArgument": 10,
 	}, completed)
