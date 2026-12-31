@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "protorecord",
     srcs = [
+        "arena.go",
         "builder.go",
         "field.go",
         "generic.go",
@@ -35,6 +36,7 @@ go_library(
 go_test(
     name = "protorecord_test",
     srcs = [
+        "arena_test.go",
         "builder_test.go",
         "embeddable_test.go",
         "export_test.go",
