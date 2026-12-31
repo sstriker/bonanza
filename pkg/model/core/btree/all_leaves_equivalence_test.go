@@ -107,21 +107,21 @@ type allLeavesEvent struct {
 
 // recordingListReader reads objects that are kept in memory, recording
 // which ones are read.
-type recordingListReader struct {
-	objects map[object.LocalReference]model_core.Message[referenceListView, object.LocalReference]
+type recordingListReader[TListView any] struct {
+	objects map[object.LocalReference]model_core.Message[TListView, object.LocalReference]
 	events  []allLeavesEvent
 }
 
-func (r *recordingListReader) ReadObject(ctx context.Context, reference model_core.Decodable[object.LocalReference]) (model_core.Message[referenceListView, object.LocalReference], error) {
+func (r *recordingListReader[TListView]) ReadObject(ctx context.Context, reference model_core.Decodable[object.LocalReference]) (model_core.Message[TListView, object.LocalReference], error) {
 	r.events = append(r.events, allLeavesEvent{objectRead: reference.Value})
 	list, ok := r.objects[reference.Value]
 	if !ok {
-		return model_core.Message[referenceListView, object.LocalReference]{}, errors.New("object not found")
+		return model_core.Message[TListView, object.LocalReference]{}, errors.New("object not found")
 	}
 	return list, nil
 }
 
-func (*recordingListReader) GetDecodingParametersSizeBytes() int {
+func (*recordingListReader[TListView]) GetDecodingParametersSizeBytes() int {
 	return 0
 }
 
@@ -176,12 +176,13 @@ func newRawMessageField(num protorecord.FieldNumber, messages ...[]byte) rawFiel
 // randomNodes generates the nodes of objects of a B-tree.
 type randomNodes struct {
 	*rand.Rand
-	degree int
+	degree  int
+	newLeaf func(randomNodes) []byte
 }
 
-// newLeaf creates a message that is used as a leaf, which is a
+// newReferenceLeaf creates a message that is used as a leaf, which is a
 // DecodableReference that may be empty or contain unknown fields.
-func (r randomNodes) newLeaf() []byte {
+func (r randomNodes) newReferenceLeaf() []byte {
 	var fields []rawField
 	if r.degree > 0 && r.IntN(3) == 0 {
 		fields = append(fields, r.newReference())
@@ -231,11 +232,11 @@ func (r randomNodes) newNode() []byte {
 	var fields []rawField
 	switch n := r.IntN(100); {
 	case n < 60 || (n < 95 && r.degree == 0):
-		fields = append(fields, newRawMessageField(1, r.newLeaf()))
+		fields = append(fields, newRawMessageField(1, r.newLeaf(r)))
 	case n < 65:
 		// Written using a schema in which the field is
 		// repeated. The last one should be used.
-		fields = append(fields, newRawMessageField(1, r.newLeaf(), r.newLeaf()))
+		fields = append(fields, newRawMessageField(1, r.newLeaf(r), r.newLeaf(r)))
 	case n < 95:
 		fields = append(fields, newRawMessageField(2, r.newParent()))
 	case n < 98:
@@ -262,6 +263,59 @@ func (r randomNodes) newList() []byte {
 	return newRawRecord(newRawMessageField(1, nodes...))
 }
 
+// forEachRandomBTree calls a function for a large number of randomly
+// generated B-trees, providing the contents of the root and all other
+// objects. Leaves are created using newLeaf. The function is also called
+// for roots that have been corrupted, but are still valid.
+func forEachRandomBTree[TListView protorecord.ParsableView[TListView]](
+	r *rand.Rand,
+	newLeaf func(randomNodes) []byte,
+	f func(objects map[object.LocalReference]model_core.Message[TListView, object.LocalReference], list model_core.Message[TListView, object.LocalReference], isCorrupted bool),
+) {
+	for range 5000 {
+		// Create the objects of a B-tree bottom up, so that it
+		// does not contain any cycles.
+		objects := map[object.LocalReference]model_core.Message[TListView, object.LocalReference]{}
+		references := &outgoingReferences{}
+		var data []byte
+		for i := range 4 {
+			data = randomNodes{Rand: r, degree: references.GetDegree(), newLeaf: newLeaf}.newList()
+			list := model_core.NewMessage(
+				util.Must(protorecord.Parse[TListView](data, references.GetDegree())),
+				object.OutgoingReferences[object.LocalReference](references),
+			)
+			f(objects, list, false)
+
+			// Leave out some objects, so that reading them fails.
+			reference := object.MustNewSHA256V1LocalReference(fmt.Sprintf("%064x", i+1), uint32(i+1), 0, 0, 0)
+			if r.IntN(20) != 0 {
+				objects[reference] = list
+			}
+			references = &outgoingReferences{
+				OutgoingReferencesList: append(append(object.OutgoingReferencesList[object.LocalReference](nil), references.OutgoingReferencesList...), reference),
+			}
+		}
+
+		// Corrupt the last object. In many cases it remains valid,
+		// but contains nodes that would not be generated above.
+		if len(data) > 0 {
+			degree := references.GetDegree() - 1
+			references = &outgoingReferences{OutgoingReferencesList: references.OutgoingReferencesList[:degree]}
+			for range 20 {
+				corrupted := append([]byte(nil), data...)
+				for range 1 + r.IntN(2) {
+					corrupted[r.IntN(len(corrupted))] ^= 1 << r.IntN(8)
+				}
+				list, err := protorecord.Parse[TListView](corrupted, degree)
+				if err != nil {
+					continue
+				}
+				f(objects, model_core.NewMessage(list, object.OutgoingReferences[object.LocalReference](references)), true)
+			}
+		}
+	}
+}
+
 func TestAllLeavesEquivalence(t *testing.T) {
 	// The number of times certain outcomes were observed, so that it
 	// can be checked that the test covers them.
@@ -273,7 +327,7 @@ func TestAllLeavesEquivalence(t *testing.T) {
 			// Also check that both behave identically if
 			// iteration is stopped after a number of leaves.
 			for _, maximumLeavesCount := range []int{math.MaxInt, 1 + r.IntN(5)} {
-				newYield := func(reader *recordingListReader) func(model_core.Message[model_core_pb.DecodableReferenceView, object.LocalReference]) bool {
+				newYield := func(reader *recordingListReader[referenceListView]) func(model_core.Message[model_core_pb.DecodableReferenceView, object.LocalReference]) bool {
 					leavesCount := 0
 					return func(leaf model_core.Message[model_core_pb.DecodableReferenceView, object.LocalReference]) bool {
 						reader.events = append(reader.events, allLeavesEvent{
@@ -285,7 +339,7 @@ func TestAllLeavesEquivalence(t *testing.T) {
 					}
 				}
 
-				expectedReader := &recordingListReader{objects: objects}
+				expectedReader := &recordingListReader[referenceListView]{objects: objects}
 				var expectedParentsSeen map[model_core.Decodable[object.LocalReference]]struct{}
 				if skipDuplicateParents {
 					expectedParentsSeen = map[model_core.Decodable[object.LocalReference]]struct{}{}
@@ -307,7 +361,7 @@ func TestAllLeavesEquivalence(t *testing.T) {
 					}
 				}
 
-				actualReader := &recordingListReader{objects: objects}
+				actualReader := &recordingListReader[referenceListView]{objects: objects}
 				var actualParentsSeen map[model_core.Decodable[object.LocalReference]]struct{}
 				var errActual error
 				if skipDuplicateParents {
@@ -340,49 +394,12 @@ func TestAllLeavesEquivalence(t *testing.T) {
 	}
 
 	r := rand.New(rand.NewPCG(1, 2))
-	for range 5000 {
-		// Create the objects of a B-tree bottom up, so that it
-		// does not contain any cycles.
-		objects := map[object.LocalReference]model_core.Message[referenceListView, object.LocalReference]{}
-		references := &outgoingReferences{}
-		var data []byte
-		for i := range 4 {
-			data = randomNodes{Rand: r, degree: references.GetDegree()}.newList()
-			list := model_core.NewMessage(
-				util.Must(protorecord.Parse[referenceListView](data, references.GetDegree())),
-				object.OutgoingReferences[object.LocalReference](references),
-			)
-			requireEquivalent(t, r, objects, list)
-
-			// Leave out some objects, so that reading them fails.
-			reference := object.MustNewSHA256V1LocalReference(fmt.Sprintf("%064x", i+1), uint32(i+1), 0, 0, 0)
-			if r.IntN(20) != 0 {
-				objects[reference] = list
-			}
-			references = &outgoingReferences{
-				OutgoingReferencesList: append(append(object.OutgoingReferencesList[object.LocalReference](nil), references.OutgoingReferencesList...), reference),
-			}
+	forEachRandomBTree(r, randomNodes.newReferenceLeaf, func(objects map[object.LocalReference]model_core.Message[referenceListView, object.LocalReference], list model_core.Message[referenceListView, object.LocalReference], isCorrupted bool) {
+		if isCorrupted {
+			outcomesCount["Corrupted list iterated"]++
 		}
-
-		// Corrupt the last object. In many cases it remains valid,
-		// but contains nodes that would not be generated above.
-		if len(data) > 0 {
-			degree := references.GetDegree() - 1
-			references = &outgoingReferences{OutgoingReferencesList: references.OutgoingReferencesList[:degree]}
-			for range 20 {
-				corrupted := append([]byte(nil), data...)
-				for range 1 + r.IntN(2) {
-					corrupted[r.IntN(len(corrupted))] ^= 1 << r.IntN(8)
-				}
-				list, err := protorecord.Parse[referenceListView](corrupted, degree)
-				if err != nil {
-					continue
-				}
-				outcomesCount["Corrupted list iterated"]++
-				requireEquivalent(t, r, objects, model_core.NewMessage(list, object.OutgoingReferences[object.LocalReference](references)))
-			}
-		}
-	}
+		requireEquivalent(t, r, objects, list)
+	})
 
 	for _, outcome := range []string{
 		"Objects read",
