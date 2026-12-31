@@ -486,10 +486,13 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 		)
 		var inputFileFactory model_filesystem_virtual.FileFactory
 		if command.Message.GetNeedsWritableInputFiles() {
+			// Chunks of modified files may be read again
+			// while uploading the result, at which point
+			// ctxWithIOError is canceled.
 			inputFileFactory = model_filesystem_virtual.NewStatefulHandleAllocatingFileFactory(
 				model_filesystem_virtual.NewMutationTrackingFileFactory(
 					model_filesystem_virtual.NewObjectInitializedFileFactory(
-						ctxWithIOError,
+						ctx,
 						inputFileReader,
 						fileAllocator,
 					),
