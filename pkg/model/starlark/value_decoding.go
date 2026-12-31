@@ -29,6 +29,7 @@ type ValueReaders[TReference any] struct {
 	CompiledProgramFunctions model_parser.MessageObjectReader[TReference, list_pb.ListView[model_starlark_pb.CompiledProgram_FunctionNodeView]]
 	PackageGroupPackage      model_parser.MessageObjectReader[TReference, list_pb.ListView[model_starlark_pb.PackageGroup_PackageNodeView]]
 	PackageGroupSubpackages  model_parser.MessageObjectReader[TReference, model_starlark_pb.PackageGroup_SubpackagesView]
+	StringList               model_parser.MessageObjectReader[TReference, list_pb.ListView[model_starlark_pb.TestSuite_TestNodeView]]
 
 	// Readers of lists and dicts that return views. These are used
 	// by values that are backed by storage, so that lists and

@@ -328,7 +328,3 @@ func newArgumentsBuilder[TMetadata model_core.ReferenceMetadata](ctx context.Con
 		btree.Summarizer[model_command_pb.StringTemplateView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_command_pb.StringTemplateView]{}),
 	)
 }
-
-// RawActionResultEnvironmentForTesting is used to generate mocks for
-// testing ComputeRawActionResultValue().
-type RawActionResultEnvironmentForTesting RawActionResultEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

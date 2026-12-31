@@ -47,6 +47,14 @@ func fieldBits(first bool, c byte) byte {
 	return c & 0x7f
 }
 
+// isSingleGroup returns whether the first byte of a presence mask is a
+// group that is not followed by any other tokens, meaning that it is
+// the entire presence mask. This is the case for records that only
+// contain fields 1 to 5. Such presence masks are always valid.
+func isSingleGroup(c byte) bool {
+	return c < 0x80 && fieldBits(true, c) != 0
+}
+
 // skipIntegerSizeBytes returns the size of the integer of a skip in a
 // validated presence mask.
 func skipIntegerSizeBytes(b []byte) int {
@@ -123,11 +131,6 @@ func presenceMaskSizeBytes(mask uint64) int {
 // MaximumRecordFieldNumber. As fields are stored in field number order,
 // these fields are stored after all others.
 func readPresenceMask(b []byte) (mask uint64, maskSizeBytes, highFieldsCount int) {
-	// Fast path: records only containing fields 1 to 5.
-	if c := b[0]; c < 0x80 && fieldBits(true, c) != 0 {
-		return uint64(c), 1, 0
-	}
-
 	pos := 0
 	for {
 		c := b[maskSizeBytes]

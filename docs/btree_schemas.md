@@ -816,8 +816,8 @@ B-trees use the following kinds of summaries:
 
 | Summary | Examples |
 | --- | --- |
-| None | `TargetActionDefinition.ArgsNode`, `Dict.EntryNode`, `Keys`, `QueryTargetList`, `TestSuite.TestNode`, `MacroExpansionContext.Definition.MacroInstanceNode`, `Command.ArgumentNode` |
-| First key | `ModuleExtensionRepos.Value.RepoNode`, `ConfiguredTarget.Value.ActionNode`, `BuildSettingOverrideList`, `ConfiguredTarget.Value.OutputNode`, `ModuleExtensionRepoMapping.Value.RepoMappingNode`, `Evaluations` |
+| None | `TargetActionDefinition.ArgsNode`, `Dict.EntryNode`, `Keys`, `QueryTargetList`, `PathNode`, `TestSuite.TestNode`, `MacroExpansionContext.Definition.MacroInstanceNode`, `Command.ArgumentNode`, `ModuleExtension.TagClass.TagNode` |
+| First key | `ModuleExtensionRepos.Value.RepoNode`, `ConfiguredTarget.Value.ActionNode`, `BuildSettingOverrideList`, `ConfiguredTarget.Value.OutputNode`, `ModuleExtensionRepoMapping.Value.RepoMappingNode`, `UsedModuleExtensions.Value.ModuleExtensionNode`, `Evaluations` |
 | First and last key | `TargetList`, `TargetLabelList` |
 | Counts | `ValueList`, `CompiledProgram.FunctionNode` (together with a first key) |
 | Counts per kind of leaf, sizes, and maxima with special values | `DirectoryEntry`, `FileContents` |

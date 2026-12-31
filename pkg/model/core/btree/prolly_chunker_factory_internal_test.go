@@ -131,15 +131,20 @@ func TestProllyChunkerFactoryTiny(t *testing.T) {
 		chunkerFactory := &prollyChunkerFactory[NodeForTesting, model_core.NoopReferenceMetadata]{}
 		chunker := chunkerFactory.NewChunker()
 
-		expectedNodes := make(model_core.PatchedMessageList[NodeForTesting, model_core.NoopReferenceMetadata], 0, 10)
+		expectedNodes := make([]NodeForTesting, 0, 10)
+		expectedPatchers := make([]*model_core.ReferencePatcher[model_core.NoopReferenceMetadata], 0, 10)
 		for i := 1000; i < 1010; i++ {
 			node := newTinyTestNode(i, false)
 			require.NoError(t, chunker.PushSingle(node))
-			expectedNodes = append(expectedNodes, node)
+			expectedNodes = append(expectedNodes, node.Message)
+			expectedPatchers = append(expectedPatchers, node.Patcher)
 		}
 
 		for i := range expectedNodes {
-			require.Equal(t, expectedNodes[i:i+1], chunker.PopMultiple(PopAll))
+			require.Equal(t, PoppedNodes[NodeForTesting, model_core.NoopReferenceMetadata]{
+				Nodes:    expectedNodes[i : i+1],
+				Patchers: expectedPatchers[i : i+1],
+			}, chunker.PopMultiple(PopAll))
 		}
 		require.Empty(t, chunker.PopMultiple(PopAll))
 	})
@@ -151,15 +156,20 @@ func TestProllyChunkerFactoryTiny(t *testing.T) {
 		chunkerFactory := &prollyChunkerFactory[NodeForTesting, model_core.NoopReferenceMetadata]{}
 		chunker := chunkerFactory.NewChunker()
 
-		expectedNodes := make(model_core.PatchedMessageList[NodeForTesting, model_core.NoopReferenceMetadata], 0, 10)
+		expectedNodes := make([]NodeForTesting, 0, 10)
+		expectedPatchers := make([]*model_core.ReferencePatcher[model_core.NoopReferenceMetadata], 0, 10)
 		for i := 1000; i < 1010; i++ {
 			node := newTinyTestNode(i, true)
 			require.NoError(t, chunker.PushSingle(node))
-			expectedNodes = append(expectedNodes, node)
+			expectedNodes = append(expectedNodes, node.Message)
+			expectedPatchers = append(expectedPatchers, node.Patcher)
 		}
 
 		for i := 0; i < len(expectedNodes); i += 2 {
-			require.Equal(t, expectedNodes[i:i+2], chunker.PopMultiple(PopAll))
+			require.Equal(t, PoppedNodes[NodeForTesting, model_core.NoopReferenceMetadata]{
+				Nodes:    expectedNodes[i : i+2],
+				Patchers: expectedPatchers[i : i+2],
+			}, chunker.PopMultiple(PopAll))
 		}
 		require.Empty(t, chunker.PopMultiple(PopAll))
 	})
