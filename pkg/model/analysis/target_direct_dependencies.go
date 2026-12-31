@@ -17,10 +17,10 @@ import (
 // depends directly. The label may refer to a repo that does not exist,
 // in which case it cannot be converted to a canonical label. isExplicit
 // is set if the dependency is declared explicitly where the target is
-// declared, either in a BUILD file or in the body of a macro, as
-// opposed to being introduced by a private attribute, an attribute's
-// default value or package metadata. If it returns an error, the visit
-// is aborted.
+// declared, either in a BUILD file or in the body of a macro, or is
+// introduced by the rule's initializer, as opposed to being introduced
+// by an attribute's default value or package metadata. If it returns an
+// error, the visit is aborted.
 type targetDirectDependencyVisitor func(dependency label.ResolvedLabel, isExplicit bool) error
 
 // visitTargetDirectDependencies calls a function for each label on

@@ -202,9 +202,20 @@ func TestRuleUsageTransitionAttr(t *testing.T) {
 	})
 }
 
-func TestGetAllPublicAttrIndices(t *testing.T) {
-	// Private attrs should be omitted.
-	require.Equal(t, []uint32{0, 2, 3}, getAllPublicAttrIndices(newTestRuleDefinition().Message))
+func TestGetSettableAttrIndices(t *testing.T) {
+	newRuleDefinition := func() *model_starlark_pb.Rule_DefinitionBuilder {
+		return (&model_starlark_pb.Rule_DefinitionBuilder{}).
+			SetAttrs(protorecord.BuildRepeatedMessage(
+				(&model_starlark_pb.NamedAttrBuilder{}).SetName("_private").Build(),
+				(&model_starlark_pb.NamedAttrBuilder{}).SetName("a").Build(),
+				(&model_starlark_pb.NamedAttrBuilder{}).SetName("b").Build(),
+			))
+	}
+
+	// Private attrs can only be set by initializers.
+	require.Equal(t, []uint32{1, 2}, getSettableAttrIndices(protoToView[model_starlark_pb.Rule_DefinitionView](newRuleDefinition())))
+	require.Equal(t, []uint32{0, 1, 2}, getSettableAttrIndices(protoToView[model_starlark_pb.Rule_DefinitionView](newRuleDefinition().
+		SetInitializer((&model_starlark_pb.FunctionBuilder{}).Build()))))
 }
 
 func TestGetConfiguredRuleUsageExplicitAttrIndices(t *testing.T) {
@@ -300,6 +311,34 @@ func TestGetConfiguredRuleUsageExplicitAttrIndices(t *testing.T) {
 		)
 		require.NoError(t, err)
 		require.Equal(t, []uint32{0, 1}, indices)
+		require.True(t, needed)
+	})
+
+	t.Run("PrivateAttrSet", func(t *testing.T) {
+		// Private attrs that are set by the rule's initializer
+		// should only be part of the key if they can be read by
+		// user-defined transitions. ConfiguredRuleUsage doesn't
+		// resolve their default values.
+		ruleTarget := testMessageBuilderView[model_starlark_pb.RuleTargetView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_starlark_pb.RuleTargetBuilder{}).
+			SetPublicAttrValues(protorecord.BuildRepeatedMessage(unsetValue.Build(), explicitValue.Build(), unsetValue.Build())).
+			SetPrivateAttrValues(protorecord.BuildRepeatedMessage((&model_starlark_pb.RuleTarget_PrivateAttrValueBuilder{}).
+				SetName("_private").
+				SetValueParts(protorecord.BuildRepeatedMessage(newValueSelectGroup(newStringValue("explicit")).Build())).Build()))))
+
+		indices, needed, err := getConfiguredRuleUsageExplicitAttrIndices(
+			protoToView[model_starlark_pb.Rule_DefinitionView](newRuleDefinition(targetTransition)),
+			ruleTarget,
+		)
+		require.NoError(t, err)
+		require.Equal(t, []uint32{1}, indices)
+		require.False(t, needed)
+
+		indices, needed, err = getConfiguredRuleUsageExplicitAttrIndices(
+			protoToView[model_starlark_pb.Rule_DefinitionView](newRuleDefinition(userDefinedTransition)),
+			ruleTarget,
+		)
+		require.NoError(t, err)
+		require.Equal(t, []uint32{1, 2}, indices)
 		require.True(t, needed)
 	})
 }

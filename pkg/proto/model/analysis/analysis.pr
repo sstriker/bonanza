@@ -1137,10 +1137,10 @@ message ConfiguredLabelAttr {
   // should be left unconfigured.
   repeated Entry entries = 1;
 
-  // Whether the attr's value is equal to its default value, and the
-  // labels contained in the default value have been resolved. If not
-  // set, the caller is responsible for obtaining the attr's value and
-  // resolving any labels contained within.
+  // Whether the labels contained in the attr's default value have been
+  // resolved. If not set, or if the attr was set to another value by the
+  // rule's initializer, the caller is responsible for obtaining the
+  // attr's value and resolving any labels contained within.
   bool default_value_labels_resolved = 2;
 }
 
@@ -1191,7 +1191,7 @@ message IndexedConfiguredLabelAttr {
 
 // ConfiguredRule contains properties of a rule that only depend on the
 // rule definition and the configuration in which it is evaluated, but
-// not on the values of any of its public attrs. These properties are
+// not on the values of any attrs set by targets. These properties are
 // shared by all targets of the same rule that are configured in the
 // same configuration.
 message ConfiguredRule {
@@ -1218,31 +1218,36 @@ message ConfiguredRule {
     repeated ConfiguredSubrule subrules = 2;
 
     // The values of label attrs whose outgoing edge transition does
-    // not read the values of public attrs, sorted by attr index.
-    // Transitions that do read the values of public attrs need to be
-    // applied by ConfiguredRuleUsage or the target.
+    // not read the values of attrs that may be set by targets, sorted
+    // by attr index. Transitions that do read the values of such attrs
+    // need to be applied by ConfiguredRuleUsage or the target.
+    //
+    // Attrs that may be set by targets are all public attrs and, if the
+    // rule has an initializer, all private attrs.
     //
     // For private attrs, the labels contained in the default value are
-    // resolved as well. For public attrs, they are not, as the default
-    // value may not be used by any targets. For targets that leave a
-    // public attr unset, ConfiguredRuleUsage.Value.label_attrs
-    // contains an entry for the same attr in which the labels are
-    // resolved. That entry takes precedence over the one in this list.
+    // resolved as well. These MUST be ignored by targets for which the
+    // rule's initializer set the attr. For public attrs, they are not,
+    // as the default value may not be used by any targets. For targets
+    // that leave a public attr unset,
+    // ConfiguredRuleUsage.Value.label_attrs contains an entry for the
+    // same attr in which the labels are resolved. That entry takes
+    // precedence over the one in this list.
     repeated IndexedConfiguredLabelAttr label_attrs = 3;
   }
 }
 
 // ConfiguredRuleUsage contains properties of a rule that only depend on
 // the rule definition, the configuration in which it is evaluated, and
-// the set of public attrs that are explicitly set by a target. Targets
-// that leave the same set of public attrs at their default values can
-// share these properties.
+// the set of attrs that are explicitly set by a target. Targets that
+// leave the same set of attrs at their default values can share these
+// properties.
 //
 // This function only computes properties that ConfiguredRule can't
-// compute: outgoing edge transitions that read the values of public
-// attrs that are left at their default values, and the labels contained
-// in the default values of public attrs that are left unset. If
-// neither applies to a target, it does not need to use this function.
+// compute: outgoing edge transitions that read the values of attrs that
+// are left at their default values, and the labels contained in the
+// default values of public attrs that are left unset. If neither
+// applies to a target, it does not need to use this function.
 message ConfiguredRuleUsage {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
@@ -1260,8 +1265,8 @@ message ConfiguredRuleUsage {
     // by the target. Indices MUST be sorted in strictly increasing
     // order.
     //
-    // An attr is considered to be set explicitly if its value
-    // either uses select() or is not None.
+    // An attr is considered to be set explicitly if its value either
+    // uses select() or is not None.
     //
     // If none of the rule's label attrs use user-defined transitions,
     // only the indices of public label attrs that have a default value
@@ -1272,7 +1277,7 @@ message ConfiguredRuleUsage {
   }
 
   message Value {
-    // The values of label attrs that depend on which public attrs are
+    // The values of label attrs that depend on which attrs are
     // explicitly set, sorted by attr index. Entries are present for:
     //
     // - Public attrs whose outgoing edge transition was applied by
@@ -1282,12 +1287,12 @@ message ConfiguredRuleUsage {
     //   the default value resolved. These entries take precedence over
     //   the ones in ConfiguredRule.Value.label_attrs.
     //
-    // - Attrs whose outgoing edge transition reads the values of public
-    //   attrs, but none that are explicitly set. These don't have an
-    //   entry in ConfiguredRule.Value.label_attrs.
+    // - Attrs whose outgoing edge transition reads the values of attrs
+    //   that may be set by targets, but none that are explicitly set.
+    //   These don't have an entry in ConfiguredRule.Value.label_attrs.
     //
-    // Attrs whose outgoing edge transition reads the values of public
-    // attrs that are explicitly set are absent from both lists. Their
+    // Attrs whose outgoing edge transition reads the values of attrs
+    // that are explicitly set are absent from both lists. Their
     // transition needs to be applied by the target.
     repeated IndexedConfiguredLabelAttr label_attrs = 1;
   }
@@ -2441,7 +2446,7 @@ message QueryExpansion {
 
     // Whether to follow dependencies on targets that are not
     // explicitly declared in BUILD files, such as ones that are
-    // introduced by private attributes and attribute default values.
+    // introduced by default values of public and private attributes.
     // This MUST NOT be set if the query expression does not follow
     // any dependencies, as it does not affect the results.
     bool include_implicit_deps = 2;
@@ -2476,7 +2481,7 @@ message QueryResult {
 
     // Whether to follow dependencies on targets that are not
     // explicitly declared in BUILD files, such as ones that are
-    // introduced by private attributes and attribute default values.
+    // introduced by default values of public and private attributes.
     bool include_implicit_deps = 2;
 
     // The amount of detail with which definitions of targets should
@@ -3374,7 +3379,7 @@ message TargetDependencies {
 
   // Canonical labels of the targets on which the target depends that
   // are not declared explicitly, such as ones that are introduced by
-  // private attributes and attribute default values. Labels that are
+  // default values of public and private attributes. Labels that are
   // also contained in explicit_dependencies are omitted. Sorted in the
   // order defined by label.CanonicalLabel.Compare() and free of
   // duplicates.

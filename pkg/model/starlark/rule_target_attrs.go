@@ -34,15 +34,27 @@ func AllRuleTargetAttrs[TReference any](
 	return func(yield func(model_starlark_pb.NamedAttrView, model_core.Message[protorecord.RepeatedMessage[model_starlark_pb.Select_GroupView], TReference]) bool) {
 		publicAttrValues := ruleTarget.Message.GetPublicAttrValues()
 		publicAttrValuesIndex := 0
+		privateAttrValues := ruleTarget.Message.GetPrivateAttrValues()
+		privateAttrValuesIndex := 0
 		for namedAttr := range ruleDefinition.GetAttrs().Values() {
 			var selectGroups protorecord.RepeatedMessage[model_starlark_pb.Select_GroupView]
+			isSet := false
 			if !strings.HasPrefix(namedAttr.GetName(), "_") {
 				if publicAttrValuesIndex >= publicAttrValues.Len() {
 					*errOut = errors.New("rule target has fewer public attr values than the rule definition has public attrs")
 					return
 				}
 				selectGroups = publicAttrValues.At(publicAttrValuesIndex).GetValueParts()
+				isSet = true
 				publicAttrValuesIndex++
+			} else if privateAttrValuesIndex < privateAttrValues.Len() {
+				if privateAttrValue := privateAttrValues.At(privateAttrValuesIndex); privateAttrValue.GetName() == namedAttr.GetName() {
+					selectGroups = privateAttrValue.GetValueParts()
+					isSet = true
+					privateAttrValuesIndex++
+				}
+			}
+			if isSet {
 				if selectGroups.IsEmpty() {
 					*errOut = fmt.Errorf("attr %#v has no select groups", namedAttr.GetName())
 					return
@@ -57,6 +69,10 @@ func AllRuleTargetAttrs[TReference any](
 		}
 		if l := publicAttrValues.Len() - publicAttrValuesIndex; l != 0 {
 			*errOut = fmt.Errorf("rule target has %d more public attr values than the rule definition has public attrs", l)
+			return
+		}
+		if privateAttrValuesIndex < privateAttrValues.Len() {
+			*errOut = fmt.Errorf("private attr value %#v is not sorted, or does not refer to a private attr of the rule", privateAttrValues.At(privateAttrValuesIndex).GetName())
 		}
 	}
 }

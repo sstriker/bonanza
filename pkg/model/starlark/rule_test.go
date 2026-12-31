@@ -654,6 +654,119 @@ my_rule = rule(
 	require.NoError(t, err)
 }
 
+func TestRuleCallInitializerPrivateAttrs(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(t.Context(), t)
+	referenceFormat := util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1))
+	encoder := model_encoding.NewChainedDeterministicBinaryEncoder(nil)
+
+	// callRule declares a rule in a given repo that has an
+	// initializer returning an expression, and invokes it from
+	// within a BUILD file.
+	callRule := func(t *testing.T, repo, initializerResult string) (model_starlark_pb.RuleTargetView, error) {
+		objectManager := NewMockObjectManagerForTesting(ctrl)
+		targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
+			ctx,
+			model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
+			util.Must(chunking.NewParameters(16*1024, 8*(16*1024), referenceFormat)),
+			objectManager,
+			&model_starlark.ValueReaders[object.LocalReference]{},
+			model_core.NewSimpleMessage[object.LocalReference](model_starlark_pb.InheritableAttrsView{}),
+		)
+		defer targetRegistrar.Discard()
+
+		thread := newTestThread(t)
+		thread.SetLocal(model_starlark.LabelResolverKey, NewMockLabelResolver(ctrl))
+		globals, err := execBzlFile(
+			thread,
+			util.Must(label.NewCanonicalLabel("@@"+repo+"//:defs.bzl")),
+			`
+def _impl(ctx):
+    pass
+
+def _initializer(**kwargs):
+    return `+initializerResult+`
+
+my_rule = rule(
+    implementation = _impl,
+    initializer = _initializer,
+    attrs = {
+        "deps": attr.label_list(),
+        "_a": attr.bool(default = False),
+        "_b": attr.label_list(),
+        "_c": attr.bool(default = False),
+    },
+)
+`,
+			nil,
+		)
+		require.NoError(t, err)
+
+		thread.SetLocal(model_starlark.TargetRegistrarKey, targetRegistrar)
+		thread.SetLocal(model_starlark.CanonicalPackageKey, util.Must(label.NewCanonicalPackage("@@main+//foo")))
+		thread.SetLocal(model_starlark.ValueEncodingOptionsKey, &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
+			Context:                  ctx,
+			ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
+			ObjectManager:            objectManager,
+			ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, referenceFormat)),
+		})
+		if _, err := eval.Call(thread, globals["my_rule"], eval.Args{Named: []eval.NamedArg{
+			{Name: "name", Value: eval.String("t")},
+			{Name: "deps", Value: eval.NewList([]eval.Value{eval.String(":dep")})},
+		}}); err != nil {
+			return model_starlark_pb.RuleTargetView{}, err
+		}
+		return getTargetDefinition(t, targetRegistrar, "t").GetRuleTarget(), nil
+	}
+	noMatchGroup := func(v *model_starlark_pb.ValueBuilder) *model_starlark_pb.Select_GroupBuilder {
+		return (&model_starlark_pb.Select_GroupBuilder{}).
+			SetNoMatchValue(v.Build())
+	}
+
+	t.Run("Allowed", func(t *testing.T) {
+		// Values should be stored in alphabetical order,
+		// omitting private attrs that are left at their default
+		// value.
+		for _, repo := range []string{"builtins_bzl+", "builtins_core+", "rules_cc+", "rules_cc+0.2.22"} {
+			ruleTarget, err := callRule(t, repo, `kwargs | {"_c": True, "_b": kwargs["deps"], "_a": None}`)
+			require.NoError(t, err, repo)
+			require.Equal(t, 2, ruleTarget.GetPrivateAttrValues().Len())
+			protorecordtest.RequireEqual(t, (&model_starlark_pb.RuleTarget_PrivateAttrValueBuilder{}).
+				SetName("_b").
+				SetValueParts(protorecord.BuildRepeatedMessage(noMatchGroup((&model_starlark_pb.ValueBuilder{}).
+					SetList((&list_pb.ListBuilder[model_starlark_pb.ValueListView]{}).
+						SetElements(protorecord.BuildRepeatedMessage((&model_starlark_pb.ValueListBuilder{}).
+							SetLeaf((&model_starlark_pb.ValueBuilder{}).SetLabel("@@main+//foo:dep").Build()).Build())).Build())).Build())),
+				ruleTarget.GetPrivateAttrValues().At(0))
+			protorecordtest.RequireEqual(t, (&model_starlark_pb.RuleTarget_PrivateAttrValueBuilder{}).
+				SetName("_c").
+				SetValueParts(protorecord.BuildRepeatedMessage(noMatchGroup((&model_starlark_pb.ValueBuilder{}).
+					SetBool(true)).Build())),
+				ruleTarget.GetPrivateAttrValues().At(1))
+		}
+	})
+
+	t.Run("NotAllowed", func(t *testing.T) {
+		// The check should also be performed if the attr does
+		// not exist, or if its value is None.
+		for _, repo := range []string{"rules+", "my_rules_cc+"} {
+			for _, attr := range []string{`"_a": True`, `"_a": None`, `"_nonexistent": True`} {
+				_, err := callRule(t, repo, "kwargs | {"+attr+"}")
+				require.ErrorContains(t, err, "file \"@@"+repo+"//:defs.bzl\" cannot use private API")
+			}
+		}
+	})
+
+	t.Run("NonexistentAttr", func(t *testing.T) {
+		_, err := callRule(t, "rules_cc+", `kwargs | {"_nonexistent": True}`)
+		require.EqualError(t, err, "initializer returned value for attr \"_nonexistent\", which does not exist")
+	})
+
+	t.Run("InvalidValue", func(t *testing.T) {
+		_, err := callRule(t, "rules_cc+", `kwargs | {"_b": 123}`)
+		require.ErrorContains(t, err, "invalid argument \"_b\"")
+	})
+}
+
 func TestRuleCallDiscardsEncodedAttrsOnError(t *testing.T) {
 	// If an attribute of a rule target cannot be encoded (e.g.,
 	// because resolving a label requires a value that has not been

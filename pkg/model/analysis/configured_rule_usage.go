@@ -325,8 +325,9 @@ func (c *baseComputer[TReference, TMetadata]) ComputeConfiguredRuleUsageValue(ct
 			}
 
 			// The outgoing edge transition reads the values of
-			// public attrs. Apply it, providing the default
-			// values of attrs that are not explicitly set.
+			// attrs that may be set by targets. Apply it,
+			// providing the default values of attrs that are not
+			// explicitly set.
 			configuredAttr, err := c.configureRuleLabelAttr(
 				ctx,
 				e,

@@ -216,14 +216,18 @@ func (c *baseComputer[TReference, TMetadata]) configureRuleLabelAttr(
 	)
 }
 
-// getAllPublicAttrIndices returns the indices of all public attrs of a
-// rule. Providing these to newRuleUsageTransitionAttr yields an "attr"
-// parameter for transitions that only provides the values of private
-// attrs.
-func getAllPublicAttrIndices(ruleDefinition model_starlark_pb.Rule_DefinitionView) []uint32 {
+// getSettableAttrIndices returns the indices of all attrs of a rule that
+// may be explicitly set by targets. These include all public attrs. If
+// the rule has an initializer, private attrs may be set as well.
+//
+// Providing these to newRuleUsageTransitionAttr yields an "attr"
+// parameter for transitions that only provides the values of attrs that
+// are the same for all targets.
+func getSettableAttrIndices(ruleDefinition model_starlark_pb.Rule_DefinitionView) []uint32 {
+	hasInitializer := ruleDefinition.GetInitializer().IsSet()
 	var indices []uint32
 	for attrIndex, namedAttr := range ruleDefinition.GetAttrs().All() {
-		if !strings.HasPrefix(namedAttr.GetName(), "_") {
+		if hasInitializer || !strings.HasPrefix(namedAttr.GetName(), "_") {
 			indices = append(indices, uint32(attrIndex))
 		}
 	}
@@ -508,14 +512,15 @@ func (c *baseComputer[TReference, TMetadata]) ComputeConfiguredRuleValue(ctx con
 		}
 
 		// Apply the outgoing edge transitions of all label attrs,
-		// providing only the values of private attrs. Transitions
-		// that read the values of public attrs are applied by
-		// ConfiguredRuleUsage or the target instead. As private
-		// attrs always use their default value, also resolve the
-		// labels contained in them.
+		// providing only the values of attrs that can't be set by
+		// targets. Transitions that read the values of other attrs
+		// are applied by ConfiguredRuleUsage or the target
+		// instead. As private attrs almost always use their
+		// default value, also resolve the labels contained in
+		// them.
 		transitionAttr, err := newRuleUsageTransitionAttr[TReference, TMetadata](
 			ruleDefinition,
-			getAllPublicAttrIndices(ruleDefinition.Message),
+			getSettableAttrIndices(ruleDefinition.Message),
 			starlarkValueEncoders,
 		)
 		if err != nil {

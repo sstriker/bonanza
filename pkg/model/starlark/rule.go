@@ -69,6 +69,20 @@ func (r *rule[TReference, TMetadata]) Name() string {
 // register targets when a rule is invoked as part of a BUILD file.
 const TargetRegistrarKey = "target_registrar"
 
+// mayInitializersSetPrivateAttrs returns whether initializers of rules
+// declared in a given repo may set private attrs. Like in Bazel, this is
+// only permitted for the builtins and rules_cc. Unlike Bazel, packages
+// in the main repo that Bazel uses for testing and vendoring rules_cc
+// are not permitted to do so.
+func mayInitializersSetPrivateAttrs(canonicalRepo pg_label.CanonicalRepo) bool {
+	switch canonicalRepo.GetModuleInstance().GetModule().String() {
+	case "builtins_bzl", "builtins_core", "rules_cc":
+		return true
+	default:
+		return false
+	}
+}
+
 func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eval.Args) (eval.Value, error) {
 	if len(args.Positional) != 0 {
 		return nil, fmt.Errorf("got %d positional arguments, want 1", len(args.Positional))
@@ -239,6 +253,7 @@ func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eva
 		return nil, err
 	}
 
+	publicAttrsCount := len(attrNames)
 	initializer, err := r.definition.GetInitializer(thread)
 	if err != nil {
 		return nil, err
@@ -267,13 +282,37 @@ func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eva
 		if err := unpack.Dict(unpack.String, unpack.Any).UnpackInto(thread, overrides, &overrideEntries); err != nil {
 			return nil, fmt.Errorf("failed to unpack initializer return value: %w", err)
 		}
-		for name, value := range overrideEntries {
+		// Process returned values in alphabetical order. This
+		// causes private attrs to be sorted by name when placed
+		// after the public ones.
+		for _, name := range slices.Sorted(maps.Keys(overrideEntries)) {
+			value := overrideEntries[name]
 			if name == "name" {
 				// Overriding "name" is not permitted.
 				continue
 			}
+
+			if strings.HasPrefix(name, "_") {
+				ruleLabel := r.Identifier.GetCanonicalLabel()
+				if !mayInitializersSetPrivateAttrs(ruleLabel.GetCanonicalRepo()) {
+					return nil, fmt.Errorf("initializer returned value for attr %#v: file %#v cannot use private API", name, ruleLabel.String())
+				}
+				attrName, err := pg_label.NewStarlarkIdentifier(name)
+				if err != nil {
+					return nil, fmt.Errorf("initializer returned value for attr %#v: %w", name, err)
+				}
+				if _, ok := attrs[attrName]; !ok {
+					return nil, fmt.Errorf("initializer returned value for attr %#v, which does not exist", name)
+				}
+				if value != eval.None {
+					values[len(attrNames)] = value
+					attrNames = append(attrNames, attrName)
+				}
+				continue
+			}
+
 			index, ok := sort.Find(
-				len(attrNames),
+				publicAttrsCount,
 				func(i int) int { return strings.Compare(name, attrNames[i].String()) },
 			)
 			if !ok {
@@ -381,7 +420,8 @@ func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eva
 			return model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (*model_starlark_pb.Target_DefinitionBuilder, error) {
 				ec := NewValueEncodingContext(valueEncodingOptions)
 				ruleTarget := &model_starlark_pb.RuleTargetBuilder{}
-				publicAttrValues := make([]protorecord.Built[model_starlark_pb.RuleTarget_PublicAttrValueView], 0, len(attrValues))
+				publicAttrValues := make([]protorecord.Built[model_starlark_pb.RuleTarget_PublicAttrValueView], 0, publicAttrsCount)
+				privateAttrValues := make([]protorecord.Built[model_starlark_pb.RuleTarget_PrivateAttrValueView], 0, len(attrValues)-publicAttrsCount)
 				for i, attrValue := range attrValues {
 					encodedGroups, err := attrValue.EncodeGroups(
 						thread,
@@ -390,12 +430,23 @@ func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eva
 					if err != nil {
 						return nil, fmt.Errorf("attribute %#v: %w", attrNames[i].String(), err)
 					}
-					publicAttrValues = append(
-						publicAttrValues,
-						(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
-							SetValueParts(protorecord.BuildAll(encodedGroups.Merge(patcher))).
-							Build(),
-					)
+					valueParts := protorecord.BuildAll(encodedGroups.Merge(patcher))
+					if i < publicAttrsCount {
+						publicAttrValues = append(
+							publicAttrValues,
+							(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+								SetValueParts(valueParts).
+								Build(),
+						)
+					} else {
+						privateAttrValues = append(
+							privateAttrValues,
+							(&model_starlark_pb.RuleTarget_PrivateAttrValueBuilder{}).
+								SetName(attrNames[i].String()).
+								SetValueParts(valueParts).
+								Build(),
+						)
+					}
 				}
 
 				if buildSetting != nil {
@@ -506,6 +557,7 @@ func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eva
 
 				ruleTarget.
 					SetPublicAttrValues(protorecord.BuildRepeatedMessage(publicAttrValues...)).
+					SetPrivateAttrValues(protorecord.BuildRepeatedMessage(privateAttrValues...)).
 					SetRuleIdentifier(r.Identifier.String()).
 					// TODO: Also set CompatibleWith. How is
 					// it different from ExecCompatibleWith

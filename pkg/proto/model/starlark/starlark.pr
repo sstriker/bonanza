@@ -1356,6 +1356,15 @@ message RuleTarget {
     repeated Select.Group value_parts = 2;
   }
 
+  message PrivateAttrValue {
+    // The name of the attribute, including the leading underscore.
+    string name = 1;
+
+    // The value of the attribute, in the form of a sequence of select()
+    // expressions whose values need to be summed/concatenated.
+    repeated Select.Group value_parts = 2;
+  }
+
   // Identifier of the rule used by this target.
   string rule_identifier = 1;
 
@@ -1442,6 +1451,12 @@ message RuleTarget {
   // If set, the rule used by this target provides a test, and the
   // values of attributes that are specific to tests are provided.
   Test test = 8;
+
+  // Values of private attributes that were returned by the rule's
+  // initializer. Entries MUST be sorted by name, and names MUST be
+  // unique. Private attributes that are not listed use the default value
+  // stored in the rule definition.
+  repeated PrivateAttrValue private_attr_values = 9;
 }
 
 // The size of a test, which is used to determine its default timeout,

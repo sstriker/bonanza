@@ -30,11 +30,8 @@ func TestAllRuleTargetAttrs(t *testing.T) {
 		name           string
 		valuePartCount int
 	}
-	getAttrs := func(publicAttrValues ...*model_starlark_pb.RuleTarget_PublicAttrValueBuilder) ([]attr, error) {
-		ruleTarget := model_core.NewSimpleMessage[object.LocalReference](model_core.MustBuildView[model_starlark_pb.RuleTargetView](
-			(&model_starlark_pb.RuleTargetBuilder{}).
-				SetPublicAttrValues(protorecord.BuildAll(publicAttrValues)),
-		))
+	getAttrsOfRuleTarget := func(ruleTargetBuilder *model_starlark_pb.RuleTargetBuilder) ([]attr, error) {
+		ruleTarget := model_core.NewSimpleMessage[object.LocalReference](model_core.MustBuildView[model_starlark_pb.RuleTargetView](ruleTargetBuilder))
 		var attrs []attr
 		var errIter error
 		for namedAttr, valueParts := range model_starlark.AllRuleTargetAttrs(ruleDefinition, ruleTarget, &errIter) {
@@ -44,6 +41,10 @@ func TestAllRuleTargetAttrs(t *testing.T) {
 			})
 		}
 		return attrs, errIter
+	}
+	getAttrs := func(publicAttrValues ...*model_starlark_pb.RuleTarget_PublicAttrValueBuilder) ([]attr, error) {
+		return getAttrsOfRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
+			SetPublicAttrValues(protorecord.BuildAll(publicAttrValues)))
 	}
 	newPublicAttrValue := func(valueParts ...*model_starlark_pb.Select_GroupBuilder) *model_starlark_pb.RuleTarget_PublicAttrValueBuilder {
 		return (&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
@@ -99,5 +100,33 @@ func TestAllRuleTargetAttrs(t *testing.T) {
 	t.Run("TooManyValues", func(t *testing.T) {
 		_, err := getAttrs(newPublicAttrValue(noneGroup), newPublicAttrValue(noneGroup), newPublicAttrValue(noneGroup))
 		require.EqualError(t, err, "rule target has 1 more public attr values than the rule definition has public attrs")
+	})
+
+	t.Run("PrivateValues", func(t *testing.T) {
+		// Private attrs may be set by the rule's initializer. In
+		// that case they are stored by name.
+		getAttrs := func(names ...string) ([]attr, error) {
+			var privateAttrValues []*model_starlark_pb.RuleTarget_PrivateAttrValueBuilder
+			for _, name := range names {
+				privateAttrValues = append(privateAttrValues, (&model_starlark_pb.RuleTarget_PrivateAttrValueBuilder{}).
+					SetName(name).
+					SetValueParts(protorecord.BuildAll([]*model_starlark_pb.Select_GroupBuilder{
+						(&model_starlark_pb.Select_GroupBuilder{}).
+							SetNoMatchValue((&model_starlark_pb.ValueBuilder{}).SetLabel("@@main+//:dep").Build()),
+					})))
+			}
+			return getAttrsOfRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
+				SetPublicAttrValues(protorecord.BuildRepeatedMessage(newPublicAttrValue(noneGroup).Build(), newPublicAttrValue(noneGroup).Build())).
+				SetPrivateAttrValues(protorecord.BuildAll(privateAttrValues)))
+		}
+
+		attrs, err := getAttrs("_private")
+		require.NoError(t, err)
+		require.Equal(t, []attr{{"_private", 1}, {"a", 0}, {"b", 0}}, attrs)
+
+		for _, names := range [][]string{{"_nonexistent"}, {"_private", "_nonexistent"}, {"_nonexistent", "_private"}} {
+			_, err := getAttrs(names...)
+			require.EqualError(t, err, "private attr value \"_nonexistent\" is not sorted, or does not refer to a private attr of the rule")
+		}
 	})
 }

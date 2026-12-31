@@ -88,10 +88,11 @@ func isIntAttrValue(groups protorecord.RepeatedMessage[model_starlark_pb.Select_
 }
 
 // renderRuleTargetArguments renders the arguments of a call to a rule
-// whose values have been provided explicitly. As rule targets only
-// store the values of public attributes, their names need to be
-// provided separately, in the order in which they are declared by the
-// rule.
+// whose values have been provided explicitly. As rule targets don't
+// store the names of public attributes, these need to be provided
+// separately, in the order in which they are declared by the rule.
+// Private attributes that were set by the rule's initializer are
+// omitted, as they can't be provided as arguments.
 func (sr *StarlarkRenderer) renderRuleTargetArguments(ruleTarget model_core.Message[model_starlark_pb.RuleTargetView, object.LocalReference], publicAttrNames []string) []starlarkTargetArgument {
 	publicAttrValues := ruleTarget.Message.GetPublicAttrValues()
 	if publicAttrValues.Len() != len(publicAttrNames) {

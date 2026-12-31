@@ -4,11 +4,16 @@ import (
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
+	"bonanza.build/pkg/encoding/protorecord/wellknown"
+	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
+	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
+	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/starlark/eval"
 	"bonanza.build/pkg/storage/object"
 
+	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
 )
 
@@ -104,4 +109,64 @@ func TestRuleTargetAnalysisCheckAttrsNonEmpty(t *testing.T) {
 		// missing dependencies should be ignored.
 		require.NoError(t, newAnalysis(map[string]any{}).checkAttrsNonEmpty())
 	})
+}
+
+func TestRuleTargetAnalysisConfigureLabelAttrsPrivateAttrSet(t *testing.T) {
+	// ConfiguredRule resolves the labels in the default values of
+	// private attrs. These should be ignored if the rule's
+	// initializer set the attr to another value.
+	newListValue := func(elements ...protorecord.Built[model_starlark_pb.ValueListView]) *model_starlark_pb.ValueBuilder {
+		return (&model_starlark_pb.ValueBuilder{}).
+			SetList((&list_pb.ListBuilder[model_starlark_pb.ValueListView]{}).
+				SetElements(protorecord.BuildRepeatedMessage(elements...)).Build())
+	}
+	defaultValue := newListValue((&model_starlark_pb.ValueListBuilder{}).
+		SetLeaf((&model_starlark_pb.ValueBuilder{}).
+			SetLabel("@@rules_cc+//:default").Build()).Build())
+	thread := eval.NewThread(t.Context(), nil)
+	starlarkValueEncoders := &StarlarkValueEncoders[object.LocalReference, model_core.CreatedObjectTree]{}
+	a := &ruleTargetAnalysis[object.LocalReference, model_core.CreatedObjectTree]{
+		context:               t.Context(),
+		thread:                thread,
+		starlarkValueEncoders: starlarkValueEncoders,
+		targetLabel:           util.Must(label.NewCanonicalLabel("@@main+//:target")),
+		ruleIdentifier:        util.Must(label.NewCanonicalStarlarkIdentifier("@@rules_cc+//:defs.bzl%my_rule")),
+		ruleDefinition: testMessageBuilderView[model_starlark_pb.Rule_DefinitionView](model_core.NewSimpleMessage[object.LocalReference]((&model_starlark_pb.Rule_DefinitionBuilder{}).
+			SetAttrs(protorecord.BuildRepeatedMessage((&model_starlark_pb.NamedAttrBuilder{}).
+				SetName("_private").
+				SetAttr((&model_starlark_pb.AttrBuilder{}).
+					SetLabelList((&model_starlark_pb.Attr_LabelListTypeBuilder{}).
+						SetListOptions((&model_starlark_pb.Attr_CompositeOptionsBuilder{}).
+							SetAllowEmpty(true).Build()).
+						SetListValueOptions((&model_starlark_pb.Attr_LabelOptionsBuilder{}).
+							SetCfg((&model_starlark_pb.TransitionBuilder{}).
+								SetTarget((&wellknown.EmptyBuilder{}).Build()).Build()).Build()).Build()).
+					SetDefault(defaultValue.Build()).Build()).Build())))),
+		ruleTarget: testMessageBuilderView[model_starlark_pb.RuleTargetView](model_core.NewSimpleMessage[object.LocalReference]((&model_starlark_pb.RuleTargetBuilder{}).
+			SetPrivateAttrValues(protorecord.BuildRepeatedMessage((&model_starlark_pb.RuleTarget_PrivateAttrValueBuilder{}).
+				SetName("_private").
+				SetValueParts(protorecord.BuildRepeatedMessage(newValueSelectGroup(newListValue()).Build())).Build())))),
+		attrValues:               map[string]any{},
+		edgeTransitionAttrValues: map[string]any{},
+		files:                    newLabelAttrFiles[object.LocalReference, model_core.CreatedObjectTree](t.Context(), thread, &starlarkValueEncoders.Readers),
+		splitAttrValues:          map[string]any{},
+	}
+	ruleLabelAttrs := testMessageBuilderView[model_analysis_pb.ConfiguredRule_ValueView](model_core.NewSimpleMessage[object.LocalReference]((&model_analysis_pb.ConfiguredRule_ValueBuilder{}).
+		SetLabelAttrs(protorecord.BuildRepeatedMessage((&model_analysis_pb.IndexedConfiguredLabelAttrBuilder{}).
+			SetConfigured((&model_analysis_pb.ConfiguredLabelAttrBuilder{}).
+				SetEntries(protorecord.BuildRepeatedMessage((&model_analysis_pb.ConfiguredLabelAttr_EntryBuilder{}).
+					SetResolvedLabels(protorecord.BuildRepeatedString("@@rules_cc+//:default")).Build())).
+				SetDefaultValueLabelsResolved(true).Build()).Build()))))
+
+	require.NoError(t, a.configureLabelAttrs(
+		model_core.Nested(ruleLabelAttrs, ruleLabelAttrs.Message.GetLabelAttrs()),
+		model_core.NewSimpleMessage[object.LocalReference](protorecord.RepeatedMessage[model_analysis_pb.IndexedConfiguredLabelAttrView]{}),
+		/* execGroupPlatformLabels = */ nil,
+	))
+	require.False(t, a.missingDependencies)
+	value, ok := a.attrValues["_private"].(eval.List)
+	require.True(t, ok)
+	length, err := value.Len(thread)
+	require.NoError(t, err)
+	require.Zero(t, length)
 }

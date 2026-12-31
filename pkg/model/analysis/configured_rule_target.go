@@ -420,6 +420,12 @@ func (a *ruleTargetAnalysis[TReference, TMetadata]) configureLabelAttrs(
 			// Outgoing edge transition was applied as part of
 			// ConfiguredRule.
 			configuration = newLabelAttrConfigurationFromProto(ruleLabelAttr, labelOptions.GetCfg())
+			if !selectGroups.Message.IsEmpty() {
+				// ConfiguredRule resolves the default
+				// values of private attrs, even if the
+				// rule's initializer set another value.
+				configuration.defaultValueLabelsResolved = false
+			}
 		} else {
 			// Outgoing edge transition depends on attrs that
 			// are explicitly set by this target. User defined

@@ -9511,6 +9511,7 @@ type RuleTargetBuilder struct {
 	f6    protorecord.Built[InheritableAttrsView]
 	f7    protorecord.Built[RuleTarget_BuildSettingView]
 	f8    protorecord.Built[RuleTarget_TestView]
+	f9    protorecord.Built[protorecord.RepeatedMessage[RuleTarget_PrivateAttrValueView]]
 	state uint8
 }
 
@@ -9573,6 +9574,14 @@ func (b *RuleTargetBuilder) SetBuildSetting(value protorecord.Built[RuleTarget_B
 func (b *RuleTargetBuilder) SetTest(value protorecord.Built[RuleTarget_TestView]) *RuleTargetBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f8 = value
+	return b
+}
+
+// SetPrivateAttrValues sets repeated field private_attr_values. Providing an
+// unset value clears the field.
+func (b *RuleTargetBuilder) SetPrivateAttrValues(value protorecord.Built[protorecord.RepeatedMessage[RuleTarget_PrivateAttrValueView]]) *RuleTargetBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f9 = value
 	return b
 }
 
@@ -9645,14 +9654,20 @@ func (b *RuleTargetBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		payloadsSize += uint64(b.f8.SizeBytes())
 		flags |= b.f8.Flags()
 	}
+	if b.f9.IsSet() {
+		mask |= 0x400
+		elementsSize, _ := b.f9.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f9.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *RuleTargetBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [8]int
-	var layouts [8]protorecord.FieldLayout
+	var sizes [9]int
+	var layouts [9]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
@@ -9707,6 +9722,12 @@ func (b *RuleTargetBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if b.f9.IsSet() {
+		mask |= 0x400
+		size, layout := b.f9.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -9734,6 +9755,9 @@ func (b *RuleTargetBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x200 != 0 {
 		dst = b.f8.AppendTo(dst)
+	}
+	if mask&0x400 != 0 {
+		dst = b.f9.AppendTo(dst)
 	}
 	return dst
 }
@@ -9815,6 +9839,97 @@ func (b *RuleTarget_PublicAttrValueBuilder) Build() protorecord.Built[RuleTarget
 	}
 	b.state |= 0x1
 	return protorecord.BuildPayload[RuleTarget_PublicAttrValueView](b)
+}
+
+// RuleTarget_PrivateAttrValueBuilder constructs message bonanza.model.starlark.RuleTarget.PrivateAttrValue.
+type RuleTarget_PrivateAttrValueBuilder struct {
+	f1    string
+	f2    protorecord.Built[protorecord.RepeatedMessage[Select_GroupView]]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*RuleTarget_PrivateAttrValueBuilder)(nil)
+
+// SetName sets field name.
+func (b *RuleTarget_PrivateAttrValueBuilder) SetName(value string) *RuleTarget_PrivateAttrValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetValueParts sets repeated field value_parts. Providing an
+// unset value clears the field.
+func (b *RuleTarget_PrivateAttrValueBuilder) SetValueParts(value protorecord.Built[protorecord.RepeatedMessage[Select_GroupView]]) *RuleTarget_PrivateAttrValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// GetName returns the value of field name.
+func (b *RuleTarget_PrivateAttrValueBuilder) GetName() string {
+	return b.f1
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *RuleTarget_PrivateAttrValueBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		elementsSize, _ := b.f2.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f2.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *RuleTarget_PrivateAttrValueBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		size, layout := b.f2.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *RuleTarget_PrivateAttrValueBuilder) Build() protorecord.Built[RuleTarget_PrivateAttrValueView] {
+	if b == nil {
+		return protorecord.Built[RuleTarget_PrivateAttrValueView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[RuleTarget_PrivateAttrValueView](b)
 }
 
 // RuleTarget_BuildSettingBuilder constructs message bonanza.model.starlark.RuleTarget.BuildSetting.

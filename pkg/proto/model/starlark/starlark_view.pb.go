@@ -10089,6 +10089,10 @@ func (RuleTargetView) validate(r protorecord.Region, maximumDepth, linkTableSize
 			if err := protorecord.ValidateMessageField[RuleTarget_TestView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.starlark.RuleTarget", "test", err)
 			}
+		case 9:
+			if err := protorecord.ValidateMessageField[RuleTarget_PrivateAttrValueView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.starlark.RuleTarget", "private_attr_values", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -10141,6 +10145,11 @@ func (v RuleTargetView) GetTest() RuleTarget_TestView {
 	return RuleTarget_TestView{Message: protorecord.GetRecordMessage(v.Message, 8)}
 }
 
+// GetPrivateAttrValues returns the value of field private_attr_values.
+func (v RuleTargetView) GetPrivateAttrValues() protorecord.RepeatedMessage[RuleTarget_PrivateAttrValueView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[RuleTarget_PrivateAttrValueView](v.Message, 9)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v RuleTargetView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -10157,7 +10166,7 @@ func (v RuleTargetView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v RuleTargetView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x3fc, 0x3c8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x7fc, 0x7c8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
 			return RuleTarget_PublicAttrValueView{Message: element}.HasUnknownFields()
@@ -10169,6 +10178,8 @@ func (v RuleTargetView) HasUnknownFields() bool {
 			return RuleTarget_BuildSettingView{Message: element}.HasUnknownFields()
 		case 8:
 			return RuleTarget_TestView{Message: element}.HasUnknownFields()
+		case 9:
+			return RuleTarget_PrivateAttrValueView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -10258,6 +10269,113 @@ func (v RuleTarget_PublicAttrValueView) ContainsLinks() bool {
 // it.
 func (v RuleTarget_PublicAttrValueView) HasUnknownFields() bool {
 	return protorecord.RecordHasUnknownFields(v.Message, 0x8, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 2:
+			return Select_GroupView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// RuleTarget_PrivateAttrValueView is a read-only view of message bonanza.model.starlark.RuleTarget.PrivateAttrValue.
+type RuleTarget_PrivateAttrValueView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (RuleTarget_PrivateAttrValueView) FromValidatedRegion(r protorecord.Region) RuleTarget_PrivateAttrValueView {
+	return RuleTarget_PrivateAttrValueView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.starlark.RuleTarget.PrivateAttrValue. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (RuleTarget_PrivateAttrValueView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.starlark").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("RuleTarget").Build(), (&messagetype.Type_MessageBuilder{}).SetName("PrivateAttrValue").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.starlark.RuleTarget.PrivateAttrValue
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v RuleTarget_PrivateAttrValueView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (RuleTarget_PrivateAttrValueView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return RuleTarget_PrivateAttrValueView{}, err
+	}
+	return RuleTarget_PrivateAttrValueView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.starlark.RuleTarget.PrivateAttrValue.
+func (RuleTarget_PrivateAttrValueView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.starlark.RuleTarget.PrivateAttrValue", "name", err)
+			}
+		case 2:
+			if err := protorecord.ValidateMessageField[Select_GroupView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.starlark.RuleTarget.PrivateAttrValue", "value_parts", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetName returns the value of field name.
+func (v RuleTarget_PrivateAttrValueView) GetName() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// GetValueParts returns the value of field value_parts.
+func (v RuleTarget_PrivateAttrValueView) GetValueParts() protorecord.RepeatedMessage[Select_GroupView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[Select_GroupView](v.Message, 2)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v RuleTarget_PrivateAttrValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v RuleTarget_PrivateAttrValueView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v RuleTarget_PrivateAttrValueView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
 			return Select_GroupView{Message: element}.HasUnknownFields()
