@@ -242,53 +242,67 @@ def _get_label_list_attr(attr, name):
         return []
     return [v for v in value if hasattr(v, "files")]
 
+def _get_output_locations(ctx):
+    """Returns the files to which labels of predeclared outputs expand."""
+    locations = {}
+    for output_name in dir(ctx.outputs):
+        output = getattr(ctx.outputs, output_name)
+        if type(output) == type([]):
+            for o in output:
+                locations[o.label] = ([o], None)
+        elif output != None:
+            # Optional attr.output() attributes that are not set
+            # are None.
+            locations[output.label] = ([output], None)
+    return locations
+
+def _get_location_paths(directive, relative_to, locations, location_functions):
+    """Returns the paths to which the contents of a $(...) directive expand.
+
+    locations maps labels to the files they expand to, and the
+    executable to use if the label expands to multiple files in a
+    context where only a single file is permitted. If the directive is
+    not a location function, None is returned.
+    """
+    function_name, separator, label_str = directive.partition(" ")
+    if not separator or function_name not in location_functions:
+        return None
+    get_path, multiple = location_functions[function_name]
+
+    label = relative_to.relative(label_str.strip())
+    if label not in locations:
+        fail("label %s in $(%s) is not declared as a prerequisite of this rule" % (label, directive))
+    files, executable = locations[label]
+
+    if multiple:
+        if not files and executable:
+            files = [executable]
+    elif executable and len(files) != 1:
+        files = [executable]
+
+    paths = sorted([get_path(f) for f in files])
+    if multiple and not paths:
+        fail("label %s in $(%s) expression expands to no files" % (label, directive))
+    if not multiple and len(paths) != 1:
+        fail("label %s in $(%s) expression expands to %d files, please use $(%ss %s) instead" % (label, directive, len(paths), function_name, label_str))
+    return paths
+
 def _wrap_rule_ctx(ctx):
     def _expand_location(input, targets = [], label_dict = {}):
-        # Map labels to the files they expand to, and the executable to
-        # use if the label expands to multiple files in a context
-        # where only a single file is permitted.
-        all_targets = {
+        locations = {
             label: (files, None)
             for label, files in label_dict.items()
         }
         for target in targets:
-            all_targets[target.original_label] = (
+            locations[target.original_label] = (
                 target.files.to_list(),
                 target.files_to_run.executable,
             )
-        for output_name in dir(ctx.outputs):
-            output = getattr(ctx.outputs, output_name)
-            if type(output) == type([]):
-                for o in output:
-                    all_targets[o.label] = ([o], None)
-            elif output != None:
-                # Optional attr.output() attributes that are not set
-                # are None.
-                all_targets[output.label] = ([output], None)
+        locations |= _get_output_locations(ctx)
 
         def expand_directive(directive):
-            function_name, separator, label_str = directive.partition(" ")
-            if not separator or function_name not in _LOCATION_FUNCTIONS:
-                return None
-            get_path, multiple = _LOCATION_FUNCTIONS[function_name]
-
-            label = ctx.label.relative(label_str.strip())
-            if label not in all_targets:
-                fail("label %s in $(%s) is not declared as a prerequisite of this rule" % (label, directive))
-            files, executable = all_targets[label]
-
-            if multiple:
-                if not files and executable:
-                    files = [executable]
-                if not files:
-                    fail("label %s in $(%s) expression expands to no files" % (label, directive))
-                return " ".join(sorted([get_path(f) for f in files]))
-
-            if executable and len(files) != 1:
-                files = [executable]
-            if len(files) != 1:
-                fail("label %s in $(%s) expression expands to %d files, please use $(%ss %s) instead" % (label, directive, len(files), function_name, label_str))
-            return get_path(files[0])
+            paths = _get_location_paths(directive, ctx.label, locations, _LOCATION_FUNCTIONS)
+            return " ".join(paths) if paths != None else None
 
         return _expand_location_directives(input, expand_directive)
 
