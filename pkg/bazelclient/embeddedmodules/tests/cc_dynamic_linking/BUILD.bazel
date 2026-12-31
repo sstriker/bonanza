@@ -1,0 +1,126 @@
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+# There are no C++ toolchains for the platforms that are cross compiled
+# for.
+_LINUX_X86_64 = [
+    "@platforms//cpu:x86_64",
+    "@platforms//os:linux",
+]
+
+# Programs that depend on shared libraries that are declared in another
+# package. These need to be able to find their libraries without
+# LD_LIBRARY_PATH being set, regardless of whether they are run as
+# tools, as tests, or from within the runfiles directory of another
+# program.
+
+cc_binary(
+    name = "hello",
+    srcs = ["hello.cc"],
+    linkstatic = False,
+    target_compatible_with = _LINUX_X86_64,
+    deps = ["//pkg/bazelclient/embeddedmodules/tests/cc_dynamic_linking/lib:greeting"],
+)
+
+cc_library(
+    name = "top",
+    srcs = ["top.cc"],
+    hdrs = ["top.h"],
+    target_compatible_with = _LINUX_X86_64,
+    deps = ["//pkg/bazelclient/embeddedmodules/tests/cc_dynamic_linking/lib:base"],
+)
+
+cc_shared_library(
+    name = "top_shared",
+    dynamic_deps = ["//pkg/bazelclient/embeddedmodules/tests/cc_dynamic_linking/lib:base_shared"],
+    target_compatible_with = _LINUX_X86_64,
+    deps = [":top"],
+)
+
+# Shared libraries that are only depended on by other shared libraries
+# need to be listed as well. GNU ld refuses to link programs against
+# shared libraries whose dependencies it cannot find.
+_DYNAMIC_DEPS = [
+    ":top_shared",
+    "//pkg/bazelclient/embeddedmodules/tests/cc_dynamic_linking/lib:base_shared",
+]
+
+cc_binary(
+    name = "answer",
+    srcs = ["answer.cc"],
+    dynamic_deps = _DYNAMIC_DEPS,
+    target_compatible_with = _LINUX_X86_64,
+    deps = [":top"],
+)
+
+genrule(
+    name = "run_as_tools",
+    outs = ["run_as_tools.stamp"],
+    cmd = "[ \"$$($(execpath :hello))\" = hello ] && " +
+          "[ \"$$($(execpath :answer))\" = 42 ] && " +
+          "touch $@",
+    tools = [
+        ":answer",
+        ":hello",
+    ],
+)
+
+cc_binary(
+    name = "run_runfile",
+    srcs = ["run_runfile.cc"],
+    data = [
+        ":answer",
+        ":hello",
+    ],
+    target_compatible_with = _LINUX_X86_64,
+)
+
+genrule(
+    name = "run_from_runfiles",
+    outs = ["run_from_runfiles.stamp"],
+    cmd = "[ \"$$($(execpath :run_runfile) $(rlocationpath :hello))\" = hello ] && " +
+          "[ \"$$($(execpath :run_runfile) $(rlocationpath :answer))\" = 42 ] && " +
+          "touch $@",
+    tools = [
+        ":answer",
+        ":hello",
+        ":run_runfile",
+    ],
+)
+
+sh_test(
+    name = "data_test",
+    srcs = ["data_test.sh"],
+    args = [
+        "$(rlocationpath :hello)",
+        "$(rlocationpath :answer)",
+    ],
+    data = [
+        ":answer",
+        ":hello",
+    ],
+    target_compatible_with = _LINUX_X86_64,
+)
+
+cc_test(
+    name = "dynamic_test",
+    srcs = ["dynamic_test.cc"],
+    dynamic_deps = _DYNAMIC_DEPS,
+    target_compatible_with = _LINUX_X86_64,
+    deps = [
+        ":top",
+        "//pkg/bazelclient/embeddedmodules/tests/cc_dynamic_linking/lib:greeting",
+    ],
+)
+
+# Bonanza is not capable of running tests. Run it as part of the build.
+genrule(
+    name = "run_test",
+    testonly = True,
+    outs = ["run_test.stamp"],
+    cmd = "$(execpath :dynamic_test) && touch $@",
+    tools = [":dynamic_test"],
+)
