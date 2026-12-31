@@ -8,12 +8,13 @@ import (
 	"fmt"
 
 	"bonanza.build/pkg/bazelclient/formatted"
+	"bonanza.build/pkg/encoding/protorecord"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
 	model_encoding "bonanza.build/pkg/model/encoding"
 	model_evaluation "bonanza.build/pkg/model/evaluation"
+	"bonanza.build/pkg/model/evaluation/graphanalysis"
 	model_parser "bonanza.build/pkg/model/parser"
-	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	"bonanza.build/pkg/storage/object"
@@ -89,22 +90,39 @@ func (e *Evaluation) GetRequestedValue(ctx context.Context) (model_core.Message[
 		return model_core.Message[model_core_pb.OpaqueView, object.LocalReference]{}, fmt.Errorf("failed to compute reference of requested key: %w", err)
 	}
 
-	evaluationsReader := model_parser.LookupParsedObjectReader(
-		e.parsedObjectPoolIngester,
-		model_parser.NewChainedObjectParser(
-			model_parser.NewEncodedObjectParser[object.LocalReference](e.evaluationEncoder),
-			model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_evaluation_pb.EvaluationsView]](),
-		),
-	)
-	outcomesList, err := evaluationsReader.ReadObject(ctx, *e.outcomesReference)
+	readers := graphanalysis.NewOutcomesReaders(e.parsedObjectPoolIngester, e.evaluationEncoder)
+	outcomesList, err := readers.Evaluations.ReadObject(ctx, *e.outcomesReference)
 	if err != nil {
 		return model_core.Message[model_core_pb.OpaqueView, object.LocalReference]{}, fmt.Errorf("failed to read outcomes: %w", err)
 	}
-	outcomes := model_core.Nested(outcomesList, outcomesList.Message.GetElements())
-	evaluations, err := btree.Find(
+	graphlet, err := findGraphlet(ctx, readers, model_core.Nested(outcomesList, outcomesList.Message.GetElements()), keyReference)
+	if err != nil {
+		return model_core.Message[model_core_pb.OpaqueView, object.LocalReference]{}, fmt.Errorf("failed to look up requested key in outcomes: %w", err)
+	}
+	if !graphlet.IsSet() {
+		return model_core.Message[model_core_pb.OpaqueView, object.LocalReference]{}, errors.New("requested key is not present in outcomes")
+	}
+	evaluation, err := model_evaluation.GraphletGetEvaluation(ctx, readers.Graphlet, graphlet)
+	if err != nil {
+		return model_core.Message[model_core_pb.OpaqueView, object.LocalReference]{}, fmt.Errorf("failed to obtain evaluation of requested key: %w", err)
+	}
+	if !evaluation.Message.GetValue().IsSet() {
+		return model_core.Message[model_core_pb.OpaqueView, object.LocalReference]{}, errors.New("evaluation of requested key has no value")
+	}
+	return model_core.Nested(evaluation, evaluation.Message.GetValue()), nil
+}
+
+// evaluationsList is a list of evaluations, which is either stored at
+// the top level of the outcomes of a build, or nested in a graphlet.
+type evaluationsList = model_core.Message[protorecord.RepeatedMessage[model_evaluation_pb.EvaluationsView], object.LocalReference]
+
+// findGraphlet looks up the graphlet of a key in a list of evaluations.
+// If the key is not present, a message that is not set is returned.
+func findGraphlet(ctx context.Context, readers *graphanalysis.OutcomesReaders[object.LocalReference], evaluations evaluationsList, keyReference object.LocalReference) (model_core.Message[model_evaluation_pb.GraphletView, object.LocalReference], error) {
+	evaluatedKey, err := btree.Find(
 		ctx,
-		evaluationsReader,
-		outcomes,
+		readers.Evaluations,
+		evaluations,
 		model_evaluation.EvaluationsSummarizer,
 		func(leaf model_evaluation_pb.EvaluatedKeyView) int {
 			return bytes.Compare(keyReference.GetRawReference(), leaf.GetKeyReference())
@@ -113,30 +131,8 @@ func (e *Evaluation) GetRequestedValue(ctx context.Context) (model_core.Message[
 			return bytes.Compare(keyReference.GetRawReference(), firstKey)
 		},
 	)
-	if err != nil {
-		return model_core.Message[model_core_pb.OpaqueView, object.LocalReference]{}, fmt.Errorf("failed to look up requested key in outcomes: %w", err)
+	if err != nil || !evaluatedKey.IsSet() {
+		return model_core.Message[model_evaluation_pb.GraphletView, object.LocalReference]{}, err
 	}
-	if !evaluations.IsSet() {
-		return model_core.Message[model_core_pb.OpaqueView, object.LocalReference]{}, errors.New("requested key is not present in outcomes")
-	}
-	leaf := evaluations.Message
-
-	evaluation, err := model_evaluation.GraphletGetEvaluation(
-		ctx,
-		model_parser.LookupParsedObjectReader(
-			e.parsedObjectPoolIngester,
-			model_parser.NewChainedObjectParser(
-				model_parser.NewEncodedObjectParser[object.LocalReference](e.evaluationEncoder),
-				model_parser.NewProtoObjectParser[object.LocalReference, model_evaluation_pb.GraphletView](),
-			),
-		),
-		model_core.Nested(evaluations, leaf.GetGraphlet()),
-	)
-	if err != nil {
-		return model_core.Message[model_core_pb.OpaqueView, object.LocalReference]{}, fmt.Errorf("failed to obtain evaluation of requested key: %w", err)
-	}
-	if !evaluation.Message.GetValue().IsSet() {
-		return model_core.Message[model_core_pb.OpaqueView, object.LocalReference]{}, errors.New("evaluation of requested key has no value")
-	}
-	return model_core.Nested(evaluation, evaluation.Message.GetValue()), nil
+	return model_core.Nested(evaluatedKey, evaluatedKey.Message.GetGraphlet()), nil
 }

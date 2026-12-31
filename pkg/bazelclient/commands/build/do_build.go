@@ -378,6 +378,22 @@ func newEncryptingEncoders(encryptionKey []byte) protorecord.RepeatedMessage[mod
 	return protorecord.ToView((&list_pb.ListBuilder[model_encoding_pb.BinaryEncoderView]{}).SetElements(protorecord.BuildRepeatedMessage(newEncryptingEncoder(encryptionKey))).Build()).GetElements()
 }
 
+// newChunkEncoders returns the list of binary encoders that is used to
+// store chunks of files.
+func newChunkEncoders(commonFlags *arguments.CommonFlags, keys encryptionKeys) protorecord.RepeatedMessage[model_encoding_pb.BinaryEncoderView] {
+	var encoders []protorecord.Built[model_encoding_pb.BinaryEncoderView]
+	if commonFlags.RemoteCacheCompression {
+		encoders = append(
+			encoders,
+			(&model_encoding_pb.BinaryEncoderBuilder{}).
+				SetZstdCompressing((&wellknown.EmptyBuilder{}).Build()).
+				Build(),
+		)
+	}
+	encoders = append(encoders, newEncryptingEncoder(keys.fileChunks))
+	return protorecord.ToView((&list_pb.ListBuilder[model_encoding_pb.BinaryEncoderView]{}).SetElements(protorecord.BuildRepeatedMessage(encoders...)).Build()).GetElements()
+}
+
 // builtinsModuleNames contains the names of modules containing
 // Starlark code that should be loaded implicitly. builtins_core
 // provides DefaultInfo, filegroup(), platform(), etc. Bazel implements
@@ -512,17 +528,7 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	// the evaluation, and for any objects it returns (e.g., progress,
 	// results and outcomes).
 	evaluationEncoders := newEncryptingEncoders(keys.evaluation)
-	var chunkEncoderList []protorecord.Built[model_encoding_pb.BinaryEncoderView]
-	if commonFlags.RemoteCacheCompression {
-		chunkEncoderList = append(
-			chunkEncoderList,
-			(&model_encoding_pb.BinaryEncoderBuilder{}).
-				SetZstdCompressing((&wellknown.EmptyBuilder{}).Build()).
-				Build(),
-		)
-	}
-	chunkEncoderList = append(chunkEncoderList, newEncryptingEncoder(keys.fileChunks))
-	chunkEncoders := protorecord.ToView((&list_pb.ListBuilder[model_encoding_pb.BinaryEncoderView]{}).SetElements(protorecord.BuildRepeatedMessage(chunkEncoderList...)).Build()).GetElements()
+	chunkEncoders := newChunkEncoders(commonFlags, keys)
 
 	directoryEncoders := newEncryptingEncoders(keys.directories)
 	directoryAccessParameters := (&model_filesystem_pb.DirectoryAccessParametersBuilder{}).

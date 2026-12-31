@@ -213,4 +213,29 @@ to build it:
 bonanza_bazel build --config=bonanza //cmd/bb_storage
 ```
 
+# Step 6: Accessing the outputs
+
+Bonanza does not download any outputs. Instead, they can be mounted, so
+that only the parts that are accessed are read from storage. Generate a
+configuration file for mount\_directory by providing the references of
+the action and results that were printed by the build, the canonical
+label of the output, and the path at which to create the mount:
+
+```sh
+bonanza_bazel print-mount-configuration --config=bonanza \
+    "${action}:${results}" "${label}" ~/mnt > mount.json
+bazel run //cmd/mount_directory -- $PWD/mount.json
+```
+
+The path of the output below the mount is printed as well. Only files
+and directories that were built can be mounted; source files cannot. If
+the label does not correspond to a file or directory that was built,
+the labels of all of these are listed. The command uploads the root
+directory of the output to storage, so it needs write access.
+
+The configuration file contains the keys that are derived from
+`--remote_encryption_seed` to decrypt files and directories. These give
+access to all files and directories stored with that seed, not just the
+output. Treat the file like the seed itself.
+
 Enjoy!

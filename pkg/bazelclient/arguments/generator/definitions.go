@@ -405,6 +405,12 @@ var commands = map[string]command{
 		},
 		takesArguments: true,
 	},
+	"print-mount-configuration": {
+		// Inherit from "build" for the same reason as
+		// "export-archive".
+		ancestor:       "build",
+		takesArguments: true,
+	},
 	"record-build-graphs": {
 		// Inherit from "build" for the same reason as
 		// "export-archive".

@@ -42,6 +42,8 @@ func main() {
 		startupLogger.Fatal(formatted.Textf("Failed to obtain working directory: %s", err))
 	}
 
+	workingDirectoryPath := path.LocalFormat.NewParser(workingDirectory)
+
 	var workspacePath path.Parser
 	workspacePathStr := workingDirectory
 	for {
@@ -65,7 +67,7 @@ func main() {
 		path.LocalFormat,
 		workspacePath,
 		path.LocalFormat.NewParser(homeDirectory),
-		path.LocalFormat.NewParser(workingDirectory),
+		workingDirectoryPath,
 	)
 	if err != nil {
 		startupLogger.Fatal(formatted.Text(err.Error()))
@@ -89,6 +91,8 @@ func main() {
 		commands_info.DoInfo(typedCmd, workspacePath)
 	case *arguments.LicenseCommand:
 		commands_license.DoLicense()
+	case *arguments.PrintMountConfigurationCommand:
+		commands_build.DoPrintMountConfiguration(typedCmd, workingDirectoryPath)
 	case *arguments.QueryCommand:
 		commands_query.DoQuery(typedCmd, workspacePath)
 	case *arguments.RecordBuildGraphsCommand:

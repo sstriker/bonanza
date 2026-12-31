@@ -48,6 +48,8 @@ type outcomesLoader struct {
 	logger             logging.Logger
 	commonFlags        *arguments.CommonFlags
 	referenceFormat    object.ReferenceFormat
+	instanceName       object.InstanceName
+	keys               encryptionKeys
 	evaluationEncoders protorecord.RepeatedMessage[model_encoding_pb.BinaryEncoderView]
 	evaluationEncoder  model_encoding.DeterministicBinaryEncoder
 	chunkingParameters chunking.Parameters
@@ -59,6 +61,10 @@ type outcomesLoader struct {
 
 func newOutcomesLoader(logger logging.Logger, commonFlags *arguments.CommonFlags) *outcomesLoader {
 	referenceFormat := util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1))
+	instanceName, err := object.NewInstanceName(commonFlags.RemoteInstanceName)
+	if err != nil {
+		logger.Fatal(formatted.Textf("Invalid --remote_instance_name=%#v: %s", commonFlags.RemoteInstanceName, err))
+	}
 	encryptionSeed, err := base64.StdEncoding.DecodeString(commonFlags.RemoteEncryptionSeed)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to base64 decode value of --remote_encryption_seed: %s", err))
@@ -79,6 +85,8 @@ func newOutcomesLoader(logger logging.Logger, commonFlags *arguments.CommonFlags
 		logger:             logger,
 		commonFlags:        commonFlags,
 		referenceFormat:    referenceFormat,
+		instanceName:       instanceName,
+		keys:               keys,
 		evaluationEncoders: evaluationEncoders,
 		evaluationEncoder:  evaluationEncoder,
 		chunkingParameters: util.Must(chunking.NewParameters(8*1024, 8*8*1024, referenceFormat)),
@@ -218,16 +226,11 @@ func (l *outcomesLoader) loadArchive(ctx context.Context, archivePath string, ca
 
 // readAction downloads the action of a build from storage.
 func (l *outcomesLoader) readAction(ctx context.Context, remoteCacheClient grpc.ClientConnInterface, actionReference model_core.Decodable[object.LocalReference]) (model_core.Message[model_evaluation_pb.ActionView, object.LocalReference], error) {
-	var bad model_core.Message[model_evaluation_pb.ActionView, object.LocalReference]
-	instanceName, err := object.NewInstanceName(l.commonFlags.RemoteInstanceName)
-	if err != nil {
-		return bad, util.StatusWrapf(err, "Invalid --remote_instance_name=%#v", l.commonFlags.RemoteInstanceName)
-	}
 	return model_parser.NewParsedObjectReader(
 		model_parser.NewDownloadingObjectReader(
 			object_namespacemapping.NewNamespaceAddingDownloader(
 				object_grpc.NewDownloader(object_pb.NewDownloaderClient(remoteCacheClient)),
-				instanceName,
+				l.instanceName,
 			),
 		),
 		model_parser.NewChainedObjectParser(
