@@ -233,6 +233,18 @@ def _expand_location_directives(input, expand_directive):
     parts.append(input[pos:])
     return "".join(parts)
 
+def _get_label_list_attr(attr, name):
+    # Attributes having the right name, but a type other than
+    # attr.label_list() must be ignored. Targets that are not
+    # configured don't have any files.
+    #
+    # Unlike Bazel, attr.label() attributes having a user defined
+    # transition are not ignored, as their values are lists as well.
+    value = getattr(attr, name, None)
+    if type(value) != "list":
+        return []
+    return [v for v in value if hasattr(v, "files")]
+
 def _wrap_rule_ctx(ctx):
     def _expand_location(input, targets = [], label_dict = {}):
         # Map labels to the files they expand to, and the executable to
@@ -310,10 +322,31 @@ def _wrap_rule_ctx(ctx):
             symlinks = _to_symlink_entry_depset(symlinks),
             root_symlinks = _to_symlink_entry_depset(root_symlinks),
         )
-        if collect_data or collect_default:
-            # TODO: Implement this feature!
-            pass
-        return direct
+        if not collect_data and not collect_default:
+            return direct
+
+        # Bazel collects DefaultInfo.data_runfiles if collect_data is
+        # set, and DefaultInfo.default_runfiles if collect_default is
+        # set. As DefaultInfo does not distinguish between the two,
+        # both options behave identically.
+        #
+        # The default outputs of "data" are collected as well, which
+        # corresponds to Bazel's behavior when
+        # --incompatible_always_include_files_in_data is set.
+        #
+        # Like Bazel, place the collected runfiles before the ones
+        # provided explicitly.
+        data = _get_label_list_attr(ctx.attr, "data")
+        return runfiles(
+            files = depset(transitive = [dep.files for dep in data]),
+        ).merge_all(
+            [
+                dep.default_runfiles
+                for dep in data +
+                           _get_label_list_attr(ctx.attr, "srcs") +
+                           _get_label_list_attr(ctx.attr, "deps")
+            ] + [direct],
+        )
 
     ctx_fields = {
         field: getattr(ctx, field)

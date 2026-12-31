@@ -1,0 +1,104 @@
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("@rules_shell//shell:sh_library.bzl", "sh_library")
+load(":collect.bzl", "check_collected_runfiles", "check_collected_runfiles_other_types", "fixture")
+
+# ctx.runfiles(collect_data = True) and ctx.runfiles(collect_default =
+# True) collect the default outputs and runfiles of "data", and only
+# the runfiles of "srcs" and "deps". These targets fail to build if
+# something else gets collected.
+
+[
+    fixture(name = name)
+    for name in [
+        "data_fixture",
+        "dep_fixture",
+        "src_fixture",
+    ]
+]
+
+[
+    check_collected_runfiles(
+        name = "collect_" + name,
+        srcs = [
+            "src.txt",
+            ":src_fixture",
+        ],
+        collect_data = collect_data,
+        collect_default = collect_default,
+        data = [
+            "data.txt",
+            ":data_fixture",
+        ],
+        expected = expected,
+        deps = [
+            "dep.txt",
+            ":dep_fixture",
+        ],
+    )
+    for name, collect_data, collect_default, expected in [
+        ("none", False, False, []),
+    ] + [
+        (
+            name,
+            collect_data,
+            collect_default,
+            [
+                "data.txt",
+                "data_fixture.file",
+                "data_fixture.runfile",
+                "dep_fixture.runfile",
+                "src_fixture.runfile",
+            ],
+        )
+        for name, collect_data, collect_default in [
+            ("data", True, False),
+            ("default", False, True),
+            ("both", True, True),
+        ]
+    ]
+]
+
+check_collected_runfiles_other_types(
+    name = "collect_other_types",
+    srcs = ["not_a_label"],
+    collect_data = True,
+    collect_default = True,
+    data = ":data_fixture",
+    expected = [],
+    deps = {":dep_fixture": ""},
+)
+
+# "data" of a program and of the libraries it depends on needs to be
+# part of the program's runfiles directory.
+
+# sh_binary() cannot be cross compiled for Windows without a C++
+# toolchain, and the genrule() below needs a POSIX shell.
+_NOT_WINDOWS = select({
+    "@platforms//os:windows": ["@platforms//:incompatible"],
+    "//conditions:default": [],
+})
+
+sh_library(
+    name = "library",
+    data = ["library_data.txt"],
+)
+
+sh_binary(
+    name = "print_data",
+    srcs = ["print_data.sh"],
+    data = ["data.txt"],
+    target_compatible_with = _NOT_WINDOWS,
+    deps = [":library"],
+)
+
+genrule(
+    name = "run_print_data",
+    outs = ["run_print_data.stamp"],
+    cmd = "[ \"$$($(execpath :print_data) $(rlocationpath data.txt) $(rlocationpath library_data.txt))\" = \"data library_data\" ] && touch $@",
+    target_compatible_with = _NOT_WINDOWS,
+    tools = [
+        "data.txt",
+        "library_data.txt",
+        ":print_data",
+    ],
+)
