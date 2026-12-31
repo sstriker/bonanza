@@ -186,6 +186,20 @@ func (c *baseComputer[TReference, TMetadata]) ComputeUsedModuleExtensionsValue(c
 
 	labelResolver := newLabelResolver(e)
 	usedModuleExtensions := map[label.ModuleExtension]*usedModuleExtension[TMetadata]{}
+	// Tags hold the references to objects containing their attrs
+	// until they are added to the value. These need to be
+	// discarded if evaluation fails.
+	defer func() {
+		for _, ume := range usedModuleExtensions {
+			for _, meu := range ume.orderedUsers {
+				for _, tags := range meu.tagClasses {
+					for _, tag := range tags {
+						tag.Discard()
+					}
+				}
+			}
+		}
+	}()
 	isRoot := true
 	if err := c.visitModuleDotBazelFilesBreadthFirst(ctx, e, func(moduleInstance label.ModuleInstance, ignoreDevDependencies bool) dotbazel.ChildHandler {
 		h := &usedModuleExtensionExtractingModuleDotBazelHandler[TReference, TMetadata]{
