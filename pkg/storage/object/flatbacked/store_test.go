@@ -600,7 +600,7 @@ func (s completeFlatStore) DownloadObject(ctx context.Context, reference object.
 	return nil, status.Error(codes.NotFound, "Object not found")
 }
 
-func (s completeFlatStore) UploadObject(ctx context.Context, reference object.FlatReference, contents *object.Contents, childrenLeases []time.Time, wantContentsIfIncomplete bool) (object.UploadObjectResult[time.Time], error) {
+func (s completeFlatStore) UploadObject(ctx context.Context, reference object.FlatReference, contents *object.Contents, childrenLeases []time.Time, wantContentsIfIncomplete, renewLeases bool) (object.UploadObjectResult[time.Time], error) {
 	return object.UploadObjectComplete[time.Time]{Lease: s.lease}, nil
 }
 
@@ -630,7 +630,10 @@ func TestStoreConcurrentUploadObject(t *testing.T) {
 		recordCount,
 		"TestStoreConcurrentUploadObject",
 	)
-	getCutoff := func() time.Time { return now.Add(-time.Hour) }
+	getLeaseCutoffs := func() object.LeaseCutoffs {
+		cutoff := now.Add(-time.Hour)
+		return object.LeaseCutoffs{Watermark: cutoff, Completeness: cutoff, Renewal: cutoff}
+	}
 	store := object_flatbacked.NewStore(
 		completeFlatStore{
 			lease: now,
@@ -639,8 +642,7 @@ func TestStoreConcurrentUploadObject(t *testing.T) {
 			},
 		},
 		clock.SystemClock,
-		getCutoff,
-		getCutoff,
+		getLeaseCutoffs,
 		leasesMap,
 	)
 
@@ -673,7 +675,7 @@ func TestStoreConcurrentUploadObject(t *testing.T) {
 				if upload%3 == 1 {
 					providedContents = contents
 				}
-				if _, err := store.UploadObject(t.Context(), contents.GetLocalReference(), providedContents, leases, false); err != nil {
+				if _, err := store.UploadObject(t.Context(), contents.GetLocalReference(), providedContents, leases /* wantContentsIfIncomplete = */, false /* renewLeases = */, false); err != nil {
 					t.Error(err)
 					return
 				}

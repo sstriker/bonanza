@@ -356,6 +356,8 @@ func BenchmarkGlob(b *testing.B) {
 		nil,
 		semaphore.NewWeighted(1),
 		model_encoding.NewBinaryEncoderFactory(true),
+		/* credentialGrant = */ nil,
+		/* buildAuthorization = */ nil,
 	)
 	directoryReaders := &model_analysis.DirectoryReaders[model_core.CreatedObjectTree]{
 		DirectoryEntries: model_parser.LookupParsedObjectReader(

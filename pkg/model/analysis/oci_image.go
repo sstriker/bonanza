@@ -20,6 +20,12 @@ import (
 // configurations of OCI images that are read.
 const ociManifestMaximumSizeBytes = 4 << 20
 
+// noReferences can be provided to protorecord.NewEmbedded() to embed
+// messages that are known to not contain any references.
+func noReferences(int) *int {
+	panic("message was expected to not contain any references")
+}
+
 // ociPlatform is the platform of an OCI image, as stored in the
 // "platform" field of entries of image indices and in image
 // configurations.
@@ -130,8 +136,8 @@ func (m *ociManifest) isIndex() (bool, error) {
 // manifest or blob stored in the repository of an image. The fetcher
 // verifies the file against the provided SHA-256 hash, so that every
 // fetched byte is verified against the hash that the build pins.
-func getOCIFileContentsKey(image model_analysis_pb.OciImageReferenceView, kind string, sha256 []byte) *model_analysis_pb.HttpFileContents_KeyBuilder {
-	return (&model_analysis_pb.HttpFileContents_KeyBuilder{}).
+func getOCIFileContentsKey[TMetadata model_core.ReferenceMetadata](image model_analysis_pb.OciImageReferenceView, kind string, sha256 []byte) model_core.PatchedMessage[*model_analysis_pb.HttpFileContents_KeyBuilder, TMetadata] {
+	return model_core.NewSimplePatchedMessage[TMetadata]((&model_analysis_pb.HttpFileContents_KeyBuilder{}).
 		SetFetchOptions((&model_analysis_pb.HttpFetchOptionsBuilder{}).
 			SetTarget((&model_fetch_pb.TargetBuilder{}).
 				SetUrls(protorecord.BuildRepeatedString(
@@ -142,7 +148,7 @@ func getOCIFileContentsKey(image model_analysis_pb.OciImageReferenceView, kind s
 					SetHash(sha256).
 					Build()).
 				Build()).
-			Build())
+			Build()))
 }
 
 // readOCIJSON reads a manifest or configuration of an OCI image that
@@ -156,7 +162,10 @@ func readOCIJSON[TReference object.BasicReference](ctx context.Context, fileRead
 	if err != nil {
 		return fmt.Errorf("invalid file contents of %s: %w", description, err)
 	}
-	data, err := fileReader.FileReadAll(ctx, entry, ociManifestMaximumSizeBytes)
+	if sizeBytes := entry.GetEndBytes(); sizeBytes > ociManifestMaximumSizeBytes {
+		return fmt.Errorf("%s is %d bytes in size, which exceeds the permitted maximum of %d bytes", description, sizeBytes, ociManifestMaximumSizeBytes)
+	}
+	data, err := fileReader.FileReadAll(ctx, entry)
 	if err != nil {
 		return fmt.Errorf("failed to read %s: %w", description, err)
 	}

@@ -73,7 +73,7 @@ func (baseComputer[TReference, TMetadata]) ComputeOciImageContentsValue(ctx cont
 	directoryCreationParameters, gotDirectoryCreationParameters := e.GetDirectoryCreationParametersObject(&model_analysis_pb.DirectoryCreationParameters_KeyBuilder{})
 	directoryReaders, gotDirectoryReaders := e.GetDirectoryAccessParametersObject(&model_analysis_pb.DirectoryAccessParameters_KeyBuilder{})
 	fileReader, gotFileReader := e.GetFileAccessParametersObject(&model_analysis_pb.FileAccessParameters_KeyBuilder{})
-	manifestFile := e.GetHTTPFileContentsValue(getOCIFileContentsKey(imageManifest, "manifests", imageManifest.GetManifestSha256()))
+	manifestFile := e.GetHTTPFileContentsValue(getOCIFileContentsKey[TMetadata](imageManifest, "manifests", imageManifest.GetManifestSha256()))
 	if !gotDirectoryCreationParameters || !gotDirectoryReaders || !gotFileReader || !manifestFile.IsSet() {
 		return PatchedOciImageContentsValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
@@ -99,7 +99,7 @@ func (baseComputer[TReference, TMetadata]) ComputeOciImageContentsValue(ctx cont
 		if err != nil {
 			return PatchedOciImageContentsValue[TMetadata]{}, fmt.Errorf("%s: layer %d: %w", manifestDescription, i, err)
 		}
-		layerFile := e.GetHTTPFileContentsValue(getOCIFileContentsKey(imageManifest, "blobs", layerSHA256))
+		layerFile := e.GetHTTPFileContentsValue(getOCIFileContentsKey[TMetadata](imageManifest, "blobs", layerSHA256))
 		if !layerFile.IsSet() {
 			missingDependencies = true
 			continue

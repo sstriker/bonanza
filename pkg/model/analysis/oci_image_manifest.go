@@ -13,7 +13,7 @@ import (
 func (baseComputer[TReference, TMetadata]) ComputeOciImageManifestValue(ctx context.Context, key model_analysis_pb.OciImageManifest_KeyView, e OciImageManifestEnvironment[TReference, TMetadata]) (PatchedOciImageManifestValue[TMetadata], error) {
 	image := key.GetImage()
 	fileReader, gotFileReader := e.GetFileAccessParametersObject(&model_analysis_pb.FileAccessParameters_KeyBuilder{})
-	manifestFile := e.GetHTTPFileContentsValue(getOCIFileContentsKey(image, "manifests", image.GetManifestSha256()))
+	manifestFile := e.GetHTTPFileContentsValue(getOCIFileContentsKey[TMetadata](image, "manifests", image.GetManifestSha256()))
 	if !gotFileReader || !manifestFile.IsSet() {
 		return PatchedOciImageManifestValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}

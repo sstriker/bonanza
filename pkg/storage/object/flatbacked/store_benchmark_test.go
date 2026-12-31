@@ -103,7 +103,10 @@ func BenchmarkStoreUploadObject(b *testing.B) {
 
 	now := time.Now()
 	initialLease := object_flatbacked.NewLeaseFromTime(now.Add(-time.Hour))
-	getCutoff := func() time.Time { return now.Add(-2 * time.Hour) }
+	getLeaseCutoffs := func() object.LeaseCutoffs {
+		cutoff := now.Add(-2 * time.Hour)
+		return object.LeaseCutoffs{Watermark: cutoff, Completeness: cutoff, Renewal: cutoff}
+	}
 
 	// Operations return the contents and children leases to
 	// provide to UploadObject(). Only writes provide contents.
@@ -174,8 +177,7 @@ func BenchmarkStoreUploadObject(b *testing.B) {
 			store := object_flatbacked.NewStore(
 				completeFlatStore{lease: now, contents: flatParents},
 				clock.SystemClock,
-				getCutoff,
-				getCutoff,
+				getLeaseCutoffs,
 				leasesMap,
 			)
 
@@ -196,7 +198,7 @@ func BenchmarkStoreUploadObject(b *testing.B) {
 						operation := workload.operations[random.IntN(len(workload.operations))]
 						parent := parents[random.IntN(parentsCount)]
 						contents, leases := operation(random, parent, childrenLeases)
-						if _, err := store.UploadObject(b.Context(), parent.GetLocalReference(), contents, leases, false); err != nil {
+						if _, err := store.UploadObject(b.Context(), parent.GetLocalReference(), contents, leases /* wantContentsIfIncomplete = */, false /* renewLeases = */, false); err != nil {
 							b.Fatal(err)
 						}
 					}

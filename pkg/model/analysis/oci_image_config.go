@@ -14,7 +14,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeOciImageConfigValue(ctx con
 	imageManifest := key.GetImageManifest()
 	actionEncoders, gotActionEncoders := e.GetActionEncodersObject(&model_analysis_pb.ActionEncoders_KeyBuilder{})
 	fileReader, gotFileReader := e.GetFileAccessParametersObject(&model_analysis_pb.FileAccessParameters_KeyBuilder{})
-	manifestFile := e.GetHTTPFileContentsValue(getOCIFileContentsKey(imageManifest, "manifests", imageManifest.GetManifestSha256()))
+	manifestFile := e.GetHTTPFileContentsValue(getOCIFileContentsKey[TMetadata](imageManifest, "manifests", imageManifest.GetManifestSha256()))
 	if !gotActionEncoders || !gotFileReader || !manifestFile.IsSet() {
 		return PatchedOciImageConfigValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
@@ -32,7 +32,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeOciImageConfigValue(ctx con
 		return PatchedOciImageConfigValue[TMetadata]{}, fmt.Errorf("%s: configuration: %w", manifestDescription, err)
 	}
 
-	configFile := e.GetHTTPFileContentsValue(getOCIFileContentsKey(imageManifest, "blobs", configSHA256))
+	configFile := e.GetHTTPFileContentsValue(getOCIFileContentsKey[TMetadata](imageManifest, "blobs", configSHA256))
 	if !configFile.IsSet() {
 		return PatchedOciImageConfigValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}

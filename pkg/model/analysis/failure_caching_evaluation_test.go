@@ -479,6 +479,8 @@ func newFailureCachingTestHarness(t *testing.T, actionCount int) *failureCaching
 				/* buildFileBuiltins = */ nil,
 				semaphore.NewWeighted(1),
 				binaryEncoderFactory,
+				/* credentialGrant = */ nil,
+				/* buildAuthorization = */ nil,
 			)),
 			actions:           actions,
 			platformPublicKey: platformPublicKey,

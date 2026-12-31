@@ -37,6 +37,7 @@ func TestUploaderServerClaims(t *testing.T) {
 		/* objectStoreSemaphore = */ semaphore.NewWeighted(1),
 		tagResolver,
 		tagUpdater,
+		NewMockLeaseRenewalQueue(ctrl),
 		/* maximumUnfinalizedDAGsCount = */ 5,
 		object.NewLimit(object_pb.Limit_builder{
 			Count:     10,
@@ -110,7 +111,7 @@ func TestUploaderServerClaims(t *testing.T) {
 			}),
 		)
 		objectUploader.EXPECT().
-			UploadObject(gomock.Any(), namespace.WithLocalReference(rootReference), nil, nil, false).
+			UploadObject(gomock.Any(), namespace.WithLocalReference(rootReference), nil, nil, false, false).
 			Return(object.UploadObjectComplete[any]{Lease: "Lease"}, nil)
 		expectTagCalls()
 
@@ -126,7 +127,7 @@ func TestUploaderServerClaims(t *testing.T) {
 		finalizeTag := uploadClaim(t, func() {
 			gomock.InOrder(
 				tagResolver.EXPECT().ResolveTag(gomock.Any(), namespace, key, nil).
-					Return(tag.SignedValue{}, false, status.Error(codes.NotFound, "Tag not found")),
+					Return(tag.SignedValue{}, false, false, status.Error(codes.NotFound, "Tag not found")),
 				tagUpdater.EXPECT().UpdateTag(gomock.Any(), namespace, key, claim, "Lease").
 					Return(claim, nil),
 			)
@@ -141,7 +142,7 @@ func TestUploaderServerClaims(t *testing.T) {
 		finalizeTag := uploadClaim(t, func() {
 			gomock.InOrder(
 				tagResolver.EXPECT().ResolveTag(gomock.Any(), namespace, key, nil).
-					Return(otherClaim, true, nil),
+					Return(otherClaim, true, false, nil),
 				tagUpdater.EXPECT().UpdateTag(gomock.Any(), namespace, key, claim, "Lease").
 					Return(otherClaim, nil),
 			)
@@ -155,7 +156,7 @@ func TestUploaderServerClaims(t *testing.T) {
 		// replaced as having expired. Nothing is written.
 		finalizeTag := uploadClaim(t, func() {
 			tagResolver.EXPECT().ResolveTag(gomock.Any(), namespace, key, nil).
-				Return(tag.SignedValue{}, false, status.Error(codes.Unavailable, "Shard unavailable"))
+				Return(tag.SignedValue{}, false, false, status.Error(codes.Unavailable, "Shard unavailable"))
 		})
 		testutil.RequireEqualStatus(t, status.Error(codes.Unavailable, "Failed to resolve claim that is stored: Shard unavailable"), status.ErrorProto(finalizeTag.GetStatus()))
 		require.Nil(t, finalizeTag.GetSignedValue())
