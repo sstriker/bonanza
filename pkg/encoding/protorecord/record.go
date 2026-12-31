@@ -574,11 +574,10 @@ func GetRecordMessage(m Message, num FieldNumber) Message {
 // determine whether the field is present. This makes it cheap to
 // obtain messages from records that nearly always have this form.
 func GetOnlyRecordMessage(r Region, num FieldNumber) (Region, bool) {
-	b := r.Raw()
-	if len(b) == 0 || !isSingleField(b[0]) || uint64(b[0]&^byte(FieldLayoutLinkOrMessageWithLinks)) != RecordFieldBit(num) {
+	if r.span.length < 1 || !isOnlyField(r.buffer.data[r.span.offset], num) {
 		return Region{}, false
 	}
-	return r.nested(newSpan(1, len(b))), true
+	return r.nested(span{offset: 1, length: r.span.length - 1}), true
 }
 
 // ForEachRecordField calls a function for every field that is present
