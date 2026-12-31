@@ -26,6 +26,7 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/lossymap"
 	"github.com/buildbarn/bb-storage/pkg/program"
 	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"golang.org/x/sync/semaphore"
 	"google.golang.org/grpc"
@@ -81,25 +82,14 @@ func main() {
 
 		var localObjectStore object_local.Store
 		var clusterWatermark *object.Watermark
-		getWatermark := func() time.Time {
-			watermark := clusterWatermark.Get()
-			if localWatermark := localObjectStore.GetWatermark(); watermark.Before(localWatermark) {
-				watermark = localWatermark
-			}
-			return watermark
-		}
 
 		// Leases are only renewed proactively for objects that
 		// are at risk of being overwritten in the near future,
 		// as determined by the local object store. Objects in
 		// other shards are assumed to be at a similar risk, as
 		// objects are spread evenly across shards.
-		getLeaseRenewalCutoff := func() time.Time {
-			cutoff := getWatermark()
-			if localCutoff := localObjectStore.GetLeaseRenewalCutoff(); cutoff.Before(localCutoff) {
-				cutoff = localCutoff
-			}
-			return cutoff
+		getLeaseCutoffs := func() object.LeaseCutoffs {
+			return localObjectStore.GetLeaseCutoffs().RaiseTo(clusterWatermark.Get())
 		}
 
 		// Create a map for leases of objects, so that
@@ -156,7 +146,7 @@ func main() {
 			&object_local.LeaseTrackingConfiguration{
 				Clock:                clock.SystemClock,
 				WatermarkLookahead:   watermarkLookahead.AsDuration(),
-				MinimumSafeSince:     getLeaseRenewalCutoff,
+				GetLeaseCutoffs:      getLeaseCutoffs,
 				LeaseRenewalFraction: leaseRenewalFraction,
 				GetLastIncarnationsHash: func() []byte {
 					return clusterWatermark.GetLastIncarnationsHash()
@@ -201,19 +191,110 @@ func main() {
 			localObjectStore.InvalidateLeases,
 		)
 
+		// Expose the values from which the cutoffs of leases are
+		// computed, so that it can be determined why the local
+		// object store refreshes objects.
+		timestampSeconds := func(get func() time.Time) func() float64 {
+			return func() float64 {
+				t := get()
+				if t.IsZero() {
+					return 0
+				}
+				return float64(t.UnixNano()) / 1e9
+			}
+		}
+		leaseTrackingStatistic := func(get func(*object_local.LeaseTrackingStatistics) float64) func() float64 {
+			return func() float64 {
+				statistics := localObjectStore.GetLeaseTrackingStatistics()
+				return get(&statistics)
+			}
+		}
+		prometheus.MustRegister(
+			prometheus.NewGaugeFunc(
+				prometheus.GaugeOpts{
+					Namespace: "bonanza",
+					Subsystem: "object",
+					Name:      "cluster_watermark_timestamp_seconds",
+					Help:      "Highest watermark of the cluster provided by storage frontends, as a Unix timestamp in seconds, or zero if none has been provided.",
+				},
+				timestampSeconds(clusterWatermark.Get),
+			),
+			prometheus.NewGaugeFunc(
+				prometheus.GaugeOpts{
+					Namespace: "bonanza",
+					Subsystem: "object",
+					Name:      "local_store_watermark_timestamp_seconds",
+					Help:      "Watermark of the local object store, as a Unix timestamp in seconds. Data written before this time may be overwritten within the watermark lookahead. It rises as data gets overwritten or discarded, and is raised to the current time when leases are invalidated.",
+				},
+				timestampSeconds(func() time.Time { return localObjectStore.GetLeaseCutoffs().Watermark }),
+			),
+			prometheus.NewGaugeFunc(
+				prometheus.GaugeOpts{
+					Namespace: "bonanza",
+					Subsystem: "object",
+					Name:      "local_store_lease_renewal_cutoff_timestamp_seconds",
+					Help:      "Lease renewal cutoff of the local object store, as a Unix timestamp in seconds. Objects are refreshed if their lease is below the highest of this value, the cluster watermark and the watermark of the local object store.",
+				},
+				timestampSeconds(func() time.Time { return localObjectStore.GetLeaseCutoffs().Renewal }),
+			),
+			prometheus.NewGaugeFunc(
+				prometheus.GaugeOpts{
+					Namespace: "bonanza",
+					Subsystem: "object",
+					Name:      "local_store_expired_bytes",
+					Help:      "Amount of data in the ring buffer of the local object store whose lease is below the highest of the watermark of the cluster and that of the local object store, in bytes. This includes data that has since been rewritten, meaning that this remains above zero once the ring buffer has been filled.",
+				},
+				leaseTrackingStatistic(func(s *object_local.LeaseTrackingStatistics) float64 { return float64(s.ExpiredBytes) }),
+			),
+			prometheus.NewGaugeFunc(
+				prometheus.GaugeOpts{
+					Namespace: "bonanza",
+					Subsystem: "object",
+					Name:      "local_store_renewal_due_bytes",
+					Help:      "Amount of data in the ring buffer of the local object store whose lease is below the lease renewal cutoff, in bytes, including data whose lease is expired. As this also includes data that has since been rewritten, it is an upper bound on the amount of data that needs to be rewritten to renew leases.",
+				},
+				leaseTrackingStatistic(func(s *object_local.LeaseTrackingStatistics) float64 { return float64(s.RenewalDueBytes) }),
+			),
+			prometheus.NewGaugeFunc(
+				prometheus.GaugeOpts{
+					Namespace: "bonanza",
+					Subsystem: "object",
+					Name:      "local_store_write_cursor_bytes",
+					Help:      "Total amount of data written to the ring buffer of the local object store, in bytes. The position of the write cursor is this value modulo the size of the ring buffer.",
+				},
+				leaseTrackingStatistic(func(s *object_local.LeaseTrackingStatistics) float64 { return float64(s.MaximumLocation) }),
+			),
+			prometheus.NewGaugeFunc(
+				prometheus.GaugeOpts{
+					Namespace: "bonanza",
+					Subsystem: "object",
+					Name:      "local_store_timeline_entries",
+					Help:      "Number of points in time at which writes against the local object store are tracked for the purpose of computing leases.",
+				},
+				leaseTrackingStatistic(func(s *object_local.LeaseTrackingStatistics) float64 { return float64(s.TimelineEntries) }),
+			),
+			prometheus.NewGaugeFunc(
+				prometheus.GaugeOpts{
+					Namespace: "bonanza",
+					Subsystem: "object",
+					Name:      "local_store_timeline_largest_bucket_bytes",
+					Help:      "Largest amount of consecutive data in the ring buffer of the local object store having the same lease, in bytes. This is the amount of data that becomes due for renewal when the lease renewal cutoff advances by one entry of the timeline.",
+				},
+				leaseTrackingStatistic(func(s *object_local.LeaseTrackingStatistics) float64 { return float64(s.TimelineLargestBucketBytes) }),
+			),
+		)
+
 		flatBackedObjectStore := object_flatbacked.NewStore(
 			localObjectStore,
 			clock.SystemClock,
-			getWatermark,
-			getLeaseRenewalCutoff,
+			getLeaseCutoffs,
 			leasesMap,
 		)
 
 		tagStore := tag_local.NewStore(
 			tagsMap,
 			clock.SystemClock,
-			getWatermark,
-			getLeaseRenewalCutoff,
+			getLeaseCutoffs,
 		)
 
 		// Expose metrics on the operations performed against
@@ -253,7 +334,7 @@ func main() {
 						),
 						clusterWatermark,
 						/* getWatermark = */ func() (time.Time, time.Time) {
-							return localObjectStore.GetWatermark(), clock.SystemClock.Now()
+							return localObjectStore.GetLeaseCutoffs().Watermark, clock.SystemClock.Now()
 						},
 						objectStoreSemaphore,
 					),

@@ -11,6 +11,7 @@ go_library(
         "flat_reference.go",
         "global_reference.go",
         "instance_name.go",
+        "lease_cutoffs.go",
         "limit.go",
         "local_reference.go",
         "namespace.go",

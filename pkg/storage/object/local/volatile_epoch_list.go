@@ -3,6 +3,8 @@ package local
 import (
 	"time"
 
+	"bonanza.build/pkg/storage/object"
+
 	"github.com/buildbarn/bb-storage/pkg/random"
 )
 
@@ -29,7 +31,7 @@ func (el *volatileEpochList) reinitialize() {
 		el.leaseTracker = newLeaseTracker(el.leaseTracking, nil, 0, el.maximumLocationSpan)
 	} else {
 		el.leaseTracker.reset()
-		el.leaseTracker.record(0)
+		el.leaseTracker.record(0, time.Time{})
 	}
 	el.updateWatermark()
 }
@@ -59,7 +61,7 @@ func (el *volatileEpochList) updateWatermark() {
 	el.leaseTracker.update(el.epochState.MinimumLocation, el.epochState.MaximumLocation)
 }
 
-func (el *volatileEpochList) FinalizeWriteUpToLocation(location uint64) error {
+func (el *volatileEpochList) FinalizeWriteUpToLocation(location uint64, minimumSafeSince time.Time) error {
 	if int64(location-el.epochState.MaximumLocation) > 0 {
 		// Under the rare circumstance that we've written more
 		// than 2^64 bytes of data, LocationBlobMap starts
@@ -69,7 +71,7 @@ func (el *volatileEpochList) FinalizeWriteUpToLocation(location uint64) error {
 		if location < el.epochState.MaximumLocation {
 			el.reinitialize()
 		}
-		el.leaseTracker.record(el.epochState.MaximumLocation)
+		el.leaseTracker.record(el.epochState.MaximumLocation, minimumSafeSince)
 		el.epochState.MaximumLocation = location
 
 		// Writing the data will cause old objects to get
@@ -112,12 +114,12 @@ func (el *volatileEpochList) GetSafeSince(location uint64) time.Time {
 	return el.leaseTracker.getSafeSince(location)
 }
 
-func (el *volatileEpochList) GetWatermark() time.Time {
-	return el.leaseTracker.getWatermark()
+func (el *volatileEpochList) GetLeaseCutoffs() object.LeaseCutoffs {
+	return el.leaseTracker.getLeaseCutoffs()
 }
 
-func (el *volatileEpochList) GetLeaseRenewalCutoff() time.Time {
-	return el.leaseTracker.getLeaseRenewalCutoff()
+func (el *volatileEpochList) GetLeaseTrackingStatistics(leaseCutoffs object.LeaseCutoffs) LeaseTrackingStatistics {
+	return el.leaseTracker.getStatistics(leaseCutoffs, el.epochState.MinimumLocation, el.epochState.MaximumLocation)
 }
 
 func (el *volatileEpochList) InvalidateLeases() {

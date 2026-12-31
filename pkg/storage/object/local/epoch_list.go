@@ -2,6 +2,8 @@ package local
 
 import (
 	"time"
+
+	"bonanza.build/pkg/storage/object"
 )
 
 // EpochList is used by the local object store to manage the creation
@@ -15,7 +17,11 @@ type EpochList interface {
 	// Indicate that a write of an object to the location-blob map
 	// ending at a given location has completed, and that a
 	// reference-location map entry is about to be written.
-	FinalizeWriteUpToLocation(location uint64) error
+	//
+	// The object preferably gets a lease that is not below
+	// minimumSafeSince. This is best effort, as the points in time
+	// at which data is written are only tracked once per second.
+	FinalizeWriteUpToLocation(location uint64, minimumSafeSince time.Time) error
 
 	// Indicate that an object ending at a given location was read
 	// from the location-blob map, but that its contents were
@@ -32,16 +38,15 @@ type EpochList interface {
 	// object, meaning it needs to be rewritten.
 	GetSafeSince(location uint64) time.Time
 
-	// GetWatermark returns the point in time at or after which all
-	// data written to the store is still present. The watermark
-	// never decreases.
-	GetWatermark() time.Time
+	// GetLeaseCutoffs returns the points in time against which
+	// leases of objects should be compared, based on the data that
+	// is still present in the store. The watermark never decreases.
+	GetLeaseCutoffs() object.LeaseCutoffs
 
-	// GetLeaseRenewalCutoff returns the point in time below which
-	// leases of objects should be renewed proactively, because the
-	// objects are at risk of being overwritten in the near future.
-	// It is never below the watermark.
-	GetLeaseRenewalCutoff() time.Time
+	// GetLeaseTrackingStatistics returns properties of the data
+	// that is still present in the store, given the cutoffs against
+	// which leases are compared.
+	GetLeaseTrackingStatistics(leaseCutoffs object.LeaseCutoffs) LeaseTrackingStatistics
 
 	// GetIncarnation returns the incarnation of the store, which
 	// changes whenever the store starts without access to the state

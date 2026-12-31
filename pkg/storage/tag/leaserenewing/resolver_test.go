@@ -12,8 +12,10 @@ import (
 	"bonanza.build/pkg/storage/tag"
 	"bonanza.build/pkg/storage/tag/leaserenewing"
 
+	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/testutil"
 	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
 	"golang.org/x/sync/semaphore"
@@ -23,6 +25,29 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+// getResolverMetrics returns the number of calls to ResolveTag() that
+// completed for every outcome and gRPC status code, and the number of
+// calls that are in flight for every stage.
+func getResolverMetrics(t *testing.T) (map[string]uint64, map[string]float64) {
+	metricFamilies, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	completed := map[string]uint64{}
+	inFlight := map[string]float64{}
+	for _, metricFamily := range metricFamilies {
+		for _, metric := range metricFamily.GetMetric() {
+			switch metricFamily.GetName() {
+			case "bonanza_tag_lease_renewing_resolver_duration_seconds":
+				// Labels are sorted by name.
+				labels := metric.GetLabel()
+				completed[labels[1].GetValue()+" "+labels[0].GetValue()] = metric.GetHistogram().GetSampleCount()
+			case "bonanza_tag_lease_renewing_resolver_in_flight":
+				inFlight[metric.GetLabel()[0].GetValue()] = metric.GetGauge().GetValue()
+			}
+		}
+	}
+	return completed, inFlight
+}
+
 func TestResolver(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(context.Background(), t)
 
@@ -31,6 +56,7 @@ func TestResolver(t *testing.T) {
 	resolver := leaserenewing.NewResolver[object.Namespace, object.GlobalReference, any](
 		tagStore,
 		objectUploader,
+		clock.SystemClock,
 		semaphore.NewWeighted(10),
 		object.NewLimit(object_pb.Limit_builder{
 			Count:     4,
@@ -111,6 +137,8 @@ func TestResolver(t *testing.T) {
 			Return(object.UploadObjectComplete[any]{Lease: lease}, nil)
 	}
 
+	completedBefore, _ := getResolverMetrics(t)
+
 	// Execute these tests repeatedly, so that we can validate that
 	// all resources are released properly. If capacity of the limit
 	// were leaked, later iterations would hang.
@@ -123,6 +151,18 @@ func TestResolver(t *testing.T) {
 			actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key1, nil)
 			require.NoError(t, err)
 			require.True(t, complete)
+			require.Equal(t, signedValue1, actualSignedValue)
+		})
+
+		t.Run("Outdated", func(t *testing.T) {
+			// There is no need to renew leases of tags that
+			// are too old to be of use to the caller.
+			minimumTimestamp := time.Unix(1001, 0)
+			tagStore.EXPECT().ResolveTag(ctx, namespace, key1, &minimumTimestamp).Return(signedValue1, false, nil)
+
+			actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key1, &minimumTimestamp)
+			require.NoError(t, err)
+			require.False(t, complete)
 			require.Equal(t, signedValue1, actualSignedValue)
 		})
 
@@ -246,13 +286,17 @@ func TestResolver(t *testing.T) {
 			// that happens.
 			middleChecked := make(chan struct{})
 			leaf3Checked := make(chan struct{})
+			var inFlightDuringRenewal map[string]float64
 			checkRoot1 := expectRootIncomplete(root1Contents)
 			checkMiddle := expectMiddleIncomplete().
 				After(checkRoot1).
 				Do(func(context.Context, object.GlobalReference, *object.Contents, []any, bool) { close(middleChecked) })
 			checkLeaf2 := expectLeaf2(object.UploadObjectComplete[any]{Lease: "Leaf 2 lease"}).
 				After(checkMiddle).
-				Do(func(context.Context, object.GlobalReference, *object.Contents, []any, bool) { <-leaf3Checked })
+				Do(func(context.Context, object.GlobalReference, *object.Contents, []any, bool) {
+					<-leaf3Checked
+					_, inFlightDuringRenewal = getResolverMetrics(t)
+				})
 			updateMiddle := expectUpdateLeases(middleContents, []any{nil, "Leaf 2 lease"}, "Middle lease").After(checkLeaf2)
 			gomock.InOrder(
 				expectUpdateLeases(root1Contents, []any{"Middle lease"}, "Root 1 lease").After(updateMiddle),
@@ -296,6 +340,7 @@ func TestResolver(t *testing.T) {
 				require.Equal(t, signedValue2, actualSignedValue)
 			}()
 			wg.Wait()
+			require.Equal(t, map[string]float64{"Lookup": 0, "Renewal": 2}, inFlightDuringRenewal)
 		})
 
 		t.Run("ExceedsLimit", func(t *testing.T) {
@@ -305,6 +350,7 @@ func TestResolver(t *testing.T) {
 			smallResolver := leaserenewing.NewResolver[object.Namespace, object.GlobalReference, any](
 				tagStore,
 				objectUploader,
+				clock.SystemClock,
 				semaphore.NewWeighted(10),
 				object.NewLimit(object_pb.Limit_builder{
 					Count:     1,
@@ -317,4 +363,18 @@ func TestResolver(t *testing.T) {
 			testutil.RequirePrefixedStatus(t, status.Error(codes.InvalidArgument, "Failed to obtain lease for object with reference "), err)
 		})
 	}
+
+	completed, inFlight := getResolverMetrics(t)
+	for outcome, count := range completedBefore {
+		completed[outcome] -= count
+	}
+	require.Equal(t, map[string]uint64{
+		"Complete OK":            10,
+		"Outdated OK":            10,
+		"Renewed OK":             30,
+		"Incomplete OK":          10,
+		"Failed Unavailable":     10,
+		"Failed InvalidArgument": 10,
+	}, completed)
+	require.Equal(t, map[string]float64{"Lookup": 0, "Renewal": 0}, inFlight)
 }

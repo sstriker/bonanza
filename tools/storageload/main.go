@@ -13,6 +13,13 @@
 // Usage:
 //
 //	storageload -socket $STATE_PATH/bonanza_storage_frontend.sock -objects 300000
+//
+// It can also mimic a build that is fully cached, by resolving the tags
+// that were written by an earlier run using the same seed, and
+// downloading the root objects they reference. The number of units to
+// replay is the one that was reported by the earlier run:
+//
+//	storageload -socket $STATE_PATH/bonanza_storage_frontend.sock -seed 1 -replay-units 13000
 package main
 
 import (
@@ -27,7 +34,6 @@ import (
 	"math/rand/v2"
 	"os"
 	"slices"
-	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -59,6 +65,11 @@ var (
 	seed         = flag.Uint64("seed", uint64(time.Now().UnixNano()), "Random seed; objects differ between seeds")
 	instance     = flag.String("instance", "storageload", "Instance name")
 	noTags       = flag.Bool("no-tags", false, "Don't resolve and update tags")
+	writeRate    = flag.Float64("write-rate", 0, "Maximum number of bytes of new objects to create per second, or zero if unlimited")
+
+	replayUnits    = flag.Int64("replay-units", 0, "If set, don't create any objects, but resolve the tags and download the roots of this number of units created by an earlier run using the same seed")
+	replayRenew    = flag.Bool("replay-renew", true, "Have leases of replayed units renewed. If disabled, tags are resolved without checking whether their graphs are complete")
+	replayDuration = flag.Duration("replay-duration", 0, "If set, replay the units repeatedly for this amount of time, instead of once")
 )
 
 // createdObjectMonitor is the CreatedObjectMonitor of all objects
@@ -75,6 +86,9 @@ type captured struct {
 
 func main() {
 	flag.Parse()
+	if *replayUnits < 0 || (*replayDuration > 0 && *replayUnits == 0) {
+		log.Fatal("-replay-units must be positive")
+	}
 	ctx := context.Background()
 
 	conn, err := grpc.NewClient("unix://"+*socket, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(64<<20)))
@@ -89,15 +103,26 @@ func main() {
 		log.Fatal(err)
 	}
 
+	// Derive the key from the seed, so that tags can be resolved by
+	// later runs.
+	keySeed := sha256.Sum256(fmt.Appendf(nil, "%d", *seed))
+	privateKey := ed25519.NewKeyFromSeed(keySeed[:])
+	publicKey := *(*[ed25519.PublicKeySize]byte)(privateKey.Public().(ed25519.PublicKey))
+	tagResolver := tag_grpc.NewResolver(tag_pb.NewResolverClient(conn), nil)
+
+	if *replayUnits > 0 {
+		if err := replay(ctx, conn, namespace, tagResolver, publicKey); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+
 	pool := buffered.NewObjectPool(
 		object.NewLimit(object_pb.Limit_builder{Count: 1e6, SizeBytes: 2e9}.Build()),
 		eviction.NewLRUSet[object.LocalReference](),
 	)
 	objectManager := buffered.NewObjectManager(pool)
-	_, privateKey, _ := ed25519.GenerateKey(nil)
 	tagUpdater := buffered.NewTagBoundUpdater(pool, privateKey, clock.SystemClock)
-	tagResolver := tag_grpc.NewResolver(tag_pb.NewResolverClient(conn), nil)
-	publicKey := *(*[ed25519.PublicKeySize]byte)(privateKey.Public().(ed25519.PublicKey))
 
 	sendCtx, cancelSend := context.WithCancel(ctx)
 	sendErr := make(chan error, 1)
@@ -111,8 +136,11 @@ func main() {
 		exportLatencies, lookupLatencies                  []time.Duration
 		rootsLock                                         sync.Mutex
 		roots                                             []buffered.Reference
+		writeRateLock                                     sync.Mutex
+		nextCreateAt                                      time.Time
 	)
 
+	start := time.Now()
 	capture := func(ctx context.Context, rng *rand.Rand, children []captured, size int) (captured, error) {
 		slices.SortFunc(children, func(a, b captured) int { return bytes.Compare(a.ref.GetRawReference(), b.ref.GetRawReference()) })
 		children = slices.CompactFunc(children, func(a, b captured) bool { return a.ref == b.ref })
@@ -129,6 +157,20 @@ func main() {
 				data[i+j] = byte(v >> (8 * j))
 			}
 		}
+		createdBytes.Add(int64(len(data)))
+		if *writeRate > 0 {
+			// Wait until the objects created before this one
+			// fit within the rate. Don't compensate for
+			// periods during which fewer objects were created.
+			writeRateLock.Lock()
+			createAt := time.Now()
+			if createAt.Before(nextCreateAt) {
+				createAt = nextCreateAt
+			}
+			nextCreateAt = createAt.Add(time.Duration(float64(len(data)) / *writeRate * float64(time.Second)))
+			writeRateLock.Unlock()
+			time.Sleep(time.Until(createAt))
+		}
 		contents, err := object.SHA256V1ReferenceFormat.NewContents(refs, data)
 		if err != nil {
 			return captured{}, err
@@ -138,7 +180,6 @@ func main() {
 			return captured{}, err
 		}
 		created.Add(1)
-		createdBytes.Add(int64(len(data)))
 		return captured{ref: contents.GetLocalReference(), meta: meta}, nil
 	}
 
@@ -150,17 +191,13 @@ func main() {
 		return min(max(s, 16), 1<<20)
 	}
 
-	start := time.Now()
 	startCPU := processCPU()
 	group, groupCtx := errgroup.WithContext(ctx)
 	for w := 0; w < *workers; w++ {
 		rng := rand.New(rand.NewPCG(*seed, uint64(w)))
 		group.Go(func() error {
 			for created.Load() < *totalObjects {
-				unit := units.Add(1)
-				var keyHash [sha256.Size]byte
-				binary := fmt.Appendf(nil, "%d/%d/%d", *seed, w, unit)
-				keyHash = sha256.Sum256(binary)
+				keyHash := unitKeyHash(units.Add(1))
 
 				// Cache lookup, which misses on a cold cache.
 				if !*noTags {
@@ -274,16 +311,24 @@ func main() {
 		log.Fatal(err)
 	}
 
-	pct := func(d []time.Duration, p float64) time.Duration {
-		if len(d) == 0 {
-			return 0
-		}
-		sort.Slice(d, func(i, j int) bool { return d[i] < d[j] })
-		return d[min(len(d)-1, int(float64(len(d))*p))]
-	}
 	n := created.Load()
-	fmt.Printf("objects=%d bytes=%d units=%d tag_lookups=%d exports=%d\n", n, createdBytes.Load(), units.Load(), tagLookups.Load(), exports.Load())
+	fmt.Printf("seed=%d objects=%d bytes=%d units=%d tag_lookups=%d exports=%d\n", *seed, n, createdBytes.Load(), units.Load(), tagLookups.Load(), exports.Load())
 	fmt.Printf("generate_s=%.1f total_s=%.1f objects_per_s=%.0f loadgen_cpu_s=%.1f\n", generated.Seconds(), total.Seconds(), float64(n)/total.Seconds(), processCPU()-startCPU)
-	fmt.Printf("export_latency p50=%v p90=%v p99=%v max=%v\n", pct(exportLatencies, 0.5), pct(exportLatencies, 0.9), pct(exportLatencies, 0.99), pct(exportLatencies, 1))
-	fmt.Printf("lookup_latency p50=%v p90=%v p99=%v\n", pct(lookupLatencies, 0.5), pct(lookupLatencies, 0.9), pct(lookupLatencies, 0.99))
+	fmt.Printf("export_latency p50=%v p90=%v p99=%v max=%v\n", percentile(exportLatencies, 0.5), percentile(exportLatencies, 0.9), percentile(exportLatencies, 0.99), percentile(exportLatencies, 1))
+	fmt.Printf("lookup_latency p50=%v p90=%v p99=%v\n", percentile(lookupLatencies, 0.5), percentile(lookupLatencies, 0.9), percentile(lookupLatencies, 0.99))
+}
+
+// unitKeyHash returns the hash contained in the key of the tag that is
+// written by a unit of work. It only depends on the seed and the number
+// of the unit, so that tags can be resolved by later runs.
+func unitKeyHash(unit int64) [sha256.Size]byte {
+	return sha256.Sum256(fmt.Appendf(nil, "%d/%d", *seed, unit))
+}
+
+func percentile(d []time.Duration, p float64) time.Duration {
+	if len(d) == 0 {
+		return 0
+	}
+	slices.Sort(d)
+	return d[min(len(d)-1, int(float64(len(d))*p))]
 }

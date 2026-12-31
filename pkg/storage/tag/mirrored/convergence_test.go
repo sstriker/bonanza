@@ -29,8 +29,9 @@ func newConvergenceTestStore(watermark time.Time) tag.Store[object.Namespace, ob
 		4,
 		"test",
 	)
-	getWatermark := func() time.Time { return watermark }
-	return tag_local.NewStore(tagsMap, clock.SystemClock, getWatermark, getWatermark)
+	return tag_local.NewStore(tagsMap, clock.SystemClock, func() object.LeaseCutoffs {
+		return object.LeaseCutoffs{}.RaiseTo(watermark)
+	})
 }
 
 func TestClaimConvergence(t *testing.T) {

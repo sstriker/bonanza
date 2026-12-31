@@ -52,8 +52,7 @@ func newClaimTestStore(slots, getAttempts, putAttempts int, now, watermark time.
 	return tag_local.NewStore(
 		tagsMap,
 		&steppingClock{now: now},
-		func() time.Time { return watermark },
-		func() time.Time { return watermark },
+		func() object.LeaseCutoffs { return object.LeaseCutoffs{}.RaiseTo(watermark) },
 	)
 }
 

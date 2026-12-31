@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/binary"
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,18 +18,27 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/lossymap"
 	"github.com/buildbarn/bb-storage/pkg/random"
 	"github.com/buildbarn/bb-storage/pkg/testutil"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
+
+	"go.uber.org/mock/gomock"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
+// getZeroLeaseCutoffs returns lease cutoffs that prevent leases from
+// being renewed.
+func getZeroLeaseCutoffs() object.LeaseCutoffs {
+	return object.LeaseCutoffs{}
+}
+
 // newTestStore creates a store with real in-memory implementations for testing.
-func newTestStore(t *testing.T, bufferSize, currentRegionSizeBytes, newRegionSizeBytes uint64) (object_local.Store, object_local.EpochList) {
+func newTestStore(t *testing.T, bufferSize, currentRegionSizeBytes, newRegionSizeBytes uint64, leaseTrackingClock clock.Clock, getLeaseCutoffs func() object.LeaseCutoffs) (object_local.Store, object_local.EpochList) {
 	var lock sync.RWMutex
 	randomNumberGenerator := random.NewFastSingleThreadedGenerator()
 	epochList := object_local.NewVolatileEpochList(bufferSize, randomNumberGenerator, &object_local.LeaseTrackingConfiguration{
-		Clock: clock.SystemClock,
+		Clock: leaseTrackingClock,
 	})
 
 	recordArray := object_local.NewInMemoryReferenceLocationRecordArray(1024)
@@ -52,7 +63,7 @@ func newTestStore(t *testing.T, bufferSize, currentRegionSizeBytes, newRegionSiz
 		epochList,
 		currentRegionSizeBytes,
 		newRegionSizeBytes,
-		/* minimumSafeSince = */ nil,
+		getLeaseCutoffs,
 	)
 
 	return store, epochList
@@ -67,6 +78,8 @@ func TestStoreRefreshObjectInOldRegion(t *testing.T) {
 		/* bufferSizeBytes = */ 1000,
 		/* currentRegionSize = */ 300,
 		/* newRegionSizeBytes = */ 200,
+		clock.SystemClock,
+		getZeroLeaseCutoffs,
 	)
 	ctx := context.Background()
 
@@ -109,6 +122,100 @@ func TestStoreRefreshObjectInOldRegion(t *testing.T) {
 	require.Equal(t, exampleData, downloadedContents.GetFullData())
 }
 
+func TestStoreRenewLease(t *testing.T) {
+	// Objects that are rewritten because their lease is below the
+	// renewal cutoff must get a lease that is not below it, even if
+	// little data has been written since the lease of the object
+	// was handed out. This happens if the watermark of the cluster
+	// is raised by other storage shards.
+	ctrl := gomock.NewController(t)
+	t0 := time.Unix(1700000000, 0).UTC()
+	now := t0
+	mockClock := NewMockClock(ctrl)
+	mockClock.EXPECT().Now().DoAndReturn(func() time.Time { return now }).AnyTimes()
+	var leaseCutoffs object.LeaseCutoffs
+	store, _ := newTestStore(
+		t,
+		/* bufferSizeBytes = */ 512000,
+		/* currentRegionSize = */ 100000,
+		/* newRegionSizeBytes = */ 400000,
+		mockClock,
+		func() object.LeaseCutoffs { return leaseCutoffs },
+	)
+	ctx := context.Background()
+
+	exampleData := []byte("Hello")
+	ref := object.MustNewSHA256V1FlatReference("185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969", uint32(len(exampleData)))
+	contents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, exampleData)
+
+	result, err := store.UploadObject(ctx, ref, contents, nil, false)
+	require.NoError(t, err)
+	require.Equal(t, object.UploadObjectComplete[time.Time]{Lease: t0}, result)
+
+	// Uploading the object again causes it to be rewritten. As
+	// its lease is below the renewal cutoff, it gets a lease based on
+	// the current time.
+	now = t0.Add(20 * time.Second)
+	leaseCutoffs.Renewal = t0.Add(10 * time.Second)
+	result, err = store.UploadObject(ctx, ref, contents, nil, false)
+	require.NoError(t, err)
+	require.Equal(t, object.UploadObjectComplete[time.Time]{Lease: now}, result)
+}
+
+func TestStoreDownloadDoesNotWaitForWrites(t *testing.T) {
+	// Obtaining the cutoffs is the last thing that is done before a
+	// write is finalized. Use this to keep a write in progress.
+	var beforeFinalize func()
+	store, _ := newTestStore(
+		t,
+		/* bufferSizeBytes = */ 1000,
+		/* currentRegionSize = */ 300,
+		/* newRegionSizeBytes = */ 200,
+		clock.SystemClock,
+		func() object.LeaseCutoffs {
+			beforeFinalize()
+			return object.LeaseCutoffs{}
+		},
+	)
+	ctx := context.Background()
+
+	// Store an object, and move it into the old region.
+	beforeFinalize = func() {}
+	exampleData := []byte("Hello")
+	ref := object.MustNewSHA256V1FlatReference("185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969", uint32(len(exampleData)))
+	_, err := store.UploadObject(ctx, ref, object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, exampleData), nil, false)
+	require.NoError(t, err)
+	fillerContents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, make([]byte, 800))
+	_, err = store.UploadObject(ctx, fillerContents.GetLocalReference().Flatten(), fillerContents, nil, false)
+	require.NoError(t, err)
+
+	// While the object is being refreshed, it can still be
+	// downloaded. This should not cause it to be written again.
+	finalizing, finalize := make(chan struct{}), make(chan struct{})
+	beforeFinalize = func() {
+		close(finalizing)
+		<-finalize
+	}
+	requireStoreMetricDeltas(t, map[string]float64{
+		"bonanza_object_local_store_writes_total cause=refresh_position operation=upload":        1,
+		"bonanza_object_local_store_written_bytes_total cause=refresh_position operation=upload": 5,
+	}, func() {
+		uploadErr := make(chan error, 1)
+		go func() {
+			_, err := store.UploadObject(ctx, ref, nil, nil, false)
+			uploadErr <- err
+		}()
+		<-finalizing
+
+		downloadedContents, err := store.DownloadObject(ctx, ref)
+		require.NoError(t, err)
+		require.Equal(t, exampleData, downloadedContents.GetFullData())
+
+		close(finalize)
+		require.NoError(t, <-uploadErr)
+	})
+}
+
 // failingReferenceLocationMap is a reference-location map for which
 // all objects are absent, and for which inserting entries fails.
 type failingReferenceLocationMap struct{}
@@ -138,7 +245,7 @@ func TestStoreReferenceLocationMapPutFailure(t *testing.T) {
 		epochList,
 		/* currentRegionSizeBytes = */ 300,
 		/* newRegionSizeBytes = */ 200,
-		/* minimumSafeSince = */ nil,
+		getZeroLeaseCutoffs,
 	)
 
 	exampleData := []byte("Hello")
@@ -148,5 +255,152 @@ func TestStoreReferenceLocationMapPutFailure(t *testing.T) {
 	before := time.Now()
 	_, err := store.UploadObject(context.Background(), ref, contents, nil, false)
 	testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Disk on fire"), err)
-	require.False(t, epochList.GetWatermark().Before(before))
+	require.False(t, epochList.GetLeaseCutoffs().Watermark.Before(before))
+}
+
+// getStoreMetricValues returns the values of all metrics of the local
+// object store, keyed by name and labels.
+func getStoreMetricValues(t *testing.T) map[string]float64 {
+	metricFamilies, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	values := map[string]float64{}
+	for _, metricFamily := range metricFamilies {
+		if !strings.HasPrefix(metricFamily.GetName(), "bonanza_object_local_store_") {
+			continue
+		}
+		for _, metric := range metricFamily.GetMetric() {
+			key := metricFamily.GetName()
+			for _, label := range metric.GetLabel() {
+				key += fmt.Sprintf(" %s=%s", label.GetName(), label.GetValue())
+			}
+			values[key] = metric.GetCounter().GetValue()
+		}
+	}
+	return values
+}
+
+// requireStoreMetricDeltas runs a function, and checks by how much the
+// metrics of the local object store changed.
+func requireStoreMetricDeltas(t *testing.T, expectedDeltas map[string]float64, f func()) {
+	before := getStoreMetricValues(t)
+	f()
+	deltas := map[string]float64{}
+	for key, value := range getStoreMetricValues(t) {
+		if delta := value - before[key]; delta != 0 {
+			deltas[key] = delta
+		}
+	}
+	require.Equal(t, expectedDeltas, deltas)
+}
+
+func TestStoreWriteMetrics(t *testing.T) {
+	// Successive calls to getLeaseCutoffs return the values in this
+	// list. The last value is returned repeatedly.
+	var leaseCutoffsValues []object.LeaseCutoffs
+	store, _ := newTestStore(
+		t,
+		/* bufferSizeBytes = */ 1000,
+		/* currentRegionSize = */ 300,
+		/* newRegionSizeBytes = */ 200,
+		clock.SystemClock,
+		func() object.LeaseCutoffs {
+			v := leaseCutoffsValues[0]
+			if len(leaseCutoffsValues) > 1 {
+				leaseCutoffsValues = leaseCutoffsValues[1:]
+			}
+			return v
+		},
+	)
+	ctx := context.Background()
+	allDue := object.LeaseCutoffs{Renewal: time.Now().Add(time.Hour)}
+	allExpired := object.LeaseCutoffs{}.RaiseTo(allDue.Renewal)
+
+	exampleData := []byte("Hello")
+	ref := object.MustNewSHA256V1FlatReference("185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969", uint32(len(exampleData)))
+	contents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, exampleData)
+
+	t.Run("New", func(t *testing.T) {
+		leaseCutoffsValues = []object.LeaseCutoffs{{}}
+		requireStoreMetricDeltas(t, map[string]float64{
+			"bonanza_object_local_store_writes_total cause=new operation=upload":        1,
+			"bonanza_object_local_store_written_bytes_total cause=new operation=upload": 5,
+		}, func() {
+			_, err := store.UploadObject(ctx, ref, contents, nil, false)
+			require.NoError(t, err)
+		})
+	})
+
+	t.Run("Present", func(t *testing.T) {
+		// Objects that are present and don't need to be
+		// refreshed are not written.
+		requireStoreMetricDeltas(t, map[string]float64{}, func() {
+			_, err := store.UploadObject(ctx, ref, contents, nil, false)
+			require.NoError(t, err)
+			_, err = store.DownloadObject(ctx, ref)
+			require.NoError(t, err)
+		})
+	})
+
+	for cause, leaseCutoffs := range map[string]object.LeaseCutoffs{
+		"refresh_lease_due":     allDue,
+		"refresh_lease_expired": allExpired,
+	} {
+		t.Run(cause, func(t *testing.T) {
+			leaseCutoffsValues = []object.LeaseCutoffs{leaseCutoffs}
+			requireStoreMetricDeltas(t, map[string]float64{
+				"bonanza_object_local_store_writes_total cause=" + cause + " operation=upload":        1,
+				"bonanza_object_local_store_written_bytes_total cause=" + cause + " operation=upload": 5,
+			}, func() {
+				_, err := store.UploadObject(ctx, ref, nil, nil, false)
+				require.NoError(t, err)
+			})
+		})
+	}
+
+	t.Run("DownloadDoesNotRenewLease", func(t *testing.T) {
+		// Reads must not cause objects to be written for the
+		// sole purpose of renewing their lease.
+		leaseCutoffsValues = []object.LeaseCutoffs{allExpired}
+		requireStoreMetricDeltas(t, map[string]float64{}, func() {
+			downloadedContents, err := store.DownloadObject(ctx, ref)
+			require.NoError(t, err)
+			require.Equal(t, exampleData, downloadedContents.GetFullData())
+		})
+	})
+
+	t.Run("RedundantWriteSkipped", func(t *testing.T) {
+		// If the object no longer needs to be refreshed after
+		// acquiring the write lock, it is not written.
+		leaseCutoffsValues = []object.LeaseCutoffs{allDue, {}}
+		requireStoreMetricDeltas(t, map[string]float64{
+			"bonanza_object_local_store_redundant_writes_skipped_total operation=upload": 1,
+		}, func() {
+			_, err := store.UploadObject(ctx, ref, contents, nil, false)
+			require.NoError(t, err)
+		})
+	})
+
+	t.Run("RefreshPosition", func(t *testing.T) {
+		// Move the object into the old region.
+		filler := make([]byte, 800)
+		for i := range filler {
+			filler[i] = byte(i)
+		}
+		fillerRef := object.MustNewSHA256V1FlatReference("cd2eb0837c9b4c962c22d2ff8b5441b7b45805887f051d39bf133b583baf6860", uint32(len(filler)))
+		fillerContents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, filler)
+		leaseCutoffsValues = []object.LeaseCutoffs{{}}
+		_, err := store.UploadObject(ctx, fillerRef, fillerContents, nil, false)
+		require.NoError(t, err)
+
+		// The lease of the object is too low as well, but its
+		// position takes precedence.
+		leaseCutoffsValues = []object.LeaseCutoffs{allExpired}
+		requireStoreMetricDeltas(t, map[string]float64{
+			"bonanza_object_local_store_writes_total cause=refresh_position operation=upload":        1,
+			"bonanza_object_local_store_written_bytes_total cause=refresh_position operation=upload": 5,
+		}, func() {
+			_, err := store.UploadObject(ctx, ref, nil, nil, false)
+			require.NoError(t, err)
+		})
+	})
 }

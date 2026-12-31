@@ -12,11 +12,39 @@ import (
 	"bonanza.build/pkg/storage/tag"
 	pg_sync "bonanza.build/pkg/sync"
 
+	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/util"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"golang.org/x/sync/semaphore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+)
+
+var (
+	resolverPrometheusMetrics sync.Once
+
+	resolverDurationSeconds = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Namespace: "bonanza",
+			Subsystem: "tag",
+			Name:      "lease_renewing_resolver_duration_seconds",
+			Help:      "Amount of time spent per ResolveTag() operation, in seconds, labeled with whether the lease of the tag was valid (\"Complete\"), had to be renewed first (\"Renewed\"), could not be renewed because objects are absent (\"Incomplete\"), did not matter because the tag was older than requested (\"Outdated\"), or was not obtained because looking up the tag or renewing its lease returned an error (\"Failed\").",
+			Buckets:   util.DecimalExponentialBuckets(-3, 6, 2),
+		},
+		[]string{"outcome", "grpc_code"},
+	)
+	resolverInFlight = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: "bonanza",
+			Subsystem: "tag",
+			Name:      "lease_renewing_resolver_in_flight",
+			Help:      "Number of ResolveTag() operations that are currently looking up the tag (\"Lookup\"), or are waiting for leases to be renewed (\"Renewal\").",
+		},
+		[]string{"stage"},
+	)
+	resolverInFlightLookup  = resolverInFlight.WithLabelValues("Lookup")
+	resolverInFlightRenewal = resolverInFlight.WithLabelValues("Renewal")
 )
 
 // Namespace in which references reside. This is used by the resolver to
@@ -49,6 +77,7 @@ type Reference[T any] interface {
 type Resolver[TNamespace Namespace[TReference], TReference Reference[TReference], TLease any] struct {
 	tagStore                       tag.Store[TNamespace, TLease]
 	objectUploader                 object.Uploader[TReference, TLease]
+	clock                          clock.Clock
 	objectStoreSemaphore           *semaphore.Weighted
 	maximumUnfinalizedParentsLimit object.Limit
 
@@ -68,12 +97,19 @@ var _ tag.Resolver[object.Namespace] = (*Resolver[object.Namespace, object.Globa
 func NewResolver[TNamespace Namespace[TReference], TReference Reference[TReference], TLease any](
 	tagStore tag.Store[TNamespace, TLease],
 	objectUploader object.Uploader[TReference, TLease],
+	clock clock.Clock,
 	objectStoreSemaphore *semaphore.Weighted,
 	maximumUnfinalizedParentsLimit object.Limit,
 ) *Resolver[TNamespace, TReference, TLease] {
+	resolverPrometheusMetrics.Do(func() {
+		prometheus.MustRegister(resolverDurationSeconds)
+		prometheus.MustRegister(resolverInFlight)
+	})
+
 	return &Resolver[TNamespace, TReference, TLease]{
 		tagStore:                       tagStore,
 		objectUploader:                 objectUploader,
+		clock:                          clock,
 		objectStoreSemaphore:           objectStoreSemaphore,
 		maximumUnfinalizedParentsLimit: maximumUnfinalizedParentsLimit,
 
@@ -85,13 +121,44 @@ func NewResolver[TNamespace Namespace[TReference], TReference Reference[TReferen
 // ResolveTag resolves a tag. If the tag's lease is expired or about to
 // expire, the leases of the DAG to which it points are renewed.
 func (r *Resolver[TNamespace, TReference, TLease]) ResolveTag(ctx context.Context, namespace TNamespace, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, bool, error) {
+	timeStart := r.clock.Now()
+	signedValue, outcome, err := r.resolveTag(ctx, namespace, key, minimumTimestamp)
+	resolverDurationSeconds.WithLabelValues(string(outcome), status.Code(err).String()).Observe(r.clock.Now().Sub(timeStart).Seconds())
+	return signedValue, outcome == resolveOutcomeComplete || outcome == resolveOutcomeRenewed, err
+}
+
+// resolveOutcome is the way in which a call to ResolveTag() completed.
+// It is used as the value of the "outcome" label of metrics.
+type resolveOutcome string
+
+const (
+	resolveOutcomeComplete   resolveOutcome = "Complete"
+	resolveOutcomeRenewed    resolveOutcome = "Renewed"
+	resolveOutcomeIncomplete resolveOutcome = "Incomplete"
+	resolveOutcomeOutdated   resolveOutcome = "Outdated"
+	resolveOutcomeFailed     resolveOutcome = "Failed"
+)
+
+func (r *Resolver[TNamespace, TReference, TLease]) resolveTag(ctx context.Context, namespace TNamespace, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, resolveOutcome, error) {
+	resolverInFlightLookup.Inc()
+	signedValue, complete, err := r.tagStore.ResolveTag(ctx, namespace, key, minimumTimestamp)
+	resolverInFlightLookup.Dec()
+
 	// No need to renew leases if the current lease is already
 	// valid, or if the caller indicated that it doesn't care about
 	// tags above a certain age.
-	signedValue, complete, err := r.tagStore.ResolveTag(ctx, namespace, key, minimumTimestamp)
-	if err != nil || complete || (minimumTimestamp != nil && signedValue.Value.Timestamp.Before(*minimumTimestamp)) {
-		return signedValue, complete, err
+	if err != nil {
+		return signedValue, resolveOutcomeFailed, err
 	}
+	if complete {
+		return signedValue, resolveOutcomeComplete, nil
+	}
+	if minimumTimestamp != nil && signedValue.Value.Timestamp.Before(*minimumTimestamp) {
+		return signedValue, resolveOutcomeOutdated, nil
+	}
+
+	resolverInFlightRenewal.Inc()
+	defer resolverInFlightRenewal.Dec()
 
 	// Tag has an expired lease. Attempt to obtain a new lease on
 	// the root object referenced by the tag.
@@ -99,10 +166,10 @@ func (r *Resolver[TNamespace, TReference, TLease]) ResolveTag(ctx context.Contex
 	lease, complete, err := r.renewLease(ctx, namespace.WithLocalReference(localReference))
 	if err != nil {
 		var badSignedValue tag.SignedValue
-		return badSignedValue, false, util.StatusWrapf(err, "Failed to obtain lease for object with reference %s", localReference)
+		return badSignedValue, resolveOutcomeFailed, util.StatusWrapf(err, "Failed to obtain lease for object with reference %s", localReference)
 	}
 	if !complete {
-		return signedValue, false, nil
+		return signedValue, resolveOutcomeIncomplete, nil
 	}
 
 	// Update the tag to use the new lease. This permits lookups for
@@ -113,9 +180,12 @@ func (r *Resolver[TNamespace, TReference, TLease]) ResolveTag(ctx context.Contex
 	kept, err := r.tagStore.UpdateTag(ctx, namespace, key, signedValue, lease)
 	if err != nil {
 		var badSignedValue tag.SignedValue
-		return badSignedValue, false, util.StatusWrapf(err, "Failed to update tag with lease for object with reference %s", localReference)
+		return badSignedValue, resolveOutcomeFailed, util.StatusWrapf(err, "Failed to update tag with lease for object with reference %s", localReference)
 	}
-	return kept, kept.Equal(signedValue), nil
+	if !kept.Equal(signedValue) {
+		return kept, resolveOutcomeIncomplete, nil
+	}
+	return kept, resolveOutcomeRenewed, nil
 }
 
 // renewLease obtains a lease for an object, renewing the leases of
