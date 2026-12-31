@@ -192,9 +192,9 @@ func TestMacro(t *testing.T) {
 			SetNameSuffix("m").
 			SetDefinition((&model_starlark_pb.MacroInstance_DefinitionBuilder{}).
 				SetMacroIdentifier("@@rules+//:defs.bzl%my_macro").
-				SetPublicAttrValues(protorecord.BuildRepeatedMessage((&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+				SetPublicAttrValues(protorecord.BuildRepeatedMessage((&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 					SetValueParts(protorecord.BuildRepeatedMessage(noMatchGroup((&model_starlark_pb.ValueBuilder{}).
-						SetInt(model_starlark.EncodeInt(big.NewInt(3)))).Build())).Build(), (&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+						SetInt(model_starlark.EncodeInt(big.NewInt(3)))).Build())).Build(), (&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 					SetValueParts(protorecord.BuildRepeatedMessage(noMatchGroup(labelList("@@main+//foo:a.txt", "@@main+//other:b.txt")).Build())).Build())).
 				SetInheritableAttrs((&model_starlark_pb.InheritableAttrsBuilder{}).
 					SetDeprecation("Don't use this").
@@ -279,7 +279,7 @@ func TestMacro(t *testing.T) {
 		))
 		macroInstance := getMacroInstance(t, thread, targetRegistrar, "m")
 		require.Equal(t, 2, macroInstance.GetDefinition().GetPublicAttrValues().Len())
-		protorecordtest.RequireEqual(t, (&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+		protorecordtest.RequireEqual(t, (&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 			SetValueParts(protorecord.BuildRepeatedMessage(noMatchGroup((&model_starlark_pb.ValueBuilder{}).
 				SetNone((&wellknown.EmptyBuilder{}).Build())).Build())), macroInstance.GetDefinition().GetPublicAttrValues().At(1))
 	})

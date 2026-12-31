@@ -172,7 +172,7 @@ func TestConfiguredTargetExecCompatibleWith(t *testing.T) {
 			SetDefinition((&model_starlark_pb.Target_DefinitionBuilder{}).
 				SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
 					SetRuleIdentifier(ruleIdentifier).
-					SetPublicAttrValues(protorecord.BuildRepeatedMessage((&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+					SetAttrValues(protorecord.BuildRepeatedMessage((&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 						SetValueParts(protorecord.BuildRepeatedMessage((&model_starlark_pb.Select_GroupBuilder{}).
 							SetNoMatchValue((&model_starlark_pb.ValueBuilder{}).SetNone((&wellknown.EmptyBuilder{}).Build()).Build()).Build())).Build())).
 					SetExecCompatibleWith(protorecord.BuildRepeatedString("@@platforms//os:linux")).Build()).Build()))))

@@ -1030,7 +1030,7 @@ message MacroInstance {
     // attributes of the macro definition. Values are stored as a
     // sequence of select() expressions whose values need to be
     // summed/concatenated.
-    repeated RuleTarget.PublicAttrValue public_attr_values = 2;
+    repeated RuleTarget.AttrValue public_attr_values = 2;
 
     // Values of attributes that should be inherited by targets declared
     // by the macro, as declared by the package.
@@ -1350,19 +1350,25 @@ message Rule {
 }
 
 message RuleTarget {
-  message PublicAttrValue {
+  message AttrValue {
     // The value of the attribute, in the form of a sequence of select()
     // expressions whose values need to be summed/concatenated.
-    repeated Select.Group value_parts = 2;
+    repeated Select.Group value_parts = 1;
   }
 
   // Identifier of the rule used by this target.
   string rule_identifier = 1;
 
-  // Values of public attributes that were provided as arguments. The
-  // length of this list MUST match the number of public attributes of
-  // the rule.
-  repeated PublicAttrValue public_attr_values = 2;
+  // Values of the attributes of the rule, in the same order as the
+  // attributes of the rule definition. The length of this list MUST
+  // match the number of attributes of the rule.
+  //
+  // Attributes whose value is None use the default value stored in the
+  // rule definition. Public attributes are set to the values that were
+  // provided as arguments, which may be altered by the rule's
+  // initializer. Private attributes can only be set by the rule's
+  // initializer.
+  repeated AttrValue attr_values = 2;
 
   // A list of constraint_values that must be present in the execution
   // platform for this target. This is in addition to any constraints

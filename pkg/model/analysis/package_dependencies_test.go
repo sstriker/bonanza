@@ -105,15 +105,18 @@ func TestPackageDependencies(t *testing.T) {
 		return (&model_starlark_pb.Target_DefinitionBuilder{}).
 			SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
 				SetRuleIdentifier("@@rules+//:defs.bzl%my_rule").
-				SetPublicAttrValues(protorecord.BuildRepeatedMessage(
+				SetAttrValues(protorecord.BuildRepeatedMessage(
+					// _tool, left at its default value.
+					(&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
+						SetValueParts(protorecord.BuildRepeatedMessage(valueSelectGroup((&model_starlark_pb.ValueBuilder{}).SetNone((&wellknown.EmptyBuilder{}).Build())).Build())).Build(),
 					// deps.
-					(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+					(&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 						SetValueParts(protorecord.BuildRepeatedMessage(valueSelectGroup(labelListValue(deps...)).Build())).Build(),
 					// out.
-					(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+					(&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 						SetValueParts(protorecord.BuildRepeatedMessage(valueSelectGroup(labelValue("@@main+//foo:out.txt")).Build())).Build(),
 					// srcs, falling back to the default value.
-					(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+					(&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 						SetValueParts(protorecord.BuildRepeatedMessage(valueSelectGroup((&model_starlark_pb.ValueBuilder{}).SetNone((&wellknown.EmptyBuilder{}).Build())).Build())).Build(),
 				)).Build())
 	}
@@ -196,19 +199,22 @@ func TestPackageDependencies(t *testing.T) {
 		targetDefinitions.add("@@main+//foo:rule", (&model_starlark_pb.Target_DefinitionBuilder{}).
 			SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
 				SetRuleIdentifier("@@rules+//:defs.bzl%my_rule").
-				SetPublicAttrValues(protorecord.BuildRepeatedMessage(
+				SetAttrValues(protorecord.BuildRepeatedMessage(
+					// _tool, left at its default value.
+					(&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
+						SetValueParts(protorecord.BuildRepeatedMessage(valueSelectGroup((&model_starlark_pb.ValueBuilder{}).SetNone((&wellknown.EmptyBuilder{}).Build())).Build())).Build(),
 					// deps.
-					(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+					(&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 						SetValueParts(protorecord.BuildRepeatedMessage((&model_starlark_pb.Select_GroupBuilder{}).
 							SetConditions(protorecord.BuildRepeatedMessage((&model_starlark_pb.Select_ConditionBuilder{}).
 								SetConditionIdentifier("@@main+//:linux").
 								SetValue(labelListValue("@@main+//:a").Build()).Build())).
 							SetNoMatchValue(labelListValue("@@main+//:b").Build()).Build())).Build(),
 					// out.
-					(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+					(&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 						SetValueParts(protorecord.BuildRepeatedMessage(valueSelectGroup(labelValue("@@main+//foo:out.txt")).Build())).Build(),
 					// srcs, falling back to the default value.
-					(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+					(&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 						SetValueParts(protorecord.BuildRepeatedMessage(valueSelectGroup((&model_starlark_pb.ValueBuilder{}).SetNone((&wellknown.EmptyBuilder{}).Build())).Build())).Build(),
 				)).
 				SetExecCompatibleWith(protorecord.BuildRepeatedString("@@platforms+//os:linux")).

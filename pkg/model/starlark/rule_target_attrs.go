@@ -1,10 +1,8 @@
 package starlark
 
 import (
-	"errors"
 	"fmt"
 	"iter"
-	"strings"
 
 	"bonanza.build/pkg/encoding/protorecord"
 	model_core "bonanza.build/pkg/model/core"
@@ -32,31 +30,24 @@ func AllRuleTargetAttrs[TReference any](
 	errOut *error,
 ) iter.Seq2[model_starlark_pb.NamedAttrView, model_core.Message[protorecord.RepeatedMessage[model_starlark_pb.Select_GroupView], TReference]] {
 	return func(yield func(model_starlark_pb.NamedAttrView, model_core.Message[protorecord.RepeatedMessage[model_starlark_pb.Select_GroupView], TReference]) bool) {
-		publicAttrValues := ruleTarget.Message.GetPublicAttrValues()
-		publicAttrValuesIndex := 0
-		for namedAttr := range ruleDefinition.GetAttrs().Values() {
-			var selectGroups protorecord.RepeatedMessage[model_starlark_pb.Select_GroupView]
-			if !strings.HasPrefix(namedAttr.GetName(), "_") {
-				if publicAttrValuesIndex >= publicAttrValues.Len() {
-					*errOut = errors.New("rule target has fewer public attr values than the rule definition has public attrs")
-					return
-				}
-				selectGroups = publicAttrValues.At(publicAttrValuesIndex).GetValueParts()
-				publicAttrValuesIndex++
-				if selectGroups.IsEmpty() {
-					*errOut = fmt.Errorf("attr %#v has no select groups", namedAttr.GetName())
-					return
-				}
-				if isNoneSelectGroups(selectGroups) {
-					selectGroups = protorecord.RepeatedMessage[model_starlark_pb.Select_GroupView]{}
-				}
+		attrs := ruleDefinition.GetAttrs()
+		attrValues := ruleTarget.Message.GetAttrValues()
+		if attrValues.Len() != attrs.Len() {
+			*errOut = fmt.Errorf("rule target has %d attr values, while the rule definition has %d attrs", attrValues.Len(), attrs.Len())
+			return
+		}
+		for attrIndex, namedAttr := range attrs.All() {
+			selectGroups := attrValues.At(attrIndex).GetValueParts()
+			if selectGroups.IsEmpty() {
+				*errOut = fmt.Errorf("attr %#v has no select groups", namedAttr.GetName())
+				return
+			}
+			if isNoneSelectGroups(selectGroups) {
+				selectGroups = protorecord.RepeatedMessage[model_starlark_pb.Select_GroupView]{}
 			}
 			if !yield(namedAttr, model_core.Nested(ruleTarget, selectGroups)) {
 				return
 			}
-		}
-		if l := publicAttrValues.Len() - publicAttrValuesIndex; l != 0 {
-			*errOut = fmt.Errorf("rule target has %d more public attr values than the rule definition has public attrs", l)
 		}
 	}
 }

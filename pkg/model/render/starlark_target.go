@@ -88,28 +88,32 @@ func isIntAttrValue(groups protorecord.RepeatedMessage[model_starlark_pb.Select_
 }
 
 // renderRuleTargetArguments renders the arguments of a call to a rule
-// whose values have been provided explicitly. As rule targets only
-// store the values of public attributes, their names need to be
-// provided separately, in the order in which they are declared by the
-// rule.
-func (sr *StarlarkRenderer) renderRuleTargetArguments(ruleTarget model_core.Message[model_starlark_pb.RuleTargetView, object.LocalReference], publicAttrNames []string) []starlarkTargetArgument {
-	publicAttrValues := ruleTarget.Message.GetPublicAttrValues()
-	if publicAttrValues.Len() != len(publicAttrNames) {
+// whose values have been provided explicitly. As rule targets don't
+// store the names of attributes, these need to be provided separately,
+// in the order in which they are declared by the rule. Private
+// attributes that were set by the rule's initializer are omitted, as
+// they can't be provided as arguments.
+func (sr *StarlarkRenderer) renderRuleTargetArguments(ruleTarget model_core.Message[model_starlark_pb.RuleTargetView, object.LocalReference], attrNames []string) []starlarkTargetArgument {
+	attrValues := ruleTarget.Message.GetAttrValues()
+	if attrValues.Len() != len(attrNames) {
 		return []starlarkTargetArgument{{
-			name:  "public_attrs",
-			value: starlarkErrorf("Rule target has %d public attr values, while %d public attr names were provided", publicAttrValues.Len(), len(publicAttrNames)),
+			name:  "attrs",
+			value: starlarkErrorf("Rule target has %d attr values, while %d attr names were provided", attrValues.Len(), len(attrNames)),
 		}}
 	}
 
 	var arguments []starlarkTargetArgument
-	for i, publicAttrValue := range publicAttrValues.All() {
-		valueParts := publicAttrValue.GetValueParts()
+	for i, attrValue := range attrValues.All() {
+		if strings.HasPrefix(attrNames[i], "_") {
+			continue
+		}
+		valueParts := attrValue.GetValueParts()
 		if valueParts.Len() == 1 && valueParts.At(0).GetConditions().IsEmpty() &&
 			valueParts.At(0).GetNoMatchValue().WhichKind() == model_starlark_pb.Value_None_case {
 			continue
 		}
 		arguments = append(arguments, starlarkTargetArgument{
-			name:  publicAttrNames[i],
+			name:  attrNames[i],
 			value: sr.renderSelectGroupViews(model_core.Nested(ruleTarget, valueParts), "+"),
 		})
 	}
@@ -251,10 +255,9 @@ func (sr *StarlarkRenderer) renderTargetVisibility(definition model_core.Message
 // visibility was provided explicitly or inherited from the package's
 // default visibility.
 //
-// For rule targets, the names of the public attributes of the rule
-// need to be provided, in the order in which they are declared by the
-// rule.
-func (sr *StarlarkRenderer) TargetView(targetLabel label.CanonicalLabel, definition model_core.Message[model_starlark_pb.Target_DefinitionView, object.LocalReference], publicAttrNames []string) Doc {
+// For rule targets, the names of the attributes of the rule need to be
+// provided, in the order in which they are declared by the rule.
+func (sr *StarlarkRenderer) TargetView(targetLabel label.CanonicalLabel, definition model_core.Message[model_starlark_pb.Target_DefinitionView, object.LocalReference], attrNames []string) Doc {
 	name := targetLabel.GetTargetName().String()
 	switch definition.Message.WhichKind() {
 	case model_starlark_pb.Target_Definition_Alias_case:
@@ -309,7 +312,7 @@ func (sr *StarlarkRenderer) TargetView(targetLabel label.CanonicalLabel, definit
 			starlarkCallee(starlarkIdentifierName(ruleIdentifier), ruleIdentifier),
 			name,
 			append(
-				sr.renderRuleTargetArguments(model_core.Nested(definition, definition.Message.GetRuleTarget()), publicAttrNames),
+				sr.renderRuleTargetArguments(model_core.Nested(definition, definition.Message.GetRuleTarget()), attrNames),
 				sr.renderTargetVisibility(definition)...,
 			),
 		)

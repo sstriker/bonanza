@@ -19519,9 +19519,9 @@ func (b *QueryTargetBuilder) SetDefinition(value protorecord.Built[starlark.Targ
 	return b
 }
 
-// SetPublicAttrNames sets repeated field public_attr_names. Providing an
+// SetAttrNames sets repeated field attr_names. Providing an
 // unset value clears the field.
-func (b *QueryTargetBuilder) SetPublicAttrNames(value protorecord.Built[protorecord.RepeatedString]) *QueryTargetBuilder {
+func (b *QueryTargetBuilder) SetAttrNames(value protorecord.Built[protorecord.RepeatedString]) *QueryTargetBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f3 = value
 	return b

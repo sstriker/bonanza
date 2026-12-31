@@ -31,7 +31,7 @@ import (
 // instance for which a macro expansion context is created by
 // TestPackage.
 type testMacroInstanceOptions struct {
-	publicAttrValues  []*model_starlark_pb.RuleTarget_PublicAttrValueBuilder
+	publicAttrValues  []*model_starlark_pb.RuleTarget_AttrValueBuilder
 	finalizer         model_starlark_pb.MacroInstance_Finalizer
 	withoutVisibility bool
 }
@@ -94,7 +94,7 @@ func TestPackage(t *testing.T) {
 	newMacroExpansionContextDefinition := func(publicAttrValues ...*model_starlark_pb.ValueBuilder) *model_starlark_pb.MacroExpansionContext_DefinitionBuilder {
 		var options testMacroInstanceOptions
 		for _, v := range publicAttrValues {
-			options.publicAttrValues = append(options.publicAttrValues, (&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+			options.publicAttrValues = append(options.publicAttrValues, (&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 				SetValueParts(protorecord.BuildRepeatedMessage(valueSelectGroup(v).Build())))
 		}
 		return newMacroExpansionContextDefinitionWithOptions(options)
@@ -393,8 +393,8 @@ def _impl(name, visibility, explicit, with_default):
 				attr := configurableStringAttr("explicit", nil, false)
 				expectMacroGlobal(e, []*model_starlark_pb.NamedAttrBuilder{attr}, model_core.Message[model_starlark_pb.FunctionView, model_core.CreatedObjectTree]{})
 				definition := newMacroExpansionContextDefinitionWithOptions(testMacroInstanceOptions{
-					publicAttrValues: []*model_starlark_pb.RuleTarget_PublicAttrValueBuilder{
-						(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).SetValueParts(protorecord.BuildAll(valueParts)),
+					publicAttrValues: []*model_starlark_pb.RuleTarget_AttrValueBuilder{
+						(&model_starlark_pb.RuleTarget_AttrValueBuilder{}).SetValueParts(protorecord.BuildAll(valueParts)),
 					},
 				})
 				expectMacroExpansionContext(e, definition)

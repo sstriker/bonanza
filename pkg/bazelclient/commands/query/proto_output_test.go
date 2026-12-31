@@ -42,7 +42,7 @@ func newListValue(elements ...*model_starlark_pb.ValueBuilder) *model_starlark_p
 	)
 }
 
-func newPublicAttrValue(value *model_starlark_pb.ValueBuilder, conditions ...string) protorecord.Built[model_starlark_pb.RuleTarget_PublicAttrValueView] {
+func newAttrValue(value *model_starlark_pb.ValueBuilder, conditions ...string) protorecord.Built[model_starlark_pb.RuleTarget_AttrValueView] {
 	group := (&model_starlark_pb.Select_GroupBuilder{}).SetNoMatchValue(value.Build())
 	if len(conditions) > 0 {
 		var conditionLeaves []protorecord.Built[model_starlark_pb.Select_ConditionView]
@@ -54,18 +54,18 @@ func newPublicAttrValue(value *model_starlark_pb.ValueBuilder, conditions ...str
 		}
 		group.SetConditions(protorecord.BuildRepeatedMessage(conditionLeaves...))
 	}
-	return (&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+	return (&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 		SetValueParts(protorecord.BuildRepeatedMessage(group.Build())).
 		Build()
 }
 
 func TestProtoTargetConverter(t *testing.T) {
 	pc := protoTargetConverter{context: t.Context()}
-	convertWithOutputs := func(targetLabel string, definition *model_starlark_pb.Target_DefinitionBuilder, publicAttrNames, publicOutputAttrNames, publicPredeclaredOutputAttrNames []string) *build_pb.Target {
+	convertWithOutputs := func(targetLabel string, definition *model_starlark_pb.Target_DefinitionBuilder, attrNames, publicOutputAttrNames, publicPredeclaredOutputAttrNames []string) *build_pb.Target {
 		target, err := pc.convertTarget(
 			util.Must(label.NewCanonicalLabel(targetLabel)),
 			model_core.NewSimpleMessage[object.LocalReference](protorecord.ToView(definition.Build())),
-			publicAttrNames,
+			attrNames,
 			publicOutputAttrNames,
 			publicPredeclaredOutputAttrNames,
 		)
@@ -79,8 +79,8 @@ func TestProtoTargetConverter(t *testing.T) {
 		require.NoError(t, proto.Unmarshal(data, &parsed))
 		return target
 	}
-	convert := func(targetLabel string, definition *model_starlark_pb.Target_DefinitionBuilder, publicAttrNames ...string) *build_pb.Target {
-		return convertWithOutputs(targetLabel, definition, publicAttrNames, nil, nil)
+	convert := func(targetLabel string, definition *model_starlark_pb.Target_DefinitionBuilder, attrNames ...string) *build_pb.Target {
+		return convertWithOutputs(targetLabel, definition, attrNames, nil, nil)
 	}
 
 	t.Run("RuleTarget", func(t *testing.T) {
@@ -123,16 +123,16 @@ func TestProtoTargetConverter(t *testing.T) {
 			"@@main+//foo:bar",
 			(&model_starlark_pb.Target_DefinitionBuilder{}).SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
 				SetRuleIdentifier("@@rules_go+//go:def.bzl%go_library").
-				SetPublicAttrValues(protorecord.BuildRepeatedMessage(
-					newPublicAttrValue(newListValue(
+				SetAttrValues(protorecord.BuildRepeatedMessage(
+					newAttrValue(newListValue(
 						(&model_starlark_pb.ValueBuilder{}).SetLabel("@@main+//baz:qux"),
 						(&model_starlark_pb.ValueBuilder{}).SetLabel("@@other+//:lib"),
 					)),
-					newPublicAttrValue(newListValue()),
-					newPublicAttrValue(newStringValue("example.com/foo/bar")),
-					newPublicAttrValue((&model_starlark_pb.ValueBuilder{}).SetNone((&wellknown.EmptyBuilder{}).Build())),
-					newPublicAttrValue(newListValue(newStringValue("-x")), "@@main+//:linux"),
-					newPublicAttrValue((&model_starlark_pb.ValueBuilder{}).SetLabel("@@main+//foo:bar.go")),
+					newAttrValue(newListValue()),
+					newAttrValue(newStringValue("example.com/foo/bar")),
+					newAttrValue((&model_starlark_pb.ValueBuilder{}).SetNone((&wellknown.EmptyBuilder{}).Build())),
+					newAttrValue(newListValue(newStringValue("-x")), "@@main+//:linux"),
+					newAttrValue((&model_starlark_pb.ValueBuilder{}).SetLabel("@@main+//foo:bar.go")),
 				)).
 				SetTags(protorecord.BuildRepeatedString("manual")).
 				Build()),
@@ -175,15 +175,15 @@ func TestProtoTargetConverter(t *testing.T) {
 			"@@main+//foo:bar",
 			(&model_starlark_pb.Target_DefinitionBuilder{}).SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
 				SetRuleIdentifier("@@main+//:defs.bzl%my_rule").
-				SetPublicAttrValues(protorecord.BuildRepeatedMessage(
-					newPublicAttrValue((&model_starlark_pb.ValueBuilder{}).SetInt(model_starlark.EncodeInt(big.NewInt(-42)))),
-					newPublicAttrValue((&model_starlark_pb.ValueBuilder{}).SetDict((&model_starlark_pb.DictBuilder{}).
+				SetAttrValues(protorecord.BuildRepeatedMessage(
+					newAttrValue((&model_starlark_pb.ValueBuilder{}).SetInt(model_starlark.EncodeInt(big.NewInt(-42)))),
+					newAttrValue((&model_starlark_pb.ValueBuilder{}).SetDict((&model_starlark_pb.DictBuilder{}).
 						SetEntries(protorecord.BuildRepeatedMessage((&model_starlark_pb.Dict_EntryNodeBuilder{}).
 							SetLeaf((&model_starlark_pb.Dict_EntryBuilder{}).
 								SetKey(newStringValue("FOO").Build()).
 								SetValue(newStringValue("bar").Build()).Build()).Build())).Build())),
-					newPublicAttrValue((&model_starlark_pb.ValueBuilder{}).SetInt(model_starlark.EncodeInt(big.NewInt(1<<40)))),
-					newPublicAttrValue((&model_starlark_pb.ValueBuilder{}).SetBool(true)),
+					newAttrValue((&model_starlark_pb.ValueBuilder{}).SetInt(model_starlark.EncodeInt(big.NewInt(1<<40)))),
+					newAttrValue((&model_starlark_pb.ValueBuilder{}).SetBool(true)),
 				)).
 				Build()),
 			"count", "env", "size", "stamp",
@@ -227,14 +227,14 @@ func TestProtoTargetConverter(t *testing.T) {
 			"@@main+//foo:gen",
 			(&model_starlark_pb.Target_DefinitionBuilder{}).SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
 				SetRuleIdentifier("@@main+//:defs.bzl%genrule").
-				SetPublicAttrValues(protorecord.BuildRepeatedMessage(
-					newPublicAttrValue((&model_starlark_pb.ValueBuilder{}).SetLabel("@@main+//foo:gen.bin")),
-					newPublicAttrValue((&model_starlark_pb.ValueBuilder{}).SetLabel("@@main+//foo:gen.txt")),
-					newPublicAttrValue(newListValue(
+				SetAttrValues(protorecord.BuildRepeatedMessage(
+					newAttrValue((&model_starlark_pb.ValueBuilder{}).SetLabel("@@main+//foo:gen.bin")),
+					newAttrValue((&model_starlark_pb.ValueBuilder{}).SetLabel("@@main+//foo:gen.txt")),
+					newAttrValue(newListValue(
 						(&model_starlark_pb.ValueBuilder{}).SetLabel("@@main+//foo:a.h"),
 						(&model_starlark_pb.ValueBuilder{}).SetLabel("@@main+//foo:b.h"),
 					)),
-					newPublicAttrValue(newListValue(
+					newAttrValue(newListValue(
 						(&model_starlark_pb.ValueBuilder{}).SetLabel("@@main+//foo:in.txt"),
 					)),
 				)).
@@ -300,8 +300,8 @@ func TestProtoTargetConverter(t *testing.T) {
 			util.Must(label.NewCanonicalLabel("@@main+//foo:bar")),
 			model_core.NewSimpleMessage[object.LocalReference](protorecord.ToView((&model_starlark_pb.Target_DefinitionBuilder{}).SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
 				SetRuleIdentifier("@@rules_go+//go:def.bzl%go_library").
-				SetPublicAttrValues(protorecord.BuildRepeatedMessage(
-					newPublicAttrValue(newListValue(
+				SetAttrValues(protorecord.BuildRepeatedMessage(
+					newAttrValue(newListValue(
 						(&model_starlark_pb.ValueBuilder{}).SetLabel("@@[unknown repo 'missing']//:lib"),
 					)),
 				)).

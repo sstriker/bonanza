@@ -180,7 +180,7 @@ func (m *macro[TReference, TMetadata]) CallInternal(thread *eval.Thread, args ev
 		buildDefinition: func() (model_core.PatchedMessage[protorecord.Built[model_starlark_pb.MacroInstance_DefinitionView], TMetadata], error) {
 			return model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (protorecord.Built[model_starlark_pb.MacroInstance_DefinitionView], error) {
 				ec := NewValueEncodingContext(valueEncodingOptions)
-				publicAttrValues := make([]*model_starlark_pb.RuleTarget_PublicAttrValueBuilder, 0, len(attrValues))
+				publicAttrValues := make([]*model_starlark_pb.RuleTarget_AttrValueBuilder, 0, len(attrValues))
 				for i, attrValue := range attrValues {
 					encodedGroups, err := attrValue.EncodeGroups(
 						thread,
@@ -191,7 +191,7 @@ func (m *macro[TReference, TMetadata]) CallInternal(thread *eval.Thread, args ev
 					}
 					publicAttrValues = append(
 						publicAttrValues,
-						(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+						(&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 							SetValueParts(protorecord.BuildAll(encodedGroups.Merge(patcher))),
 					)
 				}

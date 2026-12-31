@@ -59,10 +59,13 @@ func TestTargetIncomingEdgeTransition(t *testing.T) {
 	ruleTargetDefinition := (&model_starlark_pb.Target_DefinitionBuilder{}).
 		SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
 			SetRuleIdentifier("@@rules+//:defs.bzl%my_rule").
-			SetPublicAttrValues(protorecord.BuildRepeatedMessage((&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+			SetAttrValues(protorecord.BuildRepeatedMessage((&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
+				// Private attr that is not set.
+				SetValueParts(protorecord.BuildRepeatedMessage(valueSelectGroup((&model_starlark_pb.ValueBuilder{}).
+					SetNone((&wellknown.EmptyBuilder{}).Build())).Build())).Build(), (&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 				// Left at its default value.
 				SetValueParts(protorecord.BuildRepeatedMessage(valueSelectGroup((&model_starlark_pb.ValueBuilder{}).
-					SetNone((&wellknown.EmptyBuilder{}).Build())).Build())).Build(), (&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+					SetNone((&wellknown.EmptyBuilder{}).Build())).Build())).Build(), (&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 				// Explicitly set.
 				SetValueParts(protorecord.BuildRepeatedMessage(valueSelectGroup(labelValue("@@main+//:dep")).Build())).Build())).Build())
 	ruleDefinitionWithTransition := (&model_starlark_pb.Rule_DefinitionBuilder{}).

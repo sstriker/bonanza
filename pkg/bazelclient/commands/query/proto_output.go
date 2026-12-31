@@ -65,10 +65,11 @@ type protoTargetConverter struct {
 }
 
 // convertTarget converts the definition of a single target. For rule
-// targets, publicAttrNames, publicOutputAttrNames and
+// targets, attrNames, publicOutputAttrNames and
 // publicPredeclaredOutputAttrNames need to be set to the fields of
-// QueryTarget having the same names.
-func (pc *protoTargetConverter) convertTarget(targetLabel label.CanonicalLabel, definition model_core.Message[model_starlark_pb.Target_DefinitionView, object.LocalReference], publicAttrNames, publicOutputAttrNames, publicPredeclaredOutputAttrNames []string) (*build_pb.Target, error) {
+// QueryTarget having the same names. Private attributes that were set
+// by the rule's initializer are omitted.
+func (pc *protoTargetConverter) convertTarget(targetLabel label.CanonicalLabel, definition model_core.Message[model_starlark_pb.Target_DefinitionView, object.LocalReference], attrNames, publicOutputAttrNames, publicPredeclaredOutputAttrNames []string) (*build_pb.Target, error) {
 	name := proto.String(targetLabel.String())
 	switch definition.Message.WhichKind() {
 	case model_starlark_pb.Target_Definition_Alias_case:
@@ -134,13 +135,16 @@ func (pc *protoTargetConverter) convertTarget(targetLabel label.CanonicalLabel, 
 			Name:      name,
 			RuleClass: proto.String(ruleIdentifier.GetStarlarkIdentifier().String()),
 		}
-		publicAttrValues := ruleTarget.GetPublicAttrValues()
-		if publicAttrValues.Len() != len(publicAttrNames) {
-			return nil, fmt.Errorf("rule target has %d public attr values, while %d public attr names were provided", publicAttrValues.Len(), len(publicAttrNames))
+		attrValues := ruleTarget.GetAttrValues()
+		if attrValues.Len() != len(attrNames) {
+			return nil, fmt.Errorf("rule target has %d attr values, while %d attr names were provided", attrValues.Len(), len(attrNames))
 		}
-		for i, publicAttrValue := range publicAttrValues.All() {
-			if valueParts := publicAttrValue.GetValueParts(); valueParts.Len() == 1 {
-				name := publicAttrNames[i]
+		for i, attrValue := range attrValues.All() {
+			name := attrNames[i]
+			if strings.HasPrefix(name, "_") {
+				continue
+			}
+			if valueParts := attrValue.GetValueParts(); valueParts.Len() == 1 {
 				kind := protoAttrKindInput
 				if slices.Contains(publicOutputAttrNames, name) {
 					kind = protoAttrKindOutput

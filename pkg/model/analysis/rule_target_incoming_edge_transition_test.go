@@ -105,7 +105,7 @@ def _impl(settings, attr):
 			SetDefinition((&model_starlark_pb.Target_DefinitionBuilder{}).
 				SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
 					SetRuleIdentifier("@@rules+//:defs.bzl%my_rule").
-					SetPublicAttrValues(protorecord.BuildRepeatedMessage((&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+					SetAttrValues(protorecord.BuildRepeatedMessage((&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 						SetValueParts(protorecord.BuildRepeatedMessage(valueParts...)).Build())).Build()).Build()))))
 	}
 	// expectConfigSetting adds expectations for obtaining the build

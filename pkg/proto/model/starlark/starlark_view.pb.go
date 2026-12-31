@@ -7139,7 +7139,7 @@ func (MacroInstance_DefinitionView) validate(r protorecord.Region, maximumDepth,
 				return protorecord.FieldError("bonanza.model.starlark.MacroInstance.Definition", "macro_identifier", err)
 			}
 		case 2:
-			if err := protorecord.ValidateMessageField[RuleTarget_PublicAttrValueView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+			if err := protorecord.ValidateMessageField[RuleTarget_AttrValueView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.starlark.MacroInstance.Definition", "public_attr_values", err)
 			}
 		case 3:
@@ -7173,8 +7173,8 @@ func (v MacroInstance_DefinitionView) GetMacroIdentifier() string {
 }
 
 // GetPublicAttrValues returns the value of field public_attr_values.
-func (v MacroInstance_DefinitionView) GetPublicAttrValues() protorecord.RepeatedMessage[RuleTarget_PublicAttrValueView] {
-	return protorecord.NewRepeatedMessageFromValidatedField[RuleTarget_PublicAttrValueView](v.Message, 2)
+func (v MacroInstance_DefinitionView) GetPublicAttrValues() protorecord.RepeatedMessage[RuleTarget_AttrValueView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[RuleTarget_AttrValueView](v.Message, 2)
 }
 
 // GetInheritableAttrs returns the value of field inheritable_attrs.
@@ -7207,7 +7207,7 @@ func (v MacroInstance_DefinitionView) HasUnknownFields() bool {
 	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0x18, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
-			return RuleTarget_PublicAttrValueView{Message: element}.HasUnknownFields()
+			return RuleTarget_AttrValueView{Message: element}.HasUnknownFields()
 		case 3:
 			return InheritableAttrsView{Message: element}.HasUnknownFields()
 		}
@@ -10052,8 +10052,8 @@ func (RuleTargetView) validate(r protorecord.Region, maximumDepth, linkTableSize
 				return protorecord.FieldError("bonanza.model.starlark.RuleTarget", "rule_identifier", err)
 			}
 		case 2:
-			if err := protorecord.ValidateMessageField[RuleTarget_PublicAttrValueView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
-				return protorecord.FieldError("bonanza.model.starlark.RuleTarget", "public_attr_values", err)
+			if err := protorecord.ValidateMessageField[RuleTarget_AttrValueView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.starlark.RuleTarget", "attr_values", err)
 			}
 		case 3:
 			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
@@ -10106,9 +10106,9 @@ func (v RuleTargetView) GetRuleIdentifier() string {
 	return protorecord.StringFromBytes(payload)
 }
 
-// GetPublicAttrValues returns the value of field public_attr_values.
-func (v RuleTargetView) GetPublicAttrValues() protorecord.RepeatedMessage[RuleTarget_PublicAttrValueView] {
-	return protorecord.NewRepeatedMessageFromValidatedField[RuleTarget_PublicAttrValueView](v.Message, 2)
+// GetAttrValues returns the value of field attr_values.
+func (v RuleTargetView) GetAttrValues() protorecord.RepeatedMessage[RuleTarget_AttrValueView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[RuleTarget_AttrValueView](v.Message, 2)
 }
 
 // GetExecCompatibleWith returns the value of field exec_compatible_with.
@@ -10160,7 +10160,7 @@ func (v RuleTargetView) HasUnknownFields() bool {
 	return protorecord.RecordHasUnknownFields(v.Message, 0x3fc, 0x3c8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
-			return RuleTarget_PublicAttrValueView{Message: element}.HasUnknownFields()
+			return RuleTarget_AttrValueView{Message: element}.HasUnknownFields()
 		case 5:
 			return Select_GroupView{Message: element}.HasUnknownFields()
 		case 6:
@@ -10174,26 +10174,26 @@ func (v RuleTargetView) HasUnknownFields() bool {
 	})
 }
 
-// RuleTarget_PublicAttrValueView is a read-only view of message bonanza.model.starlark.RuleTarget.PublicAttrValue.
-type RuleTarget_PublicAttrValueView struct {
+// RuleTarget_AttrValueView is a read-only view of message bonanza.model.starlark.RuleTarget.AttrValue.
+type RuleTarget_AttrValueView struct {
 	protorecord.Message
 }
 
 // FromValidatedRegion creates a view of a message contained in a
 // region of a buffer that has already been validated. It is
 // provided, so that generic code can create views of a given type.
-func (RuleTarget_PublicAttrValueView) FromValidatedRegion(r protorecord.Region) RuleTarget_PublicAttrValueView {
-	return RuleTarget_PublicAttrValueView{Message: r.ValidatedMessage()}
+func (RuleTarget_AttrValueView) FromValidatedRegion(r protorecord.Region) RuleTarget_AttrValueView {
+	return RuleTarget_AttrValueView{Message: r.ValidatedMessage()}
 }
 
-// Type returns the type of message bonanza.model.starlark.RuleTarget.PublicAttrValue. It is provided,
+// Type returns the type of message bonanza.model.starlark.RuleTarget.AttrValue. It is provided,
 // so that generic code can describe the format of payloads
 // containing views of a given type.
-func (RuleTarget_PublicAttrValueView) Type() protorecord.Built[messagetype.TypeView] {
-	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.starlark").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("RuleTarget").Build(), (&messagetype.Type_MessageBuilder{}).SetName("PublicAttrValue").Build())).Build()
+func (RuleTarget_AttrValueView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.starlark").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("RuleTarget").Build(), (&messagetype.Type_MessageBuilder{}).SetName("AttrValue").Build())).Build()
 }
 
-// Parse validates the marshaled form of message bonanza.model.starlark.RuleTarget.PublicAttrValue
+// Parse validates the marshaled form of message bonanza.model.starlark.RuleTarget.AttrValue
 // contained in a region of a buffer, and returns a view of it. The
 // view refers to the data in the buffer, which must therefore not be
 // modified while the view is in use. As it has a value receiver, it can
@@ -10203,15 +10203,15 @@ func (RuleTarget_PublicAttrValueView) Type() protorecord.Built[messagetype.TypeV
 // messages. All links contained in the message must have an index
 // below linkTableSize, which is the number of entries in the table
 // that links refer to.
-func (v RuleTarget_PublicAttrValueView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (RuleTarget_PublicAttrValueView, error) {
+func (v RuleTarget_AttrValueView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (RuleTarget_AttrValueView, error) {
 	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
-		return RuleTarget_PublicAttrValueView{}, err
+		return RuleTarget_AttrValueView{}, err
 	}
-	return RuleTarget_PublicAttrValueView{Message: r.ValidatedMessage()}, nil
+	return RuleTarget_AttrValueView{Message: r.ValidatedMessage()}, nil
 }
 
-// validate validates the marshaled form of message bonanza.model.starlark.RuleTarget.PublicAttrValue.
-func (RuleTarget_PublicAttrValueView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+// validate validates the marshaled form of message bonanza.model.starlark.RuleTarget.AttrValue.
+func (RuleTarget_AttrValueView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
 	if err := protorecord.CheckDepth(maximumDepth); err != nil {
 		return err
 	}
@@ -10221,9 +10221,9 @@ func (RuleTarget_PublicAttrValueView) validate(r protorecord.Region, maximumDept
 	}
 	for num, field := range record.Fields() {
 		switch num {
-		case 2:
+		case 1:
 			if err := protorecord.ValidateMessageField[Select_GroupView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
-				return protorecord.FieldError("bonanza.model.starlark.RuleTarget.PublicAttrValue", "value_parts", err)
+				return protorecord.FieldError("bonanza.model.starlark.RuleTarget.AttrValue", "value_parts", err)
 			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
@@ -10237,29 +10237,29 @@ func (RuleTarget_PublicAttrValueView) validate(r protorecord.Region, maximumDept
 }
 
 // GetValueParts returns the value of field value_parts.
-func (v RuleTarget_PublicAttrValueView) GetValueParts() protorecord.RepeatedMessage[Select_GroupView] {
-	return protorecord.NewRepeatedMessageFromValidatedField[Select_GroupView](v.Message, 2)
+func (v RuleTarget_AttrValueView) GetValueParts() protorecord.RepeatedMessage[Select_GroupView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[Select_GroupView](v.Message, 1)
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
-func (v RuleTarget_PublicAttrValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+func (v RuleTarget_AttrValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
 	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
 }
 
 // ContainsLinks returns whether the message contains any links,
 // including those contained in fields that are unknown to the schema.
-func (v RuleTarget_PublicAttrValueView) ContainsLinks() bool {
+func (v RuleTarget_AttrValueView) ContainsLinks() bool {
 	return protorecord.RecordHasLinks(v.Region())
 }
 
 // HasUnknownFields returns whether the message contains fields that
 // are unknown to the schema, either directly or in messages nested in
 // it.
-func (v RuleTarget_PublicAttrValueView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x8, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+func (v RuleTarget_AttrValueView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
-		case 2:
+		case 1:
 			return Select_GroupView{Message: element}.HasUnknownFields()
 		}
 		return false

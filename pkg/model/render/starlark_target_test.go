@@ -30,13 +30,13 @@ func TestStarlarkRendererTarget(t *testing.T) {
 		PackageGroupPackageReader:     unexpectedObjectReader[list_pb.ListView[model_starlark_pb.PackageGroup_PackageNodeView]]{},
 		PackageGroupSubpackagesReader: unexpectedObjectReader[model_starlark_pb.PackageGroup_SubpackagesView]{},
 	}
-	renderTarget := func(targetLabel string, definition *model_starlark_pb.Target_DefinitionBuilder, publicAttrNames []string, width int) string {
+	renderTarget := func(targetLabel string, definition *model_starlark_pb.Target_DefinitionBuilder, attrNames []string, width int) string {
 		return render.PlainText(
 			render.Layout(
 				sr.TargetView(
 					util.Must(label.NewCanonicalLabel(targetLabel)),
 					model_core.NewSimpleMessage[object.LocalReference](util.Must(protorecord.Parse[model_starlark_pb.Target_DefinitionView](util.Must(protorecord.Marshal(definition.Build())), protorecord.UnknownLinkTableSize))),
-					publicAttrNames,
+					attrNames,
 				),
 				render.LayoutOptions{Width: width, IndentWidth: 4},
 			),
@@ -71,12 +71,12 @@ func TestStarlarkRendererTarget(t *testing.T) {
 		SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
 			SetRuleIdentifier("@@rules_cc+//cc:defs.bzl%cc_library").
 			SetInheritableAttrs(publicInheritableAttrs).
-			SetPublicAttrValues(protorecord.BuildRepeatedMessage(
-				(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+			SetAttrValues(protorecord.BuildRepeatedMessage(
+				(&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 					SetValueParts(protorecord.BuildRepeatedMessage(valueGroup(labelList("@@main+//baz")).Build())).Build(),
-				(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+				(&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 					SetValueParts(protorecord.BuildRepeatedMessage(valueGroup(none).Build())).Build(),
-				(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+				(&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 					SetValueParts(protorecord.BuildRepeatedMessage(
 						valueGroup(labelList("@@main+//foo:a.cc")).Build(),
 						(&model_starlark_pb.Select_GroupBuilder{}).
@@ -85,7 +85,7 @@ func TestStarlarkRendererTarget(t *testing.T) {
 								SetValue(labelList("@@main+//foo:linux.cc").Build()).Build())).
 							SetNoMatchValue(labelList().Build()).Build(),
 					)).Build(),
-				(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
+				(&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 					SetValueParts(protorecord.BuildRepeatedMessage(valueGroup(str("a \"b\"")).Build())).Build(),
 			)).
 			SetTags(protorecord.BuildRepeatedString("manual")).
@@ -223,7 +223,7 @@ func TestStarlarkRendererTarget(t *testing.T) {
 	t.Run("MismatchingAttrNames", func(t *testing.T) {
 		require.Equal(t, `cc_library(
     name = "bar",
-    public_attrs = [ Rule target has 4 public attr values, while 0 public attr names were provided ],
+    attrs = [ Rule target has 4 attr values, while 0 attr names were provided ],
     visibility = ["//visibility:public"],
 )`, renderTarget("@@main+//foo:bar", ruleTarget, nil, 0))
 	})

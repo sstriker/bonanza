@@ -84,10 +84,10 @@ func TestQueryTargets(t *testing.T) {
 
 	t.Run("FullDefinitions", func(t *testing.T) {
 		// Full definitions should be returned as is. For rule
-		// targets, the names of the public attributes of the
-		// rule should be provided, so that clients can display
-		// their values, and which of them are outputs and
-		// predeclared outputs.
+		// targets, the names of the attributes of the rule
+		// should be provided, so that clients can display their
+		// values, and which of them are outputs and predeclared
+		// outputs.
 		e := NewMockQueryTargetsEnvironmentForTesting(ctrl)
 		targetDefinitions := expectTargetDefinitions(e.EXPECT())
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
@@ -141,7 +141,7 @@ func TestQueryTargets(t *testing.T) {
 			SetTargets(protorecord.BuildRepeatedMessage((&model_analysis_pb.QueryTargetListBuilder{}).
 				SetLeaf(setTestStrings(setTestStrings((&model_analysis_pb.QueryTargetBuilder{}).
 					SetLabel("@@main+//:a").
-					SetDefinition(ruleTargetDefinition.Build()), []string{"deps", "out", "outs", "predeclared", "srcs"}, (*model_analysis_pb.QueryTargetBuilder).SetPublicAttrNames), []string{"out", "outs"}, (*model_analysis_pb.QueryTargetBuilder).SetPublicOutputAttrNames).
+					SetDefinition(ruleTargetDefinition.Build()), []string{"_compiler", "deps", "out", "outs", "predeclared", "srcs"}, (*model_analysis_pb.QueryTargetBuilder).SetAttrNames), []string{"out", "outs"}, (*model_analysis_pb.QueryTargetBuilder).SetPublicOutputAttrNames).
 					SetPublicPredeclaredOutputAttrNames(protorecord.BuildRepeatedString("predeclared")).Build()).Build(), leafQueryTarget("@@main+//:b", newSourceFileTargetDefinition()).Build())), value.Message)
 	})
 
