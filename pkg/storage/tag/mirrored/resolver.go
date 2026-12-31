@@ -28,15 +28,16 @@ func NewResolver[TNamespace any](replicaA, replicaB tag.Resolver[TNamespace]) ta
 	}
 }
 
-func (r *resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamespace, key tag.Key, minimumTimestamp *time.Time) (value tag.SignedValue, complete bool, err error) {
+func (r *resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamespace, key tag.Key, minimumTimestamp *time.Time) (value tag.SignedValue, complete, renewalDue bool, err error) {
 	// Send request to both replicas.
 	var signedValueA, signedValueB tag.SignedValue
 	var completeA, completeB bool
+	var renewalDueA, renewalDueB bool
 	var foundA, foundB bool
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.Go(func() error {
 		var err error
-		signedValueA, completeA, err = r.replicaA.ResolveTag(groupCtx, namespace, key, minimumTimestamp)
+		signedValueA, completeA, renewalDueA, err = r.replicaA.ResolveTag(groupCtx, namespace, key, minimumTimestamp)
 		if err == nil {
 			foundA = true
 			return nil
@@ -47,7 +48,7 @@ func (r *resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamesp
 	})
 	group.Go(func() error {
 		var err error
-		signedValueB, completeB, err = r.replicaB.ResolveTag(groupCtx, namespace, key, minimumTimestamp)
+		signedValueB, completeB, renewalDueB, err = r.replicaB.ResolveTag(groupCtx, namespace, key, minimumTimestamp)
 		if err == nil {
 			foundB = true
 			return nil
@@ -58,7 +59,7 @@ func (r *resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamesp
 	})
 	if err := group.Wait(); err != nil {
 		var badSignedValue tag.SignedValue
-		return badSignedValue, false, err
+		return badSignedValue, false, false, err
 	}
 
 	// Combine results from both replicas.
@@ -73,22 +74,26 @@ func (r *resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamesp
 		if !signedValueA.Equal(signedValueB) {
 			if signedValueA.Value.KeepFirst && signedValueB.Value.KeepFirst {
 				if tag.CompareClaims(&signedValueA, &signedValueB) < 0 {
-					return signedValueA, false, nil
+					return signedValueA, false, false, nil
 				}
-				return signedValueB, false, nil
+				return signedValueB, false, false, nil
 			}
 			tA, tB := signedValueA.Value.Timestamp, signedValueB.Value.Timestamp
 			if tA.After(tB) {
-				return signedValueA, false, nil
+				return signedValueA, false, false, nil
 			}
-			return signedValueB, false, nil
+			return signedValueB, false, false, nil
 		}
-		return signedValueA, completeA && completeB, nil
+
+		// If the lease in only one of the replicas is due for
+		// renewal, the tag is still complete in both of them.
+		complete := completeA && completeB
+		return signedValueA, complete, complete && (renewalDueA || renewalDueB), nil
 	} else if foundA {
-		return signedValueA, false, nil
+		return signedValueA, false, false, nil
 	} else if foundB {
-		return signedValueB, false, nil
+		return signedValueB, false, false, nil
 	}
 	var badSignedValue tag.SignedValue
-	return badSignedValue, false, status.Error(codes.NotFound, "Tag not found")
+	return badSignedValue, false, false, status.Error(codes.NotFound, "Tag not found")
 }

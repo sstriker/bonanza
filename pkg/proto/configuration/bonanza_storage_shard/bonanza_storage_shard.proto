@@ -73,6 +73,10 @@ message ApplicationConfiguration {
   // renewed. Once it is full and data is written at a steady rate,
   // leases of objects in the oldest fraction of the store are renewed.
   //
+  // Renewal of such leases is not urgent. Tags and objects are still
+  // reported as being complete, so that clients don't need to wait for
+  // it. It is up to storage frontends to renew them in the background.
+  //
   // Setting this lower than 0.5 means that leases are renewed less
   // frequently, reducing the amount of traffic caused by traversing
   // DAGs and rewriting objects. In exchange, DAGs that are in use are
@@ -93,6 +97,69 @@ message ApplicationConfiguration {
   //
   // Recommended value: 0.5
   double lease_renewal_fraction = 7;
+
+  // Tags and objects whose leases are valid, but would expire once this
+  // fraction of the capacity of the local object store has been
+  // written, are reported as being incomplete. Clients then have to
+  // wait for the leases to be renewed. This is computed in the same way
+  // as for lease_renewal_fraction, which must not be lower.
+  //
+  // Clients that resolve a tag expect to be able to read the DAG it
+  // references for some time afterwards. This option therefore needs to
+  // be large enough to cover the amount of data that is written while
+  // the slowest of such reads takes place. Setting it to a value that
+  // is close to lease_renewal_fraction does not leave storage frontends
+  // enough time to renew leases in the background, causing clients to
+  // wait for renewal more often.
+  //
+  // This margin is computed based on the local object store only, while
+  // leases are valid until they fall below the watermark of the cluster.
+  // It is therefore only effective if the rate at which data is written
+  // to shards is proportional to their capacity.
+  //
+  // Recommended value: 0.05
+  double lease_read_margin_fraction = 10;
+
+  // The maximum rate at which objects are rewritten for the purpose of
+  // renewing their leases in the background, in bytes per second. Leases
+  // of many objects may become due for renewal at the same time. This
+  // option ensures that the disk remains available for reading objects
+  // and writing new ones when that happens.
+  //
+  // This limit does not apply if clients are waiting for leases to be
+  // renewed, because these are expired or close to expiring.
+  //
+  // To determine a suitable value, first measure the write throughput
+  // the disk can sustain while also serving reads. Subtract the peak rate
+  // at which new objects are written, and set this option to at most
+  // half of what remains.
+  //
+  // The value must be high enough to renew leases of all objects that
+  // are in use before they are close to expiring, even if all of them
+  // are due for renewal at once. When new objects are written at a rate
+  // of w, this requires at least w * u / ((r - m) * c - u), where u is
+  // the total size of the objects in use, r is lease_renewal_fraction, m
+  // is lease_read_margin_fraction, and c is the capacity of the local
+  // object store. The subtraction accounts for renewal also writing
+  // data. If u is not well below (r - m) * c, the capacity is too low
+  // for any value to suffice.
+  //
+  // The value must not be too high either. Leases are also due for
+  // renewal if their objects may be overwritten during the watermark
+  // lookahead, which is estimated as twice the amount of data that was
+  // written during the last one. If w plus the value of this option
+  // approaches (1 - r) * c / (2 * watermark_lookahead), renewing leases
+  // causes the leases of all other objects to become due as well.
+  //
+  // If leases are not renewed quickly enough, clients end up waiting for
+  // them. This can be monitored on storage frontends using
+  // bonanza_tag_background_lease_renewer_oldest_queued_timestamp_seconds.
+  // Its value is zero if no tags are queued. Renewal is falling behind if
+  // the age of the oldest tag approaches the time in which (r - m) * c
+  // bytes are written, or if
+  // bonanza_tag_background_lease_renewer_dropped_tags_total increases.
+  int64 lease_renewal_bytes_per_second = 11
+      [features.field_presence = EXPLICIT, default = 50000000];
 
   // The watermark of the local object store is the point in time at
   // or after which all data written to it is still present. Leases of
@@ -122,11 +189,14 @@ message ApplicationConfiguration {
   // The maximum number of concurrent operations this process should
   // perform against its object store. Operations received through
   // UploadObjects() count from the moment they are received until their
-  // results have been sent. This limit applies to all UploadObjects()
-  // streams combined, as it protects the memory and concurrency of the
-  // storage shard as a whole. Further operations are only received
-  // once others have completed and their results have been sent,
-  // causing gRPC's flow control to apply backpressure to the clients.
+  // results have been sent, except while they are waiting due to
+  // lease_renewal_bytes_per_second. The number of operations that are
+  // waiting is only limited by the concurrency of storage frontends.
+  // This limit applies to all UploadObjects() streams combined, as it
+  // protects the memory and concurrency of the storage shard as a
+  // whole. Further operations are only received once others have
+  // completed and their results have been sent, causing gRPC's flow
+  // control to apply backpressure to the clients.
   //
   // Recommended value: 100
   int64 object_store_concurrency = 9;

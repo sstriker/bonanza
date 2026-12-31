@@ -86,6 +86,7 @@ func (d *unidirectionalDownloader[TReference, TLeaseFirst, TLeaseSecond]) downlo
 			contents,
 			/* childLeases = */ nil,
 			/* wantContentsIfIncomplete = */ false,
+			/* renewLeases = */ false,
 		); err != nil {
 			return nil, util.StatusWrap(err, d.secondBackendName)
 		}

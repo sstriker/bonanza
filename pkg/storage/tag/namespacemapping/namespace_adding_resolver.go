@@ -24,6 +24,6 @@ func NewNamespaceAddingResolver[TNamespace any](base tag.Resolver[TNamespace], n
 	}
 }
 
-func (d *namespaceAddingResolver[TNamespace]) ResolveTag(ctx context.Context, namespace struct{}, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, bool, error) {
+func (d *namespaceAddingResolver[TNamespace]) ResolveTag(ctx context.Context, namespace struct{}, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, bool, bool, error) {
 	return d.base.ResolveTag(ctx, d.namespace, key, minimumTimestamp)
 }

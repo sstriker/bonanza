@@ -8,6 +8,7 @@ import (
 
 	"bonanza.build/pkg/storage/object"
 
+	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"google.golang.org/grpc/codes"
@@ -21,7 +22,9 @@ import (
 //
 // Leases returned by UploadObject() are expressed as points in time.
 // The object is guaranteed to be present as long as the watermark does
-// not exceed the lease.
+// not exceed the lease. UploadObject() does not report whether leases
+// are due for renewal. Callers can determine this by comparing leases
+// against GetLeaseCutoffs().
 type Store interface {
 	object.Store[object.FlatReference, time.Time]
 
@@ -77,7 +80,7 @@ var (
 			Namespace: "bonanza",
 			Subsystem: "object",
 			Name:      "local_store_writes_total",
-			Help:      "Number of objects written to the local object store, labeled with the operation that wrote it, and whether the object was absent (\"new\") or needed to be refreshed due to its position in the ring buffer (\"refresh_position\"), its lease being below the watermark (\"refresh_lease_expired\"), or its lease only being below the renewal cutoff (\"refresh_lease_due\"). Objects needing to be refreshed both due to their position and their lease are counted as \"refresh_position\". Writes are counted once the contents of the object are written, even if indexing the object fails afterwards.",
+			Help:      "Number of objects written to the local object store, labeled with the operation that wrote it (\"download\", \"upload\", or \"renew\" for uploads that request leases to be renewed), and whether the object was absent (\"new\") or needed to be refreshed due to its position in the ring buffer (\"refresh_position\"), its lease being below the watermark (\"refresh_lease_expired\"), or its lease being close to the watermark, or at least below the renewal cutoff if the operation is \"renew\" (\"refresh_lease_due\"). Objects needing to be refreshed both due to their position and their lease are counted as \"refresh_position\". Writes are counted once the contents of the object are written, even if indexing the object fails afterwards.",
 		},
 		[]string{"operation", "cause"},
 	)
@@ -133,8 +136,10 @@ type store struct {
 	currentRegionSizeBytes uint64
 	newRegionSizeBytes     uint64
 	getLeaseCutoffs        func() object.LeaseCutoffs
+	leaseRefreshBudget     LeaseRefreshBudget
 	downloadOperation      storeOperation
 	uploadOperation        storeOperation
+	renewOperation         storeOperation
 
 	lock                 *sync.RWMutex
 	referenceLocationMap ReferenceLocationMap
@@ -147,10 +152,16 @@ type store struct {
 // NewStore creates an object store that uses locally connected disks as
 // its backing store.
 //
-// Objects whose lease is below the renewal cutoff returned by
-// getLeaseCutoffs are rewritten when UploadObject() is called. This
-// ensures that the leases returned by UploadObject() remain valid for a
-// sufficient amount of time.
+// Objects whose lease is below the completeness cutoff returned by
+// getLeaseCutoffs are rewritten when UploadObject() is called, or if
+// renewLeases is set, those whose lease is below the renewal cutoff.
+// This ensures that the leases returned by UploadObject() remain valid
+// for a sufficient amount of time.
+//
+// If renewLeases is set, the rate at which objects are rewritten is
+// limited by leaseRefreshBudget. This includes objects that are at risk
+// of being overwritten, as those tend to be the ones whose leases are
+// due for renewal.
 func NewStore(
 	lock *sync.RWMutex,
 	referenceLocationMap ReferenceLocationMap,
@@ -159,6 +170,7 @@ func NewStore(
 	currentRegionSizeBytes uint64,
 	newRegionSizeBytes uint64,
 	getLeaseCutoffs func() object.LeaseCutoffs,
+	leaseRefreshBudget LeaseRefreshBudget,
 ) Store {
 	storePrometheusMetrics.Do(func() {
 		prometheus.MustRegister(storeWritesTotal)
@@ -175,6 +187,7 @@ func NewStore(
 		currentRegionSizeBytes: currentRegionSizeBytes,
 		newRegionSizeBytes:     newRegionSizeBytes,
 		getLeaseCutoffs:        getLeaseCutoffs,
+		leaseRefreshBudget:     leaseRefreshBudget,
 		downloadOperation: storeOperation{
 			// Leases are only handed out by
 			// UploadObject(). Don't let reads pay for
@@ -183,8 +196,19 @@ func NewStore(
 			metrics:         newStoreOperationMetrics("download"),
 		},
 		uploadOperation: storeOperation{
+			// Callers wait for uploads to complete. Leave
+			// renewal of leases that are merely due to
+			// calls that request it.
+			getLeaseCutoffs: func() object.LeaseCutoffs {
+				leaseCutoffs := getLeaseCutoffs()
+				leaseCutoffs.Renewal = leaseCutoffs.Completeness
+				return leaseCutoffs
+			},
+			metrics: newStoreOperationMetrics("upload"),
+		},
+		renewOperation: storeOperation{
 			getLeaseCutoffs: getLeaseCutoffs,
-			metrics:         newStoreOperationMetrics("upload"),
+			metrics:         newStoreOperationMetrics("renew"),
 		},
 	}
 }
@@ -274,25 +298,28 @@ func (s *store) getWriteLock(reference object.FlatReference) *sync.Mutex {
 // not exist or needs to be refreshed. This filters out redundant object
 // uploads or refreshes, which may occur if multiple clients interact
 // with the same object.
-func (s *store) maybeWriteObject(reference object.FlatReference, contents *object.Contents, operation *storeOperation) (time.Time, error) {
+//
+// In addition to the lease of the object, it returns the reason the
+// object was refreshed, if any.
+func (s *store) maybeWriteObject(reference object.FlatReference, contents *object.Contents, operation *storeOperation) (time.Time, refreshCause, error) {
 	writeLock := s.getWriteLock(reference)
 	writeLock.Lock()
 	defer writeLock.Unlock()
 	return s.maybeWriteObjectLocked(reference, contents, operation)
 }
 
-func (s *store) maybeWriteObjectLocked(reference object.FlatReference, contents *object.Contents, operation *storeOperation) (time.Time, error) {
+func (s *store) maybeWriteObjectLocked(reference object.FlatReference, contents *object.Contents, operation *storeOperation) (time.Time, refreshCause, error) {
 	// Check whether the object exists or needs to be refreshed.
 	// Determine the cause of the write while holding the lock, as
 	// the state observed by the caller may be outdated.
 	_, cause, currentSafeSince, err := s.getObjectLocation(reference, operation)
 	if err != nil {
 		if status.Code(err) != codes.NotFound {
-			return time.Time{}, err
+			return time.Time{}, refreshCauseNone, err
 		}
 	} else if cause == refreshCauseNone {
 		operation.metrics.redundantWritesSkippedTotal.Inc()
-		return currentSafeSince, nil
+		return currentSafeSince, refreshCauseNone, nil
 	}
 
 	// Object does not exist. Allocate space for storing the object
@@ -300,7 +327,7 @@ func (s *store) maybeWriteObjectLocked(reference object.FlatReference, contents 
 	data := contents.GetFullData()
 	location, err := s.locationBlobMap.Put(data)
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, refreshCauseNone, err
 	}
 	operation.metrics.writesTotal[cause].Inc()
 	operation.metrics.writtenBytesTotal[cause].Add(float64(len(data)))
@@ -328,7 +355,7 @@ func (s *store) maybeWriteObjectLocked(reference object.FlatReference, contents 
 		}
 	}
 	s.lock.Unlock()
-	return safeSince, err
+	return safeSince, cause, err
 }
 
 func (s *store) DownloadObject(ctx context.Context, reference object.FlatReference) (*object.Contents, error) {
@@ -346,7 +373,7 @@ func (s *store) DownloadObject(ctx context.Context, reference object.FlatReferen
 		// objects to complete.
 		if writeLock := s.getWriteLock(reference); writeLock.TryLock() {
 			defer writeLock.Unlock()
-			if _, err := s.maybeWriteObjectLocked(reference, contents, &s.downloadOperation); err != nil {
+			if _, _, err := s.maybeWriteObjectLocked(reference, contents, &s.downloadOperation); err != nil {
 				return nil, err
 			}
 		}
@@ -354,8 +381,30 @@ func (s *store) DownloadObject(ctx context.Context, reference object.FlatReferen
 	return contents, nil
 }
 
-func (s *store) UploadObject(ctx context.Context, reference object.FlatReference, contents *object.Contents, childrenLeases []time.Time, wantContentsIfIncomplete bool) (object.UploadObjectResult[time.Time], error) {
-	location, cause, safeSince, err := s.getObjectLocation(reference, &s.uploadOperation)
+func (s *store) UploadObject(ctx context.Context, reference object.FlatReference, contents *object.Contents, childrenLeases []time.Time, wantContentsIfIncomplete, renewLeases bool) (object.UploadObjectResult[time.Time], error) {
+	operation := &s.uploadOperation
+	if renewLeases {
+		operation = &s.renewOperation
+	}
+	refreshed := refreshCauseNone
+	location, cause, safeSince, err := s.getObjectLocation(reference, operation)
+	if renewLeases && err == nil && cause != refreshCauseNone {
+		// Wait for budget before reading the object and
+		// acquiring the write lock, so that waiting does not
+		// block other operations.
+		if err := s.leaseRefreshBudget.Acquire(ctx, reference.GetSizeBytes()); err != nil {
+			return nil, util.StatusWrap(err, "Failed to acquire budget for refreshing object")
+		}
+		defer func() {
+			if refreshed == refreshCauseNone {
+				s.leaseRefreshBudget.Release(reference.GetSizeBytes())
+			}
+		}()
+
+		// The object may have been refreshed by another caller
+		// or have been overwritten in the meantime.
+		location, cause, safeSince, err = s.getObjectLocation(reference, operation)
+	}
 	if err != nil {
 		if status.Code(err) != codes.NotFound {
 			return nil, err
@@ -364,7 +413,7 @@ func (s *store) UploadObject(ctx context.Context, reference object.FlatReference
 		if contents == nil {
 			return object.UploadObjectMissing[time.Time]{}, nil
 		}
-		safeSince, err = s.maybeWriteObject(reference, contents, &s.uploadOperation)
+		safeSince, refreshed, err = s.maybeWriteObject(reference, contents, operation)
 		if err != nil {
 			return nil, err
 		}
@@ -378,7 +427,7 @@ func (s *store) UploadObject(ctx context.Context, reference object.FlatReference
 				return object.UploadObjectMissing[time.Time]{}, nil
 			}
 		}
-		safeSince, err = s.maybeWriteObject(reference, contents, &s.uploadOperation)
+		safeSince, refreshed, err = s.maybeWriteObject(reference, contents, operation)
 		if err != nil {
 			return nil, err
 		}

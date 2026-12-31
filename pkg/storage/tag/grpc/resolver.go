@@ -34,11 +34,11 @@ func NewResolver(client tag_pb.ResolverClient, leaseValidationContextSource obje
 	}
 }
 
-func (d *resolver) ResolveTag(ctx context.Context, namespace object.Namespace, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, bool, error) {
+func (d *resolver) ResolveTag(ctx context.Context, namespace object.Namespace, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, bool, bool, error) {
 	keyMessage, err := key.ToProto()
 	if err != nil {
 		var badSignedValue tag.SignedValue
-		return badSignedValue, false, util.StatusWrap(err, "Failed to marshal key")
+		return badSignedValue, false, false, util.StatusWrap(err, "Failed to marshal key")
 	}
 	var minimumTimestampMessage *timestamppb.Timestamp
 	if minimumTimestamp != nil {
@@ -60,13 +60,13 @@ func (d *resolver) ResolveTag(ctx context.Context, namespace object.Namespace, k
 	)
 	if err != nil {
 		var badSignedValue tag.SignedValue
-		return badSignedValue, false, err
+		return badSignedValue, false, false, err
 	}
 
 	signedValue, err := tag.NewSignedValueFromProto(response.GetSignedValue(), namespace.ReferenceFormat, key)
 	if err != nil {
 		var badSignedValue tag.SignedValue
-		return badSignedValue, false, util.StatusWrapWithCode(err, codes.Internal, "Received invalid signed value from server")
+		return badSignedValue, false, false, util.StatusWrapWithCode(err, codes.Internal, "Received invalid signed value from server")
 	}
-	return signedValue, response.GetComplete(), nil
+	return signedValue, response.GetComplete(), response.GetRenewalDue(), nil
 }

@@ -41,17 +41,17 @@ func getShardIndex(key tag.Key, picker sharded.Picker) (int, error) {
 	return picker.PickShard(data), nil
 }
 
-func (r *resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamespace, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, bool, error) {
+func (r *resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamespace, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, bool, bool, error) {
 	shardIndex, err := getShardIndex(key, r.picker)
 	if err != nil {
 		var badSignedValue tag.SignedValue
-		return badSignedValue, false, err
+		return badSignedValue, false, false, err
 	}
 
-	signedValue, complete, err := r.shards[shardIndex].ResolveTag(ctx, namespace, key, minimumTimestamp)
+	signedValue, complete, renewalDue, err := r.shards[shardIndex].ResolveTag(ctx, namespace, key, minimumTimestamp)
 	if err != nil {
 		var badSignedValue tag.SignedValue
-		return badSignedValue, false, util.StatusWrapf(err, "Shard %#v", r.shardNames[shardIndex])
+		return badSignedValue, false, false, util.StatusWrapf(err, "Shard %#v", r.shardNames[shardIndex])
 	}
-	return signedValue, complete, nil
+	return signedValue, complete, renewalDue, nil
 }

@@ -3,7 +3,11 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "leaserenewing",
-    srcs = ["resolver.go"],
+    srcs = [
+        "background_renewer.go",
+        "graph_renewer.go",
+        "resolver.go",
+    ],
     importpath = "bonanza.build/pkg/storage/tag/leaserenewing",
     visibility = ["//visibility:public"],
     deps = [
@@ -23,8 +27,12 @@ go_library(
 go_test(
     name = "leaserenewing_test",
     srcs = [
+        "background_renewer_test.go",
+        "graph_renewer_test.go",
+        "mocks_clock_test.go",
         "mocks_object_test.go",
         "mocks_tag_test.go",
+        "mocks_util_test.go",
         "resolver_test.go",
     ],
     embed = [":leaserenewing"],
@@ -45,6 +53,16 @@ go_test(
 )
 
 gomock(
+    name = "mocks_clock",
+    out = "mocks_clock_test.go",
+    interfaces = ["Clock"],
+    library = "@com_github_buildbarn_bb_storage//pkg/clock",
+    mockgen_model_library = "@org_uber_go_mock//mockgen/model",
+    mockgen_tool = "@org_uber_go_mock//mockgen",
+    package = "leaserenewing_test",
+)
+
+gomock(
     name = "mocks_object",
     out = "mocks_object_test.go",
     interfaces = ["UploaderForTesting"],
@@ -58,9 +76,25 @@ gomock(
 gomock(
     name = "mocks_tag",
     out = "mocks_tag_test.go",
-    interfaces = ["StoreForTesting"],
+    interfaces = [
+        "LeaseRenewalQueueForTesting",
+        "StoreForTesting",
+    ],
     library = "//pkg/storage/tag",
-    mock_names = {"StoreForTesting": "MockTagStore"},
+    mock_names = {
+        "LeaseRenewalQueueForTesting": "MockLeaseRenewalQueue",
+        "StoreForTesting": "MockTagStore",
+    },
+    mockgen_model_library = "@org_uber_go_mock//mockgen/model",
+    mockgen_tool = "@org_uber_go_mock//mockgen",
+    package = "leaserenewing_test",
+)
+
+gomock(
+    name = "mocks_util",
+    out = "mocks_util_test.go",
+    interfaces = ["ErrorLogger"],
+    library = "@com_github_buildbarn_bb_storage//pkg/util",
     mockgen_model_library = "@org_uber_go_mock//mockgen/model",
     mockgen_tool = "@org_uber_go_mock//mockgen",
     package = "leaserenewing_test",

@@ -165,6 +165,7 @@ func TestUploader(t *testing.T) {
 				{1, 2, 3},
 			},
 			/* wantContentsIfIncomplete = */ false,
+			/* renewLeases = */ false,
 		)
 		testutil.RequireEqualStatus(t, status.Error(codes.Unavailable, "Server offline"), err)
 	})
@@ -200,6 +201,7 @@ func TestUploader(t *testing.T) {
 			/* contents = */ nil,
 			/* outgoingReferencesLeases = */ nil,
 			/* wantContentsIfIncomplete = */ true,
+			/* renewLeases = */ false,
 		)
 		require.NoError(t, err)
 		require.Equal(t, object.UploadObjectMissing[[]byte]{}, result)
@@ -241,6 +243,7 @@ func TestUploader(t *testing.T) {
 			contents,
 			/* outgoingReferencesLeases = */ nil,
 			/* wantContentsIfIncomplete = */ false,
+			/* renewLeases = */ false,
 		)
 		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Server reported the object as missing, even though contents were provided"), err)
 	})
@@ -275,6 +278,7 @@ func TestUploader(t *testing.T) {
 			/* contents = */ nil,
 			/* outgoingReferencesLeases = */ nil,
 			/* wantContentsIfIncomplete = */ false,
+			/* renewLeases = */ false,
 		)
 		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Server returned an empty lease for a complete object"), err)
 	})
@@ -296,9 +300,11 @@ func TestUploader(t *testing.T) {
 				// Maximum parents total size in bytes.
 				0x00, 0x00,
 			},
+			RenewLeases: true,
 		}.Build(), object_pb.UploadObjectsResponse_Result_builder{
 			Complete: object_pb.UploadObjectsResponse_Result_Complete_builder{
-				Lease: []byte{1, 2, 3},
+				Lease:      []byte{1, 2, 3},
+				RenewalDue: true,
 			}.Build(),
 		}.Build())
 
@@ -308,10 +314,12 @@ func TestUploader(t *testing.T) {
 			/* contents = */ nil,
 			/* outgoingReferencesLeases = */ nil,
 			/* wantContentsIfIncomplete = */ false,
+			/* renewLeases = */ true,
 		)
 		require.NoError(t, err)
 		require.Equal(t, object.UploadObjectComplete[[]byte]{
-			Lease: []byte{1, 2, 3},
+			Lease:      []byte{1, 2, 3},
+			RenewalDue: true,
 		}, result)
 	})
 
@@ -349,6 +357,7 @@ func TestUploader(t *testing.T) {
 			/* contents = */ nil,
 			/* outgoingReferencesLeases = */ nil,
 			/* wantContentsIfIncomplete = */ true,
+			/* renewLeases = */ false,
 		)
 		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Server returned invalid object contents: Data is 0 bytes in size, while 59278 bytes were expected"), err)
 	})
@@ -400,6 +409,7 @@ func TestUploader(t *testing.T) {
 			/* contents = */ nil,
 			/* outgoingReferencesLeases = */ nil,
 			/* wantContentsIfIncomplete = */ false,
+			/* renewLeases = */ false,
 		)
 		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Server returned object contents, even though the client did not requested them"), err)
 	})
@@ -452,6 +462,7 @@ func TestUploader(t *testing.T) {
 			/* contents = */ nil,
 			/* outgoingReferencesLeases = */ nil,
 			/* wantContentsIfIncomplete = */ true,
+			/* renewLeases = */ false,
 		)
 		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Server returned invalid object contents: Data has SHA-256 hash 3cc743969e89a9a736707cc5b8fdd9e198c5fc9a7dfe002bb56d2a3ad4d651dd, while 07669bac63e1a43bf478b85b5dbf673a7e7178d9cc91f491e523abc4ede3273e was expected"), err)
 	})
@@ -486,6 +497,7 @@ func TestUploader(t *testing.T) {
 			/* contents = */ nil,
 			/* outgoingReferencesLeases = */ nil,
 			/* wantContentsIfIncomplete = */ false,
+			/* renewLeases = */ false,
 		)
 		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Server returned an empty list of outgoing references for which leases are expired"), err)
 	})
@@ -523,6 +535,7 @@ func TestUploader(t *testing.T) {
 			/* contents = */ nil,
 			/* outgoingReferencesLeases = */ nil,
 			/* wantContentsIfIncomplete = */ false,
+			/* renewLeases = */ false,
 		)
 		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Server returned list of outgoing references for which leases are expired that is not properly sorted"), err)
 	})
@@ -558,6 +571,7 @@ func TestUploader(t *testing.T) {
 			/* contents = */ nil,
 			/* outgoingReferencesLeases = */ nil,
 			/* wantContentsIfIncomplete = */ false,
+			/* renewLeases = */ false,
 		)
 		testutil.RequireEqualStatus(t,
 			status.Error(codes.Internal, "List of outgoing references for which leases are expired contains indices that exceed the object's degree"), err)
@@ -594,6 +608,7 @@ func TestUploader(t *testing.T) {
 			/* contents = */ nil,
 			/* outgoingReferencesLeases = */ nil,
 			/* wantContentsIfIncomplete = */ false,
+			/* renewLeases = */ false,
 		)
 		require.NoError(t, err)
 		require.Equal(t, object.UploadObjectIncomplete[[]byte]{

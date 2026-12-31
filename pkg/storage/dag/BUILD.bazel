@@ -81,11 +81,13 @@ gomock(
     name = "mocks_tag",
     out = "mocks_tag_test.go",
     interfaces = [
+        "LeaseRenewalQueueForTesting",
         "ResolverForTesting",
         "UpdaterForTesting",
     ],
     library = "//pkg/storage/tag",
     mock_names = {
+        "LeaseRenewalQueueForTesting": "MockLeaseRenewalQueue",
         "ResolverForTesting": "MockTagResolver",
         "UpdaterForTesting": "MockTagUpdater",
     },

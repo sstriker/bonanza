@@ -20,6 +20,6 @@ func NewNamespaceRemovingUploader[TReference object.BasicReference, TLease any](
 	}
 }
 
-func (d *namespaceRemovingUploader[TReference, TLease]) UploadObject(ctx context.Context, reference TReference, contents *object.Contents, childrenLeases []TLease, wantContentsIfIncomplete bool) (object.UploadObjectResult[TLease], error) {
-	return d.base.UploadObject(ctx, reference.GetLocalReference(), contents, childrenLeases, wantContentsIfIncomplete)
+func (d *namespaceRemovingUploader[TReference, TLease]) UploadObject(ctx context.Context, reference TReference, contents *object.Contents, childrenLeases []TLease, wantContentsIfIncomplete, renewLeases bool) (object.UploadObjectResult[TLease], error) {
+	return d.base.UploadObject(ctx, reference.GetLocalReference(), contents, childrenLeases, wantContentsIfIncomplete, renewLeases)
 }

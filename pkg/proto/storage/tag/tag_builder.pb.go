@@ -704,6 +704,17 @@ func (b *ResolveTagResponseBuilder) SetComplete(value bool) *ResolveTagResponseB
 	return b
 }
 
+// SetRenewalDue sets field renewal_due.
+func (b *ResolveTagResponseBuilder) SetRenewalDue(value bool) *ResolveTagResponseBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x10
+	} else {
+		b.state &^= 0x10
+	}
+	return b
+}
+
 // HasSignedValue returns whether field signed_value is set.
 func (b *ResolveTagResponseBuilder) HasSignedValue() bool {
 	return b.f1.IsSet()
@@ -712,6 +723,11 @@ func (b *ResolveTagResponseBuilder) HasSignedValue() bool {
 // GetComplete returns the value of field complete.
 func (b *ResolveTagResponseBuilder) GetComplete() bool {
 	return (b.state&0x8 != 0)
+}
+
+// GetRenewalDue returns the value of field renewal_due.
+func (b *ResolveTagResponseBuilder) GetRenewalDue() bool {
+	return (b.state&0x10 != 0)
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -729,14 +745,18 @@ func (b *ResolveTagResponseBuilder) ComputeSize() (uint32, protorecord.PayloadFl
 		mask |= 0x8
 		payloadsSize += uint64(protorecord.SizeBool((b.state&0x8 != 0)))
 	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x10 != 0)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ResolveTagResponseBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [2]int
-	var layouts [2]protorecord.FieldLayout
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -751,6 +771,11 @@ func (b *ResolveTagResponseBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = protorecord.SizeBool((b.state&0x8 != 0))
 		n++
 	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		sizes[n] = protorecord.SizeBool((b.state&0x10 != 0))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -760,6 +785,9 @@ func (b *ResolveTagResponseBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x8 != 0 {
 		dst = protorecord.AppendBool(dst, (b.state&0x8 != 0))
+	}
+	if mask&0x10 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x10 != 0))
 	}
 	return dst
 }
@@ -788,6 +816,7 @@ func NewResolveTagResponseBuilderFromProto(m *ResolveTagResponse) *ResolveTagRes
 		b.SetSignedValue(NewSignedValueBuilderFromProto(value).Build())
 	}
 	b.SetComplete(m.GetComplete())
+	b.SetRenewalDue(m.GetRenewalDue())
 	return b
 }
 

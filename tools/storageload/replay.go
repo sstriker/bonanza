@@ -56,7 +56,7 @@ func replay(ctx context.Context, conn grpc.ClientConnInterface, namespace object
 				}
 
 				t := time.Now()
-				signedValue, complete, err := tagResolver.ResolveTag(
+				signedValue, complete, _, err := tagResolver.ResolveTag(
 					groupCtx,
 					namespace,
 					tag.Key{

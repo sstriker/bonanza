@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"bonanza.build/pkg/storage/object"
 	"bonanza.build/pkg/storage/object/local"
 
 	"github.com/buildbarn/bb-storage/pkg/random"
@@ -21,9 +22,10 @@ func TestVolatileEpochListWatermarkLookahead(t *testing.T) {
 		clock := NewMockClock(ctrl)
 		clock.EXPECT().Now().DoAndReturn(func() time.Time { return now }).AnyTimes()
 		el := local.NewVolatileEpochList(maximumLocationSpan, random.NewFastSingleThreadedGenerator(), &local.LeaseTrackingConfiguration{
-			Clock:                clock,
-			WatermarkLookahead:   time.Minute,
-			LeaseRenewalFraction: 0.5,
+			Clock:                   clock,
+			WatermarkLookahead:      time.Minute,
+			LeaseRenewalFraction:    0.5,
+			LeaseReadMarginFraction: 0.1,
 		})
 		for i := 1; i <= seconds; i++ {
 			now = t0.Add(time.Duration(i) * time.Second)
@@ -55,8 +57,11 @@ func TestVolatileEpochListWatermarkLookahead(t *testing.T) {
 		// need to be renewed.
 		ctrl := gomock.NewController(t)
 		el := newEpochList(ctrl, 10000, 600)
-		require.Equal(t, t0, el.GetLeaseCutoffs().Watermark)
-		require.Equal(t, t0.Add(225*time.Second), el.GetLeaseCutoffs().Renewal)
+		require.Equal(t, object.LeaseCutoffs{
+			Watermark:    t0,
+			Completeness: t0,
+			Renewal:      t0.Add(225 * time.Second),
+		}, el.GetLeaseCutoffs())
 		require.Equal(t, local.LeaseTrackingStatistics{
 			MaximumLocation:            6000,
 			ExpiredBytes:               0,
@@ -70,13 +75,18 @@ func TestVolatileEpochListWatermarkLookahead(t *testing.T) {
 		// 6000 bytes written into 5000 bytes of space, with a
 		// lookahead of 1220 bytes. Data up to location 2220 is
 		// about to be overwritten, which was written at 223s.
+		//
+		// Writing another 500 bytes overwrites data up to
+		// location 2720, which was written at 273s. Writing
+		// another 2500 bytes overwrites data up to location
+		// 4720, which was written at 473s.
 		ctrl := gomock.NewController(t)
 		el := newEpochList(ctrl, 5000, 600)
-		require.Equal(t, t0.Add(223*time.Second), el.GetLeaseCutoffs().Watermark)
-
-		// Writing another 2500 bytes overwrites data up to
-		// location 4720, which was written at 473s.
-		require.Equal(t, t0.Add(473*time.Second), el.GetLeaseCutoffs().Renewal)
+		require.Equal(t, object.LeaseCutoffs{
+			Watermark:    t0.Add(223 * time.Second),
+			Completeness: t0.Add(273 * time.Second),
+			Renewal:      t0.Add(473 * time.Second),
+		}, el.GetLeaseCutoffs())
 
 		// Data up to location 1000 has already been
 		// overwritten.

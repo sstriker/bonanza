@@ -117,7 +117,7 @@ func TestStoreClaims(t *testing.T) {
 		kept, err = store.UpdateTag(ctx, namespace, key, late, liveLease)
 		require.NoError(t, err)
 		require.True(t, kept.Equal(late))
-		resolved, _, err := store.ResolveTag(ctx, namespace, key, nil)
+		resolved, _, _, err := store.ResolveTag(ctx, namespace, key, nil)
 		require.NoError(t, err)
 		require.True(t, resolved.Equal(late))
 	})
@@ -171,7 +171,7 @@ func TestStoreClaims(t *testing.T) {
 		store := newClaimTestStore(16, 4, 4, now, now.Add(-30*time.Second))
 		_, err := store.UpdateTag(ctx, namespace, key, early, liveLease)
 		require.NoError(t, err)
-		_, complete, err := store.ResolveTag(ctx, namespace, key, nil)
+		_, complete, _, err := store.ResolveTag(ctx, namespace, key, nil)
 		require.NoError(t, err)
 		require.False(t, complete)
 
@@ -179,14 +179,14 @@ func TestStoreClaims(t *testing.T) {
 		kept, err := store.UpdateTag(ctx, namespace, key, early, renewedLease)
 		require.NoError(t, err)
 		require.True(t, kept.Equal(early))
-		_, complete, err = store.ResolveTag(ctx, namespace, key, nil)
+		_, complete, _, err = store.ResolveTag(ctx, namespace, key, nil)
 		require.NoError(t, err)
 		require.True(t, complete)
 
 		// An older lease does not undo the renewal.
 		_, err = store.UpdateTag(ctx, namespace, key, early, liveLease)
 		require.NoError(t, err)
-		_, complete, err = store.ResolveTag(ctx, namespace, key, nil)
+		_, complete, _, err = store.ResolveTag(ctx, namespace, key, nil)
 		require.NoError(t, err)
 		require.True(t, complete)
 	})
@@ -206,7 +206,7 @@ func TestStoreClaims(t *testing.T) {
 		require.True(t, kept.Equal(early))
 		require.Equal(t, renewedBefore+1, getClaimsTotal(t, "renewed"))
 		require.Equal(t, replacedExpiredBefore, getClaimsTotal(t, "replaced_expired"))
-		_, complete, err := store.ResolveTag(ctx, namespace, key, nil)
+		_, complete, _, err := store.ResolveTag(ctx, namespace, key, nil)
 		require.NoError(t, err)
 		require.True(t, complete)
 	})
@@ -221,7 +221,7 @@ func TestStoreClaims(t *testing.T) {
 				_, err := store.UpdateTag(ctx, namespace, key, claim, liveLease)
 				require.NoError(t, err)
 			}
-			kept, _, err := store.ResolveTag(ctx, namespace, key, nil)
+			kept, _, _, err := store.ResolveTag(ctx, namespace, key, nil)
 			require.NoError(t, err)
 			require.True(t, kept.Equal(late))
 		}
@@ -238,7 +238,7 @@ func TestStoreClaims(t *testing.T) {
 				_, err := store.UpdateTag(ctx, namespace, key, claims[i], liveLease)
 				require.NoError(t, err)
 			}
-			kept, _, err := store.ResolveTag(ctx, namespace, key, nil)
+			kept, _, _, err := store.ResolveTag(ctx, namespace, key, nil)
 			require.NoError(t, err)
 			require.True(t, kept.Equal(early), "Order %v", order)
 		}
@@ -288,7 +288,7 @@ func TestStoreClaimsLossyMap(t *testing.T) {
 					if expected == nil {
 						continue
 					}
-					got, complete, err := store.ResolveTag(ctx, namespace, getKey(k), nil)
+					got, complete, _, err := store.ResolveTag(ctx, namespace, getKey(k), nil)
 					if status.Code(err) == codes.NotFound {
 						continue
 					}

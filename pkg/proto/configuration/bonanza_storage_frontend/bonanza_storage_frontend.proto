@@ -19,7 +19,9 @@ message ApplicationConfiguration {
   repeated buildbarn.configuration.grpc.ServerConfiguration grpc_servers = 2;
 
   // The maximum number of concurrent write operations this process
-  // should issue against object storage.
+  // should issue against object storage. This includes renewal of leases
+  // that clients are waiting for, but not of ones that are renewed in
+  // the background.
   int64 object_store_concurrency = 3;
 
   // The maximum number of DAGs may be uploaded in parallel as part of a
@@ -86,4 +88,30 @@ message ApplicationConfiguration {
   //
   // Recommended value: 10s
   google.protobuf.Duration watermark_poll_interval = 9;
+
+  // The maximum number of concurrent operations this process should
+  // issue against object storage to renew leases of objects referenced
+  // by tags in the background. These come on top of the ones permitted
+  // by object_store_concurrency, so that renewing leases in the
+  // background doesn't reduce the number of operations that are
+  // available to clients.
+  //
+  // The same holds for maximum_unfinalized_parents_limit, which is
+  // applied to both kinds of renewal separately.
+  //
+  // Recommended value: 25
+  int64 lease_renewal_concurrency = 10;
+
+  // The maximum number of tags whose leases may be queued for renewal in
+  // the background, or are currently being renewed. This is done for
+  // tags that are used by clients, and whose leases are valid, but are
+  // due for renewal.
+  //
+  // If the queue is full, leases of additional tags are not renewed
+  // until the tags are used once again. If this keeps on happening,
+  // leases will eventually be close to expiring, causing clients to have
+  // to wait for them to be renewed.
+  //
+  // Recommended value: 10000
+  uint32 maximum_queued_lease_renewals = 11;
 }

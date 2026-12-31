@@ -85,12 +85,12 @@ func TestResolver(t *testing.T) {
 		var badSignedValue tag.SignedValue
 		replicaA.EXPECT().
 			ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
-			Return(badSignedValue, false, status.Error(codes.PermissionDenied, "User is not permitted to resolve tags"))
+			Return(badSignedValue, false, false, status.Error(codes.PermissionDenied, "User is not permitted to resolve tags"))
 		replicaB.EXPECT().
 			ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
-			Return(newSignedValue, true, nil)
+			Return(newSignedValue, true, false, nil)
 
-		_, _, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
+		_, _, _, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
 		testutil.RequireEqualStatus(t, status.Error(codes.PermissionDenied, "Replica A: User is not permitted to resolve tags"), err)
 	})
 
@@ -103,12 +103,12 @@ func TestResolver(t *testing.T) {
 			Do(func(ctx context.Context, namespace object.Namespace, key tag.Key, minimumTimestamp *time.Time) {
 				<-ctx.Done()
 			}).
-			Return(badSignedValue, false, status.Error(codes.Canceled, "Request canceled"))
+			Return(badSignedValue, false, false, status.Error(codes.Canceled, "Request canceled"))
 		replicaB.EXPECT().
 			ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
-			Return(badSignedValue, false, status.Error(codes.PermissionDenied, "User is not permitted to resolve tags"))
+			Return(badSignedValue, false, false, status.Error(codes.PermissionDenied, "User is not permitted to resolve tags"))
 
-		_, _, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
+		_, _, _, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
 		testutil.RequireEqualStatus(t, status.Error(codes.PermissionDenied, "Replica B: User is not permitted to resolve tags"), err)
 	})
 
@@ -118,12 +118,12 @@ func TestResolver(t *testing.T) {
 		var badSignedValue tag.SignedValue
 		replicaA.EXPECT().
 			ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
-			Return(badSignedValue, false, status.Error(codes.NotFound, "Tag does not exist in replica A"))
+			Return(badSignedValue, false, false, status.Error(codes.NotFound, "Tag does not exist in replica A"))
 		replicaB.EXPECT().
 			ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
-			Return(badSignedValue, false, status.Error(codes.NotFound, "Tag does not exist in replica B"))
+			Return(badSignedValue, false, false, status.Error(codes.NotFound, "Tag does not exist in replica B"))
 
-		_, _, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
+		_, _, _, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
 		testutil.RequireEqualStatus(t, status.Error(codes.NotFound, "Tag not found"), err)
 	})
 
@@ -135,15 +135,16 @@ func TestResolver(t *testing.T) {
 		var badSignedValue tag.SignedValue
 		replicaA.EXPECT().
 			ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
-			Return(badSignedValue, false, status.Error(codes.NotFound, "Tag does not exist in replica A"))
+			Return(badSignedValue, false, false, status.Error(codes.NotFound, "Tag does not exist in replica A"))
 		replicaB.EXPECT().
 			ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
-			Return(newSignedValue, true, nil)
+			Return(newSignedValue, true, false, nil)
 
-		actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
+		actualSignedValue, complete, renewalDue, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
 		require.NoError(t, err)
 		require.Equal(t, newSignedValue, actualSignedValue)
 		require.False(t, complete)
+		require.False(t, renewalDue)
 	})
 
 	t.Run("NotFoundB", func(t *testing.T) {
@@ -151,16 +152,17 @@ func TestResolver(t *testing.T) {
 		// reference.
 		replicaA.EXPECT().
 			ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
-			Return(newSignedValue, false, nil)
+			Return(newSignedValue, false, false, nil)
 		var badSignedValue tag.SignedValue
 		replicaB.EXPECT().
 			ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
-			Return(badSignedValue, false, status.Error(codes.NotFound, "Tag does not exist in replica A"))
+			Return(badSignedValue, false, false, status.Error(codes.NotFound, "Tag does not exist in replica A"))
 
-		actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
+		actualSignedValue, complete, renewalDue, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
 		require.NoError(t, err)
 		require.Equal(t, newSignedValue, actualSignedValue)
 		require.False(t, complete)
+		require.False(t, renewalDue)
 	})
 
 	t.Run("MismatchingReferencesA", func(t *testing.T) {
@@ -171,30 +173,32 @@ func TestResolver(t *testing.T) {
 		// replicas.
 		replicaA.EXPECT().
 			ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
-			Return(newSignedValue, true, nil)
+			Return(newSignedValue, true, false, nil)
 		replicaB.EXPECT().
 			ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
-			Return(oldSignedValue, true, nil)
+			Return(oldSignedValue, true, false, nil)
 
-		actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
+		actualSignedValue, complete, renewalDue, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
 		require.NoError(t, err)
 		require.Equal(t, newSignedValue, actualSignedValue)
 		require.False(t, complete)
+		require.False(t, renewalDue)
 	})
 
 	t.Run("MismatchingReferencesB", func(t *testing.T) {
 		// Swapping the responses should not cause any difference.
 		replicaA.EXPECT().
 			ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
-			Return(oldSignedValue, true, nil)
+			Return(oldSignedValue, true, false, nil)
 		replicaB.EXPECT().
 			ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
-			Return(newSignedValue, true, nil)
+			Return(newSignedValue, true, false, nil)
 
-		actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
+		actualSignedValue, complete, renewalDue, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
 		require.NoError(t, err)
 		require.Equal(t, newSignedValue, actualSignedValue)
 		require.False(t, complete)
+		require.False(t, renewalDue)
 	})
 
 	t.Run("SuccessIncomplete", func(t *testing.T) {
@@ -203,15 +207,16 @@ func TestResolver(t *testing.T) {
 		// also report it as such.
 		replicaA.EXPECT().
 			ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
-			Return(newSignedValue, true, nil)
+			Return(newSignedValue, true, true, nil)
 		replicaB.EXPECT().
 			ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
-			Return(newSignedValue, false, nil)
+			Return(newSignedValue, false, false, nil)
 
-		actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
+		actualSignedValue, complete, renewalDue, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
 		require.NoError(t, err)
 		require.Equal(t, newSignedValue, actualSignedValue)
 		require.False(t, complete)
+		require.False(t, renewalDue)
 	})
 
 	t.Run("SuccessComplete", func(t *testing.T) {
@@ -219,14 +224,36 @@ func TestResolver(t *testing.T) {
 		// it as being complete, we may do the same.
 		replicaA.EXPECT().
 			ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
-			Return(newSignedValue, true, nil)
+			Return(newSignedValue, true, false, nil)
 		replicaB.EXPECT().
 			ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
-			Return(newSignedValue, true, nil)
+			Return(newSignedValue, true, false, nil)
 
-		actualSignedValue, complete, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
+		actualSignedValue, complete, renewalDue, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
 		require.NoError(t, err)
 		require.Equal(t, newSignedValue, actualSignedValue)
 		require.True(t, complete)
+		require.False(t, renewalDue)
+	})
+
+	t.Run("SuccessRenewalDue", func(t *testing.T) {
+		// If the lease in just one of the replicas is due for
+		// renewal, the tag should still be reported as being
+		// complete. Renewing it causes the leases in both
+		// replicas to be renewed.
+		for _, renewalDueA := range []bool{false, true} {
+			replicaA.EXPECT().
+				ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
+				Return(newSignedValue, true, renewalDueA, nil)
+			replicaB.EXPECT().
+				ResolveTag(gomock.Any(), namespace, key, &minimumTimestamp).
+				Return(newSignedValue, true, !renewalDueA, nil)
+
+			actualSignedValue, complete, renewalDue, err := resolver.ResolveTag(ctx, namespace, key, &minimumTimestamp)
+			require.NoError(t, err)
+			require.Equal(t, newSignedValue, actualSignedValue)
+			require.True(t, complete)
+			require.True(t, renewalDue)
+		}
 	})
 }

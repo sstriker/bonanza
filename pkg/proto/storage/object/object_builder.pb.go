@@ -587,6 +587,17 @@ func (b *UploadObjectsRequest_OperationBuilder) SetWantContentsIfIncomplete(valu
 	return b
 }
 
+// SetRenewLeases sets field renew_leases.
+func (b *UploadObjectsRequest_OperationBuilder) SetRenewLeases(value bool) *UploadObjectsRequest_OperationBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x40
+	} else {
+		b.state &^= 0x40
+	}
+	return b
+}
+
 // GetReference returns the value of field reference.
 func (b *UploadObjectsRequest_OperationBuilder) GetReference() []byte {
 	return b.f1
@@ -600,6 +611,11 @@ func (b *UploadObjectsRequest_OperationBuilder) GetContents() []byte {
 // GetWantContentsIfIncomplete returns the value of field want_contents_if_incomplete.
 func (b *UploadObjectsRequest_OperationBuilder) GetWantContentsIfIncomplete() bool {
 	return (b.state&0x20 != 0)
+}
+
+// GetRenewLeases returns the value of field renew_leases.
+func (b *UploadObjectsRequest_OperationBuilder) GetRenewLeases() bool {
+	return (b.state&0x40 != 0)
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -626,14 +642,18 @@ func (b *UploadObjectsRequest_OperationBuilder) ComputeSize() (uint32, protoreco
 		mask |= 0x20
 		payloadsSize += uint64(protorecord.SizeBool((b.state&0x20 != 0)))
 	}
+	if b.state&0x40 != 0 {
+		mask |= 0x40
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x40 != 0)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *UploadObjectsRequest_OperationBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [4]int
-	var layouts [4]protorecord.FieldLayout
+	var sizes [5]int
+	var layouts [5]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
@@ -656,6 +676,11 @@ func (b *UploadObjectsRequest_OperationBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = protorecord.SizeBool((b.state&0x20 != 0))
 		n++
 	}
+	if b.state&0x40 != 0 {
+		mask |= 0x40
+		sizes[n] = protorecord.SizeBool((b.state&0x40 != 0))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -671,6 +696,9 @@ func (b *UploadObjectsRequest_OperationBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x20 != 0 {
 		dst = protorecord.AppendBool(dst, (b.state&0x20 != 0))
+	}
+	if mask&0x40 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x40 != 0))
 	}
 	return dst
 }
@@ -701,6 +729,7 @@ func NewUploadObjectsRequest_OperationBuilderFromProto(m *UploadObjectsRequest_O
 		b.SetOutgoingReferencesLeases(protorecord.BuildRepeatedBytes(elements...))
 	}
 	b.SetWantContentsIfIncomplete(m.GetWantContentsIfIncomplete())
+	b.SetRenewLeases(m.GetRenewLeases())
 	return b
 }
 
@@ -1098,9 +1127,25 @@ func (b *UploadObjectsResponse_Result_CompleteBuilder) SetLease(value []byte) *U
 	return b
 }
 
+// SetRenewalDue sets field renewal_due.
+func (b *UploadObjectsResponse_Result_CompleteBuilder) SetRenewalDue(value bool) *UploadObjectsResponse_Result_CompleteBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x8
+	} else {
+		b.state &^= 0x8
+	}
+	return b
+}
+
 // GetLease returns the value of field lease.
 func (b *UploadObjectsResponse_Result_CompleteBuilder) GetLease() []byte {
 	return b.f1
+}
+
+// GetRenewalDue returns the value of field renewal_due.
+func (b *UploadObjectsResponse_Result_CompleteBuilder) GetRenewalDue() bool {
+	return (b.state&0x8 != 0)
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -1113,18 +1158,27 @@ func (b *UploadObjectsResponse_Result_CompleteBuilder) ComputeSize() (uint32, pr
 		mask |= 0x4
 		payloadsSize += uint64(len(b.f1))
 	}
+	if b.state&0x8 != 0 {
+		mask |= 0x8
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x8 != 0)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *UploadObjectsResponse_Result_CompleteBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [1]int
-	var layouts [1]protorecord.FieldLayout
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
 		sizes[n] = len(b.f1)
+		n++
+	}
+	if b.state&0x8 != 0 {
+		mask |= 0x8
+		sizes[n] = protorecord.SizeBool((b.state&0x8 != 0))
 		n++
 	}
 	if mask == 0 {
@@ -1133,6 +1187,9 @@ func (b *UploadObjectsResponse_Result_CompleteBuilder) AppendTo(dst []byte) []by
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
 	if mask&0x4 != 0 {
 		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x8 != 0))
 	}
 	return dst
 }
@@ -1158,6 +1215,7 @@ func NewUploadObjectsResponse_Result_CompleteBuilderFromProto(m *UploadObjectsRe
 	}
 	b := &UploadObjectsResponse_Result_CompleteBuilder{}
 	b.f1 = m.GetLease()
+	b.SetRenewalDue(m.GetRenewalDue())
 	return b
 }
 
