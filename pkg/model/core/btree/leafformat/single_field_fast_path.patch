@@ -1,0 +1,125 @@
+diff --git a/pkg/encoding/protorecord/field.go b/pkg/encoding/protorecord/field.go
+index 5ebeb1d7..6173ad88 100644
+--- a/pkg/encoding/protorecord/field.go
++++ b/pkg/encoding/protorecord/field.go
+@@ -44,6 +44,14 @@ func GetRecordFieldWithLayout(r Region, num FieldNumber) (Region, FieldLayout, b
+ 	if len(b) == 0 {
+ 		return Region{}, FieldLayoutValueWithoutLinks, false
+ 	}
++	if c := b[0]; isSingleField(c) {
++		// The record holds a single field, whose payload
++		// follows the presence mask.
++		if uint64(c)&RecordFieldBit(num) == 0 {
++			return Region{}, FieldLayoutValueWithoutLinks, false
++		}
++		return r.nested(newSpan(1, len(b))), FieldLayout(c & byte(recordLayoutMask)), true
++	}
+ 	h := readRecordHeader(b)
+ 	i, ok := h.fieldIndex(num)
+ 	if !ok {
+diff --git a/pkg/encoding/protorecord/presence_mask.go b/pkg/encoding/protorecord/presence_mask.go
+index c28af08d..12f5668b 100644
+--- a/pkg/encoding/protorecord/presence_mask.go
++++ b/pkg/encoding/protorecord/presence_mask.go
+@@ -55,6 +55,14 @@ func isSingleGroup(c byte) bool {
+ 	return c < 0x80 && fieldBits(true, c) != 0
+ }
+ 
++// isSingleField returns whether the first byte of a presence mask is
++// the entire presence mask of a record holding exactly one field. This
++// is the case for records that only hold one of the fields 1 to 5, such
++// as wrappers of scalars and nodes of B-trees.
++func isSingleField(c byte) bool {
++	return c < 0x80 && bits.OnesCount8(fieldBits(true, c)) == 1
++}
++
+ // skipIntegerSizeBytes returns the size of the integer of a skip in a
+ // validated presence mask.
+ func skipIntegerSizeBytes(b []byte) int {
+diff --git a/pkg/encoding/protorecord/record.go b/pkg/encoding/protorecord/record.go
+index 54d1ea1e..72c4a3da 100644
+--- a/pkg/encoding/protorecord/record.go
++++ b/pkg/encoding/protorecord/record.go
+@@ -187,6 +187,19 @@ func readRecordHeader(b []byte) recordHeader {
+ 	}
+ }
+ 
++// readRecordMask returns the lowest 64 bits of the presence mask of a
++// record that has already been validated.
++func readRecordMask(b []byte) uint64 {
++	if len(b) == 0 {
++		return 0
++	}
++	if isSingleGroup(b[0]) {
++		return uint64(b[0])
++	}
++	mask, _, _ := readPresenceMask(b)
++	return mask
++}
++
+ // sizeEntry returns the integer stored in the header for the i-th
+ // field that is present, where i > 0.
+ func (h recordHeader) sizeEntry(b []byte, i int) int {
+@@ -235,13 +248,21 @@ func (h recordHeader) fieldIndex(num FieldNumber) (int, bool) {
+ // HasRecordField returns whether a field is present in a validated
+ // record.
+ func HasRecordField(r Region, num FieldNumber) bool {
+-	return readRecordHeader(r.Raw()).mask&RecordFieldBit(num) != 0
++	return readRecordMask(r.Raw())&RecordFieldBit(num) != 0
+ }
+ 
+ // RecordHasLinks returns whether a validated record contains one or
+ // more links, either directly or in records nested in it.
+ func RecordHasLinks(r Region) bool {
+ 	b := r.Raw()
++	if len(b) > 0 && isSingleField(b[0]) {
++		switch FieldLayout(b[0] & byte(recordLayoutMask)) {
++		case FieldLayoutValueWithoutLinks:
++			return false
++		case FieldLayoutLinkOrMessageWithLinks:
++			return true
++		}
++	}
+ 	h := readRecordHeader(b)
+ 	for i := range h.count {
+ 		switch h.fieldLayout(b, i) {
+@@ -317,7 +338,7 @@ func RecordFieldMask(nums ...FieldNumber) uint64 {
+ // of a oneof is set. If none of the fields are present, zero is
+ // returned.
+ func WhichRecordField(r Region, members uint64) FieldNumber {
+-	present := readRecordHeader(r.Raw()).mask & members &^ recordLayoutMask
++	present := readRecordMask(r.Raw()) & members &^ recordLayoutMask
+ 	if present == 0 {
+ 		return 0
+ 	}
+@@ -345,6 +366,16 @@ func ParseRecord(r Region) (Record, error) {
+ 	if len(b) == 0 {
+ 		return Record{region: r}, nil
+ 	}
++	if isSingleField(b[0]) {
++		// The record holds a single field, meaning that it has
++		// no cumulative sizes that need to be validated.
++		return Record{region: r, header: recordHeader{
++			mask:          uint64(b[0]),
++			count:         1,
++			width:         widthBytes(uint32(len(b)), 2),
++			payloadsStart: 1,
++		}}, nil
++	}
+ 	if _, err := validatePresenceMask(b); err != nil {
+ 		return Record{}, err
+ 	}
+@@ -381,6 +412,13 @@ func (r Record) Fields() iter.Seq2[FieldNumber, RecordField] {
+ 		if len(b) == 0 {
+ 			return
+ 		}
++		if fields := r.header.mask &^ recordLayoutMask; r.header.count == 1 && fields != 0 {
++			yield(FieldNumber(bits.TrailingZeros64(fields)-1), RecordField{
++				Region: r.region.nested(newSpan(r.header.payloadsStart, len(b))),
++				Layout: FieldLayout(r.header.mask & recordLayoutMask),
++			})
++			return
++		}
+ 		for i, num := range r.header.fieldNumbers() {
+ 			if !yield(num, RecordField{
+ 				Region: r.region.nested(r.header.fieldSpan(b, i)),

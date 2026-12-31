@@ -1,0 +1,23 @@
+load("@rules_go//go:def.bzl", "go_test")
+
+go_test(
+    name = "leafformat_test",
+    srcs = ["leafformat_test.go"],
+    deps = [
+        "//pkg/encoding/protorecord",
+        "//pkg/encoding/protorecord/wellknown",
+        "//pkg/model/chunking",
+        "//pkg/model/core",
+        "//pkg/model/core/btree",
+        "//pkg/model/encoding",
+        "//pkg/model/parser",
+        "//pkg/proto/encoding/protorecord/list",
+        "//pkg/proto/encoding/protorecord/messagetype",
+        "//pkg/proto/model/core/btree",
+        "//pkg/proto/model/core/btree/leafformat",
+        "//pkg/storage/object",
+        "@com_github_buildbarn_bb_storage//pkg/eviction",
+        "@com_github_buildbarn_bb_storage//pkg/util",
+        "@com_github_stretchr_testify//require",
+    ],
+)

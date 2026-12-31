@@ -1,0 +1,54 @@
+// Throwaway prototype schemas for designs/btree_leaf_format.html. They
+// are only used by the benchmark in pkg/model/core/btree/leafformat,
+// and are removed once the leaf format of B-trees has been decided.
+package bonanza.model.core.btree.leafformat;
+
+import "bonanza.build/pkg/proto/encoding/protorecord/list/list.pr";
+import "bonanza.build/pkg/proto/model/core/core.pr";
+
+// A node of a B-tree whose leaves are stored in runs. A node is either
+// a run of one or more consecutive leaves, or a parent referring to an
+// object containing other nodes. Lists of nodes never contain two
+// consecutive runs, so that every list of leaves has one encoding.
+message PackedNode<TLeaf, TSummary> {
+  message Parent {
+    // Reference to an object containing the children of this node.
+    bonanza.model.core.DecodableReference reference = 1
+        [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<PackedNode<TLeaf, TSummary>>];
+
+    // Summary of the leaves contained in the children.
+    TSummary summary = 2;
+  }
+
+  oneof level {
+    // One or more consecutive leaves of the B-tree.
+    bonanza.encoding.protorecord.list.List<TLeaf> leaves = 1;
+
+    // A reference to an object containing additional nodes.
+    Parent parent = 2;
+  }
+}
+
+// A list of paths stored in a plain repeated field, like the value of
+// Glob before its matched paths were stored as a B-tree.
+message PlainPaths {
+  repeated string paths = 1;
+}
+
+// A node whose runs hold strings directly, as opposed to holding
+// google.protobuf.StringValue messages. Templates can't express this,
+// as type parameters stand for messages.
+message ScalarNode {
+  message Leaves {
+    repeated string values = 1;
+  }
+
+  oneof level {
+    Leaves leaves = 1;
+    bonanza.model.core.DecodableReference parent = 2;
+  }
+}
+
+message ScalarPaths {
+  repeated ScalarNode nodes = 1;
+}

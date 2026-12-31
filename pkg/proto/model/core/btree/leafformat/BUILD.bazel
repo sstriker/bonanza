@@ -1,0 +1,24 @@
+load("//tools/pr:defs.bzl", "go_pr_library", "pr_library")
+
+pr_library(
+    name = "leafformat_pr",
+    src = "leafformat.pr",
+    import_prefix = "bonanza.build",
+    importpath = "bonanza.build/pkg/proto/model/core/btree/leafformat",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkg/proto/encoding/protorecord/list:list_pr",
+        "//pkg/proto/model/core:core_pr",
+    ],
+)
+
+go_pr_library(
+    name = "leafformat",
+    importpath = "bonanza.build/pkg/proto/model/core/btree/leafformat",
+    pr = ":leafformat_pr",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkg/proto/encoding/protorecord/list",
+        "//pkg/proto/model/core",
+    ],
+)
