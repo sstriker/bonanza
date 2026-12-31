@@ -8892,9 +8892,9 @@ func (b *ConfiguredRuleUsage_KeyBuilder) SetConfigurationReference(value protore
 	return b
 }
 
-// SetExplicitPublicAttrIndices sets repeated field explicit_public_attr_indices. Providing an
+// SetExplicitAttrIndices sets repeated field explicit_attr_indices. Providing an
 // unset value clears the field.
-func (b *ConfiguredRuleUsage_KeyBuilder) SetExplicitPublicAttrIndices(value protorecord.Built[protorecord.RepeatedInt[uint32]]) *ConfiguredRuleUsage_KeyBuilder {
+func (b *ConfiguredRuleUsage_KeyBuilder) SetExplicitAttrIndices(value protorecord.Built[protorecord.RepeatedInt[uint32]]) *ConfiguredRuleUsage_KeyBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f3 = value
 	return b
@@ -9574,9 +9574,9 @@ func (b *RuleUsageIncomingEdgeTransition_KeyBuilder) SetConfigurationReference(v
 	return b
 }
 
-// SetExplicitPublicAttrIndices sets repeated field explicit_public_attr_indices. Providing an
+// SetExplicitAttrIndices sets repeated field explicit_attr_indices. Providing an
 // unset value clears the field.
-func (b *RuleUsageIncomingEdgeTransition_KeyBuilder) SetExplicitPublicAttrIndices(value protorecord.Built[protorecord.RepeatedInt[uint32]]) *RuleUsageIncomingEdgeTransition_KeyBuilder {
+func (b *RuleUsageIncomingEdgeTransition_KeyBuilder) SetExplicitAttrIndices(value protorecord.Built[protorecord.RepeatedInt[uint32]]) *RuleUsageIncomingEdgeTransition_KeyBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f3 = value
 	return b

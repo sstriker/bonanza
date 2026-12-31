@@ -36,58 +36,6 @@ func newValueSelectGroup(v *model_starlark_pb.ValueBuilder) *model_starlark_pb.S
 		SetNoMatchValue(v.Build())
 }
 
-func TestIsPublicAttrExplicitlySet(t *testing.T) {
-	t.Run("None", func(t *testing.T) {
-		// Attrs whose value is None are left at their default
-		// value.
-		require.False(t, isPublicAttrExplicitlySet(protoToView[model_starlark_pb.RuleTarget_PublicAttrValueView]((&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
-			SetValueParts(protorecord.BuildRepeatedMessage(newValueSelectGroup(noneValue).Build())))))
-	})
-
-	t.Run("Value", func(t *testing.T) {
-		require.True(t, isPublicAttrExplicitlySet(protoToView[model_starlark_pb.RuleTarget_PublicAttrValueView]((&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
-			SetValueParts(protorecord.BuildRepeatedMessage(newValueSelectGroup(newStringValue("hello")).Build())))))
-	})
-
-	t.Run("SelectWithConditions", func(t *testing.T) {
-		// Even if the default branch of the select() is None,
-		// another branch may yield an explicit value.
-		require.True(t, isPublicAttrExplicitlySet(protoToView[model_starlark_pb.RuleTarget_PublicAttrValueView]((&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
-			SetValueParts(protorecord.BuildRepeatedMessage((&model_starlark_pb.Select_GroupBuilder{}).
-				SetConditions(protorecord.BuildRepeatedMessage((&model_starlark_pb.Select_ConditionBuilder{}).
-					SetConditionIdentifier("@@main+//:linux").
-					SetValue(newStringValue("linux").Build()).Build())).
-				SetNoMatchValue(noneValue.Build()).Build())))))
-	})
-
-	t.Run("SelectWithoutDefault", func(t *testing.T) {
-		require.True(t, isPublicAttrExplicitlySet(protoToView[model_starlark_pb.RuleTarget_PublicAttrValueView]((&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
-			SetValueParts(protorecord.BuildRepeatedMessage((&model_starlark_pb.Select_GroupBuilder{}).
-				SetNoMatchError("no match").Build())))))
-	})
-
-	t.Run("Concatenation", func(t *testing.T) {
-		// Values consisting of multiple parts are concatenated,
-		// meaning they are never None.
-		require.True(t, isPublicAttrExplicitlySet(protoToView[model_starlark_pb.RuleTarget_PublicAttrValueView]((&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
-			SetValueParts(protorecord.BuildRepeatedMessage(newValueSelectGroup(noneValue).Build(), newValueSelectGroup(noneValue).Build())))))
-	})
-}
-
-func TestGetExplicitPublicAttrIndices(t *testing.T) {
-	require.Equal(t, []uint32{1, 3}, getExplicitPublicAttrIndices(protosToViews[model_starlark_pb.RuleTarget_PublicAttrValueView]([]*model_starlark_pb.RuleTarget_PublicAttrValueBuilder{
-		(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
-			SetValueParts(protorecord.BuildRepeatedMessage(newValueSelectGroup(noneValue).Build())),
-		(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
-			SetValueParts(protorecord.BuildRepeatedMessage(newValueSelectGroup(newStringValue("b")).Build())),
-		(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
-			SetValueParts(protorecord.BuildRepeatedMessage(newValueSelectGroup(noneValue).Build())),
-		(&model_starlark_pb.RuleTarget_PublicAttrValueBuilder{}).
-			SetValueParts(protorecord.BuildRepeatedMessage(newValueSelectGroup(newStringValue("d")).Build())),
-	})))
-	require.Empty(t, getExplicitPublicAttrIndices(protorecord.RepeatedMessage[model_starlark_pb.RuleTarget_PublicAttrValueView]{}))
-}
-
 // newTestRuleDefinition returns a rule definition that has a mixture of
 // public and private attrs, some of which are mandatory.
 func newTestRuleDefinition() model_core.Message[model_starlark_pb.Rule_DefinitionView, model_core.CreatedObjectTree] {
@@ -98,18 +46,19 @@ func newTestRuleDefinition() model_core.Message[model_starlark_pb.Rule_Definitio
 	}
 	return testMessageBuilderView[model_starlark_pb.Rule_DefinitionView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_starlark_pb.Rule_DefinitionBuilder{}).
 		SetAttrs(protorecord.BuildRepeatedMessage((&model_starlark_pb.NamedAttrBuilder{}).
-			// Public attr 0.
+			// Attr 0.
 			SetName("a_default").
 			SetAttr(stringAttr(newStringValue("default of a")).Build()).Build(), (&model_starlark_pb.NamedAttrBuilder{}).
+			// Attr 1.
 			SetName("_private").
 			SetAttr((&model_starlark_pb.AttrBuilder{}).
 				SetLabel((&model_starlark_pb.Attr_LabelTypeBuilder{}).Build()).
 				SetDefault((&model_starlark_pb.ValueBuilder{}).
 					SetLabel("@@rules+//:tool").Build()).Build()).Build(), (&model_starlark_pb.NamedAttrBuilder{}).
-			// Public attr 1.
+			// Attr 2.
 			SetName("b_explicit").
 			SetAttr(stringAttr(newStringValue("default of b")).Build()).Build(), (&model_starlark_pb.NamedAttrBuilder{}).
-			// Public attr 2.
+			// Attr 3.
 			SetName("c_mandatory").
 			SetAttr(stringAttr(nil).Build()).Build()))))
 }
@@ -119,9 +68,7 @@ func TestNewRuleUsageTransitionAttr(t *testing.T) {
 	starlarkValueEncoders := &StarlarkValueEncoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{}
 
 	t.Run("Valid", func(t *testing.T) {
-		// Indices only count public attrs, so index 1 refers to
-		// "b_explicit", not "_private".
-		a, err := newRuleUsageTransitionAttr[model_core.CreatedObjectTree, model_core.CreatedObjectTree](ruleDefinition, []uint32{1, 2}, starlarkValueEncoders)
+		a, err := newRuleUsageTransitionAttr[model_core.CreatedObjectTree, model_core.CreatedObjectTree](ruleDefinition, []uint32{2, 3}, starlarkValueEncoders)
 		require.NoError(t, err)
 		require.Equal(t, map[string]struct{}{
 			"b_explicit":  {},
@@ -130,18 +77,18 @@ func TestNewRuleUsageTransitionAttr(t *testing.T) {
 	})
 
 	t.Run("NotSorted", func(t *testing.T) {
-		_, err := newRuleUsageTransitionAttr[model_core.CreatedObjectTree, model_core.CreatedObjectTree](ruleDefinition, []uint32{2, 1}, starlarkValueEncoders)
-		require.EqualError(t, err, "explicit public attr indices are not sorted in strictly increasing order")
+		_, err := newRuleUsageTransitionAttr[model_core.CreatedObjectTree, model_core.CreatedObjectTree](ruleDefinition, []uint32{3, 2}, starlarkValueEncoders)
+		require.EqualError(t, err, "explicit attr indices are not sorted in strictly increasing order")
 	})
 
 	t.Run("Duplicate", func(t *testing.T) {
 		_, err := newRuleUsageTransitionAttr[model_core.CreatedObjectTree, model_core.CreatedObjectTree](ruleDefinition, []uint32{1, 1}, starlarkValueEncoders)
-		require.EqualError(t, err, "explicit public attr indices are not sorted in strictly increasing order")
+		require.EqualError(t, err, "explicit attr indices are not sorted in strictly increasing order")
 	})
 
 	t.Run("OutOfRange", func(t *testing.T) {
-		_, err := newRuleUsageTransitionAttr[model_core.CreatedObjectTree, model_core.CreatedObjectTree](ruleDefinition, []uint32{3}, starlarkValueEncoders)
-		require.EqualError(t, err, "explicit public attr index 3 exceeds the number of public attrs of the rule, which is 3")
+		_, err := newRuleUsageTransitionAttr[model_core.CreatedObjectTree, model_core.CreatedObjectTree](ruleDefinition, []uint32{4}, starlarkValueEncoders)
+		require.EqualError(t, err, "explicit attr index 4 is out of bounds, as the rule has 4 attrs")
 	})
 }
 
@@ -154,7 +101,7 @@ func TestRuleUsageTransitionAttr(t *testing.T) {
 	newAttr := func(t *testing.T) *ruleUsageTransitionAttr[model_core.CreatedObjectTree, model_core.CreatedObjectTree] {
 		a, err := newRuleUsageTransitionAttr[model_core.CreatedObjectTree, model_core.CreatedObjectTree](
 			newTestRuleDefinition(),
-			/* explicitPublicAttrIndices = */ []uint32{1},
+			/* explicitAttrIndices = */ []uint32{2},
 			&StarlarkValueEncoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{},
 		)
 		require.NoError(t, err)
@@ -210,7 +157,7 @@ func TestRuleUsageTransitionAttr(t *testing.T) {
 		// have a value. Let the target report the error.
 		a, err := newRuleUsageTransitionAttr[model_core.CreatedObjectTree, model_core.CreatedObjectTree](
 			newTestRuleDefinition(),
-			/* explicitPublicAttrIndices = */ nil,
+			/* explicitAttrIndices = */ nil,
 			&StarlarkValueEncoders[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{},
 		)
 		require.NoError(t, err)
@@ -256,11 +203,11 @@ func TestRuleUsageTransitionAttr(t *testing.T) {
 }
 
 func TestGetAllPublicAttrIndices(t *testing.T) {
-	// Private attrs should not be counted.
-	require.Equal(t, []uint32{0, 1, 2}, getAllPublicAttrIndices(newTestRuleDefinition().Message))
+	// Private attrs should be omitted.
+	require.Equal(t, []uint32{0, 2, 3}, getAllPublicAttrIndices(newTestRuleDefinition().Message))
 }
 
-func TestGetConfiguredRuleUsageExplicitPublicAttrIndices(t *testing.T) {
+func TestGetConfiguredRuleUsageExplicitAttrIndices(t *testing.T) {
 	labelListAttr := func(cfg *model_starlark_pb.TransitionBuilder, defaultValue *model_starlark_pb.ValueBuilder) *model_starlark_pb.AttrBuilder {
 		return (&model_starlark_pb.AttrBuilder{}).
 			SetLabelList((&model_starlark_pb.Attr_LabelListTypeBuilder{}).
@@ -282,30 +229,36 @@ func TestGetConfiguredRuleUsageExplicitPublicAttrIndices(t *testing.T) {
 	newRuleDefinition := func(cfg *model_starlark_pb.TransitionBuilder) *model_starlark_pb.Rule_DefinitionBuilder {
 		return (&model_starlark_pb.Rule_DefinitionBuilder{}).
 			SetAttrs(protorecord.BuildRepeatedMessage((&model_starlark_pb.NamedAttrBuilder{}).
-				// Public attr 0: non-label attr.
+				// Attr 0: non-label attr.
 				SetName("a_string").
 				SetAttr((&model_starlark_pb.AttrBuilder{}).
 					SetString_((&model_starlark_pb.Attr_StringTypeBuilder{}).Build()).
 					SetDefault(newStringValue("").Build()).Build()).Build(), (&model_starlark_pb.NamedAttrBuilder{}).
-				// Public attr 1: label attr with a
+				// Attr 1: label attr with a
 				// default value.
 				SetName("b_with_default").
 				SetAttr(labelListAttr(cfg, labelDefault).Build()).Build(), (&model_starlark_pb.NamedAttrBuilder{}).
 				SetName("_private").
 				SetAttr(labelListAttr(targetTransition, labelDefault).Build()).Build(), (&model_starlark_pb.NamedAttrBuilder{}).
-				// Public attr 2: label attr defaulting
+				// Attr 3: label attr defaulting
 				// to None.
 				SetName("c_none_default").
 				SetAttr(labelListAttr(targetTransition, noneValue).Build()).Build()))
 	}
 
+	newRuleTarget := func(publicAttrValues ...*model_starlark_pb.RuleTarget_PublicAttrValueBuilder) model_core.Message[model_starlark_pb.RuleTargetView, model_core.CreatedObjectTree] {
+		return testMessageBuilderView[model_starlark_pb.RuleTargetView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_starlark_pb.RuleTargetBuilder{}).
+			SetPublicAttrValues(protorecord.BuildAll(publicAttrValues))))
+	}
+
 	t.Run("BuiltinTransitionsAllUnset", func(t *testing.T) {
 		// The label attr with a default value is left unset, so
 		// its labels need to be resolved by ConfiguredRuleUsage.
-		indices, needed := getConfiguredRuleUsageExplicitPublicAttrIndices(
+		indices, needed, err := getConfiguredRuleUsageExplicitAttrIndices(
 			protoToView[model_starlark_pb.Rule_DefinitionView](newRuleDefinition(targetTransition)),
-			protosToViews[model_starlark_pb.RuleTarget_PublicAttrValueView]([]*model_starlark_pb.RuleTarget_PublicAttrValueBuilder{unsetValue, unsetValue, unsetValue}),
+			newRuleTarget(unsetValue, unsetValue, unsetValue),
 		)
+		require.NoError(t, err)
 		require.Empty(t, indices)
 		require.True(t, needed)
 	})
@@ -315,10 +268,11 @@ func TestGetConfiguredRuleUsageExplicitPublicAttrIndices(t *testing.T) {
 		// set, so ConfiguredRuleUsage is not needed. Only the
 		// explicitness of label attrs with default values is
 		// part of the key.
-		indices, needed := getConfiguredRuleUsageExplicitPublicAttrIndices(
+		indices, needed, err := getConfiguredRuleUsageExplicitAttrIndices(
 			protoToView[model_starlark_pb.Rule_DefinitionView](newRuleDefinition(targetTransition)),
-			protosToViews[model_starlark_pb.RuleTarget_PublicAttrValueView]([]*model_starlark_pb.RuleTarget_PublicAttrValueBuilder{explicitValue, explicitValue, explicitValue}),
+			newRuleTarget(explicitValue, explicitValue, explicitValue),
 		)
+		require.NoError(t, err)
 		require.Equal(t, []uint32{1}, indices)
 		require.False(t, needed)
 	})
@@ -327,22 +281,24 @@ func TestGetConfiguredRuleUsageExplicitPublicAttrIndices(t *testing.T) {
 		// Leaving attrs unset whose default value doesn't
 		// contain any labels should not require
 		// ConfiguredRuleUsage.
-		indices, needed := getConfiguredRuleUsageExplicitPublicAttrIndices(
+		indices, needed, err := getConfiguredRuleUsageExplicitAttrIndices(
 			protoToView[model_starlark_pb.Rule_DefinitionView](newRuleDefinition(targetTransition)),
-			protosToViews[model_starlark_pb.RuleTarget_PublicAttrValueView]([]*model_starlark_pb.RuleTarget_PublicAttrValueBuilder{unsetValue, explicitValue, unsetValue}),
+			newRuleTarget(unsetValue, explicitValue, unsetValue),
 		)
+		require.NoError(t, err)
 		require.Equal(t, []uint32{1}, indices)
 		require.False(t, needed)
 	})
 
 	t.Run("UserDefinedTransition", func(t *testing.T) {
-		// User-defined transitions may read any public attr, so
+		// User-defined transitions may read any attr, so
 		// ConfiguredRuleUsage is always needed, and all
-		// explicitly set public attrs are part of the key.
-		indices, needed := getConfiguredRuleUsageExplicitPublicAttrIndices(
+		// explicitly set attrs are part of the key.
+		indices, needed, err := getConfiguredRuleUsageExplicitAttrIndices(
 			protoToView[model_starlark_pb.Rule_DefinitionView](newRuleDefinition(userDefinedTransition)),
-			protosToViews[model_starlark_pb.RuleTarget_PublicAttrValueView]([]*model_starlark_pb.RuleTarget_PublicAttrValueBuilder{explicitValue, explicitValue, unsetValue}),
+			newRuleTarget(explicitValue, explicitValue, unsetValue),
 		)
+		require.NoError(t, err)
 		require.Equal(t, []uint32{0, 1}, indices)
 		require.True(t, needed)
 	})
@@ -443,7 +399,12 @@ func TestConfiguredRuleUsageResolvesDefaultValue(t *testing.T) {
 		{unsetValue, explicitValue, unsetValue},
 		{unsetValue, unsetValue, unsetValue},
 	} {
-		indices, needed := getConfiguredRuleUsageExplicitPublicAttrIndices(ruleDefinition.Message, protosToViews[model_starlark_pb.RuleTarget_PublicAttrValueView](publicAttrValues))
+		indices, needed, err := getConfiguredRuleUsageExplicitAttrIndices(
+			ruleDefinition.Message,
+			testMessageBuilderView[model_starlark_pb.RuleTargetView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_starlark_pb.RuleTargetBuilder{}).
+				SetPublicAttrValues(protorecord.BuildAll(publicAttrValues)))),
+		)
+		require.NoError(t, err)
 		a, err := newRuleUsageTransitionAttr[model_core.CreatedObjectTree, model_core.CreatedObjectTree](
 			ruleDefinition,
 			indices,
@@ -455,7 +416,7 @@ func TestConfiguredRuleUsageResolvesDefaultValue(t *testing.T) {
 		for i, namedAttr := range ruleDefinition.Message.GetAttrs().All() {
 			resolves := configuredRuleUsageResolvesDefaultValue(namedAttr, a.explicitAttrs)
 			anyResolved = anyResolved || resolves
-			if isPublicAttrExplicitlySet(protoToView[model_starlark_pb.RuleTarget_PublicAttrValueView](publicAttrValues[i])) {
+			if publicAttrValues[i] == explicitValue {
 				// Attrs set explicitly by the target must
 				// never be overridden.
 				require.False(t, resolves, namedAttr.GetName())

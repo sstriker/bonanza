@@ -1532,13 +1532,11 @@ message ConfiguredRuleUsage {
     bonanza.model.core.DecodableReference configuration_reference = 2
         [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.starlark.BuildSettingOverrideList>];
 
-    // Indices of public attrs in the rule definition that are
-    // explicitly set by the target. Indices only count public attrs,
-    // meaning that index zero corresponds to the first attr in the
-    // rule definition whose name does not start with an underscore.
-    // Indices MUST be sorted in strictly increasing order.
+    // Indices of attrs in the rule definition that are explicitly set
+    // by the target. Indices MUST be sorted in strictly increasing
+    // order.
     //
-    // A public attr is considered to be set explicitly if its value
+    // An attr is considered to be set explicitly if its value
     // either uses select() or is not None.
     //
     // If none of the rule's label attrs use user-defined transitions,
@@ -1546,7 +1544,7 @@ message ConfiguredRuleUsage {
     // other than None need to be provided, as the explicitness of
     // other attrs does not affect the value. This permits more targets
     // to share the same value.
-    repeated uint32 explicit_public_attr_indices = 3;
+    repeated uint32 explicit_attr_indices = 3;
 
     // Constraints that the target places on the execution platform of
     // the default exec group, identical to
@@ -1645,9 +1643,9 @@ message RuleTargetIncomingEdgeTransition {
 }
 
 // RuleUsageIncomingEdgeTransition applies the incoming edge transition of a
-// rule, for all targets of the rule that explicitly set the same public
-// attrs. The transition can only be applied if it does not read the
-// values of any attrs that are explicitly set.
+// rule, for all targets of the rule that explicitly set the same attrs.
+// The transition can only be applied if it does not read the values of
+// any attrs that are explicitly set.
 message RuleUsageIncomingEdgeTransition {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
@@ -1660,10 +1658,10 @@ message RuleUsageIncomingEdgeTransition {
     bonanza.model.core.DecodableReference configuration_reference = 2
         [(bonanza.model.core.object_type) = bonanza.encoding.protorecord.list.List<bonanza.model.starlark.BuildSettingOverrideList>];
 
-    // Indices of public attrs in the rule definition that are
-    // explicitly set by the target, using the same format as
-    // ConfiguredRuleUsage.Key.explicit_public_attr_indices.
-    repeated uint32 explicit_public_attr_indices = 3;
+    // Indices of attrs in the rule definition that are explicitly set
+    // by the target, using the same format as
+    // ConfiguredRuleUsage.Key.explicit_attr_indices.
+    repeated uint32 explicit_attr_indices = 3;
   }
 
   message Value {

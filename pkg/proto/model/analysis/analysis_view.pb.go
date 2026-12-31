@@ -10772,7 +10772,7 @@ func (ConfiguredRuleUsage_KeyView) validate(r protorecord.Region, maximumDepth, 
 			}, func(value []byte) error {
 				return protorecord.ValidatePackedUint(value, 32)
 			}); err != nil {
-				return protorecord.FieldError("bonanza.model.analysis.ConfiguredRuleUsage.Key", "explicit_public_attr_indices", err)
+				return protorecord.FieldError("bonanza.model.analysis.ConfiguredRuleUsage.Key", "explicit_attr_indices", err)
 			}
 		case 4:
 			if err := protorecord.ValidateMessageField[ConstraintView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
@@ -10800,8 +10800,8 @@ func (v ConfiguredRuleUsage_KeyView) GetConfigurationReference() core.DecodableR
 	return core.DecodableReferenceView{Message: protorecord.GetRecordMessage(v.Message, 2)}
 }
 
-// GetExplicitPublicAttrIndices returns the value of field explicit_public_attr_indices.
-func (v ConfiguredRuleUsage_KeyView) GetExplicitPublicAttrIndices() protorecord.RepeatedInt[uint32] {
+// GetExplicitAttrIndices returns the value of field explicit_attr_indices.
+func (v ConfiguredRuleUsage_KeyView) GetExplicitAttrIndices() protorecord.RepeatedInt[uint32] {
 	return protorecord.NewRepeatedIntFromValidatedField[uint32](v.Message, 3)
 }
 
@@ -11647,7 +11647,7 @@ func (RuleUsageIncomingEdgeTransition_KeyView) validate(r protorecord.Region, ma
 			}, func(value []byte) error {
 				return protorecord.ValidatePackedUint(value, 32)
 			}); err != nil {
-				return protorecord.FieldError("bonanza.model.analysis.RuleUsageIncomingEdgeTransition.Key", "explicit_public_attr_indices", err)
+				return protorecord.FieldError("bonanza.model.analysis.RuleUsageIncomingEdgeTransition.Key", "explicit_attr_indices", err)
 			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
@@ -11671,8 +11671,8 @@ func (v RuleUsageIncomingEdgeTransition_KeyView) GetConfigurationReference() cor
 	return core.DecodableReferenceView{Message: protorecord.GetRecordMessage(v.Message, 2)}
 }
 
-// GetExplicitPublicAttrIndices returns the value of field explicit_public_attr_indices.
-func (v RuleUsageIncomingEdgeTransition_KeyView) GetExplicitPublicAttrIndices() protorecord.RepeatedInt[uint32] {
+// GetExplicitAttrIndices returns the value of field explicit_attr_indices.
+func (v RuleUsageIncomingEdgeTransition_KeyView) GetExplicitAttrIndices() protorecord.RepeatedInt[uint32] {
 	return protorecord.NewRepeatedIntFromValidatedField[uint32](v.Message, 3)
 }
 
