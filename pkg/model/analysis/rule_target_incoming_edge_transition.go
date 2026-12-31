@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
@@ -148,19 +147,11 @@ func addSelectEdgeTransitionAttrValues[TReference object.BasicReference, TMetada
 	edgeTransitionAttrValues map[string]any,
 ) error {
 	var transitionOutputLabels map[string]struct{}
-	publicAttrValues := ruleTarget.Message.GetPublicAttrValues()
-	publicAttrValuesIndex := 0
 	missingDependencies := false
+	var errIter error
 ProcessAttrs:
-	for namedAttr := range ruleDefinition.Message.GetAttrs().Values() {
+	for namedAttr, selectGroups := range model_starlark.AllRuleTargetAttrs(ruleDefinition.Message, ruleTarget, &errIter) {
 		name := namedAttr.GetName()
-		if strings.HasPrefix(name, "_") {
-			continue
-		}
-		// The number of public attr values has already been
-		// validated by getConfigurationFreeAttrValues().
-		publicAttrValue := publicAttrValues.At(publicAttrValuesIndex)
-		publicAttrValuesIndex++
 		if _, ok := edgeTransitionAttrValues[name]; ok {
 			// Attr does not depend on the configuration.
 			continue
@@ -178,7 +169,7 @@ ProcessAttrs:
 		}
 
 		missingConditions := false
-		for selectGroup := range publicAttrValue.GetValueParts().Values() {
+		for selectGroup := range selectGroups.Message.Values() {
 			for condition := range selectGroup.GetConditions().Values() {
 				buildSettingLabels, err := getSelectConditionBuildSettingLabels(
 					ctx,
@@ -212,7 +203,7 @@ ProcessAttrs:
 			configurationReference,
 			targetPackage,
 			model_core.Nested(ruleDefinition, namedAttr),
-			model_core.Nested(ruleTarget, publicAttrValue),
+			selectGroups,
 		)
 		if err != nil {
 			if errors.Is(err, evaluation.ErrMissingDependency) {
@@ -232,6 +223,9 @@ ProcessAttrs:
 			return fmt.Errorf("attr %#v: %w", name, err)
 		}
 		edgeTransitionAttrValues[name] = attrValue
+	}
+	if errIter != nil {
+		return errIter
 	}
 	if missingDependencies {
 		return evaluation.ErrMissingDependency
