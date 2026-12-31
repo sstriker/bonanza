@@ -2,7 +2,9 @@ package render
 
 import (
 	"strings"
+	"time"
 
+	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	model_core "bonanza.build/pkg/model/core"
 	messagetype_pb "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	model_command_pb "bonanza.build/pkg/proto/model/command"
@@ -15,6 +17,7 @@ var (
 	argumentNodeParentFullName            = messagetype_pb.Name((model_command_pb.Command_ArgumentNode_ParentView{}).Type())
 	environmentVariableListFullName       = messagetype_pb.Name((model_command_pb.EnvironmentVariableListView{}).Type())
 	environmentVariableListParentFullName = messagetype_pb.Name((model_command_pb.EnvironmentVariableList_ParentView{}).Type())
+	executionTimingsFullName              = messagetype_pb.Name((model_command_pb.ExecutionTimingsView{}).Type())
 )
 
 // isShellSafe returns true if a string can be used as a word in a
@@ -152,4 +155,68 @@ func renderEnvironmentVariableList(nodes model_core.Message[[]model_command_pb.E
 		}
 	}
 	return CompactTable([]TableColumn{{Name: "Environment variables"}}, rows)
+}
+
+// executionPhaseNames contains the names of the phases of an action
+// that ExecutionTimings describes, in order.
+var executionPhaseNames = [...]string{"Setup", "Execution", "Output capture"}
+
+// renderExecutionTimings renders the timings of an action as a table
+// containing the start time and duration of each phase the worker
+// reached. It returns nil if the start of the action is not set, so
+// that the raw message is displayed instead.
+func renderExecutionTimings(timings model_command_pb.ExecutionTimingsView) Doc {
+	workerStart, ok := timings.GetWorkerStartTimestamp().Time()
+	if !ok {
+		return nil
+	}
+	phaseBoundaries := []time.Time{workerStart}
+	for _, timestamp := range [...]wellknown.TimestampView{
+		timings.GetExecutionStartTimestamp(),
+		timings.GetExecutionCompletedTimestamp(),
+		timings.GetOutputsCapturedTimestamp(),
+	} {
+		t, ok := timestamp.Time()
+		if !ok {
+			break
+		}
+		phaseBoundaries = append(phaseBoundaries, t)
+	}
+
+	rows := make([][]Doc, 0, len(executionPhaseNames)+1)
+	for i, phaseName := range executionPhaseNames {
+		if i >= len(phaseBoundaries) {
+			break
+		}
+		start := Styled(RoleLiteral, formatTime(phaseBoundaries[i]))
+		if i+1 == len(phaseBoundaries) {
+			// The worker did not report the end of this
+			// phase.
+			rows = append(rows, []Doc{Text(phaseName), start, Styled(RoleDim, "unknown")})
+			break
+		}
+		duration := phaseBoundaries[i+1].Sub(phaseBoundaries[i])
+		rows = append(rows, []Doc{
+			Text(phaseName),
+			start,
+			Styled(RoleLiteral, formatDuration(int64(duration/time.Second), int32(duration%time.Second))),
+		})
+		if virtualExecutionDuration := timings.GetVirtualExecutionDuration(); i == 1 && virtualExecutionDuration.IsSet() {
+			// Show which part of the execution phase was
+			// spent without reads from storage outstanding.
+			rows = append(rows, []Doc{
+				Styled(RoleDim, "Execution, not reading storage"),
+				Text(""),
+				Styled(RoleLiteral, formatDuration(virtualExecutionDuration.GetSeconds(), virtualExecutionDuration.GetNanos())),
+			})
+		}
+	}
+	return CompactTable(
+		[]TableColumn{
+			{Name: "Phase"},
+			{Name: "Start"},
+			{Name: "Duration", AlignRight: true},
+		},
+		rows,
+	)
 }

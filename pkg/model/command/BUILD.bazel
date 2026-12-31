@@ -55,7 +55,9 @@ go_test(
     name = "command_test",
     srcs = [
         "local_executor_test.go",
+        "mocks_clock_test.go",
         "mocks_command_test.go",
+        "mocks_dag_test.go",
         "mocks_object_test.go",
         "mocks_runner_test.go",
         "path_pattern_test.go",
@@ -79,6 +81,7 @@ go_test(
         "//pkg/proto/remoteworker",
         "//pkg/storage/dag",
         "//pkg/storage/object",
+        "//pkg/storage/tag",  # keep
         "@com_github_buildbarn_bb_remote_execution//pkg/filesystem/pool",
         "@com_github_buildbarn_bb_remote_execution//pkg/filesystem/virtual",
         "@com_github_buildbarn_bb_remote_execution//pkg/proto/runner",
@@ -98,10 +101,33 @@ go_test(
 )
 
 gomock(
+    name = "mocks_clock",
+    out = "mocks_clock_test.go",
+    interfaces = [
+        "Clock",
+        "Timer",
+    ],
+    library = "@com_github_buildbarn_bb_storage//pkg/clock",
+    mockgen_model_library = "@org_uber_go_mock//mockgen/model",
+    mockgen_tool = "@org_uber_go_mock//mockgen",
+    package = "command_test",
+)
+
+gomock(
     name = "mocks_command",
     out = "mocks_command_test.go",
     interfaces = ["TopLevelDirectory"],
     library = ":command",
+    mockgen_model_library = "@org_uber_go_mock//mockgen/model",
+    mockgen_tool = "@org_uber_go_mock//mockgen",
+    package = "command_test",
+)
+
+gomock(
+    name = "mocks_dag",
+    out = "mocks_dag_test.go",
+    interfaces = ["UploaderForTesting"],
+    library = "//pkg/storage/dag",
     mockgen_model_library = "@org_uber_go_mock//mockgen/model",
     mockgen_tool = "@org_uber_go_mock//mockgen",
     package = "command_test",
