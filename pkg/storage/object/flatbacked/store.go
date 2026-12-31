@@ -21,7 +21,7 @@ type store struct {
 	getWatermark          func() time.Time
 	getLeaseRenewalCutoff func() time.Time
 
-	lock      sync.Mutex
+	lock      sync.RWMutex
 	leasesMap lossymap.Map[object.LocalReference, Lease, Lease]
 }
 
@@ -123,36 +123,50 @@ func (s *store) UploadObject(ctx context.Context, reference object.LocalReferenc
 				leaseIncompleteCutoff = leaseExpirationCutoff
 			}
 
+			// Writes of objects provide leases of all
+			// children, of which some are typically new.
+			// Insert these into the cache directly. Other
+			// calls provide few leases, which are often
+			// already stored, as children are shared by
+			// many parents. Look these up under a read
+			// lock, so that these calls don't exclude each
+			// other, and only insert the ones that are
+			// newer.
+			putDirectly := flatContents != nil && len(childrenLeases) > 0
+			locker := s.lock.RLocker()
+			if putDirectly {
+				locker = &s.lock
+			}
 			wantOutgoingReferencesLeases := make([]int, 0, degree)
-			s.lock.Lock()
+			var newerChildrenLeases []int
+			locker.Lock()
 			for i := 0; i < degree; i++ {
-				// Insert the leases the caller provided
-				// into the cache if they are valid.
 				childReference := contents.GetOutgoingReference(i)
 				var childLease Lease
 				if len(childrenLeases) > 0 {
-					childLease = childrenLeases[i]
-					if childLease > leaseNow {
-						childLease = leaseNow
+					childLease = min(childrenLeases[i], leaseNow)
+				}
+				if putDirectly && childLease >= leaseExpirationCutoff {
+					if err := s.leasesMap.Put(childReference, childLease, leaseExpirationCutoff); err != nil {
+						locker.Unlock()
+						return nil, util.StatusWrapf(err, "Failed to update lease for reference %#v", childReference.String())
 					}
-					if childLease >= leaseExpirationCutoff {
-						if err := s.leasesMap.Put(childReference, childLease, leaseExpirationCutoff); err != nil {
-							s.lock.Unlock()
-							return nil, util.StatusWrapf(err, "Failed to update lease for reference %#v", childReference.String())
+				} else {
+					storedChildLease, err := s.leasesMap.Get(childReference, leaseExpirationCutoff)
+					if err != nil {
+						if status.Code(err) != codes.NotFound {
+							locker.Unlock()
+							return nil, util.StatusWrapf(err, "Failed to obtain lease for reference %#v", childReference.String())
 						}
+						storedChildLease = 0
+					}
+					if childLease > storedChildLease && childLease >= leaseExpirationCutoff {
+						newerChildrenLeases = append(newerChildrenLeases, i)
+					} else {
+						childLease = storedChildLease
 					}
 				}
 
-				// Look up lease in the cache if the
-				// client provided none that is valid.
-				if childLease < leaseIncompleteCutoff {
-					if storedChildLease, err := s.leasesMap.Get(childReference, leaseExpirationCutoff); err == nil {
-						childLease = storedChildLease
-					} else if status.Code(err) != codes.NotFound {
-						s.lock.Unlock()
-						return nil, util.StatusWrapf(err, "Failed to obtain lease for reference %#v", childReference.String())
-					}
-				}
 				if childLease < leaseIncompleteCutoff {
 					wantOutgoingReferencesLeases = append(wantOutgoingReferencesLeases, i)
 				} else if lease > childLease {
@@ -161,7 +175,22 @@ func (s *store) UploadObject(ctx context.Context, reference object.LocalReferenc
 					lease = childLease
 				}
 			}
-			s.lock.Unlock()
+			locker.Unlock()
+
+			// Other calls may have inserted newer leases
+			// since they were looked up. Put() retains
+			// those.
+			if len(newerChildrenLeases) > 0 {
+				s.lock.Lock()
+				for _, i := range newerChildrenLeases {
+					childReference := contents.GetOutgoingReference(i)
+					if err := s.leasesMap.Put(childReference, min(childrenLeases[i], leaseNow), leaseExpirationCutoff); err != nil {
+						s.lock.Unlock()
+						return nil, util.StatusWrapf(err, "Failed to update lease for reference %#v", childReference.String())
+					}
+				}
+				s.lock.Unlock()
+			}
 
 			if len(wantOutgoingReferencesLeases) > 0 {
 				result := object.UploadObjectIncomplete[Lease]{

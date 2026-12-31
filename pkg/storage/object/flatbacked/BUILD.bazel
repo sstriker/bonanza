@@ -32,15 +32,18 @@ go_test(
         "mocks_clock_test.go",
         "mocks_flatbacked_test.go",
         "mocks_object_test.go",
+        "store_benchmark_test.go",
         "store_test.go",
     ],
     embed = [":flatbacked"],
     deps = [
         "//pkg/proto/storage/object",
         "//pkg/storage/object",
+        "@com_github_buildbarn_bb_storage//pkg/blockdevice",
         "@com_github_buildbarn_bb_storage//pkg/clock",  # keep
         "@com_github_buildbarn_bb_storage//pkg/lossymap",
         "@com_github_buildbarn_bb_storage//pkg/testutil",
+        "@com_github_prometheus_client_golang//prometheus",
         "@com_github_stretchr_testify//require",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",

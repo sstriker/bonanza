@@ -1,6 +1,11 @@
 package flatbacked_test
 
 import (
+	"cmp"
+	"context"
+	"fmt"
+	"math/rand/v2"
+	"sync"
 	"testing"
 	"time"
 
@@ -8,6 +13,8 @@ import (
 	"bonanza.build/pkg/storage/object"
 	object_flatbacked "bonanza.build/pkg/storage/object/flatbacked"
 
+	"github.com/buildbarn/bb-storage/pkg/clock"
+	"github.com/buildbarn/bb-storage/pkg/lossymap"
 	"github.com/buildbarn/bb-storage/pkg/testutil"
 	"github.com/stretchr/testify/require"
 
@@ -328,6 +335,285 @@ func TestStore(t *testing.T) {
 			}, result)
 		})
 
+		t.Run("ProvidedLeasesNewerOrExpired", func(t *testing.T) {
+			// When attaching leases to an existing
+			// object, leases provided by the caller that
+			// are newer than the ones stored are inserted
+			// into the cache. Expired leases are ignored,
+			// causing them to be requested again.
+			watermark = time.Unix(1750784450, 0)
+			leaseRenewalCutoff = time.Unix(1750784510, 0)
+			clock.EXPECT().Now().Return(time.Unix(1750784570, 0))
+			flatStore.EXPECT().UploadObject(
+				ctx,
+				object.MustNewSHA256V1FlatReference("b4684e6f6b2b7c2685d4732965be683c3cc6c4917b866b9fc6ef641c2bcc0bdc", 85),
+				/* contents = */ nil,
+				/* childrenLeases = */ nil,
+				/* wantContentsIfIncomplete = */ false,
+			).Return(object.UploadObjectComplete[time.Time]{Lease: time.Unix(1750784520, 0)}, nil)
+			flatStore.EXPECT().DownloadObject(ctx, object.MustNewSHA256V1FlatReference("b4684e6f6b2b7c2685d4732965be683c3cc6c4917b866b9fc6ef641c2bcc0bdc", 85)).
+				Return(object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, []byte{
+					// SHA-256 hash.
+					0x39, 0x5a, 0x01, 0x57, 0xd8, 0xd3, 0x11, 0x71,
+					0xcb, 0x43, 0xa4, 0xab, 0xc1, 0xe3, 0x7b, 0xf6,
+					0xd3, 0x8a, 0x46, 0xe0, 0x53, 0x03, 0x7c, 0x2c,
+					0x38, 0x01, 0x6d, 0x0d, 0xd6, 0xf4, 0xec, 0x67,
+					// Size in bytes.
+					0x52, 0x4f, 0x01,
+					// Height.
+					0x00,
+					// Degree.
+					0x00, 0x00,
+					// Maximum parents total size in bytes.
+					0x00, 0x00,
+
+					// SHA-256 hash.
+					0xbf, 0x67, 0x61, 0x41, 0xb3, 0x4a, 0xd9, 0xb7,
+					0xf8, 0x19, 0xd6, 0x2e, 0x7b, 0x7e, 0x32, 0xb9,
+					0xc8, 0xa4, 0x0c, 0xb3, 0x98, 0x16, 0x87, 0x7c,
+					0xc7, 0x66, 0x5f, 0x2f, 0xd7, 0x0d, 0xd8, 0x8f,
+					// Size in bytes.
+					0xa4, 0x72, 0x00,
+					// Height.
+					0x00,
+					// Degree.
+					0x00, 0x00,
+					// Maximum parents total size in bytes.
+					0x00, 0x00,
+
+					// Payload.
+					0x48, 0x65, 0x6c, 0x6c, 0x6f,
+				}), nil)
+			leasesMap.EXPECT().Get(
+				object.MustNewSHA256V1LocalReference("395a0157d8d31171cb43a4abc1e37bf6d38a46e053037c2c38016d0dd6f4ec67", 85842, 0, 0, 0),
+				/* leaseExpirationCutoff = */ object_flatbacked.Lease(1750784450000000000),
+			).Return(object_flatbacked.Lease(1750784480000000000), nil)
+			leasesMap.EXPECT().Put(
+				object.MustNewSHA256V1LocalReference("395a0157d8d31171cb43a4abc1e37bf6d38a46e053037c2c38016d0dd6f4ec67", 85842, 0, 0, 0),
+				/* value = */ object_flatbacked.Lease(1750784500000000000),
+				/* leaseExpirationCutoff = */ object_flatbacked.Lease(1750784450000000000),
+			)
+			leasesMap.EXPECT().Get(
+				object.MustNewSHA256V1LocalReference("bf676141b34ad9b7f819d62e7b7e32b9c8a40cb39816877cc7665f2fd70dd88f", 29348, 0, 0, 0),
+				/* leaseExpirationCutoff = */ object_flatbacked.Lease(1750784450000000000),
+			).Return(object_flatbacked.Lease(0), status.Error(codes.NotFound, "Record not found"))
+
+			result, err := store.UploadObject(
+				ctx,
+				object.MustNewSHA256V1LocalReference("b4684e6f6b2b7c2685d4732965be683c3cc6c4917b866b9fc6ef641c2bcc0bdc", 85, 1, 2, 0),
+				/* contents = */ nil,
+				/* childrenLeases = */ []object_flatbacked.Lease{
+					1750784500000000000,
+					1750784440000000000,
+				},
+				/* wantContentsIfIncomplete = */ false,
+			)
+			require.NoError(t, err)
+			require.Equal(t, object.UploadObjectIncomplete[object_flatbacked.Lease]{
+				WantOutgoingReferencesLeases: []int{1},
+			}, result)
+		})
+
+		t.Run("ProvidedLeasesNotNewer", func(t *testing.T) {
+			// When attaching leases to an existing
+			// object, leases provided by the caller that
+			// are not newer than the ones stored don't
+			// need to be inserted into the cache. The
+			// lease of the parent is computed from the
+			// stored leases.
+			watermark = time.Unix(1750784450, 0)
+			leaseRenewalCutoff = time.Unix(1750784510, 0)
+			clock.EXPECT().Now().Return(time.Unix(1750784570, 0))
+			flatStore.EXPECT().UploadObject(
+				ctx,
+				object.MustNewSHA256V1FlatReference("b4684e6f6b2b7c2685d4732965be683c3cc6c4917b866b9fc6ef641c2bcc0bdc", 85),
+				/* contents = */ nil,
+				/* childrenLeases = */ nil,
+				/* wantContentsIfIncomplete = */ false,
+			).Return(object.UploadObjectComplete[time.Time]{Lease: time.Unix(1750784520, 0)}, nil)
+			flatStore.EXPECT().DownloadObject(ctx, object.MustNewSHA256V1FlatReference("b4684e6f6b2b7c2685d4732965be683c3cc6c4917b866b9fc6ef641c2bcc0bdc", 85)).
+				Return(object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, []byte{
+					// SHA-256 hash.
+					0x39, 0x5a, 0x01, 0x57, 0xd8, 0xd3, 0x11, 0x71,
+					0xcb, 0x43, 0xa4, 0xab, 0xc1, 0xe3, 0x7b, 0xf6,
+					0xd3, 0x8a, 0x46, 0xe0, 0x53, 0x03, 0x7c, 0x2c,
+					0x38, 0x01, 0x6d, 0x0d, 0xd6, 0xf4, 0xec, 0x67,
+					// Size in bytes.
+					0x52, 0x4f, 0x01,
+					// Height.
+					0x00,
+					// Degree.
+					0x00, 0x00,
+					// Maximum parents total size in bytes.
+					0x00, 0x00,
+
+					// SHA-256 hash.
+					0xbf, 0x67, 0x61, 0x41, 0xb3, 0x4a, 0xd9, 0xb7,
+					0xf8, 0x19, 0xd6, 0x2e, 0x7b, 0x7e, 0x32, 0xb9,
+					0xc8, 0xa4, 0x0c, 0xb3, 0x98, 0x16, 0x87, 0x7c,
+					0xc7, 0x66, 0x5f, 0x2f, 0xd7, 0x0d, 0xd8, 0x8f,
+					// Size in bytes.
+					0xa4, 0x72, 0x00,
+					// Height.
+					0x00,
+					// Degree.
+					0x00, 0x00,
+					// Maximum parents total size in bytes.
+					0x00, 0x00,
+
+					// Payload.
+					0x48, 0x65, 0x6c, 0x6c, 0x6f,
+				}), nil)
+			leasesMap.EXPECT().Get(
+				object.MustNewSHA256V1LocalReference("395a0157d8d31171cb43a4abc1e37bf6d38a46e053037c2c38016d0dd6f4ec67", 85842, 0, 0, 0),
+				/* leaseExpirationCutoff = */ object_flatbacked.Lease(1750784450000000000),
+			).Return(object_flatbacked.Lease(1750784500000000000), nil)
+			leasesMap.EXPECT().Get(
+				object.MustNewSHA256V1LocalReference("bf676141b34ad9b7f819d62e7b7e32b9c8a40cb39816877cc7665f2fd70dd88f", 29348, 0, 0, 0),
+				/* leaseExpirationCutoff = */ object_flatbacked.Lease(1750784450000000000),
+			).Return(object_flatbacked.Lease(1750784520000000000), nil)
+
+			result, err := store.UploadObject(
+				ctx,
+				object.MustNewSHA256V1LocalReference("b4684e6f6b2b7c2685d4732965be683c3cc6c4917b866b9fc6ef641c2bcc0bdc", 85, 1, 2, 0),
+				/* contents = */ nil,
+				/* childrenLeases = */ []object_flatbacked.Lease{
+					1750784500000000000,
+					1750784470000000000,
+				},
+				/* wantContentsIfIncomplete = */ false,
+			)
+			require.NoError(t, err)
+			require.Equal(t, object.UploadObjectComplete[object_flatbacked.Lease]{
+				Lease: 1750784500000000000,
+			}, result)
+		})
+
 		// TODO: Make testing coverage more complete.
 	})
+}
+
+// newLeasesHashMap creates a leases map that is backed by a hash map,
+// using the same record key hasher and value comparator as
+// bonanza_storage_shard.
+func newLeasesHashMap(recordArray lossymap.RecordArray[object.LocalReference, object_flatbacked.Lease, object_flatbacked.Lease], recordCount uint64, name string) object_flatbacked.LeasesMap {
+	return lossymap.NewHashMap(
+		recordArray,
+		func(k *lossymap.RecordKey[object.LocalReference]) uint64 {
+			h := uint64(14695981039346656037)
+			for _, c := range k.Key.GetRawReference() {
+				h = (h ^ uint64(c)) * 1099511628211
+			}
+			return (h ^ uint64(k.Attempt)) * 1099511628211
+		},
+		recordCount,
+		func(a, b *object_flatbacked.Lease) int { return cmp.Compare(*a, *b) },
+		/* maximumGetAttempts = */ 16,
+		/* maximumPutAttempts = */ 64,
+		name,
+	)
+}
+
+// completeFlatStore is a flat store that reports every object as
+// present. Contents of objects can only be downloaded if they are
+// provided when constructing the store.
+type completeFlatStore struct {
+	lease    time.Time
+	contents map[object.FlatReference]*object.Contents
+}
+
+func (s completeFlatStore) DownloadObject(ctx context.Context, reference object.FlatReference) (*object.Contents, error) {
+	if contents, ok := s.contents[reference]; ok {
+		return contents, nil
+	}
+	return nil, status.Error(codes.NotFound, "Object not found")
+}
+
+func (s completeFlatStore) UploadObject(ctx context.Context, reference object.FlatReference, contents *object.Contents, childrenLeases []time.Time, wantContentsIfIncomplete bool) (object.UploadObjectResult[time.Time], error) {
+	return object.UploadObjectComplete[time.Time]{Lease: s.lease}, nil
+}
+
+func TestStoreConcurrentUploadObject(t *testing.T) {
+	// Calls that provide leases of children may run concurrently
+	// with each other and with calls that only read leases. The
+	// newest lease of each child should end up in the leases map.
+	// Data races between these calls are only detected when
+	// running with the race detector enabled.
+	const (
+		degree          = 8
+		workersCount    = 8
+		uploadsCount    = 100
+		recordCount     = 1021 // Prime.
+		leaseRangeNanos = 1000
+	)
+
+	outgoingReferences := make([]object.LocalReference, 0, degree)
+	for i := range degree {
+		outgoingReferences = append(outgoingReferences, object.MustNewSHA256V1LocalReference(fmt.Sprintf("%064x", i), 1000, 0, 0, 0))
+	}
+	contents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, outgoingReferences, []byte("Hello"))
+
+	now := time.Now()
+	leasesMap := newLeasesHashMap(
+		object_flatbacked.LeaseRecordArrayFactory.NewInMemoryRecordArray(recordCount),
+		recordCount,
+		"TestStoreConcurrentUploadObject",
+	)
+	getCutoff := func() time.Time { return now.Add(-time.Hour) }
+	store := object_flatbacked.NewStore(
+		completeFlatStore{
+			lease: now,
+			contents: map[object.FlatReference]*object.Contents{
+				contents.Flatten(): contents.FlattenContents(),
+			},
+		},
+		clock.SystemClock,
+		getCutoff,
+		getCutoff,
+		leasesMap,
+	)
+
+	// Let workers alternate between checking for the existence of
+	// the object, writing it and attaching leases to its children.
+	baseLease := object_flatbacked.NewLeaseFromTime(now.Add(-time.Minute))
+	var maximumLeases [degree]object_flatbacked.Lease
+	childrenLeases := make([][][]object_flatbacked.Lease, workersCount)
+	random := rand.New(rand.NewPCG(1, 2))
+	for worker := range childrenLeases {
+		childrenLeases[worker] = make([][]object_flatbacked.Lease, uploadsCount)
+		for upload := range childrenLeases[worker] {
+			if upload%3 == 0 {
+				continue
+			}
+			leases := make([]object_flatbacked.Lease, degree)
+			for i := range leases {
+				leases[i] = baseLease + object_flatbacked.Lease(random.IntN(leaseRangeNanos))
+				maximumLeases[i] = max(maximumLeases[i], leases[i])
+			}
+			childrenLeases[worker][upload] = leases
+		}
+	}
+
+	var wg sync.WaitGroup
+	for _, workerChildrenLeases := range childrenLeases {
+		wg.Go(func() {
+			for upload, leases := range workerChildrenLeases {
+				var providedContents *object.Contents
+				if upload%3 == 1 {
+					providedContents = contents
+				}
+				if _, err := store.UploadObject(t.Context(), contents.GetLocalReference(), providedContents, leases, false); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+
+	for i, maximumLease := range maximumLeases {
+		lease, err := leasesMap.Get(outgoingReferences[i], 0)
+		require.NoError(t, err)
+		require.Equal(t, maximumLease, lease)
+	}
 }
