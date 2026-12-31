@@ -547,10 +547,10 @@ func (c *baseComputer[TReference, TMetadata]) ComputeFileRootValue(ctx context.C
 			})
 			group.Go(func() error {
 				var err error
-				outputFileContents, err = model_filesystem.CreateFileMerkleTree(
+				outputFileContents, err = model_filesystem.CreateFileMerkleTreeFromReader(
 					groupCtx,
 					fileCreationParameters,
-					fileCreationParameters.NewChunkingReader(pipeReader),
+					pipeReader,
 					model_filesystem.NewSimpleFileMerkleTreeCapturer(e),
 				)
 				pipeReader.CloseWithError(err)

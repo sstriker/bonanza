@@ -3,7 +3,6 @@ package filesystem
 import (
 	"context"
 	"io"
-	"math"
 	"sync/atomic"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -352,10 +351,10 @@ func (w *recomputingConcatenatedFileWalker) GetContents(ctx context.Context) (*o
 	if err != nil {
 		return nil, nil, util.StatusWrapf(err, "Failed to open %#v", w.pathTrace.GetUNIXString())
 	}
-	fileContents, err := CreateFileMerkleTree(
+	fileContents, err := CreateFileMerkleTreeFromFile(
 		ctx,
 		w.options.fileParameters,
-		w.options.fileParameters.NewChunkingReader(io.NewSectionReader(r, 0, math.MaxInt64)),
+		r,
 		ChunkDiscardingFileMerkleTreeCapturer,
 	)
 	if err != nil {
