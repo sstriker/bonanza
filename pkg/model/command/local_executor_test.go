@@ -654,7 +654,7 @@ func TestLocalExecutor(t *testing.T) {
 		// running. Because the build directory may be reused by
 		// the next action, it must remain attached until the
 		// command has terminated.
-		et := newLocalExecutorTester(t /* jobserverPool = */, nil /* mountPath = */, "")
+		et := newLocalExecutorTester(t, nil, "")
 		executeCtx, cancel := context.WithCancel(ctx)
 		var logsDirectoryName string
 		var stdout virtual.Leaf
@@ -713,7 +713,7 @@ func TestLocalExecutor(t *testing.T) {
 	t.Run("InvalidCommandIsReportedInResult", func(t *testing.T) {
 		// Errors that are caused by the action should be part of
 		// its result, so that they are cached.
-		et := newLocalExecutorTester(t /* jobserverPool = */, nil /* mountPath = */, "")
+		et := newLocalExecutorTester(t, nil, "")
 		et.runner.run = func(ctx context.Context, request *runner_pb.RunRequest) (*runner_pb.RunResponse, error) {
 			return nil, status.Error(codes.InvalidArgument, "Insufficient number of command arguments")
 		}
@@ -733,7 +733,7 @@ func TestLocalExecutor(t *testing.T) {
 			status.Error(codes.Unavailable, "connection refused"),
 			status.Error(codes.ResourceExhausted, "No free sectors available"),
 		} {
-			et := newLocalExecutorTester(t /* jobserverPool = */, nil /* mountPath = */, "")
+			et := newLocalExecutorTester(t, nil, "")
 			et.runner.run = func(ctx context.Context, request *runner_pb.RunRequest) (*runner_pb.RunResponse, error) {
 				return nil, runErr
 			}
@@ -781,6 +781,7 @@ func TestLocalExecutor(t *testing.T) {
 			return nil, status.Error(codes.Internal, "Unexpected call")
 		}
 		_, _, _, err := et.executor.Execute(ctx, et.action, time.Hour, nil)
+		require.Equal(t, codes.Internal, status.Code(err))
 		require.ErrorContains(t, err, "Failed to provide access to jobserver")
 	})
 }

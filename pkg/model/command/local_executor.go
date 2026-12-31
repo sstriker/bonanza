@@ -670,7 +670,10 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 				filepath.Join(e.mountPath, filepath.FromSlash(jobserverFIFOPath)),
 			)
 			if err != nil {
-				setStatus(status.Convert(util.StatusWrap(err, "Failed to provide access to jobserver")))
+				// This is always caused by the worker.
+				// Use a code that prevents it from being
+				// part of the result.
+				setStatus(status.Convert(util.StatusWrapWithCode(err, codes.Internal, "Failed to provide access to jobserver")))
 				return result
 			}
 			defer releaseJobserver()
