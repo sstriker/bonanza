@@ -8,17 +8,23 @@ import (
 	"slices"
 	"strings"
 
+	"bonanza.build/pkg/encoding/protorecord"
+	"bonanza.build/pkg/model/oci"
+	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
+
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 )
 
 // repoPlatform holds the properties of a repo platform, as provided
 // through the --repo_platform_* flags.
 type repoPlatform struct {
-	name              path.Component
-	execPKIXPublicKey []byte
-	osArch            string
-	osName            string
-	environment       map[string]string
+	name               path.Component
+	containerImage     *protorecord.Built[model_analysis_pb.OciImageReferenceView]
+	execPKIXPublicKey  []byte
+	osArch             string
+	osName             string
+	environment        map[string]string
+	defaultEnvironment map[string]string
 
 	// Names of the variables in environment that are set through
 	// --repo_platform_env, as opposed to propagated from --repo_env.
@@ -31,6 +37,7 @@ type repoPlatform struct {
 // --repo_platform_env, the value is of shape <variable>[=<value>].
 type repoPlatformFlags struct {
 	names              []string // --repo_platform
+	containerImages    []string // --repo_platform_container_image
 	execPKIXPublicKeys []string // --repo_platform_exec_pkix_public_key
 	osArch             []string // --repo_platform_os_arch
 	osName             []string // --repo_platform_os_name
@@ -57,7 +64,12 @@ type repoPlatformFlags struct {
 //
 // The environment variables provided through --repo_env are propagated
 // to all repo platforms. The ones provided through --repo_platform_env
-// take precedence.
+// take precedence. If a repo platform has a container image, the ones
+// stored in the configuration of the image are part of its
+// environment. They take precedence over --repo_env, and
+// --repo_platform_env takes precedence over them. The variables of
+// --repo_env that --repo_platform_env doesn't override are then
+// provided as its default environment instead.
 func getRepoPlatforms(flags repoPlatformFlags, repoEnvironment map[string]string, lookupEnv func(string) (string, bool)) ([]repoPlatform, error) {
 	platforms := map[path.Component]*repoPlatform{}
 	for _, nameStr := range flags.names {
@@ -68,7 +80,7 @@ func getRepoPlatforms(flags repoPlatformFlags, repoEnvironment map[string]string
 		if _, ok := platforms[name]; !ok {
 			platforms[name] = &repoPlatform{
 				name:                     name,
-				environment:              maps.Clone(repoEnvironment),
+				environment:              map[string]string{},
 				platformEnvironmentNames: map[string]struct{}{},
 			}
 		}
@@ -79,6 +91,18 @@ func getRepoPlatforms(flags repoPlatformFlags, repoEnvironment map[string]string
 		flags    []string
 		set      func(platform *repoPlatform, value string) error
 	}{
+		{
+			"repo_platform_container_image",
+			flags.containerImages,
+			func(platform *repoPlatform, value string) error {
+				containerImage, err := oci.ParseImageReference(value)
+				if err != nil {
+					return err
+				}
+				platform.containerImage = &containerImage
+				return nil
+			},
+		},
 		{
 			"repo_platform_exec_pkix_public_key",
 			flags.execPKIXPublicKeys,
@@ -156,6 +180,16 @@ func getRepoPlatforms(flags repoPlatformFlags, repoEnvironment map[string]string
 		platform := platforms[name]
 		if (platform.osArch == "") != (platform.osName == "") {
 			return nil, fmt.Errorf("repo platform %#v announces only one of repository_os.arch and repository_os.name; provide both --repo_platform_os_arch=%s=<value> and --repo_platform_os_name=%s=<value>, or neither", name.String(), name, name)
+		}
+		defaultEnvironment := maps.Clone(repoEnvironment)
+		maps.DeleteFunc(defaultEnvironment, func(name, _ string) bool {
+			_, ok := platform.environment[name]
+			return ok
+		})
+		if platform.containerImage == nil {
+			maps.Copy(platform.environment, defaultEnvironment)
+		} else {
+			platform.defaultEnvironment = defaultEnvironment
 		}
 		sortedPlatforms = append(sortedPlatforms, *platform)
 	}

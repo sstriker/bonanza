@@ -505,8 +505,13 @@
             "RegisteredRepoPlatform",
             "RepoCredentialHosts",
             "RepoEnvironmentVariable",
+            "RepoPlatformEnvironmentVariables",
             "RepoPlatformExecPkixPublicKey",
+            "RepoPlatformHasImage",
             "RepoPlatformHostPath",
+            "RepoPlatformImagePath",
+            "RepoPlatformImagePathType",
+            "RepoPlatformImageWhich",
             "RepoPlatformOperatingSystem",
             "RepoStrategy",
             "RootModule",
@@ -601,6 +606,31 @@
             "StarlarkValueEncoders"
          ],
          "isLookup": false
+      },
+      "OciImageConfig": {
+         "dependsOn": [
+            "ActionEncoders",
+            "FileAccessParameters",
+            "HTTPFileContents"
+         ],
+         "isLookup": true
+      },
+      "OciImageContents": {
+         "dependsOn": [
+            "ArchiveContents",
+            "DirectoryAccessParameters",
+            "DirectoryCreationParameters",
+            "FileAccessParameters",
+            "HTTPFileContents"
+         ],
+         "isLookup": false
+      },
+      "OciImageManifest": {
+         "dependsOn": [
+            "FileAccessParameters",
+            "HTTPFileContents"
+         ],
+         "isLookup": true
       },
       "Package": {
          "dependsOn": [
@@ -794,11 +824,28 @@
       "RepoEnvironmentVariable": {
          "dependsOn": [
             "ActionEncoders",
+            "OciImageConfig",
+            "OciImageManifest",
+            "RegisteredRepoPlatform"
+         ],
+         "isLookup": true
+      },
+      "RepoPlatformEnvironmentVariables": {
+         "dependsOn": [
+            "ActionEncoders",
+            "OciImageConfig",
+            "OciImageManifest",
             "RegisteredRepoPlatform"
          ],
          "isLookup": true
       },
       "RepoPlatformExecPkixPublicKey": {
+         "dependsOn": [
+            "RegisteredRepoPlatform"
+         ],
+         "isLookup": true
+      },
+      "RepoPlatformHasImage": {
          "dependsOn": [
             "RegisteredRepoPlatform"
          ],
@@ -816,8 +863,40 @@
          ],
          "isLookup": false
       },
+      "RepoPlatformImagePath": {
+         "dependsOn": [
+            "DirectoryAccessParameters",
+            "RepoPlatformRoot"
+         ],
+         "isLookup": true
+      },
+      "RepoPlatformImagePathType": {
+         "dependsOn": [
+            "RepoPlatformImagePath"
+         ],
+         "isLookup": true
+      },
+      "RepoPlatformImageWhich": {
+         "dependsOn": [
+            "RepoEnvironmentVariable",
+            "RepoPlatformImagePath",
+            "RepoPlatformImagePathType"
+         ],
+         "isLookup": true
+      },
       "RepoPlatformOperatingSystem": {
          "dependsOn": [
+            "OciImageConfig",
+            "OciImageManifest",
+            "RegisteredRepoPlatform"
+         ],
+         "isLookup": true
+      },
+      "RepoPlatformRoot": {
+         "dependsOn": [
+            "DirectoryAccessParameters",
+            "OciImageContents",
+            "OciImageManifest",
             "RegisteredRepoPlatform"
          ],
          "isLookup": true
@@ -936,9 +1015,15 @@
             "RegisteredRepoPlatform",
             "RepoCredentialHosts",
             "RepoEnvironmentVariable",
+            "RepoPlatformEnvironmentVariables",
             "RepoPlatformExecPkixPublicKey",
+            "RepoPlatformHasImage",
             "RepoPlatformHostPath",
+            "RepoPlatformImagePath",
+            "RepoPlatformImagePathType",
+            "RepoPlatformImageWhich",
             "RepoPlatformOperatingSystem",
+            "RepoPlatformRoot",
             "RepoStrategy",
             "RootModule",
             "SourceTree",

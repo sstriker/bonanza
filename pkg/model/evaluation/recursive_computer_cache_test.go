@@ -211,8 +211,8 @@ type cacheTestComputer struct {
 	// Keys whose evaluation function calls TaintValue() if, and
 	// only if, any of its dependencies are missing.
 	taintedWhileMissingDependenciesKeys map[uint32]bool
-	isImpure  func(key uint32) bool
-	identity  func(key, value uint32) uint32
+	isImpure                            func(key uint32) bool
+	identity                            func(key, value uint32) uint32
 	// Keys that are the identifying keys of impure keys.
 	identifiesImpure func(key uint32) bool
 	// Keys whose evaluation fails once their dependencies are
@@ -697,18 +697,18 @@ func (h *cacheTestHarness) tryBuild(
 	root uint32,
 ) (uint32, map[uint32]int, error) {
 	computer := &cacheTestComputer{
-		functions:        functions,
-		root:             root,
-		isLookup:         h.isLookup,
-		isImpure:         h.isImpure,
-		identity:         h.identity,
-		identifiesImpure: h.identifiesImpure,
-		fails:            h.fails,
-		taintedKeys:      h.taintedKeys,
+		functions:                           functions,
+		root:                                root,
+		isLookup:                            h.isLookup,
+		isImpure:                            h.isImpure,
+		identity:                            h.identity,
+		identifiesImpure:                    h.identifiesImpure,
+		fails:                               h.fails,
+		taintedKeys:                         h.taintedKeys,
 		taintedWhileMissingDependenciesKeys: h.taintedWhileMissingDependenciesKeys,
-		narrowedFrom:     h.narrowedFrom,
-		isFootprintLeaf:  h.isFootprintLeaf,
-		evaluations:      map[uint32]int{},
+		narrowedFrom:                        h.narrowedFrom,
+		isFootprintLeaf:                     h.isFootprintLeaf,
+		evaluations:                         map[uint32]int{},
 	}
 	h.builds++
 	recursiveComputer, queues, probeKeyState := h.newRecursiveComputer(t, computer, overrides, h.verifyListedClaims)
@@ -762,18 +762,18 @@ func (h *cacheTestHarness) buildRestarting(
 	root uint32,
 ) (uint32, map[uint32]int, int, error) {
 	computer := &cacheTestComputer{
-		functions:        functions,
-		root:             root,
-		isLookup:         h.isLookup,
-		isImpure:         h.isImpure,
-		identity:         h.identity,
-		identifiesImpure: h.identifiesImpure,
-		fails:            h.fails,
-		taintedKeys:      h.taintedKeys,
+		functions:                           functions,
+		root:                                root,
+		isLookup:                            h.isLookup,
+		isImpure:                            h.isImpure,
+		identity:                            h.identity,
+		identifiesImpure:                    h.identifiesImpure,
+		fails:                               h.fails,
+		taintedKeys:                         h.taintedKeys,
 		taintedWhileMissingDependenciesKeys: h.taintedWhileMissingDependenciesKeys,
-		narrowedFrom:     h.narrowedFrom,
-		isFootprintLeaf:  h.isFootprintLeaf,
-		evaluations:      map[uint32]int{},
+		narrowedFrom:                        h.narrowedFrom,
+		isFootprintLeaf:                     h.isFootprintLeaf,
+		evaluations:                         map[uint32]int{},
 	}
 	h.builds++
 	attempts, err := model_evaluation.EvaluateRestartingIfSupersededForTesting(

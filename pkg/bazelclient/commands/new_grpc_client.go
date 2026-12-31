@@ -96,13 +96,13 @@ func NewGRPCClientFromConfiguration(configuration *grpc_pb.ClientConfiguration, 
 	return grpc.NewClient(
 		configuration.Address,
 		append([]grpc.DialOption{
-		grpc.WithTransportCredentials(clientCredentials),
-		grpc.WithConnectParams(grpc.ConnectParams{
-			Backoff: backoffConfig,
-			// gRPC's default, which would otherwise be
-			// replaced by zero.
-			MinConnectTimeout: 20 * time.Second,
-		}),
+			grpc.WithTransportCredentials(clientCredentials),
+			grpc.WithConnectParams(grpc.ConnectParams{
+				Backoff: backoffConfig,
+				// gRPC's default, which would otherwise be
+				// replaced by zero.
+				MinConnectTimeout: 20 * time.Second,
+			}),
 		}, options...)...,
 	)
 }
