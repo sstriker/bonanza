@@ -1222,12 +1222,12 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 	// If the command failed to launch, standard output and
 	// standard error may not have been captured. As Starlark code
 	// expects these to be present, treat them as being empty.
-	stdout, err := model_command.MaybeReadLogByName(mrc.context, mrc.fileReader, outputs, model_command.StdoutLogName, 1<<22)
+	stdout, err := model_command.MaybeReadLogByName(mrc.context, mrc.fileReader, outputs, model_command.StdoutLogName, maximumLargeStringSizeBytes)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read standard output: %w", err)
 	}
 
-	stderr, err := model_command.MaybeReadLogByName(mrc.context, mrc.fileReader, outputs, model_command.StderrLogName, 1<<20)
+	stderr, err := model_command.MaybeReadLogByName(mrc.context, mrc.fileReader, outputs, model_command.StderrLogName, maximumLargeStringSizeBytes)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read standard error: %w", err)
 	}
@@ -1586,10 +1586,12 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doRead(thread *eval
 			return nil, fmt.Errorf("failed to open file %#v: %w", filePath.GetUNIXString(), err)
 		}
 
-		// TODO: Limit maximum read size!
-		data, err := io.ReadAll(f)
+		data, err := io.ReadAll(io.LimitReader(f, maximumLargeStringSizeBytes+1))
 		if err != nil {
 			return nil, fmt.Errorf("failed to read file %#v: %w", filePath.GetUNIXString(), err)
+		}
+		if len(data) > maximumLargeStringSizeBytes {
+			return nil, fmt.Errorf("file %#v exceeds the permitted maximum size of %d bytes", filePath.GetUNIXString(), maximumLargeStringSizeBytes)
 		}
 		return eval.String(string(data)), nil
 	}
@@ -1696,7 +1698,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doRead(thread *eval
 		return nil, fmt.Errorf("failed to obtain outputs from action result: %w", err)
 	}
 
-	stdout, err := model_command.ReadLogByName(mrc.context, mrc.fileReader, outputs, model_command.StdoutLogName, 1<<22)
+	stdout, err := model_command.ReadLogByName(mrc.context, mrc.fileReader, outputs, model_command.StdoutLogName, maximumLargeStringSizeBytes)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read standard output: %w", err)
 	}
@@ -1845,7 +1847,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doWhich(thread *eva
 		return nil, fmt.Errorf("failed to obtain outputs from action result: %w", err)
 	}
 
-	stdout, err := model_command.ReadLogByName(mrc.context, mrc.fileReader, outputs, model_command.StdoutLogName, 1<<20)
+	stdout, err := model_command.ReadLogByName(mrc.context, mrc.fileReader, outputs, model_command.StdoutLogName, maximumLargeStringSizeBytes)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read standard output: %w", err)
 	}
@@ -2149,7 +2151,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) Readdir(p *model_st
 	if err != nil {
 		return nil, fmt.Errorf("failed to obtain outputs from action result: %w", err)
 	}
-	stdout, err := model_command.ReadLogByName(mrc.context, mrc.fileReader, outputs, model_command.StdoutLogName, 1<<20)
+	stdout, err := model_command.ReadLogByName(mrc.context, mrc.fileReader, outputs, model_command.StdoutLogName, maximumLargeStringSizeBytes)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read standard output: %w", err)
 	}
@@ -2225,7 +2227,7 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) Realpath(p *model_s
 	if err != nil {
 		return nil, fmt.Errorf("failed to obtain outputs from action result: %w", err)
 	}
-	stdout, err := model_command.ReadLogByName(mrc.context, mrc.fileReader, outputs, model_command.StdoutLogName, 1<<20)
+	stdout, err := model_command.ReadLogByName(mrc.context, mrc.fileReader, outputs, model_command.StdoutLogName, maximumLargeStringSizeBytes)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read standard output: %w", err)
 	}

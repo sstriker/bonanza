@@ -96,7 +96,7 @@ func (c *baseComputer[TReference, TMetadata]) computeTopLevelPackageValue(ctx co
 		if err != nil {
 			return PatchedPackageValue[TMetadata]{}, fmt.Errorf("invalid contents for file %#v: %w", buildFileLabel.String(), err)
 		}
-		buildFileData, err := fileReader.FileReadAll(ctx, buildFileContentsEntry, 1<<20)
+		buildFileData, err := fileReader.FileReadAll(ctx, buildFileContentsEntry)
 		if err != nil {
 			return PatchedPackageValue[TMetadata]{}, err
 		}

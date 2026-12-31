@@ -434,7 +434,7 @@ ProcessModule:
 			return PatchedModuleRoughBuildListValue[TMetadata]{}, fmt.Errorf("invalid file contents: %w", err)
 		}
 
-		moduleFileData, err := fileReader.FileReadAll(ctx, moduleFileContentsEntry, 1<<20)
+		moduleFileData, err := fileReader.FileReadAll(ctx, moduleFileContentsEntry)
 		if err != nil {
 			return PatchedModuleRoughBuildListValue[TMetadata]{}, err
 		}

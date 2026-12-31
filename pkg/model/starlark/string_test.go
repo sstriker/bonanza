@@ -251,7 +251,7 @@ func TestStringStorage(t *testing.T) {
 
 		// The contents should be readable through the resulting
 		// message.
-		contents, err := fileReader.FileReadAll(ctx, actualEntry, uint64(len(data)))
+		contents, err := fileReader.FileReadAll(ctx, actualEntry)
 		require.NoError(t, err)
 		require.Equal(t, []byte(data), contents)
 

@@ -144,7 +144,7 @@ func TestCreateComposedFileMerkleTree(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, uint64(len(expected)), entry.GetEndBytes())
 
-		actual, err := fileReader.FileReadAll(ctx, entry, 1<<30)
+		actual, err := fileReader.FileReadAll(ctx, entry)
 		require.NoError(t, err)
 		require.Equal(t, expected, actual)
 
@@ -637,7 +637,7 @@ func TestCreateComposedFileMerkleTree(t *testing.T) {
 		entry := util.Must(model_filesystem.NewFileContentsEntry(fileContents))
 		require.GreaterOrEqual(t, entry.GetReference().Value.GetHeight(), 3)
 
-		actual, err := fileReader.FileReadAll(ctx, entry, 1<<30)
+		actual, err := fileReader.FileReadAll(ctx, entry)
 		require.NoError(t, err)
 		require.Equal(t, expected, actual)
 

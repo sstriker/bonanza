@@ -81,7 +81,7 @@ func parseModuleDotBazel[TReference object.BasicReference](ctx context.Context, 
 	if err != nil {
 		return fmt.Errorf("invalid file contents entry for file %#v: %w", moduleTarget.String(), err)
 	}
-	moduleFileContents, err := fileReader.FileReadAll(ctx, moduleFileContentsEntry, 1<<20)
+	moduleFileContents, err := fileReader.FileReadAll(ctx, moduleFileContentsEntry)
 	if err != nil {
 		return err
 	}

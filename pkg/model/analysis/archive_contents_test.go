@@ -203,7 +203,7 @@ func (bct *baseComputerTester) readArchiveContents(ctx context.Context, t *testi
 				file := node.Message.GetFile()
 				entry, err := model_filesystem.NewFileContentsEntry(model_core.Nested(node, file.GetContents()))
 				require.NoError(t, err)
-				data, err := fileReader.FileReadAll(ctx, entry, 1<<30)
+				data, err := fileReader.FileReadAll(ctx, entry)
 				require.NoError(t, err)
 				if file.GetIsExecutable() {
 					contents[name] = "executable:" + string(data)

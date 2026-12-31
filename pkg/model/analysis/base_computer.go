@@ -128,9 +128,10 @@ func NewBaseComputer[TReference object.BasicReference, TMetadata model_core.Refe
 // maximumLargeStringSizeBytes limits the amount of memory that may be
 // used to hold strings that are too large to be stored inline. It is
 // both the maximum number of bytes of such strings that a single
-// Starlark thread may load into memory, and the maximum size of strings
-// that are read from Value messages by code that inspects them
-// directly.
+// Starlark thread may load into memory, and the maximum size of a
+// single string that is read into memory as a whole: from a Value
+// message by code that inspects it directly, from the output of a
+// command, or from a file by repository_ctx.read().
 const maximumLargeStringSizeBytes = 64 << 20
 
 // getStringValue returns the contents of a Value message containing a
