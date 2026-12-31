@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "embeddedmodules",
@@ -126,4 +126,24 @@ go_library(
 exports_files(
     ["bazel_tools/command_line_option/BUILD.tools"],
     visibility = ["//pkg/bazelclient/arguments:__pkg__"],
+)
+
+go_test(
+    name = "embeddedmodules_test",
+    srcs = ["wrappers_test.go"],
+    deps = [
+        ":embeddedmodules",
+        "//pkg/encoding/protorecord",
+        "//pkg/label",
+        "//pkg/model/core",
+        "//pkg/model/starlark",
+        "//pkg/proto/model/starlark",
+        "//pkg/starlark/compile",
+        "//pkg/starlark/eval",
+        "//pkg/starlark/resolve",
+        "//pkg/starlark/syntax",
+        "//pkg/storage/object",
+        "@com_github_buildbarn_bb_storage//pkg/util",
+        "@com_github_stretchr_testify//require",
+    ],
 )

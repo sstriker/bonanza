@@ -280,8 +280,10 @@ def _get_location_paths(directive, relative_to, locations, location_functions):
     elif executable and len(files) != 1:
         files = [executable]
 
-    paths = sorted([get_path(f) for f in files])
-    if multiple and not paths:
+    # Like Bazel, consider files that have the same path to be the
+    # same (e.g., because a target is built in multiple configurations).
+    paths = sorted({get_path(f): None for f in files})
+    if not paths:
         fail("label %s in $(%s) expression expands to no files" % (label, directive))
     if not multiple and len(paths) != 1:
         fail("label %s in $(%s) expression expands to %d files, please use $(%ss %s) instead" % (label, directive, len(paths), function_name, label_str))
