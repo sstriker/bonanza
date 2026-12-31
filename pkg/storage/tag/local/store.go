@@ -44,7 +44,7 @@ type store struct {
 	claimsKeptOther       prometheus.Counter
 
 	lock    sync.RWMutex
-	tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}]
+	tagsMap lossymap.Map[tag.Key, ValueWithLease, tag.Key]
 }
 
 // ValueWithLease contains all of the properties of a tag that are
@@ -99,7 +99,7 @@ func CompareValuesWithLease(a, b *ValueWithLease) int {
 // before they expire. Claims whose lease is below the watermark may
 // reference objects that are gone, and are replaced by any claim that
 // is written.
-func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clock.Clock, getWatermark, getLeaseRenewalCutoff func() time.Time) tag.Store[object.Namespace, object_flatbacked.Lease] {
+func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, tag.Key], clock clock.Clock, getWatermark, getLeaseRenewalCutoff func() time.Time) tag.Store[object.Namespace, object_flatbacked.Lease] {
 	storePrometheusMetrics.Do(func() {
 		prometheus.MustRegister(storeClaimsTotal)
 	})
@@ -121,7 +121,7 @@ func NewStore(tagsMap lossymap.Map[tag.Key, ValueWithLease, struct{}], clock clo
 
 func (s *store) ResolveTag(ctx context.Context, namespace object.Namespace, key tag.Key, minimumTimestamp *time.Time) (tag.SignedValue, bool, error) {
 	s.lock.RLock()
-	valueWithLease, err := s.tagsMap.Get(key, struct{}{})
+	valueWithLease, err := s.tagsMap.Get(key, key)
 	s.lock.RUnlock()
 	if err != nil {
 		var badSignedValue tag.SignedValue
@@ -160,7 +160,7 @@ func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key t
 	defer s.lock.Unlock()
 
 	if !value.Value.KeepFirst {
-		if err := s.tagsMap.Put(key, b, struct{}{}); err != nil {
+		if err := s.tagsMap.Put(key, b, key); err != nil {
 			var badSignedValue tag.SignedValue
 			return badSignedValue, err
 		}
@@ -176,7 +176,7 @@ func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key t
 	//
 	// Among live claims, the one that tag.CompareClaims() prefers
 	// is kept, as the mirrored layer does when replicas differ.
-	a, err := s.tagsMap.Get(key, struct{}{})
+	a, err := s.tagsMap.Get(key, key)
 	watermarkLease := object_flatbacked.NewLeaseFromTime(s.getWatermark())
 	switch {
 	case status.Code(err) == codes.NotFound:
@@ -225,7 +225,7 @@ func (s *store) UpdateTag(ctx context.Context, namespace object.Namespace, key t
 		s.claimsKeptOther.Inc()
 		return a.SignedValue, nil
 	}
-	if err := s.tagsMap.Put(key, b, struct{}{}); err != nil {
+	if err := s.tagsMap.Put(key, b, key); err != nil {
 		var badSignedValue tag.SignedValue
 		return badSignedValue, err
 	}
