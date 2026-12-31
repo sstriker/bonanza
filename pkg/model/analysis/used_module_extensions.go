@@ -9,11 +9,13 @@ import (
 
 	"bonanza.build/pkg/dotbazel"
 	"bonanza.build/pkg/encoding/protorecord"
+	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	"bonanza.build/pkg/label"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/core/btree"
 	"bonanza.build/pkg/model/evaluation"
 	model_starlark "bonanza.build/pkg/model/starlark"
+	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	"bonanza.build/pkg/starlark/eval"
 	"bonanza.build/pkg/storage/object"
@@ -235,27 +237,40 @@ func (c *baseComputer[TReference, TMetadata]) ComputeUsedModuleExtensionsValue(c
 		// extension user, and add the users to the module
 		// extension.
 		ume := usedModuleExtensions[name]
-		if err := treeBuilder.PushLeaf(
-			model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) protorecord.Built[model_analysis_pb.ModuleExtensionView] {
-				users := make([]protorecord.Built[model_analysis_pb.ModuleExtension_UserView], 0, len(ume.orderedUsers))
-				for _, meu := range ume.orderedUsers {
-					tagClasses := make([]protorecord.Built[model_analysis_pb.ModuleExtension_TagClassView], 0, len(meu.tagClasses))
-					for _, tagClassName := range slices.Sorted(maps.Keys(meu.tagClasses)) {
-						tags := make([]protorecord.Built[model_analysis_pb.ModuleExtension_TagView], 0, len(meu.tagClasses[tagClassName]))
-						for _, tag := range meu.tagClasses[tagClassName] {
-							tags = append(tags, tag.Merge(patcher))
-						}
-						tagClasses = append(tagClasses, (&model_analysis_pb.ModuleExtension_TagClassBuilder{}).
-							SetName(tagClassName).
-							SetTags(protorecord.BuildRepeatedMessage(tags...)).
-							Build())
+		moduleExtension, err := model_core.BuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) (protorecord.Built[model_analysis_pb.ModuleExtensionView], error) {
+			// TODO: Users are stored inline, each with the
+			// roots of the B-trees of its tags. As a root may
+			// be nearly as large as the minimum object size, a
+			// module extension may still exceed the maximum
+			// object size if hundreds of modules each declare
+			// many tags. Store users in a B-tree as well if
+			// such module extensions are observed.
+			users := make([]protorecord.Built[model_analysis_pb.ModuleExtension_UserView], 0, len(ume.orderedUsers))
+			for _, meu := range ume.orderedUsers {
+				tagClasses := make([]protorecord.Built[model_analysis_pb.ModuleExtension_TagClassView], 0, len(meu.tagClasses))
+				for _, tagClassName := range slices.Sorted(maps.Keys(meu.tagClasses)) {
+					tags, err := buildModuleExtensionTags(
+						ctx,
+						c.btreeOptions(e),
+						analysisEncoders.Creators.ModuleExtensionTagClassTag,
+						meu.tagClasses[tagClassName],
+					)
+					if err != nil {
+						return protorecord.Built[model_analysis_pb.ModuleExtensionView]{}, err
 					}
-					users = append(users, meu.message.SetTagClasses(protorecord.BuildRepeatedMessage(tagClasses...)).Build())
+					tagClasses = append(tagClasses, (&model_analysis_pb.ModuleExtension_TagClassBuilder{}).
+						SetName(tagClassName).
+						SetTags(btree.BuildAll(tags.Merge(patcher))).
+						Build())
 				}
-				return ume.message.SetUsers(protorecord.BuildRepeatedMessage(users...)).Build()
-			}),
-			name,
-		); err != nil {
+				users = append(users, meu.message.SetTagClasses(protorecord.BuildRepeatedMessage(tagClasses...)).Build())
+			}
+			return ume.message.SetUsers(protorecord.BuildRepeatedMessage(users...)).Build(), nil
+		})
+		if err != nil {
+			return PatchedUsedModuleExtensionsValue[TMetadata]{}, err
+		}
+		if err := treeBuilder.PushLeaf(moduleExtension, name); err != nil {
 			return PatchedUsedModuleExtensionsValue[TMetadata]{}, err
 		}
 	}
@@ -268,6 +283,35 @@ func (c *baseComputer[TReference, TMetadata]) ComputeUsedModuleExtensionsValue(c
 		(&model_analysis_pb.UsedModuleExtensions_ValueBuilder{}).SetModuleExtensions(btree.BuildAll(moduleExtensionsList.Message)),
 		moduleExtensionsList.Patcher,
 	), nil
+}
+
+// moduleExtensionTagNode is a node of a B-tree of type
+// ModuleExtension.TagClass.TagNode that is under construction.
+type moduleExtensionTagNode = btree.Node[model_analysis_pb.ModuleExtension_TagView, wellknown.EmptyView, struct{}]
+
+// buildModuleExtensionTags creates a B-tree containing the tags of a
+// tag class that are declared by a module, in the order in which they
+// were declared. As modules may declare many tags, the B-tree is
+// spread out across multiple objects if needed.
+func buildModuleExtensionTags[TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	options btree.Options[TMetadata],
+	creator model_core.DeterministicMessageObjectCreator[TMetadata, list_pb.ListView[model_analysis_pb.ModuleExtension_TagClass_TagNodeView]],
+	tags []model_core.PatchedMessage[protorecord.Built[model_analysis_pb.ModuleExtension_TagView], TMetadata],
+) (model_core.PatchedMessage[[]moduleExtensionTagNode, TMetadata], error) {
+	treeBuilder := btree.NewBuilder(
+		ctx,
+		options,
+		creator,
+		btree.Summarizer[model_analysis_pb.ModuleExtension_TagView, wellknown.EmptyView, struct{}](btree.NoSummarizer[model_analysis_pb.ModuleExtension_TagView]{}),
+	)
+	defer treeBuilder.Discard()
+	for _, tag := range tags {
+		if err := treeBuilder.PushLeaf(tag, struct{}{}); err != nil {
+			return model_core.PatchedMessage[[]moduleExtensionTagNode, TMetadata]{}, err
+		}
+	}
+	return treeBuilder.FinalizeList()
 }
 
 // moduleExtensionListSummarizer is the summarizer of B-trees of type

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -18,6 +19,7 @@ import (
 	model_filesystem "bonanza.build/pkg/model/filesystem"
 	model_starlark "bonanza.build/pkg/model/starlark"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
+	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/storage/object"
@@ -108,9 +110,9 @@ func TestUsedModuleExtensions(t *testing.T) {
 	t.Run("Tags", func(t *testing.T) {
 		// Module extensions are sorted by name. The tag classes
 		// of each user are sorted by name, while tags are kept
-		// in the order in which they are declared. As the list
-		// of module extensions is small, it is stored in the
-		// value itself.
+		// in the order in which they are declared. As the lists
+		// of module extensions and tags are small, they are
+		// stored in the value itself.
 		value, err := newUsedModuleExtensionsTester(ctrl).compute(ctx, `module(name = "my_module")
 b_ext = use_extension("//:extensions.bzl", "b_ext")
 b_ext.second(name = "x")
@@ -132,9 +134,13 @@ a_ext.first(name = "w")
 				Build()
 		}
 		newTagClass := func(name string, tags ...protorecord.Built[model_analysis_pb.ModuleExtension_TagView]) protorecord.Built[model_analysis_pb.ModuleExtension_TagClassView] {
+			tagNodes := make([]protorecord.Built[model_analysis_pb.ModuleExtension_TagClass_TagNodeView], 0, len(tags))
+			for _, tag := range tags {
+				tagNodes = append(tagNodes, (&model_analysis_pb.ModuleExtension_TagClass_TagNodeBuilder{}).SetLeaf(tag).Build())
+			}
 			return (&model_analysis_pb.ModuleExtension_TagClassBuilder{}).
 				SetName(name).
-				SetTags(protorecord.BuildRepeatedMessage(tags...)).
+				SetTags(protorecord.BuildRepeatedMessage(tagNodes...)).
 				Build()
 		}
 		newUser := func(moduleInstance string, isRoot bool, tagClasses ...protorecord.Built[model_analysis_pb.ModuleExtension_TagClassView]) protorecord.Built[model_analysis_pb.ModuleExtension_UserView] {
@@ -189,7 +195,7 @@ ext.tag(values = ["`+strings.Repeat("x", 100)+`"] * 1000)
 		m := requireMultipleObjects[model_analysis_pb.UsedModuleExtensions_ValueView](t, value)
 		moduleExtension := m.Message.GetModuleExtensions().At(1).GetLeaf()
 		require.Equal(t, "@@my_module+//:extensions.bzl%ext", moduleExtension.GetIdentifier())
-		tag := moduleExtension.GetUsers().At(0).GetTagClasses().At(0).GetTags().At(0)
+		tag := moduleExtension.GetUsers().At(0).GetTagClasses().At(0).GetTags().At(0).GetLeaf()
 
 		elementsCount := 0
 		var errIter error
@@ -223,18 +229,57 @@ ext.tag(values = ["`+strings.Repeat("x", 100)+`"] * 1000)
 		require.Greater(t, sizeBytes, object.SHA256V1ReferenceFormat.GetMaximumObjectSizeBytes())
 	})
 
+	t.Run("ManyTags", func(t *testing.T) {
+		// A module declaring so many tags for a single module
+		// extension that the module extension would exceed the
+		// maximum object size if its tags were stored in it.
+		umet := newUsedModuleExtensionsTester(ctrl)
+		value, err := umet.compute(ctx, `module(name = "my_module")
+ext = use_extension("//:extensions.bzl", "ext")
+[ext.tag(value = "`+strings.Repeat("x", 60)+`" + str(i)) for i in range(33000)]
+`)
+		require.NoError(t, err)
+
+		m := requireMultipleObjects[model_analysis_pb.UsedModuleExtensions_ValueView](t, value)
+		moduleExtensions := readTestModuleExtensions(t, &umet.analysisEncoders.Readers, m)
+		require.Len(t, moduleExtensions, 2)
+		moduleExtension := moduleExtensions[1]
+		require.Equal(t, "@@my_module+//:extensions.bzl%ext", moduleExtension.Message.GetIdentifier())
+		tagClass := moduleExtension.Message.GetUsers().At(0).GetTagClasses().At(0)
+		require.Equal(t, "tag", tagClass.GetName())
+
+		i := 0
+		sizeBytes := 0
+		var errIter error
+		for tag := range btree.AllLeaves(ctx, umet.analysisEncoders.Readers.ModuleExtensionTagClassTag, model_core.Nested(moduleExtension, tagClass.GetTags()), &errIter) {
+			for name, field := range model_starlark.AllStructFields(ctx, umet.starlarkValueEncoders.Readers.ListView, model_core.Nested(tag, tag.Message.GetAttrs()), &errIter) {
+				require.Equal(t, "value", name)
+				requireEqualBuilderView(t, newStringValue(strings.Repeat("x", 60)+strconv.Itoa(i)), field.Message)
+			}
+			i++
+			sizeBytes += len(tag.Message.Raw())
+		}
+		require.NoError(t, errIter)
+		require.Equal(t, 33000, i)
+		require.Greater(t, sizeBytes, object.SHA256V1ReferenceFormat.GetMaximumObjectSizeBytes())
+	})
+
 	t.Run("AnalysisEncoders", func(t *testing.T) {
-		// Objects containing module extensions are created using
-		// the analysis encoders, while the attributes of tags are
-		// encoded using the Starlark value encoders. Use encoders
-		// that differ from each other, so that creating objects
-		// using the wrong encoders causes reading to fail.
+		// Objects containing module extensions and tags are
+		// created using the analysis encoders, while the
+		// attributes of tags are encoded using the Starlark value
+		// encoders. Use encoders that differ from each other, so
+		// that creating objects using the wrong encoders causes
+		// reading to fail.
 		umet := newUsedModuleExtensionsTester(ctrl)
 		umet.analysisEncoders = umet.newEncryptingAnalysisEncoders("0123456789abcdef")
 		umet.starlarkValueEncoders = umet.newEncryptingStarlarkValueEncoders("fedcba9876543210")
 		value, err := umet.compute(
 			ctx,
-			newManyModuleExtensionsModuleDotBazel(2000)+"use_extension(\"//:extensions.bzl\", \"ext_99999\").tag(values = [\""+strings.Repeat("x", 100)+"\"] * 1000)\n",
+			newManyModuleExtensionsModuleDotBazel(2000)+`ext = use_extension("//:extensions.bzl", "ext_99999")
+ext.large(values = ["`+strings.Repeat("x", 100)+`"] * 1000)
+[ext.small(value = "`+strings.Repeat("x", 100)+`" + str(i)) for i in range(1000)]
+`,
 		)
 		require.NoError(t, err)
 
@@ -243,17 +288,32 @@ ext.tag(values = ["`+strings.Repeat("x", 100)+`"] * 1000)
 		require.Len(t, moduleExtensions, 2002)
 		moduleExtension := moduleExtensions[2001]
 		require.Equal(t, "@@my_module+//:extensions.bzl%ext_99999", moduleExtension.Message.GetIdentifier())
-		tag := moduleExtension.Message.GetUsers().At(0).GetTagClasses().At(0).GetTags().At(0)
+		tagClasses := moduleExtension.Message.GetUsers().At(0).GetTagClasses()
+		require.Equal(t, "large", tagClasses.At(0).GetName())
+		require.Equal(t, "small", tagClasses.At(1).GetName())
 
 		elementsCount := 0
 		var errIter error
-		for _, field := range model_starlark.AllStructFields(ctx, umet.starlarkValueEncoders.Readers.ListView, model_core.Nested(moduleExtension, tag.GetAttrs()), &errIter) {
-			for range model_starlark.AllListLeafElements(ctx, umet.starlarkValueEncoders.Readers.ListView, model_core.Nested(field, field.Message.GetList().GetElements()), &errIter) {
-				elementsCount++
+		for tag := range btree.AllLeaves(ctx, umet.analysisEncoders.Readers.ModuleExtensionTagClassTag, model_core.Nested(moduleExtension, tagClasses.At(0).GetTags()), &errIter) {
+			for _, field := range model_starlark.AllStructFields(ctx, umet.starlarkValueEncoders.Readers.ListView, model_core.Nested(tag, tag.Message.GetAttrs()), &errIter) {
+				for range model_starlark.AllListLeafElements(ctx, umet.starlarkValueEncoders.Readers.ListView, model_core.Nested(field, field.Message.GetList().GetElements()), &errIter) {
+					elementsCount++
+				}
 			}
 		}
 		require.NoError(t, errIter)
 		require.Equal(t, 1000, elementsCount)
+
+		// The tags of the second tag class are spread out
+		// across multiple objects.
+		smallTags := model_core.Nested(moduleExtension, tagClasses.At(1).GetTags())
+		require.Equal(t, model_core_btree_pb.Node_Parent_case, smallTags.Message.At(0).WhichLevel())
+		tagsCount := 0
+		for range btree.AllLeaves(ctx, umet.analysisEncoders.Readers.ModuleExtensionTagClassTag, smallTags, &errIter) {
+			tagsCount++
+		}
+		require.NoError(t, errIter)
+		require.Equal(t, 1000, tagsCount)
 	})
 }
 
@@ -428,11 +488,13 @@ func TestUsedModuleExtensionsLeaks(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	// The attribute of the last tag is too large to be stored
-	// inline, meaning that the tag references objects. The list of
-	// module extensions is spread out across multiple objects.
+	// The attribute of the first tag of "ext" is too large to be
+	// stored inline, meaning that the tag references objects. The
+	// lists of module extensions and of tags of "ext" are both
+	// spread out across multiple objects.
 	rootModuleDotBazel := newManyModuleExtensionsModuleDotBazel(500) + `ext = use_extension("//:extensions.bzl", "ext")
 ext.tag(values = ["` + strings.Repeat("x", 100) + `"] * 1000)
+[ext.tag(values = ["` + strings.Repeat("x", 100) + `"]) for i in range(500)]
 `
 	compute := func(base model_core.ObjectManager[model_core.CreatedObjectTree, model_core.CreatedObjectTree], moduleDotBazels map[string]string) (*model_core.LeakCheckingObjectManager[model_core.CreatedObjectTree, model_core.CreatedObjectTree], model_analysis.PatchedUsedModuleExtensionsValue[leakCheckingMetadata], error) {
 		objectManager := model_core.NewLeakCheckingObjectManager[model_core.CreatedObjectTree, model_core.CreatedObjectTree](base, true)

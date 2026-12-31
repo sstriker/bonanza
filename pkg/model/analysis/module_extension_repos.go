@@ -267,15 +267,19 @@ func (c *baseComputer[TReference, TMetadata]) ComputeModuleExtensionReposValue(c
 
 				var tags []eval.Value
 				if usedTagClassesIndex < usedTagClasses.Len() && usedTagClasses.At(usedTagClassesIndex).GetName() == tagClass.GetName() {
-					declaredTags := usedTagClasses.At(usedTagClassesIndex).GetTags()
-					tags = make([]eval.Value, 0, declaredTags.Len())
-					for declaredTag := range declaredTags.Values() {
+					var errTags error
+					for declaredTag := range btree.AllLeaves(
+						ctx,
+						analysisEncoders.Readers.ModuleExtensionTagClassTag,
+						model_core.Nested(usedModuleExtensionValue, usedTagClasses.At(usedTagClassesIndex).GetTags()),
+						&errTags,
+					) {
 						var errIter error
 						declaredAttrs := maps.Collect(
 							model_starlark.AllStructFields(
 								ctx,
 								valueReaders.ListView,
-								model_core.Nested(usedModuleExtensionValue, declaredTag.GetAttrs()),
+								model_core.Nested(declaredTag, declaredTag.Message.GetAttrs()),
 								&errIter,
 							),
 						)
@@ -354,9 +358,12 @@ func (c *baseComputer[TReference, TMetadata]) ComputeModuleExtensionReposValue(c
 
 						tags = append(tags, bazelModuleTag{
 							tagClass:        tagClassDefinition,
-							isDevDependency: declaredTag.GetIsDevDependency(),
+							isDevDependency: declaredTag.Message.GetIsDevDependency(),
 							attrs:           attrs,
 						})
+					}
+					if errTags != nil {
+						return PatchedModuleExtensionReposValue[TMetadata]{}, fmt.Errorf("failed to read tags of tag class %#v: %w", tagClass.GetName(), errTags)
 					}
 
 					usedTagClassesIndex++
@@ -506,3 +513,7 @@ func (moduleExtensionExistingRulesResolver[TReference]) LookupExistingRule(targe
 func (moduleExtensionExistingRulesResolver[TReference]) ForEachExistingRule(yield func(targetName label.TargetName, definition model_core.Message[model_starlark_pb.Target_DefinitionView, TReference]) error) error {
 	return nil
 }
+
+// ModuleExtensionReposEnvironmentForTesting is used to generate mocks
+// for testing ComputeModuleExtensionReposValue().
+type ModuleExtensionReposEnvironmentForTesting ModuleExtensionReposEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
