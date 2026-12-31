@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"io"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -1886,7 +1887,7 @@ func TestUploaderServer(t *testing.T) {
 
 		testutil.RequireEqualStatus(
 			t,
-			status.Error(codes.InvalidArgument, "Client closed the request, even though the server was still checking the existence of 1 objects, had 0 object request messages queued, and was waiting for the contents of 0 objects from the client"),
+			status.Error(codes.InvalidArgument, "Client closed the request, even though the server had neither requested nor finalized 1 objects, had 0 object request messages queued, and was waiting for the contents of 0 objects from the client"),
 			uploaderServer.UploadDags(server),
 		)
 	})
@@ -1955,7 +1956,7 @@ func TestUploaderServer(t *testing.T) {
 
 		testutil.RequireEqualStatus(
 			t,
-			status.Error(codes.InvalidArgument, "Client closed the request, even though the server was still checking the existence of 0 objects, had 0 object request messages queued, and was waiting for the contents of 1 objects from the client"),
+			status.Error(codes.InvalidArgument, "Client closed the request, even though the server had neither requested nor finalized 0 objects, had 0 object request messages queued, and was waiting for the contents of 1 objects from the client"),
 			uploaderServer.UploadDags(server),
 		)
 	})
@@ -2368,6 +2369,302 @@ func TestUploaderServerObjectGoesMissing(t *testing.T) {
 		stream.initiateDAG(rootContents.GetLocalReference())
 		stream.requireFinalizeObject(t, 0, status.Error(codes.Internal, "Object went missing before renewing of leases completed"))
 		stream.close(t)
+	})
+}
+
+func TestUploaderServerCloseAfterCancel(t *testing.T) {
+	// If the client cancels the upload of an object, the server may
+	// still be checking the existence of objects underneath it. As
+	// the client is not aware of those, it should be able to close
+	// the stream for sending, and still have the status of other
+	// graphs reported.
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		objectUploader := NewMockObjectUploader(ctrl)
+		stream := newUploadDagsStream(t, ctrl, dag.NewUploaderServer(
+			objectUploader,
+			/* objectStoreSemaphore = */ semaphore.NewWeighted(10),
+			NewMockTagResolver(ctrl),
+			NewMockTagUpdater(ctrl),
+			NewMockLeaseRenewalQueue(ctrl),
+			/* maximumUnfinalizedDAGsCount = */ 2,
+			object.Unlimited,
+		))
+
+		// Upload an object that takes long to be written.
+		instanceName := util.Must(object.NewInstanceName("hello/world"))
+		writtenContents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, []byte("Hello"))
+		writtenReference := instanceName.WithLocalReference(writtenContents.GetLocalReference())
+		objectUploader.EXPECT().UploadObject(gomock.Any(), writtenReference, nil, nil, false, false).
+			Return(object.UploadObjectMissing[any]{}, nil)
+		closed := make(chan struct{})
+		objectUploader.EXPECT().UploadObject(gomock.Any(), writtenReference, gomock.Not(gomock.Nil()), gomock.Any(), false, false).
+			DoAndReturn(func(context.Context, object.GlobalReference, *object.Contents, []any, bool, bool) (object.UploadObjectResult[any], error) {
+				<-closed
+				return object.UploadObjectComplete[any]{Lease: "Lease"}, nil
+			})
+		stream.initiateDAG(writtenContents.GetLocalReference())
+		stream.requireRequestObjectContents(t, 0)
+		stream.requests <- dag_pb.UploadDagsRequest_builder{
+			ProvideObjectContents: dag_pb.UploadDagsRequest_ProvideObjectContents_builder{
+				LowestReferenceIndex: 0,
+				ObjectContents:       writtenContents.GetFullData(),
+			}.Build(),
+		}.Build()
+
+		// Cancel the upload of another graph, for which one of
+		// the objects is still being checked.
+		missingReference := object.MustNewSHA256V1LocalReference("0000000000000000000000000000000000000000000000000000000000000002", 100, 0, 0, 0)
+		slowReference := object.MustNewSHA256V1LocalReference("0000000000000000000000000000000000000000000000000000000000000003", 100, 0, 0, 0)
+		rootContents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, []object.LocalReference{missingReference, slowReference}, []byte("Root"))
+		objectUploader.EXPECT().UploadObject(gomock.Any(), instanceName.WithLocalReference(rootContents.GetLocalReference()), nil, nil, true, false).
+			Return(object.UploadObjectIncomplete[any]{
+				Contents:                     rootContents,
+				WantOutgoingReferencesLeases: []int{0, 1},
+			}, nil)
+		objectUploader.EXPECT().UploadObject(gomock.Any(), instanceName.WithLocalReference(missingReference), nil, nil, false, false).
+			Return(object.UploadObjectMissing[any]{}, nil)
+		objectUploader.EXPECT().UploadObject(gomock.Any(), instanceName.WithLocalReference(slowReference), nil, nil, false, false).
+			DoAndReturn(func(context.Context, object.GlobalReference, *object.Contents, []any, bool, bool) (object.UploadObjectResult[any], error) {
+				<-closed
+				return object.UploadObjectMissing[any]{}, nil
+			})
+		stream.initiateDAG(rootContents.GetLocalReference())
+		stream.requireRequestObjectChildren(t, 1)
+		stream.requests <- dag_pb.UploadDagsRequest_builder{
+			ProvideObjectChildren: dag_pb.UploadDagsRequest_ProvideObjectChildren_builder{
+				LowestReferenceIndex: 1,
+				Cancel:               true,
+			}.Build(),
+		}.Build()
+		stream.requireFinalizeObject(t, 1, status.Error(codes.Canceled, "Client canceled upload of object"))
+
+		close(stream.requests)
+		synctest.Wait()
+		close(closed)
+		stream.requireFinalizeObject(t, 0, nil)
+		require.Nil(t, <-stream.responses)
+		require.NoError(t, <-stream.result)
+	})
+}
+
+func TestUploaderServerCloseBeforeFinalizeObject(t *testing.T) {
+	// The client may close the stream for sending once it has
+	// provided everything the server may ask for. If a failed
+	// attempt to renew leases is still in progress at that point,
+	// it should still run to completion, as the status of the root
+	// object depends on it.
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		objectUploader := NewMockObjectUploader(ctrl)
+		stream := newUploadDagsStream(t, ctrl, dag.NewUploaderServer(
+			objectUploader,
+			/* objectStoreSemaphore = */ semaphore.NewWeighted(10),
+			NewMockTagResolver(ctrl),
+			NewMockTagUpdater(ctrl),
+			NewMockLeaseRenewalQueue(ctrl),
+			/* maximumUnfinalizedDAGsCount = */ 1,
+			object.Unlimited,
+		))
+
+		instanceName := util.Must(object.NewInstanceName("hello/world"))
+		missingReference := object.MustNewSHA256V1LocalReference("0000000000000000000000000000000000000000000000000000000000000001", 100, 1, 1, 0)
+		failingReference := object.MustNewSHA256V1LocalReference("0000000000000000000000000000000000000000000000000000000000000002", 100, 1, 1, 0)
+		leafReference := object.MustNewSHA256V1LocalReference("0000000000000000000000000000000000000000000000000000000000000003", 100, 0, 0, 0)
+		slowContents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, []object.LocalReference{leafReference}, []byte("Slow"))
+		middleChildren := []object.LocalReference{missingReference, failingReference, slowContents.GetLocalReference()}
+		slices.SortFunc(middleChildren, func(a, b object.LocalReference) int {
+			return bytes.Compare(a.GetRawReference(), b.GetRawReference())
+		})
+		middleContents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, middleChildren, []byte("Middle"))
+		rootContents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, []object.LocalReference{middleContents.GetLocalReference()}, []byte("Root"))
+
+		objectUploader.EXPECT().UploadObject(gomock.Any(), instanceName.WithLocalReference(rootContents.GetLocalReference()), nil, nil, true, false).
+			Return(object.UploadObjectIncomplete[any]{
+				Contents:                     rootContents,
+				WantOutgoingReferencesLeases: []int{0},
+			}, nil)
+		checkMiddle1 := objectUploader.EXPECT().UploadObject(gomock.Any(), instanceName.WithLocalReference(middleContents.GetLocalReference()), nil, nil, true, false).
+			Return(object.UploadObjectIncomplete[any]{
+				Contents:                     middleContents,
+				WantOutgoingReferencesLeases: []int{0, 1, 2},
+			}, nil)
+		objectUploader.EXPECT().UploadObject(gomock.Any(), instanceName.WithLocalReference(missingReference), nil, nil, true, false).
+			Return(object.UploadObjectMissing[any]{}, nil)
+		childrenRequested := make(chan struct{})
+		objectUploader.EXPECT().UploadObject(gomock.Any(), instanceName.WithLocalReference(failingReference), nil, nil, true, false).
+			DoAndReturn(func(context.Context, object.GlobalReference, *object.Contents, []any, bool, bool) (object.UploadObjectResult[any], error) {
+				<-childrenRequested
+				return nil, status.Error(codes.Unavailable, "Server offline")
+			})
+		closed := make(chan struct{})
+		slowReference := instanceName.WithLocalReference(slowContents.GetLocalReference())
+		objectUploader.EXPECT().UploadObject(gomock.Any(), slowReference, nil, nil, true, false).
+			DoAndReturn(func(context.Context, object.GlobalReference, *object.Contents, []any, bool, bool) (object.UploadObjectResult[any], error) {
+				<-closed
+				return object.UploadObjectIncomplete[any]{
+					Contents:                     slowContents,
+					WantOutgoingReferencesLeases: []int{0},
+				}, nil
+			})
+
+		stream.initiateDAG(rootContents.GetLocalReference())
+		stream.requireRequestObjectChildren(t, 0)
+		close(childrenRequested)
+		synctest.Wait()
+
+		// Provide the children of the root object. The one whose
+		// renewal failed is checked once more.
+		objectUploader.EXPECT().UploadObject(gomock.Any(), instanceName.WithLocalReference(middleContents.GetLocalReference()), nil, nil, true, false).
+			Return(object.UploadObjectComplete[any]{Lease: "Middle lease"}, nil).
+			After(checkMiddle1)
+		stream.requests <- dag_pb.UploadDagsRequest_builder{
+			ProvideObjectChildren: dag_pb.UploadDagsRequest_ProvideObjectChildren_builder{
+				LowestReferenceIndex: 0,
+			}.Build(),
+		}.Build()
+		stream.requireFinalizeObject(t, 1, nil)
+		close(stream.requests)
+		synctest.Wait()
+
+		objectUploader.EXPECT().UploadObject(gomock.Any(), instanceName.WithLocalReference(leafReference), nil, nil, false, false).
+			Return(object.UploadObjectComplete[any]{Lease: "Leaf lease"}, nil)
+		objectUploader.EXPECT().UploadObject(gomock.Any(), slowReference, nil, []any{"Leaf lease"}, false, false).
+			Return(object.UploadObjectComplete[any]{Lease: "Slow lease"}, nil)
+		close(closed)
+		stream.requireFinalizeObject(t, 0, status.Error(codes.Canceled, "One or more child objects were not uploaded successfully"))
+		require.Nil(t, <-stream.responses)
+		require.NoError(t, <-stream.result)
+	})
+}
+
+func TestUploaderServerCloseBeforeUnrelatedFinalizeObject(t *testing.T) {
+	// When the client provides the children of an object, all of
+	// them are finalized, even though the object may only depend on
+	// some of them. The status of all children should be reported,
+	// even if the client has already closed the stream for sending.
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		objectUploader := NewMockObjectUploader(ctrl)
+		stream := newUploadDagsStream(t, ctrl, dag.NewUploaderServer(
+			objectUploader,
+			/* objectStoreSemaphore = */ semaphore.NewWeighted(10),
+			NewMockTagResolver(ctrl),
+			NewMockTagUpdater(ctrl),
+			NewMockLeaseRenewalQueue(ctrl),
+			/* maximumUnfinalizedDAGsCount = */ 1,
+			object.Unlimited,
+		))
+
+		instanceName := util.Must(object.NewInstanceName("hello/world"))
+		children := []*object.Contents{
+			object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, []byte("Hello")),
+			object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, nil, []byte("World")),
+		}
+		slices.SortFunc(children, func(a, b *object.Contents) int {
+			return bytes.Compare(a.GetLocalReference().GetRawReference(), b.GetLocalReference().GetRawReference())
+		})
+		rootContents := object.MustNewContents(
+			object_pb.ReferenceFormat_SHA256_V1,
+			[]object.LocalReference{children[0].GetLocalReference(), children[1].GetLocalReference()},
+			[]byte("Root"),
+		)
+		rootReference := instanceName.WithLocalReference(rootContents.GetLocalReference())
+		objectUploader.EXPECT().UploadObject(gomock.Any(), rootReference, nil, nil, true, false).
+			Return(object.UploadObjectIncomplete[any]{
+				Contents:                     rootContents,
+				WantOutgoingReferencesLeases: []int{0},
+			}, nil)
+		for _, child := range children {
+			objectUploader.EXPECT().UploadObject(gomock.Any(), instanceName.WithLocalReference(child.GetLocalReference()), nil, nil, false, false).
+				Return(object.UploadObjectMissing[any]{}, nil)
+		}
+		stream.initiateDAG(rootContents.GetLocalReference())
+		stream.requireRequestObjectChildren(t, 0)
+		stream.requests <- dag_pb.UploadDagsRequest_builder{
+			ProvideObjectChildren: dag_pb.UploadDagsRequest_ProvideObjectChildren_builder{
+				LowestReferenceIndex: 0,
+			}.Build(),
+		}.Build()
+		stream.requireRequestObjectContents(t, 1)
+		stream.requireRequestObjectContents(t, 2)
+
+		// Close the stream while both children are being written.
+		// Let the one that the root object does not depend on
+		// complete last.
+		var written [2]chan struct{}
+		for i, child := range children {
+			written[i] = make(chan struct{})
+			objectUploader.EXPECT().UploadObject(gomock.Any(), instanceName.WithLocalReference(child.GetLocalReference()), gomock.Not(gomock.Nil()), gomock.Any(), false, false).
+				DoAndReturn(func(context.Context, object.GlobalReference, *object.Contents, []any, bool, bool) (object.UploadObjectResult[any], error) {
+					<-written[i]
+					return object.UploadObjectComplete[any]{Lease: "Lease"}, nil
+				})
+			stream.requests <- dag_pb.UploadDagsRequest_builder{
+				ProvideObjectContents: dag_pb.UploadDagsRequest_ProvideObjectContents_builder{
+					LowestReferenceIndex: uint64(i + 1),
+					ObjectContents:       child.GetFullData(),
+				}.Build(),
+			}.Build()
+		}
+		close(stream.requests)
+		synctest.Wait()
+
+		objectUploader.EXPECT().UploadObject(gomock.Any(), rootReference, nil, []any{"Lease", nil}, false, false).
+			Return(object.UploadObjectComplete[any]{Lease: "Root lease"}, nil)
+		close(written[0])
+		stream.requireFinalizeObject(t, 1, nil)
+		stream.requireFinalizeObject(t, 0, nil)
+		synctest.Wait()
+		close(written[1])
+		stream.requireFinalizeObject(t, 2, nil)
+		require.Nil(t, <-stream.responses)
+		require.NoError(t, <-stream.result)
+	})
+}
+
+func TestUploaderServerPrematureCloseDuringRenewal(t *testing.T) {
+	// The client may not close the stream for sending if the server
+	// is still renewing leases of objects underneath an object that
+	// it wants to upload, as those may turn out to be missing.
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		objectUploader := NewMockObjectUploader(ctrl)
+		stream := newUploadDagsStream(t, ctrl, dag.NewUploaderServer(
+			objectUploader,
+			/* objectStoreSemaphore = */ semaphore.NewWeighted(10),
+			NewMockTagResolver(ctrl),
+			NewMockTagUpdater(ctrl),
+			NewMockLeaseRenewalQueue(ctrl),
+			/* maximumUnfinalizedDAGsCount = */ 2,
+			object.Unlimited,
+		))
+
+		instanceName := util.Must(object.NewInstanceName("hello/world"))
+		slowReference := object.MustNewSHA256V1LocalReference("0000000000000000000000000000000000000000000000000000000000000001", 100, 0, 0, 0)
+		rootContents := object.MustNewContents(object_pb.ReferenceFormat_SHA256_V1, []object.LocalReference{slowReference}, []byte("Root"))
+		objectUploader.EXPECT().UploadObject(gomock.Any(), instanceName.WithLocalReference(rootContents.GetLocalReference()), nil, nil, true, false).
+			Return(object.UploadObjectIncomplete[any]{
+				Contents:                     rootContents,
+				WantOutgoingReferencesLeases: []int{0},
+			}, nil)
+		objectUploader.EXPECT().UploadObject(gomock.Any(), instanceName.WithLocalReference(slowReference), nil, nil, false, false).
+			DoAndReturn(func(ctx context.Context, reference object.GlobalReference, contents *object.Contents, childrenLeases []any, wantContentsIfIncomplete, renewLeases bool) (object.UploadObjectResult[any], error) {
+				<-ctx.Done()
+				return nil, util.StatusFromContext(ctx)
+			})
+		stream.initiateDAG(rootContents.GetLocalReference())
+		synctest.Wait()
+
+		// The same holds if the client becomes aware of an
+		// object whose leases are already being renewed.
+		stream.initiateDAG(slowReference)
+		close(stream.requests)
+		testutil.RequireEqualStatus(
+			t,
+			status.Error(codes.InvalidArgument, "Client closed the request, even though the server had neither requested nor finalized 2 objects, had 0 object request messages queued, and was waiting for the contents of 0 objects from the client"),
+			<-stream.result,
+		)
 	})
 }
 
