@@ -124,6 +124,11 @@ type boundedResidentKeys[TReference object.BasicReference, TMetadata model_core.
 	// the RecursiveComputer, so they are referenced here to prevent
 	// them from being garbage collected.
 	overriddenKeys []*KeyState[TReference, TMetadata]
+	// Impure keys whose values are tainted. As these are neither
+	// claimed nor uploaded, evaluating them once more could yield
+	// another value. They are referenced here, so that all keys in
+	// the build use the same one.
+	taintedImpureKeys []*KeyState[TReference, TMetadata]
 
 	// The number of key states created for evaluation, including
 	// ones that are created once more after being forgotten.
@@ -161,9 +166,10 @@ func (rk *boundedResidentKeys[TReference, TMetadata]) lookupLocked(keyReference 
 // addUnevaluatedLocked adds a key state to the index and queues it. A
 // key that is created once more after being forgotten yields the same
 // results, as impure keys take the claims to which they are bound, and
-// other keys find the results that were uploaded. In builds that
-// evaluate keys newest requests first, the key inherits the priority
-// of the key requesting it.
+// other keys find the results that were uploaded. Impure keys whose
+// values are tainted have neither, and are never forgotten. In builds
+// that evaluate keys newest requests first, the key inherits the
+// priority of the key requesting it.
 func (rk *boundedResidentKeys[TReference, TMetadata]) addUnevaluatedLocked(ks, requester *KeyState[TReference, TMetadata]) {
 	rk.keys.store(ks.keyReference, ks)
 	rk.createdKeysCount++
@@ -249,6 +255,9 @@ func (rk *boundedResidentKeys[TReference, TMetadata]) finishEvaluation(ctx conte
 
 func (rk *boundedResidentKeys[TReference, TMetadata]) evaluatedLocked(ks *KeyState[TReference, TMetadata]) {
 	delete(rk.order, ks)
+	if ks.isImpure && isTainted(ks.valueState) {
+		rk.taintedImpureKeys = append(rk.taintedImpureKeys, ks)
+	}
 }
 
 // keyOrder describes the position of an unevaluated key in the order

@@ -887,10 +887,8 @@ func testRecursiveComputerImpure(t *testing.T, residentKeys cacheTestResidentKey
 		for i := uint32(1); i <= 2; i++ {
 			value, evaluations := h.build(ctx, t, impureTestFunctions(&runs), overrides, impureTestKeyR)
 			require.Equal(t, impureTestRootValue(2000+runs.Load(), 1), value)
-			if residentKeys == (cacheTestResidentKeys{}) {
-				require.Equal(t, i, runs.Load())
-				require.Equal(t, 1, evaluations[impureTestKeyI])
-			}
+			require.Equal(t, i, runs.Load())
+			require.Equal(t, 1, evaluations[impureTestKeyI])
 			require.NotZero(t, evaluations[impureTestKeyD1])
 			require.NotZero(t, evaluations[impureTestKeyD2])
 			require.Zero(t, claims.Load())

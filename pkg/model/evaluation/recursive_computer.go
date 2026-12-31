@@ -1641,8 +1641,6 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) ReferenceObject
 	return e.computer.objectManager.ReferenceObject(capturedObject)
 }
 
-// getValueState returns the key state and value state of a key on which
-// the current key depends. The type URL of the key is returned as well.
 func (e *recursivelyComputingEnvironment[TReference, TMetadata]) ReportProgress(progress protorecord.PayloadBuilder) {
 	var data []byte
 	if progress != nil {
@@ -1656,6 +1654,8 @@ func (e *recursivelyComputingEnvironment[TReference, TMetadata]) ReportProgress(
 	rc.lock.Unlock()
 }
 
+// getValueState returns the key state and value state of a key on which
+// the current key depends. The type URL of the key is returned as well.
 func (e *recursivelyComputingEnvironment[TReference, TMetadata]) getValueState(patchedKey model_core.PatchedMessage[protorecord.Built[model_core_pb.TopLevelAnyView], TMetadata]) (*KeyState[TReference, TMetadata], valueState[TReference, TMetadata], string) {
 	rc := e.computer
 	key := model_core.Unpatch(rc.objectManager, patchedKey)
