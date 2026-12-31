@@ -1,0 +1,928 @@
+diff --git a/pkg/encoding/protorecord/BUILD.bazel b/pkg/encoding/protorecord/BUILD.bazel
+index 4883e51f..ffaf06e8 100644
+--- a/pkg/encoding/protorecord/BUILD.bazel
++++ b/pkg/encoding/protorecord/BUILD.bazel
+@@ -3,6 +3,8 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
+ go_library(
+     name = "protorecord",
+     srcs = [
++        "arena.go",
++        "list_cursor.go",
+         "builder.go",
+         "field.go",
+         "generic.go",
+diff --git a/pkg/encoding/protorecord/arena.go b/pkg/encoding/protorecord/arena.go
+new file mode 100644
+index 00000000..bd99d66a
+--- /dev/null
++++ b/pkg/encoding/protorecord/arena.go
+@@ -0,0 +1,60 @@
++package protorecord
++
++// The sizes of the blocks in which an Arena stores payloads. Blocks
++// double in size, so that arenas holding few payloads remain small.
++const (
++	arenaMinimumBlockSizeBytes = 512
++	arenaMaximumBlockSizeBytes = 64 * 1024
++)
++
++// Arena stores payloads that don't contain any links in marshaled
++// form, as opposed to keeping the builders they were created from. This
++// permits many small messages to be built without allocating memory
++// for each of them. Payloads are stored in blocks, which are released
++// once none of the payloads stored in them are referenced.
++//
++// Payloads are added by appending them to the buffer returned by
++// Begin(), and providing the resulting buffer to Commit():
++//
++//	dst := arena.Begin()
++//	dst = builder.AppendTo(dst)
++//	built := arena.Commit(dst)
++type Arena struct {
++	block              *Buffer
++	nextBlockSizeBytes int
++}
++
++func (a *Arena) newBlock(minimumSizeBytes int) {
++	a.nextBlockSizeBytes = min(max(2*a.nextBlockSizeBytes, arenaMinimumBlockSizeBytes), arenaMaximumBlockSizeBytes)
++	a.block = &Buffer{data: make([]byte, 0, max(a.nextBlockSizeBytes, minimumSizeBytes))}
++}
++
++// Begin returns the buffer to which the next payload needs to be
++// appended.
++func (a *Arena) Begin() []byte {
++	if a.block == nil {
++		a.newBlock(0)
++	}
++	return a.block.data
++}
++
++// Commit adds the payload that was appended to the buffer returned by
++// Begin() to the arena.
++func (a *Arena) Commit(dst []byte) Built[[]byte] {
++	start := len(a.block.data)
++	if cap(dst) == cap(a.block.data) {
++		a.block.data = dst
++	} else {
++		// The payload did not fit in the current block, causing
++		// the buffer to be reallocated. Move it to a new block.
++		payload := dst[start:]
++		a.newBlock(len(payload))
++		a.block.data = append(a.block.data, payload...)
++		start = 0
++	}
++	return Built[[]byte]{
++		payload: (*verbatimPayload)(a.block),
++		span:    newSpan(start, len(a.block.data)),
++		layout:  FieldLayoutValueWithoutLinks,
++	}
++}
+diff --git a/pkg/encoding/protorecord/codegen/view/record.go b/pkg/encoding/protorecord/codegen/view/record.go
+index 71dc23a6..b6f7b528 100644
+--- a/pkg/encoding/protorecord/codegen/view/record.go
++++ b/pkg/encoding/protorecord/codegen/view/record.go
+@@ -3,6 +3,7 @@ package view
+ import (
+ 	"fmt"
+ 	"strconv"
++	"strings"
+ 
+ 	"bonanza.build/pkg/encoding/protorecord/codegen"
+ 	"bonanza.build/pkg/encoding/protorecord/schema"
+@@ -209,7 +210,16 @@ func (gen *generator) generateRecordValidateField(field *schema.Field, fieldErro
+ 		g.P("}")
+ 	case field.Kind == protoreflect.MessageKind:
+ 		childView := gen.fieldViewType(field)
+-		g.P("if err := ", gen.pv("ValidateMessageField"), "[", childView, "](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {")
++		if strings.HasSuffix(childView, "NodeView[wellknown.StringValueView, wellknown.EmptyView]") {
++			// Prototype: nodes of B-trees whose leaves are
++			// google.protobuf.StringValue messages are
++			// almost always leaves that only hold a value.
++			// The shape should be derived from the schema,
++			// as opposed to being tied to a single type.
++			g.P("if err := ", gen.pv("ValidateMessageFieldWithShape"), "[", childView, "](field.Region, field.Layout, maximumDepth-1, linkTableSize, \"\\x04\\x04\", ", gen.pv("ValidateUTF8"), "); err != nil {")
++		} else {
++			g.P("if err := ", gen.pv("ValidateMessageField"), "[", childView, "](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {")
++		}
+ 		g.P("return ", fieldError("err"))
+ 		g.P("}")
+ 	case field.Kind == protoreflect.StringKind || field.Kind == protoreflect.BytesKind:
+diff --git a/pkg/encoding/protorecord/list_cursor.go b/pkg/encoding/protorecord/list_cursor.go
+new file mode 100644
+index 00000000..af3af425
+--- /dev/null
++++ b/pkg/encoding/protorecord/list_cursor.go
+@@ -0,0 +1,119 @@
++package protorecord
++
++import (
++	"fmt"
++)
++
++// ListCursor iterates the elements of a list whose header has been
++// validated, in the order in which they are stored. As each element
++// ends where the next one starts, every integer in the header is read
++// only once. Unlike an iterator, a cursor can be stored in other data
++// structures, and advancing it does not call into its user.
++type ListCursor struct {
++	region        Region
++	data          []byte
++	width         int
++	count         int
++	index         int
++	payloadsStart int
++	start         int
++	header        int
++}
++
++// Cursor returns a cursor that is positioned at the first element of
++// the list.
++func (l List) Cursor() ListCursor {
++	c := ListCursor{region: l.region, width: l.width, count: l.count}
++	if l.count > 0 {
++		c.data = l.region.Raw()
++		c.payloadsStart = l.count * l.width
++		c.start = c.payloadsStart
++		c.header = readListInteger(c.data[:l.width])
++	}
++	return c
++}
++
++// Next returns the region of the next element, and whether it is
++// flagged as containing links.
++func (c *ListCursor) Next() (element Region, hasLinks, ok bool) {
++	if c.index >= c.count {
++		return Region{}, false, false
++	}
++	c.index++
++	end, next := len(c.data), 0
++	if c.index < c.count {
++		next = readListInteger(c.data[c.index*c.width : (c.index+1)*c.width])
++		end = c.payloadsStart + next>>1
++	}
++	element = c.region.nested(newSpan(c.start, end))
++	hasLinks = c.header&1 != 0
++	c.start, c.header = end, next
++	return element, hasLinks, true
++}
++
++// Cursor returns a cursor that is positioned at the first element of
++// the repeated field.
++func (r repeatedList) Cursor() ListCursor {
++	if !r.single {
++		return r.list.Cursor()
++	}
++	return ListCursor{
++		region: r.list.region,
++		data:   r.list.region.Raw(),
++		count:  1,
++		header: flagBit(r.singleHasLinks),
++	}
++}
++
++// SingleFieldPayload returns the payload of the only field of a
++// validated record, if the presence mask of the record is equal to the
++// one provided. This allows code that expects records to have a given
++// shape to access the field without decoding the header of the record.
++func SingleFieldPayload(r Region, mask byte) (Region, bool) {
++	data := r.Raw()
++	if len(data) == 0 || data[0] != mask {
++		return Region{}, false
++	}
++	return r.nested(newSpan(1, len(data))), true
++}
++
++// ValidateMessageFieldWithShape is identical to ValidateMessageField(),
++// except that elements of lists that start with a given prefix are
++// validated by only inspecting the data that follows the prefix. The
++// prefix consists of the presence masks of one or more nested records
++// that only hold a single field without links, the innermost of which
++// holds a scalar that is validated using validateTail. Elements that
++// don't have this shape, or whose tail is invalid, are validated like
++// ValidateMessageField() does, so that the same messages are accepted
++// and the same errors are reported.
++//
++// In this prototype the prefix is provided by generated code for a
++// single type. It can be derived from the schema.
++func ValidateMessageFieldWithShape[TView ParsableView[TView]](payload Region, layout FieldLayout, maximumDepth, linkTableSize int, prefix string, validateTail func([]byte) error) error {
++	// Every byte of the prefix is the header of a nested record.
++	if layout != FieldLayoutListOfFlaggedElements || maximumDepth < len(prefix)-1 {
++		return ValidateMessageField[TView](payload, layout, maximumDepth, linkTableSize)
++	}
++	l, err := ParseList(payload)
++	if err != nil || l.count < 2 {
++		return ValidateMessageField[TView](payload, layout, maximumDepth, linkTableSize)
++	}
++	c := l.Cursor()
++	for i := 0; ; i++ {
++		element, hasLinks, ok := c.Next()
++		if !ok {
++			return nil
++		}
++		raw := element.Raw()
++		if !hasLinks && len(raw) > len(prefix) && string(raw[:len(prefix)]) == prefix && validateTail(raw[len(prefix):]) == nil {
++			continue
++		}
++		var zero TView
++		if _, err := zero.Parse(element, maximumDepth, linkTableSize); err != nil {
++			return fmt.Errorf("element %d: %w", i, err)
++		}
++		if hasLinks != RecordHasLinks(element) {
++			return fmt.Errorf("element %d: %w", i, ErrLinkFlagMismatch)
++		}
++	}
++}
+diff --git a/pkg/model/analysis/glob_test.go b/pkg/model/analysis/glob_test.go
+index 9f31dcfe..62ac36ac 100644
+--- a/pkg/model/analysis/glob_test.go
++++ b/pkg/model/analysis/glob_test.go
+@@ -11,7 +11,6 @@ import (
+ 	model_analysis "bonanza.build/pkg/model/analysis"
+ 	"bonanza.build/pkg/model/chunking"
+ 	model_core "bonanza.build/pkg/model/core"
+-	"bonanza.build/pkg/model/core/btree"
+ 	model_encoding "bonanza.build/pkg/model/encoding"
+ 	model_parser "bonanza.build/pkg/model/parser"
+ 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
+@@ -398,13 +397,7 @@ func BenchmarkGlob(b *testing.B) {
+ 		outgoingReferences := object.OutgoingReferencesList[model_core.CreatedObjectTree](metadata)
+ 		readMatchedPaths := func() []string {
+ 			view := util.Must(protorecord.Parse[model_analysis_pb.Glob_ValueView](data, len(metadata)))
+-			var matchedPaths []string
+-			var errIter error
+-			for matchedPath := range btree.AllLeaves(ctx, analysisEncoders.Readers.Path, model_core.NewMessage(view.GetMatchedPaths(), outgoingReferences), &errIter) {
+-				matchedPaths = append(matchedPaths, matchedPath.Message.GetValue())
+-			}
+-			require.NoError(b, errIter)
+-			return matchedPaths
++			return util.Must(model_analysis.ReadPathNodes(ctx, &analysisEncoders.Readers, model_core.NewMessage(view.GetMatchedPaths(), outgoingReferences)))
+ 		}
+ 		require.Equal(b, paths, readMatchedPaths())
+ 
+diff --git a/pkg/model/analysis/path_tree.go b/pkg/model/analysis/path_tree.go
+index cc669c22..de2ae098 100644
+--- a/pkg/model/analysis/path_tree.go
++++ b/pkg/model/analysis/path_tree.go
+@@ -2,11 +2,13 @@ package analysis
+ 
+ import (
+ 	"context"
++	"errors"
+ 
+ 	"bonanza.build/pkg/encoding/protorecord"
+ 	"bonanza.build/pkg/encoding/protorecord/wellknown"
+ 	model_core "bonanza.build/pkg/model/core"
+ 	"bonanza.build/pkg/model/core/btree"
++	model_parser "bonanza.build/pkg/model/parser"
+ 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
+ )
+ 
+@@ -26,23 +28,69 @@ func (c *baseComputer[TReference, TMetadata]) buildPathNodes(ctx context.Context
+ 	)
+ 	defer treeBuilder.Discard()
+ 	for _, path := range paths {
+-		if err := treeBuilder.PushLeaf(model_core.NewSimplePatchedMessage[TMetadata](wellknown.NewStringValue(path)), struct{}{}); err != nil {
++		if err := treeBuilder.PushLeafFunc(func(dst []byte) []byte {
++			var leaf wellknown.StringValueBuilder
++			return leaf.SetValue(path).AppendTo(dst)
++		}, struct{}{}); err != nil {
+ 			return model_core.PatchedMessage[[]pathNode, TMetadata]{}, err
+ 		}
+ 	}
+ 	return treeBuilder.FinalizeList()
+ }
+ 
++// ReadPathNodes exposes readPathNodes() to BenchmarkGlob.
++func ReadPathNodes[TReference any](ctx context.Context, analysisReaders *Readers[TReference], pathNodes model_core.Message[protorecord.RepeatedMessage[model_analysis_pb.PathNodeView], TReference]) ([]string, error) {
++	return readPathNodes(ctx, analysisReaders, pathNodes)
++}
++
+ // readPathNodes returns all paths contained in a B-tree of type
+ // PathNode, in the order in which they are stored.
+ func readPathNodes[TReference any](ctx context.Context, analysisReaders *Readers[TReference], pathNodes model_core.Message[protorecord.RepeatedMessage[model_analysis_pb.PathNodeView], TReference]) ([]string, error) {
+-	var paths []string
+-	var errIter error
+-	for path := range btree.AllLeaves(ctx, analysisReaders.Path, pathNodes, &errIter) {
+-		paths = append(paths, path.Message.GetValue())
++	// Prototype of a reader that is specific to PathNode, as it
++	// would be generated for the alias. Leaves that only hold a
++	// value are recognized by the presence masks of the node and
++	// the leaf, so that the value can be read without decoding the
++	// headers of both records.
++	type position struct {
++		nodes  model_core.Message[protorecord.RepeatedMessage[model_analysis_pb.PathNodeView], TReference]
++		cursor protorecord.ListCursor
+ 	}
+-	if errIter != nil {
+-		return nil, errIter
++	// The root holds at least as many paths as it has nodes.
++	paths := make([]string, 0, pathNodes.Message.Len())
++	stack := make([]position, 1, 4)
++	stack[0] = position{nodes: pathNodes, cursor: pathNodes.Message.Cursor()}
++	for len(stack) > 0 {
++		top := &stack[len(stack)-1]
++		element, hasLinks, ok := top.cursor.Next()
++		if !ok {
++			stack = stack[:len(stack)-1]
++			continue
++		}
++		raw := element.Raw()
++		if !hasLinks && len(raw) >= 2 && raw[0] == 1<<2 && raw[1] == 1<<2 {
++			paths = append(paths, protorecord.StringFromBytes(raw[2:]))
++			continue
++		}
++
++		node := protorecord.ViewFromValidatedRegion[model_analysis_pb.PathNodeView](element)
++		if leaf := node.GetLeaf(); leaf.IsSet() {
++			paths = append(paths, leaf.GetValue())
++			continue
++		}
++		parent := model_core.Nested(top.nodes, node.GetParent())
++		if !parent.Message.IsSet() {
++			return nil, errors.New("node is neither a leaf nor a parent")
++		}
++		children, err := model_parser.DereferenceList(
++			ctx,
++			analysisReaders.Path,
++			model_core.Nested(parent, parent.Message.GetReference()),
++			/* requireNonEmpty = */ true,
++		)
++		if err != nil {
++			return nil, err
++		}
++		stack = append(stack, position{nodes: children, cursor: children.Message.Cursor()})
+ 	}
+ 	return paths, nil
+ }
+diff --git a/pkg/model/core/btree/all_leaves.go b/pkg/model/core/btree/all_leaves.go
+index da8310d5..f0af2827 100644
+--- a/pkg/model/core/btree/all_leaves.go
++++ b/pkg/model/core/btree/all_leaves.go
+@@ -150,3 +150,69 @@ func AllLeavesSkippingDuplicateParents[
+ 		errOut,
+ 	)
+ }
++
++// AllLeavesSequential is identical to AllLeaves(), except that it
++// iterates the nodes of each object using a cursor, and recognizes
++// leaves without links by the presence mask of their node. This is a
++// prototype of what AllLeaves() could do for all B-trees, without any
++// code that is specific to the type of the leaves.
++func AllLeavesSequential[
++	TLeafView messagetype.TemplateArgument[TLeafView],
++	TSummaryView messagetype.TemplateArgument[TSummaryView],
++	TReference any,
++](
++	ctx context.Context,
++	reader model_parser.MessageObjectReader[TReference, list_pb.ListView[model_core_btree_pb.NodeView[TLeafView, TSummaryView]]],
++	root model_core.Message[protorecord.RepeatedMessage[model_core_btree_pb.NodeView[TLeafView, TSummaryView]], TReference],
++	errOut *error,
++) iter.Seq[model_core.Message[TLeafView, TReference]] {
++	type position struct {
++		nodes  model_core.Message[protorecord.RepeatedMessage[model_core_btree_pb.NodeView[TLeafView, TSummaryView]], TReference]
++		cursor protorecord.ListCursor
++	}
++	return func(yield func(model_core.Message[TLeafView, TReference]) bool) {
++		stack := make([]position, 1, 4)
++		stack[0] = position{nodes: root, cursor: root.Message.Cursor()}
++		for len(stack) > 0 {
++			top := &stack[len(stack)-1]
++			element, hasLinks, ok := top.cursor.Next()
++			if !ok {
++				stack = stack[:len(stack)-1]
++				continue
++			}
++			nodes := top.nodes
++			if !hasLinks {
++				if leaf, ok := protorecord.SingleFieldPayload(element, nodeWithLeafWithoutLinksMask); ok {
++					if !yield(model_core.Nested(nodes, protorecord.ViewFromValidatedRegion[TLeafView](leaf))) {
++						return
++					}
++					continue
++				}
++			}
++
++			node := protorecord.ViewFromValidatedRegion[model_core_btree_pb.NodeView[TLeafView, TSummaryView]](element)
++			if leaf := node.GetLeaf(); leaf.IsSet() {
++				if !yield(model_core.Nested(nodes, leaf)) {
++					return
++				}
++				continue
++			}
++			parent := model_core.Nested(nodes, node.GetParent())
++			if !parent.Message.IsSet() {
++				*errOut = errInvalidNode
++				return
++			}
++			children, err := model_parser.DereferenceList(
++				ctx,
++				reader,
++				model_core.Nested(parent, parent.Message.GetReference()),
++				/* requireNonEmpty = */ true,
++			)
++			if err != nil {
++				*errOut = err
++				return
++			}
++			stack = append(stack, position{nodes: children, cursor: children.Message.Cursor()})
++		}
++	}
++}
+diff --git a/pkg/model/core/btree/builder.go b/pkg/model/core/btree/builder.go
+index 052f3880..b4da3f88 100644
+--- a/pkg/model/core/btree/builder.go
++++ b/pkg/model/core/btree/builder.go
+@@ -20,8 +20,82 @@ type Builder[
+ 	TMetadata model_core.ReferenceMetadata,
+ ] struct {
+ 	TreeBuilder[Node[TLeafView, TSummaryView, TSummary], TMetadata]
++
++	leaves *marshaledLeaves[Node[TLeafView, TSummaryView, TSummary], TMetadata]
++}
++
++// marshaledLeaves is the state of a Builder that is used by
++// PushLeafFunc().
++type marshaledLeaves[TNode any, TMetadata model_core.ReferenceMetadata] struct {
++	// Arena holding the nodes of leaves in marshaled form.
++	arena protorecord.Arena
++	// Reference patcher that is shared by all leaves, as they don't
++	// contain any references. Merging it into another reference
++	// patcher has no effect.
++	patcher *model_core.ReferencePatcher[TMetadata]
++
++	// Leaves that have not been provided to the TreeBuilder yet.
++	// As long as the B-tree only consists of leaves without
++	// references that are too small to be stored in an object, the
++	// TreeBuilder would return them as the root when finalized.
++	// They are therefore only provided to the TreeBuilder once
++	// they reach the minimum object size, or once other nodes are
++	// pushed. This prevents small lists from being chunked.
++	pending          []TNode
++	pendingSizeBytes int
++	deferring        bool
++
++	minimumSizeBytes     int
++	elementOverheadBytes int
++}
++
++// flush provides all leaves that were held back to the TreeBuilder.
++func (b Builder[TLeafView, TSummaryView, TSummary, TMetadata]) flush() error {
++	l := b.leaves
++	l.deferring = false
++	pending := l.pending
++	l.pending = nil
++	for _, node := range pending {
++		if err := b.TreeBuilder.PushChild(model_core.NewPatchedMessage(node, l.patcher)); err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
++// PushChild inserts a new node at the very end of the B-tree.
++func (b Builder[TLeafView, TSummaryView, TSummary, TMetadata]) PushChild(node model_core.PatchedMessage[Node[TLeafView, TSummaryView, TSummary], TMetadata]) error {
++	if err := b.flush(); err != nil {
++		node.Discard()
++		return err
++	}
++	return b.TreeBuilder.PushChild(node)
++}
++
++// FinalizeList finalizes the B-tree by returning the list of nodes to
++// be contained in the root node.
++func (b Builder[TLeafView, TSummaryView, TSummary, TMetadata]) FinalizeList() (model_core.PatchedMessage[[]Node[TLeafView, TSummaryView, TSummary], TMetadata], error) {
++	if l := b.leaves; l.deferring {
++		pending := l.pending
++		l.pending = nil
++		return model_core.NewSimplePatchedMessage[TMetadata](pending), nil
++	}
++	return b.TreeBuilder.FinalizeList()
++}
++
++// FinalizeSingle finalizes the B-tree by returning the root node.
++func (b Builder[TLeafView, TSummaryView, TSummary, TMetadata]) FinalizeSingle() (model_core.PatchedMessage[Node[TLeafView, TSummaryView, TSummary], TMetadata], error) {
++	if err := b.flush(); err != nil {
++		return model_core.PatchedMessage[Node[TLeafView, TSummaryView, TSummary], TMetadata]{}, err
++	}
++	return b.TreeBuilder.FinalizeSingle()
+ }
+ 
++// nodeWithLeafWithoutLinksMask is the presence mask of a Node message
++// that only has field "leaf" set to a message without links. As it is
++// the only field of the record, the leaf is stored right after it.
++const nodeWithLeafWithoutLinksMask = 1<<2 | byte(protorecord.FieldLayoutValueWithoutLinks)
++
+ // NewBuilder creates a Builder that is in the initial state (i.e., does
+ // not contain any nodes). The provided context is used to capture the
+ // objects that are created, until the Builder is finalized or
+@@ -46,7 +120,60 @@ func NewBuilder[
+ 				newParentNodeComputer(ctx, options.Capturer, summarizer),
+ 			),
+ 		),
++		leaves: &marshaledLeaves[Node[TLeafView, TSummaryView, TSummary], TMetadata]{
++			patcher:              model_core.NewReferencePatcher[TMetadata](),
++			deferring:            true,
++			minimumSizeBytes:     options.ChunkingParameters.GetMinimumSizeBytes(),
++			elementOverheadBytes: protorecord.ListWidthBytes(2 * options.ChunkingParameters.GetMinimumSizeBytes()),
++		},
++	}
++}
++
++// PushLeafFunc inserts a leaf that does not contain any references at
++// the very end of the B-tree. The leaf is marshaled immediately by
++// calling appendLeaf, which must append the marshaled form of a message
++// of the type of the leaves. As no builder of the leaf needs to be kept
++// until the object containing it is created, no memory is allocated for
++// individual leaves. The resulting B-tree is identical to the one
++// obtained by calling PushLeaf().
++func (b Builder[TLeafView, TSummaryView, TSummary, TMetadata]) PushLeafFunc(appendLeaf func(dst []byte) []byte, summary TSummary) error {
++	dst := b.leaves.arena.Begin()
++	dst = append(dst, nodeWithLeafWithoutLinksMask)
++	dst = appendLeaf(dst)
++	l := b.leaves
++	node := Node[TLeafView, TSummaryView, TSummary]{
++		Built:   protorecord.Built[model_core_btree_pb.NodeView[TLeafView, TSummaryView]](l.arena.Commit(dst)),
++		Summary: summary,
++	}
++	if !l.deferring {
++		return b.TreeBuilder.PushChild(model_core.NewPatchedMessage(node, l.patcher))
++	}
++	// The size of the node is computed in the same way as the
++	// chunker does.
++	l.pending = append(l.pending, node)
++	l.pendingSizeBytes += l.elementOverheadBytes + int(node.SizeBytes())
++	if l.pendingSizeBytes >= l.minimumSizeBytes {
++		return b.flush()
++	}
++	return nil
++}
++
++// PushLeafBuilder is a type safe variant of Builder.PushLeafFunc(),
++// which marshals a leaf that is under construction.
++func PushLeafBuilder[
++	TLeafView messagetype.TemplateArgument[TLeafView],
++	TSummaryView messagetype.TemplateArgument[TSummaryView],
++	TSummary any,
++	TMetadata model_core.ReferenceMetadata,
++	TLeafBuilder interface {
++		protorecord.PayloadBuilder
++		Build() protorecord.Built[TLeafView]
++	},
++](b Builder[TLeafView, TSummaryView, TSummary, TMetadata], leaf TLeafBuilder, summary TSummary) error {
++	if _, flags := leaf.ComputeSize(); flags&protorecord.PayloadContainsLinks != 0 {
++		panic("leaf contains links")
+ 	}
++	return b.PushLeafFunc(leaf.AppendTo, summary)
+ }
+ 
+ // PushLeaf inserts a leaf at the very end of the B-tree.
+diff --git a/pkg/model/core/btree/leafformat/leafformat_test.go b/pkg/model/core/btree/leafformat/leafformat_test.go
+index ba85ccb8..c4ec8cf3 100644
+--- a/pkg/model/core/btree/leafformat/leafformat_test.go
++++ b/pkg/model/core/btree/leafformat/leafformat_test.go
+@@ -8,6 +8,7 @@ import (
+ 	"context"
+ 	"fmt"
+ 	"iter"
++	"strings"
+ 	"testing"
+ 	"unicode/utf8"
+ 	"unsafe"
+@@ -489,6 +490,171 @@ func BenchmarkLeafFormat(b *testing.B) {
+ 		return paths
+ 	}
+ 
++	// The current format, validated by code that recognizes the
++	// shape of leaves holding a string, and read using the generic
++	// AllLeaves().
++	readNodeShape := func(v storedValue) []string {
++		view := util.Must(protorecord.Parse[leafformat_pb.NodePathsView](v.data, len(v.metadata)))
++		var paths []string
++		var errIter error
++		for leaf := range btree.AllLeaves(ctx, nodeReader, model_core.NewMessage(view.GetPaths(), v.outgoingReferences()), &errIter) {
++			paths = append(paths, leaf.Message.GetValue())
++		}
++		if errIter != nil {
++			b.Fatal(errIter)
++		}
++		return paths
++	}
++
++	// The same, read using a generic AllLeaves() that iterates
++	// nodes sequentially and recognizes leaves by their presence
++	// mask. No code is specific to the type of the leaves, except
++	// for the shape used during validation.
++	readNodeSequential := func(v storedValue) []string {
++		view := util.Must(protorecord.Parse[leafformat_pb.NodePathsView](v.data, len(v.metadata)))
++		var paths []string
++		var errIter error
++		for leaf := range btree.AllLeavesSequential(ctx, nodeReader, model_core.NewMessage(view.GetPaths(), v.outgoingReferences()), &errIter) {
++			paths = append(paths, leaf.Message.GetValue())
++		}
++		if errIter != nil {
++			b.Fatal(errIter)
++		}
++		return paths
++	}
++	iterateNodeSequential := func(v storedValue) int {
++		view := util.Must(protorecord.Parse[leafformat_pb.NodePathsView](v.data, len(v.metadata)))
++		sizeBytes := 0
++		var errIter error
++		for leaf := range btree.AllLeavesSequential(ctx, nodeReader, model_core.NewMessage(view.GetPaths(), v.outgoingReferences()), &errIter) {
++			sizeBytes += len(leaf.Message.GetValue())
++		}
++		if errIter != nil {
++			b.Fatal(errIter)
++		}
++		return sizeBytes
++	}
++
++	// The same, read by a reader that is specific to PathNode, as
++	// it would be generated for the alias. This is the reader that
++	// the prototype uses for Glob.
++	forEachPathGenerated := func(v storedValue, view leafformat_pb.NodePathsView, f func(path string)) {
++		type position struct {
++			nodes  model_core.Message[protorecord.RepeatedMessage[stringNodeView], metadata]
++			cursor protorecord.ListCursor
++		}
++		root := model_core.NewMessage(view.GetPaths(), v.outgoingReferences())
++		stack := make([]position, 1, 4)
++		stack[0] = position{nodes: root, cursor: root.Message.Cursor()}
++		for len(stack) > 0 {
++			top := &stack[len(stack)-1]
++			element, hasLinks, ok := top.cursor.Next()
++			if !ok {
++				stack = stack[:len(stack)-1]
++				continue
++			}
++			raw := element.Raw()
++			if !hasLinks && len(raw) >= 2 && raw[0] == 1<<2 && raw[1] == 1<<2 {
++				f(protorecord.StringFromBytes(raw[2:]))
++				continue
++			}
++			node := protorecord.ViewFromValidatedRegion[stringNodeView](element)
++			if leaf := node.GetLeaf(); leaf.IsSet() {
++				f(leaf.GetValue())
++				continue
++			}
++			parent := model_core.Nested(top.nodes, node.GetParent())
++			children := util.Must(model_parser.DereferenceList(
++				ctx,
++				nodeReader,
++				model_core.Nested(parent, parent.Message.GetReference()),
++				/* requireNonEmpty = */ true,
++			))
++			stack = append(stack, position{nodes: children, cursor: children.Message.Cursor()})
++		}
++	}
++	readNodeGenerated := func(v storedValue) []string {
++		view := util.Must(protorecord.Parse[leafformat_pb.NodePathsView](v.data, len(v.metadata)))
++		var paths []string
++		forEachPathGenerated(v, view, func(path string) { paths = append(paths, path) })
++		return paths
++	}
++	// The same, allocating space for the nodes in the root up
++	// front. Any reader of a B-tree can do this.
++	readNodeGeneratedSized := func(v storedValue) []string {
++		view := util.Must(protorecord.Parse[leafformat_pb.NodePathsView](v.data, len(v.metadata)))
++		paths := make([]string, 0, view.GetPaths().Len())
++		forEachPathGenerated(v, view, func(path string) { paths = append(paths, path) })
++		return paths
++	}
++	readNodeSized := func(v storedValue) []string {
++		view := util.Must(protorecord.Parse[list_pb.ListView[stringNodeView]](v.data, len(v.metadata)))
++		paths := make([]string, 0, view.GetElements().Len())
++		var errIter error
++		for leaf := range btree.AllLeaves(ctx, nodeReader, model_core.NewMessage(view.GetElements(), v.outgoingReferences()), &errIter) {
++			paths = append(paths, leaf.Message.GetValue())
++		}
++		if errIter != nil {
++			b.Fatal(errIter)
++		}
++		return paths
++	}
++	iterateNodeGenerated := func(v storedValue) int {
++		view := util.Must(protorecord.Parse[leafformat_pb.NodePathsView](v.data, len(v.metadata)))
++		sizeBytes := 0
++		forEachPathGenerated(v, view, func(path string) { sizeBytes += len(path) })
++		return sizeBytes
++	}
++
++	// The current format, built without keeping a builder for
++	// every leaf.
++	finalizeNode := func(builder btree.Builder[wellknown.StringValueView, wellknown.EmptyView, struct{}, metadata]) model_core.PatchedMessage[protorecord.Built[list_pb.ListView[stringNodeView]], metadata] {
++		root := util.Must(builder.FinalizeList())
++		return model_core.NewPatchedMessage(
++			(&list_pb.ListBuilder[stringNodeView]{}).
++				SetElements(btree.BuildAll(root.Message)).
++				Build(),
++			root.Patcher,
++		)
++	}
++	newNodeBuilder := func() btree.Builder[wellknown.StringValueView, wellknown.EmptyView, struct{}, metadata] {
++		return btree.NewBuilder(
++			ctx,
++			options,
++			nodeCreator,
++			btree.Summarizer[wellknown.StringValueView, wellknown.EmptyView, struct{}](btree.NoSummarizer[wellknown.StringValueView]{}),
++		)
++	}
++	buildNodeFunc := func(paths []string) model_core.PatchedMessage[protorecord.Built[list_pb.ListView[stringNodeView]], metadata] {
++		builder := newNodeBuilder()
++		defer builder.Discard()
++		for _, path := range paths {
++			if err := builder.PushLeafFunc(func(dst []byte) []byte {
++				var leaf wellknown.StringValueBuilder
++				return leaf.SetValue(path).AppendTo(dst)
++			}, struct{}{}); err != nil {
++				b.Fatal(err)
++			}
++		}
++		return finalizeNode(builder)
++	}
++	buildNodeBuilder := func(paths []string) model_core.PatchedMessage[protorecord.Built[list_pb.ListView[stringNodeView]], metadata] {
++		builder := newNodeBuilder()
++		defer builder.Discard()
++		for _, path := range paths {
++			if err := btree.PushLeafBuilder(builder, (&wellknown.StringValueBuilder{}).SetValue(path), struct{}{}); err != nil {
++				b.Fatal(err)
++			}
++		}
++		return finalizeNode(builder)
++	}
++	// Leaves holding an empty string are encoded identically.
++	for _, paths := range [][]string{{""}, {"", "a"}, {"a", "", "b"}} {
++		require.Equal(b, newStoredValue(buildNode(paths)), newStoredValue(buildNodeFunc(paths)))
++		require.Equal(b, paths, readNodeGenerated(newStoredValue(buildNode(paths))))
++		require.Equal(b, paths, readNodeSequential(newStoredValue(buildNode(paths))))
++	}
++
+ 	type format struct {
+ 		name     string
+ 		build    func(paths []string) storedValue
+@@ -517,6 +683,40 @@ func BenchmarkLeafFormat(b *testing.B) {
+ 			read:    readNode,
+ 			iterate: iterateNode,
+ 		},
++		{
++			name:  "NodeShape",
++			build: func(paths []string) storedValue { return newStoredValue(buildNode(paths)) },
++			read:  readNodeShape,
++		},
++		{
++			name:    "NodeSequential",
++			build:   func(paths []string) storedValue { return newStoredValue(buildNode(paths)) },
++			read:    readNodeSequential,
++			iterate: iterateNodeSequential,
++		},
++		{
++			name:    "NodeGenerated",
++			build:   func(paths []string) storedValue { return newStoredValue(buildNodeFunc(paths)) },
++			discard: func(paths []string) { v := buildNodeFunc(paths); v.Discard() },
++			read:    readNodeGenerated,
++			iterate: iterateNodeGenerated,
++		},
++		{
++			name:  "NodeSized",
++			build: func(paths []string) storedValue { return newStoredValue(buildNode(paths)) },
++			read:  readNodeSized,
++		},
++		{
++			name:  "NodeGeneratedSized",
++			build: func(paths []string) storedValue { return newStoredValue(buildNode(paths)) },
++			read:  readNodeGeneratedSized,
++		},
++		{
++			name:    "NodeLeafBuilder",
++			build:   func(paths []string) storedValue { return newStoredValue(buildNodeBuilder(paths)) },
++			discard: func(paths []string) { v := buildNodeBuilder(paths); v.Discard() },
++			read:    readNodeGenerated,
++		},
+ 		{
+ 			name:     "NodeSpecialized",
+ 			build:    func(paths []string) storedValue { return newStoredValue(buildNode(paths)) },
+@@ -555,6 +755,11 @@ func BenchmarkLeafFormat(b *testing.B) {
+ 			}
+ 			v := f.build(paths)
+ 			require.Equal(b, paths, f.read(v))
++			if strings.HasPrefix(f.name, "Node") {
++				// These formats must not change the
++				// value, nor the objects it refers to.
++				require.Equal(b, newStoredValue(buildNode(paths)), v)
++			}
+ 
+ 			objectsCount, objectsSizeBytes := 0, 0
+ 			var addObjects func(objects []metadata)
+diff --git a/pkg/model/core/btree/prolly_chunker_factory.go b/pkg/model/core/btree/prolly_chunker_factory.go
+index 05ef5d82..8085a35c 100644
+--- a/pkg/model/core/btree/prolly_chunker_factory.go
++++ b/pkg/model/core/btree/prolly_chunker_factory.go
+@@ -1,7 +1,6 @@
+ package btree
+ 
+ import (
+-	"hash/fnv"
+ 	"sort"
+ 
+ 	"bonanza.build/pkg/encoding/protorecord"
+@@ -9,6 +8,19 @@ import (
+ 	model_core "bonanza.build/pkg/model/core"
+ )
+ 
++const (
++	fnvOffset64 = 14695981039346656037
++	fnvPrime64  = 1099511628211
++)
++
++// fnv1a updates a 64-bit FNV-1a hash with additional data.
++func fnv1a(hash uint64, data []byte) uint64 {
++	for _, b := range data {
++		hash = (hash ^ uint64(b)) * fnvPrime64
++	}
++	return hash
++}
++
+ type prollyChunkerFactory[TNode builderNode, TMetadata model_core.ReferenceMetadata] struct {
+ 	minimumSizeBytes     int
+ 	horizonSizeBytes     int
+@@ -123,6 +135,12 @@ func (c *prollyChunker[TNode, TMetadata]) isLargeEnough(start, end int) bool {
+ // stored in an object.
+ func (c *prollyChunker[TNode, TMetadata]) getFirstCutPoint() (int, bool) {
+ 	cf := c.factory
++	if c.cumulativeSizesBytes[len(c.cumulativeSizesBytes)-1] < cf.minimumSizeBytes {
++		// The nodes are too small to be stored in an object.
++		// This is the common case while small lists are built,
++		// so don't search for the first cut point.
++		return len(c.nodes) + 1, false
++	}
+ 	firstCutPoint := max(
+ 		sort.SearchInts(c.cumulativeSizesBytes, cf.minimumSizeBytes),
+ 		1,
+@@ -167,14 +185,15 @@ func (c *prollyChunker[TNode, TMetadata]) PushSingle(node model_core.PatchedMess
+ 	for i := len(c.hashes); i < len(c.nodes); i++ {
+ 		hash := uint64(0)
+ 		if i >= firstCutPoint-1 {
+-			hasher := fnv.New64a()
++			// FNV-1a, computed inline, as hash/fnv allocates
++			// memory for every hasher.
++			hash = fnvOffset64
+ 			references, _ := c.patchers[i].SortAndSetReferences()
+ 			for _, reference := range references {
+-				hasher.Write(reference.GetRawReference())
++				hash = fnv1a(hash, reference.GetRawReference())
+ 			}
+ 			c.marshaledNode = c.nodes[i].AppendTo(c.marshaledNode[:0])
+-			hasher.Write(c.marshaledNode)
+-			hash = hasher.Sum64()
++			hash = fnv1a(hash, c.marshaledNode)
+ 		}
+ 		c.hashes = append(c.hashes, hash)
+ 	}
+diff --git a/pkg/proto/model/core/btree/leafformat/BUILD.bazel b/pkg/proto/model/core/btree/leafformat/BUILD.bazel
+index 87cd5d4a..7115300d 100644
+--- a/pkg/proto/model/core/btree/leafformat/BUILD.bazel
++++ b/pkg/proto/model/core/btree/leafformat/BUILD.bazel
+@@ -9,6 +9,9 @@ pr_library(
+     deps = [
+         "//pkg/proto/encoding/protorecord/list:list_pr",
+         "//pkg/proto/model/core:core_pr",
++        "//pkg/proto/model/core/btree:btree_pr",
++        "@protobuf//:empty_proto",
++        "@protobuf//:wrappers_proto",
+     ],
+ )
+ 
+@@ -20,5 +23,6 @@ go_pr_library(
+     deps = [
+         "//pkg/proto/encoding/protorecord/list",
+         "//pkg/proto/model/core",
++        "//pkg/proto/model/core/btree",
+     ],
+ )
+diff --git a/pkg/proto/model/core/btree/leafformat/leafformat.pr b/pkg/proto/model/core/btree/leafformat/leafformat.pr
+index 4b2de346..2e3ae3b6 100644
+--- a/pkg/proto/model/core/btree/leafformat/leafformat.pr
++++ b/pkg/proto/model/core/btree/leafformat/leafformat.pr
+@@ -4,7 +4,10 @@
+ package bonanza.model.core.btree.leafformat;
+ 
+ import "bonanza.build/pkg/proto/encoding/protorecord/list/list.pr";
++import "bonanza.build/pkg/proto/model/core/btree/btree.pr";
+ import "bonanza.build/pkg/proto/model/core/core.pr";
++import "google/protobuf/empty.proto";
++import "google/protobuf/wrappers.proto";
+ 
+ // A node of a B-tree whose leaves are stored in runs. A node is either
+ // a run of one or more consecutive leaves, or a parent referring to an
+@@ -52,3 +55,11 @@ message ScalarNode {
+ message ScalarPaths {
+   repeated ScalarNode nodes = 1;
+ }
++
++// The current format, as used by Glob. Views of this message validate
++// the nodes using code that is specific to the type of the leaves.
++alias PathNode = bonanza.model.core.btree.Node<google.protobuf.StringValue, google.protobuf.Empty>;
++
++message NodePaths {
++  repeated PathNode paths = 1;
++}
