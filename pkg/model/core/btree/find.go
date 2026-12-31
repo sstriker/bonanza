@@ -31,7 +31,9 @@ func Find[
 	compareLeaf func(TLeafView) int,
 	compareSummary func(TSummary) int,
 ) (model_core.Message[TLeafView, TReference], error) {
-	return FindWithPredecessors(ctx, reader, root, summarizer, compareLeaf, compareSummary, func(TSummary) {})
+	return find(ctx, reader, root, summarizer, compareLeaf, compareSummary, func(protorecord.RepeatedMessage[model_core_btree_pb.NodeView[TLeafView, TSummaryView]], int) error {
+		return nil
+	})
 }
 
 // FindWithPredecessors finds a leaf contained in a B-tree, similar to
@@ -76,6 +78,36 @@ func FindWithPredecessors[
 		return nil
 	}
 
+	leaf, err := find(ctx, reader, root, summarizer, compareLeaf, compareSummary, addPredecessors)
+	if err != nil {
+		return model_core.Message[TLeafView, TReference]{}, err
+	}
+	if leaf.IsSet() {
+		for _, summary := range predecessors {
+			predecessor(summary)
+		}
+	}
+	return leaf, nil
+}
+
+// find is the common implementation of Find() and
+// FindWithPredecessors(). For each level that is visited, it calls a
+// function with the nodes at that level, and the number of nodes that
+// precede the one that is selected.
+func find[
+	TLeafView messagetype.TemplateArgument[TLeafView],
+	TSummaryView messagetype.TemplateArgument[TSummaryView],
+	TSummary any,
+	TReference any,
+](
+	ctx context.Context,
+	reader model_parser.MessageObjectReader[TReference, list_pb.ListView[model_core_btree_pb.NodeView[TLeafView, TSummaryView]]],
+	root model_core.Message[protorecord.RepeatedMessage[model_core_btree_pb.NodeView[TLeafView, TSummaryView]], TReference],
+	summarizer Summarizer[TLeafView, TSummaryView, TSummary],
+	compareLeaf func(TLeafView) int,
+	compareSummary func(TSummary) int,
+	addPredecessors func(nodes protorecord.RepeatedMessage[model_core_btree_pb.NodeView[TLeafView, TSummaryView]], count int) error,
+) (model_core.Message[TLeafView, TReference], error) {
 	nodes := root
 	for {
 		// Binary search for the last node whose first leaf
@@ -94,9 +126,6 @@ func FindWithPredecessors[
 					// Exact match.
 					if err := addPredecessors(nodes.Message, index); err != nil {
 						return model_core.Message[TLeafView, TReference]{}, err
-					}
-					for _, summary := range predecessors {
-						predecessor(summary)
 					}
 					return model_core.Nested(nodes, leaf), nil
 				}
