@@ -6326,6 +6326,10 @@ func (TargetActionDefinitionView) validate(r protorecord.Region, maximumDepth, l
 			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.TargetActionDefinition", "use_default_shell_env", err)
 			}
+		case 9:
+			if err := protorecord.ValidateMessageField[wellknown.DurationView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetActionDefinition", "execution_timeout", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -6379,6 +6383,11 @@ func (v TargetActionDefinitionView) GetUseDefaultShellEnv() bool {
 	return protorecord.DecodeLastBool(payload)
 }
 
+// GetExecutionTimeout returns the value of field execution_timeout.
+func (v TargetActionDefinitionView) GetExecutionTimeout() wellknown.DurationView {
+	return wellknown.DurationView{Message: protorecord.GetRecordMessage(v.Message, 9)}
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v TargetActionDefinitionView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -6395,7 +6404,7 @@ func (v TargetActionDefinitionView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v TargetActionDefinitionView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x3fc, 0x1ec, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x7fc, 0x5ec, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return spill.SpillableView[TargetActionDefinitionView, list.ListView[btree.NodeView[starlark.ValueView, starlark.ValueListSummaryView]]]{Message: element}.HasUnknownFields()
@@ -6409,6 +6418,8 @@ func (v TargetActionDefinitionView) HasUnknownFields() bool {
 			return spill.SpillableView[TargetActionDefinitionView, list.ListView[btree.NodeView[filesystem.DirectoryLeafView, filesystem.DirectorySummaryView]]]{Message: element}.HasUnknownFields()
 		case 7:
 			return spill.SpillableView[TargetActionDefinitionView, list.ListView[btree.NodeView[command.EnvironmentVariableView, command.EnvironmentVariableListSummaryView]]]{Message: element}.HasUnknownFields()
+		case 9:
+			return wellknown.DurationView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})

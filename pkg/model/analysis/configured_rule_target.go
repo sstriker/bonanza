@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -2215,6 +2216,33 @@ func (rc *targetContext[TReference, TMetadata]) newFilesToRunProviderFromStruct(
 	return patchedFilesToRunProvider, fields.executable, err
 }
 
+// getExecutionTimeout returns the amount of time an action may run, given
+// its execution requirements.
+//
+// Unlike Bazel, the "timeout" execution requirement is respected for
+// actions created by Starlark rules. Bazel silently discards it. Values
+// have the same syntax as in places where Bazel does respect it, namely
+// that of Java's Integer.parseInt(). Unlike Bazel, values need to be
+// positive. Negative values cannot be enforced, while the default should
+// be selected by leaving the timeout unset, instead of using zero.
+func getExecutionTimeout(executionRequirements map[string]string) (*wellknown.DurationBuilder, error) {
+	if value, ok := executionRequirements["timeout"]; ok {
+		seconds, err := strconv.ParseInt(value, 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("invalid execution requirement \"timeout\": %w", err)
+		}
+		if seconds <= 0 {
+			return nil, fmt.Errorf("invalid execution requirement \"timeout\": %#v is not positive", value)
+		}
+		return (&wellknown.DurationBuilder{}).SetSeconds(seconds), nil
+	}
+
+	// TODO: Should we make the default execution timeout
+	// configurable? Bazel with REv2 does not set a timeout on build
+	// actions, relying on the cluster to pick a default.
+	return (&wellknown.DurationBuilder{}).SetSeconds(3600), nil
+}
+
 func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Thread, b *eval.Builtin, fnArgs eval.Args) (eval.Value, error) {
 	if len(fnArgs.Positional) != 0 {
 		return nil, fmt.Errorf("%s: got %d positional arguments, want 0", b.Name(), len(fnArgs.Positional))
@@ -2275,6 +2303,11 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 		"use_default_shell_env?", unpack.Bind(&useDefaultShellEnv, unpack.Bool),
 	); err != nil {
 		return nil, err
+	}
+
+	executionTimeout, err := getExecutionTimeout(executionRequirements)
+	if err != nil {
+		return nil, fmt.Errorf("action %#v of target %#v: %w", mnemonic, rc.targetLabel.String(), err)
 	}
 
 	valueEncodingOptions := rc.valueEncodingOptionsFactory.newValueEncodingOptions(rc.context, nil)
@@ -2566,7 +2599,8 @@ func (rca *targetContextActions[TReference, TMetadata]) doRun(thread *eval.Threa
 		model_core.NewSimplePatchedMessage[TMetadata](
 			(&model_analysis_pb.TargetActionDefinitionBuilder{}).
 				SetPlatformPkixPublicKey(rc.execGroups[execGroupIndex].platformPkixPublicKey).
-				SetUseDefaultShellEnv(useDefaultShellEnv),
+				SetUseDefaultShellEnv(useDefaultShellEnv).
+				SetExecutionTimeout(executionTimeout.Build()),
 		),
 		spill.NewListField(
 			(*model_analysis_pb.TargetActionDefinitionBuilder).SetInputs,
