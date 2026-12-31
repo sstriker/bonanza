@@ -234,6 +234,22 @@ func captureLog(ctx context.Context, file virtual.LinkableLeaf, writableFileUplo
 	return fileContents, true, nil
 }
 
+// isWorkerError returns whether an error that occurred while running an
+// action is caused by the worker, as opposed to the action itself.
+func isWorkerError(err error) bool {
+	switch status.Code(err) {
+	case codes.Canceled:
+		return true
+	case codes.ResourceExhausted:
+		// The worker is out of resources that are shared by all
+		// actions, such as space in the file pool. If an action
+		// exceeds its own quota, codes.InvalidArgument is used.
+		return true
+	default:
+		return util.IsInfrastructureError(err)
+	}
+}
+
 var actionObjectType = util.Must(protorecord.NewKey(model_command_pb.ActionView{}.Type()))
 
 func (e *localExecutor) Execute(ctx context.Context, action *model_executewithstorage.NamespacedAction, executionTimeout time.Duration, executionEvents chan<- *model_core.Decodable[object.LocalReference]) (*model_core.Decodable[object.LocalReference], time.Duration, remoteworker_pb.CurrentState_Completed_Result, error) {
@@ -286,7 +302,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 
 	var executionStartTime, executionCompletedTime, outputsCapturedTime time.Time
 	var virtualExecutionDuration time.Duration
-	var resultStatusCode codes.Code
+	resultStatus := status.New(codes.OK, "")
 	var errCredentials error
 	result := model_core.MustBuildPatchedMessage(func(resultPatcher *model_core.ReferencePatcher[dag.ObjectContentsWalker]) *model_command_pb.ResultBuilder {
 		// Fetch the Command message, so that we know the arguments
@@ -304,7 +320,7 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 		}
 		result.SetWorkerId(protorecord.BuildRepeatedMessage(workerID...))
 		setStatus := func(s *status.Status) {
-			resultStatusCode = s.Code()
+			resultStatus = s
 			result.SetStatus(wellknown.NewStatusBuilderFromProto(s.Proto()).Build())
 		}
 		actionReader := model_parser.LookupParsedObjectReader[object.LocalReference](
@@ -789,6 +805,14 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 		return nil, 0, 0, errCredentials
 	}
 
+	// Results of actions get cached. Errors that are caused by the
+	// worker, as opposed to the action, must therefore not be part of
+	// them. Running the same action again may succeed.
+	if err := resultStatus.Err(); isWorkerError(err) {
+		result.Discard()
+		return nil, 0, 0, err
+	}
+
 	// Attach timings of the phases that were reached. If setup
 	// failed, only the start of the action is known. Once the
 	// command has been run, all phases complete. Timestamps are
@@ -824,8 +848,8 @@ func (e *localExecutor) Execute(ctx context.Context, action *model_executewithst
 	resultReference := model_core.CopyDecodable(createdResult, localResultReference)
 
 	resultCode := remoteworker_pb.CurrentState_Completed_SUCCEEDED
-	if resultStatusCode != codes.OK {
-		if resultStatusCode == codes.DeadlineExceeded {
+	if resultStatus.Code() != codes.OK {
+		if resultStatus.Code() == codes.DeadlineExceeded {
 			resultCode = remoteworker_pb.CurrentState_Completed_TIMED_OUT
 		} else {
 			resultCode = remoteworker_pb.CurrentState_Completed_FAILED
