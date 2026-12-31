@@ -675,7 +675,7 @@ func TestStoreConcurrentUploadObject(t *testing.T) {
 				if upload%3 == 1 {
 					providedContents = contents
 				}
-				if _, err := store.UploadObject(t.Context(), contents.GetLocalReference(), providedContents, leases /* wantContentsIfIncomplete = */, false /* renewLeases = */, false); err != nil {
+				if _, err := store.UploadObject(t.Context(), contents.GetLocalReference(), providedContents, leases, false, false); err != nil {
 					t.Error(err)
 					return
 				}

@@ -227,6 +227,20 @@ func TestOCIFetcher(t *testing.T) {
 		require.EqualError(t, err, "rpc error: code = PermissionDenied desc = Received HTTP response \"403 Forbidden\"")
 	})
 
+	t.Run("RegistryRejectsCredentials", func(t *testing.T) {
+		// If the registry rejects the credentials of the build,
+		// the error should be returned as is, so that no result
+		// is stored that depends on the credentials.
+		registry := newTestOCIRegistry(t, "library/ubuntu")
+		registry.statusCode = http.StatusForbidden
+		fetcher := model_fetch.NewOCIFetcher(nil, testOCIClient(registry))
+		_, err := fetchAll(t, fetcher, "oci://"+registry.host+"/library/ubuntu/blobs/"+testOCIDigest, credentialSourceFunc(func(url *url.URL) (http.Header, error) {
+			return http.Header{"Authorization": {"Bearer expired-token"}}, nil
+		}))
+		blobURL := "https://" + registry.host + "/v2/library/ubuntu/blobs/" + testOCIDigest
+		require.EqualError(t, err, "rpc error: code = PermissionDenied desc = Received HTTP response \"403 Forbidden\" for \""+blobURL+"\", which was sent with credentials")
+	})
+
 	t.Run("Credentials", func(t *testing.T) {
 		// Credentials of the build should only be obtained for
 		// the registry, and not for its mirrors.

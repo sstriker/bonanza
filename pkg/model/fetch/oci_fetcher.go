@@ -159,11 +159,13 @@ func (f *ociFetcher) Fetch(ctx context.Context, rawURL string, headers protoreco
 				endpointURL: endpointURL,
 			}, sizeBytes, nil
 		}
-		if isRegistry && (errors.As(err, &credentialsError{}) || errors.As(err, &accessDeniedError{})) {
+		if isRegistry && (errors.As(err, &credentialsError{}) || errors.As(err, &credentialsRejectedError{}) || errors.As(err, &accessDeniedError{})) {
 			// Credentials for the registry could not be
-			// obtained, or the registry denied access.
-			// Return the error as is, so that the builder
-			// can explain how to provide credentials.
+			// obtained or were rejected, or the registry
+			// denied access. Return the error as is, so
+			// that no result is stored that depends on the
+			// credentials, and the builder can explain how
+			// to provide credentials.
 			return nil, 0, err
 		}
 		if status.Code(err) != codes.NotFound {

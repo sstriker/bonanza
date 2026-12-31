@@ -1813,6 +1813,9 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doRead(thread *eval
 			if err != nil {
 				return nil, fmt.Errorf("invalid contents of file %#v: %w", filePath.GetUNIXString(), err)
 			}
+			if sizeBytes := fileContentsEntry.GetEndBytes(); sizeBytes > maximumLargeStringSizeBytes {
+				return nil, fmt.Errorf("file %#v exceeds the permitted maximum size of %d bytes", filePath.GetUNIXString(), maximumLargeStringSizeBytes)
+			}
 			data, err := mrc.fileReader.FileReadAll(mrc.context, fileContentsEntry)
 			if err != nil {
 				return nil, fmt.Errorf("failed to read file %#v: %w", filePath.GetUNIXString(), err)
