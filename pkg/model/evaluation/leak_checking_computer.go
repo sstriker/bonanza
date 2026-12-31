@@ -39,15 +39,44 @@ func NewLeakCheckingComputer[TReference object.BasicReference, TMetadata model_c
 }
 
 func (c *leakCheckingComputer[TReference, TMetadata]) ComputeValue(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], e Environment[TReference, TMetadata]) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata], error) {
+	return c.callBase(key, e, func(e Environment[TReference, *model_core.LeakCheckingReferenceMetadata[TMetadata]]) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], *model_core.LeakCheckingReferenceMetadata[TMetadata]], error) {
+		return c.Computer.ComputeValue(ctx, key, e)
+	})
+}
+
+func (c *leakCheckingComputer[TReference, TMetadata]) GetIdentity(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference], value model_core.TopLevelMessage[[]byte, TReference], e Environment[TReference, TMetadata]) (IdentityKind, model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata], error) {
+	kind := IdentityIsUnknown
+	identity, err := c.callBase(key, e, func(e Environment[TReference, *model_core.LeakCheckingReferenceMetadata[TMetadata]]) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], *model_core.LeakCheckingReferenceMetadata[TMetadata]], error) {
+		var identity model_core.PatchedMessage[protorecord.Built[protorecord.Message], *model_core.LeakCheckingReferenceMetadata[TMetadata]]
+		var err error
+		kind, identity, err = c.Computer.GetIdentity(ctx, key, value, e)
+		if err == nil && kind != IdentityIsIdentifyingValue {
+			// Only identifying values are returned as a
+			// message.
+			identity = model_core.NewSimplePatchedMessage[*model_core.LeakCheckingReferenceMetadata[TMetadata]](protorecord.Built[protorecord.Message]{})
+		}
+		return identity, err
+	})
+	if err != nil {
+		return IdentityIsUnknown, model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata]{}, err
+	}
+	return kind, identity, nil
+}
+
+// callBase calls into the base computer with an environment that keeps
+// track of the ReferenceMetadata objects that are created. The
+// ReferenceMetadata objects of the message that is returned are
+// unwrapped. An error is returned if any others leaked.
+func (c *leakCheckingComputer[TReference, TMetadata]) callBase(
+	key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, TReference],
+	e Environment[TReference, TMetadata],
+	call func(e Environment[TReference, *model_core.LeakCheckingReferenceMetadata[TMetadata]]) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], *model_core.LeakCheckingReferenceMetadata[TMetadata]], error),
+) (model_core.PatchedMessage[protorecord.Built[protorecord.Message], TMetadata], error) {
 	objectManager := model_core.NewLeakCheckingObjectManager(e, c.captureStackTraces)
-	value, err := c.Computer.ComputeValue(
-		ctx,
-		key,
-		&leakCheckingEnvironment[TReference, TMetadata]{
-			ObjectManager: objectManager,
-			environment:   e,
-		},
-	)
+	value, err := call(&leakCheckingEnvironment[TReference, TMetadata]{
+		ObjectManager: objectManager,
+		environment:   e,
+	})
 	if err != nil {
 		if leaks := objectManager.GetCurrentValidMetadataCount(); leaks != 0 {
 			c.reportLeaks(objectManager, key, leaks, err)

@@ -139,6 +139,10 @@ message UploadDagsRequest {
 
       // Cryptographic signature of the tag.
       bytes signature = 3;
+
+      // Whether the value of the tag is a claim. See
+      // bonanza.storage.tag.Value.keep_first.
+      bool keep_first = 4;
     }
 
     // If set, assign a tag to the root of the DAG, so that it can
@@ -304,6 +308,12 @@ message UploadDagsResponse {
     // writing one of its child objects, status.code is set to
     // CANCELLED.
     google.rpc.Status status = 2;
+
+    // If the tag is a claim (i.e., bonanza.storage.tag.Value.keep_first
+    // is set), writing it succeeded, and the tag holds another claim
+    // afterwards, that claim. A claim that was not stored is not a
+    // failure.
+    bonanza.storage.tag.SignedValue signed_value = 3;
   }
 
   oneof type {

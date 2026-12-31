@@ -1,0 +1,55 @@
+package evaluation
+
+import (
+	"context"
+
+	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/storage/object"
+)
+
+// GetImpureKeysForTesting returns the references of the impure keys of
+// the graphlet of a key that has been evaluated. These are the keys
+// whose claims are listed when the graphlet is written.
+func (rc *RecursiveComputer[TReference, TMetadata]) GetImpureKeysForTesting(ks *KeyState[TReference, TMetadata]) []object.LocalReference {
+	rc.lock.RLock()
+	defer rc.lock.RUnlock()
+	impureKeys := ks.valueState.getImpureKeys().getClaims()
+	keyReferences := make([]object.LocalReference, 0, len(impureKeys))
+	for _, claim := range impureKeys {
+		keyReferences = append(keyReferences, claim.keyReference)
+	}
+	return keyReferences
+}
+
+// EvaluateRestartingIfSupersededForTesting performs a build in the same
+// way as the executor does, restarting it if it is superseded. It
+// returns the number of attempts.
+func EvaluateRestartingIfSupersededForTesting[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	ctx context.Context,
+	newRecursiveComputer func(verifyListedClaims bool) (*RecursiveComputer[TReference, TMetadata], RecursiveComputerEvaluationQueues[TReference, TMetadata], []*KeyState[TReference, TMetadata]),
+) (int, error) {
+	attempts := 0
+	_, errAttempt, err := evaluateRestartingIfSuperseded(
+		ctx,
+		func(verifyListedClaims bool) (evaluationAttempt[TReference, TMetadata], error) {
+			attempts++
+			recursiveComputer, queues, requestedKeyStates := newRecursiveComputer(verifyListedClaims)
+			return evaluationAttempt[TReference, TMetadata]{
+				recursiveComputer:  recursiveComputer,
+				queues:             queues,
+				requestedKeyStates: requestedKeyStates,
+			}, nil
+		},
+		func(ctx context.Context, attempt evaluationAttempt[TReference, TMetadata]) error {
+			return evaluateAndUpload(ctx, attempt, 1, func(ctx context.Context) error {
+				<-ctx.Done()
+				return nil
+			})
+		},
+		func(ctx context.Context) error { return nil },
+	)
+	if err != nil {
+		return attempts, err
+	}
+	return attempts, errAttempt
+}

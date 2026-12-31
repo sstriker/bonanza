@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	model_core "bonanza.build/pkg/model/core"
@@ -13,6 +14,7 @@ import (
 	dag_pb "bonanza.build/pkg/proto/storage/dag"
 	object_pb "bonanza.build/pkg/proto/storage/object"
 	"bonanza.build/pkg/storage/object"
+	"bonanza.build/pkg/storage/tag"
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/eviction"
@@ -647,5 +649,121 @@ func TestObjectPool(t *testing.T) {
 		require.Equal(t, codes.PermissionDenied, grpc_status.Code(tagUpdater.UpdateTag(context.Background(), [32]byte{}, buffered.Reference{
 			LocalReference: leaf1.LocalReference,
 		})))
+	})
+	t.Run("ClaimTag", func(t *testing.T) {
+		// Claims are written with keep_first set, and the
+		// caller waits for storage to report which value the
+		// tag holds.
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 10, nil)
+		privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		tagUpdater := buffered.NewTagBoundUpdater(h.pool, privateKey, clock.SystemClock)
+		var keyHash [32]byte
+		keyHash[0] = 42
+
+		// A claim that is kept. Storage only returns a claim if
+		// it keeps another one.
+		reference := h.capture(leaf1)
+		h.expectInitiateDAG(leaf1.LocalReference)
+		type result struct {
+			reference buffered.Reference
+			err       error
+		}
+		results := make(chan result, 1)
+		go func() {
+			kept, err := tagUpdater.ClaimTag(context.Background(), keyHash, reference)
+			results <- result{reference: kept, err: err}
+		}()
+		require.True(t, h.expectRequest().GetInitiateDag().GetRootTag().GetKeepFirst())
+		h.requestAndExpectContents(0, leaf1)
+		h.finalizeObject(0, 1, nil)
+		h.respond(dag_pb.UploadDagsResponse_builder{
+			FinalizeTag: dag_pb.UploadDagsResponse_FinalizeTag_builder{
+				RootReferenceIndex: 1,
+			}.Build(),
+		}.Build())
+		r := <-results
+		require.NoError(t, r.err)
+		require.Equal(t, reference, r.reference)
+
+		// A claim that loses to one that was stored before.
+		// The reference of the stored claim is returned.
+		otherValue := tag.Value{
+			Reference: leaf2.LocalReference,
+			Timestamp: time.Unix(1000, 0),
+			KeepFirst: true,
+		}
+		otherSignedValue, err := otherValue.Sign(privateKey, keyHash)
+		require.NoError(t, err)
+		go func() {
+			kept, err := tagUpdater.ClaimTag(context.Background(), keyHash, reference)
+			results <- result{reference: kept, err: err}
+		}()
+		require.True(t, h.expectRequest().GetInitiateDag().GetRootTag().GetKeepFirst())
+		h.finalizeObject(2, 0, nil)
+		h.respond(dag_pb.UploadDagsResponse_builder{
+			FinalizeTag: dag_pb.UploadDagsResponse_FinalizeTag_builder{
+				RootReferenceIndex: 2,
+				SignedValue:        otherSignedValue.ToProto(),
+			}.Build(),
+		}.Build())
+		r = <-results
+		require.NoError(t, r.err)
+		require.Equal(t, leaf2.LocalReference, r.reference.LocalReference)
+		require.NoError(t, h.pool.FlushTags(context.Background()))
+		h.close()
+	})
+
+	t.Run("ClaimTagPrioritized", func(t *testing.T) {
+		// If all slots for DAGs are in use, a claim is sent as
+		// soon as one of them is finalized, before tags and
+		// objects that were queued earlier. The test runs in a
+		// bubble, so that it can wait for the claim to be
+		// queued before the slot is freed.
+		synctest.Test(t, func(t *testing.T) {
+			h := newObjectPoolHarness(t, ctrl, object.Unlimited, 1, nil)
+			privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+			tagUpdater := buffered.NewTagBoundUpdater(h.pool, privateKey, clock.SystemClock)
+
+			h.capture(leaf1)
+			h.expectInitiateDAG(leaf1.LocalReference)
+			h.capture(leaf2)
+			require.NoError(t, tagUpdater.UpdateTag(context.Background(), [32]byte{1}, buffered.Reference{
+				LocalReference: leaf1.LocalReference,
+			}))
+			go tagUpdater.ClaimTag(context.Background(), [32]byte{2}, buffered.Reference{
+				LocalReference: leaf1.LocalReference,
+			})
+			synctest.Wait()
+			h.expectNoRequest()
+
+			h.requestAndExpectContents(0, leaf1)
+			h.finalizeObject(0, 0, nil)
+			require.True(t, h.expectRequest().GetInitiateDag().GetRootTag().GetKeepFirst())
+			h.close()
+		})
+	})
+
+	t.Run("ClaimTagStreamFailure", func(t *testing.T) {
+		// If the stream fails, callers waiting for claims are
+		// woken up with the error.
+		h := newObjectPoolHarness(t, ctrl, object.Unlimited, 10, nil)
+		privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		tagUpdater := buffered.NewTagBoundUpdater(h.pool, privateKey, clock.SystemClock)
+
+		errs := make(chan error, 2)
+		for i := range 2 {
+			go func() {
+				_, err := tagUpdater.ClaimTag(context.Background(), [32]byte{byte(i)}, buffered.Reference{
+					LocalReference: leaf1.LocalReference,
+				})
+				errs <- err
+			}()
+		}
+		require.NotNil(t, h.expectRequest().GetInitiateDag())
+		h.finalizeObject(0, 0, grpc_status.New(codes.Internal, "Disk on fire").Proto())
+		for range 2 {
+			require.Equal(t, codes.Internal, grpc_status.Code(<-errs))
+		}
+		require.Equal(t, codes.Internal, grpc_status.Code(<-h.errChan))
 	})
 }

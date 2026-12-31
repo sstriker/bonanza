@@ -67,9 +67,16 @@ func (r *resolver[TNamespace]) ResolveTag(ctx context.Context, namespace TNamesp
 	// but announce it as being incomplete. This should cause lease
 	// renewing to replicate the tag to the other replica. We do the
 	// same thing if the tag is present in both replicas, but having
-	// a different value. There we prefer returning the newest value.
+	// a different value. There we prefer returning the newest value,
+	// or for claims the one that storage keeps.
 	if foundA && foundB {
 		if !signedValueA.Equal(signedValueB) {
+			if signedValueA.Value.KeepFirst && signedValueB.Value.KeepFirst {
+				if tag.CompareClaims(&signedValueA, &signedValueB) < 0 {
+					return signedValueA, false, nil
+				}
+				return signedValueB, false, nil
+			}
 			tA, tB := signedValueA.Value.Timestamp, signedValueB.Value.Timestamp
 			if tA.After(tB) {
 				return signedValueA, false, nil

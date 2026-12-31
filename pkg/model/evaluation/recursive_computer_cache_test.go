@@ -26,6 +26,7 @@ import (
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/clock"
+	"github.com/buildbarn/bb-storage/pkg/eviction"
 	"github.com/buildbarn/bb-storage/pkg/program"
 	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
@@ -43,12 +44,29 @@ type cacheTestStorage struct {
 	lock    sync.Mutex
 	objects map[object.LocalReference]*object.Contents
 	tags    map[[sha256.Size]byte]object.LocalReference
+	// Timestamps of the claims in tags, and the timestamp with
+	// which the last claim was signed.
+	claimTimestamps    map[[sha256.Size]byte]time.Time
+	nextClaimTimestamp time.Time
 
 	// The number of times ResolveTag() was called.
 	resolvedTagsCount int
+	// The number of times ReadObject() was called, by reference.
+	readObjectsCounts map[object.LocalReference]int
+	// The number of times CaptureCreatedObject() was called, by
+	// reference.
+	capturedObjectsCounts map[object.LocalReference]int
 
 	// If set, called by UpdateTag() before the tag is written.
 	onUpdateTag func()
+
+	// If set, called by ClaimTag() before the claim is written.
+	onClaimTag func(keyHash [sha256.Size]byte, reference object.LocalReference)
+	// If set, claims are signed before onClaimTag is called, as
+	// opposed to when they arrive.
+	signBeforeOnClaimTag bool
+	// If set, called by ResolveTag() before the tag is resolved.
+	onResolveTag func(keyHash [sha256.Size]byte) error
 
 	// Number of calls to UpdateTag(), which allows tests to check
 	// which results are written to the cache.
@@ -67,8 +85,12 @@ func (s *cacheTestStorage) takeUpdatedTagsCount() int {
 
 func newCacheTestStorage() *cacheTestStorage {
 	return &cacheTestStorage{
-		objects: map[object.LocalReference]*object.Contents{},
-		tags:    map[[sha256.Size]byte]object.LocalReference{},
+		objects:               map[object.LocalReference]*object.Contents{},
+		readObjectsCounts:     map[object.LocalReference]int{},
+		capturedObjectsCounts: map[object.LocalReference]int{},
+		tags:                  map[[sha256.Size]byte]object.LocalReference{},
+		claimTimestamps:       map[[sha256.Size]byte]time.Time{},
+		nextClaimTimestamp:    time.Unix(1000, 0),
 	}
 }
 
@@ -79,6 +101,7 @@ func (cacheTestMetadata) Discard() {}
 func (s *cacheTestStorage) CaptureCreatedObject(ctx context.Context, createdObject model_core.CreatedObject[model_core.ReferenceMetadata]) (model_core.ReferenceMetadata, error) {
 	s.lock.Lock()
 	s.objects[createdObject.Contents.GetLocalReference()] = createdObject.Contents
+	s.capturedObjectsCounts[createdObject.Contents.GetLocalReference()]++
 	s.lock.Unlock()
 	return cacheTestMetadata{}, nil
 }
@@ -94,6 +117,7 @@ func (*cacheTestStorage) ReferenceObject(capturedObject model_core.MetadataEntry
 func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.LocalReference) (model_core.Message[[]byte, object.LocalReference], error) {
 	s.lock.Lock()
 	contents, ok := s.objects[reference]
+	s.readObjectsCounts[reference]++
 	s.lock.Unlock()
 	if !ok {
 		return model_core.Message[[]byte, object.LocalReference]{}, status.Error(codes.NotFound, "Object not found")
@@ -102,6 +126,11 @@ func (s *cacheTestStorage) ReadObject(ctx context.Context, reference object.Loca
 }
 
 func (s *cacheTestStorage) ResolveTag(ctx context.Context, keyHash [sha256.Size]byte) (object.LocalReference, error) {
+	if s.onResolveTag != nil {
+		if err := s.onResolveTag(keyHash); err != nil {
+			return object.LocalReference{}, err
+		}
+	}
 	s.lock.Lock()
 	defer s.lock.Unlock()
 	s.resolvedTagsCount++
@@ -121,6 +150,36 @@ func (s *cacheTestStorage) UpdateTag(ctx context.Context, keyHash [sha256.Size]b
 	s.updatedTagsCount++
 	s.lock.Unlock()
 	return nil
+}
+
+// ClaimTag keeps the claim that was signed first. Claims are signed in
+// the order in which they arrive. If claims were signed at the same
+// time, the stored claim stays.
+func (s *cacheTestStorage) ClaimTag(ctx context.Context, keyHash [sha256.Size]byte, reference object.LocalReference) (object.LocalReference, error) {
+	var timestamp time.Time
+	sign := func() {
+		if timestamp.IsZero() {
+			s.nextClaimTimestamp = s.nextClaimTimestamp.Add(time.Second)
+			timestamp = s.nextClaimTimestamp
+		}
+	}
+	s.lock.Lock()
+	if s.signBeforeOnClaimTag {
+		sign()
+	}
+	s.lock.Unlock()
+	if s.onClaimTag != nil {
+		s.onClaimTag(keyHash, reference)
+	}
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	sign()
+	if kept, ok := s.tags[keyHash]; ok && !timestamp.Before(s.claimTimestamps[keyHash]) {
+		return kept, nil
+	}
+	s.tags[keyHash] = reference
+	s.claimTimestamps[keyHash] = timestamp
+	return reference, nil
 }
 
 // cacheTestClock is a clock whose time can be adjusted by tests.
@@ -152,6 +211,13 @@ type cacheTestComputer struct {
 	// Keys whose evaluation function calls TaintValue() if, and
 	// only if, any of its dependencies are missing.
 	taintedWhileMissingDependenciesKeys map[uint32]bool
+	isImpure  func(key uint32) bool
+	identity  func(key, value uint32) uint32
+	// Keys that are the identifying keys of impure keys.
+	identifiesImpure func(key uint32) bool
+	// Keys whose evaluation fails once their dependencies are
+	// available.
+	fails func(key uint32) bool
 
 	lock        sync.Mutex
 	evaluations map[uint32]int
@@ -202,6 +268,9 @@ func (c *cacheTestComputer) ComputeValue(ctx context.Context, key model_core.Top
 	if c.taintedKeys[n] {
 		e.TaintValue()
 	}
+	if c.fails != nil && c.fails(n) {
+		return model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, status.Errorf(codes.Internal, "Evaluation of key %d failed", n)
+	}
 	return protoValue(
 		&wrapperspb.UInt32Value{Value: v},
 	), nil
@@ -211,9 +280,28 @@ func (*cacheTestComputer) ComputeObject(keyTypeName string, value model_core.Top
 	panic("values do not have objects")
 }
 
-func (c *cacheTestComputer) IsLookup(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) bool {
+func (c *cacheTestComputer) GetKeyProperties(key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference]) model_evaluation.KeyProperties {
 	n, ok := decodeTestKey(key).(*wrapperspb.UInt32Value)
-	return ok && c.isLookup != nil && c.isLookup(n.Value)
+	return model_evaluation.KeyProperties{
+		IsLookup:         ok && c.isLookup != nil && c.isLookup(n.Value),
+		IsImpure:         ok && c.isImpure != nil && c.isImpure(n.Value),
+		IdentifiesImpure: ok && c.identifiesImpure != nil && c.identifiesImpure(n.Value),
+	}
+}
+
+// GetIdentity returns that values of impure keys identify themselves,
+// unless a function is provided that computes their identity.
+func (c *cacheTestComputer) GetIdentity(ctx context.Context, key model_core.TopLevelMessage[model_core_pb.TopLevelAnyView, object.LocalReference], value model_core.TopLevelMessage[[]byte, object.LocalReference], e model_evaluation.Environment[object.LocalReference, model_core.ReferenceMetadata]) (model_evaluation.IdentityKind, model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata], error) {
+	if c.identity == nil {
+		return model_evaluation.IdentityIsValue, model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, nil
+	}
+	var v wrapperspb.UInt32Value
+	if err := unmarshalTestMessage(value.Message, &v); err != nil {
+		return model_evaluation.IdentityIsUnknown, model_core.PatchedMessage[protorecord.Built[protorecord.Message], model_core.ReferenceMetadata]{}, err
+	}
+	return model_evaluation.IdentityIsIdentifyingValue, protoValue(&wrapperspb.UInt32Value{
+		Value: c.identity(decodeTestKey(key).(*wrapperspb.UInt32Value).Value, v.Value),
+	}), nil
 }
 
 // cacheTestHarness can be used to perform successive builds that
@@ -225,6 +313,8 @@ type cacheTestHarness struct {
 	lookupResultReader        model_parser.MessageObjectReader[object.LocalReference, model_evaluation_cache_pb.LookupResultView]
 	lookupResultInitialReader model_parser.MessageObjectReader[object.LocalReference, model_evaluation_cache_pb.LookupResult_InitialView]
 	keysReader                model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_pb.KeysView]]
+	impureEvaluationsReader   model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]]
+	evaluationReader          model_parser.MessageObjectReader[object.LocalReference, model_evaluation_pb.EvaluationView]
 	cacheDeterministicEncoder model_encoding.DeterministicBinaryEncoder
 	cacheKeyedEncoder         model_encoding.KeyedBinaryEncoder
 	builds                    int
@@ -248,6 +338,25 @@ type cacheTestHarness struct {
 	// key is trivial. This is never the case for the key that is used
 	// to obtain the value of the root key.
 	isLookup func(key uint32) bool
+
+	// If set, called to determine whether a key is impure.
+	isImpure func(key uint32) bool
+
+	// If set, called to compute the identity of a value of an
+	// impure key. Otherwise, values identify themselves.
+	identity func(key, value uint32) uint32
+
+	// If set, called to determine whether a key is the identifying
+	// key of an impure key.
+	identifiesImpure func(key uint32) bool
+
+	// If set, called to determine whether the evaluation of a key
+	// fails once its dependencies are available.
+	fails func(key uint32) bool
+
+	// If set, builds performed by build() bind impure keys to the
+	// claims that storage keeps.
+	verifyListedClaims bool
 
 	// Keys to request during the next build, in addition to the one
 	// that is used to obtain the value of the root key.
@@ -276,7 +385,13 @@ const (
 )
 
 func newCacheTestHarness(t *testing.T) *cacheTestHarness {
-	storage := newCacheTestStorage()
+	return newCacheTestHarnessWithStorage(newCacheTestStorage())
+}
+
+// newCacheTestHarnessWithStorage creates a harness for performing
+// builds against existing storage. Harnesses sharing storage behave
+// like builders sharing a cluster.
+func newCacheTestHarnessWithStorage(storage *cacheTestStorage) *cacheTestHarness {
 	cacheDeterministicEncoder := util.Must(model_encoding.NewEncryptingDeterministicBinaryEncoder(
 		bytes.Repeat([]byte{0x42}, 32),
 		nil,
@@ -319,8 +434,56 @@ func newCacheTestHarness(t *testing.T) *cacheTestHarness {
 				model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_evaluation_pb.KeysView]](),
 			),
 		),
+		evaluationReader: model_parser.NewParsedObjectReader(
+			storage,
+			model_parser.NewChainedObjectParser(
+				model_parser.NewEncodedObjectParser[object.LocalReference](cacheDeterministicEncoder),
+				model_parser.NewProtoObjectParser[object.LocalReference, model_evaluation_pb.EvaluationView](),
+			),
+		),
+		impureEvaluationsReader: model_parser.NewParsedObjectReader(
+			storage,
+			model_parser.NewChainedObjectParser(
+				model_parser.NewEncodedObjectParser[object.LocalReference](cacheDeterministicEncoder),
+				model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]](),
+			),
+		),
 		cacheDeterministicEncoder: cacheDeterministicEncoder,
 		cacheKeyedEncoder:         cacheKeyedEncoder,
+	}
+}
+
+// poolImpureEvaluations makes the harness read lists of claims through
+// a parsed object pool, as builders do, so that it keeps the objects of
+// lists that it reads or writes across builds.
+func (h *cacheTestHarness) poolImpureEvaluations() {
+	h.impureEvaluationsReader = model_parser.LookupParsedObjectReader(
+		model_parser.NewParsedObjectPoolIngester[object.LocalReference](
+			model_parser.NewParsedObjectPool(eviction.NewLRUSet[model_parser.ParsedObjectEvictionKey](), 1000, 1<<20),
+			h.storage,
+		),
+		model_parser.NewChainedObjectParser(
+			model_parser.NewEncodedObjectParser[object.LocalReference](h.cacheDeterministicEncoder),
+			model_parser.NewProtoObjectParser[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]](),
+		),
+	)
+}
+
+// failingImpureEvaluationsReader is a reader of lists of claims of
+// which every read fails.
+type failingImpureEvaluationsReader struct {
+	model_parser.MessageObjectReader[object.LocalReference, list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView]]
+}
+
+func (failingImpureEvaluationsReader) ReadObject(ctx context.Context, reference model_core.Decodable[object.LocalReference]) (model_core.Message[list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView], object.LocalReference], error) {
+	return model_core.Message[list_pb.ListView[model_evaluation_cache_pb.LookupResult_ImpureEvaluationsView], object.LocalReference]{}, status.Error(codes.Unavailable, "Storage is unavailable")
+}
+
+// failImpureEvaluationsReads makes every read of a list of claims by
+// the harness fail.
+func (h *cacheTestHarness) failImpureEvaluationsReads() {
+	h.impureEvaluationsReader = failingImpureEvaluationsReader{
+		MessageObjectReader: h.impureEvaluationsReader,
 	}
 }
 
@@ -344,24 +507,11 @@ func cacheTestKeyReference(n uint32) object.LocalReference {
 	return util.Must(model_core.ComputeTopLevelMessageReference(cacheTestKey(n), object.SHA256V1ReferenceFormat))
 }
 
-// build performs a single build, using the provided values for keys
-// for which overrides are present. It returns the value of the root
-// key, and the number of times each key was evaluated.
-func (h *cacheTestHarness) build(
-	ctx context.Context,
-	t *testing.T,
-	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
-	overrides map[uint32]uint32,
-	root uint32,
-) (uint32, map[uint32]int) {
-	computer := &cacheTestComputer{
-		functions:                           functions,
-		root:                                root,
-		isLookup:                            h.isLookup,
-		taintedKeys:                         h.taintedKeys,
-		taintedWhileMissingDependenciesKeys: h.taintedWhileMissingDependenciesKeys,
-		evaluations:                         map[uint32]int{},
-	}
+// newRecursiveComputer creates a RecursiveComputer for a build, and
+// registers the keys of the build. It returns the queues of the
+// RecursiveComputer, and the key state of the key that is used to
+// obtain the value of the root key.
+func (h *cacheTestHarness) newRecursiveComputer(t *testing.T, computer *cacheTestComputer, overrides map[uint32]uint32, verifyListedClaims bool) (*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata], *model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]) {
 	queues := h.queues
 	if queues == nil {
 		queues = model_evaluation.NewSimpleRecursiveComputerEvaluationQueuesFactory[object.LocalReference, model_core.ReferenceMetadata](4).NewQueues()
@@ -404,14 +554,16 @@ func (h *cacheTestHarness) build(
 		h.lookupResultReader,
 		h.lookupResultInitialReader,
 		h.keysReader,
+		h.impureEvaluationsReader,
+		h.evaluationReader,
 		h.cacheDeterministicEncoder,
 		h.cacheKeyedEncoder,
 		h.clock,
 		cacheTestIndirectionMaximumAge,
 		cacheTestMinimumCachedGraphletHeight,
 		hoistedKeys,
+		verifyListedClaims,
 	)
-	h.recursiveComputer = recursiveComputer
 
 	for key, value := range overrides {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(value)))
@@ -422,7 +574,6 @@ func (h *cacheTestHarness) build(
 		require.NoError(t, err)
 	}
 
-	h.builds++
 	probeKeyState, err := recursiveComputer.GetOrCreateKeyState(
 		util.Must(
 			marshalTestTopLevelAny(
@@ -434,10 +585,56 @@ func (h *cacheTestHarness) build(
 	)
 	require.NoError(t, err)
 
-	require.NoError(t, program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+	return recursiveComputer, queues, probeKeyState
+}
+
+// build performs a single build, using the provided values for keys
+// for which overrides are present. It returns the value of the root
+// key, and the number of times each key was evaluated.
+func (h *cacheTestHarness) build(
+	ctx context.Context,
+	t *testing.T,
+	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
+	overrides map[uint32]uint32,
+	root uint32,
+) (uint32, map[uint32]int) {
+	value, evaluations, err := h.tryBuild(ctx, t, functions, overrides, root)
+	require.NoError(t, err)
+	return value, evaluations
+}
+
+// tryBuild performs a build in the same way as build(). If evaluation
+// of the root key fails, the error is returned, and no results are
+// uploaded.
+func (h *cacheTestHarness) tryBuild(
+	ctx context.Context,
+	t *testing.T,
+	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
+	overrides map[uint32]uint32,
+	root uint32,
+) (uint32, map[uint32]int, error) {
+	computer := &cacheTestComputer{
+		functions:        functions,
+		root:             root,
+		isLookup:         h.isLookup,
+		isImpure:         h.isImpure,
+		identity:         h.identity,
+		identifiesImpure: h.identifiesImpure,
+		fails:            h.fails,
+		taintedKeys:      h.taintedKeys,
+		taintedWhileMissingDependenciesKeys: h.taintedWhileMissingDependenciesKeys,
+		evaluations:      map[uint32]int{},
+	}
+	h.builds++
+	recursiveComputer, queues, probeKeyState := h.newRecursiveComputer(t, computer, overrides, h.verifyListedClaims)
+	h.recursiveComputer = recursiveComputer
+
+	if err := program.RunLocal(ctx, func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 		queues.ProcessAllEvaluatableKeys(dependenciesGroup, recursiveComputer)
 		return recursiveComputer.WaitForEvaluation(ctx, probeKeyState)
-	}))
+	}); err != nil {
+		return 0, computer.evaluations, err
+	}
 
 	if h.inspect != nil {
 		h.inspect(recursiveComputer)
@@ -464,7 +661,43 @@ func (h *cacheTestHarness) build(
 			evaluations.Patcher,
 		),
 	)
-	return computer.rootValue, computer.evaluations
+	return computer.rootValue, computer.evaluations, nil
+}
+
+// buildRestarting performs a build in the same way as the executor
+// does: evaluation and uploading happen concurrently, and the build is
+// performed once more if it is superseded. It returns the value of the
+// root key, the number of times each key was evaluated, and the number
+// of attempts.
+func (h *cacheTestHarness) buildRestarting(
+	ctx context.Context,
+	t *testing.T,
+	functions map[uint32]func(get func(uint32) (uint32, bool)) (uint32, bool),
+	overrides map[uint32]uint32,
+	root uint32,
+) (uint32, map[uint32]int, int, error) {
+	computer := &cacheTestComputer{
+		functions:        functions,
+		root:             root,
+		isLookup:         h.isLookup,
+		isImpure:         h.isImpure,
+		identity:         h.identity,
+		identifiesImpure: h.identifiesImpure,
+		fails:            h.fails,
+		taintedKeys:      h.taintedKeys,
+		taintedWhileMissingDependenciesKeys: h.taintedWhileMissingDependenciesKeys,
+		evaluations:      map[uint32]int{},
+	}
+	h.builds++
+	attempts, err := model_evaluation.EvaluateRestartingIfSupersededForTesting(
+		ctx,
+		func(verifyListedClaims bool) (*model_evaluation.RecursiveComputer[object.LocalReference, model_core.ReferenceMetadata], model_evaluation.RecursiveComputerEvaluationQueues[object.LocalReference, model_core.ReferenceMetadata], []*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]) {
+			recursiveComputer, queues, probeKeyState := h.newRecursiveComputer(t, computer, overrides, verifyListedClaims)
+			h.recursiveComputer = recursiveComputer
+			return recursiveComputer, queues, []*model_evaluation.KeyState[object.LocalReference, model_core.ReferenceMetadata]{probeKeyState}
+		},
+	)
+	return computer.rootValue, computer.evaluations, attempts, err
 }
 
 func TestRecursiveComputerCache(t *testing.T) {
@@ -1172,12 +1405,15 @@ func TestRecursiveComputerConcurrentUploadAndGetEvaluations(t *testing.T) {
 		h.lookupResultReader,
 		h.lookupResultInitialReader,
 		h.keysReader,
+		h.impureEvaluationsReader,
+		h.evaluationReader,
 		h.cacheDeterministicEncoder,
 		h.cacheKeyedEncoder,
 		h.clock,
 		cacheTestIndirectionMaximumAge,
 		cacheTestMinimumCachedGraphletHeight,
 		/* hoistedKeys = */ nil,
+		h.verifyListedClaims,
 	)
 	for key := uint32(1); key <= overriddenKeys; key++ {
 		require.NoError(t, recursiveComputer.OverrideKeyState(cacheTestKeyReference(key), cacheTestValue(key)))

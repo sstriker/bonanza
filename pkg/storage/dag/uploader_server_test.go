@@ -27,6 +27,13 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+// returnProvidedSignedValue can be passed to DoAndReturn() of calls to
+// tag.Updater.UpdateTag(), so that the tag holds the value that was
+// provided.
+func returnProvidedSignedValue(ctx context.Context, namespace object.Namespace, key tag.Key, value tag.SignedValue, lease any) (tag.SignedValue, error) {
+	return value, nil
+}
+
 func TestUploaderServer(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(context.Background(), t)
 
@@ -35,6 +42,7 @@ func TestUploaderServer(t *testing.T) {
 	uploaderServer := dag.NewUploaderServer(
 		objectUploader,
 		/* objectStoreSemaphore = */ semaphore.NewWeighted(1),
+		NewMockTagResolver(ctrl),
 		tagUpdater,
 		/* maximumUnfinalizedDAGsCount = */ 5,
 		object.NewLimit(object_pb.Limit_builder{
@@ -445,7 +453,7 @@ func TestUploaderServer(t *testing.T) {
 					},
 				},
 				"Lease",
-			),
+			).DoAndReturn(returnProvidedSignedValue),
 		)
 
 		require.NoError(t, uploaderServer.UploadDags(server))
@@ -604,7 +612,7 @@ func TestUploaderServer(t *testing.T) {
 					},
 				},
 				"Lease",
-			),
+			).DoAndReturn(returnProvidedSignedValue),
 		)
 
 		require.NoError(t, uploaderServer.UploadDags(server))

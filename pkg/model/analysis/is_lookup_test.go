@@ -23,11 +23,11 @@ func TestIsLookup(t *testing.T) {
 		Type() protorecord.Built[messagetype_pb.TypeView]
 	}, key protorecord.PayloadBuilder,
 	) bool {
-		return computer.IsLookup(
+		return computer.GetKeyProperties(
 			model_core.NewSimpleTopLevelMessage[model_core.CreatedObjectTree](
 				protorecord.ToView(model_core.NewTopLevelAny(keyType.Type(), key)),
 			),
-		)
+		).IsLookup
 	}
 
 	t.Run("Fixed", func(t *testing.T) {

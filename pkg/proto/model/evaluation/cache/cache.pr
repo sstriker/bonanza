@@ -115,6 +115,27 @@ message LookupResult {
     google.protobuf.Timestamp contains_indirection_since = 2;
   }
 
+  // A claim that a graphlet was derived from.
+  message ImpureEvaluation {
+    // Reference of the impure key.
+    bytes key_reference = 1;
+
+    // Hash of the key of the tag that holds the claims of the impure
+    // key. The decoding parameters of objects referenced by the tag are
+    // those of claim_reference.
+    bytes claim_tag_key_hash = 2;
+
+    // The claim of the impure key that the build writing the graphlet
+    // used.
+    bonanza.model.core.DecodableReference claim_reference = 3
+        [(bonanza.model.core.object_type) = LookupResult];
+  }
+
+  // Claims that a graphlet was derived from, sorted by key_reference. A
+  // key_reference occurs at most once.
+  alias ImpureEvaluations =
+      bonanza.model.core.btree.Node<ImpureEvaluation, google.protobuf.Empty>;
+
   message HitGraphlet {
     // The graphlet that was computed previously.
     bonanza.model.evaluation.Graphlet graphlet = 1;
@@ -124,6 +145,52 @@ message LookupResult {
     // zero. This is used to decide whether keys depending on the current
     // key hoist or nest it, without needing to traverse the graphlet.
     uint32 height = 2;
+
+    // The claims of impure keys whose values the graphlet depends on,
+    // without having them in its tag key: one entry per impure key
+    // that is not overridden, and that is nested in the graphlet at any
+    // depth, or whose identifying key is its root or is nested in it.
+    // The graphlet may only be used by builds that use claims with the
+    // same identities.
+    bonanza.encoding.protorecord.list.List<ImpureEvaluations>
+        impure_evaluations = 3;
+  }
+
+  // The value of a key of a function that is not pure. It is
+  // returned where hit_value is returned for keys of other functions.
+  //
+  // The tag that refers to this message is the key's claim: storage
+  // keeps the claim that was signed first, and all builds use its
+  // value. The builder that computed the value waits for storage to
+  // answer which claim it keeps before the value is used.
+  //
+  // The claim's tag ends the key's chain of lookup results. Impure
+  // functions must therefore request the same dependencies for equal
+  // values of their dependencies. Otherwise a build could write
+  // MissingDependencies under the tag of a claim, replacing it.
+  message HitImpureValue {
+    // The value that one evaluation of the key yielded, and the keys
+    // of its direct variable dependencies.
+    bonanza.model.evaluation.Evaluation evaluation = 1;
+
+    // What claims of the same key are compared on. Values whose
+    // identity is equal are interchangeable, as the readers of the key
+    // cannot tell them apart. A claim without an identity is malformed.
+    oneof identity {
+      // The key identifies itself: claims are compared on
+      // evaluation.value.
+      google.protobuf.Empty own_value = 2;
+
+      // The value of the key through which all readers observe the
+      // value of the key (e.g., ActionResult for RawActionResult).
+      bonanza.model.core.Opaque identifying_value = 3;
+
+      // The value of the identifying key could not be computed from the
+      // value (e.g., because the action failed). Such an identity is
+      // only equal to another unknown identity if evaluation.value is
+      // equal as well, as readers can't tell equal values apart.
+      google.protobuf.Empty unknown = 4;
+    }
   }
 
   oneof result {
@@ -158,5 +225,10 @@ message LookupResult {
     // This may also be returned as part of the initial lookup if the
     // requested key does not have any dependencies.
     bonanza.model.core.Opaque hit_value = 4;
+
+    // All provided dependencies of the current key, which belongs to a
+    // function that is not pure, match previously observed values.
+    // This is the claim of the key's value.
+    HitImpureValue hit_impure_value = 5;
   }
 }

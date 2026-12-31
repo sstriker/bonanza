@@ -74,7 +74,7 @@ func TestUpdater(t *testing.T) {
 				signedValue,
 				"Lease A",
 			).
-			Return(status.Error(codes.PermissionDenied, "User is not permitted to update tags"))
+			Return(tag.SignedValue{}, status.Error(codes.PermissionDenied, "User is not permitted to update tags"))
 		replicaB.EXPECT().
 			UpdateTag(
 				gomock.Any(),
@@ -82,22 +82,20 @@ func TestUpdater(t *testing.T) {
 				key,
 				signedValue,
 				"Lease B",
-			)
+			).
+			Return(signedValue, nil)
 
-		testutil.RequireEqualStatus(
-			t,
-			status.Error(codes.PermissionDenied, "Replica A: User is not permitted to update tags"),
-			updater.UpdateTag(
-				ctx,
-				namespace,
-				key,
-				signedValue,
-				object_mirrored.Lease[any, any]{
-					LeaseA: "Lease A",
-					LeaseB: "Lease B",
-				},
-			),
+		_, err := updater.UpdateTag(
+			ctx,
+			namespace,
+			key,
+			signedValue,
+			object_mirrored.Lease[any, any]{
+				LeaseA: "Lease A",
+				LeaseB: "Lease B",
+			},
 		)
+		testutil.RequireEqualStatus(t, status.Error(codes.PermissionDenied, "Replica A: User is not permitted to update tags"), err)
 	})
 
 	t.Run("FailureReplicaB", func(t *testing.T) {
@@ -114,7 +112,7 @@ func TestUpdater(t *testing.T) {
 			Do(func(ctx context.Context, namespace object.Namespace, key tag.Key, signedValue tag.SignedValue, lease any) {
 				<-ctx.Done()
 			}).
-			Return(status.Error(codes.Canceled, "Request canceled"))
+			Return(tag.SignedValue{}, status.Error(codes.Canceled, "Request canceled"))
 		replicaB.EXPECT().
 			UpdateTag(
 				gomock.Any(),
@@ -123,22 +121,19 @@ func TestUpdater(t *testing.T) {
 				signedValue,
 				"Lease B",
 			).
-			Return(status.Error(codes.Unavailable, "Server offline"))
+			Return(tag.SignedValue{}, status.Error(codes.Unavailable, "Server offline"))
 
-		testutil.RequireEqualStatus(
-			t,
-			status.Error(codes.Unavailable, "Replica B: Server offline"),
-			updater.UpdateTag(
-				ctx,
-				namespace,
-				key,
-				signedValue,
-				object_mirrored.Lease[any, any]{
-					LeaseA: "Lease A",
-					LeaseB: "Lease B",
-				},
-			),
+		_, err := updater.UpdateTag(
+			ctx,
+			namespace,
+			key,
+			signedValue,
+			object_mirrored.Lease[any, any]{
+				LeaseA: "Lease A",
+				LeaseB: "Lease B",
+			},
 		)
+		testutil.RequireEqualStatus(t, status.Error(codes.Unavailable, "Replica B: Server offline"), err)
 	})
 
 	t.Run("Success", func(t *testing.T) {
@@ -149,7 +144,8 @@ func TestUpdater(t *testing.T) {
 				key,
 				signedValue,
 				"Lease A",
-			)
+			).
+			Return(signedValue, nil)
 		replicaB.EXPECT().
 			UpdateTag(
 				gomock.Any(),
@@ -157,9 +153,10 @@ func TestUpdater(t *testing.T) {
 				key,
 				signedValue,
 				"Lease B",
-			)
+			).
+			Return(signedValue, nil)
 
-		require.NoError(t, updater.UpdateTag(
+		kept, err := updater.UpdateTag(
 			ctx,
 			namespace,
 			key,
@@ -168,6 +165,8 @@ func TestUpdater(t *testing.T) {
 				LeaseA: "Lease A",
 				LeaseB: "Lease B",
 			},
-		))
+		)
+		require.NoError(t, err)
+		require.Equal(t, signedValue, kept)
 	})
 }
