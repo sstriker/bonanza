@@ -6,6 +6,7 @@ import (
 
 	"bonanza.build/pkg/encoding/protorecord"
 	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/evaluation"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
@@ -93,6 +94,7 @@ func TestSelect(t *testing.T) {
 			).Return(testMessageBuilderView[model_analysis_pb.VisibleTarget_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.VisibleTarget_ValueBuilder{}).
 				SetLabel(toLabel))))
 		}
+		expectVisibleTarget("@@main+//settings", configSettingLabel, false)
 		expectVisibleTarget(fromPackage, configSettingLabel, false)
 		expectVisibleTarget("@@main+//settings", flagLabel, true)
 
@@ -232,4 +234,105 @@ func TestSelect(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestSelectConditionVisibility(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(t.Context(), t)
+	bct := newBaseComputerTester(ctrl)
+
+	const (
+		fromPackage        = "@@main+//foo"
+		aliasLabel         = "@@main+//settings:alias"
+		configSettingLabel = "@@other+//:config_setting"
+	)
+
+	newEnvironment := func() *MockSelectEnvironmentForTesting {
+		e := NewMockSelectEnvironmentForTesting(ctrl)
+		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
+		e.EXPECT().GetFileAccessParametersObject(gomock.Any()).Return(bct.newFileReader(), true).AnyTimes()
+		return e
+	}
+	// Aliases should be expanded from within the package containing
+	// the condition, so that the visibility of the condition itself
+	// is ignored.
+	expectAlias := func(e *MockSelectEnvironmentForTesting, value *model_analysis_pb.VisibleTarget_ValueBuilder) {
+		e.EXPECT().GetVisibleTargetValue(
+			eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.VisibleTarget_KeyBuilder {
+				return (&model_analysis_pb.VisibleTarget_KeyBuilder{}).
+					SetFromPackage("@@main+//settings").
+					SetToLabel(aliasLabel)
+			}),
+		).Return(testMessageBuilderView[model_analysis_pb.VisibleTarget_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](value)))
+	}
+	// The target to which the condition refers should be visible
+	// from the package containing the select().
+	configSettingKey := eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.VisibleTarget_KeyBuilder {
+		return (&model_analysis_pb.VisibleTarget_KeyBuilder{}).
+			SetFromPackage(fromPackage).
+			SetToLabel(configSettingLabel)
+	})
+	compute := func(e *MockSelectEnvironmentForTesting, conditionIdentifier string) (model_core.PatchedMessage[*model_analysis_pb.Select_ValueBuilder, model_core.CreatedObjectTree], error) {
+		return bct.computer.ComputeSelectValue(
+			ctx,
+			newBuilderView[model_analysis_pb.Select_KeyView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.Select_KeyBuilder {
+				return (&model_analysis_pb.Select_KeyBuilder{}).
+					SetConditionIdentifiers(protorecord.BuildRepeatedString(conditionIdentifier)).
+					SetFromPackage(fromPackage)
+			}),
+			e,
+		)
+	}
+
+	t.Run("Visible", func(t *testing.T) {
+		e := newEnvironment()
+		expectAlias(e, (&model_analysis_pb.VisibleTarget_ValueBuilder{}).SetLabel(configSettingLabel))
+		e.EXPECT().GetVisibleTargetValue(configSettingKey).
+			Return(testMessageBuilderView[model_analysis_pb.VisibleTarget_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.VisibleTarget_ValueBuilder{}).
+				SetLabel(configSettingLabel))))
+		e.EXPECT().GetTargetProviderValue(
+			eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.TargetProvider_KeyBuilder {
+				return (&model_analysis_pb.TargetProvider_KeyBuilder{}).
+					SetLabel(configSettingLabel).
+					SetProviderIdentifier("@@builtins_core+//:exports.bzl%ConfigSettingInfo")
+			}),
+		).Return(testMessageBuilderView[model_analysis_pb.TargetProvider_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.TargetProvider_ValueBuilder{}).
+			SetFields(newStructFields(
+				[]string{"constraints", "flag_values"},
+				(&model_starlark_pb.ValueBuilder{}).SetDict((&model_starlark_pb.DictBuilder{}).Build()),
+				(&model_starlark_pb.ValueBuilder{}).SetDict((&model_starlark_pb.DictBuilder{}).Build()),
+			).Build()))))
+
+		value, err := compute(e, aliasLabel)
+		require.NoError(t, err)
+		requireEqualBuilders(t, (&model_analysis_pb.Select_ValueBuilder{}).
+			SetConditionIndices(protorecord.BuildRepeatedInt[uint32](0)), value.Message)
+	})
+
+	t.Run("MissingConfigSetting", func(t *testing.T) {
+		// If the config_setting() is not visible, VisibleTarget
+		// fails to evaluate. Its providers should not be
+		// accessed, even if the alias is allowed to do so.
+		e := newEnvironment()
+		expectAlias(e, (&model_analysis_pb.VisibleTarget_ValueBuilder{}).SetLabel(configSettingLabel))
+		e.EXPECT().GetVisibleTargetValue(configSettingKey).
+			Return(model_core.Message[model_analysis_pb.VisibleTarget_ValueView, model_core.CreatedObjectTree]{})
+
+		_, err := compute(e, aliasLabel)
+		require.Equal(t, evaluation.ErrMissingDependency, err)
+	})
+
+	t.Run("None", func(t *testing.T) {
+		// Aliases and label settings may be set to None.
+		e := newEnvironment()
+		expectAlias(e, &model_analysis_pb.VisibleTarget_ValueBuilder{})
+
+		_, err := compute(e, aliasLabel)
+		require.EqualError(t, err, "failed to obtain ConfigSettingInfo provider of target \"@@main+//settings:alias\": condition does not refer to a target")
+	})
+
+	t.Run("UnknownRepo", func(t *testing.T) {
+		_, err := compute(newEnvironment(), "@@[unknown repo 'x' requested from main+]//:y")
+		require.EqualError(t, err, "failed to obtain ConfigSettingInfo provider of target \"@@[unknown repo 'x' requested from main+]//:y\": unknown repo 'x' requested from main+")
+	})
 }
