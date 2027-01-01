@@ -61,7 +61,7 @@ message AnalysisEncoders {
 message ActionResult {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
-      template: "Executing action"
+      template: "Executing action {executeRequest.actionReference}"
     };
     ExecuteRequest execute_request = 1;
   }
@@ -2601,7 +2601,7 @@ message QueryTargets {
 message RawActionResult {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
-      template: "Executing action"
+      template: "Executing action {executeRequest.actionReference}"
     };
     ExecuteRequest execute_request = 1;
   }
@@ -3268,7 +3268,7 @@ message StarlarkValueEncoders {
 message SuccessfulActionResult {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
-      template: "Executing action"
+      template: "Executing action {executeRequest.actionReference}"
     };
     ExecuteRequest execute_request = 1;
   }

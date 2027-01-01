@@ -188,6 +188,49 @@ func TestDescribeKey(t *testing.T) {
 		require.Equal(t, "Downloading https://example.com/a, https://example.org/a", description.String())
 	})
 
+	t.Run("ExecuteRequest", func(t *testing.T) {
+		// Actions should be identified by their reference, both
+		// while executing them, and when they fail.
+		reference := util.Must(model_core.NewDecodable(
+			object.MustNewSHA256V1LocalReference("185e3ff1d1d2c9fd0a5b27bf4c9fe3f3a1f5f4f2f1a4d8c2b6e0a9d7c5b3a191", 100, 0, 0, 0),
+			/* decodingParameters = */ nil,
+		))
+		executeRequest := (&model_analysis_pb.ExecuteRequestBuilder{}).
+			SetActionReference(
+				(&model_core_pb.DecodableReferenceBuilder{}).
+					SetReference(new(model_core_pb.Reference(0))).
+					Build(),
+			).
+			Build()
+		for fullName, key := range map[string]protorecord.PayloadBuilder{
+			"bonanza.model.analysis.ActionResult.Key":           (&model_analysis_pb.ActionResult_KeyBuilder{}).SetExecuteRequest(executeRequest),
+			"bonanza.model.analysis.RawActionResult.Key":        (&model_analysis_pb.RawActionResult_KeyBuilder{}).SetExecuteRequest(executeRequest),
+			"bonanza.model.analysis.SuccessfulActionResult.Key": (&model_analysis_pb.SuccessfulActionResult_KeyBuilder{}).SetExecuteRequest(executeRequest),
+		} {
+			t.Run(fullName, func(t *testing.T) {
+				description, ok, err := model_evaluation.DescribeKey(
+					model_core.NewMessage(
+						analysisTestMessage(t, fullName, key),
+						object.OutgoingReferences[object.LocalReference](object.OutgoingReferencesList[object.LocalReference]{reference.Value}),
+					),
+				)
+				require.NoError(t, err)
+				require.True(t, ok)
+				require.Equal(t, []model_evaluation.MessageDescriptionSegment{
+					{Text: "Executing action "},
+					{
+						Text:    model_core.DecodableLocalReferenceToString(reference),
+						IsField: true,
+						Link: &render.LinkTarget{
+							Reference:  reference,
+							ObjectType: "bonanza.model.command.Action",
+						},
+					},
+				}, description.Segments)
+			})
+		}
+	})
+
 	t.Run("UnsetNestedMessage", func(t *testing.T) {
 		// Placeholders referring to fields of unset messages
 		// should yield default values.
