@@ -252,6 +252,13 @@ func DoBuild(args *arguments.BuildCommand, workspacePath path.Parser) {
 	logger := logging.NewLoggerFromFlags(&args.CommonFlags)
 	commands.ValidateInsideWorkspace(logger, "build", workspacePath)
 
+	// Reject invalid timeouts immediately, as opposed to letting the
+	// first action fail.
+	if args.BuildFlags.ActionTimeout == 0 {
+		logger.Fatal(formatted.Text("--action_timeout must be positive"))
+	}
+	targetActionExecutionTimeout := (&wellknown.DurationBuilder{}).SetSeconds(int64(args.BuildFlags.ActionTimeout))
+
 	workspaceStatus, err := getWorkspaceStatus(
 		context.Background(),
 		workspacePath,
@@ -262,7 +269,7 @@ func DoBuild(args *arguments.BuildCommand, workspacePath path.Parser) {
 		logger.Fatal(formatted.Textf("Failed to obtain workspace status: %s", err))
 	}
 
-	evaluation := Evaluate(logger, &args.CommonFlags, workspacePath, "build", workspaceStatus, func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView {
+	evaluation := Evaluate(logger, &args.CommonFlags, workspacePath, "build", workspaceStatus, targetActionExecutionTimeout, func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView {
 		// Convert the target patterns and tag filters to a
 		// query. This allows target patterns prefixed with "-"
 		// to exclude targets (e.g., "bazel build -- //...
@@ -411,8 +418,8 @@ const (
 // patterns.
 //
 // Commands that don't build any targets can provide
-// DefaultWorkspaceStatus.
-func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspacePath path.Parser, commandName string, workspaceStatus WorkspaceStatus, getRequestedKey func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView) *Evaluation {
+// DefaultWorkspaceStatus, and leave targetActionExecutionTimeout unset.
+func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspacePath path.Parser, commandName string, workspaceStatus WorkspaceStatus, targetActionExecutionTimeout *wellknown.DurationBuilder, getRequestedKey func(currentPackage label.CanonicalPackage) model_core_pb.TopLevelAnyView) *Evaluation {
 	hoistedKeys, err := readHoistedKeysFile(commonFlags.RemoteHoistedKeysFile)
 	if err != nil {
 		logger.Fatal(formatted.Textf("Failed to read --remote_hoisted_keys_file=%#v: %s", commonFlags.RemoteHoistedKeysFile, err))
@@ -664,7 +671,8 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		SetSubruleImplementationWrapperIdentifier(subruleImplementationWrapperIdentifier).
 		SetActionEncoders(protorecord.NewEmbedded(actionEncoders, noLinks)).
 		SetAnalysisEncoders(protorecord.NewEmbedded(analysisEncoders, noLinks)).
-		SetStarlarkValueEncoders(protorecord.NewEmbedded(starlarkValueEncoders, noLinks))
+		SetStarlarkValueEncoders(protorecord.NewEmbedded(starlarkValueEncoders, noLinks)).
+		SetTargetActionExecutionTimeout(targetActionExecutionTimeout.Build())
 	switch commonFlags.LockfileMode {
 	case arguments.LockfileMode_Off:
 	case arguments.LockfileMode_Update:

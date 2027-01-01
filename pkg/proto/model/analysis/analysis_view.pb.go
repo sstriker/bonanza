@@ -2288,6 +2288,10 @@ func (BuildSpecification_ValueView) validate(r protorecord.Region, maximumDepth,
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value", "fetch_platform_pkix_public_key", err)
 			}
+		case 21:
+			if err := protorecord.ValidateMessageField[wellknown.DurationView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value", "target_action_execution_timeout", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -2396,6 +2400,11 @@ func (v BuildSpecification_ValueView) GetFetchPlatformPkixPublicKey() []byte {
 	return payload
 }
 
+// GetTargetActionExecutionTimeout returns the value of field target_action_execution_timeout.
+func (v BuildSpecification_ValueView) GetTargetActionExecutionTimeout() wellknown.DurationView {
+	return wellknown.DurationView{Message: protorecord.GetRecordMessage(v.Message, 21)}
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v BuildSpecification_ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -2412,7 +2421,7 @@ func (v BuildSpecification_ValueView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v BuildSpecification_ValueView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x3fdfec, 0x2618e4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x7fdfec, 0x6618e4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return BuildSpecification_Value_ModuleView{Message: element}.HasUnknownFields()
@@ -2432,6 +2441,8 @@ func (v BuildSpecification_ValueView) HasUnknownFields() bool {
 			return encoding.BinaryEncoderView{Message: element}.HasUnknownFields()
 		case 17:
 			return encoding.BinaryEncoderView{Message: element}.HasUnknownFields()
+		case 21:
+			return wellknown.DurationView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -30942,6 +30953,252 @@ func (v TargetActionCommand_ValueView) HasUnknownFields() bool {
 		switch num {
 		case 1:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// TargetActionExecutionTimeoutView is a read-only view of message bonanza.model.analysis.TargetActionExecutionTimeout.
+type TargetActionExecutionTimeoutView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (TargetActionExecutionTimeoutView) FromValidatedRegion(r protorecord.Region) TargetActionExecutionTimeoutView {
+	return TargetActionExecutionTimeoutView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.TargetActionExecutionTimeout. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (TargetActionExecutionTimeoutView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("TargetActionExecutionTimeout").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.TargetActionExecutionTimeout
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v TargetActionExecutionTimeoutView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (TargetActionExecutionTimeoutView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return TargetActionExecutionTimeoutView{}, err
+	}
+	return TargetActionExecutionTimeoutView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.TargetActionExecutionTimeout.
+func (TargetActionExecutionTimeoutView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v TargetActionExecutionTimeoutView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v TargetActionExecutionTimeoutView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v TargetActionExecutionTimeoutView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+}
+
+// TargetActionExecutionTimeout_KeyView is a read-only view of message bonanza.model.analysis.TargetActionExecutionTimeout.Key.
+type TargetActionExecutionTimeout_KeyView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (TargetActionExecutionTimeout_KeyView) FromValidatedRegion(r protorecord.Region) TargetActionExecutionTimeout_KeyView {
+	return TargetActionExecutionTimeout_KeyView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.TargetActionExecutionTimeout.Key. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (TargetActionExecutionTimeout_KeyView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("TargetActionExecutionTimeout").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Key").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.TargetActionExecutionTimeout.Key
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v TargetActionExecutionTimeout_KeyView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (TargetActionExecutionTimeout_KeyView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return TargetActionExecutionTimeout_KeyView{}, err
+	}
+	return TargetActionExecutionTimeout_KeyView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.TargetActionExecutionTimeout.Key.
+func (TargetActionExecutionTimeout_KeyView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v TargetActionExecutionTimeout_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v TargetActionExecutionTimeout_KeyView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v TargetActionExecutionTimeout_KeyView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+}
+
+// TargetActionExecutionTimeout_ValueView is a read-only view of message bonanza.model.analysis.TargetActionExecutionTimeout.Value.
+type TargetActionExecutionTimeout_ValueView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (TargetActionExecutionTimeout_ValueView) FromValidatedRegion(r protorecord.Region) TargetActionExecutionTimeout_ValueView {
+	return TargetActionExecutionTimeout_ValueView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.TargetActionExecutionTimeout.Value. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (TargetActionExecutionTimeout_ValueView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("TargetActionExecutionTimeout").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.TargetActionExecutionTimeout.Value
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v TargetActionExecutionTimeout_ValueView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (TargetActionExecutionTimeout_ValueView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return TargetActionExecutionTimeout_ValueView{}, err
+	}
+	return TargetActionExecutionTimeout_ValueView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.TargetActionExecutionTimeout.Value.
+func (TargetActionExecutionTimeout_ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[wellknown.DurationView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.TargetActionExecutionTimeout.Value", "execution_timeout", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetExecutionTimeout returns the value of field execution_timeout.
+func (v TargetActionExecutionTimeout_ValueView) GetExecutionTimeout() wellknown.DurationView {
+	return wellknown.DurationView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v TargetActionExecutionTimeout_ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v TargetActionExecutionTimeout_ValueView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v TargetActionExecutionTimeout_ValueView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return wellknown.DurationView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})

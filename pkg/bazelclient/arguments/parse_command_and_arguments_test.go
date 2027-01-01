@@ -599,6 +599,34 @@ func TestParseCommandAndArguments(t *testing.T) {
 		})
 	})
 
+	t.Run("ActionTimeout", func(t *testing.T) {
+		parse := func(args ...string) (uint32, error) {
+			command, err := arguments.ParseCommandAndArguments(
+				arguments.ConfigurationDirectives{},
+				"linux",
+				append([]string{"build"}, args...),
+			)
+			if err != nil {
+				return 0, err
+			}
+			return command.(*arguments.BuildCommand).BuildFlags.ActionTimeout, nil
+		}
+
+		actual, err := parse()
+		require.NoError(t, err)
+		require.Equal(t, uint32(3600), actual)
+
+		actual, err = parse("--action_timeout=7200")
+		require.NoError(t, err)
+		require.Equal(t, uint32(7200), actual)
+
+		_, err = parse("--action_timeout=2h")
+		require.Equal(t, arguments.FlagInvalidIntegerValueError{
+			Flag:  "--action_timeout",
+			Value: "2h",
+		}, err)
+	})
+
 	t.Run("TrainHoistedKeys", func(t *testing.T) {
 		parse := func(args ...string) (uint32, error) {
 			command, err := arguments.ParseCommandAndArguments(

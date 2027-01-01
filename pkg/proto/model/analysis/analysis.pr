@@ -357,6 +357,15 @@ message BuildSpecification {
     // sources, and through repository_ctx.download() in PKIX, ASN.1 DER
     // form.
     bytes fetch_platform_pkix_public_key = 15;
+
+    // The timeout that workers need to enforce when executing actions
+    // of targets. It MUST be positive. It does not apply to actions that
+    // are not part of targets, such as ones that are run by module
+    // extensions and repository rules.
+    //
+    // This MAY be left unset if the build does not execute any actions
+    // of targets.
+    google.protobuf.Duration target_action_execution_timeout = 21;
   }
 }
 
@@ -3332,6 +3341,20 @@ message TargetActionCommand {
   message Value {
     bonanza.model.core.DecodableReference command_reference = 1
         [(bonanza.model.core.object_type) = .bonanza.model.command.Command];
+  }
+}
+
+message TargetActionExecutionTimeout {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining execution timeout of target actions"
+    };
+  }
+
+  message Value {
+    // The timeout that workers need to enforce when executing actions
+    // of targets.
+    google.protobuf.Duration execution_timeout = 1;
   }
 }
 

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"bonanza.build/pkg/encoding/protorecord/wellknown"
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/evaluation"
 	model_parser "bonanza.build/pkg/model/parser"
@@ -44,7 +43,8 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetActionResultValue(ctx c
 			patchedID3.Patcher,
 		),
 	)
-	if !action.IsSet() || !command.IsSet() || !gotActionEncoders || !gotDirectoryReaders || !inputRoot.IsSet() {
+	executionTimeout := e.GetTargetActionExecutionTimeoutValue(&model_analysis_pb.TargetActionExecutionTimeout_KeyBuilder{})
+	if !action.IsSet() || !command.IsSet() || !gotActionEncoders || !gotDirectoryReaders || !inputRoot.IsSet() || !executionTimeout.IsSet() {
 		return PatchedTargetActionResultValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 
@@ -69,14 +69,9 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetActionResultValue(ctx c
 		if err != nil {
 			return nil, err
 		}
-		// TODO: Should we make the execution
-		// timeout on build actions configurable?
-		// Bazel with REv2 does not set this field
-		// for build actions, relying on the cluster
-		// to pick a default.
 		return (&model_analysis_pb.SuccessfulActionResult_KeyBuilder{}).
 			SetExecuteRequest((&model_analysis_pb.ExecuteRequestBuilder{}).
-				SetExecutionTimeout((&wellknown.DurationBuilder{}).SetSeconds(3600).Build()).
+				SetExecutionTimeout(model_core.Patch(e, model_core.Nested(executionTimeout, executionTimeout.Message.GetExecutionTimeout())).Merge(patcher)).
 				SetActionReference(actionReference.Build()).
 				SetPlatformPkixPublicKey(actionDefinition.GetPlatformPkixPublicKey()).Build()), nil
 	})
@@ -104,3 +99,7 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetActionResultValue(ctx c
 	value.SetOutputRoot(model_core.EmbedView(patcher, model_core.Nested(outputs, outputs.Message.GetOutputRoot()), createMetadata))
 	return model_core.NewPatchedMessage(value, patcher), nil
 }
+
+// TargetActionResultEnvironmentForTesting is used to generate mocks for
+// testing ComputeTargetActionResultValue().
+type TargetActionResultEnvironmentForTesting TargetActionResultEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

@@ -960,6 +960,12 @@
          "isLookup": false,
          "keyContainsMessages": true
       },
+      "TargetActionExecutionTimeout": {
+         "dependsOn": [
+            "BuildSpecification"
+         ],
+         "isLookup": true
+      },
       "TargetActionInputRoot": {
          "dependsOn": [
             "AnalysisEncoders",
@@ -981,6 +987,7 @@
             "SuccessfulActionResult",
             "TargetAction",
             "TargetActionCommand",
+            "TargetActionExecutionTimeout",
             "TargetActionInputRoot"
          ],
          "isLookup": false,

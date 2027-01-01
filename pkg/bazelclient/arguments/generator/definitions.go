@@ -245,6 +245,13 @@ var commands = map[string]command{
 		ancestor: "common",
 		flags: []flag{
 			{
+				longName:    "action_timeout",
+				description: "The maximum amount of time, in seconds, that actions of targets may take to execute. Actions that take longer fail. Values exceeding the maximum configured on the scheduler are rejected.",
+				flagType: uint32FlagType{
+					defaultValue: 3600,
+				},
+			},
+			{
 				longName:    "aspects",
 				description: "Comma-separated list of aspects to be applied to top-level targets. Aspects are specified in the form <bzl-file-label>%<aspect_name>, for example '//tools:my_def.bzl%my_aspect'.",
 				flagType:    stringListFlagType{},

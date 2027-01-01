@@ -1367,6 +1367,7 @@ type BuildSpecification_ValueBuilder struct {
 	f14   string
 	f18   string
 	f15   []byte
+	f21   protorecord.Built[wellknown.DurationView]
 	state uint16
 }
 
@@ -1510,6 +1511,13 @@ func (b *BuildSpecification_ValueBuilder) SetFetchPlatformPkixPublicKey(value []
 	return b
 }
 
+// SetTargetActionExecutionTimeout sets field target_action_execution_timeout. Providing an unset value clears the field.
+func (b *BuildSpecification_ValueBuilder) SetTargetActionExecutionTimeout(value protorecord.Built[wellknown.DurationView]) *BuildSpecification_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f21 = value
+	return b
+}
+
 // GetRootModuleName returns the value of field root_module_name.
 func (b *BuildSpecification_ValueBuilder) GetRootModuleName() string {
 	return b.f2
@@ -1558,6 +1566,11 @@ func (b *BuildSpecification_ValueBuilder) GetAspectImplementationWrapperIdentifi
 // GetFetchPlatformPkixPublicKey returns the value of field fetch_platform_pkix_public_key.
 func (b *BuildSpecification_ValueBuilder) GetFetchPlatformPkixPublicKey() []byte {
 	return b.f15
+}
+
+// HasTargetActionExecutionTimeout returns whether field target_action_execution_timeout is set.
+func (b *BuildSpecification_ValueBuilder) HasTargetActionExecutionTimeout() bool {
+	return b.f21.IsSet()
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -1657,14 +1670,19 @@ func (b *BuildSpecification_ValueBuilder) ComputeSize() (uint32, protorecord.Pay
 		payloadsSize += uint64(elementsSize)
 		flags |= b.f20.Flags()
 	}
+	if b.f21.IsSet() {
+		mask |= 0x400000
+		payloadsSize += uint64(b.f21.SizeBytes())
+		flags |= b.f21.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [18]int
-	var layouts [18]protorecord.FieldLayout
+	var sizes [19]int
+	var layouts [19]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -1773,6 +1791,14 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 		sizes[n], layouts[n] = int(size), layout
 		n++
 	}
+	if b.f21.IsSet() {
+		mask |= 0x400000
+		sizes[n] = int(b.f21.SizeBytes())
+		if b.f21.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -1830,6 +1856,9 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x200000 != 0 {
 		dst = b.f20.AppendTo(dst)
+	}
+	if mask&0x400000 != 0 {
+		dst = b.f21.AppendTo(dst)
 	}
 	return dst
 }
@@ -22524,6 +22553,141 @@ func (b *TargetActionCommand_ValueBuilder) Build() protorecord.Built[TargetActio
 	}
 	b.state |= 0x1
 	return protorecord.BuildPayload[TargetActionCommand_ValueView](b)
+}
+
+// TargetActionExecutionTimeoutBuilder constructs message bonanza.model.analysis.TargetActionExecutionTimeout.
+type TargetActionExecutionTimeoutBuilder struct {
+}
+
+var _ protorecord.PayloadBuilder = (*TargetActionExecutionTimeoutBuilder)(nil)
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *TargetActionExecutionTimeoutBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *TargetActionExecutionTimeoutBuilder) AppendTo(dst []byte) []byte {
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *TargetActionExecutionTimeoutBuilder) Build() protorecord.Built[TargetActionExecutionTimeoutView] {
+	if b == nil {
+		return protorecord.Built[TargetActionExecutionTimeoutView]{}
+	}
+	return protorecord.BuildPayload[TargetActionExecutionTimeoutView](b)
+}
+
+// TargetActionExecutionTimeout_KeyBuilder constructs message bonanza.model.analysis.TargetActionExecutionTimeout.Key.
+type TargetActionExecutionTimeout_KeyBuilder struct {
+}
+
+var _ protorecord.PayloadBuilder = (*TargetActionExecutionTimeout_KeyBuilder)(nil)
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *TargetActionExecutionTimeout_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *TargetActionExecutionTimeout_KeyBuilder) AppendTo(dst []byte) []byte {
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *TargetActionExecutionTimeout_KeyBuilder) Build() protorecord.Built[TargetActionExecutionTimeout_KeyView] {
+	if b == nil {
+		return protorecord.Built[TargetActionExecutionTimeout_KeyView]{}
+	}
+	return protorecord.BuildPayload[TargetActionExecutionTimeout_KeyView](b)
+}
+
+// TargetActionExecutionTimeout_ValueBuilder constructs message bonanza.model.analysis.TargetActionExecutionTimeout.Value.
+type TargetActionExecutionTimeout_ValueBuilder struct {
+	f1    protorecord.Built[wellknown.DurationView]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*TargetActionExecutionTimeout_ValueBuilder)(nil)
+
+// SetExecutionTimeout sets field execution_timeout. Providing an unset value clears the field.
+func (b *TargetActionExecutionTimeout_ValueBuilder) SetExecutionTimeout(value protorecord.Built[wellknown.DurationView]) *TargetActionExecutionTimeout_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// HasExecutionTimeout returns whether field execution_timeout is set.
+func (b *TargetActionExecutionTimeout_ValueBuilder) HasExecutionTimeout() bool {
+	return b.f1.IsSet()
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *TargetActionExecutionTimeout_ValueBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *TargetActionExecutionTimeout_ValueBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *TargetActionExecutionTimeout_ValueBuilder) Build() protorecord.Built[TargetActionExecutionTimeout_ValueView] {
+	if b == nil {
+		return protorecord.Built[TargetActionExecutionTimeout_ValueView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[TargetActionExecutionTimeout_ValueView](b)
 }
 
 // TargetActionInputRootBuilder constructs message bonanza.model.analysis.TargetActionInputRoot.
