@@ -111,16 +111,21 @@ def _impl(settings, attr):
 	// expectConfigSetting adds expectations for obtaining the build
 	// settings on which the condition of the select() depends.
 	expectConfigSetting := func(e *MockRuleTargetIncomingEdgeTransitionEnvironmentForTesting, flagLabels ...string) {
-		e.EXPECT().GetVisibleTargetValue(
-			eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.VisibleTarget_KeyBuilder {
-				return (&model_analysis_pb.VisibleTarget_KeyBuilder{}).
-					SetConfigurationReference(newTestConfigurationReference(patcher)).
-					SetFromPackage("@@main+").
-					SetToLabel("@@main+//:condition")
-			}),
-		).Return(testMessageBuilderView[model_analysis_pb.VisibleTarget_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](
-			(&model_analysis_pb.VisibleTarget_ValueBuilder{}).SetLabel("@@main+//:condition"),
-		)))
+		// The condition should be visible from the package
+		// containing the select(), but aliases should be
+		// expanded from within the condition's own package.
+		for _, fromPackage := range []string{"@@main+//settings", "@@main+"} {
+			e.EXPECT().GetVisibleTargetValue(
+				eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.VisibleTarget_KeyBuilder {
+					return (&model_analysis_pb.VisibleTarget_KeyBuilder{}).
+						SetConfigurationReference(newTestConfigurationReference(patcher)).
+						SetFromPackage(fromPackage).
+						SetToLabel("@@main+//settings:condition")
+				}),
+			).Return(testMessageBuilderView[model_analysis_pb.VisibleTarget_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree](
+				(&model_analysis_pb.VisibleTarget_ValueBuilder{}).SetLabel("@@main+//settings:condition"),
+			)))
+		}
 		entries := make([]*model_starlark_pb.Dict_EntryNodeBuilder, 0, len(flagLabels))
 		for _, flagLabel := range flagLabels {
 			entries = append(entries, (&model_starlark_pb.Dict_EntryNodeBuilder{}).
@@ -132,7 +137,7 @@ def _impl(settings, attr):
 			eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.TargetProvider_KeyBuilder {
 				return (&model_analysis_pb.TargetProvider_KeyBuilder{}).
 					SetTarget((&model_analysis_pb.TargetIdBuilder{}).
-						SetLabel("@@main+//:condition").
+						SetLabel("@@main+//settings:condition").
 						SetVariant((&model_starlark_pb.TargetVariantBuilder{}).
 							SetConfigurationReference(newTestConfigurationReference(patcher)).Build()).Build()).
 					SetProviderIdentifier("@@builtins_core+//:exports.bzl%ConfigSettingInfo")
@@ -151,7 +156,7 @@ def _impl(settings, attr):
 			eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.VisibleTarget_KeyBuilder {
 				return (&model_analysis_pb.VisibleTarget_KeyBuilder{}).
 					SetConfigurationReference(newTestConfigurationReference(patcher)).
-					SetFromPackage("@@main+").
+					SetFromPackage("@@main+//settings").
 					SetToLabel(flagLabel).
 					SetStopAtLabelSetting(true)
 			}),
@@ -161,7 +166,7 @@ def _impl(settings, attr):
 	}
 	selectKey := eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.Select_KeyBuilder {
 		return (&model_analysis_pb.Select_KeyBuilder{}).
-			SetConditionIdentifiers(protorecord.BuildRepeatedString("@@main+//:condition")).
+			SetConditionIdentifiers(protorecord.BuildRepeatedString("@@main+//settings:condition")).
 			SetConfigurationReference(newTestConfigurationReference(patcher)).
 			SetFromPackage("@@main+")
 	})
@@ -173,7 +178,7 @@ def _impl(settings, attr):
 	newSelectGroup := func() *model_starlark_pb.Select_GroupBuilder {
 		return (&model_starlark_pb.Select_GroupBuilder{}).
 			SetConditions(protorecord.BuildRepeatedMessage((&model_starlark_pb.Select_ConditionBuilder{}).
-				SetConditionIdentifier("@@main+//:condition").
+				SetConditionIdentifier("@@main+//settings:condition").
 				SetValue(stringValue("@@main+//:matching").Build()).Build()))
 	}
 	selectWithDefault := newSelectGroup().

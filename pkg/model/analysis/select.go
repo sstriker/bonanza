@@ -43,12 +43,11 @@ func (c *baseComputer[TReference, TMetadata]) ComputeSelectValue(ctx context.Con
 	}
 CheckConditions:
 	for i, conditionIdentifier := range key.Message.GetConditionIdentifiers().All() {
-		configSettingInfo, configSettingLabelStr, err := getProviderFromVisibleConfiguredTarget(
+		configSettingInfo, configSettingLabelStr, err := getSelectConditionConfigSettingInfo(
 			e,
-			fromPackage.String(),
+			fromPackage,
 			conditionIdentifier,
 			configurationReference,
-			configSettingInfoProviderIdentifier,
 		)
 		if err != nil {
 			if errors.Is(err, evaluation.ErrMissingDependency) {
@@ -172,6 +171,61 @@ CheckConditions:
 	), nil
 }
 
+// getSelectConditionConfigSettingInfo returns the ConfigSettingInfo
+// provider of a condition of a select(), and the label of the target
+// yielding it, with aliases expanded.
+//
+// Like Bazel, the visibility of the condition itself is ignored if it is
+// an alias or label setting. Instead, the target to which it refers
+// needs to be visible from the package containing the select(). Callers
+// of skylib's selects.config_setting_group() depend on this. It declares
+// aliases, which don't default to public visibility like
+// config_setting() does. Aliases still need to be able to access the
+// targets to which they refer.
+func getSelectConditionConfigSettingInfo[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
+	e getProviderFromVisibleConfiguredTargetEnvironment[TReference, TMetadata],
+	fromPackage label.CanonicalPackage,
+	conditionIdentifier string,
+	configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference],
+) (model_core.Message[model_starlark_pb.Struct_FieldsView, TReference], string, error) {
+	conditionResolvedLabel, err := label.NewResolvedLabel(conditionIdentifier)
+	if err != nil {
+		return model_core.Message[model_starlark_pb.Struct_FieldsView, TReference]{}, "", fmt.Errorf("invalid label: %w", err)
+	}
+	conditionLabel, err := conditionResolvedLabel.AsCanonical()
+	if err != nil {
+		return model_core.Message[model_starlark_pb.Struct_FieldsView, TReference]{}, "", err
+	}
+
+	// Targets are always visible from within their own package.
+	patchedConfigurationReference := model_core.Patch(e, configurationReference)
+	actualTarget := e.GetVisibleTargetValue(
+		model_core.NewPatchedMessage(
+			(&model_analysis_pb.VisibleTarget_KeyBuilder{}).
+				SetFromPackage(conditionLabel.GetCanonicalPackage().String()).
+				SetToLabel(conditionLabel.String()).
+				SetConfigurationReference(patchedConfigurationReference.Message),
+			patchedConfigurationReference.Patcher,
+		),
+	)
+	if !actualTarget.IsSet() {
+		return model_core.Message[model_starlark_pb.Struct_FieldsView, TReference]{}, "", evaluation.ErrMissingDependency
+	}
+	actualLabelStr := actualTarget.Message.GetLabel()
+	if actualLabelStr == "" {
+		// Target is an alias() or label setting that is set to
+		// None.
+		return model_core.Message[model_starlark_pb.Struct_FieldsView, TReference]{}, "", errors.New("condition does not refer to a target")
+	}
+	return getProviderFromVisibleConfiguredTarget(
+		e,
+		fromPackage.String(),
+		actualLabelStr,
+		configurationReference,
+		configSettingInfoProviderIdentifier,
+	)
+}
+
 // getConfigSettingFlagValue returns the value of a build setting against
 // which the flag_values of a config_setting() need to be matched.
 //
@@ -225,12 +279,11 @@ func getSelectConditionBuildSettingLabels[TReference object.BasicReference, TMet
 	fromPackage label.CanonicalPackage,
 	conditionIdentifier string,
 ) ([]string, error) {
-	configSettingInfo, configSettingLabelStr, err := getProviderFromVisibleConfiguredTarget(
+	configSettingInfo, configSettingLabelStr, err := getSelectConditionConfigSettingInfo(
 		e,
-		fromPackage.String(),
+		fromPackage,
 		conditionIdentifier,
 		configurationReference,
-		configSettingInfoProviderIdentifier,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to obtain ConfigSettingInfo provider of target %#v: %w", conditionIdentifier, err)
