@@ -92,6 +92,10 @@ func TestVisibility(t *testing.T) {
 		// ignored. This must not cause the target to inherit
 		// the default visibility.
 		"NonexistentRepo": {[]eval.Value{newLabel("@@[unknown repo]//bar:__pkg__")}, []string{"//visibility:private"}},
+		// An empty list is not the same as omitting the
+		// argument. It must not cause the target to inherit the
+		// default visibility.
+		"Empty": {nil, []string{"//visibility:private"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			visibility, err := callAlias(t, testCase.visibility...)
