@@ -155,6 +155,21 @@ def _get_effective_constraint_value(constraint_setting, value_label):
     return value_label
 
 def _config_setting_impl(ctx):
+    # As --define can be matched against any number of times, associate
+    # each flag with a list of values, all of which need to match.
+    flag_values = {
+        key.original_label: [value]
+        for key, value in ctx.attr.flag_values.items()
+    }
+    if ctx.attr.define_values:
+        flag_values.setdefault(
+            Label("@bazel_tools//command_line_option:define"),
+            [],
+        ).extend([
+            name + "=" + value
+            for name, value in ctx.attr.define_values.items()
+        ])
+
     return [ConfigSettingInfo(
         # Convert constraint values to a dictionary of constraint
         # settings to values. If the provided constraint value is the
@@ -167,10 +182,7 @@ def _config_setting_impl(ctx):
             )
             for constraint_value in ctx.attr.constraint_values
         },
-        flag_values = {
-            key.original_label: value
-            for key, value in ctx.attr.flag_values.items()
-        },
+        flag_values = flag_values,
     )]
 
 def _config_setting_init(**kwargs):
@@ -191,7 +203,6 @@ config_setting = rule(
             cfg = config.none(),
             providers = [ConstraintValueInfo],
         ),
-        # TODO: Do we even want to support define_values?
         "define_values": attr.string_dict(),
         "flag_values": attr.label_keyed_string_dict(
             # We are only interested in obtaining the build setting

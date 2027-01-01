@@ -1,0 +1,48 @@
+load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load(":expect_matching.bzl", "expect_matching")
+
+# Conditions on variables set through --define should not match if these
+# variables are not set.
+
+string_flag(
+    name = "flag",
+    build_setting_default = "default",
+)
+
+config_setting(
+    name = "define_values",
+    define_values = {"config_setting_test_unset": "1"},
+)
+
+config_setting(
+    name = "define_values_empty_value",
+    define_values = {"config_setting_test_unset": ""},
+)
+
+config_setting(
+    name = "define_values_with_matching_flag_values",
+    define_values = {"config_setting_test_unset": "1"},
+    flag_values = {":flag": "default"},
+)
+
+config_setting(
+    name = "values",
+    values = {"define": "config_setting_test_unset=1"},
+)
+
+config_setting(
+    name = "matching_flag_values",
+    flag_values = {":flag": "default"},
+)
+
+expect_matching(
+    name = "unset_defines",
+    conditions = [
+        ":define_values",
+        ":define_values_empty_value",
+        ":define_values_with_matching_flag_values",
+        ":values",
+        ":matching_flag_values",
+    ],
+    expected = [":matching_flag_values"],
+)

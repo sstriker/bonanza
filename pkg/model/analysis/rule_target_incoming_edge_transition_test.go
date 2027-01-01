@@ -126,7 +126,7 @@ def _impl(settings, attr):
 			entries = append(entries, (&model_starlark_pb.Dict_EntryNodeBuilder{}).
 				SetLeaf((&model_starlark_pb.Dict_EntryBuilder{}).
 					SetKey(labelValue(flagLabel).Build()).
-					SetValue(stringValue("x").Build()).Build()))
+					SetValue(stringListValue("x").Build()).Build()))
 		}
 		e.EXPECT().GetTargetProviderValue(
 			eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.TargetProvider_KeyBuilder {

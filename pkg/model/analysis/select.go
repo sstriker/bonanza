@@ -98,7 +98,7 @@ CheckConditions:
 			return PatchedSelectValue[TMetadata]{}, fmt.Errorf("invalid condition identifier %#v: %w", configSettingLabelStr, err)
 		}
 		var errIter error
-		for key, value := range model_starlark.AllDictLeafEntries(
+		for key, expectedValues := range model_starlark.AllDictLeafEntries(
 			ctx,
 			valueReaders.DictView,
 			model_core.Nested(flagValuesField, flagValuesField.Message.GetDict()),
@@ -108,12 +108,9 @@ CheckConditions:
 				return PatchedSelectValue[TMetadata]{}, fmt.Errorf("\"flag_values\" field of ConfigSettingInfo provider of config setting %#v contains a key that is not a label", conditionIdentifier)
 			}
 			buildSettingLabelStr := key.Message.GetLabel()
-			expectedValue, ok, err := getStringValue(ctx, fileReader, value)
-			if err != nil {
-				return PatchedSelectValue[TMetadata]{}, fmt.Errorf("key %#v of \"flag_values\" field of ConfigSettingInfo provider of config setting %#v: %w", buildSettingLabelStr, conditionIdentifier, err)
-			}
-			if !ok {
-				return PatchedSelectValue[TMetadata]{}, fmt.Errorf("key %#v of \"flag_values\" field of ConfigSettingInfo provider of config setting %#v is not a string", buildSettingLabelStr, conditionIdentifier)
+			expectedValuesList := expectedValues.Message.GetList()
+			if !expectedValuesList.IsSet() {
+				return PatchedSelectValue[TMetadata]{}, fmt.Errorf("key %#v of \"flag_values\" field of ConfigSettingInfo provider of config setting %#v is not a list", buildSettingLabelStr, conditionIdentifier)
 			}
 
 			buildSettingLabel, err := label.NewCanonicalLabel(buildSettingLabelStr)
@@ -137,20 +134,39 @@ CheckConditions:
 				return PatchedSelectValue[TMetadata]{}, err
 			}
 
-			comparer := buildSettingValueComparer[TReference]{
-				context:       ctx,
-				valueReaders:  valueReaders,
-				fileReader:    fileReader,
-				labelResolver: labelResolver,
-				expectedValue: expectedValue,
-				fromPackage:   fromPackage,
+			// All of the expected values need to match.
+			for element := range model_starlark.AllListLeafElements(
+				ctx,
+				valueReaders.ListView,
+				model_core.Nested(expectedValues, expectedValuesList.GetElements()),
+				&errIter,
+			) {
+				expectedValue, ok, err := getStringValue(ctx, fileReader, element)
+				if err != nil {
+					return PatchedSelectValue[TMetadata]{}, fmt.Errorf("key %#v of \"flag_values\" field of ConfigSettingInfo provider of config setting %#v: %w", buildSettingLabelStr, conditionIdentifier, err)
+				}
+				if !ok {
+					return PatchedSelectValue[TMetadata]{}, fmt.Errorf("key %#v of \"flag_values\" field of ConfigSettingInfo provider of config setting %#v is a list containing an element that is not a string", buildSettingLabelStr, conditionIdentifier)
+				}
+
+				comparer := buildSettingValueComparer[TReference]{
+					context:       ctx,
+					valueReaders:  valueReaders,
+					fileReader:    fileReader,
+					labelResolver: labelResolver,
+					expectedValue: expectedValue,
+					fromPackage:   fromPackage,
+				}
+				equal, err := comparer.compareBuildSettingValue(actualValue)
+				if err != nil {
+					return PatchedSelectValue[TMetadata]{}, fmt.Errorf("failed to compare key %#v of \"flag_values\" field of ConfigSettingInfo provider of config setting %#v: %w", buildSettingLabelStr, conditionIdentifier, err)
+				}
+				if !equal {
+					continue CheckConditions
+				}
 			}
-			equal, err := comparer.compareBuildSettingValue(actualValue)
-			if err != nil {
-				return PatchedSelectValue[TMetadata]{}, fmt.Errorf("failed to compare key %#v of \"flag_values\" field of ConfigSettingInfo provider of config setting %#v: %w", buildSettingLabelStr, conditionIdentifier, err)
-			}
-			if !equal {
-				continue CheckConditions
+			if errIter != nil {
+				return PatchedSelectValue[TMetadata]{}, fmt.Errorf("failed to iterate key %#v of \"flag_values\" field of ConfigSettingInfo provider of config setting %#v: %w", buildSettingLabelStr, conditionIdentifier, errIter)
 			}
 		}
 		if errIter != nil {
