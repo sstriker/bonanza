@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"bonanza.build/pkg/encoding/protorecord"
+	"bonanza.build/pkg/encoding/protorecord/protorecordtest"
 	"bonanza.build/pkg/label"
 	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
@@ -70,7 +71,8 @@ func TestPackageFunction(t *testing.T) {
 			// Attributes provided to repo().
 			model_core.NewSimpleMessage[object.LocalReference](model_core.MustBuildView[model_starlark_pb.InheritableAttrsView](
 				(&model_starlark_pb.InheritableAttrsBuilder{}).
-					SetPackageMetadata(protorecord.BuildRepeatedString("@@main+//:repo_metadata")),
+					SetPackageMetadata(protorecord.BuildRepeatedString("@@main+//:repo_metadata")).
+					SetVisibility(newPackageGroupFromLabels(t, "//visibility:public").Build()),
 			)),
 		)
 		t.Cleanup(targetRegistrar.Discard)
@@ -97,6 +99,10 @@ func TestPackageFunction(t *testing.T) {
 	}
 	getMacroInstanceAttrs := func(t *testing.T, targetRegistrar *model_starlark.TargetRegistrar[object.LocalReference, model_core.CreatedObjectTree], name string) model_starlark_pb.InheritableAttrsView {
 		return getMacroExpansionContextProto(t, targetRegistrar, name).GetDefinition().GetRootMacroInstanceDefinition().GetInheritableAttrs()
+	}
+	requireVisibility := func(t *testing.T, expectedLabel string, visibility model_starlark_pb.PackageGroupView) {
+		t.Helper()
+		protorecordtest.RequireEqual(t, newPackageGroupFromLabels(t, expectedLabel), visibility)
 	}
 	isPublic := func(visibility model_starlark_pb.PackageGroupView) bool {
 		return visibility.GetTree().GetIncludeSubpackages()
@@ -184,6 +190,24 @@ package(
 		attrs = getMacroInstanceAttrs(t, targetRegistrar, "macro")
 		require.True(t, attrs.GetTestonly())
 		require.False(t, isPublic(attrs.GetVisibility()))
+	})
+
+	t.Run("EmptyVisibility", func(t *testing.T) {
+		// Empty visibilities are private. They should not cause
+		// the defaults of the package or repo to be used.
+		targetRegistrar, err := execBuildFile(t, `
+my_rule(name = "rule", visibility = [])
+package(default_visibility = ["//visibility:public"])
+`)
+		require.NoError(t, err)
+		requireVisibility(t, "//visibility:private", getRuleTargetAttrs(t, targetRegistrar, "rule").GetVisibility())
+
+		targetRegistrar, err = execBuildFile(t, `
+package(default_visibility = [])
+my_rule(name = "rule")
+`)
+		require.NoError(t, err)
+		requireVisibility(t, "//visibility:private", getRuleTargetAttrs(t, targetRegistrar, "rule").GetVisibility())
 	})
 
 	t.Run("ApplicableLicenses", func(t *testing.T) {

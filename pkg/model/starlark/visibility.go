@@ -66,8 +66,8 @@ func (publicVisibilityArgument[TReference, TMetadata]) getPackageGroup(context.C
 // specificVisibilityArgument is the value of a "visibility" argument
 // that is set to a list of labels of packages and package groups. The
 // list is empty if the visibility is private. This is the case if it is
-// set to ["//visibility:private"], or if none of the labels refer to a
-// repo that exists.
+// set to [] or ["//visibility:private"], or if none of the labels refer
+// to a repo that exists.
 type specificVisibilityArgument[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	labels []pg_label.CanonicalLabel
 }
@@ -104,11 +104,6 @@ func (ui topLevelVisibilityUnpackerInto[TReference, TMetadata]) UnpackInto(threa
 	if err := unpack.List(unpack.Any).UnpackInto(thread, v, &elements); err != nil {
 		return err
 	}
-	if len(elements) == 0 {
-		*dst = nil
-		return nil
-	}
-
 	isPublic := false
 	labels := make([]pg_label.CanonicalLabel, 0, len(elements)+1)
 	for i, element := range elements {

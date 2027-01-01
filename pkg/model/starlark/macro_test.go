@@ -249,6 +249,7 @@ func TestMacro(t *testing.T) {
 				"Public":           {newPackageGroup("//visibility:public"), eval.None, newPackageGroup("//visibility:public")},
 				"Private":          {newPackageGroup("//visibility:private"), eval.None, newPackageGroup("@@main+//foo:__pkg__")},
 				"OverriddenByCall": {newPackageGroup("@@main+//bar:__pkg__"), stringList("//qux:__pkg__"), newPackageGroup("@@main+//foo:__pkg__", "@@main+//qux:__pkg__")},
+				"EmptyCall":        {newPackageGroup("@@main+//bar:__pkg__"), stringList(), newPackageGroup("@@main+//foo:__pkg__")},
 			} {
 				t.Run(name, func(t *testing.T) {
 					objectManager := NewMockObjectManagerForTesting(ctrl)
@@ -371,14 +372,16 @@ func TestMacro(t *testing.T) {
 		for name, testCase := range map[string]struct {
 			newThread          func(t *testing.T) (*eval.Thread, *model_starlark.TargetRegistrar[object.LocalReference, model_core.CreatedObjectTree])
 			fileName           string
+			visibility         eval.Value
 			expectedVisibility *model_starlark_pb.PackageGroupBuilder
 		}{
-			"TopLevel":    {newTopLevel, "a.txt", newPackageGroup("//visibility:public")},
-			"WithinMacro": {newWithinMacro, "m_a.txt", newPackageGroup("@@rules+//macros:__pkg__")},
+			"TopLevel":                {newTopLevel, "a.txt", eval.None, newPackageGroup("//visibility:public")},
+			"TopLevelEmptyVisibility": {newTopLevel, "a.txt", stringList(), newPackageGroup("//visibility:private")},
+			"WithinMacro":             {newWithinMacro, "m_a.txt", eval.None, newPackageGroup("@@rules+//macros:__pkg__")},
 		} {
 			t.Run(name, func(t *testing.T) {
 				thread, targetRegistrar := testCase.newThread(t)
-				require.NoError(t, call(thread, nativeExportsFiles, []eval.Value{stringList(testCase.fileName)}))
+				require.NoError(t, call(thread, nativeExportsFiles, []eval.Value{stringList(testCase.fileName)}, kwarg("visibility", testCase.visibility)))
 				protorecordtest.RequireEqual(t, (&model_starlark_pb.SourceFileTargetBuilder{}).
 					SetVisibility(testCase.expectedVisibility.Build()), getTargetDefinition(t, targetRegistrar, testCase.fileName).GetSourceFileTarget())
 			})
