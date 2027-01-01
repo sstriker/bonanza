@@ -186,6 +186,36 @@ func getStringValue[TReference object.BasicReference](ctx context.Context, fileR
 	return model_starlark.GetString(ctx, fileReader, value, maximumLargeStringSizeBytes)
 }
 
+// getStringListValue returns the elements of a Value message containing
+// a list of strings.
+func getStringListValue[TReference object.BasicReference](ctx context.Context, valueReaders *model_starlark.ValueReaders[TReference], value model_core.Message[model_starlark_pb.ValueView, TReference]) ([]string, error) {
+	list := value.Message.GetList()
+	if !list.IsSet() {
+		return nil, errors.New("value is not a list")
+	}
+	var elements []string
+	var errIter error
+	for element := range model_starlark.AllListLeafElements(
+		ctx,
+		valueReaders.ListView,
+		model_core.Nested(value, list.GetElements()),
+		&errIter,
+	) {
+		s, ok, err := model_starlark.GetString(ctx, valueReaders.FileReader, element, maximumLargeStringSizeBytes)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, errors.New("list contains an element that is not a string")
+		}
+		elements = append(elements, s)
+	}
+	if errIter != nil {
+		return nil, errIter
+	}
+	return elements, nil
+}
+
 // valueEncodingEnvironment contains the methods of an Environment
 // that are needed to encode Starlark values.
 type valueEncodingEnvironment[TReference any, TMetadata model_core.ReferenceMetadata] interface {

@@ -323,7 +323,6 @@ func (a *ruleTargetAnalysis[TReference, TMetadata]) getFeatures() (model_starlar
 		return model_starlark.FeatureSet{}, fmt.Errorf("attr \"features\": %w", err)
 	}
 
-	valueReaders := &a.starlarkValueEncoders.Readers
 	commandLineFeaturesValue, err := a.computer.getBuildSettingValue(
 		a.context,
 		a.environment,
@@ -339,29 +338,9 @@ func (a *ruleTargetAnalysis[TReference, TMetadata]) getFeatures() (model_starlar
 		}
 		return model_starlark.FeatureSet{}, fmt.Errorf("build setting %s: %w", commandLineOptionFeaturesLabel.String(), err)
 	}
-	commandLineFeaturesList := commandLineFeaturesValue.Message.GetList()
-	if !commandLineFeaturesList.IsSet() {
-		return model_starlark.FeatureSet{}, fmt.Errorf("value of build setting %s is not a list", commandLineOptionFeaturesLabel.String())
-	}
-	var commandLineFeatures []string
-	var errIter error
-	for element := range model_starlark.AllListLeafElements(
-		a.context,
-		valueReaders.ListView,
-		model_core.Nested(commandLineFeaturesValue, commandLineFeaturesValue.Message.GetList().GetElements()),
-		&errIter,
-	) {
-		feature, ok, err := model_starlark.GetString(a.context, valueReaders.FileReader, element, maximumLargeStringSizeBytes)
-		if err != nil {
-			return model_starlark.FeatureSet{}, fmt.Errorf("value of build setting %s: %w", commandLineOptionFeaturesLabel.String(), err)
-		}
-		if !ok {
-			return model_starlark.FeatureSet{}, fmt.Errorf("value of build setting %s contains an element that is not a string", commandLineOptionFeaturesLabel.String())
-		}
-		commandLineFeatures = append(commandLineFeatures, feature)
-	}
-	if errIter != nil {
-		return model_starlark.FeatureSet{}, fmt.Errorf("value of build setting %s: %w", commandLineOptionFeaturesLabel.String(), errIter)
+	commandLineFeatures, err := getStringListValue(a.context, &a.starlarkValueEncoders.Readers, commandLineFeaturesValue)
+	if err != nil {
+		return model_starlark.FeatureSet{}, fmt.Errorf("value of build setting %s: %w", commandLineOptionFeaturesLabel.String(), err)
 	}
 
 	inheritableAttrs := a.ruleTarget.Message.GetInheritableAttrs()
