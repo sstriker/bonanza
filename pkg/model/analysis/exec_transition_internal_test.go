@@ -105,7 +105,7 @@ func TestExecPropagationOptions(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			options, err := newExecPropagationOptions(tc.excludeStarlarkFlags, tc.customFlags, rootPackage, customFlagLabelResolver{})
+			options, err := newExecPropagationOptions(tc.excludeStarlarkFlags, false, tc.customFlags, rootPackage, customFlagLabelResolver{})
 			require.NoError(t, err)
 			actual := map[string]bool{}
 			for name, scope := range scopes {
@@ -126,25 +126,55 @@ func TestExecPropagationOptions(t *testing.T) {
 		})
 	}
 
+	t.Run("Defines", func(t *testing.T) {
+		for _, tc := range []struct {
+			excludeDefines bool
+			customFlags    []string
+			propagated     []string
+		}{
+			// --define options propagate by default.
+			{propagated: []string{"foo=bar", "foobar=1", "novalue"}},
+			{customFlags: []string{"foo"}, propagated: []string{"foo=bar", "foobar=1", "novalue"}},
+			// With
+			// --experimental_exclude_defines_from_exec_config,
+			// they only propagate if their name is listed
+			// in --experimental_propagate_custom_flag.
+			{excludeDefines: true},
+			{excludeDefines: true, customFlags: []string{"foo"}, propagated: []string{"foo=bar"}},
+			{excludeDefines: true, customFlags: []string{"novalue", "//foo/bar:flag", "foobar"}, propagated: []string{"foobar=1", "novalue"}},
+			{excludeDefines: true, customFlags: []string{"foo=bar"}},
+		} {
+			options, err := newExecPropagationOptions(true, tc.excludeDefines, tc.customFlags, rootPackage, customFlagLabelResolver{})
+			require.NoError(t, err)
+			var propagated []string
+			for _, define := range []string{"foo=bar", "foobar=1", "novalue"} {
+				if options.shouldPropagateDefine(define) {
+					propagated = append(propagated, define)
+				}
+			}
+			require.Equal(t, tc.propagated, propagated)
+		}
+	})
+
 	t.Run("UnknownScope", func(t *testing.T) {
-		options, err := newExecPropagationOptions(false, nil, rootPackage, customFlagLabelResolver{})
+		options, err := newExecPropagationOptions(false, false, nil, rootPackage, customFlagLabelResolver{})
 		require.NoError(t, err)
 		_, err = options.shouldPropagateBuildSetting(flag, protorecord.ToView((&model_starlark_pb.BuildSettingScopeBuilder{}).Build()))
 		require.EqualError(t, err, "unknown build setting scope")
 	})
 
 	t.Run("InvalidCustomFlag", func(t *testing.T) {
-		_, err := newExecPropagationOptions(true, []string{"//foo//bar"}, rootPackage, customFlagLabelResolver{})
+		_, err := newExecPropagationOptions(true, false, []string{"//foo//bar"}, rootPackage, customFlagLabelResolver{})
 		require.ErrorContains(t, err, "invalid custom flag \"//foo//bar\": ")
 	})
 
 	t.Run("NonRecursiveWildcardCustomFlag", func(t *testing.T) {
-		_, err := newExecPropagationOptions(true, []string{"//foo:all"}, rootPackage, customFlagLabelResolver{})
+		_, err := newExecPropagationOptions(true, false, []string{"//foo:all"}, rootPackage, customFlagLabelResolver{})
 		require.EqualError(t, err, "custom flag \"//foo:all\" is neither a label, nor a recursive target pattern")
 	})
 
 	t.Run("MissingDependency", func(t *testing.T) {
-		_, err := newExecPropagationOptions(true, []string{"@missing//:flag"}, rootPackage, customFlagLabelResolver{})
+		_, err := newExecPropagationOptions(true, false, []string{"@missing//:flag"}, rootPackage, customFlagLabelResolver{})
 		require.ErrorIs(t, err, evaluation.ErrMissingDependency)
 	})
 }

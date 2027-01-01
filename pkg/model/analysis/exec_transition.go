@@ -13,6 +13,7 @@ import (
 	"bonanza.build/pkg/model/core/btree"
 	"bonanza.build/pkg/model/evaluation"
 	model_starlark "bonanza.build/pkg/model/starlark"
+	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
@@ -133,6 +134,8 @@ func (c *baseComputer[TReference, TMetadata]) createInitialConfiguration(
 }
 
 var (
+	commandLineOptionDefineLabel                                         = util.Must(label.NewCanonicalLabel("@@bazel_tools+//command_line_option:define"))
+	commandLineOptionExperimentalExcludeDefinesFromExecConfigLabel       = util.Must(label.NewCanonicalLabel("@@bazel_tools+//command_line_option:experimental_exclude_defines_from_exec_config"))
 	commandLineOptionExperimentalExecConfigLabel                         = util.Must(label.NewCanonicalLabel("@@bazel_tools+//command_line_option:experimental_exec_config"))
 	commandLineOptionExperimentalPropagateCustomFlagLabel                = util.Must(label.NewCanonicalLabel("@@bazel_tools+//command_line_option:experimental_propagate_custom_flag"))
 	commandLineOptionIncompatibleExcludeStarlarkFlagsFromExecConfigLabel = util.Must(label.NewCanonicalLabel("@@bazel_tools+//command_line_option:incompatible_exclude_starlark_flags_from_exec_config"))
@@ -253,6 +256,24 @@ func (c *baseComputer[TReference, TMetadata]) ComputeExecTransitionValue(ctx con
 		return PatchedExecTransitionValue[TMetadata]{}, fmt.Errorf("exec transition is overriding build setting %#v, which is not expected", commandLineOptionPlatformsLabel.String())
 	}
 
+	// Inject any --define options that need to be retained. Also do
+	// this if there are none, so that exec transitions that set
+	// --define always fail.
+	buildSettingValuesToApply, ok = insertBuildSettingValueToApply(
+		buildSettingValuesToApply,
+		buildSettingValueToApply[TReference]{
+			label:              commandLineOptionDefineLabel.String(),
+			canonicalizedValue: eval.NewList(propagatingBuildSettings.defines),
+			defaultValue: model_core.NewSimpleMessage[TReference](protorecord.ToView(
+				(&model_starlark_pb.ValueBuilder{}).
+					SetList((&list_pb.ListBuilder[model_starlark_pb.ValueListView]{}).Build()).Build(),
+			)),
+		},
+	)
+	if !ok {
+		return PatchedExecTransitionValue[TMetadata]{}, fmt.Errorf("exec transition is overriding build setting %#v, which is not expected", commandLineOptionDefineLabel.String())
+	}
+
 	// Create new configuration to include any build settings
 	// yielded by the exec transition. All other build settings are
 	// reset to their default values, except for ones that propagate
@@ -265,7 +286,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeExecTransitionValue(ctx con
 		inputConfigurationReference,
 		buildSettingValuesToApply,
 		func(label string) bool {
-			_, ok := propagatingBuildSettings[label]
+			_, ok := propagatingBuildSettings.labels[label]
 			return ok
 		},
 		valueEncodingOptionsFactory.newValueEncodingOptions(ctx, nil),
@@ -289,25 +310,34 @@ type execPropagationOptions struct {
 	// --incompatible_exclude_starlark_flags_from_exec_config.
 	excludeStarlarkFlags bool
 
+	// Whether --define options are removed, unless their name is
+	// contained in customDefines. This corresponds to
+	// --experimental_exclude_defines_from_exec_config.
+	excludeDefines bool
+
 	// The build settings listed in
 	// --experimental_propagate_custom_flag, either by label or as a
 	// recursive target pattern ("//pkg/...").
 	customFlags []label.CanonicalTargetPattern
+
+	// The names of the --define options listed in
+	// --experimental_propagate_custom_flag.
+	customDefines []string
 }
 
 // newExecPropagationOptions creates an execPropagationOptions from the
 // values of the command line options. Labels are resolved relative to the
 // root package of the root module, like for any other command line
 // option.
-func newExecPropagationOptions(excludeStarlarkFlags bool, customFlags []string, rootPackage label.CanonicalPackage, labelResolver label.Resolver) (*execPropagationOptions, error) {
+func newExecPropagationOptions(excludeStarlarkFlags, excludeDefines bool, customFlags []string, rootPackage label.CanonicalPackage, labelResolver label.Resolver) (*execPropagationOptions, error) {
 	options := execPropagationOptions{
 		excludeStarlarkFlags: excludeStarlarkFlags,
+		excludeDefines:       excludeDefines,
 	}
 	missingDependencies := false
 	for _, customFlag := range customFlags {
 		if !strings.HasPrefix(customFlag, "//") && !strings.HasPrefix(customFlag, "@") {
-			// TODO: Name of a --define option. These are
-			// currently not propagated.
+			options.customDefines = append(options.customDefines, customFlag)
 			continue
 		}
 		apparentPattern, err := rootPackage.AppendTargetPattern(customFlag)
@@ -350,19 +380,23 @@ func (c *baseComputer[TReference, TMetadata]) getExecPropagationOptions(
 	configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference],
 ) (*execPropagationOptions, error) {
 	excludeStarlarkFlagsValue, errExcludeStarlarkFlags := c.getBuildSettingValue(ctx, e, analysisReaders, rootPackage, commandLineOptionIncompatibleExcludeStarlarkFlagsFromExecConfigLabel, configurationReference)
+	excludeDefinesValue, errExcludeDefines := c.getBuildSettingValue(ctx, e, analysisReaders, rootPackage, commandLineOptionExperimentalExcludeDefinesFromExecConfigLabel, configurationReference)
 	customFlagsValue, errCustomFlags := c.getBuildSettingValue(ctx, e, analysisReaders, rootPackage, commandLineOptionExperimentalPropagateCustomFlagLabel, configurationReference)
-	if err := errors.Join(errExcludeStarlarkFlags, errCustomFlags); err != nil {
+	if err := errors.Join(errExcludeStarlarkFlags, errExcludeDefines, errCustomFlags); err != nil {
 		return nil, err
 	}
 
 	if excludeStarlarkFlagsValue.Message.WhichKind() != model_starlark_pb.Value_Bool_case {
 		return nil, fmt.Errorf("value of build setting %s is not a bool", commandLineOptionIncompatibleExcludeStarlarkFlagsFromExecConfigLabel.String())
 	}
+	if excludeDefinesValue.Message.WhichKind() != model_starlark_pb.Value_Bool_case {
+		return nil, fmt.Errorf("value of build setting %s is not a bool", commandLineOptionExperimentalExcludeDefinesFromExecConfigLabel.String())
+	}
 	customFlags, err := getStringListValue(ctx, valueReaders, customFlagsValue)
 	if err != nil {
 		return nil, fmt.Errorf("value of build setting %s: %w", commandLineOptionExperimentalPropagateCustomFlagLabel.String(), err)
 	}
-	options, err := newExecPropagationOptions(excludeStarlarkFlagsValue.Message.GetBool(), customFlags, rootPackage, newLabelResolver(e))
+	options, err := newExecPropagationOptions(excludeStarlarkFlagsValue.Message.GetBool(), excludeDefinesValue.Message.GetBool(), customFlags, rootPackage, newLabelResolver(e))
 	if err != nil {
 		return nil, fmt.Errorf("value of build setting %s: %w", commandLineOptionExperimentalPropagateCustomFlagLabel.String(), err)
 	}
@@ -404,9 +438,29 @@ func (o *execPropagationOptions) shouldPropagateBuildSetting(buildSettingLabel l
 	}
 }
 
-// getExecPropagatingBuildSettings returns the labels of the build
-// settings in a configuration whose values need to be retained when
-// transitioning to an exec configuration.
+// shouldPropagateDefine returns whether the value of a --define option,
+// having the form "name=value", is retained when transitioning to an
+// exec configuration.
+func (o *execPropagationOptions) shouldPropagateDefine(define string) bool {
+	name, _, _ := strings.Cut(define, "=")
+	return !o.excludeDefines || slices.Contains(o.customDefines, name)
+}
+
+// execPropagatingBuildSettings contains the build settings in a
+// configuration whose values need to be retained when transitioning to
+// an exec configuration.
+type execPropagatingBuildSettings struct {
+	// Labels of build settings whose value is retained as is.
+	labels map[string]struct{}
+
+	// Values of --define that are retained. These are stored
+	// separately, as only some of them may need to be retained.
+	defines []eval.Value
+}
+
+// getExecPropagatingBuildSettings determines which build settings in a
+// configuration need to have their values retained when transitioning to
+// an exec configuration.
 func (c *baseComputer[TReference, TMetadata]) getExecPropagatingBuildSettings(
 	ctx context.Context,
 	e ExecTransitionEnvironment[TReference, TMetadata],
@@ -414,7 +468,7 @@ func (c *baseComputer[TReference, TMetadata]) getExecPropagatingBuildSettings(
 	valueReaders *model_starlark.ValueReaders[TReference],
 	rootPackage label.CanonicalPackage,
 	configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference],
-) (map[string]struct{}, error) {
+) (*execPropagatingBuildSettings, error) {
 	missingDependencies := false
 	options, err := c.getExecPropagationOptions(ctx, e, analysisReaders, valueReaders, rootPackage, configurationReference)
 	if err != nil {
@@ -424,7 +478,9 @@ func (c *baseComputer[TReference, TMetadata]) getExecPropagatingBuildSettings(
 		missingDependencies = true
 	}
 
-	propagatingBuildSettings := map[string]struct{}{}
+	propagatingBuildSettings := execPropagatingBuildSettings{
+		labels: map[string]struct{}{},
+	}
 	var errIter error
 	for override := range btree.AllLeaves(
 		ctx,
@@ -433,6 +489,21 @@ func (c *baseComputer[TReference, TMetadata]) getExecPropagatingBuildSettings(
 		&errIter,
 	) {
 		overrideLabel := override.Message.GetLabel()
+		if overrideLabel == commandLineOptionDefineLabel.String() {
+			defines, err := getStringListValue(ctx, valueReaders, model_core.Nested(override, override.Message.GetValue()))
+			if err != nil {
+				return nil, fmt.Errorf("value of build setting %s: %w", overrideLabel, err)
+			}
+			if !missingDependencies {
+				for _, define := range defines {
+					if options.shouldPropagateDefine(define) {
+						propagatingBuildSettings.defines = append(propagatingBuildSettings.defines, eval.String(define))
+					}
+				}
+			}
+			continue
+		}
+
 		targetValue := e.GetTargetValue((&model_analysis_pb.Target_KeyBuilder{}).SetLabel(overrideLabel))
 		if !targetValue.IsSet() {
 			missingDependencies = true
@@ -463,7 +534,7 @@ func (c *baseComputer[TReference, TMetadata]) getExecPropagatingBuildSettings(
 			return nil, fmt.Errorf("build setting %#v: %w", overrideLabel, err)
 		}
 		if shouldPropagate {
-			propagatingBuildSettings[overrideLabel] = struct{}{}
+			propagatingBuildSettings.labels[overrideLabel] = struct{}{}
 		}
 	}
 	if errIter != nil {
@@ -472,5 +543,5 @@ func (c *baseComputer[TReference, TMetadata]) getExecPropagatingBuildSettings(
 	if missingDependencies {
 		return nil, evaluation.ErrMissingDependency
 	}
-	return propagatingBuildSettings, nil
+	return &propagatingBuildSettings, nil
 }

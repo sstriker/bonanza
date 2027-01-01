@@ -50,7 +50,8 @@ _string_flag = rule(
 # Build settings corresponding to Bazel's native command line options.
 # When transitioning to an exec configuration, these only retain their
 # values if the exec transition propagates them explicitly. Achieve this
-# by giving all of them scope "target".
+# by giving all of them scope "target". The only exception is --define,
+# which is propagated separately.
 
 def bool_flag(**kwargs):
     _bool_flag(scope = "target", **kwargs)
