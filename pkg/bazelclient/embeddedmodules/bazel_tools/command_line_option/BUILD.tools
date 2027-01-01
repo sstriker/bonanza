@@ -3,6 +3,7 @@ load(
     "bool_flag",
     "bool_flag_alias",
     "int_flag",
+    "label_flag",
     "label_list_flag",
     "repeatable_string_list_flag",
     "string_flag",

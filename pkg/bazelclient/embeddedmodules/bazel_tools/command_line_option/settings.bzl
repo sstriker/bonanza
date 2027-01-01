@@ -3,31 +3,31 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 def _simple_impl(ctx):
     return [BuildSettingInfo(value = ctx.build_setting_value)]
 
-bool_flag = rule(
+_bool_flag = rule(
     implementation = _simple_impl,
     build_setting = config.bool(flag = True),
     needs = [],
 )
 
-int_flag = rule(
+_int_flag = rule(
     implementation = _simple_impl,
     build_setting = config.int(flag = True),
     needs = [],
 )
 
-label_list_flag = rule(
+_label_list_flag = rule(
     implementation = _simple_impl,
     build_setting = config.label_list(flag = True),
     needs = [],
 )
 
-string_list_flag = rule(
+_string_list_flag = rule(
     implementation = _simple_impl,
     build_setting = config.string_list(flag = True),
     needs = [],
 )
 
-repeatable_string_list_flag = rule(
+_repeatable_string_list_flag = rule(
     implementation = _simple_impl,
     build_setting = config.string_list(flag = True, repeatable = True),
     needs = [],
@@ -38,7 +38,7 @@ def _string_impl(ctx):
         fail("value '%s' is not one of %s" % (ctx.build_setting_value, ctx.attr.values))
     return [BuildSettingInfo(value = ctx.build_setting_value)]
 
-string_flag = rule(
+_string_flag = rule(
     implementation = _string_impl,
     attrs = {
         "values": attr.string_list(),
@@ -46,6 +46,32 @@ string_flag = rule(
     build_setting = config.string(flag = True),
     needs = [],
 )
+
+# Build settings corresponding to Bazel's native command line options.
+# When transitioning to an exec configuration, these only retain their
+# values if the exec transition propagates them explicitly. Achieve this
+# by giving all of them scope "target".
+
+def bool_flag(**kwargs):
+    _bool_flag(scope = "target", **kwargs)
+
+def int_flag(**kwargs):
+    _int_flag(scope = "target", **kwargs)
+
+def label_list_flag(**kwargs):
+    _label_list_flag(scope = "target", **kwargs)
+
+def string_list_flag(**kwargs):
+    _string_list_flag(scope = "target", **kwargs)
+
+def repeatable_string_list_flag(**kwargs):
+    _repeatable_string_list_flag(scope = "target", **kwargs)
+
+def string_flag(**kwargs):
+    _string_flag(scope = "target", **kwargs)
+
+def label_flag(**kwargs):
+    native.label_flag(scope = "target", **kwargs)
 
 # Aliases of build settings that are provided by other modules. The
 # command line flag parser is generated from the BUILD file without
