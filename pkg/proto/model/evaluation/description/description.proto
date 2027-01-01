@@ -24,9 +24,12 @@ message MessageDescription {
   // as they are declared in .proto files. The literal characters "{"
   // and "}" can be emitted by writing "{{" and "}}", respectively.
   //
-  // Placeholders may only refer to fields of scalar types, or repeated
-  // fields thereof. Values of repeated fields are joined using ", ".
-  // Values of enumeration fields are emitted by name.
+  // Placeholders may only refer to fields of scalar types, repeated
+  // fields thereof, or singular fields of type DecodableReference that
+  // have the object_type option set. Values of repeated fields are
+  // joined using ", ". Values of enumeration fields are emitted by name.
+  // References may be abbreviated and displayed as links to the objects
+  // to which they refer.
   string template = 1;
 }
 

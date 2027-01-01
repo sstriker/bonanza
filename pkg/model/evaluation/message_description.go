@@ -8,9 +8,13 @@ import (
 
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/reflection"
+	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/render"
 	messagetype_pb "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
+	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	model_evaluation_description_pb "bonanza.build/pkg/proto/model/evaluation/description"
+	"bonanza.build/pkg/storage/object"
 )
 
 // MessageDescriptionSegment is a part of a human readable description
@@ -22,6 +26,9 @@ type MessageDescriptionSegment struct {
 	// allows tools to display these parts differently (e.g., in a
 	// monospace font).
 	IsField bool
+	// If set, the text is a reference to an object, which may be
+	// displayed as a link to that object.
+	Link *render.LinkTarget
 }
 
 // MessageDescription is a human readable description of a message,
@@ -75,7 +82,10 @@ type compiledMessageDescriptionResult struct {
 // the template was obtained.
 var compiledMessageDescriptions sync.Map
 
-var progressCounterFullName = messagetype_pb.Name((model_evaluation_pb.ProgressCounterView{}).Type())
+var (
+	decodableReferenceFullName = messagetype_pb.Name((model_core_pb.DecodableReferenceView{}).Type())
+	progressCounterFullName    = messagetype_pb.Name((model_evaluation_pb.ProgressCounterView{}).Type())
+)
 
 // isProgressCounterField returns true if a field is a singular field of
 // type ProgressCounter.
@@ -85,6 +95,16 @@ func isProgressCounterField(fieldDescriptor reflection.FieldDescriptor) bool {
 		fieldDescriptor.Message().FullName() == progressCounterFullName
 }
 
+// isReferenceField returns true if a field is a singular field of type
+// DecodableReference that declares the type of the objects to which it
+// refers. Without the latter, it is not possible to link to the object.
+func isReferenceField(fieldDescriptor reflection.FieldDescriptor) bool {
+	return fieldDescriptor.Kind() == reflection.MessageKind &&
+		!fieldDescriptor.IsList() &&
+		fieldDescriptor.Message().FullName() == decodableReferenceFullName &&
+		render.GetFieldObjectType(fieldDescriptor) != ""
+}
+
 // isDescribableField returns true if the value of a field can be
 // emitted as part of a message description.
 func isDescribableField(fieldDescriptor reflection.FieldDescriptor) bool {
@@ -92,7 +112,7 @@ func isDescribableField(fieldDescriptor reflection.FieldDescriptor) bool {
 	case reflection.BytesKind:
 		return false
 	case reflection.MessageKind:
-		return isProgressCounterField(fieldDescriptor)
+		return isProgressCounterField(fieldDescriptor) || isReferenceField(fieldDescriptor)
 	default:
 		return true
 	}
@@ -141,7 +161,7 @@ func compileMessageDescriptionTemplate(messageDescriptor reflection.MessageDescr
 					currentMessageDescriptor = reflection.MessageDescriptor{}
 				}
 				if i == len(fieldNames)-1 && !isDescribableField(fieldDescriptor) {
-					return nil, fmt.Errorf("placeholder %#v refers to field %#v, which is not of a scalar type", placeholder, fieldName)
+					return nil, fmt.Errorf("placeholder %#v refers to field %#v, which is not of a scalar type, nor a singular reference to an object of a known type", placeholder, fieldName)
 				}
 			}
 
@@ -352,8 +372,33 @@ func getFieldPathParent(message reflection.DynamicMessage, fieldPath []reflectio
 	return message
 }
 
-func describeMessage(message reflection.DynamicMessage, option reflection.Option[model_evaluation_description_pb.MessageDescriptionView]) (MessageDescription, bool, error) {
-	compiledMessageDescription, err := getCompiledMessageDescription(message.Descriptor(), option)
+// describeReference converts a field of type DecodableReference to text
+// that links to the object to which it refers. If the field is not set,
+// the text is empty.
+func describeReference(fieldDescriptor reflection.FieldDescriptor, value model_core.Message[reflection.DynamicMessage, object.LocalReference]) (MessageDescriptionSegment, error) {
+	if !value.Message.IsSet() {
+		return MessageDescriptionSegment{IsField: true}, nil
+	}
+	view, err := (model_core_pb.DecodableReferenceView{}).Parse(value.Message.Region(), protorecord.DefaultMaximumDepth, value.OutgoingReferences.GetDegree())
+	if err != nil {
+		return MessageDescriptionSegment{}, fmt.Errorf("invalid reference in field %s: %w", describeField(fieldDescriptor), err)
+	}
+	reference, err := model_core.FlattenDecodableReference(model_core.Nested(value, view))
+	if err != nil {
+		return MessageDescriptionSegment{}, fmt.Errorf("invalid reference in field %s: %w", describeField(fieldDescriptor), err)
+	}
+	return MessageDescriptionSegment{
+		Text:    model_core.DecodableLocalReferenceToString(reference),
+		IsField: true,
+		Link: &render.LinkTarget{
+			Reference:  reference,
+			ObjectType: render.GetFieldObjectType(fieldDescriptor),
+		},
+	}, nil
+}
+
+func describeMessage(message model_core.Message[reflection.DynamicMessage, object.LocalReference], option reflection.Option[model_evaluation_description_pb.MessageDescriptionView]) (MessageDescription, bool, error) {
+	compiledMessageDescription, err := getCompiledMessageDescription(message.Message.Descriptor(), option)
 	if err != nil {
 		return MessageDescription{}, false, err
 	}
@@ -369,7 +414,15 @@ func describeMessage(message reflection.DynamicMessage, option reflection.Option
 		}
 
 		fieldDescriptor := part.fieldPath[len(part.fieldPath)-1]
-		parent := getFieldPathParent(message, part.fieldPath)
+		parent := getFieldPathParent(message.Message, part.fieldPath)
+		if isReferenceField(fieldDescriptor) {
+			segment, err := describeReference(fieldDescriptor, model_core.Nested(message, parent.Get(fieldDescriptor).Message()))
+			if err != nil {
+				return MessageDescription{}, false, err
+			}
+			segments = append(segments, segment)
+			continue
+		}
 		var text string
 		if fieldDescriptor.IsList() {
 			list := parent.GetList(fieldDescriptor)
@@ -390,7 +443,7 @@ func describeMessage(message reflection.DynamicMessage, option reflection.Option
 	description := MessageDescription{Segments: segments}
 	if counterPath := compiledMessageDescription.counterPath; counterPath != nil {
 		counterField := counterPath[len(counterPath)-1]
-		description.Counter = getProgressCounter(getFieldPathParent(message, counterPath).Get(counterField).Message())
+		description.Counter = getProgressCounter(getFieldPathParent(message.Message, counterPath).Get(counterField).Message())
 	}
 	return description, true, nil
 }
@@ -398,7 +451,7 @@ func describeMessage(message reflection.DynamicMessage, option reflection.Option
 // DescribeKey returns a human readable description of an evaluation
 // key. If the message type of the key has no key description, false
 // is returned.
-func DescribeKey(key reflection.DynamicMessage) (MessageDescription, bool, error) {
+func DescribeKey(key model_core.Message[reflection.DynamicMessage, object.LocalReference]) (MessageDescription, bool, error) {
 	return describeMessage(key, model_evaluation_description_pb.KeyDescriptionOption)
 }
 
@@ -407,5 +460,6 @@ func DescribeKey(key reflection.DynamicMessage) (MessageDescription, bool, error
 // of evaluating a key. If the message type has no progress
 // description, false is returned.
 func DescribeProgress(progress reflection.DynamicMessage) (MessageDescription, bool, error) {
-	return describeMessage(progress, model_evaluation_description_pb.ProgressDescriptionOption)
+	// Progress messages cannot contain references to objects.
+	return describeMessage(model_core.NewSimpleMessage[object.LocalReference](progress), model_evaluation_description_pb.ProgressDescriptionOption)
 }

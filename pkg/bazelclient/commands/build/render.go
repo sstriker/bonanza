@@ -141,13 +141,17 @@ func (mf *messageFormatter) formatLink(link *render.LinkTarget, node formatted.N
 }
 
 // formatMessageDescription converts a human readable description of a
-// message to formatted text, emphasizing values of fields.
-func (*messageFormatter) formatMessageDescription(description model_evaluation.MessageDescription) formatted.Node {
+// message to formatted text, emphasizing values of fields. References
+// are abbreviated, and link to the object to which they refer.
+func (mf *messageFormatter) formatMessageDescription(description model_evaluation.MessageDescription) formatted.Node {
 	parts := make([]formatted.Node, 0, len(description.Segments))
 	for _, segment := range description.Segments {
-		if segment.IsField {
+		switch {
+		case segment.Link != nil:
+			parts = append(parts, mf.formatLink(segment.Link, formatted.Bold(formatted.Text(abbreviateReference(segment.Text)))))
+		case segment.IsField:
 			parts = append(parts, formatted.Bold(formatted.Text(segment.Text)))
-		} else {
+		default:
 			parts = append(parts, formatted.Text(segment.Text))
 		}
 	}

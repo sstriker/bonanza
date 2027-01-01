@@ -108,10 +108,10 @@ func referenceLink(reference model_core.Decodable[object.LocalReference], object
 	return Link(LinkTarget{Reference: reference, ObjectType: objectType}, text)
 }
 
-// getFieldObjectType returns the name of the type of the objects
+// GetFieldObjectType returns the name of the type of the objects
 // referenced by a field, as declared using the object_type option. If
 // the option is not set, the empty string is returned.
-func getFieldObjectType(fieldDescriptor reflection.FieldDescriptor) string {
+func GetFieldObjectType(fieldDescriptor reflection.FieldDescriptor) string {
 	objectType, ok := model_core_pb.ObjectTypeOption.GetFromField(fieldDescriptor)
 	if !ok {
 		return ""
@@ -128,11 +128,11 @@ func fieldReferenceLink(reference model_core.Message[model_core_pb.DecodableRefe
 	if err != nil {
 		return text
 	}
-	return referenceLink(flattenedReference, getFieldObjectType(getStaticFieldDescriptor(messageName, fieldName)), text)
+	return referenceLink(flattenedReference, GetFieldObjectType(getStaticFieldDescriptor(messageName, fieldName)), text)
 }
 
 func (r *Renderer) renderReferenceField(fieldDescriptor reflection.FieldDescriptor, reference model_core.Decodable[object.LocalReference]) Doc {
-	objectType := getFieldObjectType(fieldDescriptor)
+	objectType := GetFieldObjectType(fieldDescriptor)
 	if objectType == "" {
 		objectType = r.FallbackObjectType
 	}

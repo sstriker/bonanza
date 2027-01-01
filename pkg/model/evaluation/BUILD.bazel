@@ -94,9 +94,11 @@ go_test(
         "//pkg/model/encoding",
         "//pkg/model/evaluation/graphanalysis",
         "//pkg/model/parser",
+        "//pkg/model/render",
         "//pkg/proto/encoding/protorecord/list",
         "//pkg/proto/encoding/protorecord/messagetype",
         "//pkg/proto/model/analysis",
+        "//pkg/proto/model/command",
         "//pkg/proto/model/core",
         "//pkg/proto/model/core/btree",  # keep
         "//pkg/proto/model/core/spill",

@@ -1046,7 +1046,7 @@ func formatKey(namespace object.Namespace, keyAny model_core.Message[model_core_
 				abbreviatedTypeNode = formatted.Link(evaluationURL, abbreviatedTypeNode)
 			}
 		}
-		if description, ok, err := model_evaluation.DescribeKey(key.Message); messageFormatter.renderer.Pretty && err == nil && ok {
+		if description, ok, err := model_evaluation.DescribeKey(key.Decay()); messageFormatter.renderer.Pretty && err == nil && ok {
 			body = messageFormatter.formatMessageDescription(description)
 		} else {
 			body = messageFormatter.formatSingleLine(

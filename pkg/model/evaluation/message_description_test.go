@@ -8,13 +8,17 @@ import (
 	"bonanza.build/pkg/encoding/protorecord/protorecordtest"
 	"bonanza.build/pkg/encoding/protorecord/reflection"
 	"bonanza.build/pkg/encoding/protorecord/wellknown"
+	model_core "bonanza.build/pkg/model/core"
 	model_evaluation "bonanza.build/pkg/model/evaluation"
+	"bonanza.build/pkg/model/render"
 	messagetype_pb "bonanza.build/pkg/proto/encoding/protorecord/messagetype"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
+	model_command_pb "bonanza.build/pkg/proto/model/command"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_evaluation_pb "bonanza.build/pkg/proto/model/evaluation"
 	model_evaluation_description_pb "bonanza.build/pkg/proto/model/evaluation/description"
 	model_fetch_pb "bonanza.build/pkg/proto/model/fetch"
+	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
@@ -75,8 +79,14 @@ func newSyntheticMessage(t *testing.T, option reflection.Option[model_evaluation
 // newKeyMessageDescriptor creates a message descriptor for a key having
 // a given key description template. The message contains a string
 // field, a repeated string field, an enumeration field, a nested
-// message containing a string field, and a bytes field.
+// message containing a string field, a bytes field, and references to
+// objects of both known and unknown types.
 func newKeyMessageDescriptor(t *testing.T, template string) reflection.MessageDescriptor {
+	decodableReferenceIndex := messageIndex(t, model_core_pb.CoreFileDescriptor, messagetype_pb.Name((model_core_pb.DecodableReferenceView{}).Type()))
+	objectTypeOptions := []codegen.OptionData{{
+		Name:  model_core_pb.ObjectTypeOption.Name(),
+		Value: util.Must(protorecord.Marshal((model_command_pb.ActionView{}).Type())),
+	}}
 	return newSyntheticMessage(t, model_evaluation_description_pb.KeyDescriptionOption, template, codegen.FileDescriptorData{
 		Messages: []codegen.MessageDescriptorData{
 			{
@@ -91,6 +101,9 @@ func newKeyMessageDescriptor(t *testing.T, template string) reflection.MessageDe
 					{JSONName: "color", Number: 3, Kind: protoreflect.EnumKind, TypeIndex: 0},
 					{JSONName: "nested", Number: 4, Kind: protoreflect.MessageKind, TypeIndex: 0},
 					{JSONName: "data", Number: 5, Kind: protoreflect.BytesKind},
+					{JSONName: "reference", Number: 6, Kind: protoreflect.MessageKind, TypeFile: 1, TypeIndex: decodableReferenceIndex, Options: objectTypeOptions},
+					{JSONName: "references", Number: 7, Kind: protoreflect.MessageKind, IsList: true, TypeFile: 1, TypeIndex: decodableReferenceIndex, Options: objectTypeOptions},
+					{JSONName: "untypedReference", Number: 8, Kind: protoreflect.MessageKind, TypeFile: 1, TypeIndex: decodableReferenceIndex},
 				},
 			},
 		},
@@ -100,7 +113,7 @@ func newKeyMessageDescriptor(t *testing.T, template string) reflection.MessageDe
 				{Name: "GREEN", Number: 1},
 			},
 		}},
-	})
+	}, model_core_pb.CoreFileDescriptor)
 }
 
 // recordField is a field of a record that is constructed by tests.
@@ -141,7 +154,7 @@ func TestDescribeKey(t *testing.T) {
 		// Messages without a key description cannot be
 		// described.
 		key := analysisTestMessage(t, messagetype_pb.Name((wellknown.StringValueView{}).Type()), (&wellknown.StringValueBuilder{}).SetValue("hello"))
-		_, ok, err := model_evaluation.DescribeKey(key)
+		_, ok, err := model_evaluation.DescribeKey(model_core.NewSimpleMessage[object.LocalReference](key))
 		require.NoError(t, err)
 		require.False(t, ok)
 
@@ -151,8 +164,8 @@ func TestDescribeKey(t *testing.T) {
 	})
 
 	t.Run("ConfiguredTarget", func(t *testing.T) {
-		description, ok, err := model_evaluation.DescribeKey(analysisTestMessage(t, messagetype_pb.Name((model_analysis_pb.ConfiguredTarget_KeyView{}).Type()),
-			(&model_analysis_pb.ConfiguredTarget_KeyBuilder{}).SetTarget((&model_analysis_pb.TargetIdBuilder{}).SetLabel("@@foo+//bar:baz").Build())))
+		description, ok, err := model_evaluation.DescribeKey(model_core.NewSimpleMessage[object.LocalReference](analysisTestMessage(t, messagetype_pb.Name((model_analysis_pb.ConfiguredTarget_KeyView{}).Type()),
+			(&model_analysis_pb.ConfiguredTarget_KeyBuilder{}).SetTarget((&model_analysis_pb.TargetIdBuilder{}).SetLabel("@@foo+//bar:baz").Build()))))
 		require.NoError(t, err)
 		require.True(t, ok)
 		require.Equal(t, []model_evaluation.MessageDescriptionSegment{
@@ -164,12 +177,12 @@ func TestDescribeKey(t *testing.T) {
 	})
 
 	t.Run("NestedRepeatedField", func(t *testing.T) {
-		description, ok, err := model_evaluation.DescribeKey(analysisTestMessage(t, messagetype_pb.Name((model_analysis_pb.HttpFileContents_KeyView{}).Type()),
+		description, ok, err := model_evaluation.DescribeKey(model_core.NewSimpleMessage[object.LocalReference](analysisTestMessage(t, messagetype_pb.Name((model_analysis_pb.HttpFileContents_KeyView{}).Type()),
 			(&model_analysis_pb.HttpFileContents_KeyBuilder{}).SetFetchOptions(
 				(&model_analysis_pb.HttpFetchOptionsBuilder{}).SetTarget(
 					(&model_fetch_pb.TargetBuilder{}).SetUrls(protorecord.BuildRepeatedString("https://example.com/a", "https://example.org/a")).Build(),
 				).Build(),
-			)))
+			))))
 		require.NoError(t, err)
 		require.True(t, ok)
 		require.Equal(t, "Downloading https://example.com/a, https://example.org/a", description.String())
@@ -178,15 +191,15 @@ func TestDescribeKey(t *testing.T) {
 	t.Run("UnsetNestedMessage", func(t *testing.T) {
 		// Placeholders referring to fields of unset messages
 		// should yield default values.
-		description, ok, err := model_evaluation.DescribeKey(analysisTestMessage(t, messagetype_pb.Name((model_analysis_pb.TargetActionResult_KeyView{}).Type()), &model_analysis_pb.TargetActionResult_KeyBuilder{}))
+		description, ok, err := model_evaluation.DescribeKey(model_core.NewSimpleMessage[object.LocalReference](analysisTestMessage(t, messagetype_pb.Name((model_analysis_pb.TargetActionResult_KeyView{}).Type()), &model_analysis_pb.TargetActionResult_KeyBuilder{})))
 		require.NoError(t, err)
 		require.True(t, ok)
 		require.Equal(t, "Running an action of ", description.String())
 	})
 
 	t.Run("MultipleFields", func(t *testing.T) {
-		description, ok, err := model_evaluation.DescribeKey(analysisTestMessage(t, messagetype_pb.Name((model_analysis_pb.CanonicalRepoName_KeyView{}).Type()),
-			(&model_analysis_pb.CanonicalRepoName_KeyBuilder{}).SetFromCanonicalRepo("foo+").SetToApparentRepo("bar")))
+		description, ok, err := model_evaluation.DescribeKey(model_core.NewSimpleMessage[object.LocalReference](analysisTestMessage(t, messagetype_pb.Name((model_analysis_pb.CanonicalRepoName_KeyView{}).Type()),
+			(&model_analysis_pb.CanonicalRepoName_KeyBuilder{}).SetFromCanonicalRepo("foo+").SetToApparentRepo("bar"))))
 		require.NoError(t, err)
 		require.True(t, ok)
 		require.Equal(t, "Resolving repo @bar as seen from @@foo+", description.String())
@@ -202,7 +215,7 @@ func TestDescribeKey(t *testing.T) {
 		), protorecord.UnknownLinkTableSize)
 		require.NoError(t, err)
 
-		description, ok, err := model_evaluation.DescribeKey(key)
+		description, ok, err := model_evaluation.DescribeKey(model_core.NewSimpleMessage[object.LocalReference](key))
 		require.NoError(t, err)
 		require.True(t, ok)
 		require.Equal(t, []model_evaluation.MessageDescriptionSegment{
@@ -217,6 +230,83 @@ func TestDescribeKey(t *testing.T) {
 		}, description.Segments)
 	})
 
+	t.Run("Reference", func(t *testing.T) {
+		messageDescriptor := newKeyMessageDescriptor(t, "Running {reference}")
+		references := object.OutgoingReferencesList[object.LocalReference]{
+			object.MustNewSHA256V1LocalReference("185e3ff1d1d2c9fd0a5b27bf4c9fe3f3a1f5f4f2f1a4d8c2b6e0a9d7c5b3a191", 100, 0, 0, 0),
+			object.MustNewSHA256V1LocalReference("2b0c1f6d7c6ad0a3f1d5e8b94c7a6f5e4d3c2b1a0f9e8d7c6b5a493827160504", 200, 0, 0, 0),
+		}
+		describeKey := func(t *testing.T, contents []byte) (model_evaluation.MessageDescription, bool, error) {
+			key, err := reflection.ParseDynamicMessage(messageDescriptor, contents, protorecord.UnknownLinkTableSize)
+			require.NoError(t, err)
+			return model_evaluation.DescribeKey(
+				model_core.NewMessage(key, object.OutgoingReferences[object.LocalReference](references)),
+			)
+		}
+		newKey := func(builder *model_core_pb.DecodableReferenceBuilder, layout protorecord.FieldLayout) []byte {
+			return newRecord(recordField{
+				number:  6,
+				payload: util.Must(protorecord.Marshal(builder.Build())),
+				layout:  layout,
+			})
+		}
+
+		t.Run("Set", func(t *testing.T) {
+			// References should be accompanied by the
+			// information needed to link to the object.
+			description, ok, err := describeKey(t, newKey(
+				(&model_core_pb.DecodableReferenceBuilder{}).
+					SetReference(new(model_core_pb.Reference(1))).
+					SetDecodingParameters([]byte{1, 2, 3}),
+				protorecord.FieldLayoutLinkOrMessageWithLinks,
+			))
+			require.NoError(t, err)
+			require.True(t, ok)
+			decodableReference := util.Must(model_core.NewDecodable(references[1], []byte{1, 2, 3}))
+			require.Equal(t, []model_evaluation.MessageDescriptionSegment{
+				{Text: "Running "},
+				{
+					Text:    model_core.DecodableLocalReferenceToString(decodableReference),
+					IsField: true,
+					Link: &render.LinkTarget{
+						Reference:  decodableReference,
+						ObjectType: "bonanza.model.command.Action",
+					},
+				},
+			}, description.Segments)
+		})
+
+		t.Run("Unset", func(t *testing.T) {
+			description, ok, err := describeKey(t, nil)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, []model_evaluation.MessageDescriptionSegment{
+				{Text: "Running "},
+				{IsField: true},
+			}, description.Segments)
+		})
+
+		t.Run("IndexOutOfBounds", func(t *testing.T) {
+			_, ok, err := describeKey(t, newKey(
+				(&model_core_pb.DecodableReferenceBuilder{}).
+					SetReference(new(model_core_pb.Reference(2))),
+				protorecord.FieldLayoutLinkOrMessageWithLinks,
+			))
+			require.False(t, ok)
+			require.ErrorContains(t, err, "invalid reference in field key_description_test.Key.reference")
+		})
+
+		t.Run("NoIndex", func(t *testing.T) {
+			_, ok, err := describeKey(t, newKey(
+				(&model_core_pb.DecodableReferenceBuilder{}).
+					SetDecodingParameters([]byte{1, 2, 3}),
+				protorecord.FieldLayoutValueWithoutLinks,
+			))
+			require.False(t, ok)
+			require.ErrorContains(t, err, "invalid reference in field key_description_test.Key.reference")
+		})
+	})
+
 	t.Run("InvalidTemplates", func(t *testing.T) {
 		for _, tc := range []struct {
 			name     string
@@ -227,6 +317,8 @@ func TestDescribeKey(t *testing.T) {
 			{"UnknownNestedField", "{nested.nonexistent}", "does not exist"},
 			{"MessageField", "{nested}", "not of a scalar type"},
 			{"BytesField", "{data}", "not of a scalar type"},
+			{"RepeatedReferenceField", "{references}", "not of a scalar type"},
+			{"UntypedReferenceField", "{untypedReference}", "not of a scalar type"},
 			{"FieldOfScalar", "{label.length}", "not a singular message"},
 			{"Unterminated", "Hello {label", "unterminated placeholder"},
 			{"UnmatchedClosingBrace", "Hello }", "unmatched"},
@@ -239,7 +331,7 @@ func TestDescribeKey(t *testing.T) {
 
 				key, err := reflection.ParseDynamicMessage(messageDescriptor, nil, protorecord.UnknownLinkTableSize)
 				require.NoError(t, err)
-				_, ok, err = model_evaluation.DescribeKey(key)
+				_, ok, err = model_evaluation.DescribeKey(model_core.NewSimpleMessage[object.LocalReference](key))
 				require.False(t, ok)
 				require.ErrorContains(t, err, tc.err)
 			})
@@ -280,7 +372,7 @@ func TestDescribeProgress(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, ok)
 
-		_, ok, err = model_evaluation.DescribeKey(analysisTestMessage(t, messagetype_pb.Name((model_analysis_pb.RawActionResult_ProgressView{}).Type()), &model_analysis_pb.RawActionResult_ProgressBuilder{}))
+		_, ok, err = model_evaluation.DescribeKey(model_core.NewSimpleMessage[object.LocalReference](analysisTestMessage(t, messagetype_pb.Name((model_analysis_pb.RawActionResult_ProgressView{}).Type()), &model_analysis_pb.RawActionResult_ProgressBuilder{})))
 		require.NoError(t, err)
 		require.False(t, ok)
 	})
