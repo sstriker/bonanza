@@ -252,11 +252,13 @@ func (c *baseComputer[TReference, TMetadata]) ComputeConfiguredRuleUsageValue(ct
 	// Obtain the execution platforms of all exec groups, as these
 	// are needed to apply "exec" transitions.
 	patchedConfigurationReference := model_core.Patch(e, configurationReference)
+	execGroupCompatibleWith := model_core.Patch(e, model_core.Nested(key, key.Message.GetExecGroupCompatibleWith()))
 	configuredRule := e.GetConfiguredRuleValue(
 		model_core.NewPatchedMessage(
 			(&model_analysis_pb.ConfiguredRule_KeyBuilder{}).
 				SetIdentifier(ruleIdentifier.String()).
-				SetConfigurationReference(patchedConfigurationReference.Message),
+				SetConfigurationReference(patchedConfigurationReference.Message).
+				SetExecGroupCompatibleWith(execGroupCompatibleWith.Merge(patchedConfigurationReference.Patcher)),
 			patchedConfigurationReference.Patcher,
 		),
 	)
@@ -364,3 +366,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeConfiguredRuleUsageValue(ct
 		return value, nil
 	})
 }
+
+// ConfiguredRuleUsageEnvironmentForTesting is used to generate mocks for
+// testing ComputeConfiguredRuleUsageValue().
+type ConfiguredRuleUsageEnvironmentForTesting ConfiguredRuleUsageEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

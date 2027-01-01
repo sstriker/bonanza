@@ -9247,6 +9247,10 @@ func (ConfiguredRule_KeyView) validate(r protorecord.Region, maximumDepth, linkT
 			if err := protorecord.ValidateMessageField[core.DecodableReferenceView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.ConfiguredRule.Key", "configuration_reference", err)
 			}
+		case 3:
+			if err := protorecord.ValidateMessageField[ExecGroupConstraintsView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ConfiguredRule.Key", "exec_group_compatible_with", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -9269,6 +9273,11 @@ func (v ConfiguredRule_KeyView) GetConfigurationReference() core.DecodableRefere
 	return core.DecodableReferenceView{Message: protorecord.GetRecordMessage(v.Message, 2)}
 }
 
+// GetExecGroupCompatibleWith returns the value of field exec_group_compatible_with.
+func (v ConfiguredRule_KeyView) GetExecGroupCompatibleWith() protorecord.RepeatedMessage[ExecGroupConstraintsView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[ExecGroupConstraintsView](v.Message, 3)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ConfiguredRule_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -9285,10 +9294,12 @@ func (v ConfiguredRule_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ConfiguredRule_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x18, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
+		case 3:
+			return ExecGroupConstraintsView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -9554,6 +9565,10 @@ func (ConfiguredRuleUsage_KeyView) validate(r protorecord.Region, maximumDepth, 
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.ConfiguredRuleUsage.Key", "explicit_attr_indices", err)
 			}
+		case 4:
+			if err := protorecord.ValidateMessageField[ExecGroupConstraintsView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ConfiguredRuleUsage.Key", "exec_group_compatible_with", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -9581,6 +9596,11 @@ func (v ConfiguredRuleUsage_KeyView) GetExplicitAttrIndices() protorecord.Repeat
 	return protorecord.NewRepeatedIntFromValidatedField[uint32](v.Message, 3)
 }
 
+// GetExecGroupCompatibleWith returns the value of field exec_group_compatible_with.
+func (v ConfiguredRuleUsage_KeyView) GetExecGroupCompatibleWith() protorecord.RepeatedMessage[ExecGroupConstraintsView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[ExecGroupConstraintsView](v.Message, 4)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ConfiguredRuleUsage_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -9597,10 +9617,12 @@ func (v ConfiguredRuleUsage_KeyView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ConfiguredRuleUsage_KeyView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x3c, 0x28, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
 			return core.DecodableReferenceView{Message: element}.HasUnknownFields()
+		case 4:
+			return ExecGroupConstraintsView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -23542,6 +23564,98 @@ func (v ConstraintView) ContainsLinks() bool {
 // it.
 func (v ConstraintView) HasUnknownFields() bool {
 	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0, nil)
+}
+
+// ExecGroupConstraintsView is a read-only view of message bonanza.model.analysis.ExecGroupConstraints.
+type ExecGroupConstraintsView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (ExecGroupConstraintsView) FromValidatedRegion(r protorecord.Region) ExecGroupConstraintsView {
+	return ExecGroupConstraintsView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.ExecGroupConstraints. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (ExecGroupConstraintsView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("ExecGroupConstraints").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.ExecGroupConstraints
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v ExecGroupConstraintsView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (ExecGroupConstraintsView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return ExecGroupConstraintsView{}, err
+	}
+	return ExecGroupConstraintsView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.ExecGroupConstraints.
+func (ExecGroupConstraintsView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[ConstraintView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ExecGroupConstraints", "constraints", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetConstraints returns the value of field constraints.
+func (v ExecGroupConstraintsView) GetConstraints() protorecord.RepeatedMessage[ConstraintView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[ConstraintView](v.Message, 1)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v ExecGroupConstraintsView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v ExecGroupConstraintsView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v ExecGroupConstraintsView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return ConstraintView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
 }
 
 // ExecutionPlatformView is a read-only view of message bonanza.model.analysis.ExecutionPlatform.
