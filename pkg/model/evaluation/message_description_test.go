@@ -290,11 +290,12 @@ func TestDescribeProgress(t *testing.T) {
 			(&model_analysis_pb.RawActionResult_ProgressBuilder{}).SetExecution(
 				(&model_analysis_pb.ExecutionProgressBuilder{}).
 					SetStage(model_analysis_pb.ExecutionProgress_EXECUTING).
+					SetRetriesCount(2).
 					Build(),
 			)))
 		require.NoError(t, err)
 		require.True(t, ok)
-		require.Equal(t, "EXECUTING", description.String())
+		require.Equal(t, "EXECUTING, retries: 2", description.String())
 		require.False(t, description.Counter.IsSet())
 	})
 
@@ -323,6 +324,8 @@ func TestDescribeProgress(t *testing.T) {
 			require.True(t, ok)
 			require.Equal(t, []model_evaluation.MessageDescriptionSegment{
 				{Text: "EXECUTING", IsField: true},
+				{Text: ", retries: "},
+				{Text: "0", IsField: true},
 				{Text: ", "},
 				{Text: tc.text, IsField: true},
 			}, description.Segments)
@@ -334,7 +337,7 @@ func TestDescribeProgress(t *testing.T) {
 		description, ok, err := model_evaluation.DescribeProgress(analysisTestMessage(t, messagetype_pb.Name((model_analysis_pb.HttpFileContents_ProgressView{}).Type()), &model_analysis_pb.HttpFileContents_ProgressBuilder{}))
 		require.NoError(t, err)
 		require.True(t, ok)
-		require.Equal(t, "QUEUED, 0", description.String())
+		require.Equal(t, "QUEUED, retries: 0, 0", description.String())
 		require.False(t, description.Counter.IsSet())
 	})
 

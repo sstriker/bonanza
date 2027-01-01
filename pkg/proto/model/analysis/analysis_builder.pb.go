@@ -277,6 +277,7 @@ func (b *ExecuteRequestBuilder) Build() protorecord.Built[ExecuteRequestView] {
 // ExecutionProgressBuilder constructs message bonanza.model.analysis.ExecutionProgress.
 type ExecutionProgressBuilder struct {
 	f1    ExecutionProgress_Stage
+	f2    uint32
 	state uint8
 }
 
@@ -289,9 +290,21 @@ func (b *ExecutionProgressBuilder) SetStage(value ExecutionProgress_Stage) *Exec
 	return b
 }
 
+// SetRetriesCount sets field retries_count.
+func (b *ExecutionProgressBuilder) SetRetriesCount(value uint32) *ExecutionProgressBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
 // GetStage returns the value of field stage.
 func (b *ExecutionProgressBuilder) GetStage() ExecutionProgress_Stage {
 	return b.f1
+}
+
+// GetRetriesCount returns the value of field retries_count.
+func (b *ExecutionProgressBuilder) GetRetriesCount() uint32 {
+	return b.f2
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -304,18 +317,27 @@ func (b *ExecutionProgressBuilder) ComputeSize() (uint32, protorecord.PayloadFla
 		mask |= 0x4
 		payloadsSize += uint64(protorecord.SizeInt(int64(b.f1)))
 	}
+	if !(b.f2 == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f2)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ExecutionProgressBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [1]int
-	var layouts [1]protorecord.FieldLayout
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
 	n := 0
 	if !(b.f1 == 0) {
 		mask |= 0x4
 		sizes[n] = protorecord.SizeInt(int64(b.f1))
+		n++
+	}
+	if !(b.f2 == 0) {
+		mask |= 0x8
+		sizes[n] = protorecord.SizeUint(uint64(b.f2))
 		n++
 	}
 	if mask == 0 {
@@ -324,6 +346,9 @@ func (b *ExecutionProgressBuilder) AppendTo(dst []byte) []byte {
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
 	if mask&0x4 != 0 {
 		dst = protorecord.AppendInt(dst, int64(b.f1))
+	}
+	if mask&0x8 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f2))
 	}
 	return dst
 }

@@ -139,6 +139,10 @@ func main() {
 		if err := cacheLookupResultIndirectionMaximumAge.CheckValid(); err != nil {
 			return util.StatusWrapWithCode(err, codes.InvalidArgument, "Invalid cache lookup result indirection maximum age")
 		}
+		executionRetryDuration := configuration.GetExecutionRetryDuration()
+		if err := executionRetryDuration.CheckValid(); err != nil {
+			return util.StatusWrap(err, "Invalid execution retry duration")
+		}
 		binaryEncoderFactory := model_encoding.NewBinaryEncoderFactory(configuration.GetPermitUnencryptedBinaryEncoders())
 
 		// Registry of the types of evaluation keys, so that keys
@@ -160,6 +164,8 @@ func main() {
 										remoteexecution_pb.NewExecutionClient(executionGRPCClient),
 										executionClientPrivateKey,
 										executionClientCertificateChain,
+										clock.SystemClock,
+										executionRetryDuration.AsDuration(),
 									),
 									(model_executewithstorage_pb.ActionView{}).Type(),
 								),

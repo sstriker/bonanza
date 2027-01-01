@@ -84,6 +84,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 	)
 	var resultReference *model_core.Decodable[TReference]
 	var errExecution error
+	var retriesCount uint32
 	var event model_fetch_pb.EventView
 	for update := range c.executionClient.RunAction(
 		ctx,
@@ -119,7 +120,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 				SetCurrent(event.GetDownloadedSizeBytes()).
 				SetTotal(event.GetTotalSizeBytes()).
 				SetUnit(model_evaluation_pb.ProgressCounter_BYTES).Build()).
-			SetExecution(newExecutionProgress(update).Build()))
+			SetExecution(newExecutionProgress(update, &retriesCount).Build()))
 	}
 	if errExecution != nil {
 		return PatchedHTTPFileContentsValue[TMetadata]{}, errExecution

@@ -37,6 +37,7 @@ import (
 	object_grpc "bonanza.build/pkg/storage/object/grpc"
 	object_namespacemapping "bonanza.build/pkg/storage/object/namespacemapping"
 
+	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/eviction"
 	"github.com/buildbarn/bb-storage/pkg/util"
 
@@ -226,6 +227,8 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 					remoteexecution_pb.NewExecutionClient(remoteExecutorClient),
 					clientPrivateKey,
 					clientCertificateChain,
+					clock.SystemClock,
+					/* retryDuration = */ 0,
 				),
 				(model_executewithstorage_pb.ActionView{}).Type(),
 			),

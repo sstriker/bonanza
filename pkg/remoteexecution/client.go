@@ -20,10 +20,17 @@ const (
 	ExecutionStageExecuting
 )
 
-// ExecutionUpdate is yielded by Client.RunAction() whenever the
-// scheduler reports on the state of the action.
+// ExecutionUpdate is yielded by Client.RunAction() to report on the
+// state of the action.
 type ExecutionUpdate[TEvent any] struct {
 	Stage ExecutionStage
+
+	// If set, the action is not running, because the scheduler could
+	// not be reached, or reported that running the action failed
+	// due to an infrastructure error. Another attempt is made after
+	// the update has been yielded. Callers can count these updates
+	// to determine the number of retries.
+	SchedulerErr error
 
 	// If HasEvent is set, Event contains an execution event that
 	// was posted by the worker since the previous update. Execution
@@ -35,7 +42,10 @@ type ExecutionUpdate[TEvent any] struct {
 // MapExecutionUpdateEvent converts the event contained in an
 // ExecutionUpdate, if any.
 func MapExecutionUpdateEvent[TFrom, TTo any](update ExecutionUpdate[TFrom], mapper func(TFrom) (TTo, error)) (ExecutionUpdate[TTo], error) {
-	newUpdate := ExecutionUpdate[TTo]{Stage: update.Stage}
+	newUpdate := ExecutionUpdate[TTo]{
+		Stage:        update.Stage,
+		SchedulerErr: update.SchedulerErr,
+	}
 	if update.HasEvent {
 		event, err := mapper(update.Event)
 		if err != nil {

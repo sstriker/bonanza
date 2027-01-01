@@ -639,6 +639,15 @@ func (ExecutionProgressView) validate(r protorecord.Region, maximumDepth, linkTa
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.ExecutionProgress", "stage", err)
 			}
+		case 2:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.ExecutionProgress", "retries_count", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -654,6 +663,12 @@ func (ExecutionProgressView) validate(r protorecord.Region, maximumDepth, linkTa
 func (v ExecutionProgressView) GetStage() ExecutionProgress_Stage {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
 	return ExecutionProgress_Stage(protorecord.DecodeInt(payload))
+}
+
+// GetRetriesCount returns the value of field retries_count.
+func (v ExecutionProgressView) GetRetriesCount() uint32 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 2)
+	return uint32(protorecord.DecodeUint(payload))
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -672,7 +687,7 @@ func (v ExecutionProgressView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ExecutionProgressView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0, nil)
 }
 
 // AnalysisEncodersView is a read-only view of message bonanza.model.analysis.AnalysisEncoders.

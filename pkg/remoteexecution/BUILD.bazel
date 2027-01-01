@@ -1,3 +1,4 @@
+load("@rules_go//extras:gomock.bzl", "gomock")
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
@@ -17,6 +18,7 @@ go_library(
         "//pkg/proto/encryptedaction",
         "//pkg/proto/model/core",
         "//pkg/proto/remoteexecution",
+        "@com_github_buildbarn_bb_storage//pkg/clock",
         "@com_github_buildbarn_bb_storage//pkg/util",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
@@ -25,12 +27,16 @@ go_library(
 
 go_test(
     name = "remoteexecution_test",
-    srcs = ["remote_client_test.go"],
+    srcs = [
+        "mocks_clock_test.go",
+        "remote_client_test.go",
+    ],
+    embed = [":remoteexecution"],
     deps = [
-        ":remoteexecution",
         "//pkg/encryptedaction",
         "//pkg/proto/encryptedaction",
         "//pkg/proto/remoteexecution",
+        "@com_github_buildbarn_bb_storage//pkg/clock",
         "@com_github_buildbarn_bb_storage//pkg/testutil",
         "@com_github_buildbarn_bb_storage//pkg/util",
         "@com_github_stretchr_testify//require",
@@ -38,5 +44,19 @@ go_test(
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//credentials/insecure",
         "@org_golang_google_grpc//status",
+        "@org_uber_go_mock//gomock",
     ],
+)
+
+gomock(
+    name = "mocks_clock",
+    out = "mocks_clock_test.go",
+    interfaces = [
+        "Clock",
+        "Timer",
+    ],
+    library = "@com_github_buildbarn_bb_storage//pkg/clock",
+    mockgen_model_library = "@org_uber_go_mock//mockgen/model",
+    mockgen_tool = "@org_uber_go_mock//mockgen",
+    package = "remoteexecution_test",
 )

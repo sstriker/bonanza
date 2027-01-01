@@ -390,6 +390,10 @@ message KillOperationsRequest {
   Filter filter = 1;
 
   // The error to return to clients as part of the ExecuteResponse.
+  //
+  // Clients may run the action again if the status code indicates an
+  // infrastructure error (i.e., INTERNAL, UNAVAILABLE or UNKNOWN). Use
+  // a different code to prevent this.
   google.rpc.Status status = 2;
 }
 

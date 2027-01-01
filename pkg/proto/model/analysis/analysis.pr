@@ -58,6 +58,10 @@ message ExecutionProgress {
 
   // The stage of execution the action is currently in.
   Stage stage = 1;
+
+  // The number of times an attempt to run the action, or to reach the
+  // scheduler, failed due to an infrastructure error and was retried.
+  uint32 retries_count = 2;
 }
 
 message AnalysisEncoders {
@@ -1849,7 +1853,7 @@ message HttpFileContents {
 
   message Progress {
     option (bonanza.model.evaluation.description.progress_description) = {
-      template: "{execution.stage}, {downloaded}"
+      template: "{execution.stage}, retries: {execution.retriesCount}, {downloaded}"
     };
 
     // The number of bytes of the file that have been downloaded by the
@@ -2628,7 +2632,7 @@ message RawActionResult {
 
   message Progress {
     option (bonanza.model.evaluation.description.progress_description) = {
-      template: "{execution.stage}"
+      template: "{execution.stage}, retries: {execution.retriesCount}"
     };
 
     // The progress of executing the action.

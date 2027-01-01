@@ -70,6 +70,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 
 	var resultReference *model_core.Decodable[TReference]
 	var errExecution error
+	var retriesCount uint32
 	for update := range c.executionClient.RunAction(
 		ctx,
 		platformECDHPublicKey,
@@ -86,7 +87,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeRawActionResultValue(ctx co
 		&errExecution,
 	) {
 		e.ReportRawActionResultProgress((&model_analysis_pb.RawActionResult_ProgressBuilder{}).
-			SetExecution(newExecutionProgress(update).Build()))
+			SetExecution(newExecutionProgress(update, &retriesCount).Build()))
 	}
 	if errExecution != nil {
 		return PatchedRawActionResultValue[TMetadata]{}, errExecution

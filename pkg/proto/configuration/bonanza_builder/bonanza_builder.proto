@@ -177,4 +177,23 @@ message ApplicationConfiguration {
   // bonanza_builder. Only enable this option to diagnose leaks that
   // have been reported.
   bool capture_metadata_stack_traces = 26;
+
+  // How long to keep on retrying actions that fail due to an
+  // infrastructure error. Errors that workers report as part of the
+  // result of an action are not retried.
+  //
+  // If the scheduler cannot be reached, this is the amount of time that
+  // may pass between the first failure and the scheduler responding
+  // again. If the scheduler reports that running the action failed
+  // (e.g., because the worker executing it disappeared), this is the
+  // amount of time since the first such failure. The latter is not
+  // reset if the action starts executing again, as the action itself
+  // may be what causes workers to fail.
+  //
+  // The error is returned if an attempt fails after this amount of time
+  // has passed. Attempts that are in progress are not interrupted. When
+  // set to zero, actions are not retried.
+  //
+  // Recommended value: 600s.
+  google.protobuf.Duration execution_retry_duration = 27;
 }

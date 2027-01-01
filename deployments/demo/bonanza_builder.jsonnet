@@ -33,6 +33,7 @@ local statePath = std.extVar('STATE_PATH');
   executionGrpcClient: {
     address: 'unix://%s/bonanza_scheduler_clients.sock' % statePath,
   },
+  executionRetryDuration: '600s',
   executionClientPrivateKey: |||
     -----BEGIN PRIVATE KEY-----
     MC4CAQAwBQYDK2VwBCIEIC/NAtKkG4U54eK681lDSjLihao6xb4f0Z7klOddF4wb
