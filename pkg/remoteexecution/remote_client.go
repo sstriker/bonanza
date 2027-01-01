@@ -61,7 +61,11 @@ func NewRemoteClient(
 // Upon completion, the result is set.
 //
 // Every time an attempt to run the action fails and is going to be
-// retried, an update is yielded that contains the error.
+// retried, an update is yielded that contains the error. If the
+// connection with the scheduler is lost, the client reattaches to the
+// action, so that the work performed by the worker is not discarded. As
+// the scheduler reports the last execution event to clients that
+// reattach, an event may be yielded more than once.
 func (c *remoteClient) RunAction(ctx context.Context, platformECDHPublicKey *ecdh.PublicKey, actionPlaintext []byte, actionAdditionalData *encryptedaction_pb.Action_AdditionalData, result *[]byte, errOut *error) iter.Seq[ExecutionUpdate[[]byte]] {
 	marshaledPlatformECDHPublicKey, err := x509.MarshalPKIXPublicKey(platformECDHPublicKey)
 	if err != nil {
@@ -97,16 +101,18 @@ func (c *remoteClient) RunAction(ctx context.Context, platformECDHPublicKey *ecd
 		// reached, and time at which it first reported that
 		// running the action failed. Zero if not applicable.
 		var schedulerUnavailableSince, actionFailingSince time.Time
+		operationName := ""
 		for {
 			var schedulerErr error
 			var failingSince *time.Time
-			for response, err := range c.execute(ctx, executeRequest) {
+			for response, err := range c.attach(ctx, executeRequest, operationName) {
 				if err != nil {
 					schedulerErr = err
 					failingSince = &schedulerUnavailableSince
 					break
 				}
 				schedulerUnavailableSince = time.Time{}
+				operationName = response.GetName()
 
 				switch response.WhichStage() {
 				case remoteexecution_pb.ExecuteResponse_Queued_case:
@@ -158,6 +164,7 @@ func (c *remoteClient) RunAction(ctx context.Context, platformECDHPublicKey *ecd
 						return
 					}
 					failingSince = &actionFailingSince
+					operationName = ""
 				}
 				if schedulerErr != nil {
 					break
@@ -168,26 +175,35 @@ func (c *remoteClient) RunAction(ctx context.Context, platformECDHPublicKey *ecd
 				return
 			}
 
-			// Retry infrastructure errors for a limited
-			// amount of time.
-			if !util.IsInfrastructureError(schedulerErr) {
-				*errOut = schedulerErr
-				return
-			}
-			now := c.clock.Now()
-			if failingSince.IsZero() {
-				*failingSince = now
-			}
-			if now.Sub(*failingSince) >= c.retryDuration {
-				*errOut = schedulerErr
-				return
-			}
-			if !yield(ExecutionUpdate[[]byte]{
-				Stage:        ExecutionStageQueued,
-				SchedulerErr: schedulerErr,
-			}) {
-				*errOut = status.Error(codes.Canceled, "Caller canceled iteration of execution updates")
-				return
+			if operationName != "" && status.Code(schedulerErr) == codes.NotFound {
+				// The scheduler restarted, or discarded
+				// the operation because no client waited
+				// for it. Submit the action again, which
+				// may cause it to be executed once more.
+				schedulerUnavailableSince = time.Time{}
+				operationName = ""
+			} else {
+				// Retry infrastructure errors for a
+				// limited amount of time.
+				if !util.IsInfrastructureError(schedulerErr) {
+					*errOut = schedulerErr
+					return
+				}
+				now := c.clock.Now()
+				if failingSince.IsZero() {
+					*failingSince = now
+				}
+				if now.Sub(*failingSince) >= c.retryDuration {
+					*errOut = schedulerErr
+					return
+				}
+				if !yield(ExecutionUpdate[[]byte]{
+					Stage:        ExecutionStageQueued,
+					SchedulerErr: schedulerErr,
+				}) {
+					*errOut = status.Error(codes.Canceled, "Caller canceled iteration of execution updates")
+					return
+				}
 			}
 			timer, timerChannel := c.clock.NewTimer(retryInterval)
 			select {
@@ -201,14 +217,26 @@ func (c *remoteClient) RunAction(ctx context.Context, platformECDHPublicKey *ecd
 	}
 }
 
-// execute an action by submitting it to the scheduler. The responses
-// returned by the scheduler are yielded, followed by the error with
-// which the stream terminated, if any.
-func (c *remoteClient) execute(ctx context.Context, executeRequest *remoteexecution_pb.ExecuteRequest) iter.Seq2[*remoteexecution_pb.ExecuteResponse, error] {
+// attach to an action. If the scheduler has named an operation for it,
+// this is done by waiting for that operation. Otherwise, the action is
+// submitted. The scheduler deduplicates it against any task that was
+// created by an earlier attempt and has not completed yet.
+//
+// The responses returned by the scheduler are yielded, followed by the
+// error with which the stream terminated, if any.
+func (c *remoteClient) attach(ctx context.Context, executeRequest *remoteexecution_pb.ExecuteRequest, operationName string) iter.Seq2[*remoteexecution_pb.ExecuteResponse, error] {
 	return func(yield func(*remoteexecution_pb.ExecuteResponse, error) bool) {
 		ctxWithCancel, cancel := context.WithCancel(ctx)
 		defer cancel()
-		client, err := c.executionClient.Execute(ctxWithCancel, executeRequest)
+		var client remoteexecution_pb.Execution_ExecuteClient
+		var err error
+		if operationName == "" {
+			client, err = c.executionClient.Execute(ctxWithCancel, executeRequest)
+		} else {
+			client, err = c.executionClient.WaitExecution(ctxWithCancel, remoteexecution_pb.WaitExecutionRequest_builder{
+				Name: operationName,
+			}.Build())
+		}
 		if err != nil {
 			yield(nil, err)
 			return

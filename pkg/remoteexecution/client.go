@@ -32,9 +32,10 @@ type ExecutionUpdate[TEvent any] struct {
 	// to determine the number of retries.
 	SchedulerErr error
 
-	// If HasEvent is set, Event contains an execution event that
-	// was posted by the worker since the previous update. Execution
-	// events are only provided if the action is executing.
+	// If HasEvent is set, Event contains the most recent execution
+	// event that was posted by the worker. The same event may be
+	// provided more than once. Execution events are only provided
+	// if the action is executing.
 	Event    TEvent
 	HasEvent bool
 }

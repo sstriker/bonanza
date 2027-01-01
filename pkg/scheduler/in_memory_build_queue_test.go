@@ -306,3 +306,88 @@ func TestInMemoryBuildQueueErrors(t *testing.T) {
 		testutil.RequireEqualProto(t, failed, <-waitResponses)
 	})
 }
+
+func TestInMemoryBuildQueueOperationWithNoWaiters(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	now := time.Unix(1000, 0)
+	clock := NewMockClock(ctrl)
+	clock.EXPECT().Now().DoAndReturn(func() time.Time { return now }).AnyTimes()
+	timer := NewMockTimer(ctrl)
+	timer.EXPECT().Stop().Return(true).AnyTimes()
+	clock.EXPECT().NewTimer(gomock.Any()).Return(timer, nil).AnyTimes()
+
+	actionRouter := NewMockActionRouter(ctrl)
+	configuration := buildQueueConfigurationForTesting
+	configuration.WorkerWithNoSynchronizationsTimeout = time.Hour
+	buildQueue := scheduler.NewInMemoryBuildQueue(
+		clock,
+		uuid.NewRandom,
+		random.CryptoThreadSafeGenerator,
+		&configuration,
+		actionRouter,
+	)
+
+	privateKey, err := ecdh.P256().GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	pkixPublicKey, err := x509.MarshalPKIXPublicKey(privateKey.PublicKey())
+	require.NoError(t, err)
+	invocationKey, err := invocation.NewKey(util.Must(anypb.New(&emptypb.Empty{})))
+	require.NoError(t, err)
+	synchronizeIdleWorker(ctx, t, buildQueue, privateKey, pkixPublicKey)
+
+	// Submit an action using a client that disconnects after having
+	// received the first response.
+	ctxCanceled, cancel := context.WithCancel(ctx)
+	cancel()
+	action := encryptedaction_pb.Action_builder{
+		PlatformPkixPublicKey: pkixPublicKey,
+	}.Build()
+	initialSizeClassSelector := NewMockSelector(ctrl)
+	actionRouter.EXPECT().RouteAction(gomock.Any(), testutil.EqProto(t, action)).
+		Return([]invocation.Key{invocationKey}, initialSizeClassSelector, nil)
+	learner := NewMockLearner(ctrl)
+	initialSizeClassSelector.EXPECT().Select([]uint32{0}).
+		Return(0, time.Minute, time.Hour, learner)
+	responses := make(chan *remoteexecution_pb.ExecuteResponse, 2)
+	out := channelExecuteServer{ctx: ctxCanceled, responses: responses}
+	testutil.RequireEqualStatus(
+		t,
+		status.Error(codes.Canceled, "context canceled"),
+		buildQueue.Execute(
+			remoteexecution_pb.ExecuteRequest_builder{
+				Action: action,
+			}.Build(),
+			out,
+		),
+	)
+	operationName := (<-responses).GetName()
+	waitExecutionRequest := remoteexecution_pb.WaitExecutionRequest_builder{
+		Name: operationName,
+	}.Build()
+
+	// Clients should be able to reattach to the operation for a
+	// limited amount of time. Doing so should cause the operation to
+	// be retained for longer.
+	for range 2 {
+		now = now.Add(59 * time.Second)
+		testutil.RequireEqualStatus(
+			t,
+			status.Error(codes.Canceled, "context canceled"),
+			buildQueue.WaitExecution(waitExecutionRequest, out),
+		)
+		response := <-responses
+		require.True(t, response.HasQueued())
+		require.Equal(t, operationName, response.GetName())
+	}
+
+	// Once the operation has been discarded, clients should be able
+	// to tell that they need to submit the action again.
+	now = now.Add(time.Minute)
+	learner.EXPECT().Abandoned()
+	testutil.RequireEqualStatus(
+		t,
+		status.Errorf(codes.NotFound, "Operation with name %#v not found", operationName),
+		buildQueue.WaitExecution(waitExecutionRequest, fakeExecuteServer{ctx: ctx}),
+	)
+}

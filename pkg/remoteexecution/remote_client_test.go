@@ -33,15 +33,19 @@ import (
 type fakeCall func(eventEncoder *encryptedaction.EventEncoder) ([]*remoteexecution_pb.ExecuteResponse, error)
 
 // fakeScheduler is an implementation of the Execution service whose
-// behaviour is provided by the test. If Execute() is called more often
+// behaviour is provided by the test. If a method is called more often
 // than the number of calls provided, the last one is repeated.
 type fakeScheduler struct {
 	remoteexecution_pb.UnimplementedExecutionServer
 
-	sharedSecret []byte
-	execute      []fakeCall
+	sharedSecret  []byte
+	execute       []fakeCall
+	waitExecution []fakeCall
 
-	executeCalls atomic.Int32
+	eventEncoder          atomic.Pointer[encryptedaction.EventEncoder]
+	executeCalls          atomic.Int32
+	waitExecutionCalls    atomic.Int32
+	waitExecutionLastName atomic.Value
 }
 
 func getCall(calls []fakeCall, callsCount *atomic.Int32) fakeCall {
@@ -59,11 +63,14 @@ func sendResponses(call fakeCall, eventEncoder *encryptedaction.EventEncoder, ou
 }
 
 func (s *fakeScheduler) Execute(in *remoteexecution_pb.ExecuteRequest, out remoteexecution_pb.Execution_ExecuteServer) error {
-	return sendResponses(
-		getCall(s.execute, &s.executeCalls),
-		encryptedaction.NewEventEncoder(in.GetAction(), s.sharedSecret),
-		out,
-	)
+	eventEncoder := encryptedaction.NewEventEncoder(in.GetAction(), s.sharedSecret)
+	s.eventEncoder.Store(eventEncoder)
+	return sendResponses(getCall(s.execute, &s.executeCalls), eventEncoder, out)
+}
+
+func (s *fakeScheduler) WaitExecution(in *remoteexecution_pb.WaitExecutionRequest, out remoteexecution_pb.Execution_WaitExecutionServer) error {
+	s.waitExecutionLastName.Store(in.GetName())
+	return sendResponses(getCall(s.waitExecution, &s.waitExecutionCalls), s.eventEncoder.Load(), out)
 }
 
 func executing(eventEncoder *encryptedaction.EventEncoder, event string) *remoteexecution_pb.ExecuteResponse {
@@ -188,6 +195,17 @@ func TestRemoteClient(t *testing.T) {
 		return nil, status.Error(codes.Unavailable, "Connection refused")
 	}
 
+	// Calls for which the scheduler does not know the operation.
+	operationNotFound := func(eventEncoder *encryptedaction.EventEncoder) ([]*remoteexecution_pb.ExecuteResponse, error) {
+		return nil, status.Error(codes.NotFound, "Operation not found")
+	}
+
+	// Calls that fail, because no workers have connected to the
+	// scheduler yet.
+	noWorkers := func(eventEncoder *encryptedaction.EventEncoder) ([]*remoteexecution_pb.ExecuteResponse, error) {
+		return nil, status.Error(codes.Unavailable, "No workers exist")
+	}
+
 	t.Run("Completed", func(t *testing.T) {
 		events, result, err := runAction(t.Context(), t, &fakeScheduler{
 			execute: []fakeCall{succeed},
@@ -282,12 +300,17 @@ func TestRemoteClient(t *testing.T) {
 	})
 
 	t.Run("SchedulerUnavailableRepeatedly", func(t *testing.T) {
+		// If the connection is lost, the client should reattach
+		// to the existing operation, as opposed to executing
+		// the action once more. The scheduler sends the last
+		// event again, which is yielded again.
+		//
 		// The scheduler responding should end the outage, so
 		// that the full amount of time is available for the
 		// next one.
 		scheduler := &fakeScheduler{
-			execute: []fakeCall{
-				connectionLost,
+			execute: []fakeCall{connectionLost},
+			waitExecution: []fakeCall{
 				connectionRefused,
 				connectionLost,
 				connectionRefused,
@@ -302,6 +325,58 @@ func TestRemoteClient(t *testing.T) {
 			"Event",
 		}, events)
 		require.Equal(t, []byte("Result"), result)
+		require.Equal(t, int32(1), scheduler.executeCalls.Load())
+		require.Equal(t, int32(4), scheduler.waitExecutionCalls.Load())
+		require.Equal(t, "my-operation", scheduler.waitExecutionLastName.Load())
+	})
+
+	t.Run("OperationGone", func(t *testing.T) {
+		// If the scheduler no longer knows about the operation
+		// (e.g., because it restarted), the action should be
+		// submitted again. As the scheduler responded, this
+		// should end the outage. It may still be unavailable
+		// for some time, because no workers have connected yet.
+		scheduler := &fakeScheduler{
+			execute:       []fakeCall{connectionLost, noWorkers, noWorkers, succeed},
+			waitExecution: []fakeCall{connectionRefused, operationNotFound},
+		}
+		events, result, err := runAction(t.Context(), t, scheduler, newClock(t, 5), 2*time.Second)
+		require.NoError(t, err)
+		require.Equal(t, []string{
+			"Event", "Connection lost", "Connection refused",
+			"No workers exist", "No workers exist",
+			"Event",
+		}, events)
+		require.Equal(t, []byte("Result"), result)
+		require.Equal(t, int32(4), scheduler.executeCalls.Load())
+		require.Equal(t, int32(2), scheduler.waitExecutionCalls.Load())
+	})
+
+	t.Run("SubmissionNotFound", func(t *testing.T) {
+		// NOT_FOUND returned by Execute() is not about an
+		// operation that the client tried to reattach to. It
+		// should not cause the action to be submitted again.
+		scheduler := &fakeScheduler{
+			execute: []fakeCall{operationNotFound},
+		}
+		_, _, err := runAction(t.Context(), t, scheduler, newClock(t, 0), time.Minute)
+		testutil.RequireEqualStatus(t, status.Error(codes.NotFound, "Operation not found"), err)
+		require.Equal(t, int32(1), scheduler.executeCalls.Load())
+	})
+
+	t.Run("FailedAfterReattaching", func(t *testing.T) {
+		// Once the action has failed, its operation is of no
+		// use. Retrying should submit the action again.
+		scheduler := &fakeScheduler{
+			execute:       []fakeCall{connectionLost, succeed},
+			waitExecution: []fakeCall{failWith(status.New(codes.Unavailable, "Worker disappeared"))},
+		}
+		events, result, err := runAction(t.Context(), t, scheduler, newClock(t, 2), time.Minute)
+		require.NoError(t, err)
+		require.Equal(t, []string{"Event", "Connection lost", "Event", "Worker disappeared", "Event"}, events)
+		require.Equal(t, []byte("Result"), result)
+		require.Equal(t, int32(2), scheduler.executeCalls.Load())
+		require.Equal(t, int32(1), scheduler.waitExecutionCalls.Load())
 	})
 
 	t.Run("CanceledWhileWaiting", func(t *testing.T) {
