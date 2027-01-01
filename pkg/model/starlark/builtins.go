@@ -1185,6 +1185,34 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 					return NewBuildSetting(NewStringBuildSettingType[TReference, TMetadata](), flag), nil
 				},
 			),
+			"string_dict": eval.NewBuiltin(
+				"config.string_dict",
+				func(thread *eval.Thread, b *eval.Builtin, args eval.Args) (eval.Value, error) {
+					// This type does not exist in Bazel. Only
+					// make it available to bazel_tools, which
+					// needs it to declare --define, so that
+					// it does not extend the API that's
+					// offered to users.
+					currentFilePackage, err := CurrentFilePackage(thread)
+					if err != nil {
+						return nil, err
+					}
+					if canonicalRepo := currentFilePackage.GetCanonicalRepo(); canonicalRepo.GetModuleInstance().GetModule().String() != "bazel_tools" {
+						return nil, fmt.Errorf("%s: only available to files in bazel_tools, not ones in repo %#v", b.Name(), canonicalRepo.String())
+					}
+					if len(args.Positional) > 0 {
+						return nil, fmt.Errorf("%s: got %d positional arguments, want 0", b.Name(), len(args.Positional))
+					}
+					flag := false
+					if err := eval.UnpackArgs(
+						thread, b.Name(), args,
+						"flag?", unpack.Bind(&flag, unpack.Bool),
+					); err != nil {
+						return nil, err
+					}
+					return NewBuildSetting(NewStringDictBuildSettingType[TReference, TMetadata](), flag), nil
+				},
+			),
 			"string_list": eval.NewBuiltin(
 				"config.string_list",
 				func(thread *eval.Thread, b *eval.Builtin, args eval.Args) (eval.Value, error) {

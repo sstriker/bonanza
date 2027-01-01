@@ -3,6 +3,8 @@ package starlark
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -316,6 +318,80 @@ type stringBuildSettingCanonicalizer struct {
 
 func (stringBuildSettingCanonicalizer) CanonicalizeStringList(values []string, labelResolver pg_label.Resolver) (eval.Value, error) {
 	return eval.String(values[len(values)-1]), nil
+}
+
+type stringDictBuildSettingType[TReference any, TMetadata model_core.ReferenceMetadata] struct{}
+
+// NewStringDictBuildSettingType creates a string dict build setting
+// type. This is a Bonanza specific extension that's provided so that
+// --define can be declared in Starlark.
+func NewStringDictBuildSettingType[TReference any, TMetadata model_core.ReferenceMetadata]() BuildSettingType[TReference, TMetadata] {
+	return stringDictBuildSettingType[TReference, TMetadata]{}
+}
+
+func (stringDictBuildSettingType[TReference, TMetadata]) Type() string {
+	return "string_dict"
+}
+
+func (stringDictBuildSettingType[TReference, TMetadata]) Encode(out *model_starlark_pb.BuildSettingBuilder) {
+	out.SetStringDict((&wellknown.EmptyBuilder{}).Build())
+}
+
+func (stringDictBuildSettingType[TReference, TMetadata]) GetCanonicalizer(currentPackage pg_label.CanonicalPackage) BuildSettingCanonicalizer {
+	return &stringDictBuildSettingCanonicalizer{
+		UnpackerInto: unpack.Dict(unpack.String, unpack.String),
+	}
+}
+
+func (stringDictBuildSettingType[TReference, TMetadata]) GetAttrType() AttrType[TReference, TMetadata] {
+	return NewStringDictAttrType[TReference, TMetadata]( /* allowEmpty = */ true)
+}
+
+// stringDictBuildSettingCanonicalizer sorts entries by key, so that the
+// order in which they are provided does not affect the configuration.
+type stringDictBuildSettingCanonicalizer struct {
+	unpack.UnpackerInto[map[string]string]
+}
+
+func newSortedStringDict(entries map[string]string) (eval.Value, error) {
+	d := eval.NewDict()
+	for _, key := range slices.Sorted(maps.Keys(entries)) {
+		if err := d.SetKey(nil, eval.String(key), eval.String(entries[key])); err != nil {
+			return nil, err
+		}
+	}
+	return d, nil
+}
+
+func (bsc *stringDictBuildSettingCanonicalizer) Canonicalize(thread *eval.Thread, v eval.Value) (eval.Value, error) {
+	var entries map[string]string
+	if err := bsc.UnpackInto(thread, v, &entries); err != nil {
+		return nil, err
+	}
+	return newSortedStringDict(entries)
+}
+
+// ParseStringDictBuildSettingEntry splits a string of the form
+// "key=value" that can be assigned to a string dict build setting on the
+// command line, or matched against one in config_setting().
+func ParseStringDictBuildSettingEntry(s string) (key, value string, err error) {
+	key, value, ok := strings.Cut(s, "=")
+	if !ok || key == "" {
+		return "", "", fmt.Errorf("dict entries must be of the form \"key=value\", not %#v", s)
+	}
+	return key, value, nil
+}
+
+func (*stringDictBuildSettingCanonicalizer) CanonicalizeStringList(values []string, labelResolver pg_label.Resolver) (eval.Value, error) {
+	entries := make(map[string]string, len(values))
+	for _, v := range values {
+		key, value, err := ParseStringDictBuildSettingEntry(v)
+		if err != nil {
+			return nil, err
+		}
+		entries[key] = value
+	}
+	return newSortedStringDict(entries)
 }
 
 type stringListBuildSettingType[TReference any, TMetadata model_core.ReferenceMetadata] struct {

@@ -1144,6 +1144,7 @@ outer = macro(implementation = _impl, inherit_attrs = inner)
 			model_starlark.NewIntBuildSettingType[object.LocalReference, model_core.CreatedObjectTree]():            "int",
 			model_starlark.NewLabelListBuildSettingType[object.LocalReference, model_core.CreatedObjectTree](false): "label_list",
 			model_starlark.NewStringBuildSettingType[object.LocalReference, model_core.CreatedObjectTree]():         "string",
+			model_starlark.NewStringDictBuildSettingType[object.LocalReference, model_core.CreatedObjectTree]():     "string_dict",
 			model_starlark.NewStringListBuildSettingType[object.LocalReference, model_core.CreatedObjectTree](true): "string_list",
 		} {
 			myFlag := newRule(

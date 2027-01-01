@@ -11,9 +11,7 @@ import (
 	model_core "bonanza.build/pkg/model/core"
 	"bonanza.build/pkg/model/evaluation"
 	model_filesystem "bonanza.build/pkg/model/filesystem"
-	model_parser "bonanza.build/pkg/model/parser"
 	model_starlark "bonanza.build/pkg/model/starlark"
-	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
@@ -141,7 +139,7 @@ CheckConditions:
 
 			comparer := buildSettingValueComparer[TReference]{
 				context:       ctx,
-				listReader:    valueReaders.ListView,
+				valueReaders:  valueReaders,
 				fileReader:    fileReader,
 				labelResolver: labelResolver,
 				expectedValue: expectedValue,
@@ -290,7 +288,7 @@ func getSelectConditionBuildSettingLabels[TReference object.BasicReference, TMet
 
 type buildSettingValueComparer[TReference object.BasicReference] struct {
 	context       context.Context
-	listReader    model_parser.MessageObjectReader[TReference, list_pb.ListView[model_starlark_pb.ValueListView]]
+	valueReaders  *model_starlark.ValueReaders[TReference]
 	fileReader    *model_filesystem.FileReader[TReference]
 	labelResolver label.Resolver
 	expectedValue string
@@ -305,6 +303,40 @@ func (vc *buildSettingValueComparer[TReference]) compareBuildSettingValue(actual
 			return false, err
 		}
 		return expectedBooleanValue == actualValue.Message.GetBool(), nil
+	case model_starlark_pb.Value_Dict_case:
+		expectedKey, expectedEntryValue, err := model_starlark.ParseStringDictBuildSettingEntry(vc.expectedValue)
+		if err != nil {
+			return false, err
+		}
+		var errIter error
+		for key, value := range model_starlark.AllDictLeafEntries(
+			vc.context,
+			vc.valueReaders.DictView,
+			model_core.Nested(actualValue, actualValue.Message.GetDict()),
+			&errIter,
+		) {
+			actualKey, ok, err := getStringValue(vc.context, vc.fileReader, key)
+			if err != nil {
+				return false, err
+			}
+			if !ok {
+				return false, errors.New("build setting value is a dict containing a key that is not a string")
+			}
+			if actualKey == expectedKey {
+				actualEntryValue, ok, err := getStringValue(vc.context, vc.fileReader, value)
+				if err != nil {
+					return false, err
+				}
+				if !ok {
+					return false, fmt.Errorf("build setting value is a dict whose value for key %#v is not a string", actualKey)
+				}
+				return expectedEntryValue == actualEntryValue, nil
+			}
+		}
+		if errIter != nil {
+			return false, errIter
+		}
+		return false, nil
 	case model_starlark_pb.Value_Label_case:
 		// Parse label to obtain a canonical representation.
 		apparentLabel, err := vc.fromPackage.AppendLabel(vc.expectedValue)
@@ -320,7 +352,7 @@ func (vc *buildSettingValueComparer[TReference]) compareBuildSettingValue(actual
 		var errIter error
 		for element := range model_starlark.AllListLeafElementsSkippingDuplicateParents(
 			vc.context,
-			vc.listReader,
+			vc.valueReaders.ListView,
 			model_core.Nested(actualValue, actualValue.Message.GetList().GetElements()),
 			/* listsSeen = */ map[model_core.Decodable[object.LocalReference]]struct{}{},
 			&errIter,

@@ -3709,7 +3709,7 @@ func (b *Attr_StringListDictTypeBuilder) Build() protorecord.Built[Attr_StringLi
 // BuildSettingBuilder constructs message bonanza.model.starlark.BuildSetting.
 type BuildSettingBuilder struct {
 	oneofTypePayload protorecord.Built[[]byte]
-	state            uint8
+	state            uint16
 }
 
 var _ protorecord.PayloadBuilder = (*BuildSettingBuilder)(nil)
@@ -3730,7 +3730,7 @@ func (b *BuildSettingBuilder) SetBool(value protorecord.Built[wellknown.EmptyVie
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xf8 | 0x8
+		b.state = b.state&^0x1f8 | 0x8
 	} else {
 		b.state &^= 0x8
 	}
@@ -3742,7 +3742,7 @@ func (b *BuildSettingBuilder) SetInt(value protorecord.Built[wellknown.EmptyView
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xf8 | 0x10
+		b.state = b.state&^0x1f8 | 0x10
 	} else {
 		b.state &^= 0x10
 	}
@@ -3754,7 +3754,7 @@ func (b *BuildSettingBuilder) SetLabelList(value protorecord.Built[BuildSetting_
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xf8 | 0x20
+		b.state = b.state&^0x1f8 | 0x20
 	} else {
 		b.state &^= 0x20
 	}
@@ -3766,7 +3766,7 @@ func (b *BuildSettingBuilder) SetString_(value protorecord.Built[wellknown.Empty
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xf8 | 0x40
+		b.state = b.state&^0x1f8 | 0x40
 	} else {
 		b.state &^= 0x40
 	}
@@ -3778,9 +3778,21 @@ func (b *BuildSettingBuilder) SetStringList(value protorecord.Built[BuildSetting
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xf8 | 0x80
+		b.state = b.state&^0x1f8 | 0x80
 	} else {
 		b.state &^= 0x80
+	}
+	return b
+}
+
+// SetStringDict sets field string_dict. Providing an unset value clears the field.
+func (b *BuildSettingBuilder) SetStringDict(value protorecord.Built[wellknown.EmptyView]) *BuildSettingBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value.IsSet() {
+		b.oneofTypePayload = value.Untyped()
+		b.state = b.state&^0x1f8 | 0x100
+	} else {
+		b.state &^= 0x100
 	}
 	return b
 }
@@ -3815,9 +3827,14 @@ func (b *BuildSettingBuilder) HasStringList() bool {
 	return b.state&0x80 != 0
 }
 
+// HasStringDict returns whether field string_dict is set.
+func (b *BuildSettingBuilder) HasStringDict() bool {
+	return b.state&0x100 != 0
+}
+
 // WhichType returns which member of oneof type is set.
 func (b *BuildSettingBuilder) WhichType() case_BuildSetting_Type {
-	if members := uint64(b.state & 0xf8); members != 0 {
+	if members := uint64(b.state & 0x1f8); members != 0 {
 		return case_BuildSetting_Type(bits.TrailingZeros64(members) - 1)
 	}
 	return 0
@@ -3833,7 +3850,7 @@ func (b *BuildSettingBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		mask |= 0x4
 		payloadsSize += uint64(protorecord.SizeBool((b.state&0x4 != 0)))
 	}
-	if members := b.state & 0xf8; members != 0 {
+	if members := b.state & 0x1f8; members != 0 {
 		mask |= uint64(members)
 		payloadsSize += uint64(b.oneofTypePayload.SizeBytes())
 		flags |= b.oneofTypePayload.Flags()
@@ -3852,7 +3869,7 @@ func (b *BuildSettingBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = protorecord.SizeBool((b.state&0x4 != 0))
 		n++
 	}
-	if members := b.state & 0xf8; members != 0 {
+	if members := b.state & 0x1f8; members != 0 {
 		mask |= uint64(members)
 		sizes[n] = int(b.oneofTypePayload.SizeBytes())
 		if b.oneofTypePayload.ContainsLinks() {
@@ -3867,7 +3884,7 @@ func (b *BuildSettingBuilder) AppendTo(dst []byte) []byte {
 	if mask&0x4 != 0 {
 		dst = protorecord.AppendBool(dst, (b.state&0x4 != 0))
 	}
-	if mask&0xf8 != 0 {
+	if mask&0x1f8 != 0 {
 		dst = b.oneofTypePayload.AppendTo(dst)
 	}
 	return dst

@@ -4113,6 +4113,10 @@ func (BuildSettingView) validate(r protorecord.Region, maximumDepth, linkTableSi
 			if err := protorecord.ValidateMessageField[BuildSetting_ListTypeView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.starlark.BuildSetting", "string_list", err)
 			}
+		case 7:
+			if err := protorecord.ValidateMessageField[wellknown.EmptyView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.starlark.BuildSetting", "string_dict", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -4121,7 +4125,7 @@ func (BuildSettingView) validate(r protorecord.Region, maximumDepth, linkTableSi
 			}
 		}
 	}
-	if err := record.CheckOneof(0xf8); err != nil {
+	if err := record.CheckOneof(0x1f8); err != nil {
 		return protorecord.FieldError("bonanza.model.starlark.BuildSetting", "type", err)
 	}
 	return nil
@@ -4136,6 +4140,7 @@ const BuildSetting_Int_case case_BuildSetting_Type = 3
 const BuildSetting_LabelList_case case_BuildSetting_Type = 4
 const BuildSetting_String__case case_BuildSetting_Type = 5
 const BuildSetting_StringList_case case_BuildSetting_Type = 6
+const BuildSetting_StringDict_case case_BuildSetting_Type = 7
 
 // String returns the name of the member of the oneof.
 func (x case_BuildSetting_Type) String() string {
@@ -4152,6 +4157,8 @@ func (x case_BuildSetting_Type) String() string {
 		return "string"
 	case BuildSetting_StringList_case:
 		return "string_list"
+	case BuildSetting_StringDict_case:
+		return "string_dict"
 	default:
 		return strconv.Itoa(int(x))
 	}
@@ -4159,7 +4166,7 @@ func (x case_BuildSetting_Type) String() string {
 
 // WhichType returns which member of oneof type is set.
 func (v BuildSettingView) WhichType() case_BuildSetting_Type {
-	return case_BuildSetting_Type(protorecord.WhichRecordField(v.Region(), 0xf8))
+	return case_BuildSetting_Type(protorecord.WhichRecordField(v.Region(), 0x1f8))
 }
 
 // GetFlag returns the value of field flag.
@@ -4193,6 +4200,11 @@ func (v BuildSettingView) GetStringList() BuildSetting_ListTypeView {
 	return BuildSetting_ListTypeView{Message: protorecord.GetRecordMessage(v.Message, 6)}
 }
 
+// GetStringDict returns the value of field string_dict.
+func (v BuildSettingView) GetStringDict() wellknown.EmptyView {
+	return wellknown.EmptyView{Message: protorecord.GetRecordMessage(v.Message, 7)}
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v BuildSettingView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -4209,7 +4221,7 @@ func (v BuildSettingView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v BuildSettingView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xfc, 0xf8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1fc, 0x1f8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
 			return wellknown.EmptyView{Message: element}.HasUnknownFields()
@@ -4221,6 +4233,8 @@ func (v BuildSettingView) HasUnknownFields() bool {
 			return wellknown.EmptyView{Message: element}.HasUnknownFields()
 		case 6:
 			return BuildSetting_ListTypeView{Message: element}.HasUnknownFields()
+		case 7:
+			return wellknown.EmptyView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})

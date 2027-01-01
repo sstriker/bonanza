@@ -560,6 +560,13 @@ message BuildSetting {
 
     // Accept []string values.
     ListType string_list = 6;
+
+    // Accept map[string]string values. Entries are sorted by key.
+    //
+    // On the command line, this flag is allowed to be set multiple
+    // times. Each value sets a single entry, and needs to be of the form
+    // "key=value". If a key is set repeatedly, the last value is used.
+    google.protobuf.Empty string_dict = 7;
   }
 }
 

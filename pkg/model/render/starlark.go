@@ -720,6 +720,8 @@ func getBuildSettingConfigFunction(buildSetting model_starlark_pb.BuildSettingVi
 		return "label_list", true
 	case model_starlark_pb.BuildSetting_String__case:
 		return "string", true
+	case model_starlark_pb.BuildSetting_StringDict_case:
+		return "string_dict", true
 	case model_starlark_pb.BuildSetting_StringList_case:
 		return "string_list", true
 	default:

@@ -346,6 +346,8 @@ func DecodeBuildSettingType[TReference object.BasicReference, TMetadata model_co
 		return NewLabelListBuildSettingType[TReference, TMetadata](buildSetting.GetLabelList().GetRepeatable()), nil
 	case model_starlark_pb.BuildSetting_String__case:
 		return NewStringBuildSettingType[TReference, TMetadata](), nil
+	case model_starlark_pb.BuildSetting_StringDict_case:
+		return NewStringDictBuildSettingType[TReference, TMetadata](), nil
 	case model_starlark_pb.BuildSetting_StringList_case:
 		return NewStringListBuildSettingType[TReference, TMetadata](buildSetting.GetStringList().GetRepeatable()), nil
 	default:
