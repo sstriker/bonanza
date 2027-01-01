@@ -6,6 +6,7 @@ load(
     "label_flag",
     "label_list_flag",
     "repeatable_string_list_flag",
+    "string_dict_flag",
     "string_flag",
     "string_flag_alias",
     "string_list_flag",
@@ -259,10 +260,9 @@ string_list_flag(
     visibility = ["//visibility:public"],
 )
 
-# TODO: Should be a string_dict_flag().
-string_list_flag(
+string_dict_flag(
     name = "define",
-    build_setting_default = [],
+    build_setting_default = {},
     visibility = ["//visibility:public"],
 )
 

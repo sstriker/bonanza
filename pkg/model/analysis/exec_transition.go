@@ -13,11 +13,11 @@ import (
 	"bonanza.build/pkg/model/core/btree"
 	"bonanza.build/pkg/model/evaluation"
 	model_starlark "bonanza.build/pkg/model/starlark"
-	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_core_pb "bonanza.build/pkg/proto/model/core"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
 	"bonanza.build/pkg/starlark/eval"
+	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
 )
@@ -263,10 +263,10 @@ func (c *baseComputer[TReference, TMetadata]) ComputeExecTransitionValue(ctx con
 		buildSettingValuesToApply,
 		buildSettingValueToApply[TReference]{
 			label:              commandLineOptionDefineLabel.String(),
-			canonicalizedValue: eval.NewList(propagatingBuildSettings.defines),
+			canonicalizedValue: propagatingBuildSettings.defines,
 			defaultValue: model_core.NewSimpleMessage[TReference](protorecord.ToView(
 				(&model_starlark_pb.ValueBuilder{}).
-					SetList((&list_pb.ListBuilder[model_starlark_pb.ValueListView]{}).Build()).Build(),
+					SetDict((&model_starlark_pb.DictBuilder{}).Build()).Build(),
 			)),
 		},
 	)
@@ -438,12 +438,52 @@ func (o *execPropagationOptions) shouldPropagateBuildSetting(buildSettingLabel l
 	}
 }
 
-// shouldPropagateDefine returns whether the value of a --define option,
-// having the form "name=value", is retained when transitioning to an
-// exec configuration.
-func (o *execPropagationOptions) shouldPropagateDefine(define string) bool {
-	name, _, _ := strings.Cut(define, "=")
+// shouldPropagateDefine returns whether the --define option with a given
+// name is retained when transitioning to an exec configuration.
+func (o *execPropagationOptions) shouldPropagateDefine(name string) bool {
 	return !o.excludeDefines || slices.Contains(o.customDefines, name)
+}
+
+// getPropagatingDefines returns the entries in the value of --define that
+// are retained when transitioning to an exec configuration.
+func getPropagatingDefines[TReference object.BasicReference](ctx context.Context, options *execPropagationOptions, valueReaders *model_starlark.ValueReaders[TReference], value model_core.Message[model_starlark_pb.ValueView, TReference]) (eval.Dict, error) {
+	dict := value.Message.GetDict()
+	if !dict.IsSet() {
+		return nil, errors.New("value is not a dict")
+	}
+	defines := eval.NewDict()
+	var errIter error
+	for nameValue, definitionValue := range model_starlark.AllDictLeafEntries(
+		ctx,
+		valueReaders.DictView,
+		model_core.Nested(value, dict),
+		&errIter,
+	) {
+		name, ok, err := model_starlark.GetString(ctx, valueReaders.FileReader, nameValue, maximumLargeStringSizeBytes)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, errors.New("dict contains a key that is not a string")
+		}
+		if !options.shouldPropagateDefine(name) {
+			continue
+		}
+		definition, ok, err := model_starlark.GetString(ctx, valueReaders.FileReader, definitionValue, maximumLargeStringSizeBytes)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("dict value for key %#v is not a string", name)
+		}
+		if err := defines.SetKey(nil, eval.String(name), eval.String(definition)); err != nil {
+			return nil, err
+		}
+	}
+	if errIter != nil {
+		return nil, errIter
+	}
+	return defines, nil
 }
 
 // execPropagatingBuildSettings contains the build settings in a
@@ -455,7 +495,7 @@ type execPropagatingBuildSettings struct {
 
 	// Values of --define that are retained. These are stored
 	// separately, as only some of them may need to be retained.
-	defines []eval.Value
+	defines eval.Dict
 }
 
 // getExecPropagatingBuildSettings determines which build settings in a
@@ -479,7 +519,8 @@ func (c *baseComputer[TReference, TMetadata]) getExecPropagatingBuildSettings(
 	}
 
 	propagatingBuildSettings := execPropagatingBuildSettings{
-		labels: map[string]struct{}{},
+		labels:  map[string]struct{}{},
+		defines: eval.NewDict(),
 	}
 	var errIter error
 	for override := range btree.AllLeaves(
@@ -490,15 +531,10 @@ func (c *baseComputer[TReference, TMetadata]) getExecPropagatingBuildSettings(
 	) {
 		overrideLabel := override.Message.GetLabel()
 		if overrideLabel == commandLineOptionDefineLabel.String() {
-			defines, err := getStringListValue(ctx, valueReaders, model_core.Nested(override, override.Message.GetValue()))
-			if err != nil {
-				return nil, fmt.Errorf("value of build setting %s: %w", overrideLabel, err)
-			}
 			if !missingDependencies {
-				for _, define := range defines {
-					if options.shouldPropagateDefine(define) {
-						propagatingBuildSettings.defines = append(propagatingBuildSettings.defines, eval.String(define))
-					}
+				propagatingBuildSettings.defines, err = getPropagatingDefines(ctx, options, valueReaders, model_core.Nested(override, override.Message.GetValue()))
+				if err != nil {
+					return nil, fmt.Errorf("value of build setting %s: %w", overrideLabel, err)
 				}
 			}
 			continue

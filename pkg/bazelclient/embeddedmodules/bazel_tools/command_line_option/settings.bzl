@@ -21,6 +21,12 @@ _label_list_flag = rule(
     needs = [],
 )
 
+_string_dict_flag = rule(
+    implementation = _simple_impl,
+    build_setting = config.string_dict(flag = True),
+    needs = [],
+)
+
 _string_list_flag = rule(
     implementation = _simple_impl,
     build_setting = config.string_list(flag = True),
@@ -61,6 +67,9 @@ def int_flag(**kwargs):
 
 def label_list_flag(**kwargs):
     _label_list_flag(scope = "target", **kwargs)
+
+def string_dict_flag(**kwargs):
+    _string_dict_flag(scope = "target", **kwargs)
 
 def string_list_flag(**kwargs):
     _string_list_flag(scope = "target", **kwargs)
