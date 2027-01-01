@@ -52,11 +52,18 @@ type targetPlatformRecorder struct {
 // ConstraintValueInfo provider of a constraint_value() target, which
 // is configured without a configuration.
 func (r targetPlatformRecorder) expectConstraintValue(fromPackage, constraintSetting, constraintValue string) {
+	r.expectConstraintValueAlias(fromPackage, constraintSetting, constraintValue, constraintValue)
+}
+
+// expectConstraintValueAlias is identical to expectConstraintValue(),
+// except that the constraint_value() target is referenced through an
+// alias() target.
+func (r targetPlatformRecorder) expectConstraintValueAlias(fromPackage, constraintSetting, constraintValue, alias string) {
 	r.getVisibleTargetValue(
 		eqPatchedBuilder(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.VisibleTarget_KeyBuilder {
 			return (&model_analysis_pb.VisibleTarget_KeyBuilder{}).
 				SetFromPackage(fromPackage).
-				SetToLabel(constraintValue)
+				SetToLabel(alias)
 		}),
 	).Return(testMessageBuilderView[model_analysis_pb.VisibleTarget_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.VisibleTarget_ValueBuilder{}).
 		SetLabel(constraintValue))))

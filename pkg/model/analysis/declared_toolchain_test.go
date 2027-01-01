@@ -143,13 +143,20 @@ func TestDeclaredToolchain(t *testing.T) {
 
 	t.Run("Success", func(t *testing.T) {
 		// Aliases should be expanded, and target settings should
-		// be sorted and deduplicated.
+		// be sorted and deduplicated. The same constraint value
+		// may be provided both directly and through an alias.
 		e := newEnvironment("@@rules+//impl:linux")
 		expectTarget(e, toolchainRule)
 		expectTargetProvider(e, testMessageBuilderView[model_analysis_pb.TargetProvider_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.TargetProvider_ValueBuilder{}).
 			SetFields((&model_starlark_pb.Struct_FieldsBuilder{}).
-				SetKeys(protorecord.BuildRepeatedString("target_settings", "toolchain", "toolchain_type", "use_target_platform_constraints")).
+				SetKeys(protorecord.BuildRepeatedString("exec_compatible_with", "target_settings", "toolchain", "toolchain_type", "use_target_platform_constraints")).
 				SetValues(protorecord.BuildRepeatedMessage(
+					newListElement((&model_starlark_pb.ValueBuilder{}).
+						SetList((&list_pb.ListBuilder[model_starlark_pb.ValueListView]{}).
+							SetElements(protorecord.BuildRepeatedMessage(
+								newListElement(newLabel("@@rules+//:linux")),
+								newListElement(newLabel("@@platforms//os:linux")),
+							)).Build()).Build()),
 					newListElement((&model_starlark_pb.ValueBuilder{}).
 						SetList((&list_pb.ListBuilder[model_starlark_pb.ValueListView]{}).
 							SetElements(protorecord.BuildRepeatedMessage(
@@ -161,13 +168,22 @@ func TestDeclaredToolchain(t *testing.T) {
 					newListElement(newLabel("@@rules+//:type")),
 					newListElement((&model_starlark_pb.ValueBuilder{}).SetBool(false).Build()),
 				)).Build()))))
+		r := targetPlatformRecorder{
+			getVisibleTargetValue:  func(key any) *gomock.Call { return e.EXPECT().GetVisibleTargetValue(key) },
+			getTargetProviderValue: func(key any) *gomock.Call { return e.EXPECT().GetTargetProviderValue(key) },
+		}
+		r.expectConstraintValueAlias("@@rules+//impl", "@@platforms//os:os", "@@platforms//os:linux", "@@rules+//:linux")
+		r.expectConstraintValue("@@rules+//impl", "@@platforms//os:os", "@@platforms//os:linux")
 
 		value, err := compute(e)
 		require.NoError(t, err)
 		requireEqualBuilders(t, (&model_analysis_pb.DeclaredToolchain_ValueBuilder{}).
 			SetToolchainType("@@rules+//:type").
 			SetToolchain((&model_analysis_pb.RegisteredToolchainBuilder{}).
-				SetCompatibleWith((&model_analysis_pb.RegisteredToolchain_CompatibleWithBuilder{}).Build()).
+				SetCompatibleWith((&model_analysis_pb.RegisteredToolchain_CompatibleWithBuilder{}).
+					SetExec(protorecord.BuildRepeatedMessage((&model_analysis_pb.ConstraintBuilder{}).
+						SetSetting("@@platforms//os:os").
+						SetValue("@@platforms//os:linux").Build())).Build()).
 				SetTargetSettings(protorecord.BuildRepeatedString("@@rules+//:a", "@@rules+//:b")).
 				SetToolchain("@@sdk+//:toolchain").Build()), value.Message)
 	})

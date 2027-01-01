@@ -108,11 +108,12 @@ func constraintValuesToConstraints[TReference object.BasicReference, TMetadata m
 			effectiveConstraintValue = ""
 		}
 
-		if _, ok := constraints[*actualConstraintSetting]; ok {
+		// The same constraint value may be listed repeatedly, for
+		// example both directly and through an alias().
+		if existing, ok := constraints[*actualConstraintSetting]; ok && existing != effectiveConstraintValue {
 			return nil, fmt.Errorf("got multiple constraint values for constraint setting %#v", *actualConstraintSetting)
 		}
 		constraints[*actualConstraintSetting] = effectiveConstraintValue
-
 	}
 	if missingDependencies {
 		return nil, evaluation.ErrMissingDependency
