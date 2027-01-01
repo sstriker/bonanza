@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 
 	"bonanza.build/pkg/encoding/protorecord"
@@ -236,34 +235,23 @@ func (c *baseComputer[TReference, TMetadata]) ComputeExecTransitionValue(ctx con
 	if l := len(configurations); l != 1 {
 		return PatchedExecTransitionValue[TMetadata]{}, fmt.Errorf("exec transition yielded %d configurations, while exactly 1 was expected", l)
 	}
-	buildSettingValuesToApply := configurations[0].buildSettingValuesToApply
 
 	// Inject --platforms into build setting values, as the exec
 	// transition does not set it for us.
-	commandLineOptionPlatformsLabelStr := commandLineOptionPlatformsLabel.String()
-	platformsInsertionIndex, hasExistingPlatforms := sort.Find(
-		len(buildSettingValuesToApply),
-		func(i int) int {
-			return strings.Compare(commandLineOptionPlatformsLabelStr, buildSettingValuesToApply[i].label)
+	buildSettingValuesToApply, ok := insertBuildSettingValueToApply(
+		configurations[0].buildSettingValuesToApply,
+		buildSettingValueToApply[TReference]{
+			label: commandLineOptionPlatformsLabel.String(),
+			canonicalizedValue: eval.NewList([]eval.Value{
+				model_starlark.NewLabel[TReference, TMetadata](canonicalTargetPlatform.AsResolved()),
+			}),
+			// TODO: This is not correct, but likely not harmful.
+			defaultValue: model_core.NewSimpleMessage[TReference](model_starlark_pb.ValueView{}),
 		},
 	)
-	if hasExistingPlatforms {
-		return PatchedExecTransitionValue[TMetadata]{}, fmt.Errorf("exec transition is overriding build setting %#v, which is not expected", commandLineOptionPlatformsLabelStr)
+	if !ok {
+		return PatchedExecTransitionValue[TMetadata]{}, fmt.Errorf("exec transition is overriding build setting %#v, which is not expected", commandLineOptionPlatformsLabel.String())
 	}
-	buildSettingValuesToApply = append(
-		append(
-			buildSettingValuesToApply[:platformsInsertionIndex:platformsInsertionIndex],
-			buildSettingValueToApply[TReference]{
-				label: commandLineOptionPlatformsLabelStr,
-				canonicalizedValue: eval.NewList([]eval.Value{
-					model_starlark.NewLabel[TReference, TMetadata](canonicalTargetPlatform.AsResolved()),
-				}),
-				// TODO: This is not correct, but likely not harmful.
-				defaultValue: model_core.NewSimpleMessage[TReference](model_starlark_pb.ValueView{}),
-			},
-		),
-		buildSettingValuesToApply[platformsInsertionIndex:]...,
-	)
 
 	// Create new configuration to include any build settings
 	// yielded by the exec transition. All other build settings are

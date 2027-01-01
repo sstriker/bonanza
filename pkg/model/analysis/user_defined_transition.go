@@ -278,6 +278,24 @@ type buildSettingValueToApply[TReference any] struct {
 	defaultValue       model_core.Message[model_starlark_pb.ValueView, TReference]
 }
 
+// insertBuildSettingValueToApply inserts the value of a build setting
+// into a list that is sorted by label. If the list already contains a
+// value for the build setting, the list is returned in unmodified form
+// and ok is false.
+func insertBuildSettingValueToApply[TReference any](values []buildSettingValueToApply[TReference], value buildSettingValueToApply[TReference]) (newValues []buildSettingValueToApply[TReference], ok bool) {
+	index, found := slices.BinarySearchFunc(
+		values,
+		value.label,
+		func(v buildSettingValueToApply[TReference], label string) int {
+			return strings.Compare(v.label, label)
+		},
+	)
+	if found {
+		return values, false
+	}
+	return slices.Insert(values, index, value), true
+}
+
 // buildSettingOverrideListSummarizer is the summarizer of B-trees of
 // type BuildSettingOverrideList, whose parent nodes hold the label of
 // the first build setting override contained in them.
