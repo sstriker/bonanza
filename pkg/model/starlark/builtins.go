@@ -296,6 +296,76 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 		/* configurable = */ true,
 	)
 
+	// Attributes containing dicts of labels accept the same arguments,
+	// regardless of where in the dicts the labels are placed.
+	newLabelDictAttrBuiltin := func(name string, newAttrType func(allowEmpty bool, labelOptions LabelOptions[TReference, TMetadata]) AttrType[TReference, TMetadata]) *eval.Builtin {
+		return eval.NewBuiltin(
+			name,
+			func(thread *eval.Thread, b *eval.Builtin, args eval.Args) (eval.Value, error) {
+				currentFilePackage, err := CurrentFilePackage(thread)
+				if err != nil {
+					return nil, err
+				}
+				if len(args.Positional) > 1 {
+					return nil, fmt.Errorf("%s: got %d positional arguments, want at most 1", b.Name(), len(args.Positional))
+				}
+
+				allowEmpty := true
+				var allowFiles *AllowFiles
+				var aspects []*Aspect[TReference, TMetadata]
+				cfg := targetTransitionDefinition
+				configurable := true
+				var defaultValue eval.Value = eval.NewDict()
+				doc := ""
+				mandatory := false
+				providers := [][]*Provider[TReference, TMetadata]{{}}
+				if err := eval.UnpackArgs(
+					thread, b.Name(), args,
+					// Positional arguments.
+					"allow_empty?", unpack.Bind(&allowEmpty, unpack.Bool),
+					// Keyword arguments.
+					"allow_files?", unpack.Bind(&allowFiles, allowFilesUnpackerInto{}),
+					"aspects?", unpack.Bind(&aspects, unpack.List(unpack.Type[*Aspect[TReference, TMetadata]]("aspect"))),
+					"cfg?", unpack.Bind(&cfg, transitionDefinitionUnpackerInto),
+					"configurable?", unpack.Bind(&configurable, unpack.Bool),
+					"default?", &defaultValue,
+					"doc?", unpack.Bind(&doc, unpack.String),
+					"mandatory?", unpack.Bind(&mandatory, unpack.Bool),
+					"providers?", unpack.Bind(&providers, providersListUnpackerInto),
+				); err != nil {
+					return nil, err
+				}
+
+				encodedProviders, err := EncodeProviderSets(providers)
+				if err != nil {
+					return nil, fmt.Errorf("%s: for parameter providers: %w", b.Name(), err)
+				}
+				encodedAspects, err := encodeAspectIdentifiers(aspects)
+				if err != nil {
+					return nil, fmt.Errorf("%s: for parameter aspects: %w", b.Name(), err)
+				}
+				labelOptions := LabelOptions[TReference, TMetadata]{
+					Aspects:    encodedAspects,
+					AllowFiles: allowFiles,
+					Cfg:        cfg,
+					Providers:  encodedProviders,
+				}
+				attrType := newAttrType(allowEmpty, labelOptions)
+				if mandatory {
+					defaultValue = nil
+				} else {
+					if err := unpack.Or([]unpack.UnpackerInto[eval.Value]{
+						unpack.Canonicalize(functionUnpackerInto),
+						unpack.Canonicalize(attrType.GetCanonicalizer(currentFilePackage)),
+					}).UnpackInto(thread, defaultValue, &defaultValue); err != nil {
+						return nil, fmt.Errorf("%s: for parameter default: %w", b.Name(), err)
+					}
+				}
+				return NewAttr[TReference, TMetadata](attrType, defaultValue, configurable), nil
+			},
+		)
+	}
+
 	bzlFileBuiltins := map[string]eval.Value{
 		"analysis_test_transition": eval.NewBuiltin(
 			"analysis_test_transition",
@@ -668,71 +738,7 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 					return NewAttr[TReference, TMetadata](attrType, defaultValue, configurable), nil
 				},
 			),
-			"label_keyed_string_dict": eval.NewBuiltin(
-				"attr.label_keyed_string_dict",
-				func(thread *eval.Thread, b *eval.Builtin, args eval.Args) (eval.Value, error) {
-					currentFilePackage, err := CurrentFilePackage(thread)
-					if err != nil {
-						return nil, err
-					}
-					if len(args.Positional) > 1 {
-						return nil, fmt.Errorf("%s: got %d positional arguments, want at most 1", b.Name(), len(args.Positional))
-					}
-
-					allowEmpty := true
-					var allowFiles *AllowFiles
-					var aspects []*Aspect[TReference, TMetadata]
-					cfg := targetTransitionDefinition
-					configurable := true
-					var defaultValue eval.Value = eval.NewDict()
-					doc := ""
-					mandatory := false
-					providers := [][]*Provider[TReference, TMetadata]{{}}
-					if err := eval.UnpackArgs(
-						thread, b.Name(), args,
-						// Positional arguments.
-						"allow_empty?", unpack.Bind(&allowEmpty, unpack.Bool),
-						// Keyword arguments.
-						"allow_files?", unpack.Bind(&allowFiles, allowFilesUnpackerInto{}),
-						"aspects?", unpack.Bind(&aspects, unpack.List(unpack.Type[*Aspect[TReference, TMetadata]]("aspect"))),
-						"cfg?", unpack.Bind(&cfg, transitionDefinitionUnpackerInto),
-						"configurable?", unpack.Bind(&configurable, unpack.Bool),
-						"default?", &defaultValue,
-						"doc?", unpack.Bind(&doc, unpack.String),
-						"mandatory?", unpack.Bind(&mandatory, unpack.Bool),
-						"providers?", unpack.Bind(&providers, providersListUnpackerInto),
-					); err != nil {
-						return nil, err
-					}
-
-					encodedProviders, err := EncodeProviderSets(providers)
-					if err != nil {
-						return nil, fmt.Errorf("%s: for parameter providers: %w", b.Name(), err)
-					}
-					encodedAspects, err := encodeAspectIdentifiers(aspects)
-					if err != nil {
-						return nil, fmt.Errorf("%s: for parameter aspects: %w", b.Name(), err)
-					}
-					labelOptions := LabelOptions[TReference, TMetadata]{
-						Aspects:    encodedAspects,
-						AllowFiles: allowFiles,
-						Cfg:        cfg,
-						Providers:  encodedProviders,
-					}
-					attrType := NewLabelKeyedStringDictAttrType(allowEmpty, labelOptions)
-					if mandatory {
-						defaultValue = nil
-					} else {
-						if err := unpack.Or([]unpack.UnpackerInto[eval.Value]{
-							unpack.Canonicalize(functionUnpackerInto),
-							unpack.Canonicalize(attrType.GetCanonicalizer(currentFilePackage)),
-						}).UnpackInto(thread, defaultValue, &defaultValue); err != nil {
-							return nil, fmt.Errorf("%s: for parameter default: %w", b.Name(), err)
-						}
-					}
-					return NewAttr[TReference, TMetadata](attrType, defaultValue, configurable), nil
-				},
-			),
+			"label_keyed_string_dict": newLabelDictAttrBuiltin("attr.label_keyed_string_dict", NewLabelKeyedStringDictAttrType[TReference, TMetadata]),
 			"label_list": eval.NewBuiltin(
 				"attr.label_list",
 				func(thread *eval.Thread, b *eval.Builtin, args eval.Args) (eval.Value, error) {
@@ -943,71 +949,7 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 					return NewAttr[TReference, TMetadata](attrType, defaultValue, configurable), nil
 				},
 			),
-			"string_keyed_label_dict": eval.NewBuiltin(
-				"attr.string_keyed_label_dict",
-				func(thread *eval.Thread, b *eval.Builtin, args eval.Args) (eval.Value, error) {
-					currentFilePackage, err := CurrentFilePackage(thread)
-					if err != nil {
-						return nil, err
-					}
-					if len(args.Positional) > 1 {
-						return nil, fmt.Errorf("%s: got %d positional arguments, want at most 1", b.Name(), len(args.Positional))
-					}
-
-					allowEmpty := true
-					var allowFiles *AllowFiles
-					var aspects []*Aspect[TReference, TMetadata]
-					cfg := targetTransitionDefinition
-					configurable := true
-					var defaultValue eval.Value = eval.NewDict()
-					doc := ""
-					mandatory := false
-					providers := [][]*Provider[TReference, TMetadata]{{}}
-					if err := eval.UnpackArgs(
-						thread, b.Name(), args,
-						// Positional arguments.
-						"allow_empty?", unpack.Bind(&allowEmpty, unpack.Bool),
-						// Keyword arguments.
-						"allow_files?", unpack.Bind(&allowFiles, allowFilesUnpackerInto{}),
-						"aspects?", unpack.Bind(&aspects, unpack.List(unpack.Type[*Aspect[TReference, TMetadata]]("aspect"))),
-						"cfg?", unpack.Bind(&cfg, transitionDefinitionUnpackerInto),
-						"configurable?", unpack.Bind(&configurable, unpack.Bool),
-						"default?", &defaultValue,
-						"doc?", unpack.Bind(&doc, unpack.String),
-						"mandatory?", unpack.Bind(&mandatory, unpack.Bool),
-						"providers?", unpack.Bind(&providers, providersListUnpackerInto),
-					); err != nil {
-						return nil, err
-					}
-
-					encodedProviders, err := EncodeProviderSets(providers)
-					if err != nil {
-						return nil, fmt.Errorf("%s: for parameter providers: %w", b.Name(), err)
-					}
-					encodedAspects, err := encodeAspectIdentifiers(aspects)
-					if err != nil {
-						return nil, fmt.Errorf("%s: for parameter aspects: %w", b.Name(), err)
-					}
-					labelOptions := LabelOptions[TReference, TMetadata]{
-						Aspects:    encodedAspects,
-						AllowFiles: allowFiles,
-						Cfg:        cfg,
-						Providers:  encodedProviders,
-					}
-					attrType := NewStringKeyedLabelDictAttrType(allowEmpty, labelOptions)
-					if mandatory {
-						defaultValue = nil
-					} else {
-						if err := unpack.Or([]unpack.UnpackerInto[eval.Value]{
-							unpack.Canonicalize(functionUnpackerInto),
-							unpack.Canonicalize(attrType.GetCanonicalizer(currentFilePackage)),
-						}).UnpackInto(thread, defaultValue, &defaultValue); err != nil {
-							return nil, fmt.Errorf("%s: for parameter default: %w", b.Name(), err)
-						}
-					}
-					return NewAttr[TReference, TMetadata](attrType, defaultValue, configurable), nil
-				},
-			),
+			"string_keyed_label_dict": newLabelDictAttrBuiltin("attr.string_keyed_label_dict", NewStringKeyedLabelDictAttrType[TReference, TMetadata]),
 			"string_list": eval.NewBuiltin(
 				"attr.string_list",
 				func(thread *eval.Thread, b *eval.Builtin, args eval.Args) (eval.Value, error) {
