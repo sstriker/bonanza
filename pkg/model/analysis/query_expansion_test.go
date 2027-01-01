@@ -94,10 +94,19 @@ func stringValue(s string) *model_starlark_pb.ValueBuilder {
 // newRuleDefinitionValue returns the value of a CompiledBzlFileGlobal
 // key that refers to a rule having a given set of attributes.
 func newRuleDefinitionValue(ruleType model_starlark_pb.Rule_Definition_Type, attrs ...*model_starlark_pb.NamedAttrBuilder) model_core.Message[*model_analysis_pb.CompiledBzlFileGlobal_ValueBuilder, model_core.CreatedObjectTree] {
+	return newRuleDefinitionValueWithExecGroups(ruleType, nil, attrs...)
+}
+
+func newRuleDefinitionValueWithExecGroups(ruleType model_starlark_pb.Rule_Definition_Type, execGroupNames []string, attrs ...*model_starlark_pb.NamedAttrBuilder) model_core.Message[*model_analysis_pb.CompiledBzlFileGlobal_ValueBuilder, model_core.CreatedObjectTree] {
+	execGroups := make([]*model_starlark_pb.NamedExecGroupBuilder, 0, len(execGroupNames))
+	for _, name := range execGroupNames {
+		execGroups = append(execGroups, (&model_starlark_pb.NamedExecGroupBuilder{}).SetName(name))
+	}
 	return model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.CompiledBzlFileGlobal_ValueBuilder{}).
 		SetGlobal((&model_starlark_pb.ValueBuilder{}).
 			SetRule((&model_starlark_pb.RuleBuilder{}).
 				SetDefinition((&model_starlark_pb.Rule_DefinitionBuilder{}).
+					SetExecGroups(protorecord.BuildAll(execGroups)).
 					SetAttrs(protorecord.BuildAll(attrs)).
 					SetType(ruleType).Build()).Build()).Build()))
 }

@@ -906,7 +906,7 @@ func TestMacroInheritAttrs(t *testing.T) {
 				namedAttrs,
 				buildSetting,
 				/* cfg = */ nil,
-				/* execGroups = */ nil,
+				newExecGroups(""),
 				/* implementation = */ nil,
 				/* initializer = */ nil,
 				/* provides = */ nil,
@@ -1126,9 +1126,11 @@ outer = macro(implementation = _impl, inherit_attrs = inner)
 			"other_rule": model_starlark.NewRule(&identifier, model_starlark.NewReloadingRuleDefinition[object.LocalReference, model_core.CreatedObjectTree](identifier)),
 		})
 		require.NoError(t, err)
-		// The rule doesn't have a "features" attr, meaning it
-		// shouldn't be inherited.
+		// The rule doesn't have a "features" attr and exec
+		// groups, meaning that attrs related to those shouldn't
+		// be inherited.
 		expectedAttrs := maps.Clone(commonAttrs)
+		delete(expectedAttrs, "exec_compatible_with")
 		delete(expectedAttrs, "features")
 		expectedAttrs["srcs"] = "string_list default=none configurable=true"
 		require.Equal(t, expectedAttrs, macros["m"])

@@ -427,12 +427,14 @@ func (b *existingRuleBuilder[TReference, TMetadata]) addRuleTargetAttrs(ruleTarg
 	if err := b.set("deprecation", deprecation); err != nil {
 		return err
 	}
-	execCompatibleWith, err := b.labelStringsToTuple(ruleTarget.Message.GetExecCompatibleWith().ToSlice())
-	if err != nil {
-		return fmt.Errorf("attr \"exec_compatible_with\": %w", err)
-	}
-	if err := b.set("exec_compatible_with", eval.NewTuple(execCompatibleWith)); err != nil {
-		return err
+	if !ruleDefinition.Message.GetExecGroups().IsEmpty() {
+		execCompatibleWith, err := b.labelStringsToTuple(ruleTarget.Message.GetExecCompatibleWith().ToSlice())
+		if err != nil {
+			return fmt.Errorf("attr \"exec_compatible_with\": %w", err)
+		}
+		if err := b.set("exec_compatible_with", eval.NewTuple(execCompatibleWith)); err != nil {
+			return err
+		}
 	}
 	ruleTags := ruleTarget.Message.GetTags()
 	tags := make([]eval.Value, 0, ruleTags.Len())

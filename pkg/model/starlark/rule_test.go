@@ -284,55 +284,146 @@ analysis_test_transition(
 	})
 }
 
-func TestRuleCallTest(t *testing.T) {
+// callRuleDefinition invokes a rule from within a BUILD file, returning
+// the rule target that is registered.
+func callRuleDefinition(t *testing.T, definition model_starlark.RuleDefinition[object.LocalReference, model_core.CreatedObjectTree], kwargs ...eval.NamedArg) (model_starlark_pb.RuleTargetView, error) {
 	ctrl, ctx := gomock.WithContext(t.Context(), t)
 	referenceFormat := util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1))
 	encoder := model_encoding.NewChainedDeterministicBinaryEncoder(nil)
+	objectManager := NewMockObjectManagerForTesting(ctrl)
+	targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
+		ctx,
+		model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
+		util.Must(chunking.NewParameters(16*1024, 8*(16*1024), referenceFormat)),
+		objectManager,
+		&model_starlark.ValueReaders[object.LocalReference]{},
+		model_core.NewSimpleMessage[object.LocalReference](model_starlark_pb.InheritableAttrsView{}),
+	)
+	defer targetRegistrar.Discard()
 
-	// callRule invokes a rule from within a BUILD file, returning
-	// the rule target that is registered.
-	callRule := func(t *testing.T, ruleType model_starlark_pb.Rule_Definition_Type, kwargs ...eval.NamedArg) (model_starlark_pb.RuleTargetView, error) {
-		objectManager := NewMockObjectManagerForTesting(ctrl)
-		targetRegistrar := model_starlark.NewTargetRegistrar[object.LocalReference, model_core.CreatedObjectTree](
-			ctx,
-			model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
-			util.Must(chunking.NewParameters(16*1024, 8*(16*1024), referenceFormat)),
-			objectManager,
-			&model_starlark.ValueReaders[object.LocalReference]{},
-			model_core.NewSimpleMessage[object.LocalReference](model_starlark_pb.InheritableAttrsView{}),
-		)
-		defer targetRegistrar.Discard()
+	thread := newTestThread(t)
+	thread.SetLocal(model_starlark.TargetRegistrarKey, targetRegistrar)
+	thread.SetLocal(model_starlark.CanonicalPackageKey, util.Must(label.NewCanonicalPackage("@@main+//foo")))
+	thread.SetLocal(model_starlark.ValueEncodingOptionsKey, &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
+		Context:                  ctx,
+		ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
+		ObjectManager:            objectManager,
+		ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, referenceFormat)),
+	})
 
-		thread := newTestThread(t)
-		thread.SetLocal(model_starlark.TargetRegistrarKey, targetRegistrar)
-		thread.SetLocal(model_starlark.CanonicalPackageKey, util.Must(label.NewCanonicalPackage("@@main+//foo")))
-		thread.SetLocal(model_starlark.ValueEncodingOptionsKey, &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
-			Context:                  ctx,
-			ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, encoder),
-			ObjectManager:            objectManager,
-			ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, referenceFormat)),
-		})
-
-		identifier := util.Must(label.NewCanonicalStarlarkIdentifier("@@rules+//:defs.bzl%my_rule"))
-		rule := model_starlark.NewRule(
-			&identifier,
-			model_starlark.NewStarlarkRuleDefinition[object.LocalReference, model_core.CreatedObjectTree](
-				/* attrs = */ nil,
-				/* buildSetting = */ nil,
-				/* cfg = */ nil,
-				/* execGroups = */ nil,
-				/* implementation = */ nil,
-				/* initializer = */ nil,
-				/* provides = */ nil,
-				ruleType,
-				/* subrules = */ nil,
-			),
-		)
-		if _, err := eval.Call(thread, rule, eval.Args{Named: append([]eval.NamedArg{{Name: "name", Value: eval.String("t")}}, kwargs...)}); err != nil {
-			return model_starlark_pb.RuleTargetView{}, err
-		}
-		return getTargetDefinition(t, targetRegistrar, "t").GetRuleTarget(), nil
+	identifier := util.Must(label.NewCanonicalStarlarkIdentifier("@@rules+//:defs.bzl%my_rule"))
+	rule := model_starlark.NewRule(&identifier, definition)
+	if _, err := eval.Call(thread, rule, eval.Args{Named: append([]eval.NamedArg{{Name: "name", Value: eval.String("t")}}, kwargs...)}); err != nil {
+		return model_starlark_pb.RuleTargetView{}, err
 	}
+	return getTargetDefinition(t, targetRegistrar, "t").GetRuleTarget(), nil
+}
+
+// callRule is identical to callRuleDefinition(), except that it invokes
+// a rule of a given type that has no attrs, and only a default exec
+// group.
+func callRule(t *testing.T, ruleType model_starlark_pb.Rule_Definition_Type, kwargs ...eval.NamedArg) (model_starlark_pb.RuleTargetView, error) {
+	return callRuleDefinition(t, newRuleDefinition(nil, newExecGroups(""), ruleType), kwargs...)
+}
+
+// newRuleDefinition returns the definition of a rule that only has the
+// provided properties.
+func newRuleDefinition(
+	attrs map[label.StarlarkIdentifier]*model_starlark.Attr[object.LocalReference, model_core.CreatedObjectTree],
+	execGroups map[string]*model_starlark.ExecGroup[object.LocalReference, model_core.CreatedObjectTree],
+	ruleType model_starlark_pb.Rule_Definition_Type,
+) model_starlark.RuleDefinition[object.LocalReference, model_core.CreatedObjectTree] {
+	return model_starlark.NewStarlarkRuleDefinition[object.LocalReference, model_core.CreatedObjectTree](
+		attrs,
+		/* buildSetting = */ nil,
+		/* cfg = */ nil,
+		execGroups,
+		/* implementation = */ nil,
+		/* initializer = */ nil,
+		/* provides = */ nil,
+		ruleType,
+		/* subrules = */ nil,
+	)
+}
+
+// newExecGroups creates exec groups that don't have any properties
+// other than their names.
+func newExecGroups(names ...string) map[string]*model_starlark.ExecGroup[object.LocalReference, model_core.CreatedObjectTree] {
+	execGroups := map[string]*model_starlark.ExecGroup[object.LocalReference, model_core.CreatedObjectTree]{}
+	for _, name := range names {
+		execGroups[name] = model_starlark.NewExecGroup[object.LocalReference, model_core.CreatedObjectTree](nil, nil)
+	}
+	return execGroups
+}
+
+func TestRuleCallExecCompatibleWith(t *testing.T) {
+	linux := eval.NewList([]eval.Value{
+		model_starlark.NewLabel[object.LocalReference, model_core.CreatedObjectTree](util.Must(label.NewResolvedLabel("@@platforms+//os:linux"))),
+	})
+	execCompatibleWith := eval.NamedArg{Name: "exec_compatible_with", Value: linux}
+	execCompatibleWithAttrs := map[label.StarlarkIdentifier]*model_starlark.Attr[object.LocalReference, model_core.CreatedObjectTree]{
+		util.Must(label.NewStarlarkIdentifier("exec_compatible_with")): model_starlark.NewAttr[object.LocalReference, model_core.CreatedObjectTree](
+			model_starlark.NewLabelListAttrType(
+				/* allowEmpty = */ true,
+				model_starlark.LabelOptions[object.LocalReference, model_core.CreatedObjectTree]{
+					Cfg: model_starlark.NewUnconfiguredTransitionDefinition[object.LocalReference, model_core.CreatedObjectTree](),
+				},
+			),
+			/* defaultValue = */ nil,
+			/* configurable = */ false,
+		),
+	}
+
+	t.Run("NoExecGroups", func(t *testing.T) {
+		// There is nothing to place constraints on.
+		_, err := callRuleDefinition(
+			t,
+			newRuleDefinition(nil, nil, model_starlark_pb.Rule_Definition_NON_EXECUTABLE),
+			execCompatibleWith,
+		)
+		require.ErrorContains(t, err, "unexpected keyword argument 'exec_compatible_with'")
+	})
+
+	t.Run("NoExecGroupsExplicitAttr", func(t *testing.T) {
+		// Rules like toolchain() declare the attribute
+		// themselves. It should be treated like any other.
+		ruleTarget, err := callRuleDefinition(
+			t,
+			newRuleDefinition(execCompatibleWithAttrs, nil, model_starlark_pb.Rule_Definition_NON_EXECUTABLE),
+			execCompatibleWith,
+		)
+		require.NoError(t, err)
+		require.Equal(t, 1, ruleTarget.GetAttrValues().Len())
+
+		_, err = callRuleDefinition(
+			t,
+			newRuleDefinition(execCompatibleWithAttrs, nil, model_starlark_pb.Rule_Definition_NON_EXECUTABLE),
+			eval.NamedArg{
+				Name: "exec_compatible_with",
+				Value: model_starlark.NewSelect[object.LocalReference, model_core.CreatedObjectTree](
+					[]model_starlark.SelectGroup{model_starlark.NewSelectGroup(nil, linux, "")},
+					0,
+				),
+			},
+		)
+		require.EqualError(t, err, "invalid argument \"exec_compatible_with\": attribute is not configurable, meaning select() cannot be used")
+	})
+
+	t.Run("ExecGroupsExplicitAttr", func(t *testing.T) {
+		_, err := callRuleDefinition(
+			t,
+			newRuleDefinition(
+				execCompatibleWithAttrs,
+				newExecGroups(""),
+				model_starlark_pb.Rule_Definition_NON_EXECUTABLE,
+			),
+			execCompatibleWith,
+		)
+		require.EqualError(t, err, "rule uses attribute with name \"exec_compatible_with\", which is reserved for rules having exec groups")
+	})
+}
+
+func TestRuleCallTest(t *testing.T) {
 	intValue := func(i int64) *model_starlark_pb.ValueBuilder {
 		return (&model_starlark_pb.ValueBuilder{}).
 			SetInt(model_starlark.EncodeInt(big.NewInt(i)))

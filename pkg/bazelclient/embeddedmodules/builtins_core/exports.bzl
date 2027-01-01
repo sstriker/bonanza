@@ -600,11 +600,15 @@ starlark_doc_extract = rule(
         "deps": attr.label_list(),
         "src": attr.label(mandatory = True),
     },
-    needs = [],
+    needs = ["default_exec_group"],
 )
 
 def _toolchain_impl(ctx):
     return [DeclaredToolchainInfo(
+        exec_compatible_with = [
+            constraint_value.original_label
+            for constraint_value in ctx.attr.exec_compatible_with
+        ],
         target_settings = [
             target_setting.label
             for target_setting in ctx.attr.target_settings
@@ -617,6 +621,14 @@ def _toolchain_impl(ctx):
 toolchain = rule(
     implementation = _toolchain_impl,
     attrs = {
+        # Execution platforms for which the toolchain can be selected,
+        # as opposed to where actions of an exec group are executed.
+        "exec_compatible_with": attr.label_list(
+            # Constraint values are resolved while registering toolchains.
+            cfg = config.unconfigured(),
+            configurable = False,
+            providers = [ConstraintValueInfo],
+        ),
         "target_settings": attr.label_list(
             providers = [ConfigSettingInfo],
         ),

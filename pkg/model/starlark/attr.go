@@ -34,8 +34,10 @@ var _ EncodableValue[object.LocalReference, model_core.ReferenceMetadata] = (*At
 // NewAttr creates a new Starlark rule attribute object. Each rule
 // attribute has a certain type, and an optional default value that is
 // used when the rule is called without specifying the attribute. If no
-// default value is given, the attribute is mandatory. Only attributes
-// of symbolic macros may be marked as not being configurable.
+// default value is given, the attribute is mandatory.
+//
+// Only attributes of symbolic macros and ones referring to targets that
+// are left unconfigured may be marked as not being configurable.
 func NewAttr[TReference any, TMetadata model_core.ReferenceMetadata](attrType AttrType[TReference, TMetadata], defaultValue eval.Value, configurable bool) *Attr[TReference, TMetadata] {
 	return &Attr[TReference, TMetadata]{
 		attrType:     attrType,
@@ -62,13 +64,19 @@ func (a *Attr[TReference, TMetadata]) getSelectUnpackerInto(currentPackage pg_la
 // attributes is marked as not being configurable. Apart from outputs,
 // which are never configurable, this is only permitted for attributes
 // of symbolic macros.
+//
+// Unlike Bazel, also permit it for attributes using
+// config.unconfigured(). This is needed to implement native rules such
+// as toolchain(), which do have attributes that are not configurable.
 func checkAttrsConfigurable[TReference any, TMetadata model_core.ReferenceMetadata](attrs map[pg_label.StarlarkIdentifier]*Attr[TReference, TMetadata]) error {
 	for _, name := range slices.SortedFunc(
 		maps.Keys(attrs),
 		func(a, b pg_label.StarlarkIdentifier) int { return strings.Compare(a.String(), b.String()) },
 	) {
 		if attr := attrs[name]; !attr.configurable {
-			if _, isOutput := attr.attrType.IsOutput(); !isOutput {
+			_, isOutput := attr.attrType.IsOutput()
+			labelOptions, isLabelAttr := getAttrLabelOptions(attr.attrType)
+			if !isOutput && !(isLabelAttr && labelOptions.Cfg.isUnconfiguredTransition()) {
 				return fmt.Errorf("attr %#v: configurable may only be set to False for attributes of symbolic macros", name.String())
 			}
 		}

@@ -78,8 +78,9 @@ func TestPackageDependencies(t *testing.T) {
 		// default value and a private attribute.
 		e.EXPECT().GetCompiledBzlFileGlobalValue(
 			eqKey((&model_analysis_pb.CompiledBzlFileGlobal_KeyBuilder{}).SetIdentifier("@@rules+//:defs.bzl%my_rule")),
-		).Return(testMessageBuilderView[model_analysis_pb.CompiledBzlFileGlobal_ValueView](newRuleDefinitionValue(
+		).Return(testMessageBuilderView[model_analysis_pb.CompiledBzlFileGlobal_ValueView](newRuleDefinitionValueWithExecGroups(
 			model_starlark_pb.Rule_Definition_NON_EXECUTABLE,
+			[]string{""},
 			(&model_starlark_pb.NamedAttrBuilder{}).
 				SetName("_tool").
 				SetAttr((&model_starlark_pb.AttrBuilder{}).

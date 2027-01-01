@@ -113,6 +113,7 @@ func TestExistingRules(t *testing.T) {
 			return model_core.NewSimpleMessage[object.LocalReference](model_core.MustBuildView[model_starlark_pb.ValueView]((&model_starlark_pb.ValueBuilder{}).
 				SetRule((&model_starlark_pb.RuleBuilder{}).
 					SetDefinition((&model_starlark_pb.Rule_DefinitionBuilder{}).
+						SetExecGroups(protorecord.BuildRepeatedMessage((&model_starlark_pb.NamedExecGroupBuilder{}).Build())).
 						SetAttrs(protorecord.BuildRepeatedMessage((&model_starlark_pb.NamedAttrBuilder{}).
 							SetName("_private").
 							SetAttr((&model_starlark_pb.AttrBuilder{}).

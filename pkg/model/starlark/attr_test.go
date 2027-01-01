@@ -47,7 +47,8 @@ func TestAttrConfigurable(t *testing.T) {
 	}
 
 	// Only attributes of symbolic macros may be marked as not
-	// being configurable. Explicitly marking attributes as being
+	// being configurable, unless they refer to targets that are left
+	// unconfigured. Explicitly marking attributes as being
 	// configurable is permitted everywhere.
 	for _, call := range []string{
 		"repository_rule(implementation = _impl, attrs = %s)",
@@ -60,6 +61,12 @@ func TestAttrConfigurable(t *testing.T) {
 			exec(fmt.Sprintf(call, `{"a": attr.string(), "b": attr.string(configurable = False)}`)),
 			"attr \"b\": configurable may only be set to False for attributes of symbolic macros",
 		)
+		require.ErrorContains(
+			t,
+			exec(fmt.Sprintf(call, `{"a": attr.label_list(configurable = False)}`)),
+			"attr \"a\": configurable may only be set to False for attributes of symbolic macros",
+		)
+		require.NoError(t, exec(fmt.Sprintf(call, `{"a": attr.label_list(cfg = config.unconfigured(), configurable = False)}`)))
 	}
 	require.NoError(t, exec(`macro(implementation = _impl, attrs = {"a": attr.string(), "b": attr.string(configurable = False)})`))
 

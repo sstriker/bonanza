@@ -97,17 +97,16 @@ func TestDeclaredToolchain(t *testing.T) {
 		// should be propagated. Ignoring them would cause the
 		// toolchain to be treated as if it has no constraints.
 		e := newEnvironment("@@rules+//impl:linux")
-		e.EXPECT().GetTargetValue(
-			eqKey((&model_analysis_pb.Target_KeyBuilder{}).SetLabel("@@rules+//impl:linux")),
-		).Return(testMessageBuilderView[model_analysis_pb.Target_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.Target_ValueBuilder{}).
-			SetDefinition((&model_starlark_pb.Target_DefinitionBuilder{}).
-				SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
-					SetRuleIdentifier(toolchainRule).
-					SetExecCompatibleWith(protorecord.BuildRepeatedString("@@platforms//os:linux")).Build()).Build()))))
+		expectTarget(e, toolchainRule)
 		expectTargetProvider(e, testMessageBuilderView[model_analysis_pb.TargetProvider_ValueView](model_core.NewSimpleMessage[model_core.CreatedObjectTree]((&model_analysis_pb.TargetProvider_ValueBuilder{}).
 			SetFields((&model_starlark_pb.Struct_FieldsBuilder{}).
-				SetKeys(protorecord.BuildRepeatedString("toolchain", "toolchain_type")).
+				SetKeys(protorecord.BuildRepeatedString("exec_compatible_with", "toolchain", "toolchain_type")).
 				SetValues(protorecord.BuildRepeatedMessage(
+					newListElement((&model_starlark_pb.ValueBuilder{}).
+						SetList((&list_pb.ListBuilder[model_starlark_pb.ValueListView]{}).
+							SetElements(protorecord.BuildRepeatedMessage(
+								newListElement(newLabel("@@platforms//os:linux")),
+							)).Build()).Build()),
 					newListElement(newLabel("@@sdk+//:toolchain")),
 					newListElement(newLabel("@@rules+//:type")),
 				)).Build()))))

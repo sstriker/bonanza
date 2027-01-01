@@ -206,15 +206,17 @@ func getQueryRuleTarget[TReference any](
 	t := &queryRuleTarget[TReference]{}
 
 	// Attributes that are common to all rules.
-	t.attrs = append(
-		t.attrs,
-		queryAttr[TReference]{
+	if !ruleDefinition.Message.GetExecGroups().IsEmpty() {
+		t.attrs = append(t.attrs, queryAttr[TReference]{
 			name:       "exec_compatible_with",
 			isExplicit: true,
 			parts: [][]model_core.Message[model_starlark_pb.ValueView, TReference]{{
 				newQueryLabelListValue[TReference](ruleTarget.Message.GetExecCompatibleWith().ToSlice()),
 			}},
-		},
+		})
+	}
+	t.attrs = append(
+		t.attrs,
 		queryAttr[TReference]{
 			name: "name",
 			parts: [][]model_core.Message[model_starlark_pb.ValueView, TReference]{{

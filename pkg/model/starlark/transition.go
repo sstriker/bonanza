@@ -71,6 +71,11 @@ type TransitionDefinition[TReference any, TMetadata model_core.ReferenceMetadata
 	// this transition.
 	isIncomingEdgeTransition() bool
 
+	// isUnconfiguredTransition returns true if the transition
+	// causes targets to be left unconfigured, as done by
+	// config.unconfigured().
+	isUnconfiguredTransition() bool
+
 	// isUserDefinedTransition returns true if the transition is a
 	// user-defined transition, as opposed to a predeclared
 	// transition ("exec", "target", config.none(), etc.).
@@ -133,6 +138,10 @@ func (predeclaredTransitionDefinition[TReference, TMetadata]) isUserDefinedTrans
 	return false
 }
 
+func (td *predeclaredTransitionDefinition[TReference, TMetadata]) isUnconfiguredTransition() bool {
+	return td.kind == predeclaredTransitionKindUnconfigured
+}
+
 func (td *predeclaredTransitionDefinition[TReference, TMetadata]) isIncomingEdgeTransition() bool {
 	return td.kind == predeclaredTransitionKindTarget || td.kind == predeclaredTransitionKindNone
 }
@@ -189,6 +198,10 @@ type storedUserDefinedTransitionDefinition[TReference object.BasicReference, TMe
 
 func (*storedUserDefinedTransitionDefinition[TReference, TMetadata]) isUserDefinedTransition() bool {
 	return true
+}
+
+func (*storedUserDefinedTransitionDefinition[TReference, TMetadata]) isUnconfiguredTransition() bool {
+	return false
 }
 
 func (*storedUserDefinedTransitionDefinition[TReference, TMetadata]) isIncomingEdgeTransition() bool {
@@ -411,6 +424,10 @@ func (td *userDefinedTransitionDefinition[TReference, TMetadata]) EncodeTransiti
 
 func (userDefinedTransitionDefinition[TReference, TMetadata]) isUserDefinedTransition() bool {
 	return true
+}
+
+func (userDefinedTransitionDefinition[TReference, TMetadata]) isUnconfiguredTransition() bool {
+	return false
 }
 
 func (userDefinedTransitionDefinition[TReference, TMetadata]) isIncomingEdgeTransition() bool {

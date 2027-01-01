@@ -286,6 +286,7 @@ type commonInheritableAttrs[TReference object.BasicReference, TMetadata model_co
 func (commonInheritableAttrs[TReference, TMetadata]) getInheritableAttrs(thread *eval.Thread) (map[pg_label.StarlarkIdentifier]*Attr[TReference, TMetadata], error) {
 	attrs := getImplicitRuleAttrs[TReference, TMetadata](
 		/* test = */ false,
+		/* hasExecGroups = */ true,
 	)
 	attrs[featuresAttrIdentifier] = NewAttr(
 		NewStringListAttrType[TReference, TMetadata]( /* allowEmpty = */ true),

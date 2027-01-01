@@ -82,7 +82,29 @@ func (baseComputer[TReference, TMetadata]) ComputeDeclaredToolchainValue(ctx con
 		return PatchedDeclaredToolchainValue[TMetadata]{}, fmt.Errorf("toolchain %#v: %w", toolchainLabelStr, err)
 	}
 
-	var targetSettings []string
+	getLabelList := func(key string, value model_core.Message[model_starlark_pb.ValueView, TReference]) ([]string, error) {
+		l := value.Message.GetList()
+		if !l.IsSet() {
+			return nil, fmt.Errorf("%s field of DeclaredToolchainInfo of toolchain %#v is not a list", key, toolchainLabelStr)
+		}
+		var labels []string
+		var errIter error
+		for element := range model_starlark.AllListLeafElementsSkippingDuplicateParents(
+			ctx,
+			valueReaders.ListView,
+			model_core.Nested(value, l.GetElements()),
+			map[model_core.Decodable[object.LocalReference]]struct{}{},
+			&errIter,
+		) {
+			if element.Message.WhichKind() != model_starlark_pb.Value_Label_case {
+				return nil, fmt.Errorf("%s field of DeclaredToolchainInfo of toolchain %#v contains an element that is not a label", key, toolchainLabelStr)
+			}
+			labels = append(labels, element.Message.GetLabel())
+		}
+		return labels, errIter
+	}
+
+	var execCompatibleWithLabels, targetSettings []string
 	var toolchain, toolchainType *string
 	useTargetPlatformConstraints := false
 	var errIter error
@@ -93,26 +115,15 @@ func (baseComputer[TReference, TMetadata]) ComputeDeclaredToolchainValue(ctx con
 		&errIter,
 	) {
 		switch key {
+		case "exec_compatible_with":
+			execCompatibleWithLabels, err = getLabelList(key, value)
+			if err != nil {
+				return PatchedDeclaredToolchainValue[TMetadata]{}, err
+			}
 		case "target_settings":
-			l := value.Message.GetList()
-			if !l.IsSet() {
-				return PatchedDeclaredToolchainValue[TMetadata]{}, fmt.Errorf("target_settings field of DeclaredToolchainInfo of toolchain %#v is not a list", toolchainLabelStr)
-			}
-			var errIter error
-			for targetSetting := range model_starlark.AllListLeafElementsSkippingDuplicateParents(
-				ctx,
-				valueReaders.ListView,
-				model_core.Nested(value, value.Message.GetList().GetElements()),
-				map[model_core.Decodable[object.LocalReference]]struct{}{},
-				&errIter,
-			) {
-				if targetSetting.Message.WhichKind() != model_starlark_pb.Value_Label_case {
-					return PatchedDeclaredToolchainValue[TMetadata]{}, fmt.Errorf("target_settings field of DeclaredToolchainInfo of toolchain %#v contains an element that is not a label", toolchainLabelStr)
-				}
-				targetSettings = append(targetSettings, targetSetting.Message.GetLabel())
-			}
-			if errIter != nil {
-				return PatchedDeclaredToolchainValue[TMetadata]{}, errIter
+			targetSettings, err = getLabelList(key, value)
+			if err != nil {
+				return PatchedDeclaredToolchainValue[TMetadata]{}, err
 			}
 		case "toolchain":
 			if value.Message.WhichKind() != model_starlark_pb.Value_Label_case {
@@ -148,7 +159,7 @@ func (baseComputer[TReference, TMetadata]) ComputeDeclaredToolchainValue(ctx con
 		e,
 		valueReaders,
 		toolchainPackage,
-		targetDefinition.GetRuleTarget().GetExecCompatibleWith().ToSlice(),
+		execCompatibleWithLabels,
 	)
 	if err != nil {
 		if !errors.Is(err, evaluation.ErrMissingDependency) {

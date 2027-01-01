@@ -339,7 +339,8 @@ message Attr {
   // being wrapped in select().
   //
   // Apart from outputs, which are never configurable, only attributes
-  // of symbolic macros may set this field to false.
+  // of symbolic macros and ones referring to targets that are left
+  // unconfigured may set this field to false.
   bool configurable = 15;
 
   // Restrictions on the files yielded by targets referenced by an
