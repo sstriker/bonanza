@@ -837,7 +837,7 @@ message LabelSetting {
   PackageGroup visibility = 4;
 
   // The scope of the label setting, corresponding to the "scope"
-  // attribute. If the attribute is not set, it is equal to "target".
+  // attribute. When not set, the attribute was not set or set to None.
   BuildSettingScope scope = 5;
 
   // The label value to use when the label setting leaves its scope,
@@ -852,9 +852,9 @@ message LabelSetting {
 message BuildSettingScope {
   oneof kind {
     // "target": the value is only propagated to targets in the target
-    // configuration. This is the default. When transitioning to an exec
-    // configuration, the build setting is reset to its default value, or the
-    // value of "on_leave_scope".
+    // configuration. When transitioning to an exec configuration, the build
+    // setting is reset to its default value, or the value of
+    // "on_leave_scope".
     google.protobuf.Empty target = 1;
 
     // "project": the value is only propagated to targets that are part
@@ -1397,7 +1397,7 @@ message RuleTarget {
     Value default = 1;
 
     // The scope of the build setting, corresponding to the "scope"
-    // attribute. If the attribute is not set, it is equal to "target".
+    // attribute. When not set, the attribute was not set or set to None.
     //
     // In Bazel, build settings written in Starlark need to declare
     // this attribute explicitly. Bonanza gives all build settings this

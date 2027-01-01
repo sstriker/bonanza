@@ -202,6 +202,8 @@ func TestExistingRules(t *testing.T) {
 						SetInt(model_starlark.EncodeInt(big.NewInt(3))))))).
 					SetArgs(protorecord.BuildAll(valueParts(noMatch(value([]*model_starlark_pb.ValueBuilder{value("--verbose")}))))).Build()).Build()),
 		"setting": (&model_starlark_pb.Target_DefinitionBuilder{}).
+			SetLabelSetting((&model_starlark_pb.LabelSettingBuilder{}).Build()),
+		"scoped": (&model_starlark_pb.Target_DefinitionBuilder{}).
 			SetLabelSetting((&model_starlark_pb.LabelSettingBuilder{}).
 				SetScope((&model_starlark_pb.BuildSettingScopeBuilder{}).
 					SetTarget((&wellknown.EmptyBuilder{}).Build()).Build()).Build()),
@@ -224,7 +226,8 @@ func TestExistingRules(t *testing.T) {
 			"flag":       `{"name": "flag", "kind": "label_flag", "build_setting_default": "//bar:default", "on_leave_scope": "//bar:host", "scope": "exec:--@@main+//bar:host_flag"}`,
 			"rule":       `{"name": "rule", "kind": "my_rule", "defaulted": "default", "env": {"FILES": (":f",)}, "opts": <select>, "srcs": (":a.c", "//bar:b.c", "@@other+//baz:c.c"), "deprecation": "Don't use this", "exec_compatible_with": (":exec",), "tags": ("manual",), "target_compatible_with": (), "testonly": True}`,
 			"rule_test":  `{"name": "rule_test", "kind": "my_rule", "computed": "explicit", "defaulted": "explicit", "env": None, "opts": None, "srcs": None, "deprecation": None, "exec_compatible_with": (), "tags": (), "target_compatible_with": ("//:linux",), "testonly": False, "build_setting_default": "setting", "scope": "universal", "args": ("--verbose",), "flaky": True, "local": False, "shard_count": 3, "size": "large", "timeout": "long"}`,
-			"setting":    `{"name": "setting", "kind": "label_setting", "build_setting_default": None, "scope": "target"}`,
+			"scoped":     `{"name": "scoped", "kind": "label_setting", "build_setting_default": None, "scope": "target"}`,
+			"setting":    `{"name": "setting", "kind": "label_setting", "build_setting_default": None}`,
 			"source.txt": `None`,
 			"suite":      `{"name": "suite", "kind": "test_suite", "tags": ("fast", "-flaky", "small", "manual"), "tests": (":test",)}`,
 			"missing":    `None`,
@@ -288,7 +291,7 @@ func TestExistingRules(t *testing.T) {
 		for key := range existingRules.Iterate(thread, nil) {
 			names = append(names, string(key.(eval.String)))
 		}
-		require.Equal(t, []string{"alias", "flag", "rule", "rule_test", "setting", "suite"}, names)
+		require.Equal(t, []string{"alias", "flag", "rule", "rule_test", "scoped", "setting", "suite"}, names)
 
 		// The results should be immutable.
 		require.Error(t, existingRules.SetKey(thread, eval.String("x"), eval.None))

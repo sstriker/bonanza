@@ -252,6 +252,19 @@ func TestStarlarkRendererTarget(t *testing.T) {
 			SetLabelSetting((&model_starlark_pb.LabelSettingBuilder{}).
 				SetFlag(true).
 				SetBuildSettingDefault("@@main+//foo:baz").
+				SetVisibility(publicVisibility).Build()), nil, 0))
+	})
+
+	t.Run("LabelSettingScope", func(t *testing.T) {
+		require.Equal(t, `label_flag(
+    name = "bar",
+    build_setting_default = "@@main+//foo:baz",
+    scope = "target",
+    visibility = ["//visibility:public"],
+)`, renderTarget("@@main+//foo:bar", (&model_starlark_pb.Target_DefinitionBuilder{}).
+			SetLabelSetting((&model_starlark_pb.LabelSettingBuilder{}).
+				SetFlag(true).
+				SetBuildSettingDefault("@@main+//foo:baz").
 				SetScope((&model_starlark_pb.BuildSettingScopeBuilder{}).
 					SetTarget((&wellknown.EmptyBuilder{}).Build()).Build()).
 				SetVisibility(publicVisibility).Build()), nil, 0))

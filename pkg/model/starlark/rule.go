@@ -194,7 +194,7 @@ func (r *rule[TReference, TMetadata]) CallInternal(thread *eval.Thread, args eva
 
 	var buildSettingDefault eval.Value
 	var buildSettingOnLeaveScope eval.Value
-	buildSettingScope := defaultBuildSettingScope()
+	var buildSettingScope *model_starlark_pb.BuildSettingScopeBuilder
 
 	if buildSetting != nil {
 		var help string
@@ -832,7 +832,7 @@ func (r *rule[TReference, TMetadata]) getInheritableAttrs(thread *eval.Thread) (
 		)
 		attrs[scopeAttrIdentifier] = NewAttr(
 			NewStringAttrType[TReference, TMetadata](nil),
-			eval.String("target"),
+			eval.None,
 			/* configurable = */ false,
 		)
 

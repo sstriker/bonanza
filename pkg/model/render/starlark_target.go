@@ -149,10 +149,10 @@ func (sr *StarlarkRenderer) renderRuleTargetArguments(ruleTarget model_core.Mess
 			value: sr.ValueView(model_core.Nested(ruleTarget, v)),
 		})
 	}
-	if v := ruleTarget.Message.GetBuildSetting(); v.IsSet() && !isDefaultBuildSettingScope(v.GetScope()) {
+	if v := ruleTarget.Message.GetBuildSetting().GetScope(); v.IsSet() {
 		arguments = append(arguments, starlarkTargetArgument{
 			name:  "scope",
-			value: renderBuildSettingScope(v.GetScope()),
+			value: renderBuildSettingScope(v),
 		})
 	}
 
@@ -287,7 +287,7 @@ func (sr *StarlarkRenderer) TargetView(targetLabel label.CanonicalLabel, definit
 				value: starlarkString(l),
 			})
 		}
-		if v := definition.Message.GetLabelSetting().GetScope(); !isDefaultBuildSettingScope(v) {
+		if v := definition.Message.GetLabelSetting().GetScope(); v.IsSet() {
 			arguments = append(arguments, starlarkTargetArgument{
 				name:  "scope",
 				value: renderBuildSettingScope(v),
@@ -347,11 +347,4 @@ func renderBuildSettingScope(scope model_starlark_pb.BuildSettingScopeView) Doc 
 		return starlarkErrorf("%s", err)
 	}
 	return starlarkString(scopeStr)
-}
-
-// isDefaultBuildSettingScope returns true if the scope of a build
-// setting is equal to the default value of the "scope" attribute, and
-// can therefore be omitted.
-func isDefaultBuildSettingScope(scope model_starlark_pb.BuildSettingScopeView) bool {
-	return scope.WhichKind() == model_starlark_pb.BuildSettingScope_Target_case
 }

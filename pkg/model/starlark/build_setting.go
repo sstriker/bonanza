@@ -431,15 +431,10 @@ func (buildSettingScopeUnpackerInto[TReference, TMetadata]) GetConcatenationOper
 	return 0
 }
 
-// defaultBuildSettingScope is the scope of build settings whose "scope"
-// attribute is not set.
-func defaultBuildSettingScope() *model_starlark_pb.BuildSettingScopeBuilder {
-	return (&model_starlark_pb.BuildSettingScopeBuilder{}).SetTarget((&wellknown.EmptyBuilder{}).Build())
-}
-
 // FormatBuildSettingScope converts the Protobuf message representation
 // of a build setting scope back to the value of the "scope" attribute
-// of a build setting (e.g., "universal" or "exec:--@@foo+//:bar").
+// of a build setting (e.g., "universal" or "exec:--@@foo+//:bar"). It
+// must not be called if the attribute is not set.
 func FormatBuildSettingScope(scope model_starlark_pb.BuildSettingScopeView) (string, error) {
 	switch scope.WhichKind() {
 	case model_starlark_pb.BuildSettingScope_Target_case:

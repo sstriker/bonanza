@@ -121,7 +121,7 @@ func labelSetting[TReference object.BasicReference, TMetadata model_core.Referen
 	var buildSettingDefault string
 	var help string
 	var onLeaveScope string
-	scope := defaultBuildSettingScope()
+	var scope *model_starlark_pb.BuildSettingScopeBuilder
 	singletonList := false
 	var visibility visibilityArgument[TReference, TMetadata]
 	labelOrStringUnpackerInto := NewLabelOrStringUnpackerInto[TReference, TMetadata](currentPackage)

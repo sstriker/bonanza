@@ -550,14 +550,17 @@ func TestRuleCallBuildSetting(t *testing.T) {
 		}
 		return getTargetDefinition(t, targetRegistrar, "t").GetRuleTarget().GetBuildSetting(), nil
 	}
-	targetScope := (&model_starlark_pb.BuildSettingScopeBuilder{}).
-		SetTarget((&wellknown.EmptyBuilder{}).Build())
-
 	t.Run("Defaults", func(t *testing.T) {
 		buildSetting, err := callRule(t, nil)
 		require.NoError(t, err)
-		protorecordtest.RequireEqual(t, targetScope, buildSetting.GetScope())
+		require.False(t, buildSetting.GetScope().IsSet())
 		require.False(t, buildSetting.GetOnLeaveScope().IsSet())
+	})
+
+	t.Run("ScopeNone", func(t *testing.T) {
+		buildSetting, err := callRule(t, nil, eval.NamedArg{Name: "scope", Value: eval.None})
+		require.NoError(t, err)
+		require.False(t, buildSetting.GetScope().IsSet())
 	})
 
 	t.Run("Explicit", func(t *testing.T) {

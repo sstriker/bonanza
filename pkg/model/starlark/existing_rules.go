@@ -323,12 +323,14 @@ func newExistingRule[TReference object.BasicReference, TMetadata model_core.Refe
 				return nil, err
 			}
 		}
-		scope, err := FormatBuildSettingScope(labelSetting.GetScope())
-		if err != nil {
-			return nil, err
-		}
-		if err := b.set("scope", eval.String(scope)); err != nil {
-			return nil, err
+		if scope := labelSetting.GetScope(); scope.IsSet() {
+			scopeStr, err := FormatBuildSettingScope(scope)
+			if err != nil {
+				return nil, err
+			}
+			if err := b.set("scope", eval.String(scopeStr)); err != nil {
+				return nil, err
+			}
 		}
 	case model_starlark_pb.Target_Definition_RuleTarget_case:
 		if err := b.addRuleTargetAttrs(model_core.Nested(definition, definition.Message.GetRuleTarget())); err != nil {
@@ -463,12 +465,14 @@ func (b *existingRuleBuilder[TReference, TMetadata]) addRuleTargetAttrs(ruleTarg
 				return err
 			}
 		}
-		scopeStr, err := FormatBuildSettingScope(buildSetting.GetScope())
-		if err != nil {
-			return fmt.Errorf("attr \"scope\": %w", err)
-		}
-		if err := b.set("scope", eval.String(scopeStr)); err != nil {
-			return err
+		if scope := buildSetting.GetScope(); scope.IsSet() {
+			scopeStr, err := FormatBuildSettingScope(scope)
+			if err != nil {
+				return fmt.Errorf("attr \"scope\": %w", err)
+			}
+			if err := b.set("scope", eval.String(scopeStr)); err != nil {
+				return err
+			}
 		}
 	}
 
