@@ -711,7 +711,7 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
-string_list_flag(
+repeatable_string_list_flag(
     name = "experimental_propagate_custom_flag",
     build_setting_default = [],
     visibility = ["//visibility:public"],

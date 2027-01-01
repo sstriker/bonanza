@@ -247,6 +247,7 @@ go_test(
         "credentials_hint_internal_test.go",
         "declared_toolchain_test.go",
         "declared_toolchains_for_pattern_test.go",
+        "exec_transition_internal_test.go",
         "failure_caching_evaluation_test.go",
         "file_root_internal_test.go",
         "file_root_test.go",

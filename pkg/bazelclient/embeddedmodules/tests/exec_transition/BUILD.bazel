@@ -1,0 +1,45 @@
+load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load(":flag_values.bzl", "expect_custom_flags", "with_custom_flags")
+
+# Whether build settings retain their values when transitioning to an
+# exec configuration depends on their scope. These targets fail to build
+# if the exec configuration contains unexpected values.
+#
+# Build settings that don't set a scope are not covered, as Bazel 9.3.3
+# and Bonanza use different defaults for
+# --incompatible_exclude_starlark_flags_from_exec_config.
+
+string_flag(
+    name = "target_scope",
+    build_setting_default = "default",
+    scope = "target",
+)
+
+string_flag(
+    name = "universal_scope",
+    build_setting_default = "default",
+    scope = "universal",
+)
+
+# These fail to build if the flags are not set by with_custom_flags().
+
+expect_custom_flags(
+    name = "target_config",
+    expected = [
+        "target_scope",
+        "universal_scope",
+    ],
+    tags = ["manual"],
+)
+
+expect_custom_flags(
+    name = "exec_config",
+    expected = ["universal_scope"],
+    tags = ["manual"],
+)
+
+with_custom_flags(
+    name = "exec_transition",
+    exec_dep = ":exec_config",
+    target_dep = ":target_config",
+)

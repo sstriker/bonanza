@@ -849,16 +849,28 @@ message LabelSetting {
 // The scope of a build setting, corresponding to the "scope" attribute
 // of build settings. It determines how the value of a build setting is
 // propagated when transitioning to other configurations.
+//
+// The values of build settings that don't have a scope are propagated as
+// if it is "universal". However, if
+// --incompatible_exclude_starlark_flags_from_exec_config is set, which it
+// is by default, they are only propagated to exec configurations if they
+// are listed in --experimental_propagate_custom_flag.
 message BuildSettingScope {
   oneof kind {
     // "target": the value is only propagated to targets in the target
     // configuration. When transitioning to an exec configuration, the build
     // setting is reset to its default value, or the value of
     // "on_leave_scope".
+    //
+    // TODO: The value of "on_leave_scope" is not respected.
     google.protobuf.Empty target = 1;
 
     // "project": the value is only propagated to targets that are part
-    // of the project, as declared in PROJECT.scl.
+    // of the project, as declared in PROJECT.scl. This includes ones in
+    // exec configurations.
+    //
+    // TODO: Unlike Bazel, PROJECT.scl is not read. The value is therefore
+    // also propagated to targets that are not part of the project.
     google.protobuf.Empty project = 2;
 
     // "universal": the value is propagated to all targets, including
@@ -868,6 +880,9 @@ message BuildSettingScope {
     // "exec:--<label>": when transitioning to an exec configuration,
     // the build setting inherits the target configuration's value of
     // the build setting with the provided resolved label.
+    //
+    // TODO: This is not implemented. The build setting is reset to its
+    // default value instead.
     string exec = 4;
   }
 }
