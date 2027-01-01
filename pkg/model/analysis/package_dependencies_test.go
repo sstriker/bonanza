@@ -80,7 +80,7 @@ func TestPackageDependencies(t *testing.T) {
 			eqKey((&model_analysis_pb.CompiledBzlFileGlobal_KeyBuilder{}).SetIdentifier("@@rules+//:defs.bzl%my_rule")),
 		).Return(testMessageBuilderView[model_analysis_pb.CompiledBzlFileGlobal_ValueView](newRuleDefinitionValueWithExecGroups(
 			model_starlark_pb.Rule_Definition_NON_EXECUTABLE,
-			[]string{""},
+			[]string{"", "link"},
 			(&model_starlark_pb.NamedAttrBuilder{}).
 				SetName("_tool").
 				SetAttr((&model_starlark_pb.AttrBuilder{}).
@@ -106,6 +106,10 @@ func TestPackageDependencies(t *testing.T) {
 		return (&model_starlark_pb.Target_DefinitionBuilder{}).
 			SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
 				SetRuleIdentifier("@@rules+//:defs.bzl%my_rule").
+				SetExecGroupCompatibleWith(protorecord.BuildRepeatedMessage(
+					(&model_starlark_pb.RuleTarget_ExecGroupConstraintValuesBuilder{}).Build(),
+					(&model_starlark_pb.RuleTarget_ExecGroupConstraintValuesBuilder{}).Build(),
+				)).
 				SetAttrValues(protorecord.BuildRepeatedMessage(
 					// _tool, left at its default value.
 					(&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
@@ -194,8 +198,9 @@ func TestPackageDependencies(t *testing.T) {
 					SetNoMatchValue(labelListValue("@@platforms+//:incompatible").Build()).Build())).Build()).Build())
 		// Both branches of select() and the condition are
 		// explicit dependencies, as are the constraint values
-		// of exec_compatible_with. Private attributes, default
-		// values and package metadata are implicit
+		// of exec_compatible_with and
+		// exec_group_compatible_with. Private attributes,
+		// default values and package metadata are implicit
 		// dependencies. Outputs are not dependencies.
 		targetDefinitions.add("@@main+//foo:rule", (&model_starlark_pb.Target_DefinitionBuilder{}).
 			SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
@@ -218,7 +223,12 @@ func TestPackageDependencies(t *testing.T) {
 					(&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 						SetValueParts(protorecord.BuildRepeatedMessage(valueSelectGroup((&model_starlark_pb.ValueBuilder{}).SetNone((&wellknown.EmptyBuilder{}).Build())).Build())).Build(),
 				)).
-				SetExecCompatibleWith(protorecord.BuildRepeatedString("@@platforms+//os:linux")).
+				SetExecGroupCompatibleWith(protorecord.BuildRepeatedMessage(
+					(&model_starlark_pb.RuleTarget_ExecGroupConstraintValuesBuilder{}).
+						SetConstraintValues(protorecord.BuildRepeatedString("@@platforms+//os:linux")).Build(),
+					(&model_starlark_pb.RuleTarget_ExecGroupConstraintValuesBuilder{}).
+						SetConstraintValues(protorecord.BuildRepeatedString("@@platforms+//cpu:x86_64")).Build(),
+				)).
 				SetInheritableAttrs((&model_starlark_pb.InheritableAttrsBuilder{}).
 					SetPackageMetadata(protorecord.BuildRepeatedString("@@main+//:license")).Build()).Build()).Build())
 		// Tests listed by a test suite are explicit
@@ -258,7 +268,7 @@ func TestPackageDependencies(t *testing.T) {
 			},
 			{
 				TargetName:         "rule",
-				Explicit:           []string{"@@main+//:a", "@@main+//:b", "@@main+//:linux", "@@platforms+//os:linux"},
+				Explicit:           []string{"@@main+//:a", "@@main+//:b", "@@main+//:linux", "@@platforms+//cpu:x86_64", "@@platforms+//os:linux"},
 				Implicit:           []string{"@@main+//:default_src", "@@main+//:license", "@@main+//:tool"},
 				UnresolvedImplicit: []string{unknownX, unknownZ},
 			},

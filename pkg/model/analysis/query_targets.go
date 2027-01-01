@@ -114,10 +114,10 @@ func (c *baseComputer[TReference, TMetadata]) newQueryTargetLeaf(
 		), nil
 	}
 
-	// For rule targets, also provide the names of the attributes of
-	// the rule, so that clients can display the values of the
-	// attributes.
-	var attrNames []string
+	// For rule targets, also provide the names of the attributes and
+	// exec groups of the rule, so that clients can display the values
+	// of the attributes.
+	var attrNames, execGroupNames []string
 	if ruleTarget := definition.Message.GetRuleTarget(); ruleTarget.IsSet() {
 		identifier := ruleTarget.GetRuleIdentifier()
 		ruleIdentifier, err := label.NewCanonicalStarlarkIdentifier(identifier)
@@ -131,6 +131,9 @@ func (c *baseComputer[TReference, TMetadata]) newQueryTargetLeaf(
 		for namedAttr := range ruleDefinition.Message.GetAttrs().Values() {
 			attrNames = append(attrNames, namedAttr.GetName())
 		}
+		for execGroup := range ruleDefinition.Message.GetExecGroups().Values() {
+			execGroupNames = append(execGroupNames, execGroup.GetName())
+		}
 	}
 	patchedDefinition := model_core.Patch(e, definition)
 	return model_core.NewPatchedMessage(
@@ -138,7 +141,8 @@ func (c *baseComputer[TReference, TMetadata]) newQueryTargetLeaf(
 			(&model_analysis_pb.QueryTargetBuilder{}).
 				SetLabel(targetLabel).
 				SetDefinition(patchedDefinition.Message).
-				SetAttrNames(protorecord.BuildRepeatedString(attrNames...)).Build(),
+				SetAttrNames(protorecord.BuildRepeatedString(attrNames...)).
+				SetExecGroupNames(protorecord.BuildRepeatedString(execGroupNames...)).Build(),
 		),
 		patchedDefinition.Patcher,
 	), nil

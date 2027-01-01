@@ -9633,7 +9633,7 @@ func (b *Rule_DefinitionBuilder) Build() protorecord.Built[Rule_DefinitionView] 
 type RuleTargetBuilder struct {
 	f1    string
 	f2    protorecord.Built[protorecord.RepeatedMessage[RuleTarget_AttrValueView]]
-	f3    protorecord.Built[protorecord.RepeatedString]
+	f3    protorecord.Built[protorecord.RepeatedMessage[RuleTarget_ExecGroupConstraintValuesView]]
 	f4    protorecord.Built[protorecord.RepeatedString]
 	f5    protorecord.Built[protorecord.RepeatedMessage[Select_GroupView]]
 	f6    protorecord.Built[InheritableAttrsView]
@@ -9659,9 +9659,9 @@ func (b *RuleTargetBuilder) SetAttrValues(value protorecord.Built[protorecord.Re
 	return b
 }
 
-// SetExecCompatibleWith sets repeated field exec_compatible_with. Providing an
+// SetExecGroupCompatibleWith sets repeated field exec_group_compatible_with. Providing an
 // unset value clears the field.
-func (b *RuleTargetBuilder) SetExecCompatibleWith(value protorecord.Built[protorecord.RepeatedString]) *RuleTargetBuilder {
+func (b *RuleTargetBuilder) SetExecGroupCompatibleWith(value protorecord.Built[protorecord.RepeatedMessage[RuleTarget_ExecGroupConstraintValuesView]]) *RuleTargetBuilder {
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	b.f3 = value
 	return b
@@ -9943,6 +9943,72 @@ func (b *RuleTarget_AttrValueBuilder) Build() protorecord.Built[RuleTarget_AttrV
 	}
 	b.state |= 0x1
 	return protorecord.BuildPayload[RuleTarget_AttrValueView](b)
+}
+
+// RuleTarget_ExecGroupConstraintValuesBuilder constructs message bonanza.model.starlark.RuleTarget.ExecGroupConstraintValues.
+type RuleTarget_ExecGroupConstraintValuesBuilder struct {
+	f1    protorecord.Built[protorecord.RepeatedString]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*RuleTarget_ExecGroupConstraintValuesBuilder)(nil)
+
+// SetConstraintValues sets repeated field constraint_values. Providing an
+// unset value clears the field.
+func (b *RuleTarget_ExecGroupConstraintValuesBuilder) SetConstraintValues(value protorecord.Built[protorecord.RepeatedString]) *RuleTarget_ExecGroupConstraintValuesBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *RuleTarget_ExecGroupConstraintValuesBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		elementsSize, _ := b.f1.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f1.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *RuleTarget_ExecGroupConstraintValuesBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		size, layout := b.f1.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *RuleTarget_ExecGroupConstraintValuesBuilder) Build() protorecord.Built[RuleTarget_ExecGroupConstraintValuesView] {
+	if b == nil {
+		return protorecord.Built[RuleTarget_ExecGroupConstraintValuesView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[RuleTarget_ExecGroupConstraintValuesView](b)
 }
 
 // RuleTarget_BuildSettingBuilder constructs message bonanza.model.starlark.RuleTarget.BuildSetting.

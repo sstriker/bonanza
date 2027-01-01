@@ -89,16 +89,23 @@ func isIntAttrValue(groups protorecord.RepeatedMessage[model_starlark_pb.Select_
 
 // renderRuleTargetArguments renders the arguments of a call to a rule
 // whose values have been provided explicitly. As rule targets don't
-// store the names of attributes, these need to be provided separately,
-// in the order in which they are declared by the rule. Private
-// attributes that were set by the rule's initializer are omitted, as
-// they can't be provided as arguments.
-func (sr *StarlarkRenderer) renderRuleTargetArguments(ruleTarget model_core.Message[model_starlark_pb.RuleTargetView, object.LocalReference], attrNames []string) []starlarkTargetArgument {
+// store the names of attributes and exec groups, these need to be
+// provided separately, in the order in which they are declared by the
+// rule. Private attributes that were set by the rule's initializer are
+// omitted, as they can't be provided as arguments.
+func (sr *StarlarkRenderer) renderRuleTargetArguments(ruleTarget model_core.Message[model_starlark_pb.RuleTargetView, object.LocalReference], attrNames, execGroupNames []string) []starlarkTargetArgument {
 	attrValues := ruleTarget.Message.GetAttrValues()
 	if attrValues.Len() != len(attrNames) {
 		return []starlarkTargetArgument{{
 			name:  "attrs",
 			value: starlarkErrorf("Rule target has %d attr values, while %d attr names were provided", attrValues.Len(), len(attrNames)),
+		}}
+	}
+	execGroupCompatibleWith := ruleTarget.Message.GetExecGroupCompatibleWith()
+	if execGroupCompatibleWith.Len() != len(execGroupNames) {
+		return []starlarkTargetArgument{{
+			name:  "exec_group_compatible_with",
+			value: starlarkErrorf("Rule target has constraints for %d exec groups, while %d exec group names were provided", execGroupCompatibleWith.Len(), len(execGroupNames)),
 		}}
 	}
 
@@ -119,10 +126,27 @@ func (sr *StarlarkRenderer) renderRuleTargetArguments(ruleTarget model_core.Mess
 	}
 
 	// Attributes that are common to all rules.
-	if l := ruleTarget.Message.GetExecCompatibleWith(); l.Len() > 0 {
+	var execGroupCompatibleWithEntries []Doc
+	for i, entry := range execGroupCompatibleWith.All() {
+		if l := entry.GetConstraintValues(); l.Len() > 0 {
+			constraintValues := starlarkStringList(l.ToSlice())
+			if execGroupName := execGroupNames[i]; execGroupName == "" {
+				arguments = append(arguments, starlarkTargetArgument{
+					name:  "exec_compatible_with",
+					value: constraintValues,
+				})
+			} else {
+				execGroupCompatibleWithEntries = append(
+					execGroupCompatibleWithEntries,
+					Concat(starlarkString(execGroupName), Text(": "), constraintValues),
+				)
+			}
+		}
+	}
+	if len(execGroupCompatibleWithEntries) > 0 {
 		arguments = append(arguments, starlarkTargetArgument{
-			name:  "exec_compatible_with",
-			value: starlarkStringList(l.ToSlice()),
+			name:  "exec_group_compatible_with",
+			value: Sequence(Text("{"), Text("}"), execGroupCompatibleWithEntries, true, false),
 		})
 	}
 	if l := ruleTarget.Message.GetTags(); l.Len() > 0 {
@@ -255,9 +279,10 @@ func (sr *StarlarkRenderer) renderTargetVisibility(definition model_core.Message
 // visibility was provided explicitly or inherited from the package's
 // default visibility.
 //
-// For rule targets, the names of the attributes of the rule need to be
-// provided, in the order in which they are declared by the rule.
-func (sr *StarlarkRenderer) TargetView(targetLabel label.CanonicalLabel, definition model_core.Message[model_starlark_pb.Target_DefinitionView, object.LocalReference], attrNames []string) Doc {
+// For rule targets, the names of the attributes and exec groups of the
+// rule need to be provided, in the order in which they are declared by
+// the rule.
+func (sr *StarlarkRenderer) TargetView(targetLabel label.CanonicalLabel, definition model_core.Message[model_starlark_pb.Target_DefinitionView, object.LocalReference], attrNames, execGroupNames []string) Doc {
 	name := targetLabel.GetTargetName().String()
 	switch definition.Message.WhichKind() {
 	case model_starlark_pb.Target_Definition_Alias_case:
@@ -312,7 +337,7 @@ func (sr *StarlarkRenderer) TargetView(targetLabel label.CanonicalLabel, definit
 			starlarkCallee(starlarkIdentifierName(ruleIdentifier), ruleIdentifier),
 			name,
 			append(
-				sr.renderRuleTargetArguments(model_core.Nested(definition, definition.Message.GetRuleTarget()), attrNames),
+				sr.renderRuleTargetArguments(model_core.Nested(definition, definition.Message.GetRuleTarget()), attrNames, execGroupNames),
 				sr.renderTargetVisibility(definition)...,
 			),
 		)

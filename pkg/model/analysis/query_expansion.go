@@ -123,24 +123,26 @@ func newQueryValue[TReference any](value *model_starlark_pb.ValueBuilder) model_
 
 // newQueryListValue creates a Value message containing a list, for
 // use in attributes of query targets.
-func newQueryListValue[TReference, T any](elements []T, newElement func(T) *model_starlark_pb.ValueBuilder) model_core.Message[model_starlark_pb.ValueView, TReference] {
+func newQueryListValue[T any](elements []T, newElement func(T) *model_starlark_pb.ValueBuilder) *model_starlark_pb.ValueBuilder {
 	listElements := make([]protorecord.Built[model_starlark_pb.ValueListView], 0, len(elements))
 	for _, element := range elements {
 		listElements = append(listElements, (&model_starlark_pb.ValueListBuilder{}).SetLeaf(newElement(element).Build()).Build())
 	}
-	return newQueryValue[TReference]((&model_starlark_pb.ValueBuilder{}).SetList(
+	return (&model_starlark_pb.ValueBuilder{}).SetList(
 		(&list_pb.ListBuilder[model_starlark_pb.ValueListView]{}).SetElements(protorecord.BuildRepeatedMessage(listElements...)).Build(),
-	))
+	)
+}
+
+func newQueryLabelValue(l string) *model_starlark_pb.ValueBuilder {
+	return (&model_starlark_pb.ValueBuilder{}).SetLabel(l)
 }
 
 func newQueryLabelListValue[TReference any](labels []string) model_core.Message[model_starlark_pb.ValueView, TReference] {
-	return newQueryListValue[TReference](labels, func(l string) *model_starlark_pb.ValueBuilder {
-		return (&model_starlark_pb.ValueBuilder{}).SetLabel(l)
-	})
+	return newQueryValue[TReference](newQueryListValue(labels, newQueryLabelValue))
 }
 
 func newQueryStringListValue[TReference any](strs []string) model_core.Message[model_starlark_pb.ValueView, TReference] {
-	return newQueryListValue[TReference](strs, newQueryStringValue)
+	return newQueryValue[TReference](newQueryListValue(strs, newQueryStringValue))
 }
 
 func newQueryBoolValue[TReference any](b bool) model_core.Message[model_starlark_pb.ValueView, TReference] {
@@ -206,15 +208,53 @@ func getQueryRuleTarget[TReference any](
 	t := &queryRuleTarget[TReference]{}
 
 	// Attributes that are common to all rules.
-	if !ruleDefinition.Message.GetExecGroups().IsEmpty() {
-		t.attrs = append(t.attrs, queryAttr[TReference]{
-			name:       "exec_compatible_with",
-			isExplicit: true,
-			parts: [][]model_core.Message[model_starlark_pb.ValueView, TReference]{{
-				newQueryLabelListValue[TReference](ruleTarget.Message.GetExecCompatibleWith().ToSlice()),
-			}},
-		})
+	execGroups := ruleDefinition.Message.GetExecGroups()
+	execGroupCompatibleWith := ruleTarget.Message.GetExecGroupCompatibleWith()
+	if execGroupCompatibleWith.Len() != execGroups.Len() {
+		return nil, errors.New("rule target places constraints on a different number of exec groups than the rule definition has")
 	}
+	if !execGroups.IsEmpty() {
+		var execCompatibleWith []string
+		var execGroupCompatibleWithEntries []protorecord.Built[model_starlark_pb.Dict_EntryNodeView]
+		for i, execGroup := range execGroups.All() {
+			constraintValues := execGroupCompatibleWith.At(i).GetConstraintValues().ToSlice()
+			if execGroup.GetName() == "" {
+				execCompatibleWith = constraintValues
+			} else if len(constraintValues) > 0 {
+				execGroupCompatibleWithEntries = append(
+					execGroupCompatibleWithEntries,
+					(&model_starlark_pb.Dict_EntryNodeBuilder{}).
+						SetLeaf((&model_starlark_pb.Dict_EntryBuilder{}).
+							SetKey(newQueryStringValue(execGroup.GetName()).Build()).
+							SetValue(newQueryListValue(constraintValues, newQueryLabelValue).Build()).
+							Build()).
+						Build(),
+				)
+			}
+		}
+		t.attrs = append(
+			t.attrs,
+			queryAttr[TReference]{
+				name:       "exec_compatible_with",
+				isExplicit: true,
+				parts: [][]model_core.Message[model_starlark_pb.ValueView, TReference]{{
+					newQueryLabelListValue[TReference](execCompatibleWith),
+				}},
+			},
+			queryAttr[TReference]{
+				name:       "exec_group_compatible_with",
+				isExplicit: true,
+				parts: [][]model_core.Message[model_starlark_pb.ValueView, TReference]{{
+					newQueryValue[TReference]((&model_starlark_pb.ValueBuilder{}).SetDict(
+						(&model_starlark_pb.DictBuilder{}).
+							SetEntries(protorecord.BuildRepeatedMessage(execGroupCompatibleWithEntries...)).
+							Build(),
+					)),
+				}},
+			},
+		)
+	}
+
 	t.attrs = append(
 		t.attrs,
 		queryAttr[TReference]{
@@ -1566,7 +1606,7 @@ func (*baseComputer[TReference, TMetadata]) getQueryVisibilityAttr(ctx context.C
 		name:       "visibility",
 		isExplicit: true,
 		parts: [][]model_core.Message[model_starlark_pb.ValueView, TReference]{{
-			newQueryListValue[TReference](visibilityLabels, func(l label.AbsoluteLabel) *model_starlark_pb.ValueBuilder {
+			newQueryValue[TReference](newQueryListValue(visibilityLabels, func(l label.AbsoluteLabel) *model_starlark_pb.ValueBuilder {
 				if _, err := label.NewCanonicalLabel(l.String()); err != nil {
 					// //visibility:public and
 					// //visibility:private don't refer
@@ -1576,8 +1616,8 @@ func (*baseComputer[TReference, TMetadata]) getQueryVisibilityAttr(ctx context.C
 					// labels() does not return them.
 					return newQueryStringValue(l.String())
 				}
-				return (&model_starlark_pb.ValueBuilder{}).SetLabel(l.String())
-			}),
+				return newQueryLabelValue(l.String())
+			})),
 		}},
 	}, nil
 }

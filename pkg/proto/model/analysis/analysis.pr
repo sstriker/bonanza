@@ -2566,6 +2566,12 @@ message QueryTarget {
   // display the attributes of the target, without needing to obtain
   // the definition of the rule.
   repeated string attr_names = 3;
+
+  // If full definitions were requested and the target is a rule
+  // target, the names of the execution groups of the rule, in the order
+  // in which their constraints are stored in
+  // definition.rule_target.exec_group_compatible_with.
+  repeated string exec_group_names = 4;
 }
 
 // QueryTargets obtains the definitions of the targets contained in an

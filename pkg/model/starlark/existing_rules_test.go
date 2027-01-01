@@ -113,7 +113,10 @@ func TestExistingRules(t *testing.T) {
 			return model_core.NewSimpleMessage[object.LocalReference](model_core.MustBuildView[model_starlark_pb.ValueView]((&model_starlark_pb.ValueBuilder{}).
 				SetRule((&model_starlark_pb.RuleBuilder{}).
 					SetDefinition((&model_starlark_pb.Rule_DefinitionBuilder{}).
-						SetExecGroups(protorecord.BuildRepeatedMessage((&model_starlark_pb.NamedExecGroupBuilder{}).Build())).
+						SetExecGroups(protorecord.BuildRepeatedMessage(
+							(&model_starlark_pb.NamedExecGroupBuilder{}).Build(),
+							(&model_starlark_pb.NamedExecGroupBuilder{}).SetName("link").Build(),
+						)).
 						SetAttrs(protorecord.BuildRepeatedMessage((&model_starlark_pb.NamedAttrBuilder{}).
 							SetName("_private").
 							SetAttr((&model_starlark_pb.AttrBuilder{}).
@@ -181,7 +184,12 @@ func TestExistingRules(t *testing.T) {
 						value(newLabel("@@main+//bar:b.c")),
 						value(newLabel("@@other+//baz:c.c")),
 					}))))).Build())).
-				SetExecCompatibleWith(protorecord.BuildRepeatedString("@@main+//foo:exec")).
+				SetExecGroupCompatibleWith(protorecord.BuildRepeatedMessage(
+					(&model_starlark_pb.RuleTarget_ExecGroupConstraintValuesBuilder{}).
+						SetConstraintValues(protorecord.BuildRepeatedString("@@main+//foo:exec")).Build(),
+					(&model_starlark_pb.RuleTarget_ExecGroupConstraintValuesBuilder{}).
+						SetConstraintValues(protorecord.BuildRepeatedString("@@main+//bar:link", "@@main+//foo:link")).Build(),
+				)).
 				SetTags(protorecord.BuildRepeatedString("manual")).
 				SetInheritableAttrs((&model_starlark_pb.InheritableAttrsBuilder{}).
 					SetDeprecation("Don't use this").
@@ -189,6 +197,10 @@ func TestExistingRules(t *testing.T) {
 		"rule_test": (&model_starlark_pb.Target_DefinitionBuilder{}).
 			SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
 				SetRuleIdentifier("@@rules+//:defs.bzl%my_rule").
+				SetExecGroupCompatibleWith(protorecord.BuildRepeatedMessage(
+					(&model_starlark_pb.RuleTarget_ExecGroupConstraintValuesBuilder{}).Build(),
+					(&model_starlark_pb.RuleTarget_ExecGroupConstraintValuesBuilder{}).Build(),
+				)).
 				SetAttrValues(protorecord.BuildRepeatedMessage((&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 					SetValueParts(protorecord.BuildAll(valueParts(noMatch(value(nil))))).Build(), (&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
 					SetValueParts(protorecord.BuildAll(valueParts(noMatch(value("explicit"))))).Build(), (&model_starlark_pb.RuleTarget_AttrValueBuilder{}).
@@ -229,8 +241,8 @@ func TestExistingRules(t *testing.T) {
 		for name, expected := range map[string]string{
 			"alias":      `{"name": "alias", "kind": "alias", "actual": ":actual"}`,
 			"flag":       `{"name": "flag", "kind": "label_flag", "build_setting_default": "//bar:default", "on_leave_scope": "//bar:host", "scope": "exec:--@@main+//bar:host_flag"}`,
-			"rule":       `{"name": "rule", "kind": "my_rule", "defaulted": "default", "env": {"FILES": (":f",)}, "opts": <select>, "srcs": (":a.c", "//bar:b.c", "@@other+//baz:c.c"), "deprecation": "Don't use this", "exec_compatible_with": (":exec",), "tags": ("manual",), "target_compatible_with": (), "testonly": True}`,
-			"rule_test":  `{"name": "rule_test", "kind": "my_rule", "computed": "explicit", "defaulted": "explicit", "env": None, "opts": None, "srcs": None, "deprecation": None, "exec_compatible_with": (), "tags": (), "target_compatible_with": ("//:linux",), "testonly": False, "build_setting_default": "setting", "scope": "universal", "args": ("--verbose",), "flaky": True, "local": False, "shard_count": 3, "size": "large", "timeout": "long"}`,
+			"rule":       `{"name": "rule", "kind": "my_rule", "defaulted": "default", "env": {"FILES": (":f",)}, "opts": <select>, "srcs": (":a.c", "//bar:b.c", "@@other+//baz:c.c"), "deprecation": "Don't use this", "exec_compatible_with": (":exec",), "exec_group_compatible_with": {"link": ("//bar:link", ":link")}, "tags": ("manual",), "target_compatible_with": (), "testonly": True}`,
+			"rule_test":  `{"name": "rule_test", "kind": "my_rule", "computed": "explicit", "defaulted": "explicit", "env": None, "opts": None, "srcs": None, "deprecation": None, "exec_compatible_with": (), "exec_group_compatible_with": {}, "tags": (), "target_compatible_with": ("//:linux",), "testonly": False, "build_setting_default": "setting", "scope": "universal", "args": ("--verbose",), "flaky": True, "local": False, "shard_count": 3, "size": "large", "timeout": "long"}`,
 			"setting":    `{"name": "setting", "kind": "label_setting", "build_setting_default": None, "scope": "target"}`,
 			"source.txt": `None`,
 			"suite":      `{"name": "suite", "kind": "test_suite", "tags": ("fast", "-flaky", "small", "manual"), "tests": (":test",)}`,

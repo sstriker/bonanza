@@ -30,13 +30,14 @@ func TestStarlarkRendererTarget(t *testing.T) {
 		PackageGroupPackageReader:     unexpectedObjectReader[list_pb.ListView[model_starlark_pb.PackageGroup_PackageNodeView]]{},
 		PackageGroupSubpackagesReader: unexpectedObjectReader[model_starlark_pb.PackageGroup_SubpackagesView]{},
 	}
-	renderTarget := func(targetLabel string, definition *model_starlark_pb.Target_DefinitionBuilder, attrNames []string, width int) string {
+	renderTarget := func(targetLabel string, definition *model_starlark_pb.Target_DefinitionBuilder, attrNames, execGroupNames []string, width int) string {
 		return render.PlainText(
 			render.Layout(
 				sr.TargetView(
 					util.Must(label.NewCanonicalLabel(targetLabel)),
 					model_core.NewSimpleMessage[object.LocalReference](util.Must(protorecord.Parse[model_starlark_pb.Target_DefinitionView](util.Must(protorecord.Marshal(definition.Build())), protorecord.UnknownLinkTableSize))),
 					attrNames,
+					execGroupNames,
 				),
 				render.LayoutOptions{Width: width, IndentWidth: 4},
 			),
@@ -105,7 +106,7 @@ func TestStarlarkRendererTarget(t *testing.T) {
     srcs = [Label("@@main+//foo:a.cc")] + select({"@@platforms//os:linux": [Label("@@main+//foo:linux.cc")], "//conditions:default": []}),
     tags = ["manual"],
     visibility = ["//visibility:public"],
-)`, renderTarget("@@main+//foo:bar", ruleTarget, []string{"deps", "hdrs", "srcs", "copts"}, 0))
+)`, renderTarget("@@main+//foo:bar", ruleTarget, []string{"deps", "hdrs", "srcs", "copts"}, nil, 0))
 	})
 
 	t.Run("RuleTargetNarrow", func(t *testing.T) {
@@ -128,7 +129,38 @@ func TestStarlarkRendererTarget(t *testing.T) {
     ),
     tags = ["manual"],
     visibility = ["//visibility:public"],
-)`, renderTarget("@@main+//foo:bar", ruleTarget, []string{"deps", "hdrs", "srcs", "copts"}, 60))
+)`, renderTarget("@@main+//foo:bar", ruleTarget, []string{"deps", "hdrs", "srcs", "copts"}, nil, 60))
+	})
+
+	t.Run("ExecGroupCompatibleWith", func(t *testing.T) {
+		// Constraints of the default exec group should be
+		// displayed separately from those of other exec groups.
+		// Exec groups without any constraints should be omitted.
+		ruleTarget := (&model_starlark_pb.Target_DefinitionBuilder{}).
+			SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
+				SetRuleIdentifier("@@rules_cc+//cc:defs.bzl%cc_library").
+				SetInheritableAttrs(publicInheritableAttrs).
+				SetExecGroupCompatibleWith(protorecord.BuildRepeatedMessage(
+					(&model_starlark_pb.RuleTarget_ExecGroupConstraintValuesBuilder{}).
+						SetConstraintValues(protorecord.BuildRepeatedString("@@platforms//os:linux")).Build(),
+					(&model_starlark_pb.RuleTarget_ExecGroupConstraintValuesBuilder{}).
+						SetConstraintValues(protorecord.BuildRepeatedString("@@platforms//cpu:x86_64", "@@platforms//os:linux")).Build(),
+					(&model_starlark_pb.RuleTarget_ExecGroupConstraintValuesBuilder{}).Build(),
+					(&model_starlark_pb.RuleTarget_ExecGroupConstraintValuesBuilder{}).
+						SetConstraintValues(protorecord.BuildRepeatedString("@@platforms//os:macos")).Build(),
+				)).Build())
+		require.Equal(t, `cc_library(
+    name = "bar",
+    exec_compatible_with = ["@@platforms//os:linux"],
+    exec_group_compatible_with = {"link": ["@@platforms//cpu:x86_64", "@@platforms//os:linux"], "test": ["@@platforms//os:macos"]},
+    visibility = ["//visibility:public"],
+)`, renderTarget("@@main+//foo:bar", ruleTarget, nil, []string{"", "link", "strip", "test"}, 0))
+
+		require.Equal(t, `cc_library(
+    name = "bar",
+    exec_group_compatible_with = [ Rule target has constraints for 4 exec groups, while 1 exec group names were provided ],
+    visibility = ["//visibility:public"],
+)`, renderTarget("@@main+//foo:bar", ruleTarget, nil, []string{""}, 0))
 	})
 
 	t.Run("TargetCompatibleWith", func(t *testing.T) {
@@ -155,7 +187,7 @@ func TestStarlarkRendererTarget(t *testing.T) {
 				SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
 					SetRuleIdentifier("@@rules_cc+//cc:defs.bzl%cc_library").
 					SetInheritableAttrs(publicInheritableAttrs).
-					SetTargetCompatibleWith(protorecord.BuildAll(testCase.groups)).Build()), nil, 0))
+					SetTargetCompatibleWith(protorecord.BuildAll(testCase.groups)).Build()), nil, nil, 0))
 		}
 	})
 
@@ -181,7 +213,7 @@ func TestStarlarkRendererTarget(t *testing.T) {
 				SetRuleTarget((&model_starlark_pb.RuleTargetBuilder{}).
 					SetRuleIdentifier("@@rules_go+//go:def.bzl%go_test").
 					SetInheritableAttrs(publicInheritableAttrs).
-					SetTest(test.Build()).Build()), nil, 0)
+					SetTest(test.Build()).Build()), nil, nil, 0)
 		}
 
 		require.Equal(t, "go_test(\n    name = \"bar\",\n    visibility = [\"//visibility:public\"],\n)", renderTest((&model_starlark_pb.RuleTarget_TestBuilder{}).
@@ -225,7 +257,7 @@ func TestStarlarkRendererTarget(t *testing.T) {
     name = "bar",
     attrs = [ Rule target has 4 attr values, while 0 attr names were provided ],
     visibility = ["//visibility:public"],
-)`, renderTarget("@@main+//foo:bar", ruleTarget, nil, 0))
+)`, renderTarget("@@main+//foo:bar", ruleTarget, nil, nil, 0))
 	})
 
 	t.Run("Alias", func(t *testing.T) {
@@ -240,7 +272,7 @@ func TestStarlarkRendererTarget(t *testing.T) {
 				SetActual(valueGroup((&model_starlark_pb.ValueBuilder{}).
 					SetLabel("@@main+//foo:baz")).Build()).
 				SetVisibility((&model_starlark_pb.PackageGroupBuilder{}).
-					SetTree(newPackageGroupSubpackages(false)).Build()).Build()), nil, 0))
+					SetTree(newPackageGroupSubpackages(false)).Build()).Build()), nil, nil, 0))
 	})
 
 	t.Run("LabelSetting", func(t *testing.T) {
@@ -254,7 +286,7 @@ func TestStarlarkRendererTarget(t *testing.T) {
 				SetBuildSettingDefault("@@main+//foo:baz").
 				SetScope((&model_starlark_pb.BuildSettingScopeBuilder{}).
 					SetTarget((&wellknown.EmptyBuilder{}).Build()).Build()).
-				SetVisibility(publicVisibility).Build()), nil, 0))
+				SetVisibility(publicVisibility).Build()), nil, nil, 0))
 	})
 
 	t.Run("PackageGroup", func(t *testing.T) {
@@ -265,7 +297,7 @@ func TestStarlarkRendererTarget(t *testing.T) {
 )`, renderTarget("@@main+//foo:bar", (&model_starlark_pb.Target_DefinitionBuilder{}).
 			SetPackageGroup((&model_starlark_pb.PackageGroupBuilder{}).
 				SetTree(newPackageGroupSubpackages(false)).
-				SetIncludePackageGroups(protorecord.BuildRepeatedString("@@main+//foo:baz")).Build()), nil, 0))
+				SetIncludePackageGroups(protorecord.BuildRepeatedString("@@main+//foo:baz")).Build()), nil, nil, 0))
 	})
 
 	t.Run("MissingPackageGroupReaders", func(t *testing.T) {
@@ -285,6 +317,7 @@ func TestStarlarkRendererTarget(t *testing.T) {
 							SetActual(valueGroup((&model_starlark_pb.ValueBuilder{}).
 								SetLabel("@@main+//foo:baz")).Build()).
 							SetVisibility(publicVisibility).Build()).Build())), protorecord.UnknownLinkTableSize))),
+					nil,
 					nil,
 				),
 				render.LayoutOptions{Width: 0, IndentWidth: 4},
@@ -325,7 +358,7 @@ func TestStarlarkRendererTarget(t *testing.T) {
 				SetPositiveTags(protorecord.BuildRepeatedString("manual")).
 				SetNegativeTags(protorecord.BuildRepeatedString("flaky")).
 				SetSizes(protorecord.BuildRepeatedInt[model_starlark_pb.TestSize](model_starlark_pb.TestSize_SMALL, model_starlark_pb.TestSize_LARGE)).
-				SetManual(true).Build()), nil, 0))
+				SetManual(true).Build()), nil, nil, 0))
 
 		// Test suites without any tags or tests should only
 		// have a name and visibility.
@@ -335,14 +368,14 @@ func TestStarlarkRendererTarget(t *testing.T) {
 )`, renderTarget("@@main+//foo:bar", (&model_starlark_pb.Target_DefinitionBuilder{}).
 			SetTestSuite((&model_starlark_pb.TestSuiteBuilder{}).
 				SetVisibility(publicVisibility).
-				SetSizes(protorecord.BuildRepeatedInt[model_starlark_pb.TestSize](model_starlark_pb.TestSize_SMALL, model_starlark_pb.TestSize_MEDIUM, model_starlark_pb.TestSize_LARGE, model_starlark_pb.TestSize_ENORMOUS)).Build()), nil, 0))
+				SetSizes(protorecord.BuildRepeatedInt[model_starlark_pb.TestSize](model_starlark_pb.TestSize_SMALL, model_starlark_pb.TestSize_MEDIUM, model_starlark_pb.TestSize_LARGE, model_starlark_pb.TestSize_ENORMOUS)).Build()), nil, nil, 0))
 	})
 
 	t.Run("SourceFile", func(t *testing.T) {
 		// Targets that are not declared by calling a function
 		// should be rendered as comments.
 		require.Equal(t, "# @@main+//foo:bar.txt (source file)", renderTarget("@@main+//foo:bar.txt", (&model_starlark_pb.Target_DefinitionBuilder{}).
-			SetSourceFileTarget((&model_starlark_pb.SourceFileTargetBuilder{}).Build()), nil, 0))
+			SetSourceFileTarget((&model_starlark_pb.SourceFileTargetBuilder{}).Build()), nil, nil, 0))
 	})
 }
 

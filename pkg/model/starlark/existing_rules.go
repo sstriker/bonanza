@@ -427,12 +427,36 @@ func (b *existingRuleBuilder[TReference, TMetadata]) addRuleTargetAttrs(ruleTarg
 	if err := b.set("deprecation", deprecation); err != nil {
 		return err
 	}
-	if !ruleDefinition.Message.GetExecGroups().IsEmpty() {
-		execCompatibleWith, err := b.labelStringsToTuple(ruleTarget.Message.GetExecCompatibleWith().ToSlice())
-		if err != nil {
-			return fmt.Errorf("attr \"exec_compatible_with\": %w", err)
+	execGroups := ruleDefinition.Message.GetExecGroups()
+	execGroupCompatibleWith := ruleTarget.Message.GetExecGroupCompatibleWith()
+	if execGroupCompatibleWith.Len() != execGroups.Len() {
+		return errors.New("rule target places constraints on a different number of exec groups than the rule definition has")
+	}
+	if !execGroups.IsEmpty() {
+		var execCompatibleWith []eval.Value
+		var execGroupCompatibleWithEntries [][2]eval.Value
+		for i, execGroup := range execGroups.All() {
+			constraintValues, err := b.labelStringsToTuple(execGroupCompatibleWith.At(i).GetConstraintValues().ToSlice())
+			if err != nil {
+				return fmt.Errorf("constraint values of exec group %#v: %w", execGroup.GetName(), err)
+			}
+			if execGroup.GetName() == "" {
+				execCompatibleWith = constraintValues
+			} else if len(constraintValues) > 0 {
+				execGroupCompatibleWithEntries = append(
+					execGroupCompatibleWithEntries,
+					[2]eval.Value{eval.String(execGroup.GetName()), eval.NewTuple(constraintValues)},
+				)
+			}
 		}
 		if err := b.set("exec_compatible_with", eval.NewTuple(execCompatibleWith)); err != nil {
+			return err
+		}
+		execGroupCompatibleWithDict, err := eval.NewImmutableDict(b.thread, execGroupCompatibleWithEntries)
+		if err != nil {
+			return err
+		}
+		if err := b.set("exec_group_compatible_with", execGroupCompatibleWithDict); err != nil {
 			return err
 		}
 	}

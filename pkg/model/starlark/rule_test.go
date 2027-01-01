@@ -423,6 +423,124 @@ func TestRuleCallExecCompatibleWith(t *testing.T) {
 	})
 }
 
+func TestRuleCallExecGroupCompatibleWith(t *testing.T) {
+	labels := func(labels ...string) eval.Value {
+		values := make([]eval.Value, 0, len(labels))
+		for _, l := range labels {
+			values = append(values, model_starlark.NewLabel[object.LocalReference, model_core.CreatedObjectTree](util.Must(label.NewResolvedLabel(l))))
+		}
+		return eval.NewList(values)
+	}
+	execGroupCompatibleWith := func(entries ...[2]eval.Value) eval.NamedArg {
+		return eval.NamedArg{
+			Name:  "exec_group_compatible_with",
+			Value: util.Must(eval.NewImmutableDict(newTestThread(t), entries)),
+		}
+	}
+	getConstraintValues := func(ruleTarget model_starlark_pb.RuleTargetView) (out [][]string) {
+		for entry := range ruleTarget.GetExecGroupCompatibleWith().Values() {
+			out = append(out, entry.GetConstraintValues().ToSlice())
+		}
+		return out
+	}
+
+	newNamedExecGroup := func(name string) protorecord.Built[model_starlark_pb.NamedExecGroupView] {
+		return (&model_starlark_pb.NamedExecGroupBuilder{}).
+			SetName(name).
+			SetExecGroup((&model_starlark_pb.ExecGroupBuilder{}).Build()).
+			Build()
+	}
+	// The exec groups of a rule can be backed by either Starlark
+	// values or a Protobuf message.
+	for name, definition := range map[string]model_starlark.RuleDefinition[object.LocalReference, model_core.CreatedObjectTree]{
+		"Starlark": newRuleDefinition(nil, newExecGroups("", "empty", "link", "test"), model_starlark_pb.Rule_Definition_NON_EXECUTABLE),
+		"Proto": model_starlark.NewProtoRuleDefinition[object.LocalReference, model_core.CreatedObjectTree](
+			model_core.NewSimpleMessage[object.LocalReference](model_core.MustBuildView[model_starlark_pb.Rule_DefinitionView]((&model_starlark_pb.Rule_DefinitionBuilder{}).
+				SetExecGroups(protorecord.BuildRepeatedMessage(
+					newNamedExecGroup(""),
+					newNamedExecGroup("empty"),
+					newNamedExecGroup("link"),
+					newNamedExecGroup("test"),
+				)))),
+		),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Run("Unset", func(t *testing.T) {
+				ruleTarget, err := callRuleDefinition(
+					t,
+					definition,
+					eval.NamedArg{Name: "exec_compatible_with", Value: eval.None},
+					eval.NamedArg{Name: "exec_group_compatible_with", Value: eval.None},
+				)
+				require.NoError(t, err)
+				// There should be one entry per exec group,
+				// even if there are no constraints.
+				require.Equal(t, [][]string{nil, nil, nil, nil}, getConstraintValues(ruleTarget))
+			})
+
+			t.Run("Set", func(t *testing.T) {
+				// exec_compatible_with should be stored as the
+				// constraints of the default exec group.
+				// Constraints should be stored in the order of the
+				// exec groups of the rule, without duplicates.
+				ruleTarget, err := callRuleDefinition(
+					t,
+					definition,
+					eval.NamedArg{Name: "exec_compatible_with", Value: labels("@@platforms+//os:linux")},
+					execGroupCompatibleWith(
+						[2]eval.Value{eval.String("test"), labels("@@platforms+//os:linux", "@@platforms+//cpu:x86_64", "@@platforms+//os:linux")},
+						[2]eval.Value{eval.String("empty"), labels()},
+						[2]eval.Value{eval.String("link"), labels("@@platforms+//os:macos")},
+					),
+				)
+				require.NoError(t, err)
+				require.Equal(t, [][]string{
+					{"@@platforms+//os:linux"},
+					nil,
+					{"@@platforms+//os:macos"},
+					{"@@platforms+//cpu:x86_64", "@@platforms+//os:linux"},
+				}, getConstraintValues(ruleTarget))
+			})
+
+			t.Run("DefaultExecGroup", func(t *testing.T) {
+				// Just like rule(exec_groups = ...), the default exec
+				// group cannot be referred to explicitly.
+				_, err := callRuleDefinition(
+					t,
+					definition,
+					execGroupCompatibleWith([2]eval.Value{eval.String(""), labels("@@platforms+//os:linux")}),
+				)
+				require.EqualError(t, err, "\"exec_group_compatible_with\" cannot contain an exec_group with name \"\"")
+			})
+
+			t.Run("UnknownExecGroup", func(t *testing.T) {
+				// Exec groups need to exist, even if no constraints are
+				// placed on them.
+				for _, constraintValues := range []eval.Value{labels(), labels("@@platforms+//os:linux")} {
+					_, err := callRuleDefinition(
+						t,
+						definition,
+						execGroupCompatibleWith(
+							[2]eval.Value{eval.String("link"), labels("@@platforms+//os:linux")},
+							[2]eval.Value{eval.String("strip"), constraintValues},
+						),
+					)
+					require.EqualError(t, err, "target \"t\" places constraints on exec group \"strip\", which does not exist")
+				}
+			})
+		})
+	}
+
+	t.Run("NoDefaultExecGroup", func(t *testing.T) {
+		_, err := callRuleDefinition(
+			t,
+			newRuleDefinition(nil, newExecGroups("link"), model_starlark_pb.Rule_Definition_NON_EXECUTABLE),
+			eval.NamedArg{Name: "exec_compatible_with", Value: labels("@@platforms+//os:linux")},
+		)
+		require.EqualError(t, err, "target \"t\" places constraints on exec group \"\", which does not exist")
+	})
+}
+
 func TestRuleCallTest(t *testing.T) {
 	intValue := func(i int64) *model_starlark_pb.ValueBuilder {
 		return (&model_starlark_pb.ValueBuilder{}).

@@ -74,9 +74,9 @@ func TestQueryTargets(t *testing.T) {
 
 	t.Run("FullDefinitions", func(t *testing.T) {
 		// Full definitions should be returned as is. For rule
-		// targets, the names of the attributes of the rule
-		// should be provided, so that clients can display their
-		// values.
+		// targets, the names of the attributes and exec groups
+		// of the rule should be provided, so that clients can
+		// display their values.
 		e := NewMockQueryTargetsEnvironmentForTesting(ctrl)
 		targetDefinitions := expectTargetDefinitions(e.EXPECT())
 		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true).AnyTimes()
@@ -84,8 +84,9 @@ func TestQueryTargets(t *testing.T) {
 		expectTarget(targetDefinitions, "@@main+//:b", newSourceFileTargetDefinition())
 		e.EXPECT().GetCompiledBzlFileGlobalValue(
 			eqKey((&model_analysis_pb.CompiledBzlFileGlobal_KeyBuilder{}).SetIdentifier("@@rules_cc+//cc:defs.bzl%cc_library")),
-		).Return(testMessageBuilderView[model_analysis_pb.CompiledBzlFileGlobal_ValueView](newRuleDefinitionValue(
+		).Return(testMessageBuilderView[model_analysis_pb.CompiledBzlFileGlobal_ValueView](newRuleDefinitionValueWithExecGroups(
 			model_starlark_pb.Rule_Definition_NON_EXECUTABLE,
+			[]string{"", "link"},
 			(&model_starlark_pb.NamedAttrBuilder{}).
 				SetName("_compiler").
 				SetAttr((&model_starlark_pb.AttrBuilder{}).Build()),
@@ -116,7 +117,8 @@ func TestQueryTargets(t *testing.T) {
 			SetTargets(protorecord.BuildRepeatedMessage((&model_analysis_pb.QueryTargetListBuilder{}).
 				SetLeaf(setTestStrings((&model_analysis_pb.QueryTargetBuilder{}).
 					SetLabel("@@main+//:a").
-					SetDefinition(ruleTargetDefinition.Build()), []string{"_compiler", "deps", "srcs"}, (*model_analysis_pb.QueryTargetBuilder).SetAttrNames).Build()).Build(), leafQueryTarget("@@main+//:b", newSourceFileTargetDefinition()).Build())), value.Message)
+					SetDefinition(ruleTargetDefinition.Build()).
+					SetExecGroupNames(protorecord.BuildRepeatedString("", "link")), []string{"_compiler", "deps", "srcs"}, (*model_analysis_pb.QueryTargetBuilder).SetAttrNames).Build()).Build(), leafQueryTarget("@@main+//:b", newSourceFileTargetDefinition()).Build())), value.Message)
 	})
 
 	t.Run("DoesNotExist", func(t *testing.T) {

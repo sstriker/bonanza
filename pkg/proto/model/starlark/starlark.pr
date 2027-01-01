@@ -1380,11 +1380,22 @@ message RuleTarget {
   // initializer.
   repeated AttrValue attr_values = 2;
 
-  // A list of constraint_values that must be present in the execution
-  // platform for this target. This is in addition to any constraints
-  // already set by the rule type. Constraints are used to restrict the
-  // list of available execution platforms.
-  repeated string exec_compatible_with = 3;
+  message ExecGroupConstraintValues {
+    // Labels of the constraint_values that must be present in the
+    // execution platform, deduplicated and sorted alphabetically.
+    repeated string constraint_values = 1;
+  }
+
+  // Constraints that the target places on the execution platforms of
+  // the execution groups of the rule, in addition to the ones already
+  // set by the rule. The length of this list MUST match the number of
+  // execution groups of the rule, and its entries MUST be stored in the
+  // same order.
+  //
+  // The entry of the default execution group corresponds to the
+  // "exec_compatible_with" attribute. Entries of other execution groups
+  // correspond to the "exec_group_compatible_with" attribute.
+  repeated ExecGroupConstraintValues exec_group_compatible_with = 3;
 
   // Tags that were attached to the target, sorted alphabetically.
   repeated string tags = 4;

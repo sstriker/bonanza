@@ -980,15 +980,16 @@ func TestMacroInheritAttrs(t *testing.T) {
 	}
 
 	commonAttrs := map[string]string{
-		"applicable_licenses":    "label_list default=none configurable=false",
-		"compatible_with":        "label_list default=none configurable=false",
-		"deprecation":            "string default=none configurable=false",
-		"exec_compatible_with":   "label_list default=none configurable=false",
-		"features":               "string_list default=none configurable=true",
-		"package_metadata":       "label_list default=none configurable=false",
-		"tags":                   "string_list default=none configurable=false",
-		"target_compatible_with": "label_list default=none configurable=true",
-		"testonly":               "bool default=none configurable=false",
+		"applicable_licenses":        "label_list default=none configurable=false",
+		"compatible_with":            "label_list default=none configurable=false",
+		"deprecation":                "string default=none configurable=false",
+		"exec_compatible_with":       "label_list default=none configurable=false",
+		"exec_group_compatible_with": "label_list_dict default=none configurable=false",
+		"features":                   "string_list default=none configurable=true",
+		"package_metadata":           "label_list default=none configurable=false",
+		"tags":                       "string_list default=none configurable=false",
+		"target_compatible_with":     "label_list default=none configurable=true",
+		"testonly":                   "bool default=none configurable=false",
 	}
 
 	t.Run("None", func(t *testing.T) {
@@ -1080,7 +1081,7 @@ m = macro(
 				noneKwargs = append(noneKwargs, eval.NamedArg{Name: name, Value: eval.None})
 			}
 		}
-		require.Len(t, noneKwargs, 16)
+		require.Len(t, noneKwargs, 17)
 		protorecordtest.RequireEqual(t, callRule(nil), callRule(noneKwargs))
 	})
 
@@ -1131,6 +1132,7 @@ outer = macro(implementation = _impl, inherit_attrs = inner)
 		// be inherited.
 		expectedAttrs := maps.Clone(commonAttrs)
 		delete(expectedAttrs, "exec_compatible_with")
+		delete(expectedAttrs, "exec_group_compatible_with")
 		delete(expectedAttrs, "features")
 		expectedAttrs["srcs"] = "string_list default=none configurable=true"
 		require.Equal(t, expectedAttrs, macros["m"])

@@ -14,10 +14,10 @@ import (
 )
 
 const rawStarlarkFileDescriptor = "" +
-	"\x1e\xa6\xa7(\xac\xc6\x00\xc2\x00\xbe\x01`\x02\x92\x06R\a\xd6\a\x8c\b\x12\t\xb6\v\xec\fz\r\n\x0ex\x10$\x13\x9c\x13v\x14\xf0\x14T\x15\xcc\x15\xae\x16r\x17$\x18\xde\x18X\x19\xd6\x19@\x1a\xbe\x1a<\x1b\x04" +
+	"\x1e\"\xa9\xa4\xad\xc8\x00\xc2\x00\xbe\x01`\x02\x92\x06R\a\xd6\a\x8c\b\x12\t\xb6\v\xec\fz\r\n\x0ex\x10$\x13\x9c\x13v\x14\xf0\x14T\x15\xcc\x15\xae\x16r\x17$\x18\xde\x18X\x19\xd6\x19@\x1a\xbe\x1a<\x1b\x04" +
 	"\x1c\x8c\x1c\x80\x1d\xfa\x1d\xaa\x1e\x14\x1f\x8e\x1f2 \x9e @!\xe6!z\"6#\xc6#\\&\x14'X(v)<*\xa2*$+\xe4+\x88,&.\xc2.V/p0\x1a1\xbe1P2\xe62\x843N" +
-	"4(5\xe85\xec6\xa87L8\xe28B9\xe09\x86:\x02;\x94;\x06<\x8e<\x02=\xb6=J>\xfe>|?DA\xeeBrC:D4ETF\xf2F\x94GXH\xceHTI.J\xa6J>" +
-	"L(M\xceM\xaeN\x9cO\\P>Q" +
+	"4(5\xe85\xec6\xa87L8\xe28B9\xe09\x86:\x02;\x94;\x06<\x8e<\x02=\xb6=J>\xfe>|?DA\xfeB\x82C,D\xf4D\xeeE\x0eG\xacGNH\x12I\x88I\x0eJ\xe8J`" +
+	"K\xf8L\xe2M\x88NhOVP\x16Q\xf8Q" +
 	"\f\xe6\x00bonanza.model.starlark.CompiledProgramFunctionListSummary\x02\"" +
 	"\x9c\x01$(,firstName\x01\r'" +
 	"\x1c48functionCount\x02\x06" +
@@ -58,26 +58,26 @@ const rawStarlarkFileDescriptor = "" +
 	"\x9c\x01 $(provider\x10\r>" +
 	"\x9c\x018<@repositoryRule\x11\rL" +
 	"\x9c\x01\x10\x14\x18rule\x12\rN" +
-	"\x9c\x01\x18\x1c select\x14\rU" +
+	"\x9c\x01\x18\x1c select\x14\rV" +
 	"\xdc\b\f\x10\x14\x18set\x15\r\x01" +
 	"$\x06\x02\x02\x04" +
 	"\b\x03" +
 	"\b/" +
 	"\xdc\x01\f\x10\x14\x18str\x16\r\x05\n" +
 	"\x9c\x01\x18\x1c struct\x17\rA" +
-	"\x9c\x01\x1c $subrule\x18\rY" +
+	"\x9c\x01\x1c $subrule\x18\rZ" +
 	"\x9c\x01 $(tagClass\x19\rC" +
 	"\x9c\x01<@DtargetReference\x1a\rD" +
 	"\x9c\x0148<toolchainType\x1b\rG" +
-	"\x9c\x01(,0transition\x1c\r]" +
+	"\x9c\x01(,0transition\x1c\r^" +
 	"\xdc\b\x14\x18\x1c tuple\x1d\r\x01" +
 	"$\x06\x02\x02\x04" +
 	"\b\x03" +
 	"\b/" +
 	"\fr\x00bonanza.model.starlark.Alias\x04\x1c@" +
-	"\x9c\x01\x18\x1c actual\x01\rW" +
+	"\x9c\x01\x18\x1c actual\x01\rX" +
 	"\x9c\x01(,0visibility\x02\r;" +
-	"\xbc\x01PTX\\targetCompatibleWith\x03\r\x01W" +
+	"\xbc\x01PTX\\targetCompatibleWith\x03\r\x01X" +
 	"\fv\x00bonanza.model.starlark.Aspect\x02\x1c" +
 	"\x1c$(reference\x01\n" +
 	"\x9c\x01(,0definition\x02\r\b" +
@@ -140,7 +140,7 @@ const rawStarlarkFileDescriptor = "" +
 	"\f\xa2\x00bonanza.model.starlark.Attr.LabelOptions\x06&BX" +
 	"\xbc\x01$(,0providers\x01\r\x01F" +
 	"<\x1c $aspects\x02\n\x01" +
-	"\x9c\x01\f\x10\x14cfg\x03\r]" +
+	"\x9c\x01\f\x10\x14cfg\x03\r^" +
 	"\x9c\x01(,0allowFiles\x04\r\x0e" +
 	"\f\xb0bonanza.model.starlark.Attr.CompositeOptions" +
 	"\x1c(,allowEmpty\x01\x01" +
@@ -376,24 +376,26 @@ const rawStarlarkFileDescriptor = "" +
 	"\f\x9a\x00bonanza.model.starlark.Rule.Definition\x10\x00\x1e\x00F\x00p\x00\x98\x00\xc4\x00\xea\x00\b\x01 \x01" +
 	"\xbc\x01\x14\x18\x1c attrs\x01\r\x01H" +
 	"\x9c\x01048buildSetting\x02\r\x1e" +
-	"\x9c\x0148<cfgTransition\x03\r]" +
+	"\x9c\x0148<cfgTransition\x03\r^" +
 	"\xbc\x01(,04execGroups\x04\r\x01I" +
 	"\x9c\x018<@implementation\x05\r&" +
 	"\x9c\x01,04initializer\x06\r&" +
 	"< $(provides\a\n\x01" +
 	"\x9c\x01\x10\x14\x18type\b\f\x05" +
 	"<HLPsubruleIdentifiers\t\n\x01" +
-	"\f\x86\x00bonanza.model.starlark.RuleTarget\x0e\x00&\x00N\x00\x80\x00\x96\x00\xd2\x00\x02\x01*\x01" +
+	"\f\x86\x00bonanza.model.starlark.RuleTarget\x0e\x00&\x00N\x00\x90\x00\xa6\x00\xe2\x00\x12\x01:\x01" +
 	"\x1c8<ruleIdentifier\x01\n" +
 	"\xbc\x01(,04attrValues\x02\r\x01Q" +
-	"<HLPexecCompatibleWith\x03\n\x01" +
+	"\xbc\x01\\`dhexecGroupCompatibleWith\x03\r\x01R" +
 	"<\x10\x14\x18tags\x04\n\x01" +
-	"\xbc\x01PTX\\targetCompatibleWith\x05\r\x01W" +
+	"\xbc\x01PTX\\targetCompatibleWith\x05\r\x01X" +
 	"\x9c\x01@DHinheritableAttrs\x06\r," +
-	"\x9c\x01048buildSetting\a\rR" +
-	"\x9c\x01\x10\x14\x18test\b\rS" +
+	"\x9c\x01048buildSetting\a\rS" +
+	"\x9c\x01\x10\x14\x18test\b\rT" +
 	"\f\xac\x00bonanza.model.starlark.RuleTarget.AttrValue" +
-	"\xbc\x01(,04valueParts\x01\r\x01W" +
+	"\xbc\x01(,04valueParts\x01\r\x01X" +
+	"\f\xec\x00bonanza.model.starlark.RuleTarget.ExecGroupConstraintValues" +
+	"<@DHconstraintValues\x01\n\x01" +
 	"\f\xba\x00bonanza.model.starlark.RuleTarget.BuildSetting\x04\x1e8" +
 	"\x9c\x01\x1c $default\x01\r\x03" +
 	"\x9c\x01\x14\x18\x1cscope\x02\r." +
@@ -403,8 +405,8 @@ const rawStarlarkFileDescriptor = "" +
 	"\x9c\x01\x1c $timeout\x02\f\x01" +
 	"\x1c\x14\x18flaky\x03\x01" +
 	"\x1c\x14\x18local\x04\x01" +
-	"\xbc\x01(,04shardCount\x05\r\x01W" +
-	"\xbc\x01\x10\x14\x18\x1cargs\x06\r\x01W" +
+	"\xbc\x01(,04shardCount\x05\r\x01X" +
+	"\xbc\x01\x10\x14\x18\x1cargs\x06\r\x01X" +
 	"\f\x82\x00bonanza.model.starlark.TestSuite\n0V|\x94\xb8" +
 	"\xfc\b\x14\x18\x1c &tests\x01\r\x01\x02\x02\b" +
 	"\f\x04\a\a" +
@@ -415,47 +417,47 @@ const rawStarlarkFileDescriptor = "" +
 	"\x9c\x01(,0visibility\x05\r;" +
 	"\x1c\x18\x1cmanual\x06\x01" +
 	"\fv\x00bonanza.model.starlark.Select\x02 " +
-	"\xbc\x01\x18\x1c $groups\x01\r\x01W" +
+	"\xbc\x01\x18\x1c $groups\x01\r\x01X" +
 	"\x9c\x01TX\\concatenationOperator\x02\f\x06" +
 	"\f\x9e\x00bonanza.model.starlark.Select.Condition\x020" +
 	"\x1cLPconditionIdentifier\x01\n" +
 	"\x9c\x01\x14\x18\x1cvalue\x02\r\x03" +
 	"\f\x8e\x00bonanza.model.starlark.Select.Group\x04(P" +
-	"\xbc\x01(,04conditions\x01\r\x01V" +
+	"\xbc\x01(,04conditions\x01\r\x01W" +
 	"\x9c\x01048noMatchValue\x02\r\x03" +
 	"\x1c04noMatchError\x03\n" +
 	"\f\x9cbonanza.model.starlark.SourceFileTarget" +
 	"\x9c\x01(,0visibility\x04\r;" +
 	"\fz\x00bonanza.model.starlark.Subrule\x02\x1c" +
 	"\x1c$(reference\x01\n" +
-	"\x9c\x01(,0definition\x02\rZ" +
+	"\x9c\x01(,0definition\x02\r[" +
 	"\f\xa6\x00bonanza.model.starlark.Subrule.Definition\x04\x1eJ" +
 	"\xbc\x01\x14\x18\x1c attrs\x01\r\x01H" +
 	"\x9c\x018<@implementation\x02\r&" +
 	"<HLPsubruleIdentifiers\x03\n\x01" +
 	"\fvbonanza.model.starlark.Target\x02\x12" +
 	"\x1c\x10\x14name\x01\n" +
-	"\x9c\x01(,0definition\x02\r\\" +
+	"\x9c\x01(,0definition\x02\r]" +
 	"\f\xa2\x00bonanza.model.starlark.Target.Definition\f\x00\x1a\x00B\x00j\x00\xb0\x00\xd4\x00\x04\x01" +
 	"\x9c\x01\x14\x18\x1calias\x01\r\x04" +
 	"\x9c\x01048labelSetting\x02\r-" +
 	"\x9c\x01048packageGroup\x03\r;" +
 	"\x9c\x01lptpredeclaredOutputFileTarget\x04\r9" +
 	"\x9c\x01(,0ruleTarget\x05\rP" +
-	"\x9c\x01@DHsourceFileTarget\x06\rX" +
-	"\x9c\x01$(,testSuite\a\rT" +
+	"\x9c\x01@DHsourceFileTarget\x06\rY" +
+	"\x9c\x01$(,testSuite\a\rU" +
 	"\f\x86\x00bonanza.model.starlark.Transition\b\x1c2Lr" +
 	"\x1c$(execGroup\x01\n" +
 	"\\\x10\x14\x18none\x02\r\x06" +
 	"\\\x18\x1c target\x03\r\x06" +
-	"\x9c\x01,04userDefined\x04\r^" +
+	"\x9c\x01,04userDefined\x04\r_" +
 	"\\048unconfigured\x05\r\x06" +
 	"\f\xb6\x00bonanza.model.starlark.Transition.UserDefined\x02\x1e" +
 	"\x1c(,identifier\x01\n" +
-	"\x9c\x01(,0definition\x02\r_" +
+	"\x9c\x01(,0definition\x02\r`" +
 	"\f\xe2\x00bonanza.model.starlark.Transition.UserDefined.Definition\x04\x1e:" +
-	"\x9c\x01\x1c $dynamic\x01\r`" +
-	"\x9c\x01\x18\x1c static\x02\ra" +
+	"\x9c\x01\x1c $dynamic\x01\ra" +
+	"\x9c\x01\x18\x1c static\x02\rb" +
 	"\x1c@DcanonicalPackage\x03\n" +
 	"\f\x02\x01bonanza.model.starlark.Transition.UserDefined.Definition.Dyna" +
 	"mic\x04,F" +
@@ -464,11 +466,11 @@ const rawStarlarkFileDescriptor = "" +
 	"<\x1c $outputs\x03\n\x01" +
 	"\f\xfc\x00bonanza.model.starlark.Transition.UserDefined.Definition.Stat" +
 	"ic" +
-	"\xbc\x01PTX\\outputConfigurations\x01\r\x01b" +
+	"\xbc\x01PTX\\outputConfigurations\x01\r\x01c" +
 	"\fN\x01bonanza.model.starlark.Transition.UserDefined.Definition.Stat" +
 	"ic.OutputConfiguration\x02\x10" +
 	"\x1c\f\x10key\x01\n" +
-	"\xbc\x01\x1c $(outputs\x02\r\x01c" +
+	"\xbc\x01\x1c $(outputs\x02\r\x01d" +
 	"\fj\x01bonanza.model.starlark.Transition.UserDefined.Definition.Stat" +
 	"ic.OutputConfiguration.Output\x02," +
 	"\x1cDHbuildSettingLabel\x01\n" +

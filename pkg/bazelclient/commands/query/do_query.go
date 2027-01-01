@@ -214,6 +214,7 @@ func printQueryResult(ctx context.Context, evaluation *build.Evaluation, output 
 				targetLabel,
 				model_core.Nested(entry, entry.Message.GetDefinition()),
 				entry.Message.GetAttrNames().ToSlice(),
+				entry.Message.GetExecGroupNames().ToSlice(),
 			)
 			if _, err = writeFormatted(build.FormatDoc(doc, width, "    "), w); err == nil {
 				_, err = w.WriteString("\n")
