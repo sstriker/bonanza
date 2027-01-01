@@ -134,3 +134,16 @@ type FlagInvalidIntegerValueError struct {
 func (e FlagInvalidIntegerValueError) Error() string {
 	return fmt.Sprintf("flag %s only accepts integers between 0 and %d, not %#v", e.Flag, uint32(math.MaxUint32), e.Value)
 }
+
+// FlagInvalidDurationValueError is returned when the user invokes a
+// command with a flag that only accepts non-negative durations, but the
+// value that is provided is not one (e.g.
+// "bazel build --remote_retry_duration=forever").
+type FlagInvalidDurationValueError struct {
+	Flag  string
+	Value string
+}
+
+func (e FlagInvalidDurationValueError) Error() string {
+	return fmt.Sprintf("flag %s only accepts non-negative durations such as \"30s\", \"10m\" or \"1h\", not %#v", e.Flag, e.Value)
+}

@@ -2,6 +2,7 @@ package arguments_test
 
 import (
 	"testing"
+	"time"
 
 	"bonanza.build/pkg/bazelclient/arguments"
 	"bonanza.build/pkg/label"
@@ -597,6 +598,44 @@ func TestParseCommandAndArguments(t *testing.T) {
 				command.(*arguments.RunCommand).RunFlags.RunUnder,
 			)
 		})
+	})
+
+	t.Run("RemoteRetryDuration", func(t *testing.T) {
+		parse := func(args ...string) (time.Duration, error) {
+			command, err := arguments.ParseCommandAndArguments(
+				arguments.ConfigurationDirectives{},
+				"linux",
+				append([]string{"build"}, args...),
+			)
+			if err != nil {
+				return 0, err
+			}
+			return command.(*arguments.BuildCommand).CommonFlags.RemoteRetryDuration, nil
+		}
+
+		for _, entry := range []struct {
+			args     []string
+			expected time.Duration
+		}{
+			{nil, 10 * time.Minute},
+			{[]string{"--remote_retry_duration=0"}, 0},
+			{[]string{"--remote_retry_duration=30s"}, 30 * time.Second},
+			{[]string{"--remote_retry_duration", "1h30m"}, 90 * time.Minute},
+		} {
+			actual, err := parse(entry.args...)
+			require.NoError(t, err)
+			require.Equal(t, entry.expected, actual)
+		}
+
+		_, err := parse("--remote_retry_duration")
+		require.EqualError(t, err, "flag --remote_retry_duration expects a value")
+		for _, value := range []string{"", "-1s", "10", "forever"} {
+			_, err := parse("--remote_retry_duration=" + value)
+			require.Equal(t, arguments.FlagInvalidDurationValueError{
+				Flag:  "--remote_retry_duration",
+				Value: value,
+			}, err)
+		}
 	})
 
 	t.Run("TrainHoistedKeys", func(t *testing.T) {

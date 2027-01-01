@@ -93,6 +93,7 @@ func main() {
 	fmt.Println("import (")
 	fmt.Println("\"strconv\"")
 	fmt.Println("\"strings\"")
+	fmt.Println("\"time\"")
 	fmt.Println("")
 	fmt.Println("\"bonanza.build/pkg/label\"")
 	fmt.Println(")")

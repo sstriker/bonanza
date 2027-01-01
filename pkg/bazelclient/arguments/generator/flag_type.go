@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"time"
 )
 
 type flagType interface {
@@ -410,5 +411,45 @@ func (uint32FlagType) emitShortNameParser(flagSetName, longName, shortName strin
 }
 
 func (uint32FlagType) emitStartupParser(longName string) {
+	panic("TODO")
+}
+
+type durationFlagType struct {
+	defaultValue time.Duration
+}
+
+func (durationFlagType) emitStructField(longName string) {
+	fmt.Printf("%s time.Duration\n", toSymbolName(longName, true))
+}
+
+func (ft durationFlagType) emitDefaultInitializer(longName string) {
+	fmt.Printf("f.%s = %d\n", toSymbolName(longName, true), ft.defaultValue)
+}
+
+func (durationFlagType) emitLongNameParser(flagSetName, longName string) {
+	fmt.Printf("case %#v:\n", "--"+longName)
+	fmt.Printf("  var out *time.Duration\n")
+	fmt.Printf("  if flags := cmd.get%sFlags(); flags != nil {\n", toSymbolName(flagSetName, true))
+	fmt.Printf("    out = &flags.%s\n", toSymbolName(longName, true))
+	fmt.Printf("  } else if mustApply {\n")
+	fmt.Printf("    return FlagNotApplicableError{Flag: longOptionName}\n")
+	fmt.Printf("  }\n")
+	fmt.Printf("  if assignmentIndex < 0 {\n")
+	fmt.Printf("    if len(*currentArgs) == 0 {\n")
+	fmt.Printf("      return FlagMissingValueError{Flag: longOptionName}\n")
+	fmt.Printf("    }\n")
+	fmt.Printf("    optionValue = (*currentArgs)[0]\n")
+	fmt.Printf("    (*currentArgs) = (*currentArgs)[1:]\n")
+	fmt.Printf("  }\n")
+	fmt.Printf("  if err := parseDuration(optionValue, out, longOptionName); err != nil {\n")
+	fmt.Printf("    return err\n")
+	fmt.Printf("  }\n")
+}
+
+func (durationFlagType) emitShortNameParser(flagSetName, longName, shortName string) {
+	panic("TODO")
+}
+
+func (durationFlagType) emitStartupParser(longName string) {
 	panic("TODO")
 }

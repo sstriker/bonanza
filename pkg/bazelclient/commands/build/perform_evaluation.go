@@ -228,7 +228,7 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 					clientPrivateKey,
 					clientCertificateChain,
 					clock.SystemClock,
-					/* retryDuration = */ 0,
+					commonFlags.RemoteRetryDuration,
 				),
 				(model_executewithstorage_pb.ActionView{}).Type(),
 			),
@@ -309,6 +309,7 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 		),
 	)
 	progressLinesWritten := 0
+	isRetrying := false
 	for update := range workerClient.RunAction(
 		context.Background(),
 		workerECDHPublicKey,
@@ -323,9 +324,21 @@ func performEvaluation(ctx context.Context, logger logging.Logger, commonFlags *
 		&resultReference,
 		&errEvaluation,
 	) {
+		if update.SchedulerErr != nil && !isRetrying {
+			// Report this above the progress lines, as
+			// those are replaced on every update. Only
+			// report the first failure until the worker
+			// makes progress again, as attempts may fail
+			// every second.
+			isRetrying = true
+			logger.RemovePreviousLines(progressLinesWritten)
+			progressLinesWritten = 0
+			logger.Info(formatted.Textf("Infrastructure error while performing %s, retrying: %s", commandName, update.SchedulerErr))
+		}
 		if !update.HasEvent {
 			continue
 		}
+		isRetrying = false
 
 		// The worker does not provide a progress reference if the
 		// progress message is empty.

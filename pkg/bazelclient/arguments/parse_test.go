@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"syscall"
 	"testing"
+	"time"
 
 	"bonanza.build/pkg/bazelclient/arguments"
 
@@ -40,6 +41,7 @@ func TestParse(t *testing.T) {
 				MessageFormat:          arguments.MessageFormat_Pretty,
 				RemoteCacheCompression: true,
 				RemoteHoistedKeysFile:  "/home/bob/myproject/.bonanza/hoisted_keys",
+				RemoteRetryDuration:    10 * time.Minute,
 			},
 			BuildFlags: arguments.BuildFlags{
 				HostPlatform: "@platforms//host",

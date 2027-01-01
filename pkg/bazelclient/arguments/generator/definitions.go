@@ -13,6 +13,10 @@
 // limitations under the License.
 package main
 
+import (
+	"time"
+)
+
 var enumTypes = map[string][]string{
 	"Color": {
 		"yes",
@@ -202,6 +206,13 @@ var commonFlags = []flag{
 		longName:    "remote_instance_name",
 		description: "Value to pass as instance_name in the remote execution API.",
 		flagType:    stringFlagType{},
+	},
+	{
+		longName:    "remote_retry_duration",
+		description: "The amount of time to keep on retrying a request sent to bonanza_scheduler (e.g., to perform a build) if it fails due to an infrastructure error. If bonanza_scheduler is unreachable, this is the amount of time since it became unreachable. If bonanza_scheduler reports that the worker performing the request failed (e.g., because it disappeared), the request is performed again. In that case it is the amount of time since the first such failure, even if later attempts made progress. Failures that are part of the results returned by the worker are not retried. The value is a sequence of numbers with a unit suffix, such as '30s', '10m' or '1h30m'. If set to 0, requests are not retried.",
+		flagType: durationFlagType{
+			defaultValue: 10 * time.Minute,
+		},
 	},
 	{
 		longName:    "repo_env",

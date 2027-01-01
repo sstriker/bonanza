@@ -3,6 +3,7 @@ package arguments
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"bonanza.build/pkg/label"
 )
@@ -140,6 +141,20 @@ func parseUint32(value string, out *uint32, flagName string) error {
 	}
 	if out != nil {
 		*out = uint32(v)
+	}
+	return nil
+}
+
+func parseDuration(value string, out *time.Duration, flagName string) error {
+	v, err := time.ParseDuration(value)
+	if err != nil || v < 0 {
+		return FlagInvalidDurationValueError{
+			Flag:  flagName,
+			Value: value,
+		}
+	}
+	if out != nil {
+		*out = v
 	}
 	return nil
 }
