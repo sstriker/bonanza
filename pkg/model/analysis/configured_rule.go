@@ -59,7 +59,7 @@ func getSubruleDefinition[TReference any](e CompiledBzlFileGlobalValueGetter[TRe
 }
 
 // getLabelAttrOptions returns the label options of an attr if it is of
-// type label, label_keyed_string_dict, label_list, or
+// type label, label_keyed_string_dict, label_list, label_list_dict, or
 // string_keyed_label_dict. For other attr types, nil is returned.
 func getLabelAttrOptions(attr model_starlark_pb.AttrView) (labelOptions model_starlark_pb.Attr_LabelOptionsView, isScalar, isLabelAttr bool) {
 	switch attr.WhichType() {
@@ -69,6 +69,8 @@ func getLabelAttrOptions(attr model_starlark_pb.AttrView) (labelOptions model_st
 		return attr.GetLabelKeyedStringDict().GetDictKeyOptions(), false, true
 	case model_starlark_pb.Attr_LabelList_case:
 		return attr.GetLabelList().GetListValueOptions(), false, true
+	case model_starlark_pb.Attr_LabelListDict_case:
+		return attr.GetLabelListDict().GetDictValueOptions(), false, true
 	case model_starlark_pb.Attr_StringKeyedLabelDict_case:
 		return attr.GetStringKeyedLabelDict().GetDictValueOptions(), false, true
 	default:

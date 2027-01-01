@@ -322,6 +322,8 @@ func getAttrFunction(attr model_starlark_pb.AttrView) (string, bool) {
 		return "label_keyed_string_dict", true
 	case model_starlark_pb.Attr_LabelList_case:
 		return "label_list", true
+	case model_starlark_pb.Attr_LabelListDict_case:
+		return "label_list_dict", true
 	case model_starlark_pb.Attr_Output_case:
 		return "output", true
 	case model_starlark_pb.Attr_OutputList_case:
@@ -414,6 +416,8 @@ func (sr *StarlarkRenderer) renderAttr(attr model_core.Message[model_starlark_pb
 		addLabelOptions(attr.Message.GetLabelKeyedStringDict().GetDictKeyOptions(), "allow_files")
 	case model_starlark_pb.Attr_LabelList_case:
 		addLabelOptions(attr.Message.GetLabelList().GetListValueOptions(), "allow_files")
+	case model_starlark_pb.Attr_LabelListDict_case:
+		addLabelOptions(attr.Message.GetLabelListDict().GetDictValueOptions(), "allow_files")
 	case model_starlark_pb.Attr_String__case:
 		if values := attr.Message.GetString_().GetValues(); values.Len() > 0 {
 			arguments = append(arguments, starlarkKeywordArgument("values", starlarkStringList(values.ToSlice())))

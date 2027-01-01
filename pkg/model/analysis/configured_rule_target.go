@@ -1521,7 +1521,7 @@ GetConfigurationFreeAttrValues:
 
 		switch namedAttr.GetAttr().WhichType() {
 		case model_starlark_pb.Attr_Label_case, model_starlark_pb.Attr_LabelKeyedStringDict_case, model_starlark_pb.Attr_LabelList_case,
-			model_starlark_pb.Attr_StringKeyedLabelDict_case, model_starlark_pb.Attr_Output_case, model_starlark_pb.Attr_OutputList_case:
+			model_starlark_pb.Attr_LabelListDict_case, model_starlark_pb.Attr_StringKeyedLabelDict_case, model_starlark_pb.Attr_Output_case, model_starlark_pb.Attr_OutputList_case:
 			// Don't set these, as they depend on the
 			// configuration.
 		default:

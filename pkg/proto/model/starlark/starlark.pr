@@ -454,6 +454,12 @@ message Attr {
     LabelOptions list_value_options = 2;
   }
 
+  message LabelListDictType {
+    CompositeOptions dict_options = 1;
+
+    LabelOptions dict_value_options = 2;
+  }
+
   message OutputType {
     // If set, the output is declared using rule(outputs = ...), and the
     // field is set to the template that is used to construct the
@@ -506,6 +512,9 @@ message Attr {
 
     // Accept []Label values.
     LabelListType label_list = 7;
+
+    // Accept map[string][]Label values.
+    LabelListDictType label_list_dict = 16;
 
     // Accept string values, denoting the name of an output file.
     OutputType output = 8;

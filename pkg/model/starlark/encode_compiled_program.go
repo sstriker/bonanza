@@ -310,6 +310,13 @@ func DecodeAttrType[TReference object.BasicReference, TMetadata model_core.Refer
 			return nil, fmt.Errorf("list value options: %w", err)
 		}
 		return NewLabelListAttrType[TReference, TMetadata](labelList.GetListOptions().GetAllowEmpty(), listValueOptions), nil
+	case model_starlark_pb.Attr_LabelListDict_case:
+		labelListDict := v.GetLabelListDict()
+		dictValueOptions, err := DecodeLabelOptions[TReference, TMetadata](model_core.Nested(attr, labelListDict.GetDictValueOptions()))
+		if err != nil {
+			return nil, fmt.Errorf("dict value options: %w", err)
+		}
+		return NewLabelListDictAttrType[TReference, TMetadata](labelListDict.GetDictOptions().GetAllowEmpty(), dictValueOptions), nil
 	case model_starlark_pb.Attr_Output_case:
 		return NewOutputAttrType[TReference, TMetadata](v.GetOutput().GetFilenameTemplate()), nil
 	case model_starlark_pb.Attr_OutputList_case:

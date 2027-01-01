@@ -809,6 +809,7 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 					return NewAttr[TReference, TMetadata](attrType, defaultValue, configurable), nil
 				},
 			),
+			"label_list_dict": newLabelDictAttrBuiltin("attr.label_list_dict", NewLabelListDictAttrType[TReference, TMetadata]),
 			"output": eval.NewBuiltin(
 				"attr.output",
 				func(thread *eval.Thread, b *eval.Builtin, args eval.Args) (eval.Value, error) {

@@ -2337,6 +2337,10 @@ func (AttrView) validate(r protorecord.Region, maximumDepth, linkTableSize int) 
 			if err := protorecord.ValidateMessageField[Attr_LabelListTypeView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.starlark.Attr", "label_list", err)
 			}
+		case 16:
+			if err := protorecord.ValidateMessageField[Attr_LabelListDictTypeView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.starlark.Attr", "label_list_dict", err)
+			}
 		case 8:
 			if err := protorecord.ValidateMessageField[Attr_OutputTypeView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.starlark.Attr", "output", err)
@@ -2373,7 +2377,7 @@ func (AttrView) validate(r protorecord.Region, maximumDepth, linkTableSize int) 
 			}
 		}
 	}
-	if err := record.CheckOneof(0xfff8); err != nil {
+	if err := record.CheckOneof(0x2fff8); err != nil {
 		return protorecord.FieldError("bonanza.model.starlark.Attr", "type", err)
 	}
 	return nil
@@ -2389,6 +2393,7 @@ const Attr_IntList_case case_Attr_Type = 4
 const Attr_Label_case case_Attr_Type = 5
 const Attr_LabelKeyedStringDict_case case_Attr_Type = 6
 const Attr_LabelList_case case_Attr_Type = 7
+const Attr_LabelListDict_case case_Attr_Type = 16
 const Attr_Output_case case_Attr_Type = 8
 const Attr_OutputList_case case_Attr_Type = 9
 const Attr_String__case case_Attr_Type = 10
@@ -2414,6 +2419,8 @@ func (x case_Attr_Type) String() string {
 		return "label_keyed_string_dict"
 	case Attr_LabelList_case:
 		return "label_list"
+	case Attr_LabelListDict_case:
+		return "label_list_dict"
 	case Attr_Output_case:
 		return "output"
 	case Attr_OutputList_case:
@@ -2435,7 +2442,7 @@ func (x case_Attr_Type) String() string {
 
 // WhichType returns which member of oneof type is set.
 func (v AttrView) WhichType() case_Attr_Type {
-	return case_Attr_Type(protorecord.WhichRecordField(v.Region(), 0xfff8))
+	return case_Attr_Type(protorecord.WhichRecordField(v.Region(), 0x2fff8))
 }
 
 // GetDefault returns the value of field default.
@@ -2477,6 +2484,11 @@ func (v AttrView) GetLabelKeyedStringDict() Attr_LabelKeyedStringDictTypeView {
 // GetLabelList returns the value of field label_list.
 func (v AttrView) GetLabelList() Attr_LabelListTypeView {
 	return Attr_LabelListTypeView{Message: protorecord.GetRecordMessage(v.Message, 7)}
+}
+
+// GetLabelListDict returns the value of field label_list_dict.
+func (v AttrView) GetLabelListDict() Attr_LabelListDictTypeView {
+	return Attr_LabelListDictTypeView{Message: protorecord.GetRecordMessage(v.Message, 16)}
 }
 
 // GetOutput returns the value of field output.
@@ -2530,7 +2542,7 @@ func (v AttrView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v AttrView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x1fffc, 0xfffc, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x3fffc, 0x2fffc, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return ValueView{Message: element}.HasUnknownFields()
@@ -2546,6 +2558,8 @@ func (v AttrView) HasUnknownFields() bool {
 			return Attr_LabelKeyedStringDictTypeView{Message: element}.HasUnknownFields()
 		case 7:
 			return Attr_LabelListTypeView{Message: element}.HasUnknownFields()
+		case 16:
+			return Attr_LabelListDictTypeView{Message: element}.HasUnknownFields()
 		case 8:
 			return Attr_OutputTypeView{Message: element}.HasUnknownFields()
 		case 9:
@@ -3376,6 +3390,109 @@ func (v Attr_LabelListTypeView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v Attr_LabelListTypeView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0xc, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return Attr_CompositeOptionsView{Message: element}.HasUnknownFields()
+		case 2:
+			return Attr_LabelOptionsView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// Attr_LabelListDictTypeView is a read-only view of message bonanza.model.starlark.Attr.LabelListDictType.
+type Attr_LabelListDictTypeView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (Attr_LabelListDictTypeView) FromValidatedRegion(r protorecord.Region) Attr_LabelListDictTypeView {
+	return Attr_LabelListDictTypeView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.starlark.Attr.LabelListDictType. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (Attr_LabelListDictTypeView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.starlark").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("Attr").Build(), (&messagetype.Type_MessageBuilder{}).SetName("LabelListDictType").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.starlark.Attr.LabelListDictType
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v Attr_LabelListDictTypeView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (Attr_LabelListDictTypeView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return Attr_LabelListDictTypeView{}, err
+	}
+	return Attr_LabelListDictTypeView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.starlark.Attr.LabelListDictType.
+func (Attr_LabelListDictTypeView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[Attr_CompositeOptionsView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.starlark.Attr.LabelListDictType", "dict_options", err)
+			}
+		case 2:
+			if err := protorecord.ValidateMessageField[Attr_LabelOptionsView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.starlark.Attr.LabelListDictType", "dict_value_options", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetDictOptions returns the value of field dict_options.
+func (v Attr_LabelListDictTypeView) GetDictOptions() Attr_CompositeOptionsView {
+	return Attr_CompositeOptionsView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// GetDictValueOptions returns the value of field dict_value_options.
+func (v Attr_LabelListDictTypeView) GetDictValueOptions() Attr_LabelOptionsView {
+	return Attr_LabelOptionsView{Message: protorecord.GetRecordMessage(v.Message, 2)}
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v Attr_LabelListDictTypeView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v Attr_LabelListDictTypeView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v Attr_LabelListDictTypeView) HasUnknownFields() bool {
 	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0xc, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:

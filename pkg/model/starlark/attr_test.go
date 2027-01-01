@@ -7,15 +7,20 @@ import (
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/protorecordtest"
 	"bonanza.build/pkg/label"
+	"bonanza.build/pkg/model/chunking"
 	model_core "bonanza.build/pkg/model/core"
+	model_encoding "bonanza.build/pkg/model/encoding"
 	model_starlark "bonanza.build/pkg/model/starlark"
 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
+	object_pb "bonanza.build/pkg/proto/storage/object"
 	"bonanza.build/pkg/starlark/eval"
 	"bonanza.build/pkg/storage/object"
 
 	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
+
+	"go.uber.org/mock/gomock"
 )
 
 // newAttrTestValueEncodingOptions returns ValueEncodingOptions for
@@ -123,6 +128,7 @@ func TestAttrAllowEmpty(t *testing.T) {
 		"int_list",
 		"label_keyed_string_dict",
 		"label_list",
+		"label_list_dict",
 		"output_list",
 		"string_dict",
 		"string_keyed_label_dict",
@@ -192,6 +198,51 @@ func TestAttrAllowEmpty(t *testing.T) {
 		_, ok := model_starlark.GetAttrCompositeOptions(model_core.MustBuildView[model_starlark_pb.AttrView]((&model_starlark_pb.AttrBuilder{}).
 			SetString_((&model_starlark_pb.Attr_StringTypeBuilder{}).Build())))
 		require.False(t, ok)
+	})
+}
+
+func TestAttrLabelListDict(t *testing.T) {
+	exec := func(defaultValue string) (eval.Value, error) {
+		thread := newTestThread(t)
+		thread.SetLocal(model_starlark.LabelResolverKey, NewMockLabelResolver(gomock.NewController(t)))
+		globals, err := execBzlFile(
+			thread,
+			util.Must(label.NewCanonicalLabel("@@rules+//pkg:defs.bzl")),
+			"ATTR = attr.label_list_dict(default = "+defaultValue+")\n",
+			nil,
+		)
+		return globals["ATTR"], err
+	}
+
+	t.Run("Success", func(t *testing.T) {
+		// Strings contained in the lists should be converted to
+		// labels.
+		attr, err := exec(`{"x": [":a", "//:b"], "y": []}`)
+		require.NoError(t, err)
+		referenceFormat := util.Must(object.NewReferenceFormat(object_pb.ReferenceFormat_SHA256_V1))
+		valueEncodingOptions := &model_starlark.ValueEncodingOptions[object.LocalReference, model_core.CreatedObjectTree]{
+			Context:                  t.Context(),
+			ObjectCreators:           model_starlark.NewValueCreators[model_core.CreatedObjectTree](referenceFormat, model_encoding.NewChainedDeterministicBinaryEncoder(nil)),
+			ObjectChunkingParameters: util.Must(chunking.NewParameters(32*1024, 8*32*1024, referenceFormat)),
+		}
+		encodedAttr, err := encodeValueView(attr.(model_starlark.EncodableValue[object.LocalReference, model_core.CreatedObjectTree]).EncodeValue(newTestThread(t), nil, model_starlark.NewValueEncodingContext(valueEncodingOptions)))
+		require.NoError(t, err)
+		var labels []string
+		require.NoError(t, model_starlark.VisitAttrValueLabels(
+			t.Context(),
+			&model_starlark.ValueReaders[object.LocalReference]{},
+			model_core.NewSimpleMessage[object.LocalReference](encodedAttr.Message.GetAttr().GetDefault()),
+			func(l label.ResolvedLabel) error {
+				labels = append(labels, l.String())
+				return nil
+			},
+		))
+		require.Equal(t, []string{"@@rules+//pkg:a", "@@rules+//:b"}, labels)
+	})
+
+	t.Run("ValueNotAList", func(t *testing.T) {
+		_, err := exec(`{"x": ":a"}`)
+		require.ErrorContains(t, err, "attr.label_list_dict: for parameter default: ")
 	})
 }
 
@@ -458,6 +509,21 @@ func TestVisitAttrValueLabels(t *testing.T) {
 					SetLeaf((&model_starlark_pb.Dict_EntryBuilder{}).
 						SetKey(strValue("y").Build()).
 						SetValue(labelValue("@@a+//:c").Build()).Build()).Build())).Build())))
+	})
+
+	t.Run("DictOfLists", func(t *testing.T) {
+		// Labels contained in values of attr.label_list_dict().
+		require.Equal(t, []string{"@@a+//:b", "@@a+//:c"}, visitLabels((&model_starlark_pb.ValueBuilder{}).
+			SetDict((&model_starlark_pb.DictBuilder{}).
+				SetEntries(protorecord.BuildRepeatedMessage((&model_starlark_pb.Dict_EntryNodeBuilder{}).
+					SetLeaf((&model_starlark_pb.Dict_EntryBuilder{}).
+						SetKey(strValue("x").Build()).
+						SetValue((&model_starlark_pb.ValueBuilder{}).
+							SetList((&list_pb.ListBuilder[model_starlark_pb.ValueListView]{}).
+								SetElements(protorecord.BuildRepeatedMessage(
+									(&model_starlark_pb.ValueListBuilder{}).SetLeaf(labelValue("@@a+//:b").Build()).Build(),
+									(&model_starlark_pb.ValueListBuilder{}).SetLeaf(labelValue("@@a+//:c").Build()).Build(),
+								)).Build()).Build()).Build()).Build())).Build())))
 	})
 
 	t.Run("InvalidLabel", func(t *testing.T) {

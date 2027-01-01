@@ -130,14 +130,16 @@ func TestAttrValueBuilder(t *testing.T) {
 	t.Run("Labels", func(t *testing.T) {
 		// Labels should be converted using the provided
 		// options, both when they are the value itself and when
-		// they are contained in a list or dict. The options of
-		// the thread should be left untouched.
+		// they are contained in a list, a dict, or a list that
+		// is a value of a dict. The options of the thread should
+		// be left untouched.
 		thread := newThread()
 		for value, expected := range map[*model_starlark_pb.ValueBuilder]string{
-			labelValue("@@a+//:b"):                 `"target @@a+//:b"`,
-			list(labelValue("@@a+//:b")):           `["target @@a+//:b"]`,
-			dict(labelValue("@@a+//:b"), str("c")): `{"target @@a+//:b": "c"}`,
-			dict(str("c"), labelValue("@@a+//:b")): `{"c": "target @@a+//:b"}`,
+			labelValue("@@a+//:b"):                                               `"target @@a+//:b"`,
+			list(labelValue("@@a+//:b")):                                         `["target @@a+//:b"]`,
+			dict(labelValue("@@a+//:b"), str("c")):                               `{"target @@a+//:b": "c"}`,
+			dict(str("c"), labelValue("@@a+//:b")):                               `{"c": "target @@a+//:b"}`,
+			dict(str("c"), list(labelValue("@@a+//:b"), labelValue("@@a+//:d"))): `{"c": ["target @@a+//:b", "target @@a+//:d"]}`,
 		} {
 			built, err := build(t, thread, value)
 			require.NoError(t, err)

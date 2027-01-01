@@ -199,6 +199,18 @@ func TestRendererStarlarkValues(t *testing.T) {
 			expected: `attr.string(configurable = False)`,
 		},
 		{
+			name: "AttrLabelListDict",
+			value: (&model_starlark_pb.ValueBuilder{}).
+				SetAttr((&model_starlark_pb.AttrBuilder{}).
+					SetLabelListDict((&model_starlark_pb.Attr_LabelListDictTypeBuilder{}).
+						SetDictOptions((&model_starlark_pb.Attr_CompositeOptionsBuilder{}).SetAllowEmpty(true).Build()).
+						SetDictValueOptions((&model_starlark_pb.Attr_LabelOptionsBuilder{}).
+							SetAllowFiles((&model_starlark_pb.Attr_AllowFilesBuilder{}).Build()).
+							SetProviders(protorecord.BuildRepeatedMessage((&model_starlark_pb.ProviderSetBuilder{}).Build())).Build()).Build()).
+					SetConfigurable(true).Build()),
+			expected: `attr.label_list_dict(allow_files = True)`,
+		},
+		{
 			name: "AttrOutput",
 			value: (&model_starlark_pb.ValueBuilder{}).
 				SetAttr((&model_starlark_pb.AttrBuilder{}).

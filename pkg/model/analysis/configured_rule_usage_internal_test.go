@@ -519,6 +519,9 @@ func TestGetLabelAttrOptions(t *testing.T) {
 		{"LabelList", (&model_starlark_pb.AttrBuilder{}).
 			SetLabelList((&model_starlark_pb.Attr_LabelListTypeBuilder{}).
 				SetListValueOptions(labelOptions.Build()).Build()), false, true},
+		{"LabelListDict", (&model_starlark_pb.AttrBuilder{}).
+			SetLabelListDict((&model_starlark_pb.Attr_LabelListDictTypeBuilder{}).
+				SetDictValueOptions(labelOptions.Build()).Build()), false, true},
 		{"StringKeyedLabelDict", (&model_starlark_pb.AttrBuilder{}).
 			SetStringKeyedLabelDict((&model_starlark_pb.Attr_StringKeyedLabelDictTypeBuilder{}).
 				SetDictValueOptions(labelOptions.Build()).Build()), false, true},

@@ -35,10 +35,9 @@ type AttrValuePart struct {
 //
 // Storage-backed values are decoded lazily using the options of the
 // thread, meaning that all labels need to be decoded before this
-// function returns. This function only decodes the outermost list or
-// dict, as attribute values do not contain labels at a greater depth.
-// Support for this needs to be added if attribute types are introduced
-// for which this is no longer the case.
+// function returns. Attributes of type label_list_dict contain labels at
+// the greatest depth, which is why this function decodes the outermost
+// list or dict, and any lists that are values of a dict.
 func DecodeAttrValuePart[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](thread *eval.Thread, value model_core.Message[model_starlark_pb.ValueView, TReference], options *ValueDecodingOptions[TReference]) (AttrValuePart, error) {
 	previousOptions := thread.Local(ValueDecodingOptionsKey)
 	thread.SetLocal(ValueDecodingOptionsKey, options)
@@ -59,6 +58,16 @@ func DecodeAttrValuePart[TReference object.BasicReference, TMetadata model_core.
 	case eval.Dict:
 		part := AttrValuePart{kind: attrValuePartKindDict}
 		for key, dictValue := range typedValue.Items(thread, &errIter) {
+			if list, ok := dictValue.(eval.List); ok {
+				var elements []eval.Value
+				for element := range list.Iterate(thread, &errIter) {
+					elements = append(elements, element)
+				}
+				if errIter != nil {
+					return AttrValuePart{}, errIter
+				}
+				dictValue = eval.NewImmutableList(elements)
+			}
 			part.entries = append(part.entries, [2]eval.Value{key, dictValue})
 		}
 		return part, errIter

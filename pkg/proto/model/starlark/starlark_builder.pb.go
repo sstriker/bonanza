@@ -2099,7 +2099,7 @@ func (b *AttrBuilder) SetBool(value protorecord.Built[wellknown.EmptyView]) *Att
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xfff8 | 0x8
+		b.state = b.state&^0x2fff8 | 0x8
 	} else {
 		b.state &^= 0x8
 	}
@@ -2111,7 +2111,7 @@ func (b *AttrBuilder) SetInt(value protorecord.Built[Attr_IntTypeView]) *AttrBui
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xfff8 | 0x10
+		b.state = b.state&^0x2fff8 | 0x10
 	} else {
 		b.state &^= 0x10
 	}
@@ -2123,7 +2123,7 @@ func (b *AttrBuilder) SetIntList(value protorecord.Built[Attr_IntListTypeView]) 
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xfff8 | 0x20
+		b.state = b.state&^0x2fff8 | 0x20
 	} else {
 		b.state &^= 0x20
 	}
@@ -2135,7 +2135,7 @@ func (b *AttrBuilder) SetLabel(value protorecord.Built[Attr_LabelTypeView]) *Att
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xfff8 | 0x40
+		b.state = b.state&^0x2fff8 | 0x40
 	} else {
 		b.state &^= 0x40
 	}
@@ -2147,7 +2147,7 @@ func (b *AttrBuilder) SetLabelKeyedStringDict(value protorecord.Built[Attr_Label
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xfff8 | 0x80
+		b.state = b.state&^0x2fff8 | 0x80
 	} else {
 		b.state &^= 0x80
 	}
@@ -2159,9 +2159,21 @@ func (b *AttrBuilder) SetLabelList(value protorecord.Built[Attr_LabelListTypeVie
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xfff8 | 0x100
+		b.state = b.state&^0x2fff8 | 0x100
 	} else {
 		b.state &^= 0x100
+	}
+	return b
+}
+
+// SetLabelListDict sets field label_list_dict. Providing an unset value clears the field.
+func (b *AttrBuilder) SetLabelListDict(value protorecord.Built[Attr_LabelListDictTypeView]) *AttrBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value.IsSet() {
+		b.oneofTypePayload = value.Untyped()
+		b.state = b.state&^0x2fff8 | 0x20000
+	} else {
+		b.state &^= 0x20000
 	}
 	return b
 }
@@ -2171,7 +2183,7 @@ func (b *AttrBuilder) SetOutput(value protorecord.Built[Attr_OutputTypeView]) *A
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xfff8 | 0x200
+		b.state = b.state&^0x2fff8 | 0x200
 	} else {
 		b.state &^= 0x200
 	}
@@ -2183,7 +2195,7 @@ func (b *AttrBuilder) SetOutputList(value protorecord.Built[Attr_OutputListTypeV
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xfff8 | 0x400
+		b.state = b.state&^0x2fff8 | 0x400
 	} else {
 		b.state &^= 0x400
 	}
@@ -2195,7 +2207,7 @@ func (b *AttrBuilder) SetString_(value protorecord.Built[Attr_StringTypeView]) *
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xfff8 | 0x800
+		b.state = b.state&^0x2fff8 | 0x800
 	} else {
 		b.state &^= 0x800
 	}
@@ -2207,7 +2219,7 @@ func (b *AttrBuilder) SetStringDict(value protorecord.Built[Attr_StringDictTypeV
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xfff8 | 0x1000
+		b.state = b.state&^0x2fff8 | 0x1000
 	} else {
 		b.state &^= 0x1000
 	}
@@ -2219,7 +2231,7 @@ func (b *AttrBuilder) SetStringList(value protorecord.Built[Attr_StringListTypeV
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xfff8 | 0x2000
+		b.state = b.state&^0x2fff8 | 0x2000
 	} else {
 		b.state &^= 0x2000
 	}
@@ -2231,7 +2243,7 @@ func (b *AttrBuilder) SetStringKeyedLabelDict(value protorecord.Built[Attr_Strin
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xfff8 | 0x8000
+		b.state = b.state&^0x2fff8 | 0x8000
 	} else {
 		b.state &^= 0x8000
 	}
@@ -2243,7 +2255,7 @@ func (b *AttrBuilder) SetStringListDict(value protorecord.Built[Attr_StringListD
 	protorecord.CheckMutable(b.state&0x1 != 0)
 	if value.IsSet() {
 		b.oneofTypePayload = value.Untyped()
-		b.state = b.state&^0xfff8 | 0x4000
+		b.state = b.state&^0x2fff8 | 0x4000
 	} else {
 		b.state &^= 0x4000
 	}
@@ -2290,6 +2302,11 @@ func (b *AttrBuilder) HasLabelList() bool {
 	return b.state&0x100 != 0
 }
 
+// HasLabelListDict returns whether field label_list_dict is set.
+func (b *AttrBuilder) HasLabelListDict() bool {
+	return b.state&0x20000 != 0
+}
+
 // HasOutput returns whether field output is set.
 func (b *AttrBuilder) HasOutput() bool {
 	return b.state&0x200 != 0
@@ -2327,7 +2344,7 @@ func (b *AttrBuilder) HasStringListDict() bool {
 
 // WhichType returns which member of oneof type is set.
 func (b *AttrBuilder) WhichType() case_Attr_Type {
-	if members := uint64(b.state & 0xfff8); members != 0 {
+	if members := uint64(b.state & 0x2fff8); members != 0 {
 		return case_Attr_Type(bits.TrailingZeros64(members) - 1)
 	}
 	return 0
@@ -2344,7 +2361,7 @@ func (b *AttrBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		payloadsSize += uint64(b.f1.SizeBytes())
 		flags |= b.f1.Flags()
 	}
-	if members := b.state & 0xfff8; members != 0 {
+	if members := b.state & 0x2fff8; members != 0 {
 		mask |= uint64(members)
 		payloadsSize += uint64(b.oneofTypePayload.SizeBytes())
 		flags |= b.oneofTypePayload.Flags()
@@ -2383,6 +2400,14 @@ func (b *AttrBuilder) AppendTo(dst []byte) []byte {
 		sizes[n] = protorecord.SizeBool((b.state&0x10000 != 0))
 		n++
 	}
+	if b.state&0x20000 != 0 {
+		mask |= 0x20000
+		sizes[n] = int(b.oneofTypePayload.SizeBytes())
+		if b.oneofTypePayload.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -2395,6 +2420,9 @@ func (b *AttrBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x10000 != 0 {
 		dst = protorecord.AppendBool(dst, (b.state&0x10000 != 0))
+	}
+	if mask&0x20000 != 0 {
+		dst = b.oneofTypePayload.AppendTo(dst)
 	}
 	return dst
 }
@@ -3187,6 +3215,106 @@ func (b *Attr_LabelListTypeBuilder) Build() protorecord.Built[Attr_LabelListType
 	}
 	b.state |= 0x1
 	return protorecord.BuildPayload[Attr_LabelListTypeView](b)
+}
+
+// Attr_LabelListDictTypeBuilder constructs message bonanza.model.starlark.Attr.LabelListDictType.
+type Attr_LabelListDictTypeBuilder struct {
+	f1    protorecord.Built[Attr_CompositeOptionsView]
+	f2    protorecord.Built[Attr_LabelOptionsView]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*Attr_LabelListDictTypeBuilder)(nil)
+
+// SetDictOptions sets field dict_options. Providing an unset value clears the field.
+func (b *Attr_LabelListDictTypeBuilder) SetDictOptions(value protorecord.Built[Attr_CompositeOptionsView]) *Attr_LabelListDictTypeBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetDictValueOptions sets field dict_value_options. Providing an unset value clears the field.
+func (b *Attr_LabelListDictTypeBuilder) SetDictValueOptions(value protorecord.Built[Attr_LabelOptionsView]) *Attr_LabelListDictTypeBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// HasDictOptions returns whether field dict_options is set.
+func (b *Attr_LabelListDictTypeBuilder) HasDictOptions() bool {
+	return b.f1.IsSet()
+}
+
+// HasDictValueOptions returns whether field dict_value_options is set.
+func (b *Attr_LabelListDictTypeBuilder) HasDictValueOptions() bool {
+	return b.f2.IsSet()
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *Attr_LabelListDictTypeBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		payloadsSize += uint64(b.f2.SizeBytes())
+		flags |= b.f2.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *Attr_LabelListDictTypeBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		sizes[n] = int(b.f2.SizeBytes())
+		if b.f2.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *Attr_LabelListDictTypeBuilder) Build() protorecord.Built[Attr_LabelListDictTypeView] {
+	if b == nil {
+		return protorecord.Built[Attr_LabelListDictTypeView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[Attr_LabelListDictTypeView](b)
 }
 
 // Attr_OutputTypeBuilder constructs message bonanza.model.starlark.Attr.OutputType.
