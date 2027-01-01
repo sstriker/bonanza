@@ -77,6 +77,7 @@ go_library(
         "bazel_tools/tools/launcher/BUILD.tools",
         "bazel_tools/tools/launcher/empty.sh",
         "bazel_tools/tools/make/BUILD.tools",
+        "bazel_tools/tools/make/command_line_make_variables_info.bzl",
         "bazel_tools/tools/make/default_make_variables.bzl",
         "bazel_tools/tools/osx/BUILD.tools",
         "bazel_tools/tools/osx/xcode_version_flag.bzl",

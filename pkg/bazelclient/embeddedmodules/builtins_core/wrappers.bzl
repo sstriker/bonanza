@@ -1,4 +1,5 @@
 load("@bazel_tools//fragments:fragment_info.bzl", "FragmentInfo")
+load("@bazel_tools//tools/make:command_line_make_variables_info.bzl", "CommandLineMakeVariablesInfo")
 load("@bazel_tools//workspace_status:workspace_status.bzl", "WorkspaceStatusInfo")
 load(
     "//:exports.bzl",
@@ -97,9 +98,9 @@ def _get_make_variables(attr, is_rule):
     the targets in the "__default_toolchains" attribute that is injected
     into rules and aspects. For rules, the targets in the "toolchains"
     attribute are taken into account as well. Aspects don't have such an
-    attribute, as public attributes of aspects are parameters. If the
-    rule or aspect has no "__default_toolchains" attribute, None is
-    returned.
+    attribute, as public attributes of aspects are parameters. Variables
+    set through --define take precedence over all others. If the rule or
+    aspect has no "__default_toolchains" attribute, None is returned.
     """
     if not hasattr(attr, "__default_toolchains"):
         return None
@@ -109,6 +110,8 @@ def _get_make_variables(attr, is_rule):
     if is_rule:
         for toolchain in getattr(attr, "toolchains", []):
             var |= toolchain[TemplateVariableInfo].variables
+    for toolchain in attr.__default_toolchains:
+        var |= toolchain[CommandLineMakeVariablesInfo].variables
     return var
 
 def _add_common_ctx_fields(ctx_fields, ctx, is_rule):
