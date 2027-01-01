@@ -972,20 +972,6 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 	})
 }
 
-// formatMessageDescription converts a human readable description of a
-// message to formatted text, emphasizing values of fields.
-func formatMessageDescription(description model_evaluation.MessageDescription) formatted.Node {
-	parts := make([]formatted.Node, 0, len(description.Segments))
-	for _, segment := range description.Segments {
-		if segment.IsField {
-			parts = append(parts, formatted.Bold(formatted.Text(segment.Text)))
-		} else {
-			parts = append(parts, formatted.Text(segment.Text))
-		}
-	}
-	return formatted.Join(parts...)
-}
-
 // formatEvaluatingKeyProgress appends the progress reported by the
 // evaluation function of a key to the key's description. If the
 // progress contains a counter, the line is rendered as a progress bar.
@@ -1013,7 +999,7 @@ func formatEvaluatingKeyProgress(line formatted.Node, keyTypeName string, marsha
 	// key and the progress, truncate the key, as the progress is
 	// what changes over time.
 	const minimumPadding = 2
-	progressNode := formatMessageDescription(description)
+	progressNode := messageFormatter.formatMessageDescription(description)
 	progressWidth := plainTextWidth(progressNode)
 	padding := columns - plainTextWidth(line) - progressWidth
 	if padding < minimumPadding {
@@ -1061,7 +1047,7 @@ func formatKey(namespace object.Namespace, keyAny model_core.Message[model_core_
 			}
 		}
 		if description, ok, err := model_evaluation.DescribeKey(key.Message); messageFormatter.renderer.Pretty && err == nil && ok {
-			body = formatMessageDescription(description)
+			body = messageFormatter.formatMessageDescription(description)
 		} else {
 			body = messageFormatter.formatSingleLine(
 				messageFormatter.message(key.Decay()),

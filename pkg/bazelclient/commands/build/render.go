@@ -7,6 +7,7 @@ import (
 	"bonanza.build/pkg/bazelclient/formatted"
 	"bonanza.build/pkg/encoding/protorecord/reflection"
 	model_core "bonanza.build/pkg/model/core"
+	model_evaluation "bonanza.build/pkg/model/evaluation"
 	"bonanza.build/pkg/model/render"
 	"bonanza.build/pkg/storage/object"
 )
@@ -107,7 +108,7 @@ func (mf *messageFormatter) formatSegments(segments []render.Segment) formatted.
 		case render.RoleDim:
 			node = formatted.Gray(formatted.Text(segment.Text))
 		case render.RoleReference:
-			node = formatted.Cyan(formatted.Text(abbreviateReference(segment.Text)))
+			node = formatted.Cyan(formatted.Text(abbreviateQuotedReference(segment.Text)))
 		case render.RoleError:
 			node = formatted.Bold(formatted.Red(formatted.Text(segment.Text)))
 		default:
@@ -139,15 +140,38 @@ func (mf *messageFormatter) formatLink(link *render.LinkTarget, node formatted.N
 	return node
 }
 
-// abbreviateReference shortens a quoted reference to an object. As
-// references are long and look random, displaying them in full adds
-// little value. If the terminal supports it, the full reference can
-// still be accessed by following the link.
+// formatMessageDescription converts a human readable description of a
+// message to formatted text, emphasizing values of fields.
+func (*messageFormatter) formatMessageDescription(description model_evaluation.MessageDescription) formatted.Node {
+	parts := make([]formatted.Node, 0, len(description.Segments))
+	for _, segment := range description.Segments {
+		if segment.IsField {
+			parts = append(parts, formatted.Bold(formatted.Text(segment.Text)))
+		} else {
+			parts = append(parts, formatted.Text(segment.Text))
+		}
+	}
+	return formatted.Join(parts...)
+}
+
+// abbreviateReference shortens a reference to an object. As references
+// are long and look random, displaying them in full adds little value.
+// If the terminal supports it, the full reference can still be accessed
+// by following the link.
 func abbreviateReference(s string) string {
 	const maximumLength = 8
+	if len(s) > maximumLength+3 {
+		return s[:maximumLength] + "..."
+	}
+	return s
+}
+
+// abbreviateQuotedReference is identical to abbreviateReference, except
+// that the reference is a quoted string.
+func abbreviateQuotedReference(s string) string {
 	if inner, ok := strings.CutPrefix(s, "\""); ok {
-		if inner, ok := strings.CutSuffix(inner, "\""); ok && len(inner) > maximumLength+3 {
-			return "\"" + inner[:maximumLength] + "...\""
+		if inner, ok := strings.CutSuffix(inner, "\""); ok {
+			return "\"" + abbreviateReference(inner) + "\""
 		}
 	}
 	return s
