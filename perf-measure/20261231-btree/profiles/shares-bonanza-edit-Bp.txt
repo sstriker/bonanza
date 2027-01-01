@@ -1,0 +1,28 @@
+total 249.60 s
+   11.7%    29.20s  (any protorecord code within 6 frames of leaf)
+   11.4%    28.38s  btree building (inclusive: marshal, hash, encrypt, upload)
+   10.6%    26.58s  (malloc, any caller)
+   10.4%    26.03s  GC background
+    3.4%     8.56s    of which affected paths (no crypto/upload)
+    3.2%     8.02s  validation
+    0.1%     0.21s  btree iteration/find
+ callers of btree iteration/find
+     0.08%  model/evaluation.(*RecursiveComputer).forEachCachedKey
+ callers of validation
+     1.18%  ?
+     0.61%  model/evaluation.(*recursivelyComputingEnvironment).GetValue
+     0.50%  model/evaluation.(*RecursiveComputer).readLookupResult
+     0.37%  model/evaluation.(*variableDependenciesUploadedValueState).getGraphlet
+     0.13%  model/evaluation.(*RecursiveComputer).forEachCachedKey
+     0.07%  model/analysis.(*typedComputer).ComputeValue
+     0.05%  model/evaluation.(*RecursiveComputer).getEvaluationsForSortedList
+     0.05%  model/evaluation.(*recursivelyComputingEnvironment).getValueState
+ callers of btree building (inclusive: marshal, hash, encrypt, upload)
+     8.67%  model/evaluation.(*RecursiveComputer).getEvaluationsForSortedList
+     1.68%  storage/object.ReferenceFormat.NewContents
+     0.83%  model/evaluation.(*RecursiveComputer).getKeysForSortedList
+     0.09%  model/filesystem.pushDirectoryEntryLeaf
+     0.04%  model/filesystem.CreateDirectory
+     0.03%  model/evaluation.init
+     0.02%  storage/object.(*referenceStatsComputer).addChildReference
+     0.00%  model/analysis.(*baseComputer).buildPackageDeclarations

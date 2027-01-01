@@ -1,0 +1,13 @@
+# Ten globs that each match all 40,000 files, of which only the sizes are
+# used. This stresses creating and reading lists, without analyzing the
+# files.
+[
+    filegroup(
+        name = "count_%d" % i,
+        tags = ["files=%d" % len(glob(
+            ["**/*.txt"],
+            exclude = ["nonexistent_%d/**" % i],
+        ))],
+    )
+    for i in range(10)
+]

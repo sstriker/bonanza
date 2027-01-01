@@ -1,0 +1,329 @@
+diff --git a/MODULE.bazel b/MODULE.bazel
+index f0e1017..f842f6f 100644
+--- a/MODULE.bazel
++++ b/MODULE.bazel
+@@ -25,13 +25,13 @@ cc_configure = use_extension("@rules_cc//cc:extensions.bzl",
+                              dev_dependency = True)
+ use_repo(cc_configure, "local_config_cc")
+ 
+-bazel_dep(name = "rules_cc", version = "0.2.0")
+-bazel_dep(name = "bazel_skylib", version = "1.8.1")
+-bazel_dep(name = "platforms", version = "1.0.0")
++bazel_dep(name = "rules_cc", version = "0.2.22")
++bazel_dep(name = "bazel_skylib", version = "1.9.2")
++bazel_dep(name = "platforms", version = "1.1.0")
+ 
+ bazel_dep(
+     name = "google_benchmark",
+-    version = "1.9.4",
++    version = "1.9.5",
+     dev_dependency = True,
+ )
+ 
+@@ -39,5 +39,17 @@ bazel_dep(
+ # intended to be used by Abseil users depend on GoogleTest.
+ bazel_dep(
+     name = "googletest",
+-    version = "1.17.0",
++    version = "1.17.0.bcr.2",
+ )
++register_execution_platforms("//bonanza_platforms:exec")
++bazel_dep(name = "rules_python", version = "2.2.0")
++bazel_dep(name = "rules_java", version = "9.6.1")
++bazel_dep(name = "protobuf", version = "36.2")
++bazel_dep(name = "rules_shell", version = "0.10.0")
++bazel_dep(name = "apple_support", version = "2.5.2")
++bazel_dep(name = "re2", version = "2025-11-05.bcr.1")
++single_version_override(module_name = "rules_python", patches = ["//:patches/rules_python/recursive-enum.diff"])
++single_version_override(module_name = "rules_cc", patches = ["//:patches/rules_cc/repo_name.diff"])
++single_version_override(module_name = "protobuf", patches = ["//:patches/protobuf/repo_name.diff"])
++bazel_dep(name = "rules_android", version = "0.7.1")
++single_version_override(module_name = "rules_android", patches = ["//:patches/rules_android/config_feature_flag.diff"])
+diff --git a/absl/algorithm/BUILD.bazel b/absl/algorithm/BUILD.bazel
+index 0446a0c..233ca01 100644
+--- a/absl/algorithm/BUILD.bazel
++++ b/absl/algorithm/BUILD.bazel
+@@ -28,7 +28,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/base/BUILD.bazel b/absl/base/BUILD.bazel
+index 2b380e6..17d1ab4 100644
+--- a/absl/base/BUILD.bazel
++++ b/absl/base/BUILD.bazel
+@@ -29,7 +29,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/cleanup/BUILD.bazel b/absl/cleanup/BUILD.bazel
+index 5475439..c76d125 100644
+--- a/absl/cleanup/BUILD.bazel
++++ b/absl/cleanup/BUILD.bazel
+@@ -26,7 +26,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/container/BUILD.bazel b/absl/container/BUILD.bazel
+index 68a9008..2689b6c 100644
+--- a/absl/container/BUILD.bazel
++++ b/absl/container/BUILD.bazel
+@@ -29,7 +29,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/crc/BUILD.bazel b/absl/crc/BUILD.bazel
+index 22c3cbf..d20e24b 100644
+--- a/absl/crc/BUILD.bazel
++++ b/absl/crc/BUILD.bazel
+@@ -27,7 +27,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/debugging/BUILD.bazel b/absl/debugging/BUILD.bazel
+index 56f25fa..dcf02b5 100644
+--- a/absl/debugging/BUILD.bazel
++++ b/absl/debugging/BUILD.bazel
+@@ -29,7 +29,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/flags/BUILD.bazel b/absl/flags/BUILD.bazel
+index 532721d..febf75b 100644
+--- a/absl/flags/BUILD.bazel
++++ b/absl/flags/BUILD.bazel
+@@ -29,7 +29,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/functional/BUILD.bazel b/absl/functional/BUILD.bazel
+index f9c58d4..44c7619 100644
+--- a/absl/functional/BUILD.bazel
++++ b/absl/functional/BUILD.bazel
+@@ -29,7 +29,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/hash/BUILD.bazel b/absl/hash/BUILD.bazel
+index 187689f..37e378c 100644
+--- a/absl/hash/BUILD.bazel
++++ b/absl/hash/BUILD.bazel
+@@ -29,7 +29,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/log/BUILD.bazel b/absl/log/BUILD.bazel
+index 3e965ab..7a52525 100644
+--- a/absl/log/BUILD.bazel
++++ b/absl/log/BUILD.bazel
+@@ -28,7 +28,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/log/internal/BUILD.bazel b/absl/log/internal/BUILD.bazel
+index 005861f..1324264 100644
+--- a/absl/log/internal/BUILD.bazel
++++ b/absl/log/internal/BUILD.bazel
+@@ -31,7 +31,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/memory/BUILD.bazel b/absl/memory/BUILD.bazel
+index 81e12fa..d1eab7d 100644
+--- a/absl/memory/BUILD.bazel
++++ b/absl/memory/BUILD.bazel
+@@ -28,7 +28,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/meta/BUILD.bazel b/absl/meta/BUILD.bazel
+index f6efa42..454cf3b 100644
+--- a/absl/meta/BUILD.bazel
++++ b/absl/meta/BUILD.bazel
+@@ -28,7 +28,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/numeric/BUILD.bazel b/absl/numeric/BUILD.bazel
+index edfe6b6..3a72cea 100644
+--- a/absl/numeric/BUILD.bazel
++++ b/absl/numeric/BUILD.bazel
+@@ -27,7 +27,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/profiling/BUILD.bazel b/absl/profiling/BUILD.bazel
+index 5afdb96..18e4581 100644
+--- a/absl/profiling/BUILD.bazel
++++ b/absl/profiling/BUILD.bazel
+@@ -27,7 +27,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/random/BUILD.bazel b/absl/random/BUILD.bazel
+index 8986211..1d79d7f 100644
+--- a/absl/random/BUILD.bazel
++++ b/absl/random/BUILD.bazel
+@@ -31,7 +31,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/random/internal/BUILD.bazel b/absl/random/internal/BUILD.bazel
+index 1a3fef8..e1fb974 100644
+--- a/absl/random/internal/BUILD.bazel
++++ b/absl/random/internal/BUILD.bazel
+@@ -36,7 +36,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/status/BUILD.bazel b/absl/status/BUILD.bazel
+index 7537797..6f93f35 100644
+--- a/absl/status/BUILD.bazel
++++ b/absl/status/BUILD.bazel
+@@ -32,7 +32,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/strings/BUILD.bazel b/absl/strings/BUILD.bazel
+index 2e73f80..727d8cb 100644
+--- a/absl/strings/BUILD.bazel
++++ b/absl/strings/BUILD.bazel
+@@ -28,7 +28,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/synchronization/BUILD.bazel b/absl/synchronization/BUILD.bazel
+index 9a1aa83..467156b 100644
+--- a/absl/synchronization/BUILD.bazel
++++ b/absl/synchronization/BUILD.bazel
+@@ -29,7 +29,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/time/BUILD.bazel b/absl/time/BUILD.bazel
+index b68dd85..7766105 100644
+--- a/absl/time/BUILD.bazel
++++ b/absl/time/BUILD.bazel
+@@ -29,7 +29,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/time/internal/cctz/BUILD.bazel b/absl/time/internal/cctz/BUILD.bazel
+index 6e17874..b4da67a 100644
+--- a/absl/time/internal/cctz/BUILD.bazel
++++ b/absl/time/internal/cctz/BUILD.bazel
+@@ -20,7 +20,6 @@ load("//absl:copts/configure_copts.bzl", "ABSL_DEFAULT_COPTS", "ABSL_DEFAULT_LIN
+ package(features = [
+     "header_modules",
+     "layering_check",
+-    "parse_headers",
+ ])
+ 
+ licenses(["notice"])
+diff --git a/absl/types/BUILD.bazel b/absl/types/BUILD.bazel
+index cac5e4b..43fc950 100644
+--- a/absl/types/BUILD.bazel
++++ b/absl/types/BUILD.bazel
+@@ -27,7 +27,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 
+diff --git a/absl/utility/BUILD.bazel b/absl/utility/BUILD.bazel
+index a714b02..4262de1 100644
+--- a/absl/utility/BUILD.bazel
++++ b/absl/utility/BUILD.bazel
+@@ -26,7 +26,6 @@ package(
+     features = [
+         "header_modules",
+         "layering_check",
+-        "parse_headers",
+     ],
+ )
+ 

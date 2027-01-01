@@ -1,0 +1,1120 @@
+#### 432d91e20a8aba9a92fc66f6a5b689a69440b981 Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp
+#### 011c1d8a06df068e0e91977f6b4713360429795a Merge branch 'perf/Sp' into perf/Bp
+diff --git a/pkg/encoding/protorecord/field.go b/pkg/encoding/protorecord/field.go
+remerge CONFLICT (content): Merge conflict in pkg/encoding/protorecord/field.go
+index 8ff3e7af..79ec9282 100644
+--- a/pkg/encoding/protorecord/field.go
++++ b/pkg/encoding/protorecord/field.go
+@@ -90,21 +90,10 @@ func ValidateFieldElements(payload Region, layout FieldLayout, validateElement f
+ 		if err != nil {
+ 			return err
+ 		}
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-		if l.count < 2 {
+-			return errSingletonList
+-		}
+-		i := 0
+-		for element, hasLinks := range l.elements() {
+-			if err := validateElement(i, element, hasLinks); err != nil {
+-				return fmt.Errorf("element %d: %w", i, err)
+-=======
+ 		for i := range l.count {
+ 			if err := validateElement(i, l.At(i), l.elementHasLinks(i)); err != nil {
+ 				return elementError(i, err)
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ 			}
+-			i++
+ 		}
+ 		return nil
+ 	default:
+@@ -204,19 +193,6 @@ type validatableMessage[TView any] interface {
+ // contain links match their contents. As messages of any type may
+ // contain links in fields that are unknown to the schema, the contents
+ // of each element are inspected. It is used by generated code.
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-func ValidateMessageField[TView ParsableView[TView]](payload Region, layout FieldLayout, maximumDepth, linkTableSize int) error {
+-	return ValidateFieldElements(payload, layout, func(_ int, element Region, flagged bool) error {
+-		var zero TView
+-		if _, err := zero.Parse(element, maximumDepth, linkTableSize); err != nil {
+-			return err
+-		}
+-		if flagged != RecordHasLinks(element) {
+-			return ErrLinkFlagMismatch
+-		}
+-		return nil
+-	})
+-=======
+ //
+ // Elements of lists that have the shape returned by ScalarShape() only
+ // need to have their value validated. All others are parsed, including
+@@ -279,5 +255,4 @@ func validateMessage[TView validatableMessage[TView]](message Region, flagged bo
+ 		return ErrLinkFlagMismatch
+ 	}
+ 	return nil
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ }
+diff --git a/pkg/encoding/protorecord/model_test.go b/pkg/encoding/protorecord/model_test.go
+remerge CONFLICT (content): Merge conflict in pkg/encoding/protorecord/model_test.go
+index 8e153a6f..5c02907e 100644
+--- a/pkg/encoding/protorecord/model_test.go
++++ b/pkg/encoding/protorecord/model_test.go
+@@ -9,10 +9,7 @@ import (
+ 	"bonanza.build/pkg/encoding/protorecord"
+ 	"bonanza.build/pkg/encoding/protorecord/wellknown"
+ 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-=======
+ 	model_core_pb "bonanza.build/pkg/proto/model/core"
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ 	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
+ 	model_core_spill_pb "bonanza.build/pkg/proto/model/core/spill"
+ 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
+@@ -151,33 +148,6 @@ func BenchmarkCompiledProgramGlobalLookup(b *testing.B) {
+ }
+ 
+ // BenchmarkParseSmallMessages measures the cost of validating a list
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-// of many small messages, such as the leaves of a B-tree whose leaves
+-// hold a single string.
+-func BenchmarkParseSmallMessages(b *testing.B) {
+-	type nodeView = model_core_btree_pb.NodeView[wellknown.StringValueView, wellknown.EmptyView]
+-	for _, count := range []int{10, 100, 1000} {
+-		nodes := make([]protorecord.Built[nodeView], 0, count)
+-		for i := range count {
+-			nodes = append(nodes, (&model_core_btree_pb.NodeBuilder[wellknown.StringValueView, wellknown.EmptyView]{}).
+-				SetLeaf((&wellknown.StringValueBuilder{}).SetValue(fmt.Sprintf("include/source_file_%05d.h", i)).Build()).
+-				Build())
+-		}
+-		data := util.Must(protorecord.Marshal(
+-			(&list_pb.ListBuilder[nodeView]{}).
+-				SetElements(protorecord.BuildRepeatedMessage(nodes...)).
+-				Build(),
+-		))
+-
+-		b.Run(fmt.Sprintf("Nodes/%d", count), func(b *testing.B) {
+-			b.ReportAllocs()
+-			for b.Loop() {
+-				if _, err := protorecord.Parse[list_pb.ListView[nodeView]](data, 0); err != nil {
+-					b.Fatal(err)
+-				}
+-			}
+-		})
+-=======
+ // of many small messages, such as the nodes of a B-tree whose leaves
+ // hold a single string.
+ func BenchmarkParseSmallMessages(b *testing.B) {
+@@ -225,6 +195,5 @@ func BenchmarkParseSmallMessages(b *testing.B) {
+ 				}
+ 			})
+ 		}
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ 	}
+ }
+diff --git a/pkg/encoding/protorecord/presence_mask.go b/pkg/encoding/protorecord/presence_mask.go
+remerge CONFLICT (content): Merge conflict in pkg/encoding/protorecord/presence_mask.go
+index a046d767..0b66e5ee 100644
+--- a/pkg/encoding/protorecord/presence_mask.go
++++ b/pkg/encoding/protorecord/presence_mask.go
+@@ -47,14 +47,6 @@ func fieldBits(first bool, c byte) byte {
+ 	return c & 0x7f
+ }
+ 
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-// isSingleGroup returns whether the first byte of a presence mask is a
+-// group that is not followed by any other tokens, meaning that it is
+-// the entire presence mask. This is the case for records that only
+-// contain fields 1 to 5. Such presence masks are always valid.
+-func isSingleGroup(c byte) bool {
+-	return c < 0x80 && fieldBits(true, c) != 0
+-=======
+ // isSingleField returns whether the first byte of a presence mask is
+ // the entire presence mask of a record holding exactly one field, which
+ // is only possible for fields 1 to 5. Such presence masks are always
+@@ -74,7 +66,6 @@ func isSingleField(c byte) bool {
+ // inspecting the layout, but cheap enough for callers to be inlined.
+ func isOnlyField(c byte, num FieldNumber) bool {
+ 	return int64(int8(c)>>1) == 1<<num
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ }
+ 
+ // skipIntegerSizeBytes returns the size of the integer of a skip in a
+@@ -153,6 +144,11 @@ func presenceMaskSizeBytes(mask uint64) int {
+ // MaximumRecordFieldNumber. As fields are stored in field number order,
+ // these fields are stored after all others.
+ func readPresenceMask(b []byte) (mask uint64, maskSizeBytes, highFieldsCount int) {
++	// Fast path: records only containing fields 1 to 5.
++	if c := b[0]; c < 0x80 && fieldBits(true, c) != 0 {
++		return uint64(c), 1, 0
++	}
++
+ 	pos := 0
+ 	for {
+ 		c := b[maskSizeBytes]
+diff --git a/pkg/encoding/protorecord/presence_mask_internal_test.go b/pkg/encoding/protorecord/presence_mask_internal_test.go
+remerge CONFLICT (content): Merge conflict in pkg/encoding/protorecord/presence_mask_internal_test.go
+index cb2813b3..e831430a 100644
+--- a/pkg/encoding/protorecord/presence_mask_internal_test.go
++++ b/pkg/encoding/protorecord/presence_mask_internal_test.go
+@@ -103,8 +103,10 @@ func reportedFieldNumbers(nums []FieldNumber) []FieldNumber {
+ // numbers that are reported when iterating over the fields of a record
+ // having this presence mask.
+ func decodedFieldNumbers(b []byte) []FieldNumber {
++	mask, _, highFieldsCount := readPresenceMask(b)
++	h := recordHeader{mask: mask, highFieldsCount: highFieldsCount}
+ 	var nums []FieldNumber
+-	for _, num := range readRecordHeader(b).fieldNumbers() {
++	for _, num := range h.fieldNumbers() {
+ 		nums = append(nums, num)
+ 	}
+ 	return nums
+@@ -278,23 +280,6 @@ func TestPresenceMaskCanonical(t *testing.T) {
+ 	require.Greater(t, accepted, 10000)
+ }
+ 
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-func TestPresenceMaskSingleGroup(t *testing.T) {
+-	// The first bytes that isSingleGroup() reports should be exactly
+-	// the ones that form a valid presence mask on their own, which
+-	// decodes to the byte itself.
+-	for c := range 256 {
+-		b := []byte{byte(c)}
+-		sizeBytes, err := validatePresenceMask(b)
+-		valid := err == nil && sizeBytes == 1
+-		require.Equal(t, valid, isSingleGroup(byte(c)), "byte 0x%02x", c)
+-		if valid {
+-			mask, maskSizeBytes, highFieldsCount := readPresenceMask(b)
+-			require.Equal(t, uint64(c), mask)
+-			require.Equal(t, 1, maskSizeBytes)
+-			require.Equal(t, 0, highFieldsCount)
+-		}
+-=======
+ func TestPresenceMaskSingleField(t *testing.T) {
+ 	// The first bytes that isSingleField() reports should be exactly
+ 	// the ones that form a valid presence mask of a single field on
+@@ -311,7 +296,6 @@ func TestPresenceMaskSingleField(t *testing.T) {
+ 		require.Equal(t, uint64(c), mask)
+ 		require.Equal(t, 1, maskSizeBytes)
+ 		require.Equal(t, 0, highFieldsCount)
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ 	}
+ }
+ 
+diff --git a/pkg/encoding/protorecord/record.go b/pkg/encoding/protorecord/record.go
+remerge CONFLICT (content): Merge conflict in pkg/encoding/protorecord/record.go
+index 59418ed9..3a68fd51 100644
+--- a/pkg/encoding/protorecord/record.go
++++ b/pkg/encoding/protorecord/record.go
+@@ -111,23 +111,17 @@ type recordHeader struct {
+ 	// suffice to locate these fields, even if fields with higher
+ 	// numbers are present.
+ 	mask uint64
++	// The number of fields whose numbers exceed 62. These are
++	// stored after all other fields.
++	highFieldsCount int
++	maskSizeBytes   int
++	width           int
+ 	// The number of fields that are present, including fields
+-	// whose numbers exceed 62, which are stored after all other
+-	// fields.
+-	count int
+-	// The width of the cumulative sizes, which are stored right
+-	// before the payloads, and the offset at which the payloads
+-	// start.
+-	width         int
++	// whose numbers exceed 62.
++	count         int
+ 	payloadsStart int
+ }
+ 
+-// highFieldsCount returns the number of fields whose numbers exceed
+-// 62.
+-func (h recordHeader) highFieldsCount() int {
+-	return h.count - bits.OnesCount64(h.mask&^recordLayoutMask)
+-}
+-
+ // fieldNumbers returns an iterator over the fields that are present in
+ // a validated record, yielding the index of each field among the fields
+ // that are present and its number. Fields whose numbers exceed 62 are
+@@ -141,7 +135,7 @@ func (h recordHeader) fieldNumbers() iter.Seq2[int, FieldNumber] {
+ 			}
+ 			i++
+ 		}
+-		for range h.highFieldsCount() {
++		for range h.highFieldsCount {
+ 			if !yield(i, 0) {
+ 				return
+ 			}
+@@ -170,23 +164,6 @@ func RecordFieldNumbers(r Region) iter.Seq[FieldNumber] {
+ // readRecordHeader reads the header of a non-empty record that has
+ // already been validated.
+ func readRecordHeader(b []byte) recordHeader {
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-	if len(b) == 0 {
+-		return recordHeader{}
+-	}
+-	mask, maskSizeBytes, highFieldsCount := uint64(b[0]), 1, 0
+-	if !isSingleGroup(b[0]) {
+-		mask, maskSizeBytes, highFieldsCount = readPresenceMask(b)
+-	}
+-	width := widthBytes(uint32(len(b)), 2)
+-	count := bits.OnesCount64(mask&^recordLayoutMask) + highFieldsCount
+-	return recordHeader{
+-		mask:          mask,
+-		count:         count,
+-		width:         width,
+-		payloadsStart: maskSizeBytes + (count-1)*width,
+-	}
+-=======
+ 	mask, maskSizeBytes, highFieldsCount := readPresenceMask(b)
+ 	h := recordHeader{
+ 		mask:            mask,
+@@ -226,13 +203,12 @@ func parseRecordHeader(b []byte) (recordHeader, error) {
+ 		previousOffset = offset
+ 	}
+ 	return h, nil
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ }
+ 
+ // sizeEntry returns the integer stored in the header for the i-th
+ // field that is present, where i > 0.
+ func (h recordHeader) sizeEntry(b []byte, i int) int {
+-	start := h.payloadsStart - (h.count-i)*h.width
++	start := h.maskSizeBytes + (i-1)*h.width
+ 	return readListInteger(b[start : start+h.width])
+ }
+ 
+@@ -339,7 +315,7 @@ func RecordHasUnknownFields(m Message, knownFields, messageFields uint64, elemen
+ 		return false
+ 	}
+ 	h := readRecordHeader(b)
+-	if h.highFieldsCount() > 0 || h.mask&^recordLayoutMask&^knownFields != 0 {
++	if h.highFieldsCount > 0 || h.mask&^recordLayoutMask&^knownFields != 0 {
+ 		return true
+ 	}
+ 	if h.mask&messageFields == 0 {
+@@ -351,8 +327,9 @@ func RecordHasUnknownFields(m Message, knownFields, messageFields uint64, elemen
+ 		}
+ 		payload := m.region.nested(h.fieldSpan(b, i))
+ 		if h.fieldLayout(b, i) == FieldLayoutListOfFlaggedElements {
+-			for element := range NewValidatedList(payload).elements() {
+-				if elementHasUnknownFields(num, Message{region: element}) {
++			l := NewValidatedList(payload)
++			for j := range l.count {
++				if elementHasUnknownFields(num, Message{region: l.At(j)}) {
+ 					return true
+ 				}
+ 			}
+@@ -407,19 +384,16 @@ func readSingleField(r Region, b []byte) RecordField {
+ // the fields.
+ type Record struct {
+ 	region Region
++	data   []byte
+ 	header recordHeader
+ }
+ 
+ // ParseRecord validates the header of a record contained in a region.
+-// The payloads of the fields are not validated.
+ func ParseRecord(r Region) (Record, error) {
+ 	b := r.Raw()
+ 	if len(b) == 0 {
+ 		return Record{region: r}, nil
+ 	}
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-	if _, err := validatePresenceMask(b); err != nil {
+-=======
+ 	if isSingleField(b[0]) {
+ 		// There is nothing in the header that can be invalid.
+ 		// Set it directly, as calling readRecordHeader() is
+@@ -434,30 +408,9 @@ func ParseRecord(r Region) (Record, error) {
+ 	}
+ 	h, err := parseRecordHeader(b)
+ 	if err != nil {
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ 		return Record{}, err
+ 	}
+-	// Every token of a presence mask introduces at least one
+-	// field, meaning that the record contains at least one field.
+-	h := readRecordHeader(b)
+-
+-	// Validate the cumulative sizes.
+-	if h.payloadsStart > len(b) {
+-		return Record{}, fmt.Errorf("record header contains %d sizes, which exceeds the size of the record", h.count-1)
+-	}
+-	payloadsSizeBytes := len(b) - h.payloadsStart
+-	previousOffset := 0
+-	for i := 1; i < h.count; i++ {
+-		offset := h.sizeEntry(b, i) >> 2
+-		if offset < previousOffset {
+-			return Record{}, fmt.Errorf("field %d starts at offset %d, which is before the start of the preceding field at offset %d", i, offset, previousOffset)
+-		}
+-		if offset > payloadsSizeBytes {
+-			return Record{}, fmt.Errorf("field %d starts at offset %d, which exceeds the size of the payloads of %d bytes", i, offset, payloadsSizeBytes)
+-		}
+-		previousOffset = offset
+-	}
+-	return Record{region: r, header: h}, nil
++	return Record{region: r, data: b, header: h}, nil
+ }
+ 
+ // Fields returns an iterator over the numbers, regions and field layouts
+@@ -466,8 +419,7 @@ func ParseRecord(r Region) (Record, error) {
+ // having number 0.
+ func (r Record) Fields() iter.Seq2[FieldNumber, RecordField] {
+ 	return func(yield func(FieldNumber, RecordField) bool) {
+-		b := r.region.Raw()
+-		if len(b) == 0 {
++		if len(r.data) == 0 {
+ 			return
+ 		}
+ 		if c := r.data[0]; isSingleField(c) {
+@@ -476,8 +428,8 @@ func (r Record) Fields() iter.Seq2[FieldNumber, RecordField] {
+ 		}
+ 		for i, num := range r.header.fieldNumbers() {
+ 			if !yield(num, RecordField{
+-				Region: r.region.nested(r.header.fieldSpan(b, i)),
+-				Layout: r.header.fieldLayout(b, i),
++				Region: r.region.nested(r.header.fieldSpan(r.data, i)),
++				Layout: r.header.fieldLayout(r.data, i),
+ 			}) {
+ 				return
+ 			}
+diff --git a/pkg/model/analysis/query_expansion.go b/pkg/model/analysis/query_expansion.go
+remerge CONFLICT (content): Merge conflict in pkg/model/analysis/query_expansion.go
+index 05c5830d..7ac77938 100644
+--- a/pkg/model/analysis/query_expansion.go
++++ b/pkg/model/analysis/query_expansion.go
+@@ -372,21 +372,10 @@ func getQueryRuleTarget[TReference any](
+ // As the list of tests of a test suite is stored as a B-tree, it needs
+ // to be loaded into memory to provide it as the value of the "tests"
+ // attribute.
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+ func (*baseComputer[TReference, TMetadata]) getQueryTestSuiteTarget(ctx context.Context, valueReaders *model_starlark.ValueReaders[TReference], targetLabel label.CanonicalLabel, testSuite model_core.Message[model_starlark_pb.TestSuiteView, TReference]) (*queryRuleTarget[TReference], error) {
+-	var tests []string
+-	var errIter error
+-	for test := range allTestSuiteTests(ctx, valueReaders, model_core.Nested(testSuite, testSuite.Message.GetTests()), &errIter) {
+-		tests = append(tests, test)
+-	}
+-	if errIter != nil {
+-		return nil, fmt.Errorf("failed to read tests: %w", errIter)
+-=======
+-func (*baseComputer[TReference, TMetadata]) getQueryTestSuiteTarget(ctx context.Context, analysisReaders *Readers[TReference], valueReaders *model_starlark.ValueReaders[TReference], targetLabel label.CanonicalLabel, testSuite model_core.Message[model_starlark_pb.TestSuiteView, TReference]) (*queryRuleTarget[TReference], error) {
+-	tests, err := btree.CollectLeafValues(ctx, analysisReaders.TestSuiteTest, model_core.Nested(testSuite, testSuite.Message.GetTests()), model_starlark_pb.GetTestSuite_TestNodeLeaf)
++	tests, err := btree.CollectLeafValues(ctx, valueReaders.StringList, model_core.Nested(testSuite, testSuite.Message.GetTests()), model_starlark_pb.GetTestSuite_TestNodeLeaf)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("failed to read tests: %w", err)
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ 	}
+ 
+ 	tags := model_starlark.GetTestSuiteQueryTags(testSuite.Message)
+diff --git a/pkg/model/analysis/test_suite_tests.go b/pkg/model/analysis/test_suite_tests.go
+remerge CONFLICT (content): Merge conflict in pkg/model/analysis/test_suite_tests.go
+index 87962885..5afd77b7 100644
+--- a/pkg/model/analysis/test_suite_tests.go
++++ b/pkg/model/analysis/test_suite_tests.go
+@@ -21,13 +21,8 @@ import (
+ // list may be large, it is stored as a B-tree.
+ func allTestSuiteTests[TReference object.BasicReference](ctx context.Context, valueReaders *model_starlark.ValueReaders[TReference], tests model_core.Message[protorecord.RepeatedMessage[model_starlark_pb.TestSuite_TestNodeView], TReference], errOut *error) iter.Seq[string] {
+ 	return func(yield func(string) bool) {
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-		for test := range btree.AllLeaves(ctx, valueReaders.StringList, tests, errOut) {
+-			if !yield(test.Message.GetValue()) {
+-=======
+-		for test := range btree.AllLeafValues(ctx, analysisReaders.TestSuiteTest, tests, model_starlark_pb.GetTestSuite_TestNodeLeaf, errOut) {
++		for test := range btree.AllLeafValues(ctx, valueReaders.StringList, tests, model_starlark_pb.GetTestSuite_TestNodeLeaf, errOut) {
+ 			if !yield(test.Message) {
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ 				return
+ 			}
+ 		}
+diff --git a/pkg/model/core/btree/all_leaves.go b/pkg/model/core/btree/all_leaves.go
+remerge CONFLICT (content): Merge conflict in pkg/model/core/btree/all_leaves.go
+index eb58069a..94984a2f 100644
+--- a/pkg/model/core/btree/all_leaves.go
++++ b/pkg/model/core/btree/all_leaves.go
+@@ -71,62 +71,27 @@ func allLeaves[
+ 				continue
+ 			}
+ 
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-			// Check whether the node is a leaf by obtaining
+-			// the leaf, as opposed to calling WhichLevel().
+-			// This causes the header of each leaf node to be
+-			// read only once.
+-			if leaf := node.GetLeaf(); leaf.IsSet() {
+-				if !yield(model_core.Nested(nodes, leaf)) {
+-=======
+ 			node := model_core_btree_pb.NodeView[TLeafView, TSummaryView]{}.FromValidatedRegion(region)
+ 			if leaf, ok := getLeaf(node); ok {
+ 				if !yield(model_core.NewMessage(leaf, top.outgoingReferences)) {
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ 					return
+ 				}
+ 				continue
+ 			}
+ 
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-			parent := model_core.Nested(nodes, node.GetParent())
+-			if !parent.Message.IsSet() {
+-				*errOut = errInvalidNode
+-				return
+-			}
+-			seen, err := isParentSeen(parent)
+-=======
+ 			parent := node.GetParent()
+ 			if !parent.IsSet() {
+ 				*errOut = errInvalidNode
+ 				return
+ 			}
+ 			children, err := getChildren(model_core.NewMessage(parent, top.outgoingReferences))
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+-			if err != nil {
+-				*errOut = err
+-				return
+-			}
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-			if seen {
+-				continue
+-			}
+-			children, err := model_parser.DereferenceList(
+-				ctx,
+-				reader,
+-				model_core.Nested(parent, parent.Message.GetReference()),
+-				/* requireNonEmpty = */ true,
+-			)
+ 			if err != nil {
+ 				*errOut = err
+ 				return
+ 			}
+-			stack = append(stack, position{nodes: children})
+-=======
+ 			if !children.Message.IsEmpty() {
+ 				stack = append(stack, position{nodes: children.Message.Cursor(), outgoingReferences: children.OutgoingReferences})
+ 			}
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ 		}
+ 	}
+ }
+diff --git a/pkg/model/core/btree/all_leaves_test.go b/pkg/model/core/btree/all_leaves_test.go
+remerge CONFLICT (content): Merge conflict in pkg/model/core/btree/all_leaves_test.go
+index d83175c9..e6d6aa9b 100644
+--- a/pkg/model/core/btree/all_leaves_test.go
++++ b/pkg/model/core/btree/all_leaves_test.go
+@@ -12,14 +12,10 @@ import (
+ 	"bonanza.build/pkg/model/chunking"
+ 	model_core "bonanza.build/pkg/model/core"
+ 	"bonanza.build/pkg/model/core/btree"
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
+-=======
+ 	model_encoding "bonanza.build/pkg/model/encoding"
+ 	model_parser "bonanza.build/pkg/model/parser"
+ 	list_pb "bonanza.build/pkg/proto/encoding/protorecord/list"
+ 	"bonanza.build/pkg/proto/encoding/protorecord/messagetype"
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ 	model_core_pb "bonanza.build/pkg/proto/model/core"
+ 	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
+ 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
+@@ -47,79 +43,6 @@ func newStringNodes(values ...string) model_core.Message[protorecord.RepeatedMes
+ 	return model_core.NewSimpleMessage[object.LocalReference](protorecordtest.NewRepeatedMessage(nodes...))
+ }
+ 
+-// stringNodeFactory creates a node of a B-tree containing strings,
+-// using a patcher to add the references it contains.
+-type stringNodeFactory func(*model_core.ReferencePatcher[model_core.NoopReferenceMetadata]) protorecord.Built[stringNodeView]
+-
+-// stringLeaf returns a factory of leaves containing a string.
+-func stringLeaf(value string) stringNodeFactory {
+-	return func(*model_core.ReferencePatcher[model_core.NoopReferenceMetadata]) protorecord.Built[stringNodeView] {
+-		return (&model_core_btree_pb.NodeBuilder[wellknown.StringValueView, wellknown.EmptyView]{}).
+-			SetLeaf(wellknown.NewStringValue(value)).
+-			Build()
+-	}
+-}
+-
+-// stringParent returns a factory of parent nodes, referring to the
+-// object containing their children.
+-func stringParent(reference object.LocalReference) stringNodeFactory {
+-	return func(patcher *model_core.ReferencePatcher[model_core.NoopReferenceMetadata]) protorecord.Built[stringNodeView] {
+-		return (&model_core_btree_pb.NodeBuilder[wellknown.StringValueView, wellknown.EmptyView]{}).
+-			SetParent((&model_core_btree_pb.Node_ParentBuilder[wellknown.StringValueView, wellknown.EmptyView]{}).
+-				SetReference((&model_core_pb.DecodableReferenceBuilder{}).
+-					SetReference(patcher.AddReference(model_core.MetadataEntry[model_core.NoopReferenceMetadata]{
+-						LocalReference: reference,
+-					})).
+-					Build()).
+-				Build()).
+-			Build()
+-	}
+-}
+-
+-// newStringNodesObject creates an object containing a list of nodes of
+-// a B-tree containing strings, as it is returned by object readers.
+-func newStringNodesObject(nodes ...stringNodeFactory) model_core.Message[list_pb.ListView[stringNodeView], object.LocalReference] {
+-	list := model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[model_core.NoopReferenceMetadata]) protorecord.Built[list_pb.ListView[stringNodeView]] {
+-		built := make([]protorecord.Built[stringNodeView], 0, len(nodes))
+-		for _, node := range nodes {
+-			built = append(built, node(patcher))
+-		}
+-		return (&list_pb.ListBuilder[stringNodeView]{}).
+-			SetElements(protorecord.BuildRepeatedMessage(built...)).
+-			Build()
+-	})
+-	m, _ := model_core.SortAndSetReferences(list)
+-	return m.Decay()
+-}
+-
+-// References of objects containing the children of parent nodes,
+-// which are used by these tests.
+-var (
+-	referenceChildren1 = object.MustNewSHA256V1LocalReference("2d3fcf0e7bd5fe1e3c1b4a6ed1e6a9b5c1c1d84ae0a6e71fd3b69e14c35c1fb4", 100, 0, 0, 0)
+-	referenceChildren2 = object.MustNewSHA256V1LocalReference("7c1b5ea9e3f2bc3ad6e36c1b16e2f1d0fa3a7cf1e7e0f8b0a1b6a7a6d1c2e3f4", 100, 0, 0, 0)
+-)
+-
+-// stringNodesReader is an object reader for objects containing lists
+-// of nodes of B-trees containing strings. It records which objects are
+-// read.
+-type stringNodesReader struct {
+-	objects     map[object.LocalReference]model_core.Message[list_pb.ListView[stringNodeView], object.LocalReference]
+-	objectsRead []object.LocalReference
+-}
+-
+-func (r *stringNodesReader) ReadObject(_ context.Context, reference model_core.Decodable[object.LocalReference]) (model_core.Message[list_pb.ListView[stringNodeView], object.LocalReference], error) {
+-	r.objectsRead = append(r.objectsRead, reference.Value)
+-	list, ok := r.objects[reference.Value]
+-	if !ok {
+-		return model_core.Message[list_pb.ListView[stringNodeView], object.LocalReference]{}, errors.New("object not found")
+-	}
+-	return list, nil
+-}
+-
+-func (*stringNodesReader) GetDecodingParametersSizeBytes() int {
+-	return 0
+-}
+-
+ func TestAllLeaves(t *testing.T) {
+ 	t.Run("Success", func(t *testing.T) {
+ 		var values []string
+@@ -160,123 +83,6 @@ func TestAllLeaves(t *testing.T) {
+ 		}
+ 		require.EqualError(t, errIter, "error raised by caller")
+ 	})
+-
+-	t.Run("EmptyLeaf", func(t *testing.T) {
+-		// Leaves containing an empty message are present, and
+-		// should therefore be yielded.
+-		var values []string
+-		var errIter error
+-		for leaf := range btree.AllLeaves(t.Context(), nil, newStringNodes("a", "", "b"), &errIter) {
+-			values = append(values, leaf.Message.GetValue())
+-		}
+-		require.NoError(t, errIter)
+-		require.Equal(t, []string{"a", "", "b"}, values)
+-	})
+-
+-	newReader := func() *stringNodesReader {
+-		return &stringNodesReader{
+-			objects: map[object.LocalReference]model_core.Message[list_pb.ListView[stringNodeView], object.LocalReference]{
+-				referenceChildren1: newStringNodesObject(stringLeaf("b"), stringParent(referenceChildren2), stringLeaf("e")),
+-				referenceChildren2: newStringNodesObject(stringLeaf("c"), stringLeaf("d")),
+-			},
+-		}
+-	}
+-	root := newStringNodesObject(stringLeaf("a"), stringParent(referenceChildren1), stringLeaf("f"))
+-	rootNodes := model_core.Nested(root, root.Message.GetElements())
+-
+-	t.Run("Parents", func(t *testing.T) {
+-		// The leaves of parent nodes should be yielded in
+-		// order, by reading the objects containing them.
+-		reader := newReader()
+-		var values []string
+-		var errIter error
+-		for leaf := range btree.AllLeaves(t.Context(), reader, rootNodes, &errIter) {
+-			values = append(values, leaf.Message.GetValue())
+-		}
+-		require.NoError(t, errIter)
+-		require.Equal(t, []string{"a", "b", "c", "d", "e", "f"}, values)
+-		require.Equal(t, []object.LocalReference{referenceChildren1, referenceChildren2}, reader.objectsRead)
+-	})
+-
+-	t.Run("StopEarlyInChildren", func(t *testing.T) {
+-		// Stopping iteration at a leaf of a parent node should
+-		// not cause any further objects to be read.
+-		reader := newReader()
+-		var values []string
+-		var errIter error
+-		for leaf := range btree.AllLeaves(t.Context(), reader, rootNodes, &errIter) {
+-			values = append(values, leaf.Message.GetValue())
+-			if leaf.Message.GetValue() == "b" {
+-				break
+-			}
+-		}
+-		require.NoError(t, errIter)
+-		require.Equal(t, []string{"a", "b"}, values)
+-		require.Equal(t, []object.LocalReference{referenceChildren1}, reader.objectsRead)
+-	})
+-
+-	t.Run("ReadFailure", func(t *testing.T) {
+-		// Failures to read the children of parent nodes should
+-		// cause iteration to stop.
+-		reader := newReader()
+-		delete(reader.objects, referenceChildren2)
+-		var values []string
+-		var errIter error
+-		for leaf := range btree.AllLeaves(t.Context(), reader, rootNodes, &errIter) {
+-			values = append(values, leaf.Message.GetValue())
+-		}
+-		require.EqualError(t, errIter, "object not found")
+-		require.Equal(t, []string{"a", "b"}, values)
+-	})
+-}
+-
+-func TestAllLeavesSkippingDuplicateParents(t *testing.T) {
+-	// Parent nodes referring to an object whose leaves have already
+-	// been yielded should be skipped.
+-	reader := &stringNodesReader{
+-		objects: map[object.LocalReference]model_core.Message[list_pb.ListView[stringNodeView], object.LocalReference]{
+-			referenceChildren1: newStringNodesObject(stringLeaf("b"), stringLeaf("c")),
+-		},
+-	}
+-	root := newStringNodesObject(stringParent(referenceChildren1), stringLeaf("a"), stringParent(referenceChildren1))
+-	var values []string
+-	var errIter error
+-	for leaf := range btree.AllLeavesSkippingDuplicateParents(
+-		t.Context(),
+-		reader,
+-		model_core.Nested(root, root.Message.GetElements()),
+-		map[model_core.Decodable[object.LocalReference]]struct{}{},
+-		&errIter,
+-	) {
+-		values = append(values, leaf.Message.GetValue())
+-	}
+-	require.NoError(t, errIter)
+-	require.Equal(t, []string{"b", "c", "a"}, values)
+-	require.Equal(t, []object.LocalReference{referenceChildren1}, reader.objectsRead)
+-}
+-
+-func BenchmarkAllLeaves(b *testing.B) {
+-	// Iterate B-trees that only consist of leaves stored inline,
+-	// which is how small lists are stored.
+-	for _, leavesCount := range []int{10, 100, 1000} {
+-		values := make([]string, 0, leavesCount)
+-		for i := range leavesCount {
+-			values = append(values, fmt.Sprintf("value_%d", i))
+-		}
+-		nodes := newStringNodes(values...)
+-		b.Run(fmt.Sprintf("Leaves/%d", leavesCount), func(b *testing.B) {
+-			for b.Loop() {
+-				var errIter error
+-				leavesSeen := 0
+-				for range btree.AllLeaves(b.Context(), nil, nodes, &errIter) {
+-					leavesSeen++
+-				}
+-				if errIter != nil || leavesSeen != leavesCount {
+-					b.Fatalf("Saw %d leaves with error %v", leavesSeen, errIter)
+-				}
+-			}
+-		})
+-	}
+ }
+ 
+ // createdObjectReader reads objects that are kept in memory after
+diff --git a/pkg/model/core/btree/builder_test.go b/pkg/model/core/btree/builder_test.go
+remerge CONFLICT (add/add): Merge conflict in pkg/model/core/btree/builder_test.go
+index c9ebe51f..c3766170 100644
+--- a/pkg/model/core/btree/builder_test.go
++++ b/pkg/model/core/btree/builder_test.go
+@@ -3,10 +3,6 @@ package btree_test
+ import (
+ 	"context"
+ 	"crypto/sha256"
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-	"encoding/hex"
+-	"fmt"
+-=======
+ 	"encoding/binary"
+ 	"encoding/hex"
+ 	"fmt"
+@@ -14,7 +10,6 @@ import (
+ 	"math/rand/v2"
+ 	"slices"
+ 	"strings"
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ 	"testing"
+ 
+ 	"bonanza.build/pkg/encoding/protorecord"
+@@ -52,11 +47,6 @@ func newTestBuilderFactory[
+ 	}
+ }
+ 
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-// newTestPaths returns a list of paths of source files, similar to the
+-// ones matched by glob().
+-func newTestPaths(count int) []string {
+-=======
+ // testLeavesPusher inserts leaves into a B-tree.
+ type testLeavesPusher[
+ 	TLeafView messagetype.TemplateArgument[TLeafView],
+@@ -68,35 +58,20 @@ type testLeavesPusher[
+ // files into a B-tree, similar to the ones matched by glob(). Each of
+ // them is stored in a leaf of type google.protobuf.StringValue.
+ func newTestPathsPusher(count int) testLeavesPusher[wellknown.StringValueView, wellknown.EmptyView, struct{}] {
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ 	paths := make([]string, 0, count)
+ 	for i := range count {
+ 		paths = append(paths, fmt.Sprintf("include/source_file_%06d.h", i))
+ 	}
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-	return paths
+-}
+-
+-// pushTestPaths inserts paths into a B-tree, storing each of them in a
+-// leaf of type google.protobuf.StringValue.
+-func pushTestPaths(tb testing.TB, builder btree.Builder[wellknown.StringValueView, wellknown.EmptyView, struct{}, model_core.NoopReferenceMetadata], paths []string) {
+-	for _, path := range paths {
+-		if err := builder.PushLeaf(model_core.NewSimplePatchedMessage[model_core.NoopReferenceMetadata](wellknown.NewStringValue(path)), struct{}{}); err != nil {
+-			tb.Fatal(err)
+-=======
+ 	return func(tb testing.TB, builder btree.Builder[wellknown.StringValueView, wellknown.EmptyView, struct{}, model_core.NoopReferenceMetadata]) {
+ 		patcher := model_core.NewReferencePatcher[model_core.NoopReferenceMetadata]()
+ 		for _, path := range paths {
+ 			if err := builder.PushLeaf(model_core.NewPatchedMessage(*(&wellknown.StringValueBuilder{}).SetValue(path), patcher), struct{}{}); err != nil {
+ 				tb.Fatal(err)
+ 			}
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ 		}
+ 	}
+ }
+ 
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-=======
+ // newTestIntegersPusher returns a function that inserts integers into a
+ // B-tree. Each of them is stored in a leaf of type
+ // google.protobuf.UInt64Value.
+@@ -171,7 +146,6 @@ var (
+ 	newTestChunksPusher = newTestFilePartsPusherFactory(func(index int) (int, bool) { return index, true })
+ )
+ 
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ // getRootDigest finalizes a B-tree, and returns a digest of the root
+ // of the B-tree and its outgoing references. As outgoing references
+ // contain the digests of the objects they refer to, it covers the
+@@ -194,8 +168,6 @@ func getRootDigest[
+ 	return hex.EncodeToString(hasher.Sum(nil))
+ }
+ 
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-=======
+ // testBuilderRootDigests builds B-trees of various sizes, and compares
+ // their roots against known digests.
+ func testBuilderRootDigests[
+@@ -221,7 +193,6 @@ func testBuilderRootDigests[
+ 	}
+ }
+ 
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ func TestBuilderRootDigest(t *testing.T) {
+ 	// Changes to the builder that affect how nodes are spread out
+ 	// across objects, or how these objects are encoded, prevent
+@@ -229,79 +200,6 @@ func TestBuilderRootDigest(t *testing.T) {
+ 	// reused. Compare the roots of some B-trees against known
+ 	// digests, so that such changes are not made by accident. If a
+ 	// change is intentional, the digests need to be updated.
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-	for _, test := range []struct {
+-		pathsCount       int
+-		minimumSizeBytes uint32
+-		rootDigest       string
+-	}{
+-		{0, 8 * 1024, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
+-		{1, 8 * 1024, "9f2676f2bc3d4a21b54664ed165754e13d7deb2c9637642487d242512f735561"},
+-		{10, 8 * 1024, "22b927c4e2651d2319e0e0d302d3b74efe24f94899e7a42563e1c6647257a709"},
+-		{100, 8 * 1024, "69b565e556de3cbc6cb2aaf262cc46f5ecab090988bc8602671eecbd49b9d13a"},
+-		{1000, 8 * 1024, "2fd210e152fb2dffa86d87e23caf6e06659bd6dad0a6424a67eb5c0c0541a172"},
+-		{10000, 8 * 1024, "8b551ea8d258a84c0eb3c613ec6fed97caa68c27ab8f8bf471bd46972c731ad3"},
+-		{60000, 8 * 1024, "c3730ea0afff33a3dbe2f523d9862fb5ed395e3244b6dbf951b1b7b7d9d4573f"},
+-		{10000, 1024, "771d979117cd1afd389e7d1eb6fc8844d775f5fe748532c5e0f60a4291231a00"},
+-	} {
+-		t.Run(fmt.Sprintf("Paths%d/MinimumSize%d", test.pathsCount, test.minimumSizeBytes), func(t *testing.T) {
+-			builder := newTestBuilderFactory(test.minimumSizeBytes, btree.Summarizer[wellknown.StringValueView, wellknown.EmptyView, struct{}](btree.NoSummarizer[wellknown.StringValueView]{}))(t.Context())
+-			defer builder.Discard()
+-			pushTestPaths(t, builder, newTestPaths(test.pathsCount))
+-			require.Equal(t, test.rootDigest, getRootDigest(t, builder))
+-		})
+-	}
+-
+-	t.Run("FileParts", func(t *testing.T) {
+-		// Leaves that contain references, and parent nodes
+-		// that contain summaries. Some of the leaves refer to
+-		// the same chunk, so that references are deduplicated.
+-		// Other leaves are holes, which don't contain any
+-		// references. As leaves are placed at a level
+-		// corresponding to their height, holes followed by
+-		// chunks cause the lower level to be drained.
+-		builder := newTestBuilderFactory(1024, btree.Summarizer[model_filesystem_pb.FilePartView, model_filesystem_pb.FileSummaryView, uint64](sizeSummarizer{}))(t.Context())
+-		defer builder.Discard()
+-		for i := range 5000 {
+-			sizeBytes := uint64(i*7919%1000 + 1)
+-			chunkDigest := sha256.Sum256([]byte{byte(i % 3000 >> 8), byte(i % 3000)})
+-			require.NoError(t, builder.PushLeaf(
+-				model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[model_core.NoopReferenceMetadata]) protorecord.Built[model_filesystem_pb.FilePartView] {
+-					part := &model_filesystem_pb.FilePartBuilder{}
+-					if i%7 < 3 {
+-						part.SetHole((&wellknown.EmptyBuilder{}).Build())
+-					} else {
+-						part.SetChunkReference((&model_core_pb.DecodableReferenceBuilder{}).
+-							SetReference(patcher.AddReference(model_core.MetadataEntry[model_core.NoopReferenceMetadata]{
+-								LocalReference: object.MustNewSHA256V1LocalReference(hex.EncodeToString(chunkDigest[:]), uint32(sizeBytes), 0, 0, 0),
+-							})).
+-							Build())
+-					}
+-					return part.
+-						SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).
+-							SetTotalSizeBytes(sizeBytes).
+-							Build()).
+-						Build()
+-				}),
+-				sizeBytes,
+-			))
+-		}
+-		require.Equal(t, "7a2f633da800c793d8692a11d985a2aff4e8e8b4a5c0c2035d8c86a85983ff00", getRootDigest(t, builder))
+-	})
+-}
+-
+-func BenchmarkBuilder(b *testing.B) {
+-	// Build B-trees containing paths, using the chunking
+-	// parameters of bonanza_bazel. Small B-trees end up being
+-	// stored in their root, while large ones span many objects.
+-	newBuilder := newTestBuilderFactory(8*1024, btree.Summarizer[wellknown.StringValueView, wellknown.EmptyView, struct{}](btree.NoSummarizer[wellknown.StringValueView]{}))
+-	for _, pathsCount := range []int{10, 100, 1000, 10000} {
+-		paths := newTestPaths(pathsCount)
+-		b.Run(fmt.Sprintf("%d", pathsCount), func(b *testing.B) {
+-			for b.Loop() {
+-				builder := newBuilder(b.Context())
+-				pushTestPaths(b, builder, paths)
+-=======
+ 	testBuilderRootDigests(t, "Paths", 8*1024, pathsSummarizer, newTestPathsPusher, map[int]string{
+ 		0:     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+ 		1:     "9f2676f2bc3d4a21b54664ed165754e13d7deb2c9637642487d242512f735561",
+@@ -482,7 +380,6 @@ func benchmarkBuilder[
+ 			for b.Loop() {
+ 				builder := newBuilder(b.Context())
+ 				pushLeaves(b, builder)
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ 				root, err := builder.FinalizeList()
+ 				if err != nil {
+ 					b.Fatal(err)
+@@ -492,8 +389,6 @@ func benchmarkBuilder[
+ 		})
+ 	}
+ }
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-=======
+ 
+ func BenchmarkBuilder(b *testing.B) {
+ 	benchmarkBuilder(b, "Paths", pathsSummarizer, newTestPathsPusher)
+@@ -501,4 +396,3 @@ func BenchmarkBuilder(b *testing.B) {
+ 	benchmarkBuilder(b, "Holes", filePartsSummarizer, newTestHolesPusher)
+ 	benchmarkBuilder(b, "Chunks", filePartsSummarizer, newTestChunksPusher)
+ }
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+diff --git a/pkg/model/core/btree/prolly_chunker_factory.go b/pkg/model/core/btree/prolly_chunker_factory.go
+remerge CONFLICT (content): Merge conflict in pkg/model/core/btree/prolly_chunker_factory.go
+index 567ddcc0..1b6cad09 100644
+--- a/pkg/model/core/btree/prolly_chunker_factory.go
++++ b/pkg/model/core/btree/prolly_chunker_factory.go
+@@ -98,20 +98,16 @@ type prollyChunker[TNode builderNode, TMetadata model_core.ReferenceMetadata] st
+ 	// The hash of the node at index i, which is used to determine
+ 	// the suitability of placing a cut after it, and the ones
+ 	// before it. Hashes are only computed if the nodes are going to
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-	// be stored in at least two objects. Nodes after which no cut
+-	// can be placed have a hash of zero. As hashes are computed in
+-	// order, this list may be shorter than the list of nodes. It
+-	// is only shorter if findCutPoint() does not need any hashes,
+-	// as PushSingle() computes hashes under the same condition as
+-	// the one under which findCutPoint() uses them.
+-=======
+ 	// be stored in at least two objects. Just like
+ 	// cumulativeSizesBytes, this list may be shorter if the nodes
+ 	// don't have the minimum size.
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ 	hashes []uint64
+ 
++	// The number of leading nodes for which there is no need to
++	// compute a hash anymore, either because the hash has already
++	// been computed, or because no cut can be placed after them.
++	hashesComputed int
++
+ 	// Buffer for marshaling nodes when computing their hashes,
+ 	// which is reused to prevent allocating memory for every node.
+ 	marshaledNode []byte
+@@ -119,9 +115,9 @@ type prollyChunker[TNode builderNode, TMetadata model_core.ReferenceMetadata] st
+ 
+ // getNodeSizeBytes returns the size that a node contributes to the size
+ // of the object in which it is stored.
+-func (c *prollyChunker[TNode, TMetadata]) getNodeSizeBytes(node model_core.PatchedMessage[TNode, TMetadata]) int {
+-	messageSizeBytes, _ := node.Message.ComputeSize()
+-	return node.Patcher.GetReferencesSizeBytes() + c.factory.elementOverheadBytes + int(messageSizeBytes)
++func (c *prollyChunker[TNode, TMetadata]) getNodeSizeBytes(node TNode, patcher *model_core.ReferencePatcher[TMetadata]) int {
++	messageSizeBytes, _ := node.ComputeSize()
++	return patcher.GetReferencesSizeBytes() + c.factory.elementOverheadBytes + int(messageSizeBytes)
+ }
+ 
+ // isLargeEnough returns true if the nodes in range [start, end) may be
+@@ -131,14 +127,9 @@ func (c *prollyChunker[TNode, TMetadata]) getNodeSizeBytes(node model_core.Patch
+ func (c *prollyChunker[TNode, TMetadata]) isLargeEnough(start, end int) bool {
+ 	cf := c.factory
+ 	count := end - start
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-	return c.cumulativeSizesBytes[end]-c.cumulativeSizesBytes[start] >= cf.minimumSizeBytes &&
+-		(count >= 2 || (count == 1 && !c.nodes[start].IsParent()))
+-=======
+ 	return c.sizeBytes >= cf.minimumSizeBytes &&
+-		(count >= 2 || (count == 1 && !c.nodes[start].Message.IsParent())) &&
++		(count >= 2 || (count == 1 && !c.nodes[start].IsParent())) &&
+ 		c.cumulativeSizesBytes[end]-c.cumulativeSizesBytes[start] >= cf.minimumSizeBytes
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ }
+ 
+ // getFirstCutPoint returns the first position at which a cut may be
+@@ -177,16 +168,9 @@ func (c *prollyChunker[TNode, TMetadata]) PushSingle(node model_core.PatchedMess
+ 	// cuts are placed at the most optimal position, and the final
+ 	// object on this level respects the minimum number of objects
+ 	// and size.
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+-	messageSizeBytes32, _ := node.Message.ComputeSize()
+-	messageSizeBytes := int(messageSizeBytes32)
+-	sizeBytes := node.Patcher.GetReferencesSizeBytes() + c.factory.elementOverheadBytes + messageSizeBytes
+ 	c.nodes = append(c.nodes, node.Message)
+ 	c.patchers = append(c.patchers, node.Patcher)
+-	c.cumulativeSizesBytes = append(c.cumulativeSizesBytes, c.cumulativeSizesBytes[len(c.cumulativeSizesBytes)-1]+sizeBytes)
+-=======
+-	c.nodes = append(c.nodes, node)
+-	c.sizeBytes += c.getNodeSizeBytes(node)
++	c.sizeBytes += c.getNodeSizeBytes(node.Message, node.Patcher)
+ 	if c.sizeBytes < c.factory.minimumSizeBytes {
+ 		return nil
+ 	}
+@@ -197,12 +181,11 @@ func (c *prollyChunker[TNode, TMetadata]) PushSingle(node model_core.PatchedMess
+ 		c.cumulativeSizesBytes = append(c.cumulativeSizesBytes, 0)
+ 	}
+ 	for i := len(c.cumulativeSizesBytes) - 1; i < len(c.nodes)-1; i++ {
+-		c.cumulativeSizesBytes = append(c.cumulativeSizesBytes, c.cumulativeSizesBytes[i]+c.getNodeSizeBytes(c.nodes[i]))
++		c.cumulativeSizesBytes = append(c.cumulativeSizesBytes, c.cumulativeSizesBytes[i]+c.getNodeSizeBytes(c.nodes[i], c.patchers[i]))
+ 		c.hashes = append(c.hashes, 0)
+ 	}
+ 	c.cumulativeSizesBytes = append(c.cumulativeSizesBytes, c.sizeBytes)
+ 	c.hashes = append(c.hashes, 0)
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+ 
+ 	// Compute hashes of nodes that may need to be compared to
+ 	// determine where cuts are placed. Only do this if the nodes
+@@ -213,19 +196,17 @@ func (c *prollyChunker[TNode, TMetadata]) PushSingle(node model_core.PatchedMess
+ 	if !ok || !c.isLargeEnough(firstCutPoint, len(c.nodes)) {
+ 		return nil
+ 	}
+-	for i := len(c.hashes); i < len(c.nodes); i++ {
+-		hash := uint64(0)
+-		if i >= firstCutPoint-1 {
++	for ; c.hashesComputed < len(c.nodes); c.hashesComputed++ {
++		if c.hashesComputed >= firstCutPoint-1 {
+ 			hasher := fnv.New64a()
+-			references, _ := c.patchers[i].SortAndSetReferences()
++			references, _ := c.patchers[c.hashesComputed].SortAndSetReferences()
+ 			for _, reference := range references {
+ 				hasher.Write(reference.GetRawReference())
+ 			}
+-			c.marshaledNode = c.nodes[i].AppendTo(c.marshaledNode[:0])
++			c.marshaledNode = c.nodes[c.hashesComputed].AppendTo(c.marshaledNode[:0])
+ 			hasher.Write(c.marshaledNode)
+-			hash = hasher.Sum64()
++			c.hashes[c.hashesComputed] = hasher.Sum64()
+ 		}
+-		c.hashes = append(c.hashes, hash)
+ 	}
+ 	return nil
+ }
+@@ -360,16 +341,7 @@ func (c *prollyChunker[TNode, TMetadata]) PopMultiple(threshold PopThreshold) Po
+ 		Patchers: c.patchers[:cutPoint:cutPoint],
+ 	}
+ 	c.nodes = c.nodes[cutPoint:]
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+ 	c.patchers = c.patchers[cutPoint:]
+-	c.cumulativeSizesBytes = c.cumulativeSizesBytes[cutPoint:]
+-	cutSizeBytes := c.cumulativeSizesBytes[0]
+-	for i := range c.cumulativeSizesBytes {
+-		c.cumulativeSizesBytes[i] -= cutSizeBytes
+-	}
+-	c.hashes = c.hashes[min(cutPoint, len(c.hashes)):]
+-	return poppedNodes
+-=======
+ 	c.cumulativeSizesBytes = c.cumulativeSizesBytes[min(cutPoint, len(c.cumulativeSizesBytes)):]
+ 	c.sizeBytes = 0
+ 	if len(c.cumulativeSizesBytes) > 0 {
+@@ -381,8 +353,7 @@ func (c *prollyChunker[TNode, TMetadata]) PopMultiple(threshold PopThreshold) Po
+ 	}
+ 	c.hashes = c.hashes[min(cutPoint, len(c.hashes)):]
+ 	c.hashesComputed = max(c.hashesComputed-cutPoint, 0)
+-	return nodes
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
++	return poppedNodes
+ }
+ 
+ func (c *prollyChunker[TNode, TMetadata]) Discard() {
+diff --git a/pkg/proto/model/analysis/analysis_view.pb.go b/pkg/proto/model/analysis/analysis_view.pb.go
+remerge CONFLICT (content): Merge conflict in pkg/proto/model/analysis/analysis_view.pb.go
+index 4904dde1..a651306f 100644
+--- a/pkg/proto/model/analysis/analysis_view.pb.go
++++ b/pkg/proto/model/analysis/analysis_view.pb.go
+@@ -35156,7 +35156,6 @@ type ModuleExtensionRepos_Value_RepoNodeView = btree.NodeView[starlark.RepoView,
+ // ModuleExtensionRepos_Value_RepoNode_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.starlark.Repo,bonanza.model.analysis.RepoListSummary>.Parent.
+ type ModuleExtensionRepos_Value_RepoNode_ParentView = btree.Node_ParentView[starlark.RepoView, RepoListSummaryView]
+ 
+-<<<<<<< 432d91e2 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp)
+ // ModuleExtension_TagClass_TagNodeView is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.ModuleExtension.Tag,google.protobuf.Empty>.
+ type ModuleExtension_TagClass_TagNodeView = btree.NodeView[ModuleExtension_TagView, wellknown.EmptyView]
+ 
+@@ -35168,7 +35167,6 @@ type UsedModuleExtensions_Value_ModuleExtensionNodeView = btree.NodeView[ModuleE
+ 
+ // UsedModuleExtensions_Value_ModuleExtensionNode_ParentView is an alias of bonanza.model.core.btree.Node<bonanza.model.analysis.ModuleExtension,bonanza.model.analysis.ModuleExtensionListSummary>.Parent.
+ type UsedModuleExtensions_Value_ModuleExtensionNode_ParentView = btree.Node_ParentView[ModuleExtensionView, ModuleExtensionListSummaryView]
+-=======
+ // GetTargetListLeaf returns the message stored in field leaf, and whether it
+ // is set.
+ func GetTargetListLeaf(v TargetListView) (starlark.TargetView, bool) {
+@@ -35298,4 +35296,3 @@ func GetModuleExtensionRepos_Value_RepoNodeLeaf(v ModuleExtensionRepos_Value_Rep
+ 	message := v.GetLeaf()
+ 	return message, message.IsSet()
+ }
+->>>>>>> 523e3316 (Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp)
+#### ec7aefe59d604c26c4abf0dc3c72f4d19d48949a Use the typed readers and builder arena for lists of paths
+diff --git a/pkg/model/analysis/path_tree.go b/pkg/model/analysis/path_tree.go
+index cc669c22..a6bfbeea 100644
+--- a/pkg/model/analysis/path_tree.go
++++ b/pkg/model/analysis/path_tree.go
+@@ -25,8 +25,9 @@ func (c *baseComputer[TReference, TMetadata]) buildPathNodes(ctx context.Context
+ 		btree.Summarizer[wellknown.StringValueView, wellknown.EmptyView, struct{}](btree.NoSummarizer[wellknown.StringValueView]{}),
+ 	)
+ 	defer treeBuilder.Discard()
++	patcher := model_core.NewReferencePatcher[TMetadata]()
+ 	for _, path := range paths {
+-		if err := treeBuilder.PushLeaf(model_core.NewSimplePatchedMessage[TMetadata](wellknown.NewStringValue(path)), struct{}{}); err != nil {
++		if err := treeBuilder.PushLeaf(model_core.NewPatchedMessage(*(&wellknown.StringValueBuilder{}).SetValue(path), patcher), struct{}{}); err != nil {
+ 			return model_core.PatchedMessage[[]pathNode, TMetadata]{}, err
+ 		}
+ 	}
+@@ -36,13 +37,5 @@ func (c *baseComputer[TReference, TMetadata]) buildPathNodes(ctx context.Context
+ // readPathNodes returns all paths contained in a B-tree of type
+ // PathNode, in the order in which they are stored.
+ func readPathNodes[TReference any](ctx context.Context, analysisReaders *Readers[TReference], pathNodes model_core.Message[protorecord.RepeatedMessage[model_analysis_pb.PathNodeView], TReference]) ([]string, error) {
+-	var paths []string
+-	var errIter error
+-	for path := range btree.AllLeaves(ctx, analysisReaders.Path, pathNodes, &errIter) {
+-		paths = append(paths, path.Message.GetValue())
+-	}
+-	if errIter != nil {
+-		return nil, errIter
+-	}
+-	return paths, nil
++	return btree.CollectLeafValues(ctx, analysisReaders.Path, pathNodes, model_analysis_pb.GetPathNodeLeaf)
+ }

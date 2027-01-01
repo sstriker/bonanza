@@ -1,0 +1,26 @@
+total 21.10 s
+   20.2%     4.27s  GC background
+   15.5%     3.27s  (any protorecord code within 6 frames of leaf)
+   11.1%     2.34s  (malloc, any caller)
+    6.3%     1.33s  btree building (inclusive: marshal, hash, encrypt, upload)
+    5.5%     1.17s    of which affected paths (no crypto/upload)
+    4.3%     0.91s  validation
+    0.0%     0.01s  btree iteration/find
+ callers of validation
+     1.37%  model/evaluation.(*recursivelyComputingEnvironment).GetValue
+     0.66%  model/analysis.(*typedComputer).ComputeValue
+     0.57%  model/evaluation.(*RecursiveComputer).forEachCachedKey
+     0.47%  model/evaluation.(*RecursiveComputer).readLookupResult
+     0.38%  model/evaluation.(*recursivelyComputingEnvironment).getValueState
+     0.33%  model/analysis.(*typedComputer).IsLookup
+     0.14%  ?
+     0.14%  model/evaluation.(*RecursiveComputer).getOrCreateKeyStateLocked
+ callers of btree building (inclusive: marshal, hash, encrypt, upload)
+     2.65%  model/evaluation.(*RecursiveComputer).getKeysForSortedList
+     1.90%  model/evaluation.(*RecursiveComputer).getEvaluationsForSortedList
+     0.81%  model/filesystem.pushDirectoryEntryLeaf
+     0.47%  model/filesystem.CreateDirectory
+     0.43%  storage/object.ReferenceFormat.NewContents
+     0.05%  model/filesystem.simpleDirectoryMerkleTreeCapturer.CaptureDirectory
+ callers of btree iteration/find
+     0.05%  model/evaluation.(*RecursiveComputer).forEachCachedKey

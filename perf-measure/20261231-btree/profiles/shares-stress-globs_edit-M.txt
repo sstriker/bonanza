@@ -1,0 +1,14 @@
+total 8.73 s
+   47.8%     4.17s  (Glob computation, inclusive)
+   21.8%     1.90s  (any protorecord code within 6 frames of leaf)
+   12.5%     1.09s  GC background
+    6.8%     0.59s  (malloc, any caller)
+    6.0%     0.52s    of which affected paths (no crypto/upload)
+    3.4%     0.30s  btree building (inclusive: marshal, hash, encrypt, upload)
+    2.9%     0.25s  validation
+ callers of btree building (inclusive: marshal, hash, encrypt, upload)
+     3.21%  model/filesystem.CreateDirectory
+     0.23%  storage/object.ReferenceFormat.NewContents
+ callers of validation
+     2.75%  model/evaluation.(*recursivelyComputingEnvironment).GetValue
+     0.11%  ?

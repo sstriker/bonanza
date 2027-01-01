@@ -1,0 +1,18 @@
+* c138d81f Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/B
+* 095543b3 Store the tags of module extensions as B-trees
+* dda05d9a Store the module extensions of UsedModuleExtensions as a B-tree
+* f16da294 Discard the tags of used module extensions on failure
+* 517ea8ee Keep the tags of used module extensions as patched messages
+* 0fe5e5cb Do not compute summaries of predecessors in btree.Find()
+* 1801fa41 Store the packages of PackagesAtAndBelow as a B-tree
+* 98993667 Store the matched paths of Glob as a B-tree
+* ff4da3c9 Store the nodes and patchers of B-tree chunkers separately
+* 7df75d52 Sort outgoing references without boxing them
+* c99ce273 Add a test and benchmark for building B-trees
+* 966e6e9d Read the header of every leaf node once in AllLeaves()
+* b3358bb1 Test AllLeaves() on B-trees containing parents
+* fa1458a7 Add a benchmark for iterating the leaves of B-trees
+* 939be944 Make validating small records cheaper
+* 36e949bf Add a benchmark for validating many small messages
+* 4b73bc7a Add a benchmark for computing and reading Glob values
+* 398fe4ab Read the tests of test suites using the Starlark value readers

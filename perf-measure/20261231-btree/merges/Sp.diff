@@ -1,0 +1,19 @@
+#### afde948f76bc04e43c05b744c61da07331dd6c4d Merge remote-tracking branch 'origin/sstriker/20261231-btree-shape-validation' into perf/Sp
+#### b003fa8279cdd15937edc909bf3b460c36ca03ee Merge remote-tracking branch 'origin/sstriker/20261231-btree-typed-readers' into perf/Sp
+diff --git a/pkg/model/core/btree/all_leaves_test.go b/pkg/model/core/btree/all_leaves_test.go
+remerge CONFLICT (content): Merge conflict in pkg/model/core/btree/all_leaves_test.go
+index 6686a147..e6d6aa9b 100644
+--- a/pkg/model/core/btree/all_leaves_test.go
++++ b/pkg/model/core/btree/all_leaves_test.go
+@@ -18,10 +18,7 @@ import (
+ 	"bonanza.build/pkg/proto/encoding/protorecord/messagetype"
+ 	model_core_pb "bonanza.build/pkg/proto/model/core"
+ 	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
+-<<<<<<< afde948f (Merge remote-tracking branch 'origin/sstriker/20261231-btree-shape-validation' into perf/Sp)
+ 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
+-=======
+->>>>>>> 298ccd73 (Use generated getters to read lists of strings)
+ 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
+ 	"bonanza.build/pkg/storage/object"
+ 
+#### 523e331606d62bef47b6ed1b6e9cfda30f9480c4 Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp

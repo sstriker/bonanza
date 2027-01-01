@@ -1,0 +1,22 @@
+# All 20,000 files, listed in full by one target.
+filegroup(
+    name = "all_files",
+    srcs = glob(
+        ["**/*.txt"],
+        exclude = ["nonexistent/**"],
+    ),
+    visibility = ["//visibility:public"],
+)
+
+# Globs over the same files that each match a part of them.
+[
+    filegroup(
+        name = "digit_%d" % i,
+        srcs = glob(
+            ["dir_*%d/**/*.txt" % i],
+            exclude = ["nonexistent/**"],
+        ),
+        visibility = ["//visibility:public"],
+    )
+    for i in range(10)
+]

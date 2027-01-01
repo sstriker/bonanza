@@ -1,0 +1,35 @@
+total 272.47 s
+   12.8%    34.92s  (any protorecord code within 6 frames of leaf)
+   11.0%    29.87s  (malloc, any caller)
+   10.6%    28.76s  GC background
+   10.5%    28.48s  btree building (inclusive: marshal, hash, encrypt, upload)
+    4.3%    11.63s    of which affected paths (no crypto/upload)
+    3.8%    10.28s  validation
+    0.4%     0.98s  btree iteration/find
+ callers of btree building (inclusive: marshal, hash, encrypt, upload)
+     8.22%  model/evaluation.(*RecursiveComputer).getEvaluationsForSortedList
+     1.42%  storage/object.ReferenceFormat.NewContents
+     0.61%  model/evaluation.(*RecursiveComputer).getKeysForSortedList
+     0.14%  model/filesystem.CreateDirectory
+     0.03%  model/evaluation.init
+     0.01%  model/analysis.(*baseComputer).ComputeModuleExtensionReposValue
+     0.01%  storage/object.(*referenceStatsComputer).addChildReference
+     0.00%  model/starlark.(*repositoryRule).CallInternal
+ callers of validation
+     2.09%  ?
+     0.50%  model/evaluation.(*recursivelyComputingEnvironment).GetValue
+     0.33%  model/evaluation.(*RecursiveComputer).readLookupResult
+     0.26%  model/evaluation.(*variableDependenciesUploadedValueState).getGraphlet
+     0.15%  model/evaluation.(*RecursiveComputer).forEachCachedKey
+     0.13%  model/analysis.(*typedComputer).ComputeValue
+     0.05%  model/evaluation.GetErasedKeyReference
+     0.04%  model/evaluation.(*recursivelyComputingEnvironment).getValueState
+ callers of btree iteration/find
+     0.31%  model/evaluation.(*RecursiveComputer).forEachCachedKey
+     0.01%  model/analysis.(*baseComputer).lookupTargetDefinitionInTargetList
+     0.01%  model/analysis.baseComputer.ComputeCanonicalRepoNameValue
+     0.01%  model/analysis.getBuildSettingValueFromConfiguration
+     0.00%  model/analysis.(*baseComputer).ComputeModuleExtensionRepoValue
+     0.00%  model/starlark.LookupPackageGroupPackage
+     0.00%  model/analysis.(*baseComputer).ComputeTargetOutputValue
+     0.00%  model/analysis.(*baseComputer).ComputeTargetActionValue

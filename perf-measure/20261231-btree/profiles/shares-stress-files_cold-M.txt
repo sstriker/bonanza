@@ -1,0 +1,32 @@
+total 36.49 s
+   19.4%     7.08s  GC background
+   17.9%     6.52s  (any protorecord code within 6 frames of leaf)
+   13.7%     5.00s  (malloc, any caller)
+    7.9%     2.90s    of which affected paths (no crypto/upload)
+    6.1%     2.21s  validation
+    4.6%     1.67s  btree building (inclusive: marshal, hash, encrypt, upload)
+    1.4%     0.50s  btree iteration/find
+    0.4%     0.15s  (Glob computation, inclusive)
+ callers of validation
+     2.27%  model/evaluation.(*recursivelyComputingEnvironment).GetValue
+     1.59%  ?
+     0.69%  model/evaluation.(*recursivelyComputingEnvironment).getValueState
+     0.58%  model/analysis.(*typedComputer).ComputeValue
+     0.25%  model/analysis.(*typedComputer).IsLookup
+     0.11%  model/starlark.AllStructFields
+     0.08%  model/evaluation.(*RecursiveComputer).getOrCreateKeyStateLocked
+     0.05%  model/starlark.decodeDepset
+ callers of btree building (inclusive: marshal, hash, encrypt, upload)
+     1.89%  model/evaluation.(*RecursiveComputer).getKeysForSortedList
+     1.29%  model/evaluation.(*RecursiveComputer).getEvaluationsForSortedList
+     0.49%  model/filesystem.CreateDirectory
+     0.27%  storage/object.ReferenceFormat.NewContents
+     0.19%  model/starlark.(*depsetChildrenEncoder).pushUniqueElement
+     0.14%  model/starlark.(*Struct).EncodeStructFields
+     0.08%  model/analysis.(*baseComputer).buildPackageDeclarations
+     0.08%  model/starlark.(*DepsetContents).EncodeList
+ callers of btree iteration/find
+     1.01%  model/analysis.(*baseComputer).lookupTargetDefinitionInTargetList
+     0.19%  model/starlark.AllStructFields
+     0.14%  model/starlark.(*storedSequence).Iterate
+     0.03%  model/analysis.buildFilesInDepset

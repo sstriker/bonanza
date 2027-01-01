@@ -1,0 +1,52 @@
+diff --git a/.bazelrc b/.bazelrc
+index 86135495..e59298ae 100644
+--- a/.bazelrc
++++ b/.bazelrc
+@@ -4,7 +4,6 @@ common --protocopt=--fatal_warnings
+ common --repo_env=DO_NOT_TRACK=1
+ # Lets tests run when the target platform is one of the rules_go
+ # platforms, as the GitHub workflows do. See bb-storage's .bazelrc.
+-common --host_platform=@com_github_buildbarn_bb_storage//tools/platforms:host
+ test --enable_runfiles
+ 
+ # Sign pushed container images and attest their SBOMs using keyless
+@@ -12,3 +11,16 @@ test --enable_runfiles
+ # OIDC identity token ('id-token: write').
+ common:sign --@rules_img//img/settings:sign=enabled
+ common:sign --@rules_img//img/settings:sign_setting=@com_github_buildbarn_bb_storage//tools:cosign_keyless
++common --remote_cache=unix:///home/user/bench/run/bonanza_demo/bonanza_storage_frontend.sock
++common --remote_executor=unix:///home/user/bench/run/bonanza_demo/bonanza_scheduler_clients.sock
++common --remote_encryption_seed=<base64 of 32 random bytes>
++common --remote_executor_builder_pkix_public_key=MCowBQYDK2VuAyEAE+onXE9lGj+1ykKMdYJ7ORbbGvDg6mXwX9H90afmdDI=
++common --remote_executor_fetcher_pkix_public_key=MCowBQYDK2VuAyEA4TFZl07r2DStbhdLuI3C6zU36syOXo0K9WXFOthelW4=
++common --remote_executor_client_private_key=/home/user/bench/M/deployments/demo/bonanza_bazel.key.pem
++common --remote_executor_client_certificate_chain=/home/user/bench/M/deployments/demo/bonanza_bazel.cert.pem
++common --repo_platform=linux
++common --repo_platform_exec_pkix_public_key=linux=MCowBQYDK2VuAyEAM6QayAzb9lMiEsUBmrMV3ICThaM5NLGv0QnyC3H9hWw=
++common --repo_platform_os_arch=linux=amd64
++common --repo_platform_os_name=linux=linux
++common --repo_strategy=linux
++common --repo_env=PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
+diff --git a/MODULE.bazel b/MODULE.bazel
+index 2a47d5e5..8635198c 100644
+--- a/MODULE.bazel
++++ b/MODULE.bazel
+@@ -208,3 +208,4 @@ npm.npm_translate_lock(
+     pnpm_lock = "//:pnpm-lock.yaml",
+ )
+ use_repo(npm, "build_bonanza_npm")
++register_execution_platforms("//measure_platforms:exec")
+diff --git a/measure_platforms/BUILD.bazel b/measure_platforms/BUILD.bazel
+new file mode 100644
+index 00000000..2c93d685
+--- /dev/null
++++ b/measure_platforms/BUILD.bazel
+@@ -0,0 +1,8 @@
++platform(
++    name = "exec",
++    constraint_values = [
++        "@platforms//cpu:x86_64",
++        "@platforms//os:linux",
++    ],
++    exec_properties = {"pkix_public_key": "MCowBQYDK2VuAyEAM6QayAzb9lMiEsUBmrMV3ICThaM5NLGv0QnyC3H9hWw="},
++)

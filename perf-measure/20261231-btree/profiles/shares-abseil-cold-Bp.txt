@@ -1,0 +1,32 @@
+total 26.52 s
+   20.7%     5.48s  (any protorecord code within 6 frames of leaf)
+   16.5%     4.38s  (malloc, any caller)
+   12.7%     3.36s    of which affected paths (no crypto/upload)
+   10.9%     2.90s  validation
+    7.8%     2.08s  GC background
+    3.4%     0.91s  btree building (inclusive: marshal, hash, encrypt, upload)
+    0.8%     0.22s  btree iteration/find
+ callers of validation
+     6.60%  model/evaluation.(*recursivelyComputingEnvironment).GetValue
+     2.64%  ?
+     0.49%  model/evaluation.(*recursivelyComputingEnvironment).getValueState
+     0.26%  model/starlark.AllStructFields
+     0.15%  model/starlark.getTopLevelFuncode
+     0.15%  model/analysis.(*typedComputer).ComputeValue
+     0.11%  model/starlark.DecodeFuncode
+     0.08%  model/evaluation.(*RecursiveComputer).getOrCreateKeyStateLocked
+ callers of btree building (inclusive: marshal, hash, encrypt, upload)
+     0.57%  model/filesystem.CreateDirectory
+     0.57%  model/evaluation.(*RecursiveComputer).getKeysForSortedList
+     0.41%  model/filesystem.pushDirectoryEntryLeaf
+     0.30%  model/starlark.encodeDict
+     0.26%  storage/object.ReferenceFormat.NewContents
+     0.26%  model/evaluation.(*RecursiveComputer).getEvaluationsForSortedList
+     0.23%  model/starlark.EncodeListElements
+     0.23%  model/starlark.(*depsetChildrenEncoder).pushUniqueElement
+ callers of btree iteration/find
+     0.34%  model/starlark.getTopLevelFuncode
+     0.23%  model/starlark.AllStructFields
+     0.19%  model/starlark.(*storedSequence).Iterate
+     0.04%  model/starlark.AllDictLeafEntries
+     0.04%  model/starlark.AllListLeafElements

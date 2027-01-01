@@ -1,0 +1,28 @@
+total 10.26 s
+   22.3%     2.29s  (any protorecord code within 6 frames of leaf)
+   11.9%     1.22s    of which affected paths (no crypto/upload)
+   11.2%     1.15s  (malloc, any caller)
+    9.6%     0.98s  validation
+    6.9%     0.71s  GC background
+    5.3%     0.54s  btree building (inclusive: marshal, hash, encrypt, upload)
+    1.4%     0.14s  btree iteration/find
+ callers of btree building (inclusive: marshal, hash, encrypt, upload)
+     2.05%  model/evaluation.(*RecursiveComputer).getEvaluationsForSortedList
+     1.75%  model/evaluation.(*RecursiveComputer).getKeysForSortedList
+     0.88%  model/filesystem.CreateDirectory
+     0.39%  storage/object.ReferenceFormat.NewContents
+     0.10%  model/starlark.EncodeListElements
+     0.10%  model/filesystem.newDirectoryEntriesBTreeBuilder
+ callers of validation
+     4.09%  model/evaluation.(*recursivelyComputingEnvironment).GetValue
+     3.70%  ?
+     0.58%  model/analysis.(*typedComputer).ComputeValue
+     0.29%  model/evaluation.(*recursivelyComputingEnvironment).getValueState
+     0.10%  model/analysis.(*baseComputer).ComputeTargetValue
+     0.10%  model/evaluation.(*RecursiveComputer).getEvaluationsForSortedList
+     0.10%  model/analysis.(*baseComputer).ComputeCompiledBzlFileGlobalValue
+     0.10%  model/evaluation.(*RecursiveComputer).startCacheLookup
+ callers of btree iteration/find
+     0.88%  model/analysis.(*baseComputer).lookupTargetDefinitionInTargetList
+     0.29%  model/evaluation.(*RecursiveComputer).forEachCachedKey
+     0.19%  model/analysis.baseComputer.ComputeCanonicalRepoNameValue

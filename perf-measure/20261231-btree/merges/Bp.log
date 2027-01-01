@@ -1,0 +1,50 @@
+* ec7aefe5 Use the typed readers and builder arena for lists of paths
+*   011c1d8a Merge branch 'perf/Sp' into perf/Bp
+|\  
+| *   523e3316 Merge remote-tracking branch 'origin/sstriker/20261231-btree-builder-arena' into perf/Sp
+| |\  
+| | * a0a2b8ab Provide leaves of B-trees as builders
+| | * c2389bd3 Marshal small leaves of B-trees immediately
+| | * 15a5991e Add an arena for storing payloads in marshaled form
+| | * 1f2f9dc4 Don't track the sizes of B-tree nodes if there are too few
+| | * c05ffd07 Sort outgoing references without boxing them
+| | * 29a84259 Add tests and benchmarks for building B-trees
+| *   b003fa82 Merge remote-tracking branch 'origin/sstriker/20261231-btree-typed-readers' into perf/Sp
+| |\  
+| | * 298ccd73 Use generated getters to read lists of strings
+| | * 24c88b0d Allow generated getters to be used to iterate B-trees
+| | * a7b4db74 Generate getters for fields of instances of templates
+| | * 7dcdd183 Let the compiler inline GetOnlyRecordMessage()
+| | * ca0e3f6f Let tests generate random B-trees with any type of leaves
+| | * a4689607 Benchmark obtaining the values of the leaves of B-trees
+| * | afde948f Merge remote-tracking branch 'origin/sstriker/20261231-btree-shape-validation' into perf/Sp
+| * | 82a2b4a5 Validate messages only holding a scalar without parsing them
+| * | 4d86ff79 Validate messages in fields without using a callback
+| * | bc68c1db Benchmark reading B-trees with more types of nodes
+| |/  
+| * c6f95c3e Iterate B-trees using cursors
+| * 73c0b1f0 Add a cursor for iterating lists sequentially
+| * 30e05b60 Let lists of a single value know their length
+| * 48adafe8 Test AllLeaves() against a reference implementation
+| * 22d8704f Benchmark reading B-trees that are stored in objects
+| * f621534f Don't decode the headers of records holding a single field
+| * eca28e85 Add a benchmark for iterating the leaves of B-trees
+| * 68deaac1 Add a benchmark for validating many small messages
+* 432d91e2 Merge remote-tracking branch 'origin/sstriker/20261231-btree-lists-modules' into perf/Bp
+* 095543b3 Store the tags of module extensions as B-trees
+* dda05d9a Store the module extensions of UsedModuleExtensions as a B-tree
+* f16da294 Discard the tags of used module extensions on failure
+* 517ea8ee Keep the tags of used module extensions as patched messages
+* 0fe5e5cb Do not compute summaries of predecessors in btree.Find()
+* 1801fa41 Store the packages of PackagesAtAndBelow as a B-tree
+* 98993667 Store the matched paths of Glob as a B-tree
+* ff4da3c9 Store the nodes and patchers of B-tree chunkers separately
+* 7df75d52 Sort outgoing references without boxing them
+* c99ce273 Add a test and benchmark for building B-trees
+* 966e6e9d Read the header of every leaf node once in AllLeaves()
+* b3358bb1 Test AllLeaves() on B-trees containing parents
+* fa1458a7 Add a benchmark for iterating the leaves of B-trees
+* 939be944 Make validating small records cheaper
+* 36e949bf Add a benchmark for validating many small messages
+* 4b73bc7a Add a benchmark for computing and reading Glob values
+* 398fe4ab Read the tests of test suites using the Starlark value readers
