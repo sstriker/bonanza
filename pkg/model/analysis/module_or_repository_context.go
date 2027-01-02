@@ -116,8 +116,12 @@ type moduleOrRepositoryContext[TReference object.BasicReference, TMetadata model
 	// other repos, meaning the presence of external/${repo} in the
 	// input root does not imply that the repo has been accessed.
 	loadedSourceTreePaths map[string]struct{}
-	patchedFiles          filesystem.FileReader
-	patchedFilesWriter    *model_filesystem.SectionWriter
+	// Targets that the repository rule may access as if their
+	// outputs were source files. It is not set for module
+	// extensions.
+	outputs            *repositoryRuleOutputs[TReference, TMetadata]
+	patchedFiles       filesystem.FileReader
+	patchedFilesWriter *model_filesystem.SectionWriter
 }
 
 // newModuleOrRepositoryContext creates the context in which a module
@@ -509,17 +513,28 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) getPartialRepoDirec
 	return repoDirectory, components
 }
 
-// maybePreloadPath loads a path inside a repo that is only partially
-// present in the input root. This is not strictly necessary, as the
-// contents of such repos are loaded on demand while resolving paths.
-// However, loading the path in its entirety prevents the need for
-// loading each of its components separately.
+// maybePreloadPath ensures that a path that is about to be accessed is
+// present in the input root. If it is the output of a target, the target
+// is built.
 //
 // This should only be called by operations that access the path, as
 // it causes the module extension or repository rule to depend on the
 // contents of the path. Merely constructing a path (e.g., using
 // repository_ctx.path()) should not cause any data to be loaded.
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybePreloadPath(p *model_starlark.BarePath) error {
+	if err := mrc.maybePreloadSourcePath(p); err != nil {
+		return err
+	}
+	return mrc.maybeLoadOutput(p)
+}
+
+// maybePreloadSourcePath loads a path inside a repo that is only
+// partially present in the input root. This is not strictly necessary,
+// as the contents of such repos are loaded on demand while resolving
+// paths.
+// However, loading the path in its entirety prevents the need for
+// loading each of its components separately.
+func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) maybePreloadSourcePath(p *model_starlark.BarePath) error {
 	repoDirectory, components := mrc.getPartialRepoDirectory(p)
 	if repoDirectory == nil || len(components) < 2 {
 		return nil
@@ -1127,6 +1142,9 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doExecute(thread *e
 	// command. Ensure that all repos that have been accessed are
 	// present in the input root in their entirety.
 	if err := mrc.completeAddedExternalRepos(); err != nil {
+		return nil, err
+	}
+	if err := mrc.loadAddedOutputs(); err != nil {
 		return nil, err
 	}
 
@@ -2263,6 +2281,12 @@ type externalRepoAddingPathUnpackerInto[TReference object.BasicReference, TMetad
 func (ui *externalRepoAddingPathUnpackerInto[TReference, TMetadata]) maybeAddExternalRepo(bp *model_starlark.BarePath) error {
 	mrc := ui.context
 	if components := bp.GetRelativeTo(mrc.externalPath); len(components) >= 1 {
+		if mrc.outputs != nil {
+			key := components.GetUNIXString()
+			if _, ok := mrc.outputs.targets[key]; ok {
+				mrc.outputs.addedPaths[key] = bp
+			}
+		}
 		return mrc.maybeAddExternalRepo(components[0])
 	}
 	return nil

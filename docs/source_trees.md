@@ -321,6 +321,38 @@ As multiple values may contain parts of the same repo, the input root
 keeps track of which repos have been added in full, instead of checking
 whether `external/${repo}` exists.
 
+Labels contained in the attributes of a repo rule may also refer to
+targets. If the repo rule accesses such a label, and no source file with
+that name exists, the target is built. Its output is then placed in the
+input root at the location at which the source file would have resided.
+This allows existing repo rules to use files that are generated as part
+of the build:
+
+```python
+http_archive(
+    name = "mylib",
+    build_file = "//:mylib_build_file",  # Created by an action.
+    ...
+)
+```
+
+If there is no such target either, the file does not exist. Repo rules
+can therefore still be provided labels of optional files.
+
+The target must have exactly one file in `DefaultInfo.files`, which may
+be a directory. As repos don't have a configuration, it is built using
+the default values of all build settings. This also means that there is
+no target platform. Targets that need one can be declared using a rule
+that applies a transition. If its outcome is equal to the configuration
+that is used by the rest of the build, no targets are built twice.
+
+Only labels contained in attributes are considered, so that the targets
+on which a repo may depend are known without evaluating the repo rule.
+For the same reason that Bazel cannot support this (i.e., repos need to
+be fetched before targets can be built), this is not provided to module
+extensions. Repos that depend on themselves are reported as cyclic
+dependencies.
+
 Once the repo rule completes, its symbolic links are made relative and
 files on the repo platform are captured (see [The
 `copied_from_repo_platform` repo](#the-copied_from_repo_platform-repo)).
