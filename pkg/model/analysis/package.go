@@ -52,7 +52,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputePackageValue(ctx context.Co
 // BUILD.bazel file to obtain the targets and macro instances declared
 // within.
 func (c *baseComputer[TReference, TMetadata]) computeTopLevelPackageValue(ctx context.Context, canonicalPackage label.CanonicalPackage, e PackageEnvironment[TReference, TMetadata], analysisEncoders *Encoders[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata]) (PatchedPackageValue[TMetadata], error) {
-	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
+	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e)
 	if err != nil {
 		return PatchedPackageValue[TMetadata]{}, err
 	}
@@ -443,7 +443,7 @@ func (r *existingRulesResolver[TReference, TMetadata]) ForEachExistingRule(yield
 // macro instance.
 func (c *baseComputer[TReference, TMetadata]) computeMacroInstancePackageValue(ctx context.Context, canonicalPackage label.CanonicalPackage, macroInstanceNameSuffixes []string, e PackageEnvironment[TReference, TMetadata], analysisEncoders *Encoders[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata]) (PatchedPackageValue[TMetadata], error) {
 	analysisReaders := &analysisEncoders.Readers
-	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
+	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e)
 	if err != nil {
 		return PatchedPackageValue[TMetadata]{}, err
 	}

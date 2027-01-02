@@ -218,9 +218,10 @@ func getStringListValue[TReference object.BasicReference](ctx context.Context, v
 
 // valueEncodingEnvironment contains the methods of an Environment
 // that are needed to encode Starlark values.
-type valueEncodingEnvironment[TReference any, TMetadata model_core.ReferenceMetadata] interface {
+type valueEncodingEnvironment[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] interface {
 	model_core.ObjectManager[TReference, TMetadata]
 	FileCreationParametersObjectGetter
+	StarlarkValueEncodersObjectGetter[TReference, TMetadata]
 }
 
 // valueEncodingOptionsFactory can be used to create instances of
@@ -245,12 +246,14 @@ func (c *baseComputer[TReference, TMetadata]) btreeOptions(capturer model_core.C
 
 // newValueEncodingOptionsFactory creates a valueEncodingOptionsFactory,
 // obtaining all of its dependencies from the environment.
-func (c *baseComputer[TReference, TMetadata]) newValueEncodingOptionsFactory(e valueEncodingEnvironment[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata]) (*valueEncodingOptionsFactory[TReference, TMetadata], error) {
+func (c *baseComputer[TReference, TMetadata]) newValueEncodingOptionsFactory(e valueEncodingEnvironment[TReference, TMetadata]) (*valueEncodingOptionsFactory[TReference, TMetadata], error) {
+	starlarkValueEncoders, gotStarlarkValueEncoders := getStarlarkValueEncoders(e)
+
 	// Strings that are too large to be stored inline are stored
 	// using the same parameters as files, so that they can share
 	// data with files.
-	fileCreationParameters, ok := e.GetFileCreationParametersObject(&model_analysis_pb.FileCreationParameters_KeyBuilder{})
-	if !ok {
+	fileCreationParameters, gotFileCreationParameters := e.GetFileCreationParametersObject(&model_analysis_pb.FileCreationParameters_KeyBuilder{})
+	if !gotStarlarkValueEncoders || !gotFileCreationParameters {
 		return nil, evaluation.ErrMissingDependency
 	}
 	return &valueEncodingOptionsFactory[TReference, TMetadata]{

@@ -73,11 +73,7 @@ func (c *baseComputer[TReference, TMetadata]) newReferenceEqualIdentifierGenerat
 
 func (c *baseComputer[TReference, TMetadata]) ComputeCompiledBzlFileValue(ctx context.Context, key model_analysis_pb.CompiledBzlFile_KeyView, e CompiledBzlFileEnvironment[TReference, TMetadata]) (PatchedCompiledBzlFileValue[TMetadata], error) {
 	starlarkValueEncoders, gotStarlarkValueEncoders := getStarlarkValueEncoders(e)
-
-	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
-	if err != nil {
-		return PatchedCompiledBzlFileValue[TMetadata]{}, err
-	}
+	valueEncodingOptionsFactory, valueEncodingOptionsFactoryErr := c.newValueEncodingOptionsFactory(e)
 
 	canonicalLabel, err := label.NewCanonicalLabel(key.GetLabel())
 	if err != nil {
@@ -86,6 +82,9 @@ func (c *baseComputer[TReference, TMetadata]) ComputeCompiledBzlFileValue(ctx co
 
 	if !gotStarlarkValueEncoders {
 		return PatchedCompiledBzlFileValue[TMetadata]{}, evaluation.ErrMissingDependency
+	}
+	if valueEncodingOptionsFactoryErr != nil {
+		return PatchedCompiledBzlFileValue[TMetadata]{}, valueEncodingOptionsFactoryErr
 	}
 	valueReaders := &starlarkValueEncoders.Readers
 	builtinsModuleNames := key.GetBuiltinsModuleNames().ToSlice()
@@ -304,3 +303,7 @@ func (c *baseComputer[TReference, TMetadata]) getBuildFileBuiltins(thread *eval.
 	}
 	return allRules, nil
 }
+
+// CompiledBzlFileEnvironmentForTesting is used to generate mocks
+// for testing ComputeCompiledBzlFileValue().
+type CompiledBzlFileEnvironmentForTesting CompiledBzlFileEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

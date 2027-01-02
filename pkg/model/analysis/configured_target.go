@@ -197,7 +197,7 @@ func (c *baseComputer[TReference, TMetadata]) mapStructFields(
 	fieldMapper func(name string, value model_core.Message[model_starlark_pb.ValueView, TReference]) (any, error),
 ) (model_core.PatchedMessage[*model_starlark_pb.StructBuilder, TMetadata], error) {
 	valueReaders := &starlarkValueEncoders.Readers
-	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
+	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e)
 	if err != nil {
 		return model_core.PatchedMessage[*model_starlark_pb.StructBuilder, TMetadata]{}, err
 	}
@@ -428,11 +428,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeConfiguredTargetValue(ctx c
 
 	analysisEncoders, gotAnalysisEncoders := getAnalysisEncoders(e)
 	starlarkValueEncoders, gotStarlarkValueEncoders := getStarlarkValueEncoders(e)
-
-	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
-	if err != nil {
-		return PatchedConfiguredTargetValue[TMetadata]{}, err
-	}
+	valueEncodingOptionsFactory, valueEncodingOptionsFactoryErr := c.newValueEncodingOptionsFactory(e)
 
 	targetLabel, err := label.NewCanonicalLabel(key.Message.GetLabel())
 	if err != nil {
@@ -443,6 +439,9 @@ func (c *baseComputer[TReference, TMetadata]) ComputeConfiguredTargetValue(ctx c
 		SetLabel(targetLabel.String()))
 	if !emptyDefaultInfoValue.IsSet() || !targetValue.IsSet() || !gotAnalysisEncoders || !gotStarlarkValueEncoders {
 		return PatchedConfiguredTargetValue[TMetadata]{}, evaluation.ErrMissingDependency
+	}
+	if valueEncodingOptionsFactoryErr != nil {
+		return PatchedConfiguredTargetValue[TMetadata]{}, valueEncodingOptionsFactoryErr
 	}
 	if !targetValue.Message.GetDefinition().IsSet() {
 		return PatchedConfiguredTargetValue[TMetadata]{}, errors.New("target does not exist")

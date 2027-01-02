@@ -178,12 +178,10 @@ func (usedModuleExtensionExtractingModuleDotBazelHandler[TReference, TMetadata])
 
 func (c *baseComputer[TReference, TMetadata]) ComputeUsedModuleExtensionsValue(ctx context.Context, key model_analysis_pb.UsedModuleExtensions_KeyView, e UsedModuleExtensionsEnvironment[TReference, TMetadata]) (PatchedUsedModuleExtensionsValue[TMetadata], error) {
 	analysisEncoders, gotAnalysisEncoders := getAnalysisEncoders(e)
-	starlarkValueEncoders, gotStarlarkValueEncoders := getStarlarkValueEncoders(e)
-
-	if !gotAnalysisEncoders || !gotStarlarkValueEncoders {
+	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e)
+	if !gotAnalysisEncoders {
 		return PatchedUsedModuleExtensionsValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
-	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
 	if err != nil {
 		return PatchedUsedModuleExtensionsValue[TMetadata]{}, err
 	}

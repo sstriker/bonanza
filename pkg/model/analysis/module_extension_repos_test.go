@@ -6,6 +6,7 @@ import (
 	"bonanza.build/pkg/encoding/protorecord"
 	"bonanza.build/pkg/encoding/protorecord/protorecordtest"
 	model_core "bonanza.build/pkg/model/core"
+	"bonanza.build/pkg/model/evaluation"
 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
 	model_core_btree_pb "bonanza.build/pkg/proto/model/core/btree"
 	model_starlark_pb "bonanza.build/pkg/proto/model/starlark"
@@ -110,5 +111,22 @@ def _ext_impl(mctx):
 			Return(testMessageBuilderView[model_analysis_pb.CompiledBzlFile_ValueView](model_core.Nested(program, (&model_analysis_pb.CompiledBzlFile_ValueBuilder{}).
 				SetCompiledProgram(protorecordtest.EmbedWithSameLinks(program.Message))))).AnyTimes()
 		requireHubRepo(t, e, "rules++abcdef+ext", "@@rules+//ext")
+	})
+
+	t.Run("MissingStarlarkValueEncoders", func(t *testing.T) {
+		// Evaluation should be restarted if the encoders are
+		// missing, while the other parameters are available.
+		e := NewMockModuleExtensionReposEnvironmentForTesting(ctrl)
+		e.EXPECT().GetAnalysisEncodersObject(gomock.Any()).Return(bct.newAnalysisEncoders(), true)
+		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).Return(nil, false).MinTimes(1)
+		e.EXPECT().GetFileCreationParametersObject(gomock.Any()).Return(nil, true)
+
+		_, err := bct.computer.ComputeModuleExtensionReposValue(
+			ctx,
+			testBuilderView[model_analysis_pb.ModuleExtensionRepos_KeyView]((&model_analysis_pb.ModuleExtensionRepos_KeyBuilder{}).
+				SetModuleExtension("rules_foo++abcdef+ext")),
+			e,
+		)
+		require.Equal(t, evaluation.ErrMissingDependency, err)
 	})
 }

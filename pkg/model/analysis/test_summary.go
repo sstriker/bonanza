@@ -78,7 +78,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeTestSummaryValue(ctx contex
 		environment: e,
 	}
 	for i, configuration := range key.GetConfigurations().All() {
-		targetPlatformConfigurationReference, err := c.createInitialConfiguration(ctx, e, analysisEncoders, starlarkValueEncoders, thread, rootPackage, configuration)
+		targetPlatformConfigurationReference, err := c.createInitialConfiguration(ctx, e, analysisEncoders, thread, rootPackage, configuration)
 		if err != nil {
 			if !errors.Is(err, evaluation.ErrMissingDependency) {
 				return PatchedTestSummaryValue[TMetadata]{}, fmt.Errorf("failed to create initial configuration for configuration at index %d: %w", i, err)

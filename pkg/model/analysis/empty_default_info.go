@@ -14,18 +14,16 @@ import (
 
 func (c *baseComputer[TReference, TMetadata]) ComputeEmptyDefaultInfoValue(ctx context.Context, key model_analysis_pb.EmptyDefaultInfo_KeyView, e EmptyDefaultInfoEnvironment[TReference, TMetadata]) (PatchedEmptyDefaultInfoValue[TMetadata], error) {
 	starlarkValueEncoders, gotStarlarkValueEncoders := getStarlarkValueEncoders(e)
-
-	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
-	if err != nil {
-		return PatchedEmptyDefaultInfoValue[TMetadata]{}, err
-	}
-
+	valueEncodingOptionsFactory, valueEncodingOptionsFactoryErr := c.newValueEncodingOptionsFactory(e)
 	allBuiltinsModulesNames := e.GetBuiltinsModuleNamesValue(&model_analysis_pb.BuiltinsModuleNames_KeyBuilder{})
 	defaultInfoProviderIdentifierStr := defaultInfoProviderIdentifier.String()
 	defaultInfoProviderValue := e.GetCompiledBzlFileGlobalValue((&model_analysis_pb.CompiledBzlFileGlobal_KeyBuilder{}).
 		SetIdentifier(defaultInfoProviderIdentifierStr))
 	if !allBuiltinsModulesNames.IsSet() || !defaultInfoProviderValue.IsSet() || !gotStarlarkValueEncoders {
 		return PatchedEmptyDefaultInfoValue[TMetadata]{}, evaluation.ErrMissingDependency
+	}
+	if valueEncodingOptionsFactoryErr != nil {
+		return PatchedEmptyDefaultInfoValue[TMetadata]{}, valueEncodingOptionsFactoryErr
 	}
 
 	// Construct the provider object.
@@ -64,3 +62,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeEmptyDefaultInfoValue(ctx c
 		encodedDefaultInfoBuilder.Patcher,
 	), nil
 }
+
+// EmptyDefaultInfoEnvironmentForTesting is used to generate mocks
+// for testing ComputeEmptyDefaultInfoValue().
+type EmptyDefaultInfoEnvironmentForTesting EmptyDefaultInfoEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

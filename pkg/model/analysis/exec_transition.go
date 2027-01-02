@@ -22,7 +22,7 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/util"
 )
 
-type createInitialConfigurationEnvironment[TReference any, TMetadata model_core.ReferenceMetadata] interface {
+type createInitialConfigurationEnvironment[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] interface {
 	valueEncodingEnvironment[TReference, TMetadata]
 	labelResolverEnvironment[TReference]
 	getExpectedTransitionOutputEnvironment[TReference, TMetadata]
@@ -41,12 +41,11 @@ func (c *baseComputer[TReference, TMetadata]) createInitialConfiguration(
 	ctx context.Context,
 	e createInitialConfigurationEnvironment[TReference, TMetadata],
 	analysisEncoders *Encoders[TReference, TMetadata],
-	starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata],
 	thread *eval.Thread,
 	rootPackage label.CanonicalPackage,
 	configuration model_analysis_pb.CommandLineConfigurationView,
 ) (model_core.PatchedMessage[*model_core_pb.DecodableReferenceBuilder, TMetadata], error) {
-	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
+	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e)
 	if err != nil {
 		return model_core.PatchedMessage[*model_core_pb.DecodableReferenceBuilder, TMetadata]{}, err
 	}
@@ -145,16 +144,14 @@ func (c *baseComputer[TReference, TMetadata]) ComputeExecTransitionValue(ctx con
 	analysisEncoders, gotAnalysisEncoders := getAnalysisEncoders(e)
 	starlarkValueEncoders, gotStarlarkValueEncoders := getStarlarkValueEncoders(e)
 	fileReader, gotFileReader := getFileReader(e)
-
-	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
-	if err != nil {
-		return PatchedExecTransitionValue[TMetadata]{}, err
-	}
-
+	valueEncodingOptionsFactory, valueEncodingOptionsFactoryErr := c.newValueEncodingOptionsFactory(e)
 	allBuiltinsModulesNames := e.GetBuiltinsModuleNamesValue(&model_analysis_pb.BuiltinsModuleNames_KeyBuilder{})
 	rootModuleValue := e.GetRootModuleValue(&model_analysis_pb.RootModule_KeyBuilder{})
 	if !allBuiltinsModulesNames.IsSet() || !rootModuleValue.IsSet() || !gotAnalysisEncoders || !gotStarlarkValueEncoders || !gotFileReader {
 		return PatchedExecTransitionValue[TMetadata]{}, evaluation.ErrMissingDependency
+	}
+	if valueEncodingOptionsFactoryErr != nil {
+		return PatchedExecTransitionValue[TMetadata]{}, valueEncodingOptionsFactoryErr
 	}
 	analysisReaders := &analysisEncoders.Readers
 	valueReaders := &starlarkValueEncoders.Readers
@@ -581,3 +578,7 @@ func (c *baseComputer[TReference, TMetadata]) getExecPropagatingBuildSettings(
 	}
 	return &propagatingBuildSettings, nil
 }
+
+// ExecTransitionEnvironmentForTesting is used to generate mocks
+// for testing ComputeExecTransitionValue().
+type ExecTransitionEnvironmentForTesting ExecTransitionEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

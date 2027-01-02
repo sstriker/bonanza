@@ -24,17 +24,11 @@ import (
 )
 
 func (c *baseComputer[TReference, TMetadata]) ComputeModulesWithRemoteOverridesValue(ctx context.Context, key model_analysis_pb.ModulesWithRemoteOverrides_KeyView, e ModulesWithRemoteOverridesEnvironment[TReference, TMetadata]) (PatchedModulesWithRemoteOverridesValue[TMetadata], error) {
-	starlarkValueEncoders, gotStarlarkValueEncoders := getStarlarkValueEncoders(e)
-
-	if !gotStarlarkValueEncoders {
-		return PatchedModulesWithRemoteOverridesValue[TMetadata]{}, evaluation.ErrMissingDependency
-	}
-	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
+	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e)
+	rootModuleValue := e.GetRootModuleValue(&model_analysis_pb.RootModule_KeyBuilder{})
 	if err != nil {
 		return PatchedModulesWithRemoteOverridesValue[TMetadata]{}, err
 	}
-
-	rootModuleValue := e.GetRootModuleValue(&model_analysis_pb.RootModule_KeyBuilder{})
 	if !rootModuleValue.IsSet() {
 		return PatchedModulesWithRemoteOverridesValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}

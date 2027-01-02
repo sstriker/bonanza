@@ -42,7 +42,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeBuildResultValue(ctx contex
 	// Determine which aspects to apply to the targets that are
 	// built, as provided through --aspects.
 	var topLevelAspects model_core.Message[[]model_starlark_pb.AppliedAspectView, TReference]
-	if patchedTopLevelAspects, err := c.getTopLevelAspects(ctx, e, thread, analysisEncoders, starlarkValueEncoders, rootRepo, key.Message); err == nil {
+	if patchedTopLevelAspects, err := c.getTopLevelAspects(ctx, e, thread, analysisEncoders, rootRepo, key.Message); err == nil {
 		unpatchedTopLevelAspects := model_core.UnpatchList(e, patchedTopLevelAspects).Decay()
 		topLevelAspects = model_core.Nested(unpatchedTopLevelAspects, unpatchedTopLevelAspects.Message.ToSlice())
 	} else {
@@ -65,7 +65,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeBuildResultValue(ctx contex
 	}
 
 	for i, configuration := range key.Message.GetConfigurations().All() {
-		targetPlatformConfigurationReference, err := c.createInitialConfiguration(ctx, e, analysisEncoders, starlarkValueEncoders, thread, rootPackage, configuration)
+		targetPlatformConfigurationReference, err := c.createInitialConfiguration(ctx, e, analysisEncoders, thread, rootPackage, configuration)
 		if err != nil {
 			if !errors.Is(err, evaluation.ErrMissingDependency) {
 				return PatchedBuildResultValue[TMetadata]{}, fmt.Errorf("failed to create initial configuration for configuration at index %d: %w", i, err)

@@ -434,8 +434,7 @@ func (c *baseComputer[TReference, TMetadata]) applyTransition(
 }
 
 type performUserDefinedTransitionEnvironment[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] interface {
-	model_core.ObjectManager[TReference, TMetadata]
-	FileCreationParametersObjectGetter
+	valueEncodingEnvironment[TReference, TMetadata]
 	getBuildSettingValueEnvironment[TReference, TMetadata]
 	getExpectedTransitionOutputEnvironment[TReference, TMetadata]
 	loadBzlGlobalsEnvironment[TReference]
@@ -800,7 +799,7 @@ type performAndApplyUserDefinedTransitionResult[TMetadata model_core.ReferenceMe
 
 func (c *baseComputer[TReference, TMetadata]) performAndApplyUserDefinedTransition(ctx context.Context, e performUserDefinedTransitionEnvironment[TReference, TMetadata], analysisEncoders *Encoders[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata], transition model_core.Message[model_starlark_pb.Transition_UserDefinedView, TReference], configurationReference model_core.Message[model_core_pb.DecodableReferenceView, TReference], attrParameter eval.Value) (performAndApplyUserDefinedTransitionResult[TMetadata], error) {
 	analysisReaders := &analysisEncoders.Readers
-	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
+	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e)
 	if err != nil {
 		return performAndApplyUserDefinedTransitionResult[TMetadata]{}, err
 	}

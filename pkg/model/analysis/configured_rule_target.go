@@ -129,7 +129,7 @@ func (a *ruleTargetAnalysis[TReference, TMetadata]) getLabelAttrAspects(namedAtt
 	e := a.environment
 	labelAttrAspects := e.GetLabelAttrAspectsValue((&model_analysis_pb.LabelAttrAspects_KeyBuilder{}).
 		SetAspectIdentifiers(attrAspectIdentifiers.Built()))
-	valueEncodingOptionsFactory, err := a.computer.newValueEncodingOptionsFactory(e, a.starlarkValueEncoders)
+	valueEncodingOptionsFactory, err := a.computer.newValueEncodingOptionsFactory(e)
 	if err != nil {
 		return model_core.Message[[]model_starlark_pb.AppliedAspectView, TReference]{}, err
 	}

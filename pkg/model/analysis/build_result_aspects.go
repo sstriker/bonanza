@@ -24,7 +24,6 @@ func (c *baseComputer[TReference, TMetadata]) getTopLevelAspects(
 	e BuildResultEnvironment[TReference, TMetadata],
 	thread *eval.Thread,
 	analysisEncoders *Encoders[TReference, TMetadata],
-	starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata],
 	rootRepo label.CanonicalRepo,
 	key model_analysis_pb.BuildResult_KeyView,
 ) (model_core.PatchedMessage[protorecord.Built[protorecord.RepeatedMessage[model_starlark_pb.AppliedAspectView]], TMetadata], error) {
@@ -70,7 +69,7 @@ func (c *baseComputer[TReference, TMetadata]) getTopLevelAspects(
 	// by the aspects that it requires.
 	labelAttrAspects := e.GetLabelAttrAspectsValue((&model_analysis_pb.LabelAttrAspects_KeyBuilder{}).
 		SetAspectIdentifiers(protorecord.BuildRepeatedString(aspectIdentifiers...)))
-	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
+	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e)
 	if err != nil {
 		return model_core.PatchedMessage[protorecord.Built[protorecord.RepeatedMessage[model_starlark_pb.AppliedAspectView]], TMetadata]{}, err
 	}

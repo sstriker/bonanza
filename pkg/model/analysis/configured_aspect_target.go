@@ -150,7 +150,7 @@ func (c *baseComputer[TReference, TMetadata]) computeAspectTargetValue(
 		return model_core.NewSimplePatchedMessage[TMetadata](&model_analysis_pb.ConfiguredTarget_ValueBuilder{}), nil
 	}
 
-	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e, starlarkValueEncoders)
+	valueEncodingOptionsFactory, err := c.newValueEncodingOptionsFactory(e)
 	if err != nil {
 		return PatchedConfiguredTargetValue[TMetadata]{}, err
 	}
