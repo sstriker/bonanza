@@ -2291,9 +2291,25 @@ func (b *OutputSelectionBuilder) SetOutputGroups(value protorecord.Built[protore
 	return b
 }
 
+// SetAnalyzeOnly sets field analyze_only.
+func (b *OutputSelectionBuilder) SetAnalyzeOnly(value bool) *OutputSelectionBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x10
+	} else {
+		b.state &^= 0x10
+	}
+	return b
+}
+
 // GetDefaultInfoFiles returns the value of field default_info_files.
 func (b *OutputSelectionBuilder) GetDefaultInfoFiles() bool {
 	return (b.state&0x4 != 0)
+}
+
+// GetAnalyzeOnly returns the value of field analyze_only.
+func (b *OutputSelectionBuilder) GetAnalyzeOnly() bool {
+	return (b.state&0x10 != 0)
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -2312,14 +2328,18 @@ func (b *OutputSelectionBuilder) ComputeSize() (uint32, protorecord.PayloadFlags
 		payloadsSize += uint64(elementsSize)
 		flags |= b.f2.Flags()
 	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x10 != 0)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *OutputSelectionBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [2]int
-	var layouts [2]protorecord.FieldLayout
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
 	n := 0
 	if b.state&0x4 != 0 {
 		mask |= 0x4
@@ -2332,6 +2352,11 @@ func (b *OutputSelectionBuilder) AppendTo(dst []byte) []byte {
 		sizes[n], layouts[n] = int(size), layout
 		n++
 	}
+	if b.state&0x10 != 0 {
+		mask |= 0x10
+		sizes[n] = protorecord.SizeBool((b.state&0x10 != 0))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -2341,6 +2366,9 @@ func (b *OutputSelectionBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x8 != 0 {
 		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x10 != 0))
 	}
 	return dst
 }

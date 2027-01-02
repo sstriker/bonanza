@@ -42,6 +42,7 @@ func TestParse(t *testing.T) {
 				RemoteHoistedKeysFile:  "/home/bob/myproject/.bonanza/hoisted_keys",
 			},
 			BuildFlags: arguments.BuildFlags{
+				Build:        true,
 				HostPlatform: "@platforms//host",
 				KeepGoing:    true,
 			},

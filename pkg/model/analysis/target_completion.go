@@ -87,6 +87,8 @@ func findProviderInstance[TReference any](
 // Providers that are not set and output groups that are not provided
 // are ignored. The names of the output groups that are provided are
 // returned.
+//
+// If only analysis is requested, the files are not built.
 func buildSelectedOutputs[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
 	ctx context.Context,
 	e TargetCompletionEnvironment[TReference, TMetadata],
@@ -114,6 +116,9 @@ func buildSelectedOutputs[TReference object.BasicReference, TMetadata model_core
 		depset := value.Message.GetDepset()
 		if !depset.IsSet() {
 			return false, fmt.Errorf("%s is not a depset", description)
+		}
+		if outputs.GetAnalyzeOnly() {
+			return true, nil
 		}
 		if err := buildFilesInDepset(ctx, e, valueReaders, model_core.Nested(value, value.Message.GetDepset()), &missingDependencies); err != nil {
 			return false, fmt.Errorf("%s: %w", description, err)
@@ -169,7 +174,10 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetCompletionValue(ctx con
 			}
 			return model_core.Nested(targetProvider, targetProvider.Message.GetFields())
 		}
-		if outputs.GetDefaultInfoFiles() {
+		if outputs.GetDefaultInfoFiles() || outputs.GetAnalyzeOnly() {
+			// Obtaining a provider causes the target to be
+			// analyzed, which needs to happen even if no
+			// outputs are selected.
 			defaultInfoFields = getProviderFields(defaultInfoProviderIdentifier.String())
 		}
 		if outputs.GetOutputGroups().Len() > 0 {
@@ -223,3 +231,7 @@ func (*baseComputer[TReference, TMetadata]) ComputeTargetCompletionValue(ctx con
 	return model_core.NewSimplePatchedMessage[TMetadata]((&model_analysis_pb.TargetCompletion_ValueBuilder{}).
 		SetProvidedOutputGroups(protorecord.BuildRepeatedString(providedOutputGroups...))), nil
 }
+
+// TargetCompletionEnvironmentForTesting is used to generate mocks for
+// testing ComputeTargetCompletionValue().
+type TargetCompletionEnvironmentForTesting TargetCompletionEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

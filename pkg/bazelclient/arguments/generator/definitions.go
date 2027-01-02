@@ -255,6 +255,13 @@ var commands = map[string]command{
 				flagType:    stringListFlagType{},
 			},
 			{
+				longName:    "build",
+				description: "Execute the build; this is the usual behaviour. Specifying --nobuild causes the build to stop after analyzing the top-level targets and aspects, without building their outputs. Module extensions and repository rules are still evaluated, which includes running any commands they execute.",
+				flagType: boolFlagType{
+					defaultValue: true,
+				},
+			},
+			{
 				longName:    "build_tag_filters",
 				description: "Specifies a comma-separated list of tags. Each tag can be optionally preceded with '-' to specify excluded tags. Only those targets will be built that contain at least one included tag and do not contain any excluded tags.",
 				flagType:    stringFlagType{},

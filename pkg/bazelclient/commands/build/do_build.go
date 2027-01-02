@@ -352,7 +352,7 @@ func DoBuild(args *arguments.BuildCommand, workspacePath path.Parser) {
 
 		key.SetAspects(protorecord.BuildRepeatedString(aspects...)).
 			SetAspectParameters(protorecord.BuildRepeatedMessage(aspectParameters...)).
-			SetOutputs(outputSelection.Build()).
+			SetOutputs(outputSelection.SetAnalyzeOnly(!args.BuildFlags.Build).Build()).
 			SetRequiredOutputGroups(protorecord.BuildRepeatedString(requiredOutputGroups...))
 		return model_core.PackAny((model_analysis_pb.BuildResult_KeyView{}).Type(), key)
 	})

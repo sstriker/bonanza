@@ -383,6 +383,11 @@ message OutputSelection {
   // built, sorted alphabetically. Output groups that are not provided
   // by a target or aspect are ignored.
   repeated string output_groups = 2;
+
+  // Whether to only analyze the targets and aspects, without building
+  // the files contained in the selected outputs. This corresponds to
+  // Bazel's --nobuild command line flag.
+  bool analyze_only = 3;
 }
 
 message BuildResult {

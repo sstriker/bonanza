@@ -3060,6 +3060,11 @@ func (OutputSelectionView) validate(r protorecord.Region, maximumDepth, linkTabl
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.OutputSelection", "output_groups", err)
 			}
+		case 3:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.OutputSelection", "analyze_only", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -3082,6 +3087,12 @@ func (v OutputSelectionView) GetOutputGroups() protorecord.RepeatedString {
 	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 2)
 }
 
+// GetAnalyzeOnly returns the value of field analyze_only.
+func (v OutputSelectionView) GetAnalyzeOnly() bool {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 3)
+	return protorecord.DecodeLastBool(payload)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v OutputSelectionView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -3098,7 +3109,7 @@ func (v OutputSelectionView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v OutputSelectionView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0, nil)
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0, nil)
 }
 
 // BuildResultView is a read-only view of message bonanza.model.analysis.BuildResult.
