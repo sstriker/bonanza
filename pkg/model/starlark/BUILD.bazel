@@ -123,6 +123,7 @@ go_test(
         "value_encoding_builder_test.go",
         "value_encoding_shared_test.go",
         "visibility_test.go",
+        "visit_labels_test.go",
     ],
     embed = [":starlark"],
     deps = [
