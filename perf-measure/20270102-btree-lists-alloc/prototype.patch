@@ -1,0 +1,246 @@
+From 6acd1e4f7ad5372fddcff554fae2b2c00d9a2b3f Mon Sep 17 00:00:00 2001
+From: Sander Striker <s.striker@striker.nl>
+Date: Sat, 2 Jan 2027 03:30:58 +0000
+Subject: [PATCH] Reduce allocations when building and reading lists of paths
+
+Storing the matched paths of Glob as a B-tree made editing a package
+with large globs slower, mostly due to garbage collection.
+
+Packages are evaluated from the start whenever a dependency is missing,
+which caused the matched paths of every glob to be read from the B-tree
+each time. Keep them in an object that is associated with the value of
+Glob, so that they are only read once per build.
+
+When building B-trees, let PatchedMessageList and prollyChunker keep
+their storage when elements are removed from the front, as opposed to
+having to grow new storage for the elements that follow.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01D5DyJPc85fTF574j52xKbZ
+---
+ pkg/model/analysis/computer.json              |  5 +-
+ pkg/model/analysis/glob.go                    | 48 +++++++++++++++++++
+ pkg/model/analysis/package.go                 |  8 ++--
+ .../core/btree/prolly_chunker_factory.go      |  5 +-
+ pkg/model/core/patched_message_list.go        | 22 +++++++--
+ pkg/model/starlark/builtins.go                | 11 ++---
+ 6 files changed, 82 insertions(+), 17 deletions(-)
+
+diff --git a/pkg/model/analysis/computer.json b/pkg/model/analysis/computer.json
+index bec4d1cc..2263cdd6 100644
+--- a/pkg/model/analysis/computer.json
++++ b/pkg/model/analysis/computer.json
+@@ -375,7 +375,10 @@
+             "DirectoryAccessParameters",
+             "FilesInPackage"
+          ],
+-         "isLookup": false
++         "isLookup": false,
++         "objectType": {
++            "type": "*GlobMatchedPaths[TReference]"
++         }
+       },
+       "HTTPArchiveContents": {
+          "dependsOn": [
+diff --git a/pkg/model/analysis/glob.go b/pkg/model/analysis/glob.go
+index d23d60a1..4720c0cd 100644
+--- a/pkg/model/analysis/glob.go
++++ b/pkg/model/analysis/glob.go
+@@ -5,6 +5,7 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"sort"
++	"sync"
+ 
+ 	"bonanza.build/pkg/encoding/protorecord"
+ 	"bonanza.build/pkg/glob"
+@@ -15,6 +16,7 @@ import (
+ 	model_filesystem "bonanza.build/pkg/model/filesystem"
+ 	model_analysis_pb "bonanza.build/pkg/proto/model/analysis"
+ 	model_filesystem_pb "bonanza.build/pkg/proto/model/filesystem"
++	"bonanza.build/pkg/starlark/eval"
+ 	"bonanza.build/pkg/storage/object"
+ 
+ 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
+@@ -294,6 +296,52 @@ func (c *baseComputer[TReference, TMetadata]) ComputeGlobValue(ctx context.Conte
+ 	), nil
+ }
+ 
++// GlobMatchedPaths provides access to the matched paths contained in a
++// value of Glob.
++//
++// A package is evaluated from the start whenever glob() is called for
++// which no value is available yet. Keep the matched paths once they
++// have been read, so that they aren't read from the B-tree again every
++// time this happens. For the same reason, they are kept in the form of
++// Starlark strings.
++type GlobMatchedPaths[TReference any] struct {
++	nodes model_core.Message[protorecord.RepeatedMessage[model_analysis_pb.PathNodeView], TReference]
++
++	lock   sync.Mutex
++	isRead bool
++	paths  []eval.Value
++}
++
++// ComputeGlobObject creates a GlobMatchedPaths for a value of Glob. The
++// matched paths are only read once they are requested, as doing so may
++// require objects to be read from storage.
++func (*baseComputer[TReference, TMetadata]) ComputeGlobObject(value model_core.Message[model_analysis_pb.Glob_ValueView, TReference]) (*GlobMatchedPaths[TReference], error) {
++	return &GlobMatchedPaths[TReference]{
++		nodes: model_core.Nested(value, value.Message.GetMatchedPaths()),
++	}, nil
++}
++
++// get returns the matched paths as Starlark strings. The list is shared
++// by all callers, and must not be modified.
++func (p *GlobMatchedPaths[TReference]) get(ctx context.Context, analysisReaders *Readers[TReference]) ([]eval.Value, error) {
++	p.lock.Lock()
++	defer p.lock.Unlock()
++
++	if !p.isRead {
++		var paths []eval.Value
++		var errIter error
++		for path := range btree.AllLeaves(ctx, analysisReaders.Path, p.nodes, &errIter) {
++			paths = append(paths, eval.String(path.Message.GetValue()))
++		}
++		if errIter != nil {
++			return nil, errIter
++		}
++		p.paths = paths
++		p.isRead = true
++	}
++	return p.paths, nil
++}
++
+ // GlobEnvironmentForTesting is used to generate mocks for testing
+ // ComputeGlobValue().
+ type GlobEnvironmentForTesting GlobEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
+diff --git a/pkg/model/analysis/package.go b/pkg/model/analysis/package.go
+index 8d9a090a..dbf846ec 100644
+--- a/pkg/model/analysis/package.go
++++ b/pkg/model/analysis/package.go
+@@ -112,19 +112,19 @@ func (c *baseComputer[TReference, TMetadata]) computeTopLevelPackageValue(ctx co
+ 		thread.SetLocal(model_starlark.CanonicalPackageKey, canonicalPackage)
+ 		valueEncodingOptions := valueEncodingOptionsFactory.newValueEncodingOptions(ctx, nil)
+ 		thread.SetLocal(model_starlark.ValueEncodingOptionsKey, valueEncodingOptions)
+-		thread.SetLocal(model_starlark.GlobExpanderKey, func(includePatterns, excludePatterns []string, includeDirectories bool) ([]string, error) {
++		thread.SetLocal(model_starlark.GlobExpanderKey, func(includePatterns, excludePatterns []string, includeDirectories bool) ([]eval.Value, error) {
+ 			nfa, err := glob.NewNFAFromPatterns(includePatterns, excludePatterns)
+ 			if err != nil {
+ 				return nil, err
+ 			}
+-			globValue := e.GetGlobValue((&model_analysis_pb.Glob_KeyBuilder{}).
++			globMatchedPaths, ok := e.GetGlobObject((&model_analysis_pb.Glob_KeyBuilder{}).
+ 				SetPackage(canonicalPackage.String()).
+ 				SetPattern(nfa.Bytes()).
+ 				SetIncludeDirectories(includeDirectories))
+-			if !globValue.IsSet() {
++			if !ok {
+ 				return nil, evaluation.ErrMissingDependency
+ 			}
+-			matchedPaths, err := readPathNodes(ctx, &analysisEncoders.Readers, model_core.Nested(globValue, globValue.Message.GetMatchedPaths()))
++			matchedPaths, err := globMatchedPaths.get(ctx, &analysisEncoders.Readers)
+ 			if err != nil {
+ 				return nil, fmt.Errorf("failed to read matched paths: %w", err)
+ 			}
+diff --git a/pkg/model/core/btree/prolly_chunker_factory.go b/pkg/model/core/btree/prolly_chunker_factory.go
+index db596d6b..be3be5f2 100644
+--- a/pkg/model/core/btree/prolly_chunker_factory.go
++++ b/pkg/model/core/btree/prolly_chunker_factory.go
+@@ -2,6 +2,7 @@ package btree
+ 
+ import (
+ 	"hash/fnv"
++	"slices"
+ 	"sort"
+ 
+ 	"bonanza.build/pkg/encoding/protorecord"
+@@ -300,12 +301,12 @@ func (c *prollyChunker[TNode, TMetadata]) PopMultiple(threshold PopThreshold) mo
+ 	// Remove nodes that are placed in the object.
+ 	cutPoint := c.findCutPoint()
+ 	nodes := c.nodes.PopFront(cutPoint)
+-	c.cumulativeSizesBytes = c.cumulativeSizesBytes[cutPoint:]
++	c.cumulativeSizesBytes = slices.Delete(c.cumulativeSizesBytes, 0, cutPoint)
+ 	cutSizeBytes := c.cumulativeSizesBytes[0]
+ 	for i := range c.cumulativeSizesBytes {
+ 		c.cumulativeSizesBytes[i] -= cutSizeBytes
+ 	}
+-	c.hashes = c.hashes[cutPoint:]
++	c.hashes = slices.Delete(c.hashes, 0, cutPoint)
+ 	c.hashesComputed = max(c.hashesComputed-cutPoint, 0)
+ 	return nodes
+ }
+diff --git a/pkg/model/core/patched_message_list.go b/pkg/model/core/patched_message_list.go
+index c6b85be9..280e2e54 100644
+--- a/pkg/model/core/patched_message_list.go
++++ b/pkg/model/core/patched_message_list.go
+@@ -1,5 +1,9 @@
+ package core
+ 
++import (
++	"slices"
++)
++
+ // PatchedMessageList is a list of messages under construction, which
+ // have not been merged into a single PatchedMessage yet. The message at
+ // index i is managed by the ReferencePatcher at index i. Messages and
+@@ -29,13 +33,23 @@ func (l PatchedMessageList[TMessage, TMetadata]) Move(index int) PatchedMessage[
+ // PopFront removes a number of messages from the start of the list, and
+ // returns them. Appending to the resulting list does not affect the
+ // messages that remain.
++//
++// If messages remain, the ones that are returned are copied. This
++// permits the list to reuse its storage for messages that are appended
++// afterwards, instead of needing to reallocate it after every call.
+ func (l *PatchedMessageList[TMessage, TMetadata]) PopFront(count int) PatchedMessageList[TMessage, TMetadata] {
++	if count == len(l.Messages) {
++		front := *l
++		*l = PatchedMessageList[TMessage, TMetadata]{}
++		return front
++	}
++
+ 	front := PatchedMessageList[TMessage, TMetadata]{
+-		Messages: l.Messages[:count:count],
+-		Patchers: l.Patchers[:count:count],
++		Messages: slices.Clone(l.Messages[:count]),
++		Patchers: slices.Clone(l.Patchers[:count]),
+ 	}
+-	l.Messages = l.Messages[count:]
+-	l.Patchers = l.Patchers[count:]
++	l.Messages = slices.Delete(l.Messages, 0, count)
++	l.Patchers = slices.Delete(l.Patchers, 0, count)
+ 	return front
+ }
+ 
+diff --git a/pkg/model/starlark/builtins.go b/pkg/model/starlark/builtins.go
+index 902daa03..cc9c248e 100644
+--- a/pkg/model/starlark/builtins.go
++++ b/pkg/model/starlark/builtins.go
+@@ -103,7 +103,10 @@ const (
+ // GlobExpander is invoked when a glob directive is encountered in a
+ // BUILD file. It is responsible for performing the glob expansion and
+ // returning relative pathnames that were matched.
+-type GlobExpander = func(include, exclude []string, includeDirectories bool) ([]string, error)
++//
++// The matching files are returned as Starlark strings. Callers must not
++// modify the list, as it may be shared by multiple calls.
++type GlobExpander = func(include, exclude []string, includeDirectories bool) ([]eval.Value, error)
+ 
+ // SubpackagesExpander is invoked when native.subpackages() is called in
+ // a BUILD file. It is responsible for returning the relative paths of
+@@ -1595,11 +1598,7 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
+ 						return nil, errors.New("glob does not match any source files")
+ 					}
+ 
+-					labels := make([]eval.Value, 0, len(targetNames))
+-					for _, targetName := range targetNames {
+-						labels = append(labels, eval.String(targetName))
+-					}
+-					return eval.NewList(labels), nil
++					return eval.NewList(slices.Clone(targetNames)), nil
+ 				},
+ 			),
+ 			"label_flag": eval.NewBuiltin(
+-- 
+2.43.0
+
