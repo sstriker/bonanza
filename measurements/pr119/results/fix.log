@@ -1,0 +1,137 @@
+cold M 1 cold: rc=0 wall=479.9 builder=205.0 frontends=224.9 shards=422.6 storage=647.5 other=170.4
+burst M2 0: failed=5 recovered_after=3.6s
+burst P2 0: failed=2 recovered_after=1.4s
+forced kill ['/home/user/bench/bin/P/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst F2 0: failed=3 recovered_after=2.0s
+forced kill ['/home/user/bench/bin/F/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst P2 1: failed=2 recovered_after=1.3s
+forced kill ['/home/user/bench/bin/P/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst F2 1: failed=1 recovered_after=0.6s
+burst M2 1: failed=1 recovered_after=0.6s
+burst F2 2: failed=1 recovered_after=0.6s
+burst M2 2: failed=12 recovered_after=9.1s
+burst P2 2: failed=15 recovered_after=10.9s
+burst M2 3: failed=4 recovered_after=3.7s
+forced kill ['/home/user/bench/bin/M/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst F2 3: failed=1 recovered_after=0.6s
+forced kill ['/home/user/bench/bin/F/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst P2 3: failed=15 recovered_after=10.8s
+burst F2 4: failed=2 recovered_after=2.1s
+forced kill ['/home/user/bench/bin/F/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst P2 4: failed=15 recovered_after=11.0s
+forced kill ['/home/user/bench/bin/P/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst M2 4: failed=14 recovered_after=10.2s
+forced kill ['/home/user/bench/bin/M/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst P2 5: failed=15 recovered_after=11.2s
+burst M2 5: failed=1 recovered_after=0.6s
+burst F2 5: failed=1 recovered_after=0.7s
+forced kill ['/home/user/bench/bin/F/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst M2 6: failed=2 recovered_after=1.4s
+forced kill ['/home/user/bench/bin/M/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst P2 6: failed=2 recovered_after=1.5s
+burst F2 6: failed=2 recovered_after=1.5s
+forced kill ['/home/user/bench/bin/F/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst P2 7: failed=15 recovered_after=11.0s
+forced kill ['/home/user/bench/bin/P/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst F2 7: failed=1 recovered_after=0.6s
+burst M2 7: failed=4 recovered_after=4.2s
+burst F2 8: failed=2 recovered_after=2.4s
+forced kill ['/home/user/bench/bin/F/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst M2 8: failed=4 recovered_after=4.1s
+forced kill ['/home/user/bench/bin/M/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst P2 8: failed=15 recovered_after=10.7s
+forced kill ['/home/user/bench/bin/P/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst M2 9: failed=1 recovered_after=0.6s
+burst F2 9: failed=1 recovered_after=0.6s
+forced kill ['/home/user/bench/bin/F/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst P2 9: failed=1 recovered_after=0.6s
+burst F2 10: failed=1 recovered_after=0.7s
+burst P2 10: failed=15 recovered_after=11.1s
+burst M2 10: failed=13 recovered_after=10.8s
+forced kill ['/home/user/bench/bin/M/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst P2 11: failed=15 recovered_after=11.2s
+forced kill ['/home/user/bench/bin/P/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst M2 11: failed=4 recovered_after=3.9s
+forced kill ['/home/user/bench/bin/M/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst F2 11: failed=1 recovered_after=0.6s
+forced kill ['/home/user/bench/bin/F/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+BURSTDONE
+warm M2 0 edit2: rc=0 wall=97.4 cal=1.35 steal=1.4 builder=72.9 frontends=109.9 shards=166.4 storage=276.3 other=0.5
+warm M2 0 edit3: rc=0 wall=85.2 cal=1.34 steal=1.1 builder=66.2 frontends=94.7 shards=147.5 storage=242.2 other=0.2
+warm M2 0 edit4: rc=0 wall=91.1 cal=1.34 steal=1.4 builder=69.5 frontends=99.5 shards=156.1 storage=255.6 other=0.2
+warm M2 0 edit5: rc=0 wall=87.8 cal=0.98 steal=1.1 builder=65.7 frontends=92.2 shards=148.1 storage=240.3 other=0.2
+warm P2 0 edit2: rc=0 wall=112.9 cal=1.21 steal=1.8 builder=85.9 frontends=127.7 shards=194.0 storage=321.7 other=0.6
+warm P2 0 edit3: rc=0 wall=91.1 cal=1.30 steal=1.0 builder=70.1 frontends=102.1 shards=158.2 storage=260.3 other=0.2
+warm P2 0 edit4: rc=0 wall=89.4 cal=1.31 steal=1.1 builder=69.9 frontends=98.7 shards=155.1 storage=253.8 other=0.2
+warm P2 0 edit5: rc=0 wall=90.0 cal=1.40 steal=1.0 builder=69.4 frontends=97.4 shards=155.5 storage=252.9 other=0.2
+warm F2 0 edit2: rc=0 wall=110.8 cal=1.36 steal=1.6 builder=82.5 frontends=124.5 shards=189.3 storage=313.8 other=0.6
+warm F2 0 edit3: rc=0 wall=90.9 cal=1.34 steal=1.0 builder=70.3 frontends=100.7 shards=157.8 storage=258.5 other=0.2
+warm F2 0 edit4: rc=0 wall=92.3 cal=1.17 steal=1.0 builder=73.1 frontends=101.3 shards=157.7 storage=259.1 other=0.2
+warm F2 0 edit5: rc=0 wall=96.9 cal=1.43 steal=1.3 builder=73.1 frontends=103.0 shards=165.3 storage=268.3 other=0.2
+WARM 0 DONE 06:35:26
+warm P2 1 edit2: rc=0 wall=117.9 cal=1.36 steal=2.5 builder=86.8 frontends=130.7 shards=198.8 storage=329.4 other=0.6
+warm P2 1 edit3: rc=0 wall=97.3 cal=1.38 steal=1.4 builder=74.7 frontends=107.1 shards=165.7 storage=272.8 other=0.2
+warm P2 1 edit4: rc=0 wall=86.0 cal=1.04 steal=1.2 builder=67.5 frontends=96.1 shards=149.4 storage=245.5 other=0.2
+warm P2 1 edit5: rc=0 wall=83.2 cal=1.26 steal=1.3 builder=65.1 frontends=89.5 shards=144.5 storage=234.0 other=0.1
+warm F2 1 edit2: rc=0 wall=110.8 cal=1.30 steal=2.0 builder=81.4 frontends=121.8 shards=186.1 storage=307.9 other=0.6
+warm F2 1 edit3: rc=0 wall=87.9 cal=1.34 steal=1.6 builder=65.9 frontends=96.0 shards=151.2 storage=247.2 other=0.2
+warm F2 1 edit4: rc=0 wall=96.2 cal=1.34 steal=1.4 builder=75.0 frontends=106.4 shards=165.8 storage=272.1 other=0.2
+warm F2 1 edit5: rc=0 wall=96.6 cal=1.42 steal=1.2 builder=76.8 frontends=105.8 shards=169.3 storage=275.2 other=0.2
+warm M2 1 edit2: rc=0 wall=112.1 cal=1.36 steal=2.4 builder=85.3 frontends=126.9 shards=192.3 storage=319.2 other=0.7
+warm M2 1 edit3: rc=0 wall=92.4 cal=1.07 steal=1.7 builder=72.0 frontends=102.3 shards=159.4 storage=261.7 other=0.2
+warm M2 1 edit4: rc=0 wall=104.0 cal=0.96 steal=2.1 builder=80.0 frontends=114.1 shards=177.8 storage=291.9 other=0.2
+warm M2 1 edit5: rc=0 wall=100.2 cal=1.40 steal=1.4 builder=78.9 frontends=109.0 shards=173.1 storage=282.1 other=0.2
+WARM 1 DONE 06:58:24
+warm F2 2 edit2: rc=0 wall=123.1 cal=0.95 steal=3.3 builder=92.4 frontends=139.7 shards=210.5 storage=350.1 other=0.7
+warm F2 2 edit3: rc=0 wall=92.9 cal=1.33 steal=1.5 builder=70.8 frontends=101.9 shards=159.3 storage=261.2 other=0.2
+warm F2 2 edit4: rc=0 wall=96.3 cal=1.25 steal=1.4 builder=73.5 frontends=104.9 shards=164.0 storage=268.9 other=0.2
+warm F2 2 edit5: rc=0 wall=90.6 cal=1.39 steal=1.1 builder=71.7 frontends=100.7 shards=159.7 storage=260.3 other=0.2
+warm M2 2 edit2: rc=0 wall=101.8 cal=1.37 steal=1.8 builder=77.3 frontends=115.9 shards=176.4 storage=292.3 other=0.6
+warm M2 2 edit3: rc=0 wall=84.8 cal=1.33 steal=1.5 builder=65.2 frontends=94.1 shards=147.5 storage=241.6 other=0.2
+warm M2 2 edit4: rc=0 wall=88.3 cal=0.97 steal=1.4 builder=67.1 frontends=95.1 shards=150.6 storage=245.7 other=0.2
+warm M2 2 edit5: rc=0 wall=85.7 cal=1.12 steal=1.3 builder=65.4 frontends=92.1 shards=149.0 storage=241.0 other=0.2
+warm P2 2 edit2: rc=0 wall=115.0 cal=1.38 steal=2.1 builder=87.2 frontends=131.0 shards=197.5 storage=328.5 other=0.6
+warm P2 2 edit3: rc=0 wall=94.4 cal=1.34 steal=1.3 builder=72.2 frontends=103.6 shards=160.9 storage=264.5 other=0.2
+warm P2 2 edit4: rc=0 wall=93.6 cal=1.33 steal=1.3 builder=72.3 frontends=102.3 shards=161.1 storage=263.4 other=0.2
+warm P2 2 edit5: rc=0 wall=93.5 cal=1.36 steal=1.3 builder=72.0 frontends=99.9 shards=159.1 storage=259.0 other=0.2
+WARM 2 DONE 07:20:56
+warm M2 3 edit2: rc=0 wall=106.8 cal=1.02 steal=1.7 builder=78.5 frontends=119.9 shards=181.1 storage=300.9 other=0.5
+warm M2 3 edit3: rc=0 wall=88.7 cal=1.34 steal=1.2 builder=67.9 frontends=97.8 shards=152.6 storage=250.4 other=0.2
+warm M2 3 edit4: rc=0 wall=95.4 cal=1.22 steal=1.5 builder=71.5 frontends=102.9 shards=160.5 storage=263.4 other=0.2
+warm M2 3 edit5: rc=0 wall=90.9 cal=1.43 steal=1.2 builder=68.8 frontends=97.1 shards=156.6 storage=253.7 other=0.2
+warm F2 3 edit2: rc=0 wall=111.0 cal=1.35 steal=1.9 builder=82.8 frontends=125.8 shards=189.6 storage=315.4 other=0.6
+warm F2 3 edit3: rc=0 wall=84.2 cal=1.33 steal=1.1 builder=64.4 frontends=93.0 shards=145.1 storage=238.1 other=0.1
+warm F2 3 edit4: rc=0 wall=77.5 cal=1.11 steal=0.7 builder=59.2 frontends=85.2 shards=132.8 storage=217.9 other=0.2
+warm F2 3 edit5: rc=0 wall=80.7 cal=0.91 steal=0.9 builder=61.3 frontends=84.5 shards=137.1 storage=221.6 other=0.1
+warm P2 3 edit2: rc=0 wall=97.4 cal=0.88 steal=0.8 builder=68.7 frontends=105.5 shards=160.3 storage=265.8 other=0.5
+warm P2 3 edit3: rc=0 wall=77.6 cal=0.86 steal=0.7 builder=59.0 frontends=85.0 shards=132.6 storage=217.6 other=0.2
+warm P2 3 edit4: rc=0 wall=75.0 cal=1.05 steal=0.4 builder=58.2 frontends=83.8 shards=130.0 storage=213.8 other=0.1
+warm P2 3 edit5: rc=0 wall=77.7 cal=1.38 steal=0.7 builder=60.1 frontends=85.2 shards=135.6 storage=220.8 other=0.2
+WARM 3 DONE 07:41:48
+warm F2 4 edit2: rc=0 wall=99.5 cal=1.36 steal=1.2 builder=73.9 frontends=111.4 shards=169.6 storage=280.9 other=0.6
+warm F2 4 edit3: rc=0 wall=77.4 cal=1.34 steal=0.7 builder=59.1 frontends=86.1 shards=134.1 storage=220.2 other=0.2
+warm F2 4 edit4: rc=0 wall=78.6 cal=1.33 steal=0.7 builder=60.4 frontends=86.0 shards=134.8 storage=220.8 other=0.1
+warm F2 4 edit5: rc=0 wall=75.3 cal=1.16 steal=0.5 builder=59.1 frontends=82.9 shards=131.3 storage=214.1 other=0.1
+warm P2 4 edit2: rc=0 wall=100.2 cal=1.36 steal=1.5 builder=73.6 frontends=112.3 shards=170.0 storage=282.3 other=0.6
+warm P2 4 edit3: rc=0 wall=81.4 cal=1.33 steal=0.8 builder=62.5 frontends=90.9 shards=141.2 storage=232.1 other=0.2
+warm P2 4 edit4: rc=0 wall=78.4 cal=1.34 steal=0.7 builder=60.7 frontends=87.2 shards=136.0 storage=223.2 other=0.2
+warm P2 4 edit5: rc=0 wall=85.5 cal=1.39 steal=1.1 builder=66.4 frontends=94.1 shards=150.0 storage=244.1 other=0.2
+warm M2 4 edit2: rc=0 wall=98.0 cal=1.36 steal=1.2 builder=74.2 frontends=111.1 shards=168.7 storage=279.8 other=0.5
+warm M2 4 edit3: rc=0 wall=74.9 cal=0.93 steal=0.5 builder=57.1 frontends=83.1 shards=129.6 storage=212.7 other=0.1
+warm M2 4 edit4: rc=0 wall=78.4 cal=1.34 steal=0.8 builder=60.4 frontends=86.2 shards=135.0 storage=221.2 other=0.2
+warm M2 4 edit5: rc=0 wall=77.3 cal=1.04 steal=0.6 builder=58.2 frontends=81.9 shards=132.0 storage=213.9 other=0.1
+WARM 4 DONE 08:01:34
+warm P2 5 edit2: rc=0 wall=101.8 cal=1.37 steal=1.5 builder=74.1 frontends=112.7 shards=171.0 storage=283.7 other=0.6
+warm P2 5 edit3: rc=0 wall=81.2 cal=0.86 steal=0.9 builder=62.0 frontends=89.4 shards=138.9 storage=228.3 other=0.1
+warm P2 5 edit4: rc=0 wall=82.9 cal=1.33 steal=1.2 builder=63.7 frontends=91.1 shards=143.0 storage=234.1 other=0.2
+warm P2 5 edit5: rc=0 wall=84.8 cal=1.25 steal=1.4 builder=66.7 frontends=91.8 shards=147.0 storage=238.8 other=0.2
+warm M2 5 edit2: rc=0 wall=111.8 cal=1.37 steal=2.5 builder=81.8 frontends=124.5 shards=189.9 storage=314.4 other=0.6
+warm M2 5 edit3: rc=0 wall=82.1 cal=1.21 steal=1.0 builder=61.1 frontends=87.7 shards=138.1 storage=225.9 other=0.1
+warm M2 5 edit4: rc=0 wall=87.1 cal=1.28 steal=1.8 builder=67.6 frontends=95.4 shards=150.1 storage=245.5 other=0.1
+warm M2 5 edit5: rc=0 wall=88.7 cal=1.17 steal=1.6 builder=68.6 frontends=95.6 shards=153.2 storage=248.8 other=0.2
+warm F2 5 edit2: rc=0 wall=122.2 cal=1.29 steal=2.2 builder=90.5 frontends=136.8 shards=205.7 storage=342.6 other=0.7
+warm F2 5 edit3: rc=0 wall=85.0 cal=1.34 steal=0.9 builder=66.4 frontends=91.9 shards=143.5 storage=235.4 other=0.2
+warm F2 5 edit4: rc=0 wall=82.2 cal=1.33 steal=0.8 builder=63.9 frontends=89.2 shards=140.1 storage=229.4 other=0.1
+warm F2 5 edit5: rc=0 wall=82.5 cal=1.39 steal=1.0 builder=63.7 frontends=89.9 shards=142.2 storage=232.1 other=0.2
+WARM 5 DONE 08:23:03
+FIXDONE

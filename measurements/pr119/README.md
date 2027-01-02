@@ -16,3 +16,12 @@ Machine: a VM with 4 vCPUs and 15 GB of RAM, shared by all processes.
 Caveat: burst.log's "recovered_after" is wrong for M 5, M 9, A 1, A 5, A 9, P 1
 and P 9. In those trials the builder crashed on a nil pointer in
 newValueEncodingOptionsFactory(), which main has as well, so the build stalled.
+
+## Follow-up: polling again after a partial poll
+
+tools/fix.sh compares M2 (= M), P2 (= P) and F2 (P plus a change that lets
+rejected requests trigger polling again after a partial poll, at most once per
+second). It does 12 short restart trials and 6 rounds of edits per variant.
+results/fix.txt is the output of tools/fixstat.py; trials in which the builder
+crashed are marked CRASH and are not part of the recovery times. Ignore
+fix.log's "recovered_after" for those.
