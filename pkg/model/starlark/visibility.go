@@ -80,26 +80,31 @@ func (v specificVisibilityArgument[TReference, TMetadata]) getPackageGroup(ctx c
 	return model_core.BuildPatched(group), nil
 }
 
-// topLevelVisibilityUnpackerInto is an unpacker for visibilities that
-// are provided in the form of a list of labels. This is the case
-// everywhere, except within symbolic macros.
+// labelListVisibilityUnpackerInto is an unpacker for visibilities that
+// are provided in the form of a list of labels.
 //
 // Only the strings "//visibility:private" and "//visibility:public"
 // have a special meaning. Other labels having the same package path and
 // target name (e.g., "@repo//visibility:public") refer to an actual
 // target. This includes Label objects, as these always refer to a
 // target in a specific repo.
-type topLevelVisibilityUnpackerInto[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+type labelListVisibilityUnpackerInto[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
 	labelUnpackerInto unpack.UnpackerInto[pg_label.ResolvedLabel]
 
-	// If set, the visibility is that of a macro instance declared
-	// in this package. In addition to the packages that are
-	// provided explicitly, macro instances are always visible to
-	// the location from which the macro is called.
-	macroInstancePackage *pg_label.CanonicalPackage
+	// If set, the package to which the target or macro instance is
+	// always visible, in addition to the packages that are provided
+	// explicitly. For macro instances this is the package from
+	// which the macro is called. For targets and macro instances
+	// declared within symbolic macros this is the package
+	// containing the macro's definition.
+	//
+	// As this package is combined with the ones that are provided,
+	// "//visibility:private" and "//visibility:public" may also be
+	// combined with other labels.
+	callerPackage *pg_label.CanonicalPackage
 }
 
-func (ui topLevelVisibilityUnpackerInto[TReference, TMetadata]) UnpackInto(thread *eval.Thread, v eval.Value, dst *visibilityArgument[TReference, TMetadata]) error {
+func (ui labelListVisibilityUnpackerInto[TReference, TMetadata]) UnpackInto(thread *eval.Thread, v eval.Value, dst *visibilityArgument[TReference, TMetadata]) error {
 	var elements []eval.Value
 	if err := unpack.List(unpack.Any).UnpackInto(thread, v, &elements); err != nil {
 		return err
@@ -110,7 +115,7 @@ func (ui topLevelVisibilityUnpackerInto[TReference, TMetadata]) UnpackInto(threa
 		if s, ok, err := eval.AsString(thread, element); err != nil {
 			return fmt.Errorf("at index %d: %w", i, err)
 		} else if ok && (s == "//visibility:private" || s == "//visibility:public") {
-			if len(elements) > 1 && ui.macroInstancePackage == nil {
+			if len(elements) > 1 && ui.callerPackage == nil {
 				return fmt.Errorf("%s may not be combined with other labels", s)
 			}
 			if s == "//visibility:public" {
@@ -142,14 +147,14 @@ func (ui topLevelVisibilityUnpackerInto[TReference, TMetadata]) UnpackInto(threa
 		*dst = publicVisibilityArgument[TReference, TMetadata]{}
 		return nil
 	}
-	if ui.macroInstancePackage != nil {
-		labels = append(labels, ui.macroInstancePackage.AppendTargetName(visibilityPackageTargetName))
+	if ui.callerPackage != nil {
+		labels = append(labels, ui.callerPackage.AppendTargetName(visibilityPackageTargetName))
 	}
 	*dst = specificVisibilityArgument[TReference, TMetadata]{labels: labels}
 	return nil
 }
 
-func (ui topLevelVisibilityUnpackerInto[TReference, TMetadata]) Canonicalize(thread *eval.Thread, v eval.Value) (eval.Value, error) {
+func (ui labelListVisibilityUnpackerInto[TReference, TMetadata]) Canonicalize(thread *eval.Thread, v eval.Value) (eval.Value, error) {
 	var visibility visibilityArgument[TReference, TMetadata]
 	if err := ui.UnpackInto(thread, v, &visibility); err != nil {
 		return nil, err
@@ -157,7 +162,7 @@ func (ui topLevelVisibilityUnpackerInto[TReference, TMetadata]) Canonicalize(thr
 	return v, nil
 }
 
-func (topLevelVisibilityUnpackerInto[TReference, TMetadata]) GetConcatenationOperator() syntax.Token {
+func (labelListVisibilityUnpackerInto[TReference, TMetadata]) GetConcatenationOperator() syntax.Token {
 	return 0
 }
 
@@ -178,22 +183,25 @@ func (v macroVisibilityArgument[TReference, TMetadata]) getPackageGroup(ctx cont
 }
 
 // macroVisibilityUnpackerInto is an unpacker for visibilities that are
-// provided within symbolic macros. These can only be set to the
-// visibility that was provided to the macro's implementation function.
+// provided within symbolic macros. In addition to lists of labels, these
+// can be set to the visibility that was provided to the macro's
+// implementation function.
 type macroVisibilityUnpackerInto[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
-	macroVisibility macroVisibilityArgument[TReference, TMetadata]
+	macroVisibility       macroVisibilityArgument[TReference, TMetadata]
+	labelListUnpackerInto labelListVisibilityUnpackerInto[TReference, TMetadata]
 }
 
 func (ui macroVisibilityUnpackerInto[TReference, TMetadata]) UnpackInto(thread *eval.Thread, v eval.Value, dst *visibilityArgument[TReference, TMetadata]) error {
 	switch v.(type) {
 	case eval.NoneType:
 		*dst = nil
+		return nil
 	case MacroVisibility:
 		*dst = ui.macroVisibility
+		return nil
 	default:
-		return fmt.Errorf("got %s, while within symbolic macros visibility can only be None or the visibility provided to the macro's implementation function", v.Type())
+		return ui.labelListUnpackerInto.UnpackInto(thread, v, dst)
 	}
-	return nil
 }
 
 func (ui macroVisibilityUnpackerInto[TReference, TMetadata]) Canonicalize(thread *eval.Thread, v eval.Value) (eval.Value, error) {
