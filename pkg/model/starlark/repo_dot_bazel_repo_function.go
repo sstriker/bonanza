@@ -110,7 +110,7 @@ func getDefaultInheritableAttrs[TReference object.BasicReference, TMetadata mode
 		"default_deprecation?", unpack.Bind(&deprecation, unpack.String),
 		"default_package_metadata?", unpack.Bind(&packageMetadata, unpack.Pointer(labelStringListUnpackerInto)),
 		"default_testonly?", unpack.Bind(&testOnly, unpack.Bool),
-		"default_visibility?", unpack.Bind[visibilityArgument[TReference, TMetadata]](&visibility, topLevelVisibilityUnpackerInto[TReference, TMetadata]{labelUnpackerInto: labelUnpackerInto}),
+		"default_visibility?", unpack.Bind[visibilityArgument[TReference, TMetadata]](&visibility, labelListVisibilityUnpackerInto[TReference, TMetadata]{labelUnpackerInto: labelUnpackerInto}),
 		"features?", unpack.Bind(&features, unpack.List(unpack.String)),
 	); err != nil {
 		return model_core.PatchedMessage[*model_starlark_pb.InheritableAttrsBuilder, TMetadata]{}, err

@@ -224,15 +224,14 @@ func (tr *TargetRegistrar[TReference, TMetadata]) GetAndRemoveMacroExpansionCont
 }
 
 // newVisibilityUnpackerInto returns an unpacker for "visibility"
-// arguments of functions that declare targets. At the top level of a
-// BUILD file, visibility is provided as a list of labels. Within
-// symbolic macros, it can only be set to the visibility that was
-// provided to the macro's implementation function.
+// arguments of functions that declare targets. Visibility is provided as
+// a list of labels. Within symbolic macros, it can also be set to the
+// visibility that was provided to the macro's implementation function.
 func (tr *TargetRegistrar[TReference, TMetadata]) newVisibilityUnpackerInto(currentPackage pg_label.CanonicalPackage) unpack.UnpackerInto[visibilityArgument[TReference, TMetadata]] {
 	if tr.macro != nil {
-		return tr.newMacroVisibilityUnpackerInto()
+		return tr.newMacroVisibilityUnpackerInto(currentPackage)
 	}
-	return unpack.IfNotNone[visibilityArgument[TReference, TMetadata]](topLevelVisibilityUnpackerInto[TReference, TMetadata]{
+	return unpack.IfNotNone[visibilityArgument[TReference, TMetadata]](labelListVisibilityUnpackerInto[TReference, TMetadata]{
 		labelUnpackerInto: NewLabelOrStringUnpackerInto[TReference, TMetadata](currentPackage),
 	})
 }
@@ -242,20 +241,24 @@ func (tr *TargetRegistrar[TReference, TMetadata]) newVisibilityUnpackerInto(curr
 // "visibility" arguments of symbolic macros.
 func (tr *TargetRegistrar[TReference, TMetadata]) newMacroInstanceVisibilityUnpackerInto(currentPackage pg_label.CanonicalPackage) unpack.UnpackerInto[visibilityArgument[TReference, TMetadata]] {
 	if tr.macro != nil {
-		return tr.newMacroVisibilityUnpackerInto()
+		return tr.newMacroVisibilityUnpackerInto(currentPackage)
 	}
-	return unpack.IfNotNone[visibilityArgument[TReference, TMetadata]](topLevelVisibilityUnpackerInto[TReference, TMetadata]{
-		labelUnpackerInto:    NewLabelOrStringUnpackerInto[TReference, TMetadata](currentPackage),
-		macroInstancePackage: &currentPackage,
+	return unpack.IfNotNone[visibilityArgument[TReference, TMetadata]](labelListVisibilityUnpackerInto[TReference, TMetadata]{
+		labelUnpackerInto: NewLabelOrStringUnpackerInto[TReference, TMetadata](currentPackage),
+		callerPackage:     &currentPackage,
 	})
 }
 
-func (tr *TargetRegistrar[TReference, TMetadata]) newMacroVisibilityUnpackerInto() unpack.UnpackerInto[visibilityArgument[TReference, TMetadata]] {
+func (tr *TargetRegistrar[TReference, TMetadata]) newMacroVisibilityUnpackerInto(currentPackage pg_label.CanonicalPackage) unpack.UnpackerInto[visibilityArgument[TReference, TMetadata]] {
 	return macroVisibilityUnpackerInto[TReference, TMetadata]{
 		macroVisibility: macroVisibilityArgument[TReference, TMetadata]{
 			valueReaders:      tr.valueReaders,
 			visibility:        tr.macro.visibility,
 			definitionPackage: tr.macro.definitionPackage,
+		},
+		labelListUnpackerInto: labelListVisibilityUnpackerInto[TReference, TMetadata]{
+			labelUnpackerInto: NewLabelOrStringUnpackerInto[TReference, TMetadata](currentPackage),
+			callerPackage:     &tr.macro.definitionPackage,
 		},
 	}
 }
