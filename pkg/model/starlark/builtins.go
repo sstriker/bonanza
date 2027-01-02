@@ -79,8 +79,8 @@ const (
 	// CanonicalPackageKey is the key under which the name of the
 	// package that is currently being processed is placed in the
 	// thread local variables of a Starlark thread. During
-	// evaluation of module extensions it should be set to the root
-	// package of the module declaring the extension.
+	// evaluation of module extensions it should be set to the
+	// package of the .bzl file provided to use_extension().
 	CanonicalPackageKey = "canonical_package"
 	// CurrentCtxKey is the key under which the rule context is
 	// stored in the thread local variables of a Starlark thread
@@ -1973,6 +1973,11 @@ func GetBuiltins[TReference object.BasicReference, TMetadata model_core.Referenc
 				}
 				if err := checkAttrsConfigurable(attrs); err != nil {
 					return nil, fmt.Errorf("%s: %w", b.Name(), err)
+				}
+				for name := range attrs {
+					if name.String() == "name" {
+						return nil, fmt.Errorf("%s: repository rule uses attribute with reserved name \"name\"", b.Name())
+					}
 				}
 				return NewRepositoryRule(nil, NewStarlarkRepositoryRuleDefinition(implementation, attrs)), nil
 			},

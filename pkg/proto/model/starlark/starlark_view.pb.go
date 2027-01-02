@@ -9397,6 +9397,15 @@ func (Repo_DefinitionView) validate(r protorecord.Region, maximumDepth, linkTabl
 			if err := protorecord.ValidateMessageField[Struct_FieldsView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.starlark.Repo.Definition", "attr_values", err)
 			}
+		case 3:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.starlark.Repo.Definition", "label_base_package", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -9419,6 +9428,12 @@ func (v Repo_DefinitionView) GetAttrValues() Struct_FieldsView {
 	return Struct_FieldsView{Message: protorecord.GetRecordMessage(v.Message, 2)}
 }
 
+// GetLabelBasePackage returns the value of field label_base_package.
+func (v Repo_DefinitionView) GetLabelBasePackage() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 3)
+	return protorecord.StringFromBytes(payload)
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v Repo_DefinitionView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -9435,7 +9450,7 @@ func (v Repo_DefinitionView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v Repo_DefinitionView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 2:
 			return Struct_FieldsView{Message: element}.HasUnknownFields()

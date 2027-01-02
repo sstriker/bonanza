@@ -1218,12 +1218,35 @@ func (c *baseComputer[TReference, TMetadata]) fetchModuleExtensionRepo(ctx conte
 		canonicalRepo,
 		apparentRepo,
 		model_core.Nested(repoValue, repo),
+		&repoLabelResolver{
+			Resolver:      newLabelResolver(e),
+			canonicalRepo: canonicalRepo,
+		},
 		e,
 		starlarkValueEncoders,
 	)
 }
 
-func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, canonicalRepo label.CanonicalRepo, apparentRepo label.ApparentRepo, repo model_core.Message[model_starlark_pb.Repo_DefinitionView, TReference], e SourceTreeEnvironment[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata]) (PatchedSourceTreeValue[TMetadata], error) {
+// repoLabelResolver resolves apparent repos using the repo mapping of a
+// given repo, regardless of the repo from which they are referenced.
+//
+// Bazel lets labels in attributes of repos declared by a module
+// extension refer to the other repos declared by the same module
+// extension. This is the repo mapping that also applies to labels that
+// are contained in the resulting repo.
+type repoLabelResolver struct {
+	label.Resolver
+	canonicalRepo label.CanonicalRepo
+}
+
+func (r *repoLabelResolver) GetCanonicalRepo(fromCanonicalRepo label.CanonicalRepo, toApparentRepo label.ApparentRepo) (*label.CanonicalRepo, error) {
+	return r.Resolver.GetCanonicalRepo(r.canonicalRepo, toApparentRepo)
+}
+
+// fetchRepo fetches a repo by invoking its repository rule. Labels in
+// the attributes of the repo that are provided in the form of strings
+// are resolved using attrLabelResolver.
+func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, canonicalRepo label.CanonicalRepo, apparentRepo label.ApparentRepo, repo model_core.Message[model_starlark_pb.Repo_DefinitionView, TReference], attrLabelResolver label.Resolver, e SourceTreeEnvironment[TReference, TMetadata], starlarkValueEncoders *StarlarkValueEncoders[TReference, TMetadata]) (PatchedSourceTreeValue[TMetadata], error) {
 	valueReaders := &starlarkValueEncoders.Readers
 	// Obtain the definition of the repository rule used by the repo.
 	rootModuleValue := e.GetRootModuleValue(&model_analysis_pb.RootModule_KeyBuilder{})
@@ -1246,7 +1269,10 @@ func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, can
 		return PatchedSourceTreeValue[TMetadata]{}, err
 	}
 	rootRepo := rootModuleName.ToModuleInstance(nil).GetBareCanonicalRepo()
-	rootPackage := rootRepo.GetRootPackage()
+	labelBasePackage, err := label.NewCanonicalPackage(repo.Message.GetLabelBasePackage())
+	if err != nil {
+		return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("invalid label base package %#v: %w", repo.Message.GetLabelBasePackage(), err)
+	}
 
 	thread, err := c.newStarlarkThread(ctx, e, starlarkValueEncoders, allBuiltinsModulesNames.Message.GetBuiltinsModuleNames().ToSlice())
 	if err != nil {
@@ -1273,6 +1299,18 @@ func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, can
 		return PatchedSourceTreeValue[TMetadata]{}, errIter
 	}
 
+	// Bazel treats attributes that are set to None as if they were not
+	// provided, even if they are not declared by the repository rule.
+	maps.DeleteFunc(attrValues, func(name string, value model_core.Message[model_starlark_pb.ValueView, TReference]) bool {
+		return value.Message.WhichKind() == model_starlark_pb.Value_None_case
+	})
+
+	// Canonicalize attributes that were provided explicitly. Calls to
+	// Label() made by the implementation function need to be resolved
+	// using the repo mapping of the .bzl file, so only override the
+	// label resolver temporarily.
+	implementationLabelResolver := thread.Local(model_starlark.LabelResolverKey)
+	thread.SetLocal(model_starlark.LabelResolverKey, attrLabelResolver)
 	for _, publicAttr := range repositoryRuleAttrs.Public {
 		if value, ok := attrValues[publicAttr.Name]; ok {
 			decodedValue, err := model_starlark.DecodeValue[TReference, TMetadata](
@@ -1284,7 +1322,7 @@ func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, can
 			}
 
 			// Determine the attribute type, so that the provided value can be canonicalized.
-			canonicalizer := publicAttr.AttrType.GetCanonicalizer(rootPackage)
+			canonicalizer := publicAttr.AttrType.GetCanonicalizer(labelBasePackage)
 			canonicalizedValue, err := canonicalizer.Canonicalize(thread, decodedValue)
 			if err != nil {
 				return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("canonicalize attribute %#v: %w", publicAttr.Name, err)
@@ -1297,6 +1335,7 @@ func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, can
 			return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("missing value for mandatory attribute %#v", publicAttr.Name)
 		}
 	}
+	thread.SetLocal(model_starlark.LabelResolverKey, implementationLabelResolver)
 	if len(attrValues) > 0 {
 		return PatchedSourceTreeValue[TMetadata]{}, fmt.Errorf("unknown attribute %#v", slices.Min(slices.Collect(maps.Keys(attrValues))))
 	}
@@ -1517,6 +1556,7 @@ func (c *baseComputer[TReference, TMetadata]) fetchCanonicalRepo(ctx context.Con
 					canonicalRepo,
 					canonicalRepo.GetModuleInstance().GetModule().ToApparentRepo(),
 					model_core.Nested(overrideDefinitionValue, override.GetRepositoryRule()),
+					newLabelResolver(e),
 					e,
 					starlarkValueEncoders,
 				)

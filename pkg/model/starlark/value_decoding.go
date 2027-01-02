@@ -258,14 +258,12 @@ func DecodeValue[TReference object.BasicReference, TMetadata model_core.Referenc
 			if err != nil {
 				return nil, err
 			}
-			return NewRepositoryRule(&identifier, NewReloadingRepositoryRuleDefinition[TReference, TMetadata](identifier)), nil
+			return NewRepositoryRule[TReference, TMetadata](&identifier, nil), nil
 		case model_starlark_pb.RepositoryRule_Definition_case:
 			if currentIdentifier == nil {
 				return nil, errors.New("encoded repository_rule does not have a name")
 			}
-			return NewRepositoryRule(currentIdentifier, NewProtoRepositoryRuleDefinition[TReference, TMetadata](
-				model_core.Nested(value, repositoryRule.GetDefinition()),
-			)), nil
+			return NewRepositoryRule[TReference, TMetadata](currentIdentifier, nil), nil
 		default:
 			return nil, errors.New("encoded repository_rule does not have a reference or definition")
 		}

@@ -1286,8 +1286,13 @@ message Repo {
     string repository_rule_identifier = 1;
 
     // Repository rule specific attributes whose values were provided
-    // explicitly.
+    // explicitly. These values have not been canonicalized, meaning that
+    // labels may still be provided in the form of strings.
     Struct.Fields attr_values = 2;
+
+    // Canonical package relative to which labels in attr_values that are
+    // provided in the form of strings need to be resolved.
+    string label_base_package = 3;
   }
 
   // Name of the repo within the module extension.

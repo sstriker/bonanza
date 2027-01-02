@@ -98,7 +98,8 @@ func TestSourceTreeRepositoryRuleOutputs(t *testing.T) {
 						SetValues(protorecord.BuildRepeatedMessage(
 							(&model_starlark_pb.ValueListBuilder{}).
 								SetLeaf((&model_starlark_pb.ValueBuilder{}).SetLabel(targetLabel).Build()).Build(),
-						)).Build()).Build())
+						)).Build()).
+					SetLabelBasePackage("@@rules+").Build())
 		}))
 		e.EXPECT().GetRootModuleValue(gomock.Any()).
 			Return(newBuilderView[model_analysis_pb.RootModule_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RootModule_ValueBuilder {

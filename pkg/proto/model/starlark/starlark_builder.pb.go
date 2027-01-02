@@ -8824,6 +8824,7 @@ func (b *RepoBuilder) Build() protorecord.Built[RepoView] {
 type Repo_DefinitionBuilder struct {
 	f1    string
 	f2    protorecord.Built[Struct_FieldsView]
+	f3    string
 	state uint8
 }
 
@@ -8843,6 +8844,13 @@ func (b *Repo_DefinitionBuilder) SetAttrValues(value protorecord.Built[Struct_Fi
 	return b
 }
 
+// SetLabelBasePackage sets field label_base_package.
+func (b *Repo_DefinitionBuilder) SetLabelBasePackage(value string) *Repo_DefinitionBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	return b
+}
+
 // GetRepositoryRuleIdentifier returns the value of field repository_rule_identifier.
 func (b *Repo_DefinitionBuilder) GetRepositoryRuleIdentifier() string {
 	return b.f1
@@ -8851,6 +8859,11 @@ func (b *Repo_DefinitionBuilder) GetRepositoryRuleIdentifier() string {
 // HasAttrValues returns whether field attr_values is set.
 func (b *Repo_DefinitionBuilder) HasAttrValues() bool {
 	return b.f2.IsSet()
+}
+
+// GetLabelBasePackage returns the value of field label_base_package.
+func (b *Repo_DefinitionBuilder) GetLabelBasePackage() string {
+	return b.f3
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -8868,14 +8881,18 @@ func (b *Repo_DefinitionBuilder) ComputeSize() (uint32, protorecord.PayloadFlags
 		payloadsSize += uint64(b.f2.SizeBytes())
 		flags |= b.f2.Flags()
 	}
+	if !(len(b.f3) == 0) {
+		mask |= 0x10
+		payloadsSize += uint64(len(b.f3))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *Repo_DefinitionBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [2]int
-	var layouts [2]protorecord.FieldLayout
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
@@ -8890,6 +8907,11 @@ func (b *Repo_DefinitionBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if !(len(b.f3) == 0) {
+		mask |= 0x10
+		sizes[n] = len(b.f3)
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -8899,6 +8921,9 @@ func (b *Repo_DefinitionBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x8 != 0 {
 		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = append(dst, b.f3...)
 	}
 	return dst
 }

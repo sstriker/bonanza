@@ -128,7 +128,8 @@ func (h *useRepoRuleCapturingModuleDotBazelHandler[TReference, TMetadata]) UseRe
 				SetName(nameStr).
 				SetDefinition((&model_starlark_pb.Repo_DefinitionBuilder{}).
 					SetRepositoryRuleIdentifier(canonicalRepoRuleBzlFile.AppendStarlarkIdentifier(repoRuleName).String()).
-					SetAttrValues(attrValuesBuilder.Message.Build()).Build()),
+					SetAttrValues(attrValuesBuilder.Message.Build()).
+					SetLabelBasePackage(h.moduleRepo.GetRootPackage().String()).Build()),
 			attrValuesBuilder.Patcher,
 		)
 		return nil
@@ -384,7 +385,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeModuleExtensionReposValue(c
 
 		// Call into the implementation function to obtain a set of
 		// repos declared by this module extension.
-		thread.SetLocal(model_starlark.CanonicalPackageKey, moduleExtension.GetModuleInstance().GetBareCanonicalRepo().GetRootPackage())
+		thread.SetLocal(model_starlark.CanonicalPackageKey, moduleExtensionIdentifier.GetCanonicalLabel().GetCanonicalPackage())
 		thread.SetLocal(model_starlark.ValueEncodingOptionsKey, valueEncodingOptionsFactory.newValueEncodingOptions(ctx, nil))
 
 		repoRegistrar := model_starlark.NewRepoRegistrar(repos)
@@ -513,3 +514,7 @@ func (moduleExtensionExistingRulesResolver[TReference]) LookupExistingRule(targe
 func (moduleExtensionExistingRulesResolver[TReference]) ForEachExistingRule(yield func(targetName label.TargetName, definition model_core.Message[model_starlark_pb.Target_DefinitionView, TReference]) error) error {
 	return nil
 }
+
+// ModuleExtensionReposEnvironmentForTesting is used to generate mocks
+// for testing ComputeModuleExtensionReposValue().
+type ModuleExtensionReposEnvironmentForTesting ModuleExtensionReposEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]

@@ -591,7 +591,7 @@ func compileTestBzlFunction(t *testing.T, filenameStr, source, functionName stri
 	)
 	require.NoError(t, err)
 	thread := eval.NewThread(ctx, universe)
-	module := eval.NewInMemoryModule(filename.String(), bzlFileBuiltins, nil)
+	module := model_starlark.NewBzlModule(filename, bzlFileBuiltins, nil)
 	program := compile.File(f, m)
 	require.NoError(t, eval.ExecFile(thread, program, module))
 

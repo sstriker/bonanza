@@ -47,12 +47,14 @@ func (c *baseComputer[TReference, TMetadata]) ComputeModulesWithRemoteOverridesV
 
 	// Parse out the root module to find the overrides.
 	var overrideModules []*model_analysis_pb.ModuleOverrideBuilder
+	rootModuleInstance := rootModuleName.ToModuleInstance(nil)
 	handler := &overrideExtractingModuleDotBazelHandler[TReference, TMetadata]{
+		rootPackage:          rootModuleInstance.GetBareCanonicalRepo().GetRootPackage(),
 		overrideModules:      &overrideModules,
 		valueEncodingOptions: valueEncodingOptionsFactory.newValueEncodingOptions(ctx, nil),
 		patcher:              model_core.NewReferencePatcher[TMetadata](),
 	}
-	err = c.parseLocalModuleInstanceModuleDotBazel(ctx, rootModuleName.ToModuleInstance(nil), e, handler)
+	err = c.parseLocalModuleInstanceModuleDotBazel(ctx, rootModuleInstance, e, handler)
 	if err != nil {
 		return PatchedModulesWithRemoteOverridesValue[TMetadata]{}, err
 	}
@@ -69,6 +71,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeModulesWithRemoteOverridesV
 // are needed by server to determine which remote modules to download perform
 // the build.
 type overrideExtractingModuleDotBazelHandler[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata] struct {
+	rootPackage          label.CanonicalPackage
 	overrideModules      *[]*model_analysis_pb.ModuleOverrideBuilder // Keep them in order for duplication checks and caching.
 	valueEncodingOptions *model_starlark.ValueEncodingOptions[TReference, TMetadata]
 	patcher              *model_core.ReferencePatcher[TMetadata]
@@ -158,7 +161,8 @@ func (h *overrideExtractingModuleDotBazelHandler[TReference, TMetadata]) Reposit
 				(&model_analysis_pb.ModuleOverride_DefinitionBuilder{}).SetRepositoryRule(
 					(&model_starlark_pb.Repo_DefinitionBuilder{}).
 						SetRepositoryRuleIdentifier(repositoryRuleIdentifier.String()).
-						SetAttrValues(fieldsBuilder.Merge(h.patcher).Build()).Build(),
+						SetAttrValues(fieldsBuilder.Merge(h.patcher).Build()).
+						SetLabelBasePackage(h.rootPackage.String()).Build(),
 				).Build(),
 			),
 	)

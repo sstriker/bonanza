@@ -154,7 +154,7 @@ func TestSourceTreeRepositoryRule(t *testing.T) {
 	// the provided implementation function. It returns the
 	// resulting source tree, and the paths of the SourceTree values
 	// that were requested while doing so.
-	compute := func(t *testing.T, source string) (model_analysis.PatchedSourceTreeValue[model_core.CreatedObjectTree], []string, error) {
+	computeWithAttrs := func(t *testing.T, source string, attrs []*model_starlark_pb.NamedAttrBuilder, attrValues *model_starlark_pb.Struct_FieldsBuilder) (model_analysis.PatchedSourceTreeValue[model_core.CreatedObjectTree], []string, error) {
 		implementation, program := compileTestBzlFunction(t, "@@rules+//:defs.bzl", source, "_impl")
 
 		e := NewMockSourceTreeEnvironmentForTesting(ctrl)
@@ -191,7 +191,8 @@ func TestSourceTreeRepositoryRule(t *testing.T) {
 			return (&model_analysis_pb.ModuleExtensionRepo_ValueBuilder{}).
 				SetDefinition((&model_starlark_pb.Repo_DefinitionBuilder{}).
 					SetRepositoryRuleIdentifier("@@rules+//:defs.bzl%my_repo_rule").
-					SetAttrValues((&model_starlark_pb.Struct_FieldsBuilder{}).Build()).Build())
+					SetAttrValues(attrValues.Build()).
+					SetLabelBasePackage("@@rules+//ext").Build())
 		}))
 		e.EXPECT().GetRootModuleValue(gomock.Any()).
 			Return(newBuilderView[model_analysis_pb.RootModule_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.RootModule_ValueBuilder {
@@ -207,10 +208,27 @@ func TestSourceTreeRepositoryRule(t *testing.T) {
 			SetGlobal((&model_starlark_pb.ValueBuilder{}).
 				SetRepositoryRule((&model_starlark_pb.RepositoryRuleBuilder{}).
 					SetDefinition((&model_starlark_pb.RepositoryRule_DefinitionBuilder{}).
+						SetAttrs(protorecord.BuildAll(attrs)).
 						SetImplementation(protorecordtest.EmbedWithSameLinks(implementation.Message)).Build()).Build()).Build()))))
 		e.EXPECT().GetCompiledBzlFileValue(gomock.Any()).
 			Return(testMessageBuilderView[model_analysis_pb.CompiledBzlFile_ValueView](model_core.Nested(program, (&model_analysis_pb.CompiledBzlFile_ValueBuilder{}).
 				SetCompiledProgram(protorecordtest.EmbedWithSameLinks(program.Message))))).AnyTimes()
+
+		// Name "sibling" refers to different repos, depending on
+		// whether it is used by the module or by repos declared
+		// by the module extension.
+		for fromCanonicalRepo, toCanonicalRepo := range map[string]string{
+			"rules+": "module_dep+",
+			repoName: "rules++abcdef+ext+sibling",
+		} {
+			e.EXPECT().GetCanonicalRepoNameValue(
+				eqKey((&model_analysis_pb.CanonicalRepoName_KeyBuilder{}).
+					SetFromCanonicalRepo(fromCanonicalRepo).
+					SetToApparentRepo("sibling")),
+			).Return(newBuilderView[model_analysis_pb.CanonicalRepoName_ValueView](func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) *model_analysis_pb.CanonicalRepoName_ValueBuilder {
+				return (&model_analysis_pb.CanonicalRepoName_ValueBuilder{}).SetToCanonicalRepo(toCanonicalRepo)
+			})).AnyTimes()
+		}
 
 		// Record which parts of other repos are requested.
 		var requestedPaths []string
@@ -227,6 +245,10 @@ func TestSourceTreeRepositoryRule(t *testing.T) {
 			e,
 		)
 		return value, requestedPaths, err
+	}
+
+	compute := func(t *testing.T, source string) (model_analysis.PatchedSourceTreeValue[model_core.CreatedObjectTree], []string, error) {
+		return computeWithAttrs(t, source, nil, &model_starlark_pb.Struct_FieldsBuilder{})
 	}
 
 	// requireRequestedPaths invokes the repository rule, and
@@ -635,6 +657,72 @@ def _impl(rctx):
 			require.ErrorContains(t, err, testCase.expectedError, testCase.statement)
 			require.Empty(t, requestedPaths, testCase.statement)
 		}
+	})
+
+	t.Run("Attrs", func(t *testing.T) {
+		attrs := []*model_starlark_pb.NamedAttrBuilder{
+			(&model_starlark_pb.NamedAttrBuilder{}).
+				SetName("dep").
+				SetAttr((&model_starlark_pb.AttrBuilder{}).
+					SetLabel((&model_starlark_pb.Attr_LabelTypeBuilder{}).
+						SetValueOptions((&model_starlark_pb.Attr_LabelOptionsBuilder{}).
+							SetCfg((&model_starlark_pb.TransitionBuilder{}).
+								SetTarget((&wellknown.EmptyBuilder{}).Build()).Build()).Build()).Build()).Build()),
+			(&model_starlark_pb.NamedAttrBuilder{}).
+				SetName("value").
+				SetAttr((&model_starlark_pb.AttrBuilder{}).
+					SetString_((&model_starlark_pb.Attr_StringTypeBuilder{}).Build()).
+					SetDefault(newStringValue("default").Build()).Build()),
+		}
+		noneValue := (&model_starlark_pb.ValueBuilder{}).
+			SetNone((&wellknown.EmptyBuilder{}).Build())
+
+		for _, testCase := range []struct {
+			name          string
+			dep           *model_starlark_pb.ValueBuilder
+			expectedLabel string
+		}{
+			// Strings may refer to repos declared by the
+			// same module extension. Values that are
+			// already labels should be left alone.
+			{"Sibling", newStringValue("@sibling//:x"), "@@rules++abcdef+ext+sibling//:x"},
+			{"Relative", newStringValue(":x"), "@@rules+//ext:x"},
+			{"Absolute", newStringValue("//:x"), "@@rules+//:x"},
+			{"Label", labelValue("@@module_dep+//:x"), "@@module_dep+//:x"},
+		} {
+			t.Run(testCase.name, func(t *testing.T) {
+				value, _, err := computeWithAttrs(t, `
+def _impl(rctx):
+    if str(rctx.attr.dep) != "`+testCase.expectedLabel+`":
+        fail("unexpected label %s" % rctx.attr.dep)
+    # Attributes set to None should act as if they are absent.
+    if rctx.attr.value != "default":
+        fail("unexpected value %r" % rctx.attr.value)
+    # Calls to Label() should use the repo mapping of the .bzl file.
+    if str(Label("@sibling//:x")) != "@@module_dep+//:x":
+        fail("unexpected label %s" % Label("@sibling//:x"))
+    rctx.file("BUILD.bazel", "")
+`, attrs, newStructFields([]string{"dep", "undeclared", "value"}, testCase.dep, noneValue, noneValue))
+				require.NoError(t, err)
+				value.Discard()
+			})
+		}
+
+		t.Run("MandatoryNone", func(t *testing.T) {
+			_, _, err := computeWithAttrs(t, `
+def _impl(rctx):
+    pass
+`, attrs, newStructFields([]string{"dep"}, noneValue))
+			require.EqualError(t, err, `missing value for mandatory attribute "dep"`)
+		})
+
+		t.Run("Unknown", func(t *testing.T) {
+			_, _, err := computeWithAttrs(t, `
+def _impl(rctx):
+    pass
+`, attrs, newStructFields([]string{"dep", "other"}, newStringValue(":x"), newStringValue("")))
+			require.EqualError(t, err, `unknown attribute "other"`)
+		})
 	})
 
 	t.Run("InvalidRepoName", func(t *testing.T) {
