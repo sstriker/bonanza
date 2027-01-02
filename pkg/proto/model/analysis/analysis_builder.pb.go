@@ -1284,6 +1284,391 @@ func (b *BuildSettingValue_ValueBuilder) Build() protorecord.Built[BuildSettingV
 	return protorecord.BuildPayload[BuildSettingValue_ValueView](b)
 }
 
+// DownloaderConfigBuilder constructs message bonanza.model.analysis.DownloaderConfig.
+type DownloaderConfigBuilder struct {
+	f1    protorecord.Built[protorecord.RepeatedMessage[DownloaderConfig_RewriteView]]
+	f2    protorecord.Built[protorecord.RepeatedString]
+	f3    protorecord.Built[protorecord.RepeatedString]
+	f5    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*DownloaderConfigBuilder)(nil)
+
+// SetRewrites sets repeated field rewrites. Providing an
+// unset value clears the field.
+func (b *DownloaderConfigBuilder) SetRewrites(value protorecord.Built[protorecord.RepeatedMessage[DownloaderConfig_RewriteView]]) *DownloaderConfigBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetAllowedHosts sets repeated field allowed_hosts. Providing an
+// unset value clears the field.
+func (b *DownloaderConfigBuilder) SetAllowedHosts(value protorecord.Built[protorecord.RepeatedString]) *DownloaderConfigBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// SetBlockedHosts sets repeated field blocked_hosts. Providing an
+// unset value clears the field.
+func (b *DownloaderConfigBuilder) SetBlockedHosts(value protorecord.Built[protorecord.RepeatedString]) *DownloaderConfigBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	return b
+}
+
+// SetBlockAllHosts sets field block_all_hosts.
+func (b *DownloaderConfigBuilder) SetBlockAllHosts(value bool) *DownloaderConfigBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	if value {
+		b.state |= 0x20
+	} else {
+		b.state &^= 0x20
+	}
+	return b
+}
+
+// SetAllBlockedMessage sets field all_blocked_message.
+func (b *DownloaderConfigBuilder) SetAllBlockedMessage(value string) *DownloaderConfigBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f5 = value
+	return b
+}
+
+// GetBlockAllHosts returns the value of field block_all_hosts.
+func (b *DownloaderConfigBuilder) GetBlockAllHosts() bool {
+	return (b.state&0x20 != 0)
+}
+
+// GetAllBlockedMessage returns the value of field all_blocked_message.
+func (b *DownloaderConfigBuilder) GetAllBlockedMessage() string {
+	return b.f5
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *DownloaderConfigBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		elementsSize, _ := b.f1.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f1.Flags()
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		elementsSize, _ := b.f2.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f2.Flags()
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		elementsSize, _ := b.f3.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f3.Flags()
+	}
+	if b.state&0x20 != 0 {
+		mask |= 0x20
+		payloadsSize += uint64(protorecord.SizeBool((b.state&0x20 != 0)))
+	}
+	if !(len(b.f5) == 0) {
+		mask |= 0x40
+		payloadsSize += uint64(len(b.f5))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *DownloaderConfigBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [5]int
+	var layouts [5]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		size, layout := b.f1.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		size, layout := b.f2.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if b.f3.IsSet() {
+		mask |= 0x10
+		size, layout := b.f3.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if b.state&0x20 != 0 {
+		mask |= 0x20
+		sizes[n] = protorecord.SizeBool((b.state&0x20 != 0))
+		n++
+	}
+	if !(len(b.f5) == 0) {
+		mask |= 0x40
+		sizes[n] = len(b.f5)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = b.f3.AppendTo(dst)
+	}
+	if mask&0x20 != 0 {
+		dst = protorecord.AppendBool(dst, (b.state&0x20 != 0))
+	}
+	if mask&0x40 != 0 {
+		dst = append(dst, b.f5...)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *DownloaderConfigBuilder) Build() protorecord.Built[DownloaderConfigView] {
+	if b == nil {
+		return protorecord.Built[DownloaderConfigView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[DownloaderConfigView](b)
+}
+
+// DownloaderConfig_RewriteBuilder constructs message bonanza.model.analysis.DownloaderConfig.Rewrite.
+type DownloaderConfig_RewriteBuilder struct {
+	f1    string
+	f2    protorecord.Built[protorecord.RepeatedMessage[DownloaderConfig_Rewrite_ReplacementPartView]]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*DownloaderConfig_RewriteBuilder)(nil)
+
+// SetPattern sets field pattern.
+func (b *DownloaderConfig_RewriteBuilder) SetPattern(value string) *DownloaderConfig_RewriteBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetReplacement sets repeated field replacement. Providing an
+// unset value clears the field.
+func (b *DownloaderConfig_RewriteBuilder) SetReplacement(value protorecord.Built[protorecord.RepeatedMessage[DownloaderConfig_Rewrite_ReplacementPartView]]) *DownloaderConfig_RewriteBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// GetPattern returns the value of field pattern.
+func (b *DownloaderConfig_RewriteBuilder) GetPattern() string {
+	return b.f1
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *DownloaderConfig_RewriteBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.f1))
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		elementsSize, _ := b.f2.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f2.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *DownloaderConfig_RewriteBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if !(len(b.f1) == 0) {
+		mask |= 0x4
+		sizes[n] = len(b.f1)
+		n++
+	}
+	if b.f2.IsSet() {
+		mask |= 0x8
+		size, layout := b.f2.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = b.f2.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *DownloaderConfig_RewriteBuilder) Build() protorecord.Built[DownloaderConfig_RewriteView] {
+	if b == nil {
+		return protorecord.Built[DownloaderConfig_RewriteView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[DownloaderConfig_RewriteView](b)
+}
+
+// DownloaderConfig_Rewrite_ReplacementPartBuilder constructs message bonanza.model.analysis.DownloaderConfig.Rewrite.ReplacementPart.
+type DownloaderConfig_Rewrite_ReplacementPartBuilder struct {
+	oneofValueString string
+	oneofValueUint32 uint32
+	state            uint8
+}
+
+var _ protorecord.PayloadBuilder = (*DownloaderConfig_Rewrite_ReplacementPartBuilder)(nil)
+
+// SetLiteral sets field literal.
+func (b *DownloaderConfig_Rewrite_ReplacementPartBuilder) SetLiteral(value string) *DownloaderConfig_Rewrite_ReplacementPartBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.oneofValueString = value
+	b.state = b.state&^0x1c | 0x4
+	return b
+}
+
+// SetCaptureGroup sets field capture_group.
+func (b *DownloaderConfig_Rewrite_ReplacementPartBuilder) SetCaptureGroup(value uint32) *DownloaderConfig_Rewrite_ReplacementPartBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.oneofValueUint32 = value
+	b.state = b.state&^0x1c | 0x8
+	return b
+}
+
+// SetUrlEncodedCaptureGroup sets field url_encoded_capture_group.
+func (b *DownloaderConfig_Rewrite_ReplacementPartBuilder) SetUrlEncodedCaptureGroup(value uint32) *DownloaderConfig_Rewrite_ReplacementPartBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.oneofValueUint32 = value
+	b.state = b.state&^0x1c | 0x10
+	return b
+}
+
+// GetLiteral returns the value of field literal.
+func (b *DownloaderConfig_Rewrite_ReplacementPartBuilder) GetLiteral() string {
+	if b.state&0x4 == 0 {
+		var zero string
+		return zero
+	}
+	return b.oneofValueString
+}
+
+// GetCaptureGroup returns the value of field capture_group.
+func (b *DownloaderConfig_Rewrite_ReplacementPartBuilder) GetCaptureGroup() uint32 {
+	if b.state&0x8 == 0 {
+		var zero uint32
+		return zero
+	}
+	return b.oneofValueUint32
+}
+
+// GetUrlEncodedCaptureGroup returns the value of field url_encoded_capture_group.
+func (b *DownloaderConfig_Rewrite_ReplacementPartBuilder) GetUrlEncodedCaptureGroup() uint32 {
+	if b.state&0x10 == 0 {
+		var zero uint32
+		return zero
+	}
+	return b.oneofValueUint32
+}
+
+// WhichValue returns which member of oneof value is set.
+func (b *DownloaderConfig_Rewrite_ReplacementPartBuilder) WhichValue() case_DownloaderConfig_Rewrite_ReplacementPart_Value {
+	if members := uint64(b.state & 0x1c); members != 0 {
+		return case_DownloaderConfig_Rewrite_ReplacementPart_Value(bits.TrailingZeros64(members) - 1)
+	}
+	return 0
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *DownloaderConfig_Rewrite_ReplacementPartBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.state&0x4 != 0 {
+		mask |= 0x4
+		payloadsSize += uint64(len(b.oneofValueString))
+	}
+	if members := b.state & 0x18; members != 0 {
+		mask |= uint64(members)
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.oneofValueUint32)))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *DownloaderConfig_Rewrite_ReplacementPartBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.state&0x4 != 0 {
+		mask |= 0x4
+		sizes[n] = len(b.oneofValueString)
+		n++
+	}
+	if members := b.state & 0x18; members != 0 {
+		mask |= uint64(members)
+		sizes[n] = protorecord.SizeUint(uint64(b.oneofValueUint32))
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = append(dst, b.oneofValueString...)
+	}
+	if mask&0x18 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.oneofValueUint32))
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *DownloaderConfig_Rewrite_ReplacementPartBuilder) Build() protorecord.Built[DownloaderConfig_Rewrite_ReplacementPartView] {
+	if b == nil {
+		return protorecord.Built[DownloaderConfig_Rewrite_ReplacementPartView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[DownloaderConfig_Rewrite_ReplacementPartView](b)
+}
+
 // BuildSpecificationBuilder constructs message bonanza.model.analysis.BuildSpecification.
 type BuildSpecificationBuilder struct {
 }
@@ -1367,6 +1752,7 @@ type BuildSpecification_ValueBuilder struct {
 	f14   string
 	f18   string
 	f15   []byte
+	f21   protorecord.Built[DownloaderConfigView]
 	state uint16
 }
 
@@ -1510,6 +1896,13 @@ func (b *BuildSpecification_ValueBuilder) SetFetchPlatformPkixPublicKey(value []
 	return b
 }
 
+// SetDownloaderConfig sets field downloader_config. Providing an unset value clears the field.
+func (b *BuildSpecification_ValueBuilder) SetDownloaderConfig(value protorecord.Built[DownloaderConfigView]) *BuildSpecification_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f21 = value
+	return b
+}
+
 // GetRootModuleName returns the value of field root_module_name.
 func (b *BuildSpecification_ValueBuilder) GetRootModuleName() string {
 	return b.f2
@@ -1558,6 +1951,11 @@ func (b *BuildSpecification_ValueBuilder) GetAspectImplementationWrapperIdentifi
 // GetFetchPlatformPkixPublicKey returns the value of field fetch_platform_pkix_public_key.
 func (b *BuildSpecification_ValueBuilder) GetFetchPlatformPkixPublicKey() []byte {
 	return b.f15
+}
+
+// HasDownloaderConfig returns whether field downloader_config is set.
+func (b *BuildSpecification_ValueBuilder) HasDownloaderConfig() bool {
+	return b.f21.IsSet()
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -1657,14 +2055,19 @@ func (b *BuildSpecification_ValueBuilder) ComputeSize() (uint32, protorecord.Pay
 		payloadsSize += uint64(elementsSize)
 		flags |= b.f20.Flags()
 	}
+	if b.f21.IsSet() {
+		mask |= 0x400000
+		payloadsSize += uint64(b.f21.SizeBytes())
+		flags |= b.f21.Flags()
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [18]int
-	var layouts [18]protorecord.FieldLayout
+	var sizes [19]int
+	var layouts [19]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -1773,6 +2176,14 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 		sizes[n], layouts[n] = int(size), layout
 		n++
 	}
+	if b.f21.IsSet() {
+		mask |= 0x400000
+		sizes[n] = int(b.f21.SizeBytes())
+		if b.f21.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -1830,6 +2241,9 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x200000 != 0 {
 		dst = b.f20.AppendTo(dst)
+	}
+	if mask&0x400000 != 0 {
+		dst = b.f21.AppendTo(dst)
 	}
 	return dst
 }
@@ -17549,6 +17963,141 @@ func (b *ExecutionPlatformBuilder) Build() protorecord.Built[ExecutionPlatformVi
 	return protorecord.BuildPayload[ExecutionPlatformView](b)
 }
 
+// RegisteredDownloaderConfigBuilder constructs message bonanza.model.analysis.RegisteredDownloaderConfig.
+type RegisteredDownloaderConfigBuilder struct {
+}
+
+var _ protorecord.PayloadBuilder = (*RegisteredDownloaderConfigBuilder)(nil)
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *RegisteredDownloaderConfigBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *RegisteredDownloaderConfigBuilder) AppendTo(dst []byte) []byte {
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *RegisteredDownloaderConfigBuilder) Build() protorecord.Built[RegisteredDownloaderConfigView] {
+	if b == nil {
+		return protorecord.Built[RegisteredDownloaderConfigView]{}
+	}
+	return protorecord.BuildPayload[RegisteredDownloaderConfigView](b)
+}
+
+// RegisteredDownloaderConfig_KeyBuilder constructs message bonanza.model.analysis.RegisteredDownloaderConfig.Key.
+type RegisteredDownloaderConfig_KeyBuilder struct {
+}
+
+var _ protorecord.PayloadBuilder = (*RegisteredDownloaderConfig_KeyBuilder)(nil)
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *RegisteredDownloaderConfig_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *RegisteredDownloaderConfig_KeyBuilder) AppendTo(dst []byte) []byte {
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *RegisteredDownloaderConfig_KeyBuilder) Build() protorecord.Built[RegisteredDownloaderConfig_KeyView] {
+	if b == nil {
+		return protorecord.Built[RegisteredDownloaderConfig_KeyView]{}
+	}
+	return protorecord.BuildPayload[RegisteredDownloaderConfig_KeyView](b)
+}
+
+// RegisteredDownloaderConfig_ValueBuilder constructs message bonanza.model.analysis.RegisteredDownloaderConfig.Value.
+type RegisteredDownloaderConfig_ValueBuilder struct {
+	f1    protorecord.Built[DownloaderConfigView]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*RegisteredDownloaderConfig_ValueBuilder)(nil)
+
+// SetDownloaderConfig sets field downloader_config. Providing an unset value clears the field.
+func (b *RegisteredDownloaderConfig_ValueBuilder) SetDownloaderConfig(value protorecord.Built[DownloaderConfigView]) *RegisteredDownloaderConfig_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// HasDownloaderConfig returns whether field downloader_config is set.
+func (b *RegisteredDownloaderConfig_ValueBuilder) HasDownloaderConfig() bool {
+	return b.f1.IsSet()
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *RegisteredDownloaderConfig_ValueBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		payloadsSize += uint64(b.f1.SizeBytes())
+		flags |= b.f1.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *RegisteredDownloaderConfig_ValueBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		sizes[n] = int(b.f1.SizeBytes())
+		if b.f1.ContainsLinks() {
+			layouts[n] = protorecord.FieldLayoutLinkOrMessageWithLinks
+		}
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *RegisteredDownloaderConfig_ValueBuilder) Build() protorecord.Built[RegisteredDownloaderConfig_ValueView] {
+	if b == nil {
+		return protorecord.Built[RegisteredDownloaderConfig_ValueView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[RegisteredDownloaderConfig_ValueView](b)
+}
+
 // RegisteredExecutionPlatformsBuilder constructs message bonanza.model.analysis.RegisteredExecutionPlatforms.
 type RegisteredExecutionPlatformsBuilder struct {
 }
@@ -20495,6 +21044,195 @@ func (b *ResolvedToolchains_ValueBuilder) Build() protorecord.Built[ResolvedTool
 	}
 	b.state |= 0x1
 	return protorecord.BuildPayload[ResolvedToolchains_ValueView](b)
+}
+
+// RewrittenUrlsBuilder constructs message bonanza.model.analysis.RewrittenUrls.
+type RewrittenUrlsBuilder struct {
+}
+
+var _ protorecord.PayloadBuilder = (*RewrittenUrlsBuilder)(nil)
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *RewrittenUrlsBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *RewrittenUrlsBuilder) AppendTo(dst []byte) []byte {
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *RewrittenUrlsBuilder) Build() protorecord.Built[RewrittenUrlsView] {
+	if b == nil {
+		return protorecord.Built[RewrittenUrlsView]{}
+	}
+	return protorecord.BuildPayload[RewrittenUrlsView](b)
+}
+
+// RewrittenUrls_KeyBuilder constructs message bonanza.model.analysis.RewrittenUrls.Key.
+type RewrittenUrls_KeyBuilder struct {
+	f1    protorecord.Built[protorecord.RepeatedString]
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*RewrittenUrls_KeyBuilder)(nil)
+
+// SetUrls sets repeated field urls. Providing an
+// unset value clears the field.
+func (b *RewrittenUrls_KeyBuilder) SetUrls(value protorecord.Built[protorecord.RepeatedString]) *RewrittenUrls_KeyBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *RewrittenUrls_KeyBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		elementsSize, _ := b.f1.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f1.Flags()
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *RewrittenUrls_KeyBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [1]int
+	var layouts [1]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		size, layout := b.f1.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *RewrittenUrls_KeyBuilder) Build() protorecord.Built[RewrittenUrls_KeyView] {
+	if b == nil {
+		return protorecord.Built[RewrittenUrls_KeyView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[RewrittenUrls_KeyView](b)
+}
+
+// RewrittenUrls_ValueBuilder constructs message bonanza.model.analysis.RewrittenUrls.Value.
+type RewrittenUrls_ValueBuilder struct {
+	f1    protorecord.Built[protorecord.RepeatedString]
+	f2    string
+	state uint8
+}
+
+var _ protorecord.PayloadBuilder = (*RewrittenUrls_ValueBuilder)(nil)
+
+// SetUrls sets repeated field urls. Providing an
+// unset value clears the field.
+func (b *RewrittenUrls_ValueBuilder) SetUrls(value protorecord.Built[protorecord.RepeatedString]) *RewrittenUrls_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f1 = value
+	return b
+}
+
+// SetAllBlockedMessage sets field all_blocked_message.
+func (b *RewrittenUrls_ValueBuilder) SetAllBlockedMessage(value string) *RewrittenUrls_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
+// GetAllBlockedMessage returns the value of field all_blocked_message.
+func (b *RewrittenUrls_ValueBuilder) GetAllBlockedMessage() string {
+	return b.f2
+}
+
+// ComputeSize returns the size of the marshaled message, and its
+// flags.
+func (b *RewrittenUrls_ValueBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
+	var mask uint64
+	var payloadsSize uint64
+	var flags protorecord.PayloadFlags
+	if b.f1.IsSet() {
+		mask |= 0x4
+		elementsSize, _ := b.f1.FieldSize()
+		payloadsSize += uint64(elementsSize)
+		flags |= b.f1.Flags()
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(len(b.f2))
+	}
+	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
+}
+
+// AppendTo appends the marshaled message to a buffer.
+func (b *RewrittenUrls_ValueBuilder) AppendTo(dst []byte) []byte {
+	var mask uint64
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
+	n := 0
+	if b.f1.IsSet() {
+		mask |= 0x4
+		size, layout := b.f1.FieldSize()
+		sizes[n], layouts[n] = int(size), layout
+		n++
+	}
+	if !(len(b.f2) == 0) {
+		mask |= 0x8
+		sizes[n] = len(b.f2)
+		n++
+	}
+	if mask == 0 {
+		return dst
+	}
+	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
+	if mask&0x4 != 0 {
+		dst = b.f1.AppendTo(dst)
+	}
+	if mask&0x8 != 0 {
+		dst = append(dst, b.f2...)
+	}
+	return dst
+}
+
+// Build freezes the message, so that it can be stored in fields of
+// other messages under construction, or be marshaled. The builder
+// may no longer be modified afterwards. Calling Build() on a nil
+// builder yields an unset message, so that fields set to it are
+// cleared.
+func (b *RewrittenUrls_ValueBuilder) Build() protorecord.Built[RewrittenUrls_ValueView] {
+	if b == nil {
+		return protorecord.Built[RewrittenUrls_ValueView]{}
+	}
+	b.state |= 0x1
+	return protorecord.BuildPayload[RewrittenUrls_ValueView](b)
 }
 
 // RootModuleBuilder constructs message bonanza.model.analysis.RootModule.

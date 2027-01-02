@@ -395,7 +395,8 @@
          "dependsOn": [
             "ActionEncoders",
             "FileCreationParameters",
-            "RegisteredFetchPlatform"
+            "RegisteredFetchPlatform",
+            "RewrittenUrls"
          ],
          "hasProgress": true,
          "isLookup": false,
@@ -670,6 +671,12 @@
          "isLookup": false,
          "keyContainsMessages": true
       },
+      "RegisteredDownloaderConfig": {
+         "dependsOn": [
+            "BuildSpecification"
+         ],
+         "isLookup": true
+      },
       "RegisteredExecutionPlatforms": {
          "dependsOn": [
             "AnalysisEncoders",
@@ -781,6 +788,12 @@
          ],
          "isLookup": false,
          "keyContainsMessages": true
+      },
+      "RewrittenUrls": {
+         "dependsOn": [
+            "RegisteredDownloaderConfig"
+         ],
+         "isLookup": true
       },
       "RootModule": {
          "dependsOn": [

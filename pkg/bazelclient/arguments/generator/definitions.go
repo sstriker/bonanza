@@ -98,6 +98,11 @@ var commonFlags = []flag{
 		},
 	},
 	{
+		longName:    "downloader_config",
+		description: "Specify a file to configure the remote downloader with. This file consists of lines, each of which starts with a directive. `allow` and `block` are followed by a host name, and permit or block access to the host and its subdomains. `block *` blocks all hosts. `rewrite` is followed by two patterns, one to match against, and one to use as a substitute URL, with back-references starting from `$1`. Back-references may be placed in `urlencode()`, so that characters are percent encoded. It is possible for multiple `rewrite` directives for the same URL to be given, and in this case multiple URLs will be returned. `all_blocked_message` is followed by a message to display if all URLs of a file are blocked. Directives are applied in the order `rewrite`, `allow`, `block`. Lines starting with `#` are ignored. Relative paths are relative to the workspace root. This option can be used multiple times, and any empty path disables it. Unlike Bazel, patterns use RE2 syntax, and .netrc files are not used to obtain credentials for substitute URLs.",
+		flagType:    stringListFlagType{},
+	},
+	{
 		longName:    "enable_platform_specific_config",
 		description: "If true, Bazel picks up host-OS-specific config lines from bazelrc files. For example, if the host OS is Linux and you run bazel build, Bazel picks up lines starting with build:linux. Supported OS identifiers are linux, macos, windows, freebsd, and openbsd. Enabling this flag is equivalent to using --config=linux on Linux, --config=windows on Windows, etc.",
 		flagType: boolFlagType{

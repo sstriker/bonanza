@@ -198,6 +198,64 @@ message BuildSettingValue {
   }
 }
 
+// Rules for rewriting the URLs of files that are downloaded, and for
+// blocking access to hosts. These correspond to the directives in the
+// files provided to Bazel's --downloader_config command line flag.
+//
+// Rules only apply to HTTP and HTTPS URLs. URLs are rewritten before
+// determining whether access to the host is permitted. Hosts are case
+// insensitive, and are converted to lowercase before being matched.
+message DownloaderConfig {
+  message Rewrite {
+    // The regular expression that the URL needs to match, without its
+    // scheme and "://", using RE2 syntax. To require that the URL
+    // matches in full, the regular expression needs to be anchored.
+    string pattern = 1;
+
+    message ReplacementPart {
+      // The value to insert. This field MUST be set.
+      oneof value {
+        // Literal text.
+        string literal = 1;
+
+        // The text that was matched by the capture group in the pattern
+        // having the provided index, where zero denotes the match as a
+        // whole.
+        uint32 capture_group = 2;
+
+        // Same as capture_group, except that characters that are not
+        // permitted in paths of URLs are percent encoded.
+        uint32 url_encoded_capture_group = 3;
+      }
+    }
+
+    // The URL to use instead. If it does not have scheme HTTP or HTTPS,
+    // the scheme of the original URL is used.
+    repeated ReplacementPart replacement = 2;
+  }
+
+  // Ways in which URLs need to be rewritten. If a URL is matched by the
+  // patterns of multiple entries, each of these yields a separate URL
+  // from which the file may be downloaded.
+  repeated Rewrite rewrites = 1;
+
+  // Hosts to which access is always permitted, including all of their
+  // subdomains, sorted alphabetically.
+  repeated string allowed_hosts = 2;
+
+  // Hosts to which access is not permitted, including all of their
+  // subdomains, sorted alphabetically, unless contained in
+  // allowed_hosts.
+  repeated string blocked_hosts = 3;
+
+  // Whether access is only permitted to the hosts contained in
+  // allowed_hosts.
+  bool block_all_hosts = 4;
+
+  // Message to display if access to all URLs of a file is blocked.
+  string all_blocked_message = 5;
+}
+
 message BuildSpecification {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
@@ -357,6 +415,9 @@ message BuildSpecification {
     // sources, and through repository_ctx.download() in PKIX, ASN.1 DER
     // form.
     bytes fetch_platform_pkix_public_key = 15;
+
+    // Rules for rewriting the URLs of files that are downloaded.
+    DownloaderConfig downloader_config = 21;
   }
 }
 
@@ -2658,6 +2719,18 @@ message ExecutionPlatform {
   // TODO: Also add flags, required_settings, etc.?
 }
 
+message RegisteredDownloaderConfig {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Obtaining registered downloader config"
+    };
+  }
+
+  message Value {
+    DownloaderConfig downloader_config = 1;
+  }
+}
+
 message RegisteredExecutionPlatforms {
   message Key {
     option (bonanza.model.evaluation.description.key_description) = {
@@ -3079,6 +3152,31 @@ message ResolvedToolchains {
     // platform that is capable of running executables that are part of
     // the resolved toolchains, in PKIX, ASN.1 DER form.
     bytes platform_pkix_public_key = 3;
+  }
+}
+
+// RewrittenUrls applies the registered downloader config to the URLs of a
+// file. By doing this separately, changes to the rules of the URL
+// rewriter only cause files to be downloaded again if their URLs are
+// affected.
+message RewrittenUrls {
+  message Key {
+    option (bonanza.model.evaluation.description.key_description) = {
+      template: "Rewriting URLs {urls}"
+    };
+    // The URLs of the file, as requested by module extensions,
+    // repository rules, and modules.
+    repeated string urls = 1;
+  }
+
+  message Value {
+    // The URLs from which the file may be downloaded. This list is
+    // empty if access to all URLs is blocked.
+    repeated string urls = 1;
+
+    // If access to all URLs is blocked, a message to display that is
+    // provided by the user.
+    string all_blocked_message = 2;
   }
 }
 

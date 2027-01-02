@@ -1974,6 +1974,413 @@ func (v BuildSettingValue_ValueView) HasUnknownFields() bool {
 	})
 }
 
+// DownloaderConfigView is a read-only view of message bonanza.model.analysis.DownloaderConfig.
+type DownloaderConfigView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (DownloaderConfigView) FromValidatedRegion(r protorecord.Region) DownloaderConfigView {
+	return DownloaderConfigView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.DownloaderConfig. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (DownloaderConfigView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("DownloaderConfig").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.DownloaderConfig
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v DownloaderConfigView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (DownloaderConfigView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return DownloaderConfigView{}, err
+	}
+	return DownloaderConfigView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.DownloaderConfig.
+func (DownloaderConfigView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[DownloaderConfig_RewriteView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.DownloaderConfig", "rewrites", err)
+			}
+		case 2:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.DownloaderConfig", "allowed_hosts", err)
+			}
+		case 3:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.DownloaderConfig", "blocked_hosts", err)
+			}
+		case 4:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidateBoolField(payload, field.Layout); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.DownloaderConfig", "block_all_hosts", err)
+			}
+		case 5:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.DownloaderConfig", "all_blocked_message", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetRewrites returns the value of field rewrites.
+func (v DownloaderConfigView) GetRewrites() protorecord.RepeatedMessage[DownloaderConfig_RewriteView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[DownloaderConfig_RewriteView](v.Message, 1)
+}
+
+// GetAllowedHosts returns the value of field allowed_hosts.
+func (v DownloaderConfigView) GetAllowedHosts() protorecord.RepeatedString {
+	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 2)
+}
+
+// GetBlockedHosts returns the value of field blocked_hosts.
+func (v DownloaderConfigView) GetBlockedHosts() protorecord.RepeatedString {
+	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 3)
+}
+
+// GetBlockAllHosts returns the value of field block_all_hosts.
+func (v DownloaderConfigView) GetBlockAllHosts() bool {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 4)
+	return protorecord.DecodeLastBool(payload)
+}
+
+// GetAllBlockedMessage returns the value of field all_blocked_message.
+func (v DownloaderConfigView) GetAllBlockedMessage() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 5)
+	return protorecord.StringFromBytes(payload)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v DownloaderConfigView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v DownloaderConfigView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v DownloaderConfigView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x7c, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return DownloaderConfig_RewriteView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// DownloaderConfig_RewriteView is a read-only view of message bonanza.model.analysis.DownloaderConfig.Rewrite.
+type DownloaderConfig_RewriteView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (DownloaderConfig_RewriteView) FromValidatedRegion(r protorecord.Region) DownloaderConfig_RewriteView {
+	return DownloaderConfig_RewriteView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.DownloaderConfig.Rewrite. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (DownloaderConfig_RewriteView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("DownloaderConfig").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Rewrite").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.DownloaderConfig.Rewrite
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v DownloaderConfig_RewriteView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (DownloaderConfig_RewriteView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return DownloaderConfig_RewriteView{}, err
+	}
+	return DownloaderConfig_RewriteView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.DownloaderConfig.Rewrite.
+func (DownloaderConfig_RewriteView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.DownloaderConfig.Rewrite", "pattern", err)
+			}
+		case 2:
+			if err := protorecord.ValidateMessageField[DownloaderConfig_Rewrite_ReplacementPartView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.DownloaderConfig.Rewrite", "replacement", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetPattern returns the value of field pattern.
+func (v DownloaderConfig_RewriteView) GetPattern() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// GetReplacement returns the value of field replacement.
+func (v DownloaderConfig_RewriteView) GetReplacement() protorecord.RepeatedMessage[DownloaderConfig_Rewrite_ReplacementPartView] {
+	return protorecord.NewRepeatedMessageFromValidatedField[DownloaderConfig_Rewrite_ReplacementPartView](v.Message, 2)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v DownloaderConfig_RewriteView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v DownloaderConfig_RewriteView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v DownloaderConfig_RewriteView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0x8, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 2:
+			return DownloaderConfig_Rewrite_ReplacementPartView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
+// DownloaderConfig_Rewrite_ReplacementPartView is a read-only view of message bonanza.model.analysis.DownloaderConfig.Rewrite.ReplacementPart.
+type DownloaderConfig_Rewrite_ReplacementPartView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (DownloaderConfig_Rewrite_ReplacementPartView) FromValidatedRegion(r protorecord.Region) DownloaderConfig_Rewrite_ReplacementPartView {
+	return DownloaderConfig_Rewrite_ReplacementPartView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.DownloaderConfig.Rewrite.ReplacementPart. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (DownloaderConfig_Rewrite_ReplacementPartView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("DownloaderConfig").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Rewrite").Build(), (&messagetype.Type_MessageBuilder{}).SetName("ReplacementPart").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.DownloaderConfig.Rewrite.ReplacementPart
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v DownloaderConfig_Rewrite_ReplacementPartView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (DownloaderConfig_Rewrite_ReplacementPartView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return DownloaderConfig_Rewrite_ReplacementPartView{}, err
+	}
+	return DownloaderConfig_Rewrite_ReplacementPartView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.DownloaderConfig.Rewrite.ReplacementPart.
+func (DownloaderConfig_Rewrite_ReplacementPartView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.DownloaderConfig.Rewrite.ReplacementPart", "literal", err)
+			}
+		case 2:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.DownloaderConfig.Rewrite.ReplacementPart", "capture_group", err)
+			}
+		case 3:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.DownloaderConfig.Rewrite.ReplacementPart", "url_encoded_capture_group", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	if err := record.CheckOneof(0x1c); err != nil {
+		return protorecord.FieldError("bonanza.model.analysis.DownloaderConfig.Rewrite.ReplacementPart", "value", err)
+	}
+	return nil
+}
+
+// case_DownloaderConfig_Rewrite_ReplacementPart_Value indicates which member of oneof bonanza.model.analysis.DownloaderConfig.Rewrite.ReplacementPart.value is set.
+type case_DownloaderConfig_Rewrite_ReplacementPart_Value protorecord.FieldNumber
+
+const DownloaderConfig_Rewrite_ReplacementPart_Value_not_set_case case_DownloaderConfig_Rewrite_ReplacementPart_Value = 0
+const DownloaderConfig_Rewrite_ReplacementPart_Literal_case case_DownloaderConfig_Rewrite_ReplacementPart_Value = 1
+const DownloaderConfig_Rewrite_ReplacementPart_CaptureGroup_case case_DownloaderConfig_Rewrite_ReplacementPart_Value = 2
+const DownloaderConfig_Rewrite_ReplacementPart_UrlEncodedCaptureGroup_case case_DownloaderConfig_Rewrite_ReplacementPart_Value = 3
+
+// String returns the name of the member of the oneof.
+func (x case_DownloaderConfig_Rewrite_ReplacementPart_Value) String() string {
+	switch x {
+	case DownloaderConfig_Rewrite_ReplacementPart_Value_not_set_case:
+		return "not set"
+	case DownloaderConfig_Rewrite_ReplacementPart_Literal_case:
+		return "literal"
+	case DownloaderConfig_Rewrite_ReplacementPart_CaptureGroup_case:
+		return "capture_group"
+	case DownloaderConfig_Rewrite_ReplacementPart_UrlEncodedCaptureGroup_case:
+		return "url_encoded_capture_group"
+	default:
+		return strconv.Itoa(int(x))
+	}
+}
+
+// WhichValue returns which member of oneof value is set.
+func (v DownloaderConfig_Rewrite_ReplacementPartView) WhichValue() case_DownloaderConfig_Rewrite_ReplacementPart_Value {
+	return case_DownloaderConfig_Rewrite_ReplacementPart_Value(protorecord.WhichRecordField(v.Region(), 0x1c))
+}
+
+// GetLiteral returns the value of field literal.
+func (v DownloaderConfig_Rewrite_ReplacementPartView) GetLiteral() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
+	return protorecord.StringFromBytes(payload)
+}
+
+// GetCaptureGroup returns the value of field capture_group.
+func (v DownloaderConfig_Rewrite_ReplacementPartView) GetCaptureGroup() uint32 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 2)
+	return uint32(protorecord.DecodeUint(payload))
+}
+
+// GetUrlEncodedCaptureGroup returns the value of field url_encoded_capture_group.
+func (v DownloaderConfig_Rewrite_ReplacementPartView) GetUrlEncodedCaptureGroup() uint32 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 3)
+	return uint32(protorecord.DecodeUint(payload))
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v DownloaderConfig_Rewrite_ReplacementPartView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v DownloaderConfig_Rewrite_ReplacementPartView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v DownloaderConfig_Rewrite_ReplacementPartView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0, nil)
+}
+
 // BuildSpecificationView is a read-only view of message bonanza.model.analysis.BuildSpecification.
 type BuildSpecificationView struct {
 	protorecord.Message
@@ -2288,6 +2695,10 @@ func (BuildSpecification_ValueView) validate(r protorecord.Region, maximumDepth,
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value", "fetch_platform_pkix_public_key", err)
 			}
+		case 21:
+			if err := protorecord.ValidateMessageField[DownloaderConfigView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value", "downloader_config", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -2396,6 +2807,11 @@ func (v BuildSpecification_ValueView) GetFetchPlatformPkixPublicKey() []byte {
 	return payload
 }
 
+// GetDownloaderConfig returns the value of field downloader_config.
+func (v BuildSpecification_ValueView) GetDownloaderConfig() DownloaderConfigView {
+	return DownloaderConfigView{Message: protorecord.GetRecordMessage(v.Message, 21)}
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v BuildSpecification_ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -2412,7 +2828,7 @@ func (v BuildSpecification_ValueView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v BuildSpecification_ValueView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x3fdfec, 0x2618e4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x7fdfec, 0x6618e4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return BuildSpecification_Value_ModuleView{Message: element}.HasUnknownFields()
@@ -2432,6 +2848,8 @@ func (v BuildSpecification_ValueView) HasUnknownFields() bool {
 			return encoding.BinaryEncoderView{Message: element}.HasUnknownFields()
 		case 17:
 			return encoding.BinaryEncoderView{Message: element}.HasUnknownFields()
+		case 21:
+			return DownloaderConfigView{Message: element}.HasUnknownFields()
 		}
 		return false
 	})
@@ -23652,6 +24070,252 @@ func (v ExecutionPlatformView) HasUnknownFields() bool {
 	})
 }
 
+// RegisteredDownloaderConfigView is a read-only view of message bonanza.model.analysis.RegisteredDownloaderConfig.
+type RegisteredDownloaderConfigView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (RegisteredDownloaderConfigView) FromValidatedRegion(r protorecord.Region) RegisteredDownloaderConfigView {
+	return RegisteredDownloaderConfigView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.RegisteredDownloaderConfig. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (RegisteredDownloaderConfigView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("RegisteredDownloaderConfig").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.RegisteredDownloaderConfig
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v RegisteredDownloaderConfigView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (RegisteredDownloaderConfigView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return RegisteredDownloaderConfigView{}, err
+	}
+	return RegisteredDownloaderConfigView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.RegisteredDownloaderConfig.
+func (RegisteredDownloaderConfigView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v RegisteredDownloaderConfigView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v RegisteredDownloaderConfigView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v RegisteredDownloaderConfigView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+}
+
+// RegisteredDownloaderConfig_KeyView is a read-only view of message bonanza.model.analysis.RegisteredDownloaderConfig.Key.
+type RegisteredDownloaderConfig_KeyView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (RegisteredDownloaderConfig_KeyView) FromValidatedRegion(r protorecord.Region) RegisteredDownloaderConfig_KeyView {
+	return RegisteredDownloaderConfig_KeyView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.RegisteredDownloaderConfig.Key. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (RegisteredDownloaderConfig_KeyView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("RegisteredDownloaderConfig").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Key").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.RegisteredDownloaderConfig.Key
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v RegisteredDownloaderConfig_KeyView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (RegisteredDownloaderConfig_KeyView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return RegisteredDownloaderConfig_KeyView{}, err
+	}
+	return RegisteredDownloaderConfig_KeyView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.RegisteredDownloaderConfig.Key.
+func (RegisteredDownloaderConfig_KeyView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v RegisteredDownloaderConfig_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v RegisteredDownloaderConfig_KeyView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v RegisteredDownloaderConfig_KeyView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+}
+
+// RegisteredDownloaderConfig_ValueView is a read-only view of message bonanza.model.analysis.RegisteredDownloaderConfig.Value.
+type RegisteredDownloaderConfig_ValueView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (RegisteredDownloaderConfig_ValueView) FromValidatedRegion(r protorecord.Region) RegisteredDownloaderConfig_ValueView {
+	return RegisteredDownloaderConfig_ValueView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.RegisteredDownloaderConfig.Value. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (RegisteredDownloaderConfig_ValueView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("RegisteredDownloaderConfig").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.RegisteredDownloaderConfig.Value
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v RegisteredDownloaderConfig_ValueView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (RegisteredDownloaderConfig_ValueView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return RegisteredDownloaderConfig_ValueView{}, err
+	}
+	return RegisteredDownloaderConfig_ValueView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.RegisteredDownloaderConfig.Value.
+func (RegisteredDownloaderConfig_ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateMessageField[DownloaderConfigView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RegisteredDownloaderConfig.Value", "downloader_config", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetDownloaderConfig returns the value of field downloader_config.
+func (v RegisteredDownloaderConfig_ValueView) GetDownloaderConfig() DownloaderConfigView {
+	return DownloaderConfigView{Message: protorecord.GetRecordMessage(v.Message, 1)}
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v RegisteredDownloaderConfig_ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v RegisteredDownloaderConfig_ValueView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v RegisteredDownloaderConfig_ValueView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0x4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+		switch num {
+		case 1:
+			return DownloaderConfigView{Message: element}.HasUnknownFields()
+		}
+		return false
+	})
+}
+
 // RegisteredExecutionPlatformsView is a read-only view of message bonanza.model.analysis.RegisteredExecutionPlatforms.
 type RegisteredExecutionPlatformsView struct {
 	protorecord.Message
@@ -27925,6 +28589,280 @@ func (v ResolvedToolchains_ValueView) ContainsLinks() bool {
 // it.
 func (v ResolvedToolchains_ValueView) HasUnknownFields() bool {
 	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0, nil)
+}
+
+// RewrittenUrlsView is a read-only view of message bonanza.model.analysis.RewrittenUrls.
+type RewrittenUrlsView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (RewrittenUrlsView) FromValidatedRegion(r protorecord.Region) RewrittenUrlsView {
+	return RewrittenUrlsView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.RewrittenUrls. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (RewrittenUrlsView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("RewrittenUrls").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.RewrittenUrls
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v RewrittenUrlsView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (RewrittenUrlsView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return RewrittenUrlsView{}, err
+	}
+	return RewrittenUrlsView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.RewrittenUrls.
+func (RewrittenUrlsView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v RewrittenUrlsView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v RewrittenUrlsView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v RewrittenUrlsView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x0, 0, nil)
+}
+
+// RewrittenUrls_KeyView is a read-only view of message bonanza.model.analysis.RewrittenUrls.Key.
+type RewrittenUrls_KeyView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (RewrittenUrls_KeyView) FromValidatedRegion(r protorecord.Region) RewrittenUrls_KeyView {
+	return RewrittenUrls_KeyView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.RewrittenUrls.Key. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (RewrittenUrls_KeyView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("RewrittenUrls").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Key").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.RewrittenUrls.Key
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v RewrittenUrls_KeyView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (RewrittenUrls_KeyView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return RewrittenUrls_KeyView{}, err
+	}
+	return RewrittenUrls_KeyView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.RewrittenUrls.Key.
+func (RewrittenUrls_KeyView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RewrittenUrls.Key", "urls", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetUrls returns the value of field urls.
+func (v RewrittenUrls_KeyView) GetUrls() protorecord.RepeatedString {
+	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 1)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v RewrittenUrls_KeyView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v RewrittenUrls_KeyView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v RewrittenUrls_KeyView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
+}
+
+// RewrittenUrls_ValueView is a read-only view of message bonanza.model.analysis.RewrittenUrls.Value.
+type RewrittenUrls_ValueView struct {
+	protorecord.Message
+}
+
+// FromValidatedRegion creates a view of a message contained in a
+// region of a buffer that has already been validated. It is
+// provided, so that generic code can create views of a given type.
+func (RewrittenUrls_ValueView) FromValidatedRegion(r protorecord.Region) RewrittenUrls_ValueView {
+	return RewrittenUrls_ValueView{Message: r.ValidatedMessage()}
+}
+
+// Type returns the type of message bonanza.model.analysis.RewrittenUrls.Value. It is provided,
+// so that generic code can describe the format of payloads
+// containing views of a given type.
+func (RewrittenUrls_ValueView) Type() protorecord.Built[messagetype.TypeView] {
+	return (&messagetype.TypeBuilder{}).SetPackage("bonanza.model.analysis").SetMessages(protorecord.BuildRepeatedMessage((&messagetype.Type_MessageBuilder{}).SetName("RewrittenUrls").Build(), (&messagetype.Type_MessageBuilder{}).SetName("Value").Build())).Build()
+}
+
+// Parse validates the marshaled form of message bonanza.model.analysis.RewrittenUrls.Value
+// contained in a region of a buffer, and returns a view of it. The
+// view refers to the data in the buffer, which must therefore not be
+// modified while the view is in use. As it has a value receiver, it can
+// be called against the zero value of the view.
+//
+// The message may contain up to maximumDepth levels of nested
+// messages. All links contained in the message must have an index
+// below linkTableSize, which is the number of entries in the table
+// that links refer to.
+func (v RewrittenUrls_ValueView) Parse(r protorecord.Region, maximumDepth, linkTableSize int) (RewrittenUrls_ValueView, error) {
+	if err := v.validate(r, maximumDepth, linkTableSize); err != nil {
+		return RewrittenUrls_ValueView{}, err
+	}
+	return RewrittenUrls_ValueView{Message: r.ValidatedMessage()}, nil
+}
+
+// validate validates the marshaled form of message bonanza.model.analysis.RewrittenUrls.Value.
+func (RewrittenUrls_ValueView) validate(r protorecord.Region, maximumDepth, linkTableSize int) error {
+	if err := protorecord.CheckDepth(maximumDepth); err != nil {
+		return err
+	}
+	record, err := protorecord.ParseRecord(r)
+	if err != nil {
+		return err
+	}
+	for num, field := range record.Fields() {
+		switch num {
+		case 1:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RewrittenUrls.Value", "urls", err)
+			}
+		case 2:
+			if err := protorecord.ValidateFieldElements(field.Region, field.Layout, func(_ int, element protorecord.Region, flagged bool) error {
+				if flagged {
+					return protorecord.ErrLinkFlagMismatch
+				}
+				return protorecord.ValidateUTF8(element.Raw())
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RewrittenUrls.Value", "all_blocked_message", err)
+			}
+		default:
+			// Unknown fields can only be validated to the extent needed to locate
+			// the links contained in them.
+			if err := protorecord.ValidateLinksOfLayout(field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetUrls returns the value of field urls.
+func (v RewrittenUrls_ValueView) GetUrls() protorecord.RepeatedString {
+	return protorecord.NewRepeatedStringFromValidatedField(v.Message, 1)
+}
+
+// GetAllBlockedMessage returns the value of field all_blocked_message.
+func (v RewrittenUrls_ValueView) GetAllBlockedMessage() string {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 2)
+	return protorecord.StringFromBytes(payload)
+}
+
+// AppendLinkSlots appends the locations of the indices of all links
+// contained in the message.
+func (v RewrittenUrls_ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
+	return protorecord.AppendRecordLinkSlots(dst, v.Region(), offset)
+}
+
+// ContainsLinks returns whether the message contains any links,
+// including those contained in fields that are unknown to the schema.
+func (v RewrittenUrls_ValueView) ContainsLinks() bool {
+	return protorecord.RecordHasLinks(v.Region())
+}
+
+// HasUnknownFields returns whether the message contains fields that
+// are unknown to the schema, either directly or in messages nested in
+// it.
+func (v RewrittenUrls_ValueView) HasUnknownFields() bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0, nil)
 }
 
 // RootModuleView is a read-only view of message bonanza.model.analysis.RootModule.

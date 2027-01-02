@@ -642,6 +642,11 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		logger.Fatal(formatted.Textf("Failed to base64 decode --remote_executor_fetcher_pkix_public_key: %s", err))
 	}
 
+	downloaderConfig, err := readDownloaderConfig(commonFlags.DownloaderConfig, workspacePath)
+	if err != nil {
+		logger.Fatal(formatted.Textf("Failed to process --downloader_config: %s", err))
+	}
+
 	// TODO: Take the current working directory into account, so
 	// that any relative target patterns are resolved correctly.
 	currentPackage := rootModuleName.ToModuleInstance(nil).GetBareCanonicalRepo().GetRootPackage()
@@ -659,6 +664,7 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		SetIgnoreRootModuleDevDependencies(commonFlags.IgnoreDevDependency).
 		SetBuiltinsModuleNames(protorecord.BuildRepeatedString(builtinsModuleNames...)).
 		SetFetchPlatformPkixPublicKey(fetcherPKIXPublicKey).
+		SetDownloaderConfig(downloaderConfig.Build()).
 		SetAspectImplementationWrapperIdentifier(aspectImplementationWrapperIdentifier).
 		SetRuleImplementationWrapperIdentifier(ruleImplementationWrapperIdentifier).
 		SetSubruleImplementationWrapperIdentifier(subruleImplementationWrapperIdentifier).

@@ -26,24 +26,6 @@ import (
 var fetchActionObjectType = util.Must(protorecord.NewKey(model_fetch_pb.ActionView{}.Type()))
 
 func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx context.Context, key model_core.Message[model_analysis_pb.HttpFileContents_KeyView, TReference], e HTTPFileContentsEnvironment[TReference, TMetadata]) (PatchedHTTPFileContentsValue[TMetadata], error) {
-	actionEncodersValue := e.GetActionEncodersValue(&model_analysis_pb.ActionEncoders_KeyBuilder{})
-	actionEncoders, gotActionEncoders := e.GetActionEncodersObject(&model_analysis_pb.ActionEncoders_KeyBuilder{})
-	fetchPlatform := e.GetRegisteredFetchPlatformValue(&model_analysis_pb.RegisteredFetchPlatform_KeyBuilder{})
-	fileCreationParametersValue := e.GetFileCreationParametersValue(&model_analysis_pb.FileCreationParameters_KeyBuilder{})
-	registeredFetchPlatformValue := e.GetRegisteredFetchPlatformValue(&model_analysis_pb.RegisteredFetchPlatform_KeyBuilder{})
-	if !actionEncodersValue.IsSet() ||
-		!gotActionEncoders ||
-		!fetchPlatform.IsSet() ||
-		!fileCreationParametersValue.IsSet() ||
-		!registeredFetchPlatformValue.IsSet() {
-		return PatchedHTTPFileContentsValue[TMetadata]{}, evaluation.ErrMissingDependency
-	}
-
-	fetchPlatformECDHPublicKey, err := crypto.ParsePKIXECDHPublicKey(registeredFetchPlatformValue.Message.GetFetchPlatformPkixPublicKey())
-	if err != nil {
-		return PatchedHTTPFileContentsValue[TMetadata]{}, fmt.Errorf("invalid fetch platform PKIX public key: %w", err)
-	}
-
 	fetchOptions := key.Message.GetFetchOptions()
 	if !fetchOptions.IsSet() {
 		return PatchedHTTPFileContentsValue[TMetadata]{}, errors.New("no fetch options provided")
@@ -54,11 +36,52 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 		return PatchedHTTPFileContentsValue[TMetadata]{}, errors.New("no target provided")
 	}
 
+	actionEncodersValue := e.GetActionEncodersValue(&model_analysis_pb.ActionEncoders_KeyBuilder{})
+	actionEncoders, gotActionEncoders := e.GetActionEncodersObject(&model_analysis_pb.ActionEncoders_KeyBuilder{})
+	fetchPlatform := e.GetRegisteredFetchPlatformValue(&model_analysis_pb.RegisteredFetchPlatform_KeyBuilder{})
+	fileCreationParametersValue := e.GetFileCreationParametersValue(&model_analysis_pb.FileCreationParameters_KeyBuilder{})
+	registeredFetchPlatformValue := e.GetRegisteredFetchPlatformValue(&model_analysis_pb.RegisteredFetchPlatform_KeyBuilder{})
+	rewrittenURLsValue := e.GetRewrittenUrlsValue(
+		(&model_analysis_pb.RewrittenUrls_KeyBuilder{}).SetUrls(target.GetUrls().Built()),
+	)
+	if !actionEncodersValue.IsSet() ||
+		!gotActionEncoders ||
+		!fetchPlatform.IsSet() ||
+		!fileCreationParametersValue.IsSet() ||
+		!registeredFetchPlatformValue.IsSet() ||
+		!rewrittenURLsValue.IsSet() {
+		return PatchedHTTPFileContentsValue[TMetadata]{}, evaluation.ErrMissingDependency
+	}
+
+	// Downloads may be redirected to mirrors, or be blocked.
+	urls := rewrittenURLsValue.Message.GetUrls()
+	if originalURLs := target.GetUrls().ToSlice(); urls.Len() == 0 && len(originalURLs) > 0 {
+		if fetchOptions.GetAllowFail() {
+			return model_core.NewSimplePatchedMessage[TMetadata](
+				&model_analysis_pb.HttpFileContents_ValueBuilder{},
+			), nil
+		}
+		message := rewrittenURLsValue.Message.GetAllBlockedMessage()
+		if message != "" {
+			message = " - " + message
+		}
+		return PatchedHTTPFileContentsValue[TMetadata]{}, fmt.Errorf("configured URL rewriter blocked all URLs: %q%s", originalURLs, message)
+	}
+
+	fetchPlatformECDHPublicKey, err := crypto.ParsePKIXECDHPublicKey(registeredFetchPlatformValue.Message.GetFetchPlatformPkixPublicKey())
+	if err != nil {
+		return PatchedHTTPFileContentsValue[TMetadata]{}, fmt.Errorf("invalid fetch platform PKIX public key: %w", err)
+	}
+
 	createdAction, err := actionEncoders.Creators.FetchAction.CreateObject(
 		model_core.BuildPatched(model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_fetch_pb.ActionBuilder {
 			return (&model_fetch_pb.ActionBuilder{}).
 				SetFileCreationParameters(model_core.Patch(e, model_core.Nested(fileCreationParametersValue, fileCreationParametersValue.Message.GetFileCreationParameters())).Merge(patcher)).
-				SetTarget(model_core.Patch(e, model_core.Nested(key, target)).Merge(patcher))
+				SetTarget((&model_fetch_pb.TargetBuilder{}).
+					SetUrls(urls.Built()).
+					SetIntegrity(model_core.Patch(e, model_core.Nested(key, target.GetIntegrity())).Merge(patcher)).
+					SetHeaders(model_core.Patch(e, model_core.Nested(key, target.GetHeaders())).Merge(patcher)).
+					Build())
 		})),
 	)
 	if err != nil {
@@ -74,7 +97,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 	// amount of time it takes to fulfil the request.
 	stableFingerprint := sha256.Sum256(util.Must(protorecord.Marshal(model_core.NewTopLevelAny(
 		model_fetch_pb.TargetView{}.Type(),
-		(&model_fetch_pb.TargetBuilder{}).SetUrls(target.GetUrls().Built()),
+		(&model_fetch_pb.TargetBuilder{}).SetUrls(urls.Built()),
 	))))
 
 	actionReference := model_core.CopyDecodable(
@@ -149,3 +172,7 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 		return PatchedHTTPFileContentsValue[TMetadata]{}, errors.New("unknown fetch result type")
 	}
 }
+
+// HTTPFileContentsEnvironmentForTesting is used to generate mocks for
+// testing ComputeHTTPFileContentsValue().
+type HTTPFileContentsEnvironmentForTesting HTTPFileContentsEnvironment[model_core.CreatedObjectTree, model_core.CreatedObjectTree]
