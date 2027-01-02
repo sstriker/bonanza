@@ -1316,6 +1316,10 @@ func (c *baseComputer[TReference, TMetadata]) fetchRepo(ctx context.Context, can
 		return PatchedSourceTreeValue[TMetadata]{}, err
 	}
 	defer mrc.release()
+	mrc.outputs, err = newRepositoryRuleOutputs[TReference, TMetadata](thread, e, attrs)
+	if err != nil {
+		return PatchedSourceTreeValue[TMetadata]{}, err
+	}
 
 	// These are needed at the end to create the directory Merkle tree.
 	mrc.maybeGetDirectoryCreationParameters()

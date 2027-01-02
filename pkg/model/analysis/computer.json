@@ -1007,6 +1007,7 @@
             "DirectoryCreationParameters",
             "FileAccessParameters",
             "FileCreationParameters",
+            "FileRoot",
             "FinalBuildListModuleDefinition",
             "HTTPArchiveContents",
             "HTTPFileContents",
@@ -1031,7 +1032,10 @@
             "SourceTree",
             "StableInputRootPath",
             "StarlarkValueEncoders",
-            "SuccessfulActionResult"
+            "SuccessfulActionResult",
+            "Target",
+            "TargetProvider",
+            "VisibleTarget"
          ],
          "isTree": true
       },
