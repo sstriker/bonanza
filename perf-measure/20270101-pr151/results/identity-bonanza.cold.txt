@@ -1,0 +1,9 @@
+bonanza-N-1/graph.cold values 1235 deps 5 only-ref 30 only-this by type {'19cac7a96323d0f3': 15, 'fdb1cff50cbcc024': 15}
+bonanza-L25-1/graph.cold values 1235 deps 5 only-ref 30 only-this by type {'19cac7a96323d0f3': 15, 'fdb1cff50cbcc024': 15}
+bonanza-L10-1/graph.cold values 1235 deps 5 only-ref 30 only-this by type {'19cac7a96323d0f3': 15, 'fdb1cff50cbcc024': 15}
+bonanzaS-B-1/graph.cold values 1235 deps 5 only-ref 30 only-this by type {'19cac7a96323d0f3': 15, 'fdb1cff50cbcc024': 15}
+bonanzaS-L25-1/graph.cold values 1235 deps 5 only-ref 30 only-this by type {'fdb1cff50cbcc024': 15, '19cac7a96323d0f3': 15}
+bonanzaS-L10-1/graph.cold values 1235 deps 5 only-ref 30 only-this by type {'19cac7a96323d0f3': 15, 'fdb1cff50cbcc024': 15}
+value-differs union 1235 intersection 1235 {'19cac7a96323d0f3': 1229, 'fdb1cff50cbcc024': 6}
+deps-differ union 5 intersection 5 {'40a4c10088b5830f': 5}
+only-ref union 30 intersection 30 {'19cac7a96323d0f3': 15, 'fdb1cff50cbcc024': 15}

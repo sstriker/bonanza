@@ -1,0 +1,13 @@
+bbs2-B2-1/graph.cold values 1 deps 0 only-ref 0 only-this by type {}
+bbs2-N-1/graph.cold values 1 deps 0 only-ref 0 only-this by type {}
+bbs2-L25-1/graph.cold values 1 deps 0 only-ref 0 only-this by type {}
+bbs2-L10-1/graph.cold values 1 deps 0 only-ref 0 only-this by type {}
+bbs2S-B-1/graph.cold values 1 deps 0 only-ref 0 only-this by type {}
+bbs2S-B2-1/graph.cold values 1 deps 0 only-ref 0 only-this by type {}
+bbs2S-N-1/graph.cold values 1 deps 0 only-ref 0 only-this by type {}
+bbs2S-L50-1/graph.cold values 1 deps 0 only-ref 0 only-this by type {}
+bbs2S-L25-1/graph.cold values 1 deps 0 only-ref 0 only-this by type {}
+bbs2S-L10-1/graph.cold values 1 deps 0 only-ref 0 only-this by type {}
+value-differs union 1 intersection 1 {'19cac7a96323d0f3': 1}
+deps-differ union 0 intersection 0 {}
+only-ref union 0 intersection 0 {}

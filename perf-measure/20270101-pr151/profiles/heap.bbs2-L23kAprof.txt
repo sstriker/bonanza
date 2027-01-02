@@ -1,0 +1,38 @@
+== inuse_space -flat
+Showing nodes accounting for 1434.57MB, 95.02% of 1509.83MB total
+Dropped 438 nodes (cum <= 7.55MB)
+Showing top 14 nodes out of 98
+      flat  flat%   sum%        cum   cum%
+ 1226.89MB 81.26% 81.26%  1226.89MB 81.26%  model/core.marshalIntoObjectBuffer
+   55.06MB  3.65% 84.91%    55.06MB  3.65%  model/encoding.(*encryptingDeterministicBinaryEncoder).DecodeBinary
+   43.64MB  2.89% 87.80%    43.64MB  2.89%  model/core/buffered.(*objectManager).CaptureCreatedObject
+   35.48MB  2.35% 90.15%    35.48MB  2.35%  github.com/buildbarn/bb-storage/pkg/eviction.(*lruSet { storage/object.rawReference [40]uint8 }]).Insert
+   27.05MB  1.79% 91.94%    27.05MB  1.79%  encoding/protorecord.Marshal { encoding/protorecord.Message }]
+   14.78MB  0.98% 92.92%    15.28MB  1.01%  model/evaluation.(*weakMap { storage/object.rawReference [40]uint8 },go.shape.664bf7fd43dace3b1c2037900a739fa4819fbf8140f8baa7
+      11MB  0.73% 93.65%    27.79MB  1.84%  model/evaluation.(*RecursiveComputer { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.str
+       9MB   0.6% 94.24%        9MB   0.6%  storage/object.ReferenceFormat.NewContents
+       5MB  0.33% 94.57%  1210.52MB 80.18%  model/evaluation.(*boundedResidentKeys { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.s
+       2MB  0.13% 94.71%    40.29MB  2.67%  model/evaluation.(*recursivelyComputingEnvironment { storage/object.LocalReference; model/core/buffered.done <-chan struct {} 
+    1.66MB  0.11% 94.82%    58.38MB  3.87%  model/parser.(*poolBackedObjectReader { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.st
+    1.51MB   0.1% 94.92%    16.79MB  1.11%  model/evaluation.(*boundedResidentKeys { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.s
+       1MB 0.066% 94.98%       10MB  0.66%  model/core.newCreatedObject { model/core/buffered.done <-chan struct {} }]
+    0.50MB 0.033% 95.02%   139.57MB  9.24%  model/evaluation.(*computingValueState { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.s
+== inuse_space -cum
+Showing nodes accounting for 1232.39MB, 81.62% of 1509.83MB total
+Dropped 438 nodes (cum <= 7.55MB)
+Showing top 14 nodes out of 98
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%  1440.36MB 95.40%  github.com/buildbarn/bb-storage/pkg/program.(*siblingsGroup).runRoutine
+         0     0%     0%  1352.09MB 89.55%  model/evaluation.(*RecursiveComputer { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.str
+         0     0%     0%  1352.09MB 89.55%  model/evaluation.(*simpleRecursiveComputerEvaluationQueues { storage/object.LocalReference; model/core/buffered.done <-chan st
+ 1226.89MB 81.26% 81.26%  1226.89MB 81.26%  model/core.marshalIntoObjectBuffer
+       5MB  0.33% 81.59%  1210.52MB 80.18%  model/evaluation.(*boundedResidentKeys { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.s
+         0     0% 81.59%  1205.52MB 79.84%  model/evaluation.(*variableDependenciesComputedValueState { storage/object.LocalReference; model/core/buffered.done <-chan str
+         0     0% 81.59%  1154.18MB 76.44%  model/core.DeterministicMessageObjectCreator { model/core/buffered.done <-chan struct {} },go.shape.struct { encoding/protorec
+         0     0% 81.59%  1126.55MB 74.61%  model/evaluation.(*RecursiveComputer { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.str
+         0     0% 81.59%  1121.55MB 74.28%  model/core/btree.newObjectCreatingNodeMerger { encoding/protorecord.Message },go.shape.struct { encoding/protorecord.Message }
+         0     0% 81.59%   789.17MB 52.27%  model/core/btree.(*heightAwareBuilder { Built = encoding/protorecord.Built[proto/model/core/btree.NodeView[proto/model/evaluat
+         0     0% 81.59%   786.61MB 52.10%  model/core/btree.(*heightAwareBuilder { Built = encoding/protorecord.Built[proto/model/core/btree.NodeView[proto/model/evaluat
+         0     0% 81.59%   336.94MB 22.32%  model/core/btree.(*heightAwareBuilder { Built = encoding/protorecord.Built[proto/model/core/btree.NodeView[proto/model/evaluat
+         0     0% 81.59%   333.38MB 22.08%  model/core/btree.(*heightAwareBuilder { Built = encoding/protorecord.Built[proto/model/core/btree.NodeView[proto/model/evaluat
+    0.50MB 0.033% 81.62%   139.57MB  9.24%  model/evaluation.(*computingValueState { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.s

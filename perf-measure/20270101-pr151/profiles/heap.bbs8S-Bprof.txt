@@ -1,0 +1,38 @@
+== inuse_space -flat
+Showing nodes accounting for 1.58GB, 94.61% of 1.67GB total
+Dropped 264 nodes (cum <= 0.01GB)
+Showing top 14 nodes out of 112
+      flat  flat%   sum%        cum   cum%
+    0.41GB 24.64% 24.64%     0.41GB 24.64%  encoding/protorecord.Marshal { encoding/protorecord.Message }]
+    0.24GB 14.32% 38.96%     0.24GB 14.32%  model/core.marshalIntoObjectBuffer
+    0.23GB 13.92% 52.88%     0.23GB 13.92%  model/evaluation.(*RecursiveComputer { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.str
+    0.12GB  7.20% 60.09%     0.12GB  7.20%  model/encoding.(*encryptingDeterministicBinaryEncoder).DecodeBinary
+    0.12GB  6.93% 67.01%     0.12GB  6.93%  slices.AppendSeq
+    0.10GB  5.96% 72.98%     0.10GB  5.99%  model/core.unpatchReferences { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.struct { mo
+    0.10GB  5.87% 78.85%     0.10GB  5.87%  encoding/protorecord.NewRegion (inline)
+    0.08GB  4.57% 83.42%     0.08GB  4.57%  encoding/protorecord.Marshal { encoding/protorecord.region encoding/protorecord.Region }]
+    0.07GB  3.97% 87.39%     0.83GB 49.43%  model/evaluation.(*variableDependenciesComputedValueState { storage/object.LocalReference; model/core/buffered.done <-chan str
+    0.03GB  1.98% 89.37%     0.03GB  1.98%  model/core/buffered.(*objectManager).CaptureCreatedObject
+    0.03GB  1.75% 91.13%     0.12GB  7.16%  model/evaluation.(*RecursiveComputer { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.str
+    0.03GB  1.55% 92.68%     0.03GB  1.55%  model/core.(*ReferencePatcher { model/core/buffered.done <-chan struct {} }]).addPatchedReference
+    0.02GB  1.05% 93.73%     0.42GB 25.29%  model/evaluation.(*recursivelyComputingEnvironment { storage/object.LocalReference; model/core/buffered.done <-chan struct {} 
+    0.01GB  0.88% 94.61%     0.16GB  9.62%  model/evaluation.(*variableDependenciesMarshaledValueState { storage/object.LocalReference; model/core/buffered.done <-chan st
+== inuse_space -cum
+Showing nodes accounting for 68.01MB, 3.97% of 1711MB total
+Dropped 264 nodes (cum <= 8.56MB)
+Showing top 14 nodes out of 112
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%  1686.42MB 98.56%  github.com/buildbarn/bb-storage/pkg/program.(*siblingsGroup).runRoutine
+         0     0%     0%  1010.24MB 59.04%  model/evaluation.(*RecursiveComputer { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.str
+         0     0%     0%  1010.24MB 59.04%  model/evaluation.(*variableDependenciesComputedValueState { storage/object.LocalReference; model/core/buffered.done <-chan str
+         0     0%     0%  1010.24MB 59.04%  model/evaluation.evaluateAndUpload { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.struc
+   68.01MB  3.97%  3.97%   845.71MB 49.43%  model/evaluation.(*variableDependenciesComputedValueState { storage/object.LocalReference; model/core/buffered.done <-chan str
+         0     0%  3.97%   777.70MB 45.45%  model/evaluation.(*variableDependenciesComputedValueState { storage/object.LocalReference; model/core/buffered.done <-chan str
+         0     0%  3.97%   666.37MB 38.95%  model/evaluation.(*RecursiveComputer { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.str
+         0     0%  3.97%   666.37MB 38.95%  model/evaluation.(*computingValueState { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.s
+         0     0%  3.97%   666.37MB 38.95%  model/evaluation.(*simpleRecursiveComputerEvaluationQueues { storage/object.LocalReference; model/core/buffered.done <-chan st
+         0     0%  3.97%   618.03MB 36.12%  model/core.Unpatch { encoding/protorecord.Message },go.shape.struct { storage/object.LocalReference; model/core/buffered.done 
+         0     0%  3.97%   522.01MB 30.51%  encoding/protorecord.ToView { encoding/protorecord.Message }]
+         0     0%  3.97%   433.23MB 25.32%  model/analysis.(*typedComputer { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.*uint8]).
+         0     0%  3.97%   433.23MB 25.32%  model/evaluation.(*leakCheckingComputer { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.
+         0     0%  3.97%   433.23MB 25.32%  model/evaluation.(*leakCheckingComputer { storage/object.LocalReference; model/core/buffered.done <-chan struct {} },go.shape.
