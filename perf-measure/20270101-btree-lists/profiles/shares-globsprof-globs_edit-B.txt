@@ -1,0 +1,28 @@
+total 68.51 s
+   51.5%    35.31s  (Glob computation, inclusive)
+   15.0%    10.31s  GC background
+   13.5%     9.22s  (any protorecord code within 6 frames of leaf)
+    9.8%     6.72s  btree building (inclusive: marshal, hash, encrypt, upload)
+    8.6%     5.91s  (malloc, any caller)
+    5.8%     3.94s    of which affected paths (no crypto/upload)
+    2.5%     1.72s  btree iteration/find
+    0.6%     0.41s  validation
+ callers of btree building (inclusive: marshal, hash, encrypt, upload)
+     6.31%  model/analysis.(*baseComputer).buildPathNodes
+     2.67%  model/filesystem.CreateDirectory
+     0.58%  storage/object.ReferenceFormat.NewContents
+     0.16%  model/evaluation.(*recursivelyComputingEnvironment).CaptureCreatedObject
+     0.06%  model/filesystem.simpleDirectoryMerkleTreeCapturer.CaptureDirectory
+     0.01%  model/evaluation.(*RecursiveComputer).getKeysForSortedList
+     0.01%  model/evaluation.(*RecursiveComputer).getEvaluationsForSortedList
+ callers of btree iteration/find
+     2.51%  model/analysis.readPathNodes
+ callers of validation
+     0.15%  model/filesystem.getDirectoryEntryViewInfo
+     0.12%  model/evaluation.(*recursivelyComputingEnvironment).GetValue
+     0.10%  ?
+     0.07%  model/analysis.readPathNodes
+     0.06%  model/analysis.(*typedComputer).ComputeValue
+     0.06%  model/filesystem.DirectoryAllNodes
+     0.01%  model/filesystem.viewDirectoryTree
+     0.01%  model/starlark.AllDictLeafEntries
