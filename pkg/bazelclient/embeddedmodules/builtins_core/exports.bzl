@@ -217,6 +217,20 @@ config_setting = rule(
     provides = [ConfigSettingInfo],
 )
 
+def _config_setting_macro(**kwargs):
+    # Like Bazel, make config_setting() targets public if no visibility is
+    # provided, regardless of the package's default visibility. Unlike
+    # Bazel, this can't be altered using
+    # --incompatible_enforce_config_setting_visibility and
+    # --incompatible_config_setting_private_default_visibility. As this is
+    # a function, it also can't be provided to macro(inherit_attrs = ...).
+    #
+    # The rule itself needs to remain assigned to "config_setting", as the
+    # name of the global variable determines the rule's kind.
+    if kwargs.get("visibility") == None:
+        kwargs["visibility"] = ["//visibility:public"]
+    config_setting(**kwargs)
+
 def configuration_field(fragment, name):
     # Don't provide actual support for late-bound defaults. Instead map
     # each of them to the respective command line option used by Bazel.
@@ -1653,7 +1667,7 @@ def builtins_internal_py_builtins_merge_runfiles_with_generated_inits_empty_file
 exported_rules = {
     "cc_libc_top_alias": cc_libc_top_alias,
     "cc_toolchain_suite": cc_toolchain_suite,
-    "config_setting": config_setting,
+    "config_setting": _config_setting_macro,
     "constraint_setting": constraint_setting,
     "constraint_value": constraint_value,
     "filegroup": filegroup,
