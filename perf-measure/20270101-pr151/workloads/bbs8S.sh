@@ -1,0 +1,2 @@
+. /home/user/m151/workloads/bbs8.sh
+export MEASURE_BUFFERED=200000000 MEASURE_PARSED=100000000

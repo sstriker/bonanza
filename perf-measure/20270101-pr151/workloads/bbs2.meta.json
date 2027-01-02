@@ -1,0 +1,34 @@
+{
+ "template": "bbs",
+ "strata": 2,
+ "mix": 0.0,
+ "seed": 1,
+ "packages": 1865,
+ "targets": 36905,
+ "rules": 5922,
+ "edges_per_stratum": 19826,
+ "top": [
+  "//s0/p967:f4463",
+  "//s0/p967:f5041",
+  "//s0/p79:t5576",
+  "//s0/p238:f18660",
+  "//s1/p967:f4463",
+  "//s1/p967:f5041",
+  "//s1/p79:t5576",
+  "//s1/p238:f18660"
+ ],
+ "top_stratum0": [
+  "//s0/p967:f4463",
+  "//s0/p967:f5041",
+  "//s0/p79:t5576",
+  "//s0/p238:f18660"
+ ],
+ "edit_target": "//s0/p578:t15786",
+ "edit_build_file": "s0/p578/BUILD.bazel",
+ "edit_name": "t15786",
+ "one_stratum_closure": 4555,
+ "one_stratum_closure_with_deps": 957,
+ "one_stratum_closure_edges": 8706,
+ "one_stratum_levels": 17,
+ "edit_target_rdeps_in_closure": 142
+}

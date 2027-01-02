@@ -1,0 +1,82 @@
+diff --git a/pkg/model/evaluation/BUILD.bazel b/pkg/model/evaluation/BUILD.bazel
+index a9641116..25ca44e6 100644
+--- a/pkg/model/evaluation/BUILD.bazel
++++ b/pkg/model/evaluation/BUILD.bazel
+@@ -15,6 +15,7 @@ go_library(
+         "key_pairing.go",
+         "key_type_reference.go",
+         "leak_checking_computer.go",
++        "measure.go",
+         "message_description.go",
+         "recursive_computer.go",
+         "recursive_computer_evaluation_queues.go",
+diff --git a/pkg/model/evaluation/executor.go b/pkg/model/evaluation/executor.go
+index 45b6643a..38ed2066 100644
+--- a/pkg/model/evaluation/executor.go
++++ b/pkg/model/evaluation/executor.go
+@@ -6,6 +6,7 @@ import (
+ 	"crypto/ed25519"
+ 	"crypto/sha256"
+ 	"errors"
++	"log"
+ 	"sync"
+ 	"time"
+ 
+@@ -615,6 +616,7 @@ func (e *executor) execute(ctx context.Context, action *model_executewithstorage
+ 				setFailure(status.Convert(err))
+ 				return result
+ 			}
++			log.Printf("MEASURE outcomes %s count %d", capturedEvaluations.Value.LocalReference, len(outcomes.Message))
+ 			result.SetOutcomesReference(resultPatcher.AddDecodableReference(capturedEvaluations).Build())
+ 		}
+ 
+diff --git a/pkg/model/evaluation/recursive_computer.go b/pkg/model/evaluation/recursive_computer.go
+index 311e8b13..ad87e830 100644
+--- a/pkg/model/evaluation/recursive_computer.go
++++ b/pkg/model/evaluation/recursive_computer.go
+@@ -461,6 +461,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
+ 	rc.evaluatedKeys.init()
+ 	rc.uploadingKeys.init()
+ 	rc.completedKeys.init()
++	measureReset()
+ 	return rc
+ }
+ 
+@@ -612,6 +613,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextEvaluatableKey(ct
+ 	ks := rceq.queuedKeys.popFirst()
+ 	rc.evaluatableKeysCount--
+ 	rc.evaluatingKeys.pushLast(ks)
++	measurePopped.Add(1)
++	measureObserve(rc.evaluatableKeysCount+rc.blockedKeys.count+rc.evaluatingKeys.count, rc.evaluatedKeys.count+rc.uploadingKeys.count, rc.completedKeys.count, rc.completedKeys.count)
+ 	ks.currentEvaluationStart = rc.clock.Now()
+ 	if ks.restarts == 0 {
+ 		ks.firstEvaluationStart = ks.currentEvaluationStart
+@@ -709,6 +712,8 @@ func (rc *RecursiveComputer[TReference, TMetadata]) ProcessNextUploadableKey(ctx
+ 
+ 	ks := rc.evaluatedKeys.popFirst()
+ 	rc.uploadingKeys.pushLast(ks)
++	measureUploads.Add(1)
++	measureObserve(rc.evaluatableKeysCount+rc.blockedKeys.count+rc.evaluatingKeys.count, rc.evaluatedKeys.count+rc.uploadingKeys.count, rc.completedKeys.count, rc.completedKeys.count)
+ 	valueState := ks.valueState
+ 	mustUploadGraphlet := ks.mustUploadGraphlet
+ 	rc.lock.Unlock()
+@@ -864,6 +869,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateLocked(ke
+ 			cacheLookupQueue:   rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
+ 		}
+ 		rc.keys[keyReference] = ks
++		measureCreated.Add(1)
+ 		rc.enqueueForEvaluation(ks)
+ 	} else if ks.keyMessageFetcher == nil {
+ 		// Key for which an override was created, but the key
+@@ -2703,7 +2709,11 @@ func (vs *computingValueState[TReference, TMetadata]) evaluate(ctx context.Conte
+ 	}
+ 
+ 	e := rc.newEnvironment(ctx, ks)
++	measureComputeCalls.Add(1)
+ 	value, err := rc.base.ComputeValue(ctx, key, e)
++	if err == nil {
++		measureComputed.Add(1)
++	}
+ 	if err != nil {
+ 		if errors.Is(err, ErrMissingDependency) {
+ 			missingDependencies, err := e.getMissingDependenciesOrError()
