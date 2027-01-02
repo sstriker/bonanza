@@ -76,6 +76,10 @@ func ParseRepoDotBazel[TReference object.BasicReference, TMetadata model_core.Re
 
 // getDefaultInheritableAttrs parses the arguments provided to
 // REPO.bazel's repo() function or BUILD.bazel's package() function.
+//
+// The value of "licenses" is ignored. Unlike Bazel, we don't validate it
+// or expose it through query and the "licenses" attribute of targets.
+// It has been superseded by "default_package_metadata".
 func getDefaultInheritableAttrs[TReference object.BasicReference, TMetadata model_core.ReferenceMetadata](
 	ctx context.Context,
 	thread *eval.Thread,
@@ -104,6 +108,7 @@ func getDefaultInheritableAttrs[TReference object.BasicReference, TMetadata mode
 	labelUnpackerInto := NewLabelOrStringUnpackerInto[TReference, TMetadata](canonicalPackage)
 	labelStringListUnpackerInto := unpack.List(unpack.Stringer(labelUnpackerInto))
 	var features []string
+	var licenses []string
 	if err := eval.UnpackArgs(
 		thread, b.Name(), args,
 		"default_applicable_licenses?", unpack.Bind(&applicableLicenses, unpack.Pointer(labelStringListUnpackerInto)),
@@ -112,6 +117,7 @@ func getDefaultInheritableAttrs[TReference object.BasicReference, TMetadata mode
 		"default_testonly?", unpack.Bind(&testOnly, unpack.Bool),
 		"default_visibility?", unpack.Bind[visibilityArgument[TReference, TMetadata]](&visibility, labelListVisibilityUnpackerInto[TReference, TMetadata]{labelUnpackerInto: labelUnpackerInto}),
 		"features?", unpack.Bind(&features, unpack.List(unpack.String)),
+		"licenses?", unpack.Bind(&licenses, unpack.List(unpack.String)),
 	); err != nil {
 		return model_core.PatchedMessage[*model_starlark_pb.InheritableAttrsBuilder, TMetadata]{}, err
 	}

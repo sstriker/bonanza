@@ -240,6 +240,12 @@ package(
 		require.ErrorContains(t, err, "default_applicable_licenses and default_package_metadata are mutually exclusive")
 	})
 
+	t.Run("Licenses", func(t *testing.T) {
+		// Licenses should be accepted, but ignored.
+		_, err := execBuildFile(t, `package(licenses = ["notice"])`)
+		require.NoError(t, err)
+	})
+
 	t.Run("CalledTwice", func(t *testing.T) {
 		_, err := execBuildFile(t, `
 package(default_visibility = ["//visibility:public"])

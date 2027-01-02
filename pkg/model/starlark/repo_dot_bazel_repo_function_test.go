@@ -142,7 +142,7 @@ func TestParseRepoDotBazel(t *testing.T) {
 
 	t.Run("AllArguments", func(t *testing.T) {
 		// Example invocation where all supported arguments are
-		// provided.
+		// provided. The value of "licenses" should be ignored.
 		objectManager := NewMockObjectManagerForTesting(ctrl)
 		objectManager.EXPECT().CaptureCreatedObject(gomock.Any(), gomock.Any()).AnyTimes()
 		labelResolver := NewMockLabelResolver(ctrl)
@@ -157,6 +157,7 @@ func TestParseRepoDotBazel(t *testing.T) {
 				default_visibility = [
 					"//somepackage:__pkg__",
 				],
+				licenses = ["notice"],
 			)`,
 			objectManager,
 			labelResolver,
