@@ -24,6 +24,44 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+// expectCapture allows objects to be created and referenced.
+func expectCapture(e *MockSourceTreeEnvironmentForTesting) {
+	capturer := createdObjectTreeCapturer{}
+	e.EXPECT().CaptureCreatedObject(gomock.Any(), gomock.Any()).DoAndReturn(capturer.CaptureCreatedObject).AnyTimes()
+	e.EXPECT().CaptureExistingObject(gomock.Any()).DoAndReturn(capturer.CaptureExistingObject).AnyTimes()
+	e.EXPECT().ReferenceObject(gomock.Any()).DoAndReturn(capturer.ReferenceObject).AnyTimes()
+}
+
+// expectDirectoryParameters allows directories to be read and written.
+func expectDirectoryParameters(bct *baseComputerTester, e *MockSourceTreeEnvironmentForTesting) {
+	e.EXPECT().GetDirectoryCreationParametersObject(gomock.Any()).
+		Return(bct.newDirectoryCreationParameters(), true).AnyTimes()
+	e.EXPECT().GetDirectoryAccessParametersObject(gomock.Any()).
+		Return(&model_analysis.DirectoryReaders[model_core.CreatedObjectTree]{
+			DirectoryEntries: model_parser.LookupParsedObjectReader(
+				bct.parsedObjectPoolIngester,
+				model_parser.NewProtoObjectParser[model_core.CreatedObjectTree, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](),
+			),
+		}, true).AnyTimes()
+}
+
+// fileWithContents returns a file whose contents consist of a single
+// chunk.
+func fileWithContents(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree], name, data string) *testFileNode {
+	return &testFileNode{
+		Name: name,
+		Properties: (&model_filesystem_pb.FilePropertiesBuilder{}).
+			SetContents((&model_filesystem_pb.FileContentsBuilder{}).
+				SetLeaf((&model_filesystem_pb.FilePartBuilder{}).
+					SetChunkReference(attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[wellknown.BytesValueView] {
+						return (&wellknown.BytesValueBuilder{}).SetValue([]byte(data)).Build()
+					})).Build()).
+					SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).
+						SetTotalSizeBytes(uint64(len(data))).
+						SetUtf8Stat(1).Build()).Build()).Build()),
+	}
+}
+
 // TestSourceTreeRepositoryRule tests ComputeSourceTreeValue() for
 // repos that are fetched by invoking a repository rule. Other repos
 // that are accessed by the repository rule should only be loaded
@@ -36,21 +74,6 @@ func TestSourceTreeRepositoryRule(t *testing.T) {
 	// Name of the repo that is fetched by invoking repository rule
 	// "@@rules+//:defs.bzl%my_repo_rule".
 	const repoName = "rules++abcdef+ext+myrepo"
-
-	fileWithContents := func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree], name, data string) *testFileNode {
-		return &testFileNode{
-			Name: name,
-			Properties: (&model_filesystem_pb.FilePropertiesBuilder{}).
-				SetContents((&model_filesystem_pb.FileContentsBuilder{}).
-					SetLeaf((&model_filesystem_pb.FilePartBuilder{}).
-						SetChunkReference(attachObject(patcher, newObject(func(patcher *model_core.ReferencePatcher[model_core.CreatedObjectTree]) protorecord.Built[wellknown.BytesValueView] {
-							return (&wellknown.BytesValueBuilder{}).SetValue([]byte(data)).Build()
-						})).Build()).
-						SetStats((&model_filesystem_pb.FileContentsStatsBuilder{}).
-							SetTotalSizeBytes(uint64(len(data))).
-							SetUtf8Stat(1).Build()).Build()).Build()),
-		}
-	}
 
 	// Contents of files stored in repo "other+".
 	const (
@@ -97,24 +120,6 @@ func TestSourceTreeRepositoryRule(t *testing.T) {
 		})
 	}
 
-	expectCapture := func(e *MockSourceTreeEnvironmentForTesting) {
-		capturer := createdObjectTreeCapturer{}
-		e.EXPECT().CaptureCreatedObject(gomock.Any(), gomock.Any()).DoAndReturn(capturer.CaptureCreatedObject).AnyTimes()
-		e.EXPECT().CaptureExistingObject(gomock.Any()).DoAndReturn(capturer.CaptureExistingObject).AnyTimes()
-		e.EXPECT().ReferenceObject(gomock.Any()).DoAndReturn(capturer.ReferenceObject).AnyTimes()
-	}
-	expectDirectoryParameters := func(e *MockSourceTreeEnvironmentForTesting) {
-		e.EXPECT().GetDirectoryCreationParametersObject(gomock.Any()).
-			Return(bct.newDirectoryCreationParameters(), true).AnyTimes()
-		e.EXPECT().GetDirectoryAccessParametersObject(gomock.Any()).
-			Return(&model_analysis.DirectoryReaders[model_core.CreatedObjectTree]{
-				DirectoryEntries: model_parser.LookupParsedObjectReader(
-					bct.parsedObjectPoolIngester,
-					model_parser.NewProtoObjectParser[model_core.CreatedObjectTree, list_pb.ListView[model_filesystem_pb.DirectoryEntryView]](),
-				),
-			}, true).AnyTimes()
-	}
-
 	// getOtherRepoSourceTreeValue computes the SourceTree value of a
 	// path in repo "other+". Paths inside the repo are computed by
 	// narrowing the source tree of the repo as a whole.
@@ -124,7 +129,7 @@ func TestSourceTreeRepositoryRule(t *testing.T) {
 		}
 		e := NewMockSourceTreeEnvironmentForTesting(ctrl)
 		expectCapture(e)
-		expectDirectoryParameters(e)
+		expectDirectoryParameters(bct, e)
 		e.EXPECT().GetSourceTreeValue(gomock.Any()).
 			DoAndReturn(func(*model_analysis_pb.SourceTree_KeyBuilder) model_core.Message[model_analysis_pb.SourceTree_ValueView, model_core.CreatedObjectTree] {
 				// As the source tree of the repo as a
@@ -154,7 +159,7 @@ func TestSourceTreeRepositoryRule(t *testing.T) {
 
 		e := NewMockSourceTreeEnvironmentForTesting(ctrl)
 		expectCapture(e)
-		expectDirectoryParameters(e)
+		expectDirectoryParameters(bct, e)
 		e.EXPECT().GetStarlarkValueEncodersObject(gomock.Any()).
 			Return(bct.newStarlarkValueEncoders(), true).AnyTimes()
 		e.EXPECT().GetFileCreationParametersObject(gomock.Any()).

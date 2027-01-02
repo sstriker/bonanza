@@ -527,10 +527,6 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) loadSourceTreePath(
 // resolve it can be accessed. In addition to the path itself, the
 // source tree provides any files in other repos that symbolic links
 // contained in it may point to.
-//
-// Directories belonging to repos that were not present in the input
-// root are marked as being partially present, so that any of their
-// remaining contents can be loaded on demand.
 func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) mergeSourceTree(sourceTreePath string) error {
 	if _, ok := mrc.loadedSourceTreePaths[sourceTreePath]; ok {
 		return nil
@@ -552,6 +548,20 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) mergeSourceTree(sou
 		return fmt.Errorf("source tree of path %#v contains files or symbolic links in its root directory", sourceTreePath)
 	}
 
+	if err := mrc.mergeReposRootDirectory(&reposRootDirectory); err != nil {
+		return fmt.Errorf("failed to merge source tree of path %#v: %w", sourceTreePath, err)
+	}
+	mrc.loadedSourceTreePaths[sourceTreePath] = struct{}{}
+	return nil
+}
+
+// mergeReposRootDirectory merges a directory containing parts of repos
+// as siblings into the external/ directory of the input root.
+//
+// Directories belonging to repos that were not present in the input
+// root are marked as being partially present, so that any of their
+// remaining contents can be loaded on demand.
+func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) mergeReposRootDirectory(reposRootDirectory *changeTrackingDirectory[TReference, TMetadata]) error {
 	externalDirectory, err := mrc.inputRootDirectory.getOrCreateDirectory(model_starlark.ComponentExternal)
 	if err != nil {
 		return fmt.Errorf("failed to create directory %#v: %w", model_starlark.ComponentStrExternal, err)
@@ -563,21 +573,20 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) mergeSourceTree(sou
 		repoDirectory := reposRootDirectory.directories[name]
 		if existingDirectory, ok := externalDirectory.directories[name]; ok {
 			if err := existingDirectory.mergeDirectoryAtPath(externalPath.Append(name), repoDirectory, mrc.directoryLoadOptions); err != nil {
-				return fmt.Errorf("failed to merge source tree of path %#v into %#v directory: %w", sourceTreePath, model_starlark.ComponentStrExternal, err)
+				return fmt.Errorf("failed to merge repo %#v into %#v directory: %w", name.String(), model_starlark.ComponentStrExternal, err)
 			}
 		} else {
 			if externalDirectory.hasChild(name) {
-				return fmt.Errorf("directory %#v in source tree of path %#v conflicts with an existing file or symbolic link", name.String(), sourceTreePath)
+				return fmt.Errorf("repo %#v conflicts with an existing file or symbolic link", name.String())
 			}
 			if name != componentCopiedFromRepoPlatform {
-				// The source tree only contains the
-				// parts of the repo that are needed.
+				// Only the parts of the repo that are
+				// needed are present.
 				repoDirectory.partialSourceTreePath = (*path.Trace)(nil).Append(name)
 			}
 			externalDirectory.setDirectorySimple(name, repoDirectory)
 		}
 	}
-	mrc.loadedSourceTreePaths[sourceTreePath] = struct{}{}
 	return nil
 }
 
