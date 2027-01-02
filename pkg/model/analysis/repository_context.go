@@ -422,10 +422,10 @@ func (rc *repositoryContext[TReference, TMetadata]) doSymlink(thread *eval.Threa
 
 func (rc *repositoryContext[TReference, TMetadata]) doTemplate(thread *eval.Thread, b *eval.Builtin, args eval.Args) (eval.Value, error) {
 	mrc := rc.moduleOrRepositoryContext
-	mrc.maybeGetDirectoryCreationParameters()
+	mrc.maybeGetDirectoryReaders()
 	mrc.maybeGetFileReader()
 	stableInputRootPathError := mrc.maybeGetStableInputRootPath()
-	if mrc.directoryCreationParameters == nil || mrc.fileReader == nil {
+	if mrc.directoryLoadOptions == nil || mrc.fileReader == nil {
 		return nil, evaluation.ErrMissingDependency
 	}
 	if stableInputRootPathError != nil {

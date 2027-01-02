@@ -288,6 +288,10 @@ func (e *repoPlatformTestEnvironment) GetActionEncodersObject(key *model_analysi
 	return nil, false
 }
 
+func (*repoPlatformTestEnvironment) GetDirectoryAccessParametersObject(key *model_analysis_pb.DirectoryAccessParameters_KeyBuilder) (*DirectoryReaders[model_core.CreatedObjectTree], bool) {
+	return nil, false
+}
+
 func (*repoPlatformTestEnvironment) GetDirectoryCreationParametersObject(key *model_analysis_pb.DirectoryCreationParameters_KeyBuilder) (*model_filesystem.DirectoryCreationParameters, bool) {
 	return nil, false
 }
@@ -623,6 +627,37 @@ func TestModuleOrRepositoryContextRepoPlatform(t *testing.T) {
 				"RepoPlatformEnvironmentVariables " + e.repoPlatformName,
 			}, e.requests)
 		}
+	})
+
+	t.Run("MissingDirectoryParameters", func(t *testing.T) {
+		// Evaluation should be restarted if the parameters for
+		// accessing or creating directories are the only ones
+		// that are missing.
+		t.Run("repository_ctx.read", func(t *testing.T) {
+			mrc := newContext(newLinuxEnvironment(), &testChangeTrackingDirectory{})
+			mrc.actionCreators = &ActionCreators[model_core.CreatedObjectTree]{}
+			mrc.directoryCreationParameters = nil
+			mrc.directoryCreationParametersMessage = model_core.NewSimpleMessage[model_core.CreatedObjectTree](
+				builderToView[model_filesystem_pb.DirectoryCreationParametersView](&model_filesystem_pb.DirectoryCreationParametersBuilder{}),
+			)
+			mrc.fileCreationParameters = &model_filesystem.FileCreationParameters{}
+			mrc.fileCreationParametersMessage = model_core.NewSimpleMessage[model_core.CreatedObjectTree](
+				builderToView[model_filesystem_pb.FileCreationParametersView](&model_filesystem_pb.FileCreationParametersBuilder{}),
+			)
+			_, err := call("repository_ctx.read", mrc.doRead, eval.String("/etc/hosts"))
+			require.ErrorIs(t, err, evaluation.ErrMissingDependency)
+		})
+
+		t.Run("repository_ctx.template", func(t *testing.T) {
+			mrc := newContext(newLinuxEnvironment(), &testChangeTrackingDirectory{})
+			mrc.directoryLoadOptions = nil
+			mrc.directoryReaders = nil
+			rc := &repositoryContext[model_core.CreatedObjectTree, model_core.CreatedObjectTree]{
+				moduleOrRepositoryContext: mrc,
+			}
+			_, err := call("repository_ctx.template", rc.doTemplate, eval.String("output"), eval.String("template"))
+			require.ErrorIs(t, err, evaluation.ErrMissingDependency)
+		})
 	})
 
 	t.Run("NoWorkersErrors", func(t *testing.T) {

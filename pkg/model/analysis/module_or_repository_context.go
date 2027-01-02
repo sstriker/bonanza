@@ -1809,12 +1809,14 @@ func (mrc *moduleOrRepositoryContext[TReference, TMetadata]) doRead(thread *eval
 		return nil, mrc.newNoWorkersError()
 	}
 	mrc.maybeGetActionEncoders()
+	mrc.maybeGetDirectoryCreationParameters()
 	mrc.maybeGetDirectoryCreationParametersMessage()
 	mrc.maybeGetFileCreationParameters()
 	mrc.maybeGetFileCreationParametersMessage()
 	mrc.maybeGetRepoPlatform()
 	stableInputRootPathError := mrc.maybeGetStableInputRootPath()
 	if mrc.actionCreators == nil ||
+		mrc.directoryCreationParameters == nil ||
 		!mrc.directoryCreationParametersMessage.IsSet() ||
 		mrc.fileCreationParameters == nil ||
 		!mrc.fileCreationParametersMessage.IsSet() ||
