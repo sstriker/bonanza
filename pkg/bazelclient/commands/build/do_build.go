@@ -659,6 +659,7 @@ func Evaluate(logger logging.Logger, commonFlags *arguments.CommonFlags, workspa
 		SetIgnoreRootModuleDevDependencies(commonFlags.IgnoreDevDependency).
 		SetBuiltinsModuleNames(protorecord.BuildRepeatedString(builtinsModuleNames...)).
 		SetFetchPlatformPkixPublicKey(fetcherPKIXPublicKey).
+		SetMaximumFetchRetries(commonFlags.ExperimentalRepositoryDownloaderRetries).
 		SetAspectImplementationWrapperIdentifier(aspectImplementationWrapperIdentifier).
 		SetRuleImplementationWrapperIdentifier(ruleImplementationWrapperIdentifier).
 		SetSubruleImplementationWrapperIdentifier(subruleImplementationWrapperIdentifier).

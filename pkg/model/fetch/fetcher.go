@@ -15,5 +15,9 @@ import (
 type Fetcher interface {
 	// Fetch the file at a given URL. If known, the size of the
 	// file is returned. Otherwise, the size is -1.
+	//
+	// Code NOT_FOUND must be returned if the file does not exist,
+	// while UNAVAILABLE must be returned if the failure may be
+	// transient, meaning that it makes sense to retry.
 	Fetch(ctx context.Context, url string, headers protorecord.RepeatedMessage[model_fetch_pb.Target_HeaderView]) (body io.ReadCloser, sizeBytes int64, err error)
 }

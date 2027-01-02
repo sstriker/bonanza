@@ -59,6 +59,12 @@ message Action {
   // Target describing where the file to fetch may be located, and how
   // to configure the HTTP client that is used to fetch the file.
   Target target = 2;
+
+  // The maximum number of times to retry downloading the file if all
+  // URLs fail, and at least one of them fails in a way that may be
+  // transient (e.g., connection errors, HTTP 503). If zero, every URL is
+  // only attempted once.
+  uint32 maximum_retries = 3;
 }
 
 // Execution event that is periodically emitted by the worker while a

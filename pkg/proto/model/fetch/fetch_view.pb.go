@@ -436,6 +436,15 @@ func (ActionView) validate(r protorecord.Region, maximumDepth, linkTableSize int
 			if err := protorecord.ValidateMessageField[TargetView](field.Region, field.Layout, maximumDepth-1, linkTableSize); err != nil {
 				return protorecord.FieldError("bonanza.model.fetch.Action", "target", err)
 			}
+		case 3:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.fetch.Action", "maximum_retries", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -457,6 +466,12 @@ func (v ActionView) GetTarget() TargetView {
 	return TargetView{Message: protorecord.GetRecordMessage(v.Message, 2)}
 }
 
+// GetMaximumRetries returns the value of field maximum_retries.
+func (v ActionView) GetMaximumRetries() uint32 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 3)
+	return uint32(protorecord.DecodeUint(payload))
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v ActionView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -473,7 +488,7 @@ func (v ActionView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v ActionView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0xc, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x1c, 0xc, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return filesystem.FileCreationParametersView{Message: element}.HasUnknownFields()

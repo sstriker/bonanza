@@ -14,5 +14,6 @@ func (baseComputer[TReference, TMetadata]) ComputeRegisteredFetchPlatformValue(c
 		return PatchedRegisteredFetchPlatformValue[TMetadata]{}, evaluation.ErrMissingDependency
 	}
 	return model_core.NewSimplePatchedMessage[TMetadata]((&model_analysis_pb.RegisteredFetchPlatform_ValueBuilder{}).
-		SetFetchPlatformPkixPublicKey(buildSpecification.Message.GetFetchPlatformPkixPublicKey())), nil
+		SetFetchPlatformPkixPublicKey(buildSpecification.Message.GetFetchPlatformPkixPublicKey()).
+		SetMaximumFetchRetries(buildSpecification.Message.GetMaximumFetchRetries())), nil
 }

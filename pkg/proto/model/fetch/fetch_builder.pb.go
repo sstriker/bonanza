@@ -318,6 +318,7 @@ func (b *Target_HeaderBuilder) Build() protorecord.Built[Target_HeaderView] {
 type ActionBuilder struct {
 	f1    protorecord.Built[filesystem.FileCreationParametersView]
 	f2    protorecord.Built[TargetView]
+	f3    uint32
 	state uint8
 }
 
@@ -337,6 +338,13 @@ func (b *ActionBuilder) SetTarget(value protorecord.Built[TargetView]) *ActionBu
 	return b
 }
 
+// SetMaximumRetries sets field maximum_retries.
+func (b *ActionBuilder) SetMaximumRetries(value uint32) *ActionBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f3 = value
+	return b
+}
+
 // HasFileCreationParameters returns whether field file_creation_parameters is set.
 func (b *ActionBuilder) HasFileCreationParameters() bool {
 	return b.f1.IsSet()
@@ -345,6 +353,11 @@ func (b *ActionBuilder) HasFileCreationParameters() bool {
 // HasTarget returns whether field target is set.
 func (b *ActionBuilder) HasTarget() bool {
 	return b.f2.IsSet()
+}
+
+// GetMaximumRetries returns the value of field maximum_retries.
+func (b *ActionBuilder) GetMaximumRetries() uint32 {
+	return b.f3
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -363,14 +376,18 @@ func (b *ActionBuilder) ComputeSize() (uint32, protorecord.PayloadFlags) {
 		payloadsSize += uint64(b.f2.SizeBytes())
 		flags |= b.f2.Flags()
 	}
+	if !(b.f3 == 0) {
+		mask |= 0x10
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f3)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *ActionBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [2]int
-	var layouts [2]protorecord.FieldLayout
+	var sizes [3]int
+	var layouts [3]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -388,6 +405,11 @@ func (b *ActionBuilder) AppendTo(dst []byte) []byte {
 		}
 		n++
 	}
+	if !(b.f3 == 0) {
+		mask |= 0x10
+		sizes[n] = protorecord.SizeUint(uint64(b.f3))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -397,6 +419,9 @@ func (b *ActionBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x8 != 0 {
 		dst = b.f2.AppendTo(dst)
+	}
+	if mask&0x10 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f3))
 	}
 	return dst
 }

@@ -37,15 +37,33 @@ func (f *httpFetcher) Fetch(ctx context.Context, url string, headers protorecord
 
 	resp, err := f.client.Do(req)
 	if err != nil {
-		return nil, 0, util.StatusWrapfWithCode(err, codes.Internal, "Failed to download file %#v", url)
+		return nil, 0, util.StatusWrapWithCode(err, codes.Unavailable, "Failed to perform HTTP request")
 	}
 
-	switch resp.StatusCode {
-	case http.StatusOK:
+	if resp.StatusCode == http.StatusOK {
 		return resp.Body, resp.ContentLength, nil
+	}
+	resp.Body.Close()
+	return nil, 0, status.Errorf(getHTTPErrorCode(resp.StatusCode), "Received unexpected HTTP response %#v", resp.Status)
+}
+
+// getHTTPErrorCode converts the status code of an unsuccessful HTTP
+// response to a gRPC status code. The responses that are considered to
+// be transient are the same as the ones that Bazel retries.
+func getHTTPErrorCode(statusCode int) codes.Code {
+	switch statusCode {
 	case http.StatusNotFound:
-		return nil, 0, status.Error(codes.NotFound, "File not found")
+		return codes.NotFound
+	case http.StatusForbidden, http.StatusRequestTimeout, http.StatusTooManyRequests:
+		// Some hosting services temporarily return 403 while
+		// under load.
+		return codes.Unavailable
+	case http.StatusNotImplemented, http.StatusHTTPVersionNotSupported:
+		return codes.Internal
 	default:
-		return nil, 0, status.Errorf(codes.Internal, "Received unexpected HTTP response %#v", resp.Status)
+		if statusCode >= 500 {
+			return codes.Unavailable
+		}
+		return codes.Internal
 	}
 }

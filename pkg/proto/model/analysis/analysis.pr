@@ -357,6 +357,10 @@ message BuildSpecification {
     // sources, and through repository_ctx.download() in PKIX, ASN.1 DER
     // form.
     bytes fetch_platform_pkix_public_key = 15;
+
+    // The maximum number of times the fetch platform should retry
+    // downloading files if this fails in a way that may be transient.
+    uint32 maximum_fetch_retries = 21;
   }
 }
 
@@ -2685,6 +2689,10 @@ message RegisteredFetchPlatform {
     // sources, and through repository_ctx.download() in PKIX, ASN.1 DER
     // form.
     bytes fetch_platform_pkix_public_key = 1;
+
+    // The maximum number of times the fetch platform should retry
+    // downloading files if this fails in a way that may be transient.
+    uint32 maximum_fetch_retries = 2;
   }
 }
 

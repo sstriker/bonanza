@@ -146,6 +146,7 @@ func main() {
 							filePool,
 							model_encoding.NewBinaryEncoderFactory(configuration.GetPermitUnencryptedBinaryEncoders()),
 							clock.SystemClock,
+							random.FastThreadSafeGenerator,
 						),
 					),
 				),

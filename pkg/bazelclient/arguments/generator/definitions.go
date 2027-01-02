@@ -105,6 +105,13 @@ var commonFlags = []flag{
 		},
 	},
 	{
+		longName:    "experimental_repository_downloader_retries",
+		description: "The maximum number of attempts to retry a download error. If set to 0, retries are disabled. Downloads are only retried if all URLs fail, and at least one of them fails in a way that may be transient.",
+		flagType: uint32FlagType{
+			defaultValue: 5,
+		},
+	},
+	{
 		longName:    "ignore_dev_dependency",
 		description: "If true, Bazel ignores `bazel_dep` and `use_extension` declared as `dev_dependency` in the MODULE.bazel of the root module. Note that, those dev dependencies are always ignored in the MODULE.bazel if it's not the root module regardless of the value of this flag.",
 		flagType: boolFlagType{

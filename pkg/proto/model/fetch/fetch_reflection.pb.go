@@ -11,7 +11,7 @@ import (
 )
 
 const rawFetchFileDescriptor = "" +
-	"\x1e\xfc\ap\b\f\x00\x90\x00$\x01\x94\x01.\x02\xd2\x02H\x03" +
+	"\x1eL\b\xc0\b\f\x00\x90\x00$\x01\x94\x01V\x02\xfa\x02p\x03" +
 	"\f\xa2\x00bonanza.model.fetch.SubresourceIntegrity\x02$" +
 	"\x1c48hashAlgorithm\x01\f" +
 	"\x1c\x10\x14hash\x02\v" +
@@ -22,9 +22,10 @@ const rawFetchFileDescriptor = "" +
 	"\f\x86bonanza.model.fetch.Target.Header\x02\x12" +
 	"\x1c\x10\x14name\x01\n" +
 	"\x1c\x14\x18value\x02\n" +
-	"\fj\x00bonanza.model.fetch.Action\x02@" +
+	"\fj\x00bonanza.model.fetch.Action\x04@\\" +
 	"\xdc\x01X\\`dfileCreationParameters\x01\r\x02\x0e" +
 	"\x9c\x01\x18\x1c target\x02\r\x01" +
+	"\x1c8<maximumRetries\x03\x06" +
 	"\ff\x00bonanza.model.fetch.Event\x04\x10@" +
 	"\x1c\f\x10url\x01\n" +
 	"\x1cLPdownloadedSizeBytes\x02\a" +

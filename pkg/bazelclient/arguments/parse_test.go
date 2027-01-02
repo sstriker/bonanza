@@ -35,11 +35,12 @@ func TestParse(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, &arguments.BuildCommand{
 			CommonFlags: arguments.CommonFlags{
-				Color:                  arguments.Color_Auto,
-				LockfileMode:           arguments.LockfileMode_Update,
-				MessageFormat:          arguments.MessageFormat_Pretty,
-				RemoteCacheCompression: true,
-				RemoteHoistedKeysFile:  "/home/bob/myproject/.bonanza/hoisted_keys",
+				Color:                                   arguments.Color_Auto,
+				ExperimentalRepositoryDownloaderRetries: 5,
+				LockfileMode:                            arguments.LockfileMode_Update,
+				MessageFormat:                           arguments.MessageFormat_Pretty,
+				RemoteCacheCompression:                  true,
+				RemoteHoistedKeysFile:                   "/home/bob/myproject/.bonanza/hoisted_keys",
 			},
 			BuildFlags: arguments.BuildFlags{
 				HostPlatform: "@platforms//host",

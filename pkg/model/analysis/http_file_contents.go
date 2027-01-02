@@ -58,7 +58,8 @@ func (c *baseComputer[TReference, TMetadata]) ComputeHTTPFileContentsValue(ctx c
 		model_core.BuildPatched(model_core.MustBuildPatchedMessage(func(patcher *model_core.ReferencePatcher[TMetadata]) *model_fetch_pb.ActionBuilder {
 			return (&model_fetch_pb.ActionBuilder{}).
 				SetFileCreationParameters(model_core.Patch(e, model_core.Nested(fileCreationParametersValue, fileCreationParametersValue.Message.GetFileCreationParameters())).Merge(patcher)).
-				SetTarget(model_core.Patch(e, model_core.Nested(key, target)).Merge(patcher))
+				SetTarget(model_core.Patch(e, model_core.Nested(key, target)).Merge(patcher)).
+				SetMaximumRetries(registeredFetchPlatformValue.Message.GetMaximumFetchRetries())
 		})),
 	)
 	if err != nil {

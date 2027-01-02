@@ -1367,6 +1367,7 @@ type BuildSpecification_ValueBuilder struct {
 	f14   string
 	f18   string
 	f15   []byte
+	f21   uint32
 	state uint16
 }
 
@@ -1510,6 +1511,13 @@ func (b *BuildSpecification_ValueBuilder) SetFetchPlatformPkixPublicKey(value []
 	return b
 }
 
+// SetMaximumFetchRetries sets field maximum_fetch_retries.
+func (b *BuildSpecification_ValueBuilder) SetMaximumFetchRetries(value uint32) *BuildSpecification_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f21 = value
+	return b
+}
+
 // GetRootModuleName returns the value of field root_module_name.
 func (b *BuildSpecification_ValueBuilder) GetRootModuleName() string {
 	return b.f2
@@ -1558,6 +1566,11 @@ func (b *BuildSpecification_ValueBuilder) GetAspectImplementationWrapperIdentifi
 // GetFetchPlatformPkixPublicKey returns the value of field fetch_platform_pkix_public_key.
 func (b *BuildSpecification_ValueBuilder) GetFetchPlatformPkixPublicKey() []byte {
 	return b.f15
+}
+
+// GetMaximumFetchRetries returns the value of field maximum_fetch_retries.
+func (b *BuildSpecification_ValueBuilder) GetMaximumFetchRetries() uint32 {
+	return b.f21
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -1657,14 +1670,18 @@ func (b *BuildSpecification_ValueBuilder) ComputeSize() (uint32, protorecord.Pay
 		payloadsSize += uint64(elementsSize)
 		flags |= b.f20.Flags()
 	}
+	if !(b.f21 == 0) {
+		mask |= 0x400000
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f21)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [18]int
-	var layouts [18]protorecord.FieldLayout
+	var sizes [19]int
+	var layouts [19]protorecord.FieldLayout
 	n := 0
 	if b.f1.IsSet() {
 		mask |= 0x4
@@ -1773,6 +1790,11 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 		sizes[n], layouts[n] = int(size), layout
 		n++
 	}
+	if !(b.f21 == 0) {
+		mask |= 0x400000
+		sizes[n] = protorecord.SizeUint(uint64(b.f21))
+		n++
+	}
 	if mask == 0 {
 		return dst
 	}
@@ -1830,6 +1852,9 @@ func (b *BuildSpecification_ValueBuilder) AppendTo(dst []byte) []byte {
 	}
 	if mask&0x200000 != 0 {
 		dst = b.f20.AppendTo(dst)
+	}
+	if mask&0x400000 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f21))
 	}
 	return dst
 }
@@ -17746,6 +17771,7 @@ func (b *RegisteredFetchPlatform_KeyBuilder) Build() protorecord.Built[Registere
 // RegisteredFetchPlatform_ValueBuilder constructs message bonanza.model.analysis.RegisteredFetchPlatform.Value.
 type RegisteredFetchPlatform_ValueBuilder struct {
 	f1    []byte
+	f2    uint32
 	state uint8
 }
 
@@ -17758,9 +17784,21 @@ func (b *RegisteredFetchPlatform_ValueBuilder) SetFetchPlatformPkixPublicKey(val
 	return b
 }
 
+// SetMaximumFetchRetries sets field maximum_fetch_retries.
+func (b *RegisteredFetchPlatform_ValueBuilder) SetMaximumFetchRetries(value uint32) *RegisteredFetchPlatform_ValueBuilder {
+	protorecord.CheckMutable(b.state&0x1 != 0)
+	b.f2 = value
+	return b
+}
+
 // GetFetchPlatformPkixPublicKey returns the value of field fetch_platform_pkix_public_key.
 func (b *RegisteredFetchPlatform_ValueBuilder) GetFetchPlatformPkixPublicKey() []byte {
 	return b.f1
+}
+
+// GetMaximumFetchRetries returns the value of field maximum_fetch_retries.
+func (b *RegisteredFetchPlatform_ValueBuilder) GetMaximumFetchRetries() uint32 {
+	return b.f2
 }
 
 // ComputeSize returns the size of the marshaled message, and its
@@ -17773,18 +17811,27 @@ func (b *RegisteredFetchPlatform_ValueBuilder) ComputeSize() (uint32, protorecor
 		mask |= 0x4
 		payloadsSize += uint64(len(b.f1))
 	}
+	if !(b.f2 == 0) {
+		mask |= 0x8
+		payloadsSize += uint64(protorecord.SizeUint(uint64(b.f2)))
+	}
 	return protorecord.ComputeRecordSizeBytes(mask, payloadsSize), flags
 }
 
 // AppendTo appends the marshaled message to a buffer.
 func (b *RegisteredFetchPlatform_ValueBuilder) AppendTo(dst []byte) []byte {
 	var mask uint64
-	var sizes [1]int
-	var layouts [1]protorecord.FieldLayout
+	var sizes [2]int
+	var layouts [2]protorecord.FieldLayout
 	n := 0
 	if !(len(b.f1) == 0) {
 		mask |= 0x4
 		sizes[n] = len(b.f1)
+		n++
+	}
+	if !(b.f2 == 0) {
+		mask |= 0x8
+		sizes[n] = protorecord.SizeUint(uint64(b.f2))
 		n++
 	}
 	if mask == 0 {
@@ -17793,6 +17840,9 @@ func (b *RegisteredFetchPlatform_ValueBuilder) AppendTo(dst []byte) []byte {
 	dst = protorecord.AppendRecordHeader(dst, mask, sizes[:n], layouts[:n])
 	if mask&0x4 != 0 {
 		dst = append(dst, b.f1...)
+	}
+	if mask&0x8 != 0 {
+		dst = protorecord.AppendUint(dst, uint64(b.f2))
 	}
 	return dst
 }

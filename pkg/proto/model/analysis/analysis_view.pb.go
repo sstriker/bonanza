@@ -2288,6 +2288,15 @@ func (BuildSpecification_ValueView) validate(r protorecord.Region, maximumDepth,
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value", "fetch_platform_pkix_public_key", err)
 			}
+		case 21:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.BuildSpecification.Value", "maximum_fetch_retries", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -2396,6 +2405,12 @@ func (v BuildSpecification_ValueView) GetFetchPlatformPkixPublicKey() []byte {
 	return payload
 }
 
+// GetMaximumFetchRetries returns the value of field maximum_fetch_retries.
+func (v BuildSpecification_ValueView) GetMaximumFetchRetries() uint32 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 21)
+	return uint32(protorecord.DecodeUint(payload))
+}
+
 // AppendLinkSlots appends the locations of the indices of all links
 // contained in the message.
 func (v BuildSpecification_ValueView) AppendLinkSlots(dst []protorecord.LinkSlot, offset int) []protorecord.LinkSlot {
@@ -2412,7 +2427,7 @@ func (v BuildSpecification_ValueView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v BuildSpecification_ValueView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x3fdfec, 0x2618e4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
+	return protorecord.RecordHasUnknownFields(v.Message, 0x7fdfec, 0x2618e4, func(num protorecord.FieldNumber, element protorecord.Message) bool {
 		switch num {
 		case 1:
 			return BuildSpecification_Value_ModuleView{Message: element}.HasUnknownFields()
@@ -24108,6 +24123,15 @@ func (RegisteredFetchPlatform_ValueView) validate(r protorecord.Region, maximumD
 			}); err != nil {
 				return protorecord.FieldError("bonanza.model.analysis.RegisteredFetchPlatform.Value", "fetch_platform_pkix_public_key", err)
 			}
+		case 2:
+			payload := field.Region.Raw()
+			if err := protorecord.ValidatePackedField(payload, field.Layout, protorecord.PackedWidthInteger, func(value []byte) error {
+				return protorecord.ValidateUint(value, 32)
+			}, func(value []byte) error {
+				return protorecord.ValidatePackedUint(value, 32)
+			}); err != nil {
+				return protorecord.FieldError("bonanza.model.analysis.RegisteredFetchPlatform.Value", "maximum_fetch_retries", err)
+			}
 		default:
 			// Unknown fields can only be validated to the extent needed to locate
 			// the links contained in them.
@@ -24123,6 +24147,12 @@ func (RegisteredFetchPlatform_ValueView) validate(r protorecord.Region, maximumD
 func (v RegisteredFetchPlatform_ValueView) GetFetchPlatformPkixPublicKey() []byte {
 	payload, _ := protorecord.GetRecordSingularField(v.Region(), 1)
 	return payload
+}
+
+// GetMaximumFetchRetries returns the value of field maximum_fetch_retries.
+func (v RegisteredFetchPlatform_ValueView) GetMaximumFetchRetries() uint32 {
+	payload, _ := protorecord.GetRecordSingularField(v.Region(), 2)
+	return uint32(protorecord.DecodeUint(payload))
 }
 
 // AppendLinkSlots appends the locations of the indices of all links
@@ -24141,7 +24171,7 @@ func (v RegisteredFetchPlatform_ValueView) ContainsLinks() bool {
 // are unknown to the schema, either directly or in messages nested in
 // it.
 func (v RegisteredFetchPlatform_ValueView) HasUnknownFields() bool {
-	return protorecord.RecordHasUnknownFields(v.Message, 0x4, 0, nil)
+	return protorecord.RecordHasUnknownFields(v.Message, 0xc, 0, nil)
 }
 
 // RegisteredRepoPlatformView is a read-only view of message bonanza.model.analysis.RegisteredRepoPlatform.
