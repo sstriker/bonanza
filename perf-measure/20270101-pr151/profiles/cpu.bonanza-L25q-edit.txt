@@ -1,0 +1,99 @@
+File: bonanza_builder
+Build ID: 747f1d08347d0267bd68d2e6dde47043b77f9bb5
+Type: cpu
+Time: 2027-01-02 04:32:46 UTC
+Duration: 150s, Total samples = 107.82s (71.88%)
+Showing nodes accounting for 13.70s, 12.71% of 107.82s total
+Dropped 2123 nodes (cum <= 0.54s)
+Showing top 90 nodes out of 475
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%     59.01s 54.73%  github.com/buildbarn/bb-storage/pkg/program.(*siblingsGroup).runRoutine
+     0.48s  0.45%  0.45%     49.52s 45.93%  bonanza.build/pkg/model/evaluation.(*RecursiveComputer.ProcessNextEvaluatableKey
+     0.01s 0.0093%  0.45%     49.46s 45.87%  bonanza.build/pkg/model/evaluation.(*simpleRecursiveComputerEvaluationQueues.ProcessAllEvaluata
+         0     0%  0.45%     18.81s 17.45%  golang.org/x/sync/errgroup.(*Group).Go.func1
+     0.06s 0.056%  0.51%     18.47s 17.13%  bonanza.build/pkg/model/evaluation.(*RecursiveComputer.readLookupResult
+     0.02s 0.019%  0.53%     16.86s 15.64%  bonanza.build/pkg/model/evaluation.(*variableDependenciesMarshaledValueState.uploadWithFootprint
+     0.03s 0.028%  0.56%     16.84s 15.62%  bonanza.build/pkg/model/evaluation.(*RecursiveComputer.uploadLookupResults
+     0.01s 0.0093%  0.57%     14.80s 13.73%  bonanza.build/pkg/model/tag.ResolveDecodableTag
+     0.04s 0.037%   0.6%     14.79s 13.72%  bonanza.build/pkg/model/core/buffered.(*tagBoundResolver).ResolveTag
+     0.02s 0.019%  0.62%     14.66s 13.60%  bonanza.build/pkg/model/tag.(*objectImportingBoundResolver.ResolveTag
+     0.04s 0.037%  0.66%     14.64s 13.58%  bonanza.build/pkg/model/tag.(*storageBackedBoundResolver).ResolveTag
+     0.03s 0.028%  0.69%     14.62s 13.56%  bonanza.build/pkg/model/evaluation.(*boundedResidentKeys.finishEvaluation
+     0.03s 0.028%  0.71%     14.60s 13.54%  bonanza.build/pkg/storage/tag.ResolveCompleteTag
+     0.04s 0.037%  0.75%     14.57s 13.51%  bonanza.build/pkg/model/evaluation.(*variableDependenciesComputedValueState.buildGraphlet
+     0.02s 0.019%  0.77%     14.17s 13.14%  bonanza.build/pkg/storage/tag/namespacemapping.(*namespaceAddingResolver.ResolveTag
+     0.03s 0.028%   0.8%     14.15s 13.12%  bonanza.build/pkg/storage/tag/grpc.(*resolver).ResolveTag
+     0.01s 0.0093%  0.81%     13.29s 12.33%  bonanza.build/pkg/model/evaluation.(*RecursiveComputer.startCacheLookup
+         0     0%  0.81%     11.37s 10.55%  bonanza.build/pkg/model/evaluation.initialValueState.evaluate
+     0.18s  0.17%  0.97%     11.23s 10.42%  bonanza.build/pkg/model/evaluation.(*lookingUpValueState.evaluate
+     0.10s 0.093%  1.07%     11.13s 10.32%  bonanza.build/pkg/model/evaluation.(*RecursiveComputer.getEvaluationsForSortedList
+     0.03s 0.028%  1.09%     10.10s  9.37%  runtime.systemstack
+     0.04s 0.037%  1.13%      9.45s  8.76%  github.com/buildbarn/bb-storage/pkg/grpc.(*lazyClientConn).Invoke
+     0.06s 0.056%  1.19%      9.40s  8.72%  google.golang.org/grpc.(*ClientConn).Invoke
+         0     0%  1.19%      9.34s  8.66%  github.com/grpc-ecosystem/go-grpc-prometheus.(*ClientMetrics).UnaryClientInterceptor.func1
+     0.03s 0.028%  1.21%      8.78s  8.14%  runtime.mcall
+     0.05s 0.046%  1.26%      8.31s  7.71%  runtime.park_m
+     0.04s 0.037%  1.30%      8.26s  7.66%  google.golang.org/grpc.invoke
+     0.34s  0.32%  1.61%         8s  7.42%  runtime.schedule
+     0.39s  0.36%  1.98%      7.69s  7.13%  runtime.mallocgc
+     0.02s 0.019%  1.99%      7.59s  7.04%  bonanza.build/pkg/model/evaluation.(*RecursiveComputer.uploadLookupResultChain
+     0.01s 0.0093%  2.00%      7.58s  7.03%  bonanza.build/pkg/storage/object.CallWithLeaseValidationContext
+     0.05s 0.046%  2.05%      7.57s  7.02%  bonanza.build/pkg/storage/tag/grpc.(*resolver).ResolveTag.func1
+     0.04s 0.037%  2.09%      7.52s  6.97%  bonanza.build/pkg/proto/storage/tag.(*resolverClient).ResolveTag
+     0.15s  0.14%  2.23%      6.98s  6.47%  bonanza.build/pkg/encoding/protorecord.recordHeader.fieldNumbers.func1 (inline)
+     0.07s 0.065%  2.29%      6.95s  6.45%  bonanza.build/pkg/model/evaluation.(*computingValueState.evaluate
+     0.17s  0.16%  2.45%      6.88s  6.38%  google.golang.org/grpc.(*clientStream).withRetry
+     0.01s 0.0093%  2.46%      6.49s  6.02%  bonanza.build/pkg/model/evaluation.(*RecursiveComputer.newLookupResultStorer.1
+     0.02s 0.019%  2.48%      6.39s  5.93%  bonanza.build/pkg/storage/tag.Key.VerifySignature
+         0     0%  2.48%      6.39s  5.93%  bonanza.build/pkg/storage/tag.NewSignedValueFromProto
+     0.29s  0.27%  2.75%      6.15s  5.70%  runtime.findRunnable
+         0     0%  2.75%      6.14s  5.69%  crypto/ed25519.Verify (inline)
+     0.01s 0.0093%  2.75%      6.14s  5.69%  crypto/ed25519.VerifyWithOptions
+     0.13s  0.12%  2.88%      6.10s  5.66%  google.golang.org/grpc/internal/transport.(*http2Client).reader
+         0     0%  2.88%      6.04s  5.60%  runtime.gcBgMarkWorker
+         0     0%  2.88%      6.02s  5.58%  runtime.gcBgMarkWorker.func2
+     0.04s 0.037%  2.91%      6.01s  5.57%  runtime.gcDrain
+     0.23s  0.21%  3.13%      5.90s  5.47%  bonanza.build/pkg/sync.(*ConditionVariable).Wait
+     0.03s 0.028%  3.15%      5.66s  5.25%  bonanza.build/pkg/model/evaluation.(*leakCheckingComputer.callBase
+         0     0%  3.15%      5.63s  5.22%  bonanza.build/pkg/model/evaluation.(*leakCheckingComputer.ComputeValue
+     0.11s   0.1%  3.26%      5.55s  5.15%  bonanza.build/pkg/model/analysis.(*typedComputer.ComputeValue
+     0.02s 0.019%  3.27%      5.55s  5.15%  bonanza.build/pkg/model/evaluation.(*leakCheckingComputer.ComputeValue.func1
+     0.01s 0.0093%  3.28%      5.52s  5.12%  bonanza.build/pkg/model/evaluation.(*RecursiveComputer.continueCacheLookup
+         0     0%  3.28%      5.44s  5.05%  crypto/internal/fips140/ed25519.Verify (inline)
+     0.01s 0.0093%  3.29%      5.44s  5.05%  crypto/internal/fips140/ed25519.verify
+     0.13s  0.12%  3.41%      5.41s  5.02%  bonanza.build/pkg/model/core/btree.(*heightAwareBuilder.drainUpToLevel
+     0.04s 0.037%  3.45%      5.41s  5.02%  google.golang.org/grpc.(*clientStreamWrapper).RecvMsg
+     0.01s 0.0093%  3.46%      5.38s  4.99%  crypto/internal/fips140/ed25519.verifyWithDom
+     0.10s 0.093%  3.55%      5.37s  4.98%  google.golang.org/grpc.(*clientStream).RecvMsg
+         0     0%  3.55%      5.32s  4.93%  bonanza.build/pkg/model/evaluation.(*RecursiveComputer.fallBackCacheLookup
+     1.42s  1.32%  4.87%      5.27s  4.89%  runtime.selectgo
+     5.05s  4.68%  9.55%      5.05s  4.68%  runtime.futex
+     0.04s 0.037%  9.59%      5.02s  4.66%  bonanza.build/pkg/model/core/btree.(*heightAwareBuilder.PushChild
+         0     0%  9.59%      4.95s  4.59%  bonanza.build/pkg/model/core/buffered.(*ObjectPool).SendQueuedObjects.func1.3
+     0.03s 0.028%  9.62%      4.95s  4.59%  bonanza.build/pkg/model/core/buffered.(*ObjectPool).processIncomingMessages
+     0.24s  0.22%  9.84%      4.85s  4.50%  runtime.scanSpan
+     0.03s 0.028%  9.87%      4.82s  4.47%  bonanza.build/pkg/model/evaluation.(*RecursiveComputer.storeLookupResult
+     0.18s  0.17% 10.04%      4.74s  4.40%  bonanza.build/pkg/model/parser.(*poolBackedObjectReader.ReadObject
+     0.09s 0.083% 10.12%      4.69s  4.35%  crypto/internal/fips140/edwards25519.(*Point).VarTimeDoubleScalarBaseMult
+     0.10s 0.093% 10.21%      4.55s  4.22%  bonanza.build/pkg/encoding/protorecord.NewEmbedded
+         0     0% 10.21%      4.49s  4.16%  bonanza.build/pkg/model/core/btree.newObjectCreatingNodeMerger.func1
+     1.32s  1.22% 11.44%      4.47s  4.15%  runtime.mapaccess2
+     0.02s 0.019% 11.45%      4.32s  4.01%  bonanza.build/pkg/model/core.DeterministicMessageObjectCreator.CreateObject
+     0.03s 0.028% 11.48%      4.23s  3.92%  bonanza.build/pkg/model/core.BuildPatchedMessage
+     0.14s  0.13% 11.61%      4.17s  3.87%  bonanza.build/pkg/model/evaluation.(*RecursiveComputer.getEvaluationsForSortedList.func1
+     0.24s  0.22% 11.83%      4.13s  3.83%  bonanza.build/pkg/encoding/protorecord.Record.Fields.func1 (inline)
+     0.13s  0.12% 11.96%      4.07s  3.77%  bonanza.build/pkg/encoding/protorecord.Record.Fields.func1-range1
+     0.07s 0.065% 12.02%      4.07s  3.77%  google.golang.org/grpc.newClientStream
+     0.02s 0.019% 12.04%      4.05s  3.76%  google.golang.org/grpc.(*clientStream).RecvMsg.func1
+     0.25s  0.23% 12.27%      4.03s  3.74%  google.golang.org/grpc.(*csAttempt).recvMsg
+     0.06s 0.056% 12.33%      3.95s  3.66%  bonanza.build/pkg/encoding/protorecord.ValidateFieldElements
+     0.01s 0.0093% 12.34%      3.94s  3.65%  bonanza.build/pkg/encoding/protorecord.ValidateMessageField (inline)
+     0.19s  0.18% 12.51%      3.93s  3.64%  bonanza.build/pkg/encoding/protorecord.ValidateMessageField.1
+     0.01s 0.0093% 12.52%      3.92s  3.64%  bonanza.build/pkg/model/evaluation.(*RecursiveComputer.newVariableDependenciesComputedValueStat
+         0     0% 12.52%      3.85s  3.57%  runtime.gcDrainMarkWorkerIdle (inline)
+     0.07s 0.065% 12.59%      3.50s  3.25%  google.golang.org/grpc/internal/transport.(*loopyWriter).run
+         0     0% 12.59%      3.50s  3.25%  google.golang.org/grpc/internal/transport.NewHTTP2Client.func6
+         0     0% 12.59%      3.46s  3.21%  google.golang.org/grpc.newClientStream.func3
+     0.06s 0.056% 12.64%      3.46s  3.21%  google.golang.org/grpc.newClientStreamWithParams
+     0.04s 0.037% 12.68%      3.46s  3.21%  google.golang.org/grpc/internal/transport.(*framer).readFrame
+     0.03s 0.028% 12.71%      3.35s  3.11%  bonanza.build/pkg/model/core/buffered.(*tagBoundUpdater).UpdateTag

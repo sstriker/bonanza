@@ -74,7 +74,7 @@ index 54f1006f..ca4bf45e 100644
  		}
  
 diff --git a/pkg/model/evaluation/recursive_computer.go b/pkg/model/evaluation/recursive_computer.go
-index 013794b2..22f5b627 100644
+index 013794b2..fb234b92 100644
 --- a/pkg/model/evaluation/recursive_computer.go
 +++ b/pkg/model/evaluation/recursive_computer.go
 @@ -515,6 +515,7 @@ func NewRecursiveComputer[TReference object.BasicReference, TMetadata model_core
@@ -111,7 +111,41 @@ index 013794b2..22f5b627 100644
  	valueState := ks.valueState
  	mustUploadGraphlet := ks.mustUploadGraphlet
  	rc.lock.Unlock()
-@@ -980,6 +986,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateWithValue
+@@ -837,9 +843,11 @@ func (rc *RecursiveComputer[TReference, TMetadata]) completeKeyStateLocked(ks *K
+ // changed. Ensure that the graphlets of all of these keys are uploaded.
+ func (rc *RecursiveComputer[TReference, TMetadata]) GracefullyStopUploading(keyStates []*KeyState[TReference, TMetadata]) {
+ 	rc.lock.Lock()
++	measureStart := measureRequeued
+ 	for _, ks := range keyStates {
+ 		rc.requireGraphletUpload(ks)
+ 	}
++	measureSite(&measureRequeuedStopping, &measureRequeuedStoppingMax, measureStart)
+ 	rc.shouldStopUploading = true
+ 	rc.evaluatedKeysWait.Broadcast()
+ 	rc.lock.Unlock()
+@@ -871,6 +879,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) requireGraphletUpload(ks *Ke
+ 				rc.completedKeys.remove(ks)
+ 			}
+ 			rc.completedKeysCount--
++			measureRequeued++
+ 			rc.evaluatedKeys.pushLast(ks)
+ 			rc.evaluatedKeysWait.Broadcast()
+ 		}
+@@ -907,11 +916,13 @@ func (rc *RecursiveComputer[TReference, TMetadata]) evaluatedKeyState(ks *KeySta
+ 	}
+ 
+ 	rc.footprints.evaluatedLocked(ks)
++	measureStart := measureRequeued
+ 	if ks.mustUploadGraphlet {
+ 		for _, ksDep := range ks.valueState.getHoistedDependencies() {
+ 			rc.requireGraphletUpload(ksDep)
+ 		}
+ 	}
++	measureSite(&measureRequeuedHoisted, &measureRequeuedHoistedMax, measureStart)
+ 
+ 	rc.enqueueForUploadLocked(ks)
+ }
+@@ -980,6 +991,7 @@ func (rc *RecursiveComputer[TReference, TMetadata]) getOrCreateKeyStateWithValue
  			evaluationQueue:    rc.evaluationQueuePicker.PickQueue(keyTypeName, false),
  			cacheLookupQueue:   rc.evaluationQueuePicker.PickQueue(keyTypeName, true),
  		}
@@ -119,7 +153,20 @@ index 013794b2..22f5b627 100644
  		rc.residentKeys.addUnevaluatedLocked(ks, requester)
  	} else if ks.keyMessageFetcher == nil {
  		// Key for which an override was created, but the key
-@@ -2921,7 +2928,11 @@ func (*computingValueState[TReference, TMetadata]) evaluate(ctx context.Context,
+@@ -1766,10 +1778,12 @@ func (rc *RecursiveComputer[TReference, TMetadata]) newVariableDependenciesCompu
+ 		// dependencies, so that builds containing similar
+ 		// changes can reuse the ones that did not change.
+ 		rc.lock.Lock()
++		measureStart := measureRequeued
+ 		rc.requireGraphletUpload(ks)
+ 		for _, ksDep := range directVariableDependencies {
+ 			rc.requireGraphletUpload(ksDep)
+ 		}
++		measureSite(&measureRequeuedRecomputed, &measureRequeuedRecomputedMax, measureStart)
+ 		rc.lock.Unlock()
+ 	}
+ 
+@@ -2921,7 +2935,11 @@ func (*computingValueState[TReference, TMetadata]) evaluate(ctx context.Context,
  	}
  
  	e := rc.newEnvironment(ctx, ks)

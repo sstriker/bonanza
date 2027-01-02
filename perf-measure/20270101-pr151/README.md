@@ -96,11 +96,26 @@ Top entries of heap profiles (inuse_space) taken near the peak of cold builds, M
 - `maximum_resident_keys` is a soft bound. Keys that are still being worked on can't be forgotten, so the peak is higher when
   many keys are in progress: 23,000 became 26,000-38,000 (bbs2), and one of two runs with 80,000 reached 149,527 (bbs8S), with
   139,717 keys unevaluated at its peak.
-- `maximum_awaiting_upload_keys` holds exactly in cold builds and is exceeded in edits (15,700 with a limit of 5,000 on
-  bbs2), presumably because keys found in the cache are added without pausing. This was not investigated.
+- `maximum_awaiting_upload_keys` holds in cold builds and is exceeded in edits (15,700 with a limit of 5,000 on bbs2S). This is
+  intended, and mentioned in the message of the commit that adds it. If a key has graphlets in the cache but none can be reused,
+  it is recomputed and the graphlets of all its direct dependencies become required. Those that had completed without writing
+  theirs are queued for upload again, all at once. Cold builds have no cached graphlets, so never do this. Counted per cause
+  in separate runs (`results/requeue.tsv`, `results/requeue.txt`):
+
+  | | limit | peak awaiting | queued again by recomputed keys | of which by one key | by other causes |
+  |---|---|---|---|---|---|
+  | bbs2S L10 cold | 5,000 | 5,002 | 0 | 0 | 9 |
+  | bbs2S L10 edit | 5,000 | 15,759 | 24,991 | 12,864 | 0 |
+  | bonanza L25 cold | 10,000 | 8,020 | 0 | 0 | 7 |
+  | bonanza L25 edit | 10,000 | 10,791 | 52,171 | 739 | 0 |
+
+  These keys were already resident, and count towards `maximum_resident_keys` throughout: the peak of resident keys in
+  the bbs2S edit was 23,002 with a limit of 23,000.
 - L10 re-evaluates some forgotten keys: 1% more computed on bbs2, 5% on Bonanza cold, 0.5% on bbs8S.
 - Every completed upload wakes all evaluators that are paused, which then mostly pause again: about 5 million wake-ups in
-  Bonanza's edit build. Builder CPU there is 2-5% higher than B, which is within noise.
+  Bonanza's edit build, or 60 per upload. In a CPU profile of that build (L25, 150 s) waiting and waking take 6.2 of 107.8 s,
+  about 6%, not counting their share of the Go scheduler (8 s in total). Builder CPU as a whole is 2-5% higher than B there,
+  which is within noise.
 
 ## Identical results
 
