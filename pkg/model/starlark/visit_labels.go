@@ -63,7 +63,7 @@ func VisitLabels(thread *eval.Thread, v eval.Value, path []eval.Value, visitor L
 		return errIter
 
 	// Non-label scalars.
-	case eval.Bool, eval.Int, eval.String, eval.NoneType:
+	case eval.Bool, eval.Int, eval.String, *eval.LargeString, eval.NoneType:
 		return nil
 
 	default:
