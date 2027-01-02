@@ -1,0 +1,203 @@
+edit M 0 cold: rc=0 wall=501.5 builder=203.1 frontends=227.6 shards=449.7 storage=677.3 other=169.3
+edit M 0 edit1: rc=0 wall=210.2 builder=128.2 frontends=195.6 shards=402.9 storage=598.5 other=0.7
+edit M 0 edit2: rc=0 wall=119.8 builder=84.0 frontends=124.7 shards=217.6 storage=342.3 other=0.4
+edit M 0 edit3: rc=0 wall=103.6 builder=72.3 frontends=104.3 shards=186.5 storage=290.8 other=0.3
+edit M 0 edit4: rc=0 wall=100.4 builder=71.3 frontends=103.8 shards=184.1 storage=288.0 other=0.3
+edit M 0 edit5: rc=0 wall=93.1 builder=66.0 frontends=95.5 shards=170.5 storage=266.0 other=0.3
+edit P 0 cold: rc=0 wall=504.8 builder=216.3 frontends=236.2 shards=467.6 storage=703.8 other=168.5
+edit P 0 edit1: rc=0 wall=200.2 builder=114.5 frontends=175.7 shards=356.7 storage=532.4 other=0.6
+edit P 0 edit2: rc=0 wall=111.8 builder=73.7 frontends=112.9 shards=211.0 storage=323.9 other=0.4
+edit P 0 edit3: rc=0 wall=109.4 builder=74.8 frontends=111.0 shards=198.6 storage=309.6 other=0.4
+edit P 0 edit4: rc=0 wall=107.8 builder=78.5 frontends=113.5 shards=200.2 storage=313.7 other=0.3
+edit P 0 edit5: rc=0 wall=106.5 builder=77.2 frontends=110.5 shards=194.2 storage=304.7 other=0.3
+edit A 0 cold: rc=0 wall=506.9 builder=219.5 frontends=239.2 shards=478.0 storage=717.2 other=176.3
+edit A 0 edit1: rc=0 wall=210.9 builder=117.6 frontends=179.0 shards=374.0 storage=553.0 other=0.6
+edit A 0 edit2: rc=0 wall=116.1 builder=78.1 frontends=115.7 shards=214.8 storage=330.5 other=0.5
+edit A 0 edit3: rc=0 wall=107.1 builder=76.4 frontends=108.5 shards=198.3 storage=306.7 other=0.3
+edit A 0 edit4: rc=0 wall=103.7 builder=74.6 frontends=107.1 shards=193.5 storage=300.6 other=0.3
+edit A 0 edit5: rc=0 wall=107.2 builder=78.1 frontends=110.1 shards=200.5 storage=310.6 other=0.3
+DRIVER DONE edit
+incarnation M 0 kill: rc=1 wall=20.1 builder=13.7 frontends=22.6 shards=33.1 storage=55.7 other=0.1
+incarnation M 0 retry1: rc=1 wall=0.4 builder=0.0 frontends=0.1 shards=0.1 storage=0.2 other=0.0
+incarnation M 0 retry2: rc=0 wall=250.8 builder=119.1 frontends=206.9 shards=420.9 storage=627.8 other=0.9
+  recovered=True attempts=3 recovery=253.7s
+incarnation P 0 kill: rc=1 wall=20.0 builder=13.7 frontends=23.0 shards=33.2 storage=56.2 other=0.1
+incarnation P 0 retry1: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.0 storage=0.0 other=-0.0
+incarnation P 0 retry2: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.1 storage=0.1 other=0.0
+incarnation P 0 retry3: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.0 storage=0.0 other=0.0
+incarnation P 0 retry4: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.0 storage=0.0 other=0.0
+incarnation P 0 retry5: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.0 storage=0.0 other=0.0
+incarnation P 0 retry6: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.0 storage=0.0 other=0.0
+incarnation P 0 retry7: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.0 storage=0.0 other=0.0
+incarnation P 0 retry8: rc=0 wall=243.4 builder=115.8 frontends=204.2 shards=409.1 storage=613.3 other=0.8
+  recovered=True attempts=9 recovery=254.8s
+incarnation A 0 kill: rc=1 wall=20.0 builder=13.4 frontends=22.4 shards=32.9 storage=55.3 other=0.2
+incarnation A 0 retry1: rc=1 wall=0.7 builder=0.1 frontends=0.4 shards=1.0 storage=1.4 other=-0.0
+incarnation A 0 retry2: rc=1 wall=0.5 builder=0.1 frontends=0.2 shards=0.3 storage=0.6 other=0.0
+incarnation A 0 retry3: rc=1 wall=0.4 builder=0.1 frontends=0.2 shards=0.3 storage=0.5 other=-0.0
+incarnation A 0 retry4: rc=1 wall=0.5 builder=0.1 frontends=0.2 shards=0.3 storage=0.6 other=0.0
+incarnation A 0 retry5: rc=1 wall=0.5 builder=0.1 frontends=0.3 shards=0.3 storage=0.6 other=0.0
+incarnation A 0 retry6: rc=1 wall=0.5 builder=0.1 frontends=0.2 shards=0.3 storage=0.5 other=0.0
+incarnation A 0 retry7: rc=1 wall=1.3 builder=0.4 frontends=1.1 shards=2.1 storage=3.2 other=0.0
+incarnation A 0 retry8: rc=0 wall=240.3 builder=112.1 frontends=198.0 shards=402.0 storage=600.0 other=0.8
+  recovered=True attempts=9 recovery=253.9s
+DRIVER DONE incarnation
+ROUND 0 DONE 16:10:00
+edit P 1 cold: rc=0 wall=502.7 builder=219.8 frontends=238.9 shards=477.9 storage=716.8 other=177.0
+edit P 1 edit1: rc=0 wall=205.1 builder=122.8 frontends=184.3 shards=396.6 storage=581.0 other=0.8
+edit P 1 edit2: rc=0 wall=120.5 builder=82.0 frontends=122.7 shards=224.5 storage=347.2 other=0.4
+edit P 1 edit3: rc=0 wall=96.9 builder=68.1 frontends=99.0 shards=180.4 storage=279.4 other=0.3
+edit P 1 edit4: rc=0 wall=103.7 builder=74.3 frontends=106.0 shards=191.4 storage=297.4 other=0.2
+edit P 1 edit5: rc=0 wall=106.9 builder=77.5 frontends=110.5 shards=196.8 storage=307.3 other=0.3
+edit A 1 cold: rc=0 wall=504.1 builder=220.0 frontends=238.7 shards=477.4 storage=716.1 other=170.5
+edit A 1 edit1: rc=0 wall=198.1 builder=111.1 frontends=170.8 shards=356.0 storage=526.7 other=0.6
+edit A 1 edit2: rc=0 wall=95.1 builder=66.0 frontends=97.7 shards=175.6 storage=273.3 other=0.4
+edit A 1 edit3: rc=0 wall=83.0 builder=58.9 frontends=84.7 shards=154.6 storage=239.3 other=0.2
+edit A 1 edit4: rc=0 wall=80.2 builder=56.8 frontends=83.7 shards=150.1 storage=233.8 other=0.2
+edit A 1 edit5: rc=0 wall=82.6 builder=59.6 frontends=85.2 shards=155.1 storage=240.3 other=0.2
+edit M 1 cold: rc=0 wall=479.5 builder=200.5 frontends=222.6 shards=438.6 storage=661.2 other=164.3
+edit M 1 edit1: rc=0 wall=187.7 builder=107.7 frontends=166.8 shards=335.7 storage=502.4 other=0.5
+edit M 1 edit2: rc=0 wall=99.4 builder=68.5 frontends=100.7 shards=184.1 storage=284.8 other=0.4
+edit M 1 edit3: rc=0 wall=86.0 builder=61.4 frontends=88.0 shards=158.4 storage=246.3 other=0.2
+edit M 1 edit4: rc=0 wall=88.4 builder=62.8 frontends=90.6 shards=165.6 storage=256.2 other=0.2
+edit M 1 edit5: rc=0 wall=85.5 builder=63.5 frontends=89.7 shards=159.5 storage=249.2 other=0.2
+DRIVER DONE edit
+incarnation P 1 kill: rc=1 wall=35.0 builder=28.3 frontends=40.5 shards=56.2 storage=96.7 other=0.2
+incarnation P 1 retry1: rc=0 wall=224.6 builder=98.0 frontends=176.8 shards=359.8 storage=536.6 other=0.8
+  recovered=True attempts=2 recovery=225.9s
+incarnation A 1 kill: rc=1 wall=35.0 builder=28.2 frontends=40.1 shards=55.7 storage=95.8 other=0.1
+incarnation A 1 retry1: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.1 storage=0.1 other=0.0
+incarnation A 1 retry2: rc=0 wall=220.6 builder=95.8 frontends=172.9 shards=349.7 storage=522.5 other=0.7
+  recovered=True attempts=3 recovery=223.3s
+incarnation M 1 kill: rc=1 wall=35.0 builder=28.1 frontends=40.9 shards=57.1 storage=98.0 other=0.2
+incarnation M 1 retry1: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.1 storage=0.1 other=0.0
+incarnation M 1 retry2: rc=0 wall=259.0 builder=114.1 frontends=204.0 shards=409.2 storage=613.2 other=0.9
+  recovered=True attempts=3 recovery=261.6s
+DRIVER DONE incarnation
+ROUND 1 DONE 17:24:33
+edit A 2 cold: rc=0 wall=511.6 builder=234.5 frontends=247.7 shards=475.7 storage=723.5 other=179.3
+edit A 2 edit1: rc=0 wall=169.9 builder=100.9 frontends=155.4 shards=289.4 storage=444.8 other=0.4
+edit A 2 edit2: rc=0 wall=87.0 builder=61.9 frontends=92.2 shards=157.6 storage=249.9 other=0.2
+edit A 2 edit3: rc=0 wall=81.9 builder=58.8 frontends=85.5 shards=143.8 storage=229.3 other=0.2
+edit A 2 edit4: rc=0 wall=82.2 builder=59.6 frontends=85.3 shards=148.5 storage=233.8 other=0.2
+edit A 2 edit5: rc=0 wall=89.3 builder=64.0 frontends=93.2 shards=163.6 storage=256.8 other=0.2
+edit M 2 cold: rc=0 wall=462.0 builder=191.8 frontends=209.5 shards=393.7 storage=603.2 other=156.9
+edit M 2 edit1: rc=0 wall=171.4 builder=104.1 frontends=159.7 shards=301.6 storage=461.2 other=0.4
+edit M 2 edit2: rc=0 wall=104.0 builder=71.2 frontends=107.4 shards=180.9 storage=288.2 other=0.4
+edit M 2 edit3: rc=0 wall=86.4 builder=62.0 frontends=90.9 shards=157.0 storage=247.9 other=0.2
+edit M 2 edit4: rc=0 wall=85.9 builder=62.2 frontends=89.7 shards=156.5 storage=246.3 other=0.2
+edit M 2 edit5: rc=0 wall=80.5 builder=56.6 frontends=82.4 shards=145.3 storage=227.7 other=0.2
+edit P 2 cold: rc=0 wall=465.4 builder=189.7 frontends=206.9 shards=391.0 storage=597.9 other=154.4
+edit P 2 edit1: rc=0 wall=181.5 builder=104.0 frontends=158.7 shards=288.4 storage=447.1 other=0.5
+edit P 2 edit2: rc=0 wall=86.7 builder=58.3 frontends=89.1 shards=147.9 storage=237.0 other=0.3
+edit P 2 edit3: rc=0 wall=74.8 builder=56.5 frontends=80.3 shards=136.4 storage=216.6 other=0.1
+edit P 2 edit4: rc=0 wall=90.5 builder=64.2 frontends=91.9 shards=164.4 storage=256.3 other=0.2
+edit P 2 edit5: rc=0 wall=86.9 builder=63.8 frontends=91.6 shards=154.2 storage=245.8 other=0.2
+DRIVER DONE edit
+incarnation A 2 kill: rc=1 wall=50.0 builder=39.6 frontends=58.0 shards=80.1 storage=138.1 other=0.2
+incarnation A 2 retry1: rc=1 wall=19.0 builder=7.7 frontends=19.5 shards=39.4 storage=59.0 other=0.0
+incarnation A 2 retry2: rc=0 wall=190.7 builder=103.2 frontends=173.1 shards=338.7 storage=511.8 other=0.5
+  recovered=True attempts=3 recovery=212.1s
+incarnation M 2 kill: rc=1 wall=50.1 builder=41.2 frontends=58.2 shards=80.2 storage=138.4 other=0.2
+incarnation M 2 retry1: rc=1 wall=0.3 builder=0.0 frontends=0.1 shards=0.1 storage=0.2 other=0.0
+incarnation M 2 retry2: rc=1 wall=0.3 builder=0.0 frontends=0.1 shards=0.1 storage=0.1 other=0.0
+incarnation M 2 retry3: rc=1 wall=0.3 builder=0.0 frontends=0.1 shards=0.1 storage=0.1 other=0.0
+incarnation M 2 retry4: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.1 storage=0.1 other=-0.0
+incarnation M 2 retry5: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.1 storage=0.1 other=0.0
+incarnation M 2 retry6: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.0 storage=0.1 other=0.0
+incarnation M 2 retry7: rc=1 wall=0.7 builder=0.1 frontends=0.4 shards=0.9 storage=1.3 other=0.0
+incarnation M 2 retry8: rc=0 wall=220.1 builder=114.7 frontends=199.5 shards=398.2 storage=597.7 other=0.7
+  recovered=True attempts=9 recovery=232.3s
+incarnation P 2 kill: rc=1 wall=50.0 builder=40.3 frontends=58.0 shards=79.4 storage=137.3 other=0.2
+incarnation P 2 retry1: rc=1 wall=0.6 builder=0.2 frontends=0.4 shards=0.5 storage=0.9 other=0.0
+incarnation P 2 retry2: rc=1 wall=0.6 builder=0.2 frontends=0.4 shards=0.4 storage=0.7 other=0.0
+incarnation P 2 retry3: rc=1 wall=0.7 builder=0.4 frontends=0.4 shards=0.5 storage=0.9 other=0.0
+incarnation P 2 retry4: rc=1 wall=0.6 builder=0.2 frontends=0.4 shards=0.5 storage=0.9 other=0.0
+incarnation P 2 retry5: rc=1 wall=0.6 builder=0.2 frontends=0.4 shards=0.4 storage=0.8 other=0.0
+incarnation P 2 retry6: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.1 storage=0.1 other=0.0
+incarnation P 2 retry7: rc=0 wall=197.2 builder=103.5 frontends=179.2 shards=361.4 storage=540.6 other=0.6
+  recovered=True attempts=8 recovery=208.7s
+DRIVER DONE incarnation
+ROUND 2 DONE 18:37:01
+edit M 3 cold: rc=0 wall=469.4 builder=219.8 frontends=234.9 shards=439.7 storage=674.7 other=166.9
+edit M 3 edit1: rc=0 wall=164.4 builder=98.8 frontends=149.9 shards=281.6 storage=431.5 other=0.5
+edit M 3 edit2: rc=0 wall=86.5 builder=61.2 frontends=92.0 shards=156.0 storage=248.0 other=0.2
+edit M 3 edit3: rc=0 wall=83.6 builder=60.9 frontends=86.8 shards=148.2 storage=235.0 other=0.2
+edit M 3 edit4: rc=0 wall=94.0 builder=67.6 frontends=97.3 shards=171.8 storage=269.1 other=0.2
+edit M 3 edit5: rc=0 wall=97.9 builder=70.2 frontends=102.8 shards=173.7 storage=276.5 other=0.2
+edit P 3 cold: rc=0 wall=480.7 builder=209.3 frontends=225.3 shards=422.4 storage=647.8 other=167.5
+edit P 3 edit1: rc=0 wall=191.7 builder=119.8 frontends=181.6 shards=334.9 storage=516.5 other=0.5
+edit P 3 edit2: rc=0 wall=100.4 builder=70.3 frontends=105.6 shards=173.7 storage=279.3 other=0.3
+edit P 3 edit3: rc=0 wall=93.2 builder=69.3 frontends=100.5 shards=166.4 storage=267.0 other=0.2
+edit P 3 edit4: rc=0 wall=97.1 builder=71.2 frontends=103.6 shards=173.0 storage=276.6 other=0.2
+edit P 3 edit5: rc=0 wall=113.8 builder=83.7 frontends=116.5 shards=192.8 storage=309.2 other=0.3
+edit A 3 cold: rc=0 wall=556.7 builder=268.1 frontends=280.2 shards=524.0 storage=804.1 other=198.1
+edit A 3 edit1: rc=0 wall=202.6 builder=124.4 frontends=190.5 shards=355.6 storage=546.1 other=0.6
+edit A 3 edit2: rc=0 wall=113.8 builder=80.8 frontends=119.6 shards=204.4 storage=323.9 other=0.4
+edit A 3 edit3: rc=0 wall=106.2 builder=78.7 frontends=113.6 shards=187.7 storage=301.2 other=0.3
+edit A 3 edit4: rc=0 wall=102.0 builder=75.3 frontends=107.7 shards=184.8 storage=292.5 other=0.3
+edit A 3 edit5: rc=0 wall=99.0 builder=68.2 frontends=98.5 shards=175.9 storage=274.4 other=0.3
+DRIVER DONE edit
+incarnation M 3 kill: rc=1 wall=65.0 builder=53.2 frontends=75.3 shards=103.4 storage=178.7 other=0.6
+incarnation M 3 retry1: rc=1 wall=0.4 builder=0.0 frontends=0.1 shards=0.1 storage=0.2 other=0.0
+incarnation M 3 retry2: rc=0 wall=228.5 builder=121.5 frontends=207.3 shards=422.3 storage=629.6 other=0.5
+  recovered=True attempts=3 recovery=231.3s
+incarnation P 3 kill: rc=1 wall=65.0 builder=51.5 frontends=73.7 shards=101.5 storage=175.2 other=0.5
+incarnation P 3 retry1: rc=0 wall=240.1 builder=129.0 frontends=221.3 shards=445.1 storage=666.4 other=0.4
+  recovered=True attempts=2 recovery=241.4s
+incarnation A 3 kill: rc=1 wall=65.0 builder=53.7 frontends=76.4 shards=104.2 storage=180.6 other=0.6
+incarnation A 3 retry1: rc=1 wall=0.4 builder=0.0 frontends=0.0 shards=0.1 storage=0.1 other=0.0
+incarnation A 3 retry2: rc=0 wall=219.8 builder=119.2 frontends=205.3 shards=415.9 storage=621.2 other=0.3
+  recovered=True attempts=3 recovery=222.5s
+DRIVER DONE incarnation
+ROUND 3 DONE 19:54:48
+edit P 4 cold: rc=0 wall=505.5 builder=219.0 frontends=237.7 shards=446.4 storage=684.1 other=174.6
+edit P 4 edit1: rc=0 wall=205.2 builder=125.7 frontends=195.4 shards=359.9 storage=555.3 other=0.5
+edit P 4 edit2: rc=0 wall=100.3 builder=72.9 frontends=108.2 shards=175.9 storage=284.1 other=0.3
+edit P 4 edit3: rc=0 wall=103.0 builder=74.2 frontends=105.8 shards=185.7 storage=291.5 other=0.3
+edit P 4 edit4: rc=0 wall=111.5 builder=80.1 frontends=119.3 shards=204.1 storage=323.4 other=0.3
+edit P 4 edit5: rc=0 wall=103.0 builder=75.7 frontends=109.6 shards=183.8 storage=293.4 other=0.2
+edit A 4 cold: rc=0 wall=491.8 builder=224.6 frontends=240.5 shards=451.4 storage=692.0 other=176.1
+edit A 4 edit1: rc=0 wall=167.7 builder=95.8 frontends=148.2 shards=279.3 storage=427.5 other=0.4
+edit A 4 edit2: rc=0 wall=91.0 builder=61.4 frontends=91.7 shards=160.2 storage=251.9 other=0.2
+edit A 4 edit3: rc=0 wall=87.6 builder=60.9 frontends=90.0 shards=157.6 storage=247.6 other=0.2
+edit A 4 edit4: rc=0 wall=95.4 builder=67.8 frontends=95.9 shards=171.0 storage=266.9 other=0.3
+edit A 4 edit5: rc=0 wall=92.1 builder=64.5 frontends=93.6 shards=162.4 storage=256.0 other=0.2
+edit M 4 cold: rc=0 wall=483.4 builder=217.6 frontends=236.3 shards=447.1 storage=683.3 other=171.2
+edit M 4 edit1: rc=0 wall=180.0 builder=105.2 frontends=162.3 shards=294.5 storage=456.8 other=0.5
+edit M 4 edit2: rc=0 wall=96.3 builder=67.9 frontends=101.9 shards=171.0 storage=272.9 other=0.3
+edit M 4 edit3: rc=0 wall=97.0 builder=67.7 frontends=100.6 shards=170.5 storage=271.2 other=0.2
+edit M 4 edit4: rc=0 wall=104.4 builder=74.3 frontends=108.0 shards=189.4 storage=297.4 other=0.2
+edit M 4 edit5: rc=0 wall=94.6 builder=68.9 frontends=98.3 shards=165.6 storage=264.0 other=0.2
+DRIVER DONE edit
+incarnation P 4 kill: rc=1 wall=80.0 builder=58.9 frontends=87.5 shards=127.6 storage=215.0 other=0.6
+incarnation P 4 retry1: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.0 storage=0.0 other=-0.0
+incarnation P 4 retry2: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.0 storage=0.0 other=0.0
+incarnation P 4 retry3: rc=1 wall=0.3 builder=0.0 frontends=0.1 shards=0.1 storage=0.1 other=0.0
+incarnation P 4 retry4: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.0 storage=0.0 other=0.0
+incarnation P 4 retry5: rc=1 wall=0.4 builder=0.0 frontends=0.0 shards=0.0 storage=0.0 other=0.0
+incarnation P 4 retry6: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.0 storage=0.0 other=-0.0
+incarnation P 4 retry7: rc=1 wall=0.3 builder=0.0 frontends=0.0 shards=0.0 storage=0.0 other=0.0
+incarnation P 4 retry8: rc=0 wall=204.0 builder=104.6 frontends=186.3 shards=385.9 storage=572.2 other=0.3
+  recovered=True attempts=9 recovery=215.6s
+incarnation A 4 kill: rc=1 wall=80.0 builder=60.1 frontends=89.0 shards=131.9 storage=220.9 other=0.6
+incarnation A 4 retry1: rc=1 wall=0.8 builder=0.1 frontends=0.5 shards=1.0 storage=1.6 other=0.0
+incarnation A 4 retry2: rc=1 wall=0.5 builder=0.1 frontends=0.3 shards=0.4 storage=0.7 other=0.0
+incarnation A 4 retry3: rc=1 wall=0.5 builder=0.1 frontends=0.2 shards=0.3 storage=0.6 other=0.0
+incarnation A 4 retry4: rc=1 wall=0.5 builder=0.1 frontends=0.3 shards=0.4 storage=0.7 other=0.0
+incarnation A 4 retry5: rc=1 wall=0.5 builder=0.1 frontends=0.3 shards=0.3 storage=0.6 other=-0.0
+incarnation A 4 retry6: rc=1 wall=0.5 builder=0.1 frontends=0.3 shards=0.4 storage=0.6 other=0.0
+incarnation A 4 retry7: rc=0 wall=187.5 builder=98.1 frontends=171.3 shards=351.7 storage=523.0 other=0.3
+  recovered=True attempts=8 recovery=199.0s
+incarnation M 4 kill: rc=1 wall=80.0 builder=58.4 frontends=84.7 shards=130.5 storage=215.2 other=0.5
+incarnation M 4 retry1: rc=1 wall=0.9 builder=0.1 frontends=0.5 shards=1.1 storage=1.7 other=0.0
+incarnation M 4 retry2: rc=1 wall=0.6 builder=0.1 frontends=0.3 shards=0.5 storage=0.8 other=0.0
+incarnation M 4 retry3: rc=1 wall=0.6 builder=0.1 frontends=0.3 shards=0.4 storage=0.6 other=0.0
+incarnation M 4 retry4: rc=1 wall=0.7 builder=0.1 frontends=0.3 shards=0.4 storage=0.7 other=0.0
+incarnation M 4 retry5: rc=1 wall=0.5 builder=0.1 frontends=0.2 shards=0.4 storage=0.6 other=0.0
+incarnation M 4 retry6: rc=1 wall=1.2 builder=0.2 frontends=0.9 shards=1.8 storage=2.7 other=0.0
+incarnation M 4 retry7: rc=0 wall=171.4 builder=83.9 frontends=146.6 shards=306.2 storage=452.8 other=0.3
+  recovered=True attempts=8 recovery=184.1s
+DRIVER DONE incarnation
+ROUND 4 DONE 21:10:57
+ALLDONE

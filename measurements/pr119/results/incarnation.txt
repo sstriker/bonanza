@@ -1,0 +1,15 @@
+A 0 shard 0 delay 20 failed 7 last_start+13.6 rec 253.9 inv ['shard_a1', 'shard_a3', 'shard_a2', 'shard_a0'] rej 232 0 retry 0
+M 0 shard 0 delay 20 failed 1 last_start+2.9 rec 253.7 inv ['shard_a1', 'shard_a3', 'shard_a2', 'shard_a0'] rej 1 0 retry 0
+P 0 shard 0 delay 20 failed 7 last_start+11.4 rec 254.8 inv ['shard_a1', 'shard_a3', 'shard_a2', 'shard_a0'] rej 0 0 retry 0
+A 1 shard 1 delay 35 failed 1 last_start+2.7 rec 223.3 inv ['shard_a1', 'shard_a3', 'shard_a3', 'shard_a3', 'shard_a2', 'shard_a0', 'shard_a0', 'shard_a0'] rej 1 0 retry 0
+M 1 shard 1 delay 35 failed 1 last_start+2.7 rec 261.6 inv ['shard_a1', 'shard_a3', 'shard_a3', 'shard_a3', 'shard_a2', 'shard_a0', 'shard_a0', 'shard_a0'] rej 1 0 retry 0
+P 1 shard 1 delay 35 failed 0 last_start+1.2 rec 225.9 inv ['shard_a1', 'shard_a3', 'shard_a2', 'shard_a0'] rej 0 0 retry 0
+A 2 shard 2 delay 50 failed 1 last_start+21.4 rec 212.1 inv ['shard_a1', 'shard_a3', 'shard_a2', 'shard_a0'] rej 169 0 retry 0
+M 2 shard 2 delay 50 failed 7 last_start+12.2 rec 232.3 inv ['shard_a1', 'shard_a1', 'shard_a1', 'shard_a1', 'shard_a1', 'shard_a1', 'shard_a1', 'shard_a1', 'shard_a1', 'shard_a1', 'shard_a1', 'shard_a1', 'shard_a1', 'shard_a3', 'shard_a3', 'shard_a3', 'shard_a3', 'shard_a3', 'shard_a3', 'shard_a3', 'shard_a3', 'shard_a3', 'shard_a3', 'shard_a3', 'shard_a3', 'shard_a3', 'shard_a2', 'shard_a0', 'shard_a0', 'shard_a0', 'shard_a0', 'shard_a0', 'shard_a0', 'shard_a0', 'shard_a0', 'shard_a0', 'shard_a0', 'shard_a0', 'shard_a0', 'shard_a0'] rej 66 0 retry 0
+P 2 shard 2 delay 50 failed 6 last_start+11.6 rec 208.7 inv ['shard_a1', 'shard_a3', 'shard_a2', 'shard_a0'] rej 0 0 retry 0
+A 3 shard 3 delay 65 failed 1 last_start+2.8 rec 222.5 inv ['shard_a1', 'shard_a3', 'shard_a2', 'shard_a0', 'shard_a0', 'shard_a0'] rej 1 0 retry 0
+M 3 shard 3 delay 65 failed 1 last_start+2.8 rec 231.3 inv ['shard_a1', 'shard_a3', 'shard_a2', 'shard_a0', 'shard_a0', 'shard_a0'] rej 1 0 retry 0
+P 3 shard 3 delay 65 failed 0 last_start+1.3 rec 241.4 inv ['shard_a1', 'shard_a3', 'shard_a2', 'shard_a0'] rej 0 0 retry 0
+A 4 shard 0 delay 80 failed 6 last_start+11.5 rec 199.0 inv ['shard_a1', 'shard_a3', 'shard_a2', 'shard_a0'] rej 209 0 retry 0
+M 4 shard 0 delay 80 failed 6 last_start+12.6 rec 184.1 inv ['shard_a1', 'shard_a3', 'shard_a2', 'shard_a0'] rej 171 0 retry 0
+P 4 shard 0 delay 80 failed 7 last_start+11.6 rec 215.6 inv ['shard_a1', 'shard_a3', 'shard_a2', 'shard_a0'] rej 0 0 retry 0

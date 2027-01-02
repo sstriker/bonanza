@@ -1,0 +1,53 @@
+burst M 0: failed=5 recovered_after=3.6s
+burst P 0: failed=3 recovered_after=3.2s
+forced kill ['/home/user/bench/bin/P/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst A 0: failed=5 recovered_after=3.5s
+burst P 1: failed=1 recovered_after=0.6s
+burst A 1: failed=1 recovered_after=0.6s
+burst M 1: failed=2 recovered_after=1.4s
+forced kill ['/home/user/bench/bin/M/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst A 2: failed=12 recovered_after=11.0s
+burst M 2: failed=2 recovered_after=1.5s
+forced kill ['/home/user/bench/bin/M/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst P 2: failed=15 recovered_after=11.2s
+forced kill ['/home/user/bench/bin/P/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst M 3: failed=4 recovered_after=3.7s
+burst P 3: failed=15 recovered_after=10.8s
+burst A 3: failed=4 recovered_after=3.8s
+forced kill ['/home/user/bench/bin/M/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst P 4: failed=15 recovered_after=10.8s
+forced kill ['/home/user/bench/bin/P/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst A 4: failed=4 recovered_after=3.9s
+forced kill ['/home/user/bench/bin/M/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst M 4: failed=4 recovered_after=3.8s
+burst A 5: failed=1 recovered_after=0.6s
+burst M 5: failed=1 recovered_after=0.6s
+burst P 5: failed=15 recovered_after=11.0s
+burst M 6: failed=2 recovered_after=21.7s
+forced kill ['/home/user/bench/bin/M/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst P 6: failed=2 recovered_after=23.2s
+forced kill ['/home/user/bench/bin/P/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst A 6: failed=3 recovered_after=19.5s
+burst P 7: failed=15 recovered_after=11.0s
+burst A 7: failed=4 recovered_after=3.9s
+burst M 7: failed=4 recovered_after=4.4s
+forced kill ['/home/user/bench/bin/M/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst A 8: failed=4 recovered_after=3.8s
+forced kill ['/home/user/bench/bin/M/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst M 8: failed=4 recovered_after=4.2s
+burst P 8: failed=1 recovered_after=0.7s
+forced kill ['/home/user/bench/bin/P/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst M 9: failed=1 recovered_after=0.6s
+burst P 9: failed=1 recovered_after=0.6s
+burst A 9: failed=1 recovered_after=0.6s
+burst P 10: failed=2 recovered_after=28.3s
+forced kill ['/home/user/bench/bin/P/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst A 10: failed=2 recovered_after=19.4s
+forced kill ['/home/user/bench/bin/M/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst M 10: failed=2 recovered_after=1.5s
+burst A 11: failed=4 recovered_after=3.8s
+forced kill ['/home/user/bench/bin/M/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+burst M 11: failed=4 recovered_after=4.4s
+burst P 11: failed=15 recovered_after=11.1s
+forced kill ['/home/user/bench/bin/P/demo.runfiles/_main/cmd/bonanza_builder/bonanza_builder_/bonanza_builder', '/home/user/bench/conf/m_builder.jsonnet']
+BURSTDONE
